@@ -7,6 +7,8 @@
 // (main.js placeMap) nor solid (sffleetbattle.js mapBlocks, mapFloors, mapSolids); a field left out does nothing either.
 import { buildModel, getModelData } from '../model.js';
 import { isSuperweaponTarget } from './tacticalsuperweapon.js';
+import { db } from '../gamedata.js';
+import { SF_SOURCES, sfSource } from './sffactions.js';
 
 export const SF_MAP_DEFAULTS = { scenery: false, asteroids: true, nebulae: true, structures: true };
 
@@ -20,6 +22,26 @@ export function sfBackdropDrop(mode, o) {
   // (only what lies below the battle)
   if (o.pos[2] + o.type.num('Layer_Z_Adjust', 0) >= 0) return 0;
   return BACKDROP_DROP[mode] ?? BACKDROP_DROP_ELSE;
+}
+
+// The sky a starfighter battle is fought under: map environment `env` with one of its source's own skies (sffactions.js
+// `skies`) in place of its first, chosen by the map's name so every player has the same. A source without any, and a
+// map that has one of them already, keep the map's. Only the picture changes: the map's lights stay.
+export function sfSky(map, env = map.environment) {
+  const skies = SF_SOURCES[sfSource()]?.skies;
+  if (!skies || !env?.skydomes?.length || skies.some(([n]) => env.skydomes.some(t => t.name.toUpperCase() === n.toUpperCase()))) return env;
+  let k = 0;
+  for (const c of String(map.file || map.planet || '')) k = (Math.imul(k, 31) + c.charCodeAt(0)) >>> 0;
+  const [name, tone] = skies[k % skies.length],
+    sky = db.type(name);
+  return sky?.has('Space_Model_Name') ? { ...env, skydomes: [sky, ...env.skydomes.slice(1)], skyTone: { sky, tone } } : env;
+}
+
+// Draws one mesh material of a sky (render.js setEnvironment, its own copy) at the brightness sfSky gave it; the sun in
+// it keeps its own.
+export function toneSky(m, tone) {
+  if (m.userData.additive) return;
+  for (const name of ['diffuse', 'emissive', 'specular']) m.uniforms[name]?.value?.multiplyScalar?.(tone);
 }
 
 const PLANET = 20000; // a background object at least this big all round (units) is the battle's planet, not scenery

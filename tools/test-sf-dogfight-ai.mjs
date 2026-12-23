@@ -348,7 +348,7 @@ for (const [diff, firstFire] of [
     dragged = me.fstate.fotg.evadeMode === 'drag';
   }
   assert(dragged, 'Hard craft drags its pursuer toward a friend');
-  assert.equal(friend.fstate.fotg?.dragCall?.threat, chaser6, 'the friend is called onto the pursuer');
+  assert.equal(friend.fstate.fotg?.dragCall?.threat.ref, chaser6, 'the friend is called onto the pursuer');
 }
 
 // Top speed: without a boost no craft asks for more than its ship's top speed.

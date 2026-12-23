@@ -271,9 +271,11 @@ ${SKYDOME_GLSL}
 #endif
 varying vec4 vTint;
 vec3 tinted(vec3 c, vec4 t) { return t.a < 0.0 ? c : mix(c, t.rgb, t.a); }
-vec4 objectTint(vec4 t) { return t.a < 0.0 ? vec4(t.rgb, t.a + 2.0) : vec4(1.0); }
+vec4 objectTint(vec4 t) { return t.a < 0.0 && t.a > -4.0 ? vec4(t.rgb, t.a + 2.0) : vec4(1.0); }
 varying vec2 vUv;
 varying vec3 vNormal, vTangent, vBinormal, vWorldPos;
+// (a hull coming through a slipspace portal: a tint below -4 is the plane that cuts it, sfslipspace.js)
+bool cutAway(vec4 t) { return t.a < -4.0 && dot(vWorldPos.xy, t.xy) < t.z; }
 #ifdef USE_VCOLOR
 varying vec4 vColor;
 #endif
@@ -301,6 +303,7 @@ float rock(vec3 p) {
 }
 #endif
 void main() {
+  if (cutAway(tint) || cutAway(vTint)) discard;
   vec4 base = texture2D(map, vUv);
   vec3 albedo = base.rgb;
 #ifdef COLORIZE

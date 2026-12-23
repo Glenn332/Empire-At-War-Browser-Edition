@@ -43,13 +43,16 @@ import { showHand, formation, slotAt, stretched, laidOut, WHEEL_TURN } from './p
 import { ArcView } from './directview.js';
 import { ChaseView } from './chaseview.js';
 import { hardcoreOn } from './sfhardcore.js';
+import { SF_PREFS } from './sfprefs.js';
 import { PlayerFlightInput, playerPhysicsForShip, shipHasSFoils } from './sfplayerflight.js';
 import { cruiseShare, cruiseSpeed } from './sfcruise.js';
 import { HEAT, gunsLocked, heatOf } from './sfheat.js';
 import { boostTankOf, sfCraftFlight, starfighterCapabilities } from './sfdefs.js';
+import { slipRide } from './sfslip.js';
 // How far into the hyperspace tunnel the view is (chaseview.js hyperFrac) for a craft in its jump `h`: the full tunnel
 // from the start of an arrival, blooming to white over its last frames before the drop out. (A jump out: full.)
-const rideFrac = h => 0.72 + Math.min(1, ((h.out ? h.f : HYPER.frames - h.f) || 0) / 38) * 0.28;
+// (one through a slipspace portal has its own timing)
+const rideFrac = (h, u) => slipRide(u) ?? 0.72 + Math.min(1, ((h.out ? h.f : HYPER.frames - h.f) || 0) / 38) * 0.28;
 import { BattlefrontHUD } from './sfhud.js';
 import { sbfLog, sbfWarn, sbfThrottle } from './sflog.js';
 import { TrackCam, TRACK_LOOK } from './trackcam.js';
@@ -1638,7 +1641,7 @@ export class UI {
       D.firing = (!!this.fireHeld || !!pad?.firing) && actionAllowed('FIRE') && !(this.world.starfighterMode && gunsLocked(lead, this.world.time));
       // Detect if an enemy fighter is closely tailing & aiming at the player for HUD threat alert,
       // and spot newly visible hostile squadrons entering sensor range so they never blend into the starfield.
-      let threatOnSix = false;
+      let threatOnSix = null;
       let spottedHostile = null;
       let incomingMissile = null;
       let bestMissileD2 = 1400 * 1400;
@@ -1716,7 +1719,7 @@ export class UI {
         const u = units[i];
         if (u.dead || u.player.id < 0 || u.player.team === lead.player.team) continue;
         const d2 = (u.x - lead.x) ** 2 + (u.y - lead.y) ** 2 + ((u.z || 0) - (lead.z || 0)) ** 2;
-        if (u.isFighter && d2 < 520 * 520 && this.world.inCone(u, lead.x, lead.y, lead.z || 0, 0.45, 0.45, 520 * 520)) threatOnSix = true;
+        if (u.isFighter && d2 < 520 * 520 && this.world.inCone(u, lead.x, lead.y, lead.z || 0, 0.45, 0.45, 520 * 520) && !(threatOnSix?.d2 <= d2)) threatOnSix = { x: u.x, y: u.y, z: u.z || 0, d2, d: Math.sqrt(d2) };
         if (d2 < 2400 * 2400 && (!this.world.viewerSees || this.world.viewerSees(u))) {
           const gid = u.squad ? `sq:${u.squad.id}` : `u:${u.id}`;
           if (!seenSet.has(gid)) {
@@ -1742,7 +1745,7 @@ export class UI {
       }
       const sfHud = this.world.starfighterMode ? this.world.starfighterMode.getHudState(this.player) : null;
       const curHyperFrac = lead?.hyper
-        ? rideFrac(lead.hyper)
+        ? rideFrac(lead.hyper, lead)
         : this.sfHyperExitUntil && this.sfHyperExitUntil > nowMs
           ? ((this.sfHyperExitUntil - nowMs) / 720) * 0.64
           : 0;
@@ -3649,9 +3652,9 @@ export class UI {
     const now = performance.now(),
       dt = Math.min(0.5, (now - (this.radarAt || now)) / 1000);
     this.radarAt = now;
-    // (Hardcore has no minimap: sfhardcore.js)
+    // (Hardcore has no minimap, and a pilot can turn it off: sfhardcore.js, sfprefs.js)
     const mm = $('minimap'),
-      hide = !!this.world?.starfighterMode && hardcoreOn(this.world);
+      hide = !!this.world?.starfighterMode && (hardcoreOn(this.world) || (!SF_PREFS.minimap && !!this.ctl?.battlefront));
     if (mm && (mm.style.visibility === 'hidden') !== hide) mm.style.visibility = hide ? 'hidden' : '';
     if (hide) return;
     this.radar.draw(mm, this, dt * (this.game.paused ? 0 : this.game.speed || 1));

@@ -10,9 +10,8 @@
 // evades, holds formation, protects its ships and fights back.
 //
 // Hardcore (the Starfighter battle modes only, with the rules of sfhardcore.js for every pilot) is Hard with sharper
-// teamwork, ordnance and aim: it reacts and covers its wingman sooner, always works in pairs and drags chasers across
-// its friends' guns, dodges missiles every time, shoots a little straighter, and keeps its torpedoes and missiles for
-// a craft they will finish.
+// teamwork, defence and aim: it reacts and covers its wingman sooner, always works in pairs and drags chasers across
+// its friends' guns, dodges missiles every time, and shoots a little straighter.
 //
 // The same table drives each side's commander in the starfighter modes (sfai.js): how often it rethinks
 // its squadrons' orders, whether it reinforces fights its pilots are losing and hunts enemy pilots who stray from
@@ -58,6 +57,14 @@ export const DIFFICULTY = {
     humanRunWeave: 0.2, // runWeave then
     humanRunTurnEvery: 5.5, // runTurnEvery then: a long steady course the pilot can follow
     humanJinkScale: 1, // multiplies jinkInterval: how seldom it reverses a break
+    // Chased by a human pilot
+    chaseGap: 300, // how far in front of the pilot it tries to stay (0: it flies to no gap)...
+    chaseMatch: 1, // ...and how far that sets its speed, not humanPace (0 to 1)
+    chaseSlow: 0.6, // slowest it flies then, a share of the slower craft's top speed: how fast a pilot far back catches up
+    chaseTurns: 1.5, // how much it favours getting away in slow turns over its other defences (a break scores 1)
+    chaseTurn: 0.22, // how hard those turns are, as a share of what the pilot's craft can turn...
+    chaseTurnEvery: 5, // ...about how many seconds each lasts...
+    chaseTime: 8, // ...and how many it keeps them up before it turns to fight
     // Battle awareness
     teamwork: 0.15, // chance to pincer a shared target, or turn onto the tail of whoever is chasing a friend
     isolationBias: 0, // 0..1: how much targeting favours enemies far from their allies, and damaged ones
@@ -81,7 +88,6 @@ export const DIFFICULTY = {
     torpCooldownScale: 2.6,
     missileMaxActive: 1, // missiles at once against a human pilot
     heatCare: 1, // how hot it lets its guns get before it rests them (1: until they overheat; sfheat.js)
-    killShot: false, // fires a torpedo or missile at a craft only when it would finish it (bare hull, low enough)
     missileMinGap: 9.0,
     // How hard human pilots are hit, and how fast their shields come back out of combat
     playerMissileTaken: 0.55,
@@ -132,6 +138,14 @@ export const DIFFICULTY = {
     humanRunWeave: 0.5, // runWeave then
     humanRunTurnEvery: 3.2, // runTurnEvery then: a long steady course the pilot can follow
     humanJinkScale: 1.5, // multiplies jinkInterval: how seldom it reverses a break
+    // Chased by a human pilot
+    chaseGap: 340, // how far in front of the pilot it tries to stay...
+    chaseMatch: 0.5, // ...and how far that sets its speed, not humanPace (0 to 1)
+    chaseSlow: 0.7, // slowest it flies then, a share of the slower craft's top speed
+    chaseTurns: 1.1, // how much it favours getting away in slow turns over its other defences (a break scores 1)
+    chaseTurn: 0.45, // how hard those turns are, as a share of what the pilot's craft can turn...
+    chaseTurnEvery: 3.2, // ...about how many seconds each lasts...
+    chaseTime: 4, // ...and how many it keeps them up before it turns to fight
     teamwork: 0.5,
     isolationBias: 0.5,
     dragChance: 0.4,
@@ -151,7 +165,6 @@ export const DIFFICULTY = {
     torpCooldownScale: 1.65,
     missileMaxActive: 1,
     heatCare: 0.9,
-    killShot: false,
     missileMinGap: 5.5,
     playerMissileTaken: 1, // (player protection is Easy's alone: 2026-11-30)
     playerHullTaken: 1,
@@ -217,7 +230,6 @@ export const DIFFICULTY = {
     torpCooldownScale: 1.15,
     missileMaxActive: 2,
     heatCare: 0.8,
-    killShot: false,
     missileMinGap: 3.2,
     playerMissileTaken: 1,
     playerHullTaken: 1,
@@ -244,7 +256,6 @@ DIFFICULTY.hardcore = {
   missileReactDist: 1000,
   missileEvadeChance: 1,
   missileEvadeTurn: 1.6,
-  killShot: true,
   commandEvery: 1.5
 };
 
@@ -270,13 +281,12 @@ export function difficultyOf(world, u) {
 
 export const skillOf = (world, u) => DIFFICULTY[difficultyOf(world, u)];
 
-// The row a craft flies at while it is dealing with a human pilot `foe` (a starfighter mode; one flown by a person):
-// the human* knobs replace the plain ones, so a pilot gets runs and breaks that are easy to follow. Against anyone else
-// it is the plain row. (One derived row per difficulty, kept.)
+// The row a craft flies at while it is dealing with a human pilot (a starfighter mode; one flown by a person), from its own
+// `row` (skillVs: the one craft `u` flies at against `foe`): the human* knobs replace the plain ones, so a pilot gets runs and breaks that are easy to follow. (One derived row
+// per difficulty, kept.)
 const humanRows = new WeakMap();
-export function skillVs(world, u, foe) {
-  const row = skillOf(world, u);
-  if (!foe || foe.dead || !world.starfighterMode || !world.isPossessed?.(foe) || row.humanPace === undefined) return row;
+export function humanRow(row) {
+  if (row.humanPace === undefined) return row;
   let v = humanRows.get(row);
   if (!v) {
     v = Object.assign({}, row, {
@@ -290,4 +300,9 @@ export function skillVs(world, u, foe) {
     humanRows.set(row, v);
   }
   return v;
+}
+
+export function skillVs(world, u, foe) {
+  const row = skillOf(world, u);
+  return foe && !foe.dead && world.starfighterMode && world.isPossessed?.(foe) ? humanRow(row) : row;
 }

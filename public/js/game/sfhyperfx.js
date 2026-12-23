@@ -13,6 +13,10 @@
 // Lights and pieces of light are drawn with the sprite and beam batches render.js already has (their WGSL twins are in
 // public/js/gpu), and the hull's glow is the per-instance tint (instances.js), so nothing here needs a shader of its own.
 
+// (a source whose ships jump another way: sfslipspace.js)
+import { slipOf } from './sfslip.js';
+import { beginSlip, drawSlip, endSlip } from './sfslipspace.js';
+
 // Frame of the jump (30 a second) at which a ship is first shown (HYPER.show in sim.js).
 const SHOW = 35;
 // Pixels at the camera's distance: one is about this many units per unit of distance (42 degree view, ~1000 px high).
@@ -95,6 +99,7 @@ export function beginHyperFx(world, dt) {
     for (const b of bits) b.u = null;
   }
   clock += dt;
+  beginSlip(world, dt);
   let n = 0;
   for (let i = 0; i < used; i++) {
     const b = bits[i];
@@ -204,6 +209,7 @@ export function drawHyper(u, sp, bolts, lit, cam) {
     z = u.z || 0,
     fx = Math.cos(h.h),
     fy = Math.sin(h.h);
+  if (slipOf(u)) return drawSlip(u);
   if (h.out) return drawDeparture(u, h, k, t, z, fx, fy, sp, bolts, lit, cam);
   if (!h.shown) {
     glowHull(u, 0);
@@ -303,7 +309,8 @@ function drawDeparture(u, h, k, t, z, fx, fy, sp, bolts, lit, cam) {
 
 const _k = { w: 0, L: 0, W: 0 };
 // Once a frame, after the ships: the light pieces.
-export function endHyperFx(sp, bolts, lit, cam) {
+export function endHyperFx(sp, bolts, lit, cam, scene = null) {
+  endSlip(sp, bolts, lit, scene);
   for (let i = 0; i < used; i++) {
     const b = bits[i],
       e = b.age / b.life;
@@ -323,7 +330,7 @@ export function endHyperFx(sp, bolts, lit, cam) {
 // How much brighter a departing ship's engines burn: 0 until it begins to go, rising to its leap.
 export function engineFlare(u) {
   const h = u.hyper;
-  if (!h || !h.out) return 0;
+  if (!h || !h.out || slipOf(u)) return 0;
   return clamp01((150 - h.f) / 105) ** 1.5;
 }
 

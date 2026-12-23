@@ -25,6 +25,12 @@ Some things are not messages:
 
 - **Warnings about the pilot's own craft** (missiles, an enemy behind them, leaving the battlefield) stay near the
   reticle. Nothing else may be drawn over them.
+- **The pilot's own shields and hull** are two short bars under the reticle in the chase view. They show for 3 seconds
+  after a change, and stay while the hull is under half. The cockpit has them on its panel. Hardcore has none.
+- **An enemy behind** is a mark on that side of the reticle, larger as it closes in. The words `ENEMY ON YOUR SIX` come
+  with it only the first time in a battle.
+- **What state the craft is in**, such as `PROTECTED`, stands over the craft's card in the corner, and under the reticle
+  in the cockpit.
 - **The next step** in Flash Action stays under the morale bar, because it is true for the whole phase.
 - **Markers** are one or two words on the thing itself: `PROTECT`, `INTERCEPT`, `RAIDER`.
 
@@ -48,6 +54,17 @@ one twice running.
 - Name a side only as an adjective before a noun: `{An enemy} convoy` becomes "An Imperial convoy" or "A Rebel convoy".
   Each new faction needs an entry in `SF_ADJECTIVES`.
 - Use `{near}` for the place. It becomes "near Kuat", or "in deep space" on a map with no planet.
+
+## Flight Academy cards
+
+A lesson is a title and one line of text, in capitals like the rest of the flight HUD. The texts are in
+`sfacademylessons.js`.
+
+- The title is the thing to do: `CHANGE YOUR VIEW`. The text says how.
+- Name a control by its ID in braces, such as `{FLIGHT_BOOST}`. The pilot sees their own key, or the button on a
+  controller. Add `padText` where a controller works differently.
+- Name the craft's weapon as it is. A craft with missiles is never told to fire a torpedo.
+- The loading screen of each part but the first shows the part's `about` line (`sfacademyparts.js`), and names no place.
 
 ## How to write it
 
@@ -163,6 +180,6 @@ These are real changes made when this guide was written.
   ("It's not X. It's Y."), [Tom's Guide](https://www.tomsguide.com/ai/how-to-spot-ai-writing-5-telltale-signs-to-look-for)
   (questions to the reader, always upbeat) and [CPA Australia](https://intheblack.cpaaustralia.com.au/technical-skills/why-human-editing-still-matters-ai-generated-content)
   (sentences all one shape).
-- Our own additions: the rows on colons and dramatic last lines, several of the example words, and the two notes on
+- My own additions: the rows on colons and dramatic last lines, several of the example words, and the two notes on
   code comments.
 - The place and wording rules are this project's own, from playtests of the Starfighter modes.

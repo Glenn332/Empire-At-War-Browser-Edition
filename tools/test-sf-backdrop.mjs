@@ -179,4 +179,28 @@ for (let i = 0; i < 60; i++) {
   assert.deepEqual(drawn.filter(touches).map(String).sort(), want, `view ${i}: all that touches it is drawn`);
 }
 console.log(`view test: ${Math.round(all / 60)} things a frame before, ${Math.round(kept / 60)} now; ${(msAll / 60).toFixed(2)} -> ${(msKept / 60).toFixed(2)} ms`);
+// A battle left behind ends its battle beyond and that one's thread (which would keep the whole battle in memory), and a
+// battle left while it loads does not start another.
+{
+  const { Renderer } = await import('../public/js/game/render.js');
+  globalThis.removeEventListener ??= () => {};
+  const gone = [],
+    batch = name => ({ mesh: { geometry: { dispose() {} }, material: { dispose: () => gone.push(name) } } });
+  const r = Object.assign(Object.create(Renderer.prototype), {
+    sfBackdrop: { glows: batch('glows'), bolts: batch('bolts'), smoke: batch('smoke') },
+    sfBackdropArt: { dispose: () => gone.push('art') },
+    sfBackdropLink: { stop: () => gone.push('thread') },
+    backdrops: 1,
+    scene: { remove() {} },
+    post: { resize() {} },
+    dom: { remove() {} },
+    overlay: { remove() {} },
+    renderer: {}
+  });
+  r.dispose(true);
+  assert.deepEqual(gone, ['glows', 'bolts', 'smoke', 'art', 'thread']);
+  assert.ok(!r.sfBackdropLink && !r.sfBackdrop && r.backdrops === 0);
+  r.updateSfBackdrop({ starfighterMode: { kind: 'bf2_fleet_battle', teamState: new Map([[0, {}], [1, {}]]) } }, 0, null);
+  assert.ok(!r.sfBackdrop, 'none after the battle was left');
+}
 console.log(`sf backdrop ok: ${a.ships.length} ships, ${a.spots.length} hot spots, up to ${most[0]} glows, ${least}-${most[1]} bolts, ${most[2]} of smoke, ${(ms / frames).toFixed(2)} ms a frame here`);

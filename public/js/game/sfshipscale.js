@@ -145,7 +145,7 @@ const CRAFT_SIZE_M = {
   unsc_c712: [33.5, 'y'],
   covn_seraph_2: [23.9, 'y'],
   covn_banshee: [10.9, 'y'],
-  covn_cerastes: [41, 'y'],
+  covn_cerastes: [32, 'y'], // smaller than its listed 41 m: at that size a boost through a hard turn did not shake a torpedo
   covn_tarasque: [28, 'y'] // *
 };
 

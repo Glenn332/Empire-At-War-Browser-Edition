@@ -256,7 +256,7 @@ export function dropLoadScreen() {
   const screen = active;
   if (!screen) return;
   active = null;
-  screen.rows?.close();
+  screen.rows?.close?.(); // (a single player's bar has nothing to close)
   screen.dlg.close();
 }
 

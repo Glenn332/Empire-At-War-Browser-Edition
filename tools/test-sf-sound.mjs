@@ -74,3 +74,15 @@ assert.equal(sfEndLine({ name: 'Rebel', str: () => 'RHD_Won' }, 'SFXEvent_HUD_Wo
 assert.equal(craftVoice({ name: 'X', str: () => 'Unit_Select_X' }, 'SFXEvent_Select'), 'Unit_Select_X', "a craft's own voice first");
 console.log('sf sound: ok (fade-in, Hero themes after the opening and once each, calls for every faction, end lines, voices)');
 process.exit(0);
+
+// one shared turbolaser sound is deeper from a bigger ship; a mod's own sound, and a craft's, are left alone
+{
+  const { sfGunPitch } = await import('../public/js/game/sfvoice.js');
+  const at = (hitA, name = 'Unit_Turbo_Fire', isFighter = false) => sfGunPitch({ hitA, isFighter }, name);
+  assert.ok(at(50) > at(120) && at(120) > at(500) && at(500) > at(2000), 'the bigger the ship, the deeper its guns');
+  assert.ok(at(1) <= 1.12 && at(1e6) >= 0.7, 'within bounds');
+  assert.equal(at(500, 'Unit_Ultra_Turbo_Fire'), 1, "a mod's own heavy gun keeps its sound");
+  assert.equal(at(500, 'Unit_X_Wing_Fire'), 1);
+  assert.equal(at(500, 'Unit_Ion_Fire', true), 1, 'a craft keeps its own');
+  assert.equal(sfGunPitch(null, 'Unit_Turbo_Fire'), 1);
+}

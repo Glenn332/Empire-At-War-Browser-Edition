@@ -34,6 +34,8 @@ function optionsColumn(def, frameBackground) {
   return { tweaks, placed: new Map(moved.map(c => [c.id, { ...c, y: c.y - step }])), replaces: null };
 }
 
+// A gap this many times a main menu column's own step parts it into boxes.
+const BREAK = 1.5;
 // Starfighter Command's button on the main menu goes under Multiplayer, in the column's own step. Everything above it
 // (the column's top, the menu's title and emblem) moves up a step, so the bottom of the menu stays where the game put it
 // on any screen, and buttons a mod adds lower down (Thrawn's Revenge's Game Credits) keep their places.
@@ -50,6 +52,22 @@ function mainColumn(def) {
     .filter(d => d > 0);
   const step = gaps.length ? Math.min(...gaps) : 36;
   const button = { x: mp.x, y: mp.y, w: mp.w, h: mp.h || 22, skin: mp.id };
+  // A column parted by a wide gap is drawn in boxes (Humanity's Retaliation's art frames its first four buttons, and
+  // Exit Game by itself): moved up, the first button would leave its frame. The box Multiplayer is in keeps its top and
+  // bottom instead, and its buttons share that height evenly.
+  const parted = i => column[i].y - column[i - 1].y >= step * BREAK,
+    at = column.indexOf(mp);
+  let first = at,
+    last = at;
+  while (first > 0 && !parted(first)) first--;
+  while (last < column.length - 1 && !parted(last + 1)) last++;
+  const box = column.slice(first, last + 1),
+    even = (box.at(-1).y - box[0].y) / box.length;
+  if (box.length < column.length && even >= button.h) {
+    const y = i => Math.round(box[0].y + even * i),
+      mine = at - first;
+    return { button: { ...button, y: y(mine + 1) }, placed: new Map(box.map((c, i) => [c.id, { ...c, y: y(i > mine ? i + 1 : i) }])) };
+  }
   const placed = new Map(controls.filter(c => c.id !== 'IDC_MENU_PETRO_LOGO' && c.x >= 0 && c.y <= mp.y).map(c => [c.id, { ...c, y: c.y - step }]));
   return { button, placed };
 }

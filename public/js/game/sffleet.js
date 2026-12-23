@@ -54,55 +54,62 @@ const entryName = e => (Array.isArray(e) ? e[0] : e);
 // How nimble a ship is, from its own game data (top speed times turn rate): only compared within one side's ships.
 const agility = t => t.num('Max_Speed', 0) * t.num('Max_Rate_Of_Turn', 0);
 const isCorvette = t => /(^|\W)Corvette(\W|$)/i.test(t.str('CategoryMask') || '');
-const corvetteSplits = new WeakMap();
+const NIMBLE = 0.85; // a corvette this near its side's nimblest roams
+const corvetteShares = new WeakMap();
 
 export const fleetMethods = {
   // One ship for a slot of a side's fleet (sffactions.js): a seeded pick between the slot's ships, so a faction's
   // variants all take their turn; a fleet without the slot keeps its older single ship. `taken`: see pickShip.
   pickFor(st, slot, taken = null) {
     const f = st.fleet;
-    const split = this.kind === 'bf2_fleet_battle' && slot === 'corvette' && this.corvetteSplit(f);
-    if (split) return pickShip({ ships: split }, slot, taken);
+    if (this.kind === 'bf2_fleet_battle' && slot === 'corvette') {
+      const { roam } = this.corvetteJobs(f);
+      if (roam.length) return pickShip({ ships: { corvette: roam } }, slot, taken);
+    }
     return (f.ships?.[slot]?.length && pickShip(f, slot, taken)) || f[SLOT_FALLBACK[slot]] || null;
   },
 
-  // Which of a side's corvettes roam a Fleet Battle and which do not, by how nimble each is in the game's own data, so it is
-  // the same in every mod: of every corvette in its 'corvette' (roaming, Fleet Battle) and 'escortFrigate' (escorts that
-  // hold station) slots, the nimblest half roam (with any that are just as nimble as the last of them), the rest hold.
-  // Ships of those slots that are not corvettes (a frigate escort) stay where the table put them. Null where there is
-  // nothing to share out: the slots are used as the table has them. Fleet Battle only for now (user 2026-12-09: Flash
-  // Action's and Deep Strike's escorts wait for those modes' own reviews).
-  corvetteSplit(f) {
-    if (corvetteSplits.has(f)) return corvetteSplits.get(f);
-    let split = null;
-    const roam = f.ships?.corvette || [],
-      hold = f.ships?.escortFrigate || [];
-    if (roam.length && hold.length) {
-      const seen = new Set(),
-        all = [];
-      for (const e of [...roam, ...hold]) {
+  // What each of a side's corvettes does in a Fleet Battle: `roam` (they fly about it and make the focus-fire runs) or
+  // `hold` (they fly a course, as the rest of the fleet does). No ship does both, and none is left to chance. The ship's
+  // own speed and turn rate decide, so it is the same in every mod: those about as nimble as the side's nimblest roam.
+  // Where a mod's numbers go against what a ship is, its row says so (sffactions.js `roles`: `roam`, `hold`). The ships
+  // looked at are the row's `corvette` slot and the corvettes of its `escortFrigate` slot. Fleet Battle only (user
+  // 2026-12-09: Flash Action's and Deep Strike's escorts wait for those modes' own reviews).
+  corvetteJobs(f) {
+    if (corvetteShares.has(f)) return corvetteShares.get(f);
+    const roam = [],
+      hold = [],
+      seen = new Set(),
+      all = [];
+    for (const slot of ['corvette', 'escortFrigate'])
+      for (const e of f.ships?.[slot] || []) {
         const n = entryName(e),
           t = db.type(n);
-        if (!t || !isCorvette(t) || seen.has(n)) continue;
+        if (!t || seen.has(n) || (slot === 'escortFrigate' && !isCorvette(t))) continue;
         seen.add(n);
-        all.push({ n, a: agility(t) });
+        all.push({ e: slot === 'corvette' ? e : n, n, a: agility(t) });
       }
-      all.sort((x, y) => y.a - x.a || (x.n < y.n ? -1 : 1));
-      if (all.length >= 2 && all[0].a > all[all.length - 1].a) {
-        let k = Math.max(1, Math.floor(all.length / 2));
-        while (k < all.length && all[k].a === all[k - 1].a) k++;
-        const fast = new Set(all.slice(0, k).map(x => x.n)),
-          slow = new Set(all.slice(k).map(x => x.n));
-        // (each keeps its weight from the slot it is now in, if the table listed it there)
-        const pick = (names, own) => [...names].map(n => own.find(e => entryName(e) === n) || n);
-        const others = list => list.filter(e => !seen.has(entryName(e)));
-        const corvette = [...pick(fast, roam), ...others(roam)],
-          escortFrigate = [...pick(slow, hold), ...others(hold)];
-        if (corvette.length && escortFrigate.length) split = { corvette, escortFrigate };
-      }
+    const named = k => new Set(f.corvettes?.[k] || []),
+      roams = named('roam'),
+      holds = named('hold');
+    const best = Math.max(0, ...all.filter(x => !holds.has(x.n)).map(x => x.a));
+    for (const x of all) (roams.has(x.n) || (!holds.has(x.n) && x.a >= NIMBLE * best) ? roam : hold).push(x.e);
+    // (every one as nimble as the next: the row's battle-line corvette flies the line, the others roam)
+    if (!hold.length && roam.length > 1) {
+      const i = roam.findIndex(e => entryName(e) === f.cruiser);
+      if (i >= 0) hold.push(...roam.splice(i, 1));
     }
-    corvetteSplits.set(f, split);
-    return split;
+    const jobs = { roam, hold };
+    corvetteShares.set(f, jobs);
+    return jobs;
+  },
+
+  // The battle line's corvette for one course (sffleetbattle.js bf2ClassType): the row's own (its `line`), unless that one
+  // roams: then one of those that hold.
+  lineCorvette(f) {
+    const { roam, hold } = this.corvetteJobs(f);
+    if (hold.length && roam.some(e => entryName(e) === f.cruiser)) return pickShip({ ships: { corvette: hold } }, 'corvette');
+    return f.cruiser;
   },
 
   // The first ship of a slot (or its older single field): whether the slot has anything at all.
@@ -112,9 +119,7 @@ export const fleetMethods = {
 
   // The largest hull of a slot's ships, for laying out lanes before the pick is made.
   slotHull(f, slot) {
-    // (corvettes as they are shared out between roaming and holding: corvetteSplit)
-    const split = this.kind === 'bf2_fleet_battle' && slot === 'corvette' && this.corvetteSplit(f);
-    const names = ((split && split[slot]) || f.ships?.[slot] || []).map(entryName);
+    const names = (f.ships?.[slot] || []).map(entryName);
     if (!names.length && f[SLOT_FALLBACK[slot]]) names.push(f[SLOT_FALLBACK[slot]]);
     let best = null;
     for (const h of names.map(n => this.hullOf(n)).filter(Boolean))
@@ -260,7 +265,11 @@ export const fleetMethods = {
       spanZ = Math.max(800, (this.bf2Clearance || 1200) - 350);
     // Each squadron starts from a height of its own, so they come in at every level.
     const level = ++st.waveZSeq % 5;
+    // (a pilot who comes in with the battle: by one of their own ships, where there is a place)
+    const first = pilot && this.openingUntil > w.time ? (st.openingPilots = (st.openingPilots || 0) + 1) - 1 : -1;
     return this.safestPoint(st, k => {
+      const by = first >= 0 && k < LAUNCH_TRIES / 2 ? this.bf2OpeningPoint(st, first, k) : null;
+      if (by) return by;
       if (near) {
         const a = Math.atan2(cy - near.y, cx - near.x) + (simRandom() - 0.5) * (1.6 + k * 0.15),
           d = (near.hitA || 500) + 2600;

@@ -8,6 +8,7 @@ import { skillOf } from './sfdifficulty.js';
 import { localOdds, pairBusy } from './sfdogfightai.js';
 import { DS_STRIKE_HITS } from './sfdeepstrike.js';
 import { sfSquadsPerSide } from './sfmodes.js';
+import { spreadSquad } from './sfsquadlayout.js';
 import { ELITE_BP_COST, normalizeSquadStats, strikeWeight } from './sfstats.js';
 
 // How long a commander keeps a squadron on a reinforce or hunt order before it may send it elsewhere.
@@ -64,7 +65,8 @@ export const aiMethods = {
   // `near`: a Fleet Battle wave jumps in a few thousand units from this ship, facing it, instead of anywhere.
   // Bombers come only as a strike, an event: they fly for the side's commander, so they take no AI pilot's seat, and
   // what they do earns no pilot Battle Points or score.
-  spawnAiWave(st, bomber = false, count = 1, near = null) {
+  // `hold`: seconds the wave waits in hyperspace first.
+  spawnAiWave(st, bomber = false, count = 1, near = null, hold = 0) {
     const pool = bomber ? st.fleet.aiBombers : st.fleet.aiFighters;
     const valid = pool.map(n => db.type(n)).filter(Boolean);
     if (!valid.length || !st.owner) return [];
@@ -109,9 +111,10 @@ export const aiMethods = {
       const sq = this.world.spawn(t, pilot, at.x, at.y, at.heading);
       if (!sq) continue;
       normalizeSquadStats(sq, !!heroEntry);
+      spreadSquad(sq);
       for (const f of sq.isSquad ? sq.fighters : [sq]) f.z = at.z + (simRandom() - 0.5) * 40;
       // all squadrons jump in via EaW's native hyperspace jump-in.
-      this.jumpIn(sq);
+      this.jumpIn(sq, { hold });
       if (heroEntry) {
         st.heroActives.push(sq);
         this.world.onEvent('sfPhaseBanner', {

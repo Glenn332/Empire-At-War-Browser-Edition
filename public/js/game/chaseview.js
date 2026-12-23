@@ -19,7 +19,16 @@ const FEEL = 1.3;
 // The chase view in the Starfighter modes: how fast it comes round after the craft (a second), also on boost, how far
 // behind it can be left (radians), and how far it leans into a turn. The lean is on a spring, so it swings a little
 // past and settles.
-const WEIGHTY = { follow: 8.2, boost: 6, yaw: 0.27, pitch: 0.18, lean: 0.11, stiff: 60, damp: 9.5 };
+const WEIGHTY = { follow: 8.2, boost: 6, yaw: 0.14, pitch: 0.09, lean: 0.14, stiff: 60, damp: 9.5 };
+// Where the craft sits in the chase view of the Starfighter modes. The view looks at the place its guns meet, `meet` ahead
+// of the nose, from `lift` of the camera's distance above it, so the craft is low in the frame and the middle is clear. In
+// a turn the camera slides to the inside of it (`slide` of its distance at full stick, at `pace` a second), so the craft
+// drifts to the outside and the view opens up where it is going. In a climb or dive the view already comes round late, and
+// `dive` takes some of that back, so the craft stays between the reticle and the bottom of the screen.
+const FRAME = { meet: 600, lift: 0.2, slide: 0.15, dive: -0.04, pace: 7 };
+// How far speed, a boost and speeding up widen the Starfighter chase view (degrees) and pull it back (units). A boost is a
+// kick that eases: the craft keeps most of its size.
+const SURGE = { fov: { speed: 4, boost: 5, accel: 3 }, pull: { speed: 3, boost: 5, accel: 4 } };
 // In the Starfighter modes the chase view has a harder time keeping up the faster the craft goes: none at SLOW_AT, up to
 // `most` more (40%: it takes that much longer to come round, can fall that much further behind, and is pulled that
 // much further back as the craft speeds up) at FAST_AT and over. A sharp turn at a crawl is followed closely; one at
@@ -234,8 +243,9 @@ export class ChaseView {
     if (this.baseFov && cam.updateProjectionMatrix) {
       const isFlight = this.on && isFlightView(this.mode),
         cine = isFlight && this.mode.startsWith('cine');
+      const widen = world?.starfighterMode ? SURGE.fov : { speed: 10, boost: 16, accel: 8 };
       const targetFov = isFlight && !cine
-        ? this.baseFov - 4 + (this.speedNorm * 10 + this.boosting * 16 + this.accelNorm * 8 + (this.skim || 0) * 4) * FEEL
+        ? this.baseFov - 4 + (this.speedNorm * widen.speed + this.boosting * widen.boost + this.accelNorm * widen.accel + (this.skim || 0) * 4) * FEEL
         : this.baseFov;
       const targetNear = isFlight ? (this.cockpitBlend > 0.5 ? 0.12 : this.hullBlend > 0.05 ? 0.25 : cine ? 0.5 : 1.5) : this.baseNear;
       const projLerp = this.paused ? 0 : Math.min(1, 1 - Math.exp(-11 * dtReal));
@@ -372,14 +382,16 @@ export class ChaseView {
         sy = Math.sin(eyeYaw),
         cop = Math.cos(orbPitch),
         sop = Math.sin(orbPitch);
-      const accelPull = (this.accelNorm * 14 * (this.lagK || 1) + this.boosting * 20 + (this.speedNorm - 0.5) * 8) * FEEL;
+      const back = weighty ? SURGE.pull : { speed: 8, boost: 20, accel: 14 };
+      const accelPull = (this.accelNorm * back.accel * (this.lagK || 1) + this.boosting * back.boost + (this.speedNorm - 0.5) * back.speed) * FEEL;
       const orbDist = Math.max(this.dist * (0.82 + 0.32 * this.behindBlend) + accelPull, this.size * 3.1);
       const isPaused = !!this.paused;
       const shake = isPaused ? 0 : this.boosting > 0.15 ? (this.boosting - 0.15) * 0.14 : 0;
       const shX = shake ? Math.sin(now * 0.045) * shake : 0;
       const shZ = shake ? Math.cos(now * 0.058) * shake : 0;
-      const lift = (this.centerZOffset || 0) + this.height * 0.92;
+      const lift = (this.centerZOffset || 0) + (weighty ? Math.max(this.height * 0.92, orbDist * FRAME.lift) : this.height * 0.92);
       _eye.set(p.x - cy * cop * orbDist + shX + cu.x * lift, p.y - sy * cop * orbDist + cu.y * lift, p.z - sop * orbDist + shZ + cu.z * lift);
+      if (weighty) this.slideInto(isPaused ? null : fp, dtReal, orbDist * (1 - this.behindBlend), _eye);
       // The chase camera stays outside capital ships, space stations, turrets and rocks (the map's decorations too): it
       // comes in along its line to the craft at once when something is in the way, and goes back out smoothly.
       if (world && typeof world.meshStepNormal === 'function' && world.units) {
@@ -413,7 +425,12 @@ export class ChaseView {
         }
       }
       if (floor) _eye.z = Math.max(_eye.z, floor(_eye.x, _eye.y));
-      _at.set(p.x + cy * cop * orbDist * 2.2, p.y + sy * cop * orbDist * 2.2, p.z + sop * orbDist * 2.2);
+      if (weighty) {
+        const lookH = fp.heading + yawOff,
+          lookP = fp.pitch + (1 - cpSmooth) * this.freePitch;
+        _at.set(p.x + Math.cos(lookH) * Math.cos(lookP) * FRAME.meet, p.y + Math.sin(lookH) * Math.cos(lookP) * FRAME.meet, p.z + Math.sin(lookP) * FRAME.meet);
+        this.bankDrawn(world, isPaused ? null : fp, dtReal);
+      } else _at.set(p.x + cy * cop * orbDist * 2.2, p.y + sy * cop * orbDist * 2.2, p.z + sop * orbDist * 2.2);
 
       // Exiting Battlefront mode: roll-continuous slerp back to RTS Battle View (zero roll snap.).
       if (!this.on && this.hasLastFlight) {
@@ -582,4 +599,4 @@ export class ChaseView {
   }
 }
 
-mixin(ChaseView, chaseMethods({ LOOK, FEEL, WEIGHTY, _box, _fwd, _up, _right, _drawn, _shipQ, _xAxis, _cineUp, _h1, _h2, _cEye, _cUp, _cQ }));
+mixin(ChaseView, chaseMethods({ LOOK, FEEL, WEIGHTY, FRAME, _box, _fwd, _up, _right, _drawn, _shipQ, _xAxis, _cineUp, _h1, _h2, _cEye, _cUp, _cQ }));

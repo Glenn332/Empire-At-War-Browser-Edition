@@ -10,9 +10,10 @@
 import { simRandom } from './simrandom.js';
 import { HYPER } from './sim.js';
 import { stationEnding, stationTick } from './sfstationending.js';
+import { FLEET_ENDING } from './sfshots.js';
+import { travelOf } from './sfarrival.js';
 
 const FLASH_TIME = 4.5;
-const FLEET_TIME = 16;
 const STRIKE_TIME = 12;
 const ESCAPE_TIME = 11;
 const RETREAT_TIME = 16;
@@ -46,13 +47,12 @@ export const endingMethods = {
     const E = (this.ending = { time: 0, duration: FLASH_TIME, cues: [], burning: [] });
     const out = { winText: 'ENEMY FLEET DESTROYED', loseText: 'OUR FLEET WAS DESTROYED', shots: [] };
     if (loseSt) this.rules.ending(this, E, out, winSt, loseSt);
-    if (!out.shots.length) this.flagshipEnding(E, out, loseSt);
+    if (!out.shots.length && !out.acts) this.flagshipEnding(E, out, loseSt);
     // A ship a camera turns to is already burning when it does, BURN_AHEAD before (or from the start): its fires never
-    // come on in front of the camera. (A slide along the line shows each ship it passes from its start.)
+    // come on in front of the camera.
     const shown = new Map();
     for (const s of out.shots) {
       if (s.unit && !(shown.get(s.unit) <= s.at)) shown.set(s.unit, s.at);
-      if (s.style === 'dolly') for (const c of E.cues) if (c.burn && c.at < (s.until ?? 6) && !(shown.get(c.unit) <= s.at)) shown.set(c.unit, s.at);
     }
     for (const c of E.cues) {
       const at = shown.get(c.unit);
@@ -156,115 +156,69 @@ export const endingMethods = {
     return null;
   },
 
-  // Half of the losing ships are lost, and the rest run, at times dealt out over the whole scene. The cameras watch the
-  // two in turn, the biggest of them last.
+  // Won on tickets, half of the losing fleet is lost and the other half jumps out. On time, all of it jumps out. `acts`
+  // lists what each ship does, and each side's cutscene is made from it (sfshots.js endingBeats). `at` is when the ship
+  // is gone. One that leaves sets out as long before that as it takes to go (sfarrival.js).
   fleetEnding(E, out, loseSt, winSt = null) {
     this.story = null;
+    out.acts = [];
     const all = (loseSt.lanes || []).flatMap(l => l.ships).filter(u => u && !u.dead);
     // A ship still on its way in turns back before it arrives.
     for (const u of all) if (u.hyper && !u.hyper.shown) this.world.leaveMap(u);
-    const ships = shuffle(all.filter(u => !u.dead && !u.hyper?.out));
-    if (this.endReason === 'time') {
+    const ships = shuffle(all.filter(u => !u.dead && !u.hyper?.out)),
+      onTime = this.endReason === 'time';
+    if (onTime) {
       out.winText = 'ENEMY FLEET RETREATING';
       out.loseText = 'OUR FLEET IS RETREATING';
     }
-    if (!ships.length) return;
-    E.duration = FLEET_TIME;
-    // The time of the k-th of `count` events, from `from` to `to` seconds in, a little irregular.
-    const when = (k, count, from, to) => from + ((k + between(0.15, 0.85)) / count) * (to - from);
-    const shot = (list, at, until, side) => {
-      const u = list.filter(q => q.sfEndAt > at + 1 && q.sfEndAt < until - 0.8).sort((a, b) => sizeOf(b) - sizeOf(a))[0];
-      if (u) out.shots.push({ at, unit: u, radius: sizeOf(u), side });
-    };
-    const burns = (list, from, to) =>
-      list.forEach((u, k) => {
-        const blow = when(k, list.length, from, to),
-          burn = Math.min(sizeOf(u) > 3000 ? 6 : 3.5, blow - 0.1);
-        E.cues.push({ at: blow - burn, unit: u, burn });
-        u.sfEndAt = blow;
-      });
+    E.duration = FLEET_ENDING;
     for (const u of ships) if (u.sfFlight) u.sfFlight.departAt = 0;
-    if (this.endReason === 'time') {
-      // Out of time: the side with fewer tickets jumps away, its command ship last. Only a ship already breaking up is lost.
-      const lost = ships.filter(u => u.sfDoom),
-        gone = ships.filter(u => !u.sfDoom).sort((a, b) => (a.sfSlot?.cls === 'command' ? 1 : 0) - (b.sfSlot?.cls === 'command' ? 1 : 0) || sizeOf(a) - sizeOf(b));
-      burns(lost, 1.2, FLEET_TIME - 4);
-      gone.forEach((u, k) => {
-        u.sfEndAt = k === gone.length - 1 ? FLEET_TIME - 3.4 : when(k, gone.length - 1, 1.2, FLEET_TIME - 4.5);
-        E.cues.push({ at: u.sfEndAt, unit: u, jump: true });
-      });
-      shot(lost.length ? lost : gone, 0, 4.5, 0.65);
-      shot(gone, 4.5, 8.5, -0.6);
-      const last = gone[gone.length - 1] || lost[lost.length - 1];
-      out.shots.push({ at: out.shots.length ? FLEET_TIME - 5 : 0, unit: last, radius: sizeOf(last), side: -0.7 });
-      return;
-    }
-    // The command ship is lost in any case, at the very end; a ship already breaking up is one of the half.
-    const rank = u => (u.sfSlot?.cls === 'command' ? 0 : u.sfDoom ? 1 : u.sfCrippled || u.sfFlight?.departAt ? 3 : 2);
+    const act = (unit, at, kind) => {
+      unit.sfEndAt = at;
+      out.acts.push({ unit, at, kind });
+    };
+    const lose = (u, at, kind) => {
+      const burn = Math.min(sizeOf(u) > 3000 ? 6 : 3.5, at - 0.1);
+      E.cues.push({ at: at - burn, unit: u, burn });
+      act(u, at, kind);
+    };
+    const leave = (u, at, kind) => {
+      E.cues.push({ at: Math.max(0, at - travelOf(u).leaves), unit: u, jump: true });
+      act(u, at, kind);
+    };
+    // The time of the k-th of `count`, from `from` to `to` seconds in, a little irregular.
+    const when = (k, count, from, to) => from + ((k + between(0.15, 0.85)) / count) * (to - from);
+    const cmd = u => (u.sfSlot?.cls === 'command' ? 1 : 0),
+      bigLast = (a, b) => cmd(a) - cmd(b) || sizeOf(a) - sizeOf(b);
+    // On tickets the command ship is always lost. A ship already breaking up is lost either way.
+    const rank = u => (!onTime && cmd(u) ? 0 : u.sfDoom ? 1 : onTime || u.sfCrippled || u.sfFlight?.departAt ? 3 : 2);
     ships.sort((a, b) => rank(a) - rank(b));
-    const n = Math.ceil(ships.length / 2);
-    const lost = ships.slice(0, n).sort((a, b) => (a.sfSlot?.cls === 'command' ? 1 : 0) - (b.sfSlot?.cls === 'command' ? 1 : 0) || sizeOf(a) - sizeOf(b));
-    const gone = ships.slice(n).sort((a, b) => sizeOf(a) - sizeOf(b));
-    lost.forEach((u, k) => {
-      const blow = k === lost.length - 1 ? FLEET_TIME - 3.4 : when(k, lost.length - 1, 1.6, FLEET_TIME - 4);
-      const burn = Math.min(sizeOf(u) > 3000 ? 6 : 3.5, blow - 0.1);
-      E.cues.push({ at: blow - burn, unit: u, burn });
-      u.sfEndAt = blow;
-    });
-    gone.forEach((u, k) => {
-      u.sfEndAt = when(k, gone.length, 1.2, FLEET_TIME - 3.2);
-      E.cues.push({ at: u.sfEndAt, unit: u, jump: true });
-    });
-    this.fleetEndingShots(out, lost, gone, winSt);
-  },
-
-  // The Fleet Battle ending's four beats (cameras only; the ships do what the cues above say): a slow slide along the
-  // losing line as its ships break up; one of its ships jumping away, from just behind it; a crane up and away from
-  // its last loss, the biggest; and the winners' fighters over the wrecks as the camera pulls out over the whole battle.
-  // Each beat falls back to the ships there are.
-  fleetEndingShots(out, lost, gone, winSt) {
-    const at = u => ({ x: u.x, y: u.y, z: u.z || 0, heading: u.heading || 0 }),
-      last = lost[lost.length - 1];
-    // 1. the line breaking (0-5 s): from the first ship to break to the farthest of those that follow it
-    const early = lost.filter(u => u !== last && u.sfEndAt < 6).sort((a, b) => a.sfEndAt - b.sfEndAt);
-    if (early.length >= 2) {
-      const a = at(early[0]),
-        b = early.reduce((f, q) => (Math.hypot(q.x - a.x, q.y - a.y) > Math.hypot(f.x - a.x, f.y - a.y) ? q : f), early[0]);
-      const len = Math.hypot(b.x - a.x, b.y - a.y);
-      if (len > 1200) out.shots.push({ at: 0, style: 'dolly', a, b: at(b), off: Math.max(1800, Math.min(4500, len * 0.5)), side: 0.65, radius: 1 });
-    }
-    if (!out.shots.length) {
-      const u = (early[0] || lost[0] || gone[0]);
-      if (u) out.shots.push({ at: 0, unit: u, radius: sizeOf(u), side: 0.65 });
-    }
-    // 2. the escape (5-8.5 s): just behind a ship that jumps in that time, looking along its way out
-    const runner = gone.filter(u => u.sfEndAt > 6 && u.sfEndAt < 8.5).sort((a, b) => sizeOf(b) - sizeOf(a))[0];
-    if (runner) {
-      const h = runner.heading || 0;
-      out.shots.push({ at: 5, unit: runner, style: 'shoulder', look: { x: runner.x + Math.cos(h) * 9000, y: runner.y + Math.sin(h) * 9000, z: runner.z || 0 }, radius: sizeOf(runner), side: 0.5 });
-    } else {
-      const u = lost.filter(q => q !== last && q.sfEndAt > 6 && q.sfEndAt < 8.5).sort((a, b) => sizeOf(b) - sizeOf(a))[0];
-      if (u) out.shots.push({ at: 5, unit: u, radius: sizeOf(u), side: -0.6 });
-    }
-    // 3. the big loss (8.5-13 s): craning up and away as it goes
-    if (last) out.shots.push({ at: 8.5, unit: last, style: 'crane', radius: sizeOf(last), side: -0.7 });
-    // 4. the winners (13-16 s): from low over the wreck, pulling out and up over the whole battle
-    const w = this.world,
-      cx = (w.min.x + w.max.x) / 2,
-      cy = (w.min.y + w.max.y) / 2,
-      from = last ? at(last) : { x: cx, y: cy, z: 0 },
-      wide = Math.max(w.max.x - w.min.x, w.max.y - w.min.y);
-    const home = winSt?.stageAnchor || { x: cx, y: cy },
-      dx = from.x - home.x,
-      dy = from.y - home.y,
-      dl = Math.hypot(dx, dy) || 1;
-    out.shots.push({
-      at: FLEET_TIME - 3,
-      style: 'push',
-      from: { x: from.x - (dx / dl) * 1500, y: from.y - (dy / dl) * 1500, z: from.z + 600 },
-      to: { x: from.x - (dx / dl) * wide * 0.25, y: from.y - (dy / dl) * wide * 0.25, z: from.z + wide * 0.12 },
-      look: from,
-      radius: 1
+    const n = onTime ? ships.filter(u => u.sfDoom).length : Math.ceil(ships.length / 2),
+      lost = ships.slice(0, n).sort(bigLast),
+      gone = ships.slice(n).sort(bigLast);
+    if (!onTime && lost.length) lose(lost.pop(), 12, 'last');
+    // (a large one goes first, soon after the cameras turn to it)
+    if (lost.length) lose(lost.splice(Math.floor(lost.length * 0.7), 1)[0], 5.4, 'lost');
+    lost.forEach((u, k) => lose(u, when(k, lost.length, 3.2, 10.5), 'lost'));
+    // The biggest ship with a clear way out leaves last (on time, the command ship). The next biggest leaves earlier, and
+    // the winners watch it go.
+    const clear = () => {
+      for (let i = gone.length - 1; i >= 0; i--) if (this.jumpClear(gone[i], gone[i].heading || 0)) return gone.splice(i, 1)[0];
+      return gone.pop();
+    };
+    if (gone.length) leave(cmd(gone[gone.length - 1]) ? gone.pop() : clear(), travelOf().slow ? 17.6 : 15.8, 'final');
+    if (onTime && gone.length > 1) leave(clear(), 12.4, 'late');
+    // (one that goes slowly through a portal is watched until it is gone)
+    if (gone.length) leave(clear(), travelOf().slow ? 10.3 : 9.2, 'runner');
+    gone.forEach((u, k) => leave(u, when(k, gone.length, 5, 12), 'gone'));
+    // Their starfighters jump out a squadron at a time, the pilots' own last.
+    const squads = this.world.squads.filter(q => !q.dead && q.player?.team === loseSt.team);
+    for (const q of squads) for (const f of [...q.fighters]) if (!f.dead && f.hyper && !f.hyper.shown) this.world.leaveMap(f);
+    const flying = shuffle(squads.filter(q => !q.dead && q.fighters.some(f => !f.dead && !f.hyper?.out)));
+    flying.sort((a, b) => (a.player?.human ? 1 : 0) - (b.player?.human ? 1 : 0));
+    flying.forEach((q, k) => {
+      const at = when(k, flying.length, 13, 16.2) - travelOf(q.fighters[0]).leaves;
+      q.fighters.forEach((f, i) => !f.dead && !f.hyper?.out && E.cues.push({ at: at + i * 0.12, unit: f, jump: true }));
     });
   },
 
@@ -291,18 +245,19 @@ export const endingMethods = {
     for (const q of mine) for (const f of [...q.fighters]) if (!f.dead && f.hyper && !f.hyper.shown) this.world.leaveMap(f);
     const squads = mine.filter(q => !q.dead && q.fighters.some(f => !f.dead && !f.hyper?.out));
     squads.forEach((sq, k) => {
-      const at = 1.5 + (k / Math.max(1, squads.length)) * 5.5;
+      // (a craft gathers way before it is gone: each squadron sets out early enough to be seen going)
+      const at = 0.2 + (k / Math.max(1, squads.length)) * 4;
       sq.fighters.forEach((f, i) => {
         if (!f.dead && !f.hyper?.out) E.cues.push({ at: at + i * 0.12, unit: f, jump: true });
       });
       if (k === 0 || k === Math.floor(squads.length / 2))
-        out.shots.push({ at: k === 0 ? 0 : Math.max(2.5, at - 1.2), unit: sq.fighters.find(f => !f.dead && !f.hyper?.out), radius: 45, side: k === 0 ? 0.8 : -0.75, follow: true });
+        out.shots.push({ at: k === 0 ? 0 : Math.max(4.2, at + 1.8), unit: sq.fighters.find(f => !f.dead && !f.hyper?.out), radius: 45, side: k === 0 ? 0.8 : -0.75, follow: true });
     });
     if (convoy) {
       const ahead = u => u.sfFlight?.along || 0,
         up = u => u && !u.dead && !u.hyper,
         ships = [...winSt.transports.filter(up).sort((a, b) => ahead(b) - ahead(a)), ...winSt.escorts.filter(up)];
-      ships.forEach((u, k) => E.cues.push({ at: STRIKE_TIME - 5 + (k / Math.max(1, ships.length - 1)) * 2, unit: u, jump: true }));
+      ships.forEach((u, k) => E.cues.push({ at: STRIKE_TIME - 1.5 - travelOf(u).leaves + (k / Math.max(1, ships.length - 1) - 1) * 2, unit: u, jump: true }));
       if (ships[0]) out.shots.push({ at: squads.length ? STRIKE_TIME - 6 : 0, unit: ships[0], radius: sizeOf(ships[0]) * 2.2, side: 0.75 });
       return;
     }
@@ -323,11 +278,12 @@ export const endingMethods = {
     out.loseText = convoy ? 'THE CONVOY ESCAPED' : 'THE FLAGSHIP ESCAPED';
     E.duration = ESCAPE_TIME;
     const all = convoy ? [...main, ...guards] : [...guards, ...main];
-    const step = Math.min(1.3, 5.5 / Math.max(1, all.length - 1));
-    all.forEach((u, k) => E.cues.push({ at: 2.4 + k * step, unit: u, jump: true }));
+    const step = Math.min(1.3, 5.5 / Math.max(1, all.length - 1)),
+      from = 0.4; // (they gather way before they are gone, and the last must go before the scene ends)
+    all.forEach((u, k) => E.cues.push({ at: from + k * step, unit: u, jump: true }));
     const last = main[main.length - 1];
     out.shots.push({ at: 0, unit: main[0], radius: sizeOf(main[0]) * (convoy ? 2.2 : 1), side: 0.7 });
-    if (last !== main[0]) out.shots.push({ at: Math.max(3.2, 2.4 + (main.length - 1) * step - 1.6), unit: last, radius: sizeOf(last) * 2.2, side: -0.7 });
+    if (last !== main[0]) out.shots.push({ at: Math.max(4.6, from + (main.length - 1) * step + 1), unit: last, radius: sizeOf(last) * 2.2, side: -0.7 });
     return true;
   },
 

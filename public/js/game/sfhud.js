@@ -14,6 +14,7 @@ import { TURN_AT_SPEED } from './sfdefs.js';
 import { CINE_SHOTS } from './sfcinecams.js';
 import { HARDCORE } from './sfhardcore.js';
 import { MISSILE_LEAD } from './sfcockpitscopes.js';
+import { drawHealthTicks, drawTailMark } from './sfreticle.js';
 import { AT_SLACK, shownAt } from './unitposes.js';
 
 const _v = new THREE.Vector3();
@@ -347,6 +348,9 @@ function drawRadarFrame(ctx, rcx, rcy, rad, uiScale) {
   ctx.fill();
 }
 
+// How long the mark of a kill stays on the reticle (ms).
+const KILL_MARK = 600;
+
 export class BattlefrontHUD {
   constructor() {
     this.canvas = null;
@@ -378,7 +382,7 @@ export class BattlefrontHUD {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (d?.kill) {
       this.hitKind = 'kill';
-      this.hitUntil = now + 420;
+      this.hitUntil = now + KILL_MARK;
       this.killUntil = now + 1800;
       this.killName = (d.name || 'TARGET').replace(/_/g, ' ').toUpperCase();
     } else {
@@ -527,18 +531,38 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
 
     // Cinematic Phase Transition Cutscene: all flight UI off, clean widescreen letterbox + title only.
     if (state.cutsceneOnly) {
-      const barH = Math.round(height * 0.11);
+      const barH = Math.round(height * 0.11),
+        sc = state.scene,
+        inBy = Math.round(barH * (sc ? sc.bars : 1));
       ctx.save();
+      // (a Fleet Battle's scenes come up from black and end on the flash of the pilot's jump: sfscene.js)
+      if (sc?.black > 0) {
+        ctx.fillStyle = `rgba(0, 0, 0, ${sc.black.toFixed(3)})`;
+        ctx.fillRect(0, 0, width, height);
+      }
+      if (sc?.flash > 0) {
+        ctx.fillStyle = `rgba(206, 228, 255, ${sc.flash.toFixed(3)})`;
+        ctx.fillRect(0, 0, width, height);
+        this.jumpFlash = { at: performance.now(), k: sc.flash };
+      } else this.jumpFlash = null;
       ctx.fillStyle = '#000000';
-      ctx.fillRect(0, 0, width, barH);
-      ctx.fillRect(0, height - barH, width, barH);
-      if (state.sfBanner) {
+      ctx.fillRect(0, 0, width, inBy);
+      ctx.fillRect(0, height - inBy, width, inBy);
+      if (sc?.caption?.a > 0) {
+        ctx.textAlign = 'center';
+        ctx.globalAlpha = sc.caption.a;
+        ctx.fillStyle = sc.caption.foe ? '#ff9a8a' : '#9fdcff';
+        drawFit(ctx, sc.caption.text, cx, height - barH * 0.42, width * 0.9, 16 * uiScale, FONT_UI);
+      }
+      ctx.globalAlpha = sc?.title ?? 1;
+      if (state.sfBanner?.title && ctx.globalAlpha > 0) {
         ctx.textAlign = 'center';
         ctx.fillStyle = '#ffd87a';
         drawFit(ctx, state.sfBanner.title, cx, height - barH * 0.55, width * 0.9, 20 * uiScale, FONT_UI);
         ctx.fillStyle = '#cdeeff';
         drawFit(ctx, state.sfBanner.subtitle, cx, height - barH * 0.24, width * 0.9, 11.5 * uiScale, FONT_MONO);
       }
+      ctx.globalAlpha = 1;
       if (state.skipHint) {
         ctx.textAlign = 'right';
         ctx.font = `bold ${Math.round(9.5 * uiScale)}px ${FONT_MONO}`;
@@ -547,6 +571,14 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
       }
       ctx.restore();
       return;
+    }
+    // The flash at the end of an opening fades over the pilot's own jump.
+    if (this.jumpFlash) {
+      const a = this.jumpFlash.k * (1 - (performance.now() - this.jumpFlash.at) / 450);
+      if (a > 0) {
+        ctx.fillStyle = `rgba(206, 228, 255, ${a.toFixed(3)})`;
+        ctx.fillRect(0, 0, width, height);
+      } else this.jumpFlash = null;
     }
 
     // 0. Sleek peripheral boost ignition & acceleration lens rim (cool-blue glow + subtle chromatic speed-edge shimmer)
@@ -766,9 +798,9 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
         ctx.textAlign = 'center';
         ctx.font = `bold ${Math.round(10.5 * uiScale)}px ${FONT_UI}`;
         ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
-        ctx.fillText('BLASTERS OVERHEATED', cx + 1, cy + 70 * uiScale + 1);
+        ctx.fillText('BLASTERS OVERHEATED', cx + 1, cy + 82 * uiScale + 1);
         ctx.fillStyle = color;
-        ctx.fillText('BLASTERS OVERHEATED', cx, cy + 70 * uiScale);
+        ctx.fillText('BLASTERS OVERHEATED', cx, cy + 82 * uiScale);
         ctx.textAlign = 'left';
       }
     }
@@ -789,6 +821,10 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
       ctx.arc(cx, cy, r, from - span * state.altCharge, from);
       ctx.stroke();
     }
+
+    // The craft's own shields and hull under the reticle (not in Hardcore, sfhardcore.js; the cockpit has them on its dash)
+    if (!hideHud && !inHyperspace && fighter && world?.starfighterMode && !state.hardcore && cockpitBlend < 0.5)
+      drawHealthTicks(ctx, (this.healthTicks ||= {}), fighter, { cx, cy, scale: uiScale, now: nowDmg });
 
     // 1a. Paused badge (top-center): Native EaW olive-gold beveled command plaque
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -900,26 +936,14 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
         ctx.restore();
       }
 
-      // (ii) ENEMY ON YOUR SIX: Lower-central FOV below reticle (amber rear-threat bracket, never collides with missile alert)
-      if (threatOnSix) {
-        const pulse = 0.62 + 0.38 * Math.sin(nowMs * 0.014);
-        const label = 'ENEMY ON YOUR SIX';
-        ctx.font = `bold ${Math.round(11 * uiScale)}px ${FONT_UI}`;
-        const bw = Math.max(164 * uiScale, ctx.measureText(label).width + 20 * uiScale);
-        const bh = 22 * uiScale;
-        const bx = cx - bw * 0.5;
-        const by = Math.min(height - 150 * uiScale, cy + 92 * uiScale);
-        ctx.save();
-        ctx.fillStyle = `rgba(48, 24, 6, ${(0.78 * pulse).toFixed(2)})`;
-        ctx.fillRect(bx, by, bw, bh);
-        ctx.strokeStyle = `rgba(255, 168, 52, ${pulse.toFixed(2)})`;
-        ctx.lineWidth = 1.4;
-        ctx.strokeRect(bx, by, bw, bh);
-        ctx.textAlign = 'center';
-        ctx.fillStyle = `rgba(255, 224, 152, ${pulse.toFixed(2)})`;
-        ctx.fillText(label, cx, by + bh * 0.7);
-        ctx.textAlign = 'left';
-        ctx.restore();
+      // (ii) An enemy on the tail: a mark on that side of the reticle, with words the first time in a battle
+      if (threatOnSix && camera) {
+        if (this.tailWorld !== world) {
+          this.tailWorld = world;
+          this.tailMemo = {};
+        }
+        _proj.set(threatOnSix.x, threatOnSix.y, threatOnSix.z).applyMatrix4(camera.matrixWorldInverse);
+        drawTailMark(ctx, this.tailMemo, threatOnSix, _proj, { cx, cy, scale: uiScale, now: nowMs, font: FONT_UI, clear: !state.incomingMissile && !state.zEdge && !((state.oobTimer || 0) > 0) });
       }
 
       // The top or bottom of the battle reached: a brief amber note where the out-of-bounds countdown would be.
@@ -1056,6 +1080,12 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
         ctx.restore();
       }
 
+      // The plates of the craft's state stand over its card, the last one lowest, so the craft and the aim stay clear; in
+      // the cockpit, which has no card, they are under the reticle. Gives the plate's left edge and top.
+      const overCard = cockpitBlend < 0.5;
+      let plates = 0;
+      const plateAt = (wide, below) =>
+        overCard ? [width - 20 * uiScale - wide, height - (20 + 148 + 27 + 25 * plates++) * uiScale] : [cx - wide * 0.5, cy + below * uiScale];
       // (v-c) PROTECTED AFTER LAUNCH PILL
       if ((state.spawnProtectLeft || 0) > 0.05) {
         ctx.save();
@@ -1063,13 +1093,14 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
         ctx.font = `bold ${Math.round(10 * uiScale)}px ${FONT_MONO}`;
         const bw = ctx.measureText(spTxt).width + 22 * uiScale;
         ctx.fillStyle = 'rgba(8, 28, 44, 0.82)';
-        ctx.fillRect(cx - bw * 0.5, cy + 120 * uiScale, bw, 20 * uiScale);
+        const [px, py] = plateAt(bw, 120);
+        ctx.fillRect(px, py, bw, 20 * uiScale);
         ctx.strokeStyle = 'rgba(92, 242, 255, 0.75)';
         ctx.lineWidth = 1.1;
-        ctx.strokeRect(cx - bw * 0.5, cy + 120 * uiScale, bw, 20 * uiScale);
+        ctx.strokeRect(px, py, bw, 20 * uiScale);
         ctx.textAlign = 'center';
         ctx.fillStyle = '#8ef0ff';
-        ctx.fillText(spTxt, cx, cy + 134 * uiScale);
+        ctx.fillText(spTxt, px + bw * 0.5, py + 14 * uiScale);
         ctx.restore();
       }
 
@@ -1090,16 +1121,16 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
         const text = `[${key}] ` + parts.map(p => p.t).join('   ');
         ctx.font = `bold ${Math.round(10 * uiScale)}px ${FONT_MONO}`;
         const bw = ctx.measureText(text).width + 22 * uiScale,
-          by = cy + 148 * uiScale;
+          [px, by] = plateAt(bw, 148);
         const ready = parts.some(p => p.c === '#ffd86b'),
           on = parts.some(p => p.c === '#8ef0ff');
         ctx.fillStyle = 'rgba(8, 22, 34, 0.8)';
-        ctx.fillRect(cx - bw * 0.5, by, bw, 20 * uiScale);
+        ctx.fillRect(px, by, bw, 20 * uiScale);
         ctx.strokeStyle = on ? 'rgba(92, 242, 255, 0.75)' : ready ? 'rgba(255, 216, 107, 0.7)' : 'rgba(157, 180, 196, 0.45)';
         ctx.lineWidth = 1.1;
-        ctx.strokeRect(cx - bw * 0.5, by, bw, 20 * uiScale);
+        ctx.strokeRect(px, by, bw, 20 * uiScale);
         ctx.textAlign = 'left';
-        let x = cx - bw * 0.5 + 11 * uiScale;
+        let x = px + 11 * uiScale;
         ctx.fillStyle = '#e4f5ff';
         ctx.fillText(`[${key}] `, x, by + 14 * uiScale);
         x += ctx.measureText(`[${key}] `).width;
@@ -1119,13 +1150,14 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
         ctx.font = `bold ${Math.round(10.5 * uiScale)}px ${FONT_MONO}`;
         const bw = ctx.measureText(label).width + 24 * uiScale;
         ctx.fillStyle = 'rgba(8, 36, 52, 0.84)';
-        ctx.fillRect(cx - bw * 0.5, cy + 92 * uiScale, bw, 22 * uiScale);
+        const [px, py] = plateAt(bw, 92);
+        ctx.fillRect(px, py, bw, 22 * uiScale);
         ctx.strokeStyle = 'rgba(92, 242, 255, 0.75)';
         ctx.lineWidth = 1.2;
-        ctx.strokeRect(cx - bw * 0.5, cy + 92 * uiScale, bw, 22 * uiScale);
+        ctx.strokeRect(px, py, bw, 22 * uiScale);
         ctx.textAlign = 'center';
         ctx.fillStyle = '#7dff9c';
-        ctx.fillText(label, cx, cy + 107 * uiScale);
+        ctx.fillText(label, px + bw * 0.5, py + 15 * uiScale);
         ctx.restore();
       }
 
@@ -1350,15 +1382,18 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
 
     // 1b. Hit-marker X ticks & Kill Confirmation Banner
     if (nowMs < this.hitUntil) {
-      const alpha = Math.min(1, (this.hitUntil - nowMs) / 180);
+      // (a kill's mark closes in on the reticle as it goes)
+      const left = this.hitUntil - nowMs,
+        alpha = Math.min(1, left / 180),
+        shut = this.hitKind === 'kill' ? 0.75 + 0.45 * (left / KILL_MARK) : 1;
       const col =
         this.hitKind === 'kill'
           ? `rgba(255, 76, 56, ${alpha})`
           : this.hitKind === 'shield'
             ? `rgba(74, 216, 255, ${alpha})`
             : `rgba(255, 215, 106, ${alpha})`;
-      const inner = (this.hitKind === 'kill' ? 10 : 8) * uiScale;
-      const outer = (this.hitKind === 'kill' ? 22 : 16) * uiScale;
+      const inner = (this.hitKind === 'kill' ? 10 : 8) * uiScale * shut;
+      const outer = (this.hitKind === 'kill' ? 22 : 16) * uiScale * shut;
       ctx.strokeStyle = col;
       ctx.lineWidth = this.hitKind === 'kill' ? 2.4 : 1.8;
       ctx.beginPath();
@@ -1411,7 +1446,7 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
         ctx.stroke();
 
         // Target label pill + distance
-        const who = target.sfFlier && target.player?.team !== fighter?.player?.team ? `${String(target.sfFlier).slice(0, NAME_MOST)} · ` : '';
+        const who = target.sfFlier && target.player?.team !== fighter?.player?.team ? `${String(target.sfFlier).slice(0, NAME_MOST)} Â· ` : '';
         const label = `${who}${displayName(target.type)}  ${dist}m`;
         ctx.font = `bold ${Math.round(11 * uiScale)}px ${FONT_MONO}`;
         const lw = ctx.measureText(label).width;

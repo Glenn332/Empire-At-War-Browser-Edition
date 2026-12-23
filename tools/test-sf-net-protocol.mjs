@@ -80,6 +80,35 @@ const seated = (w, peer, id) => {
   for (const m of [null, undefined, 5, 'x', {}, { k: 7 }]) net.clientMessage(m);
 }
 
+// --- the end of the battle: told once, also to a page that only hears who won (it came in after the win)
+{
+  const told = [],
+    team = { id: 1 },
+    make = () => {
+      told.length = 0;
+      const w = { ...world(), teams: [{ id: 0 }, team], onEvent: (k, d) => told.push([k, d?.winner]) };
+      return new SfNet({ world: w, setup: { seed: SEED }, message() {} }, { role: 'client', session: session(), now: () => 0 });
+    };
+  const late = make();
+  late.winner(-1);
+  assert.deepEqual(told, [], 'nobody has won');
+  late.winner(1);
+  assert.equal(late.world.winner, team);
+  assert.deepEqual(told, [], 'not while the page loads');
+  late.clientTick(0.03);
+  assert.deepEqual(told, [['gameover', team]], 'the scoreboard opens from who won alone');
+  late.event(['ev', 'gameover', { winner: { $t: 1 } }]);
+  late.winner(1);
+  late.clientTick(0.03);
+  assert.equal(told.length, 1, 'once');
+  const there = make();
+  there.event(['ev', 'gameover', { winner: { $t: 1 } }]);
+  there.winner(1);
+  there.clientTick(0.03);
+  there.clientTick(0.03);
+  assert.deepEqual(told, [['gameover', team]], 'and once for a page that was in the battle');
+}
+
 // --- asking for a seat: at most one ask of each kind every ASK_EVERY, none once the battle is won, and the same checks
 // as the lobby
 {

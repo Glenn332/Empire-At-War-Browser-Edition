@@ -10,6 +10,7 @@ import { useAbility } from './abilities.js';
 import { skillOf } from './sfdifficulty.js';
 import { wrapAngle as wrapAngleShared } from './fighterflight.js';
 import {
+  craftFlown,
   evaluateFotGFlightAI,
   findLocalDogfightTarget,
   findThreatFor,
@@ -576,6 +577,8 @@ export function stepBattlefrontFlight(world, u, dt, ctx) {
     want = spd2;
     modeTag = 'attack';
     fireAt = !effectiveSFoilsClosed && D.firing ? (D.target && !D.target.dead ? D.target : D.spot) : null;
+    // (the craft that decide after it this step see what it did)
+    craftFlown(world, u);
   } else {
     const idx = s ? s.fighters.indexOf(u) : 1;
     // Engaging at will (order 0) in the starfighter modes, squadmates after the first fly free across the battle;

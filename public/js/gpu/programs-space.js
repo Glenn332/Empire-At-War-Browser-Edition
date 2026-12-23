@@ -356,4 +356,165 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f }
 }`
 });
 
-families.push(sprites, beams, ringCut, spaceFog, bright, blur, combine, flare, hyperTunnel, hyperTunnelCap);
+// The same ride through slipspace (sfslipspace.js slipTunnel), for a source whose ships jump that way.
+const slipTunnel = simple({
+  name: 'slipTunnel',
+  params: [
+    ['uTime', 'f'],
+    ['uHyper', 'f']
+  ],
+  match: m => m.isShaderMaterial && only(m, 'uTime', 'uHyper') && m.fragmentShader.startsWith('// Slipspace tunnel\n'),
+  vertex: () => [
+    ['position', 3, 0],
+    ['uv', 2, 1]
+  ],
+  code: () => `
+struct VIn { @location(0) position: vec3f, @location(1) uv: vec2f }
+struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f }
+@vertex fn vs(i: VIn) -> VOut { var o: VOut; o.vUv = i.uv; o.pos = glDepth(P.proj * D.modelView * vec4f(i.position, 1.0)); return o; }
+fn tunHash(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
+fn tunWrap(x: f32, per: f32) -> f32 { return x - per * floor(x / per); }
+fn tunNoiseP(p: vec2f, per: f32) -> f32 {
+  let i = floor(p);
+  var f = fract(p);
+  f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  let x0 = tunWrap(i.x, per);
+  let x1 = tunWrap(i.x + 1.0, per);
+  let a = tunHash(vec2f(x0, i.y));
+  let b = tunHash(vec2f(x1, i.y));
+  let c = tunHash(vec2f(x0, i.y + 1.0));
+  let d = tunHash(vec2f(x1, i.y + 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+fn band(x: f32, z: f32, t: f32) -> f32 {
+  return tunNoiseP(vec2f(x * 6.0, z * 1.4 - t * 0.55), 6.0) * 0.6 + tunNoiseP(vec2f(x * 13.0, z * 2.3 - t * 0.95), 13.0) * 0.4;
+}
+@fragment fn fs(v: VOut) -> @location(0) vec4f {
+  let z = v.vUv.y;
+  let t = D.uTime;
+  let left = 1.0 - clamp((1.0 - D.uHyper) / 0.28, 0.0, 1.0);
+  if (D.uHyper < 0.68 || (t >= 0.0 && z * 620.0 - 25.0 > 25.0 + 69.0 * left + 500.0 * left * left * left)) { discard; }
+  let u = v.vUv.x + z * 0.12 + t * 0.012 + 0.05 * tunNoiseP(vec2f(v.vUv.x * 4.0, z * 1.5 - t * 0.3), 4.0);
+  let bands = smoothstep(vec3f(0.38), vec3f(0.8), vec3f(band(u - 0.014, z, t), band(u, z, t), band(u + 0.014, z, t)));
+  let ahead = z * z;
+  let wisp = smoothstep(0.55, 0.95, tunNoiseP(vec2f(u * 9.0, z * 3.0 - t * 1.3), 9.0));
+  var col = vec3f(0.004, 0.01, 0.028) + bands * vec3f(0.16, 0.5, 0.74) * (0.3 + 0.8 * ahead);
+  col += vec3f(0.15, 0.1, 0.36) * wisp * (0.4 + 0.5 * ahead) + vec3f(0.14, 0.46, 0.66) * pow(max(z, 0.0001), 9.0);
+  let alpha = smoothstep(0.0, 0.08, z);
+  if (alpha < 0.01) { discard; }
+  return vec4f(col, alpha);
+}`
+});
+
+const slipTunnelCap = simple({
+  name: 'slipTunnelCap',
+  params: [
+    ['uTime', 'f'],
+    ['uHyper', 'f']
+  ],
+  match: m => m.isShaderMaterial && only(m, 'uTime', 'uHyper') && m.fragmentShader.startsWith("// Slipspace tunnel's end"),
+  vertex: () => [['position', 3, 0]],
+  code: () => `
+struct VIn { @location(0) position: vec3f }
+struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(1) vTan: f32 }
+@vertex fn vs(i: VIn) -> VOut {
+  var o: VOut;
+  let left = 1.0 - clamp((1.0 - D.uHyper) / 0.28, 0.0, 1.0);
+  let away = select(593.0, 24.0 + 69.0 * left + 500.0 * left * left * left, i.position.z < 0.0);
+  let r = min((125.0 - 0.1403 * (away + 25.0)) * 1.04, away * 2.6 + 2.0);
+  o.vUv = i.position.xy / 42.0;
+  o.vTan = select(-1.0, r / away, i.position.z < 0.0);
+  o.pos = glDepth(P.proj * D.modelView * vec4f(o.vUv * r, sign(i.position.z) * away, 1.0));
+  return o;
+}
+fn tunHash(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
+fn tunWrap(x: f32, per: f32) -> f32 { return x - per * floor(x / per); }
+fn tunNoiseP(p: vec2f, per: f32) -> f32 {
+  let i = floor(p);
+  var f = fract(p);
+  f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  let x0 = tunWrap(i.x, per);
+  let x1 = tunWrap(i.x + 1.0, per);
+  let a = tunHash(vec2f(x0, i.y));
+  let b = tunHash(vec2f(x1, i.y));
+  let c = tunHash(vec2f(x0, i.y + 1.0));
+  let d = tunHash(vec2f(x1, i.y + 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+@fragment fn fs(v: VOut) -> @location(0) vec4f {
+  let ride = clamp((1.0 - D.uHyper) / 0.28, 0.0, 1.0);
+  let exitT = clamp((0.64 - D.uHyper) / 0.64, 0.0, 1.0);
+  let d = length(v.vUv);
+  let turn = atan2(v.vUv.y, v.vUv.x) / 6.2831853 + 0.5;
+  let t = D.uTime;
+  let swirl = turn + 0.35 * log(d + 0.06) - t * 0.03;
+  let n1 = tunNoiseP(vec2f(swirl * 7.0, d * 2.5 - t * 0.35), 7.0);
+  let n2 = tunNoiseP(vec2f(swirl * 19.0, d * 5.0 - t * 0.6), 19.0);
+  let light = smoothstep(0.42, 0.85, n1 * 0.6 + n2 * 0.4) * (0.35 + 0.65 * d) + 0.4 * exp(-d * d * 7.0);
+  let face = vec3f(0.02, 0.075, 0.2) * (0.6 + 1.0 * n1) + vec3f(0.36, 0.78, 1.0) * light * 0.6 + vec3f(0.3, 0.75, 1.0) * smoothstep(0.86, 0.99, d) * 0.7;
+  var col = mix(vec3f(0.42, 0.8, 0.98) * (1.0 - 0.45 * d), face, smoothstep(0.0, 0.55, ride));
+  if (exitT > 0.0) {
+    if (v.vTan < 0.0) { discard; }
+    let edge = 2.6 * exitT * (0.75 + 0.5 * tunNoiseP(vec2f(turn * 9.0, t * 1.2), 9.0));
+    let in1 = (d * v.vTan - edge) / (0.05 + 0.2 * exitT);
+    if (in1 < 0.0) { discard; }
+    col += vec3f(0.3, 0.78, 1.0) * exp(-in1 * 2.2) * smoothstep(0.0, 0.1, exitT);
+  }
+  return vec4f(col, 1.0);
+}`
+});
+
+// A slipspace portal's face (sfslipspace.js PORTAL): solid, from both sides.
+const slipPortal = simple({
+  name: 'slipPortal',
+  params: [['uTime', 'f']],
+  match: m => m.isShaderMaterial && only(m, 'uTime') && m.fragmentShader.startsWith('// Slipspace portal\n'),
+  vertex: () => [['position', 3, 0]],
+  perInstance: [
+    ['center', 4, 1],
+    ['facing', 4, 2],
+    ['rim', 4, 3],
+    ['deep', 4, 4]
+  ],
+  code: () => `
+struct VIn { @location(0) position: vec3f, @location(1) center: vec4f, @location(2) facing: vec4f, @location(3) rim: vec4f, @location(4) deep: vec4f }
+struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(1) vRim: vec4f, @location(2) vDeep: vec4f, @location(3) vLook: vec2f }
+@vertex fn vs(i: VIn) -> VOut {
+  var o: VOut;
+  o.vUv = i.position.xy; o.vRim = i.rim; o.vDeep = i.deep; o.vLook = i.facing.zw;
+  let at = i.center.xyz + vec3f(-i.facing.y, i.facing.x, 0.0) * i.position.x * i.center.w + vec3f(0.0, 0.0, 1.0) * i.position.y * i.center.w;
+  o.pos = glDepth(P.proj * P.view * vec4f(at, 1.0));
+  return o;
+}
+fn hash(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
+fn wrap(x: f32, per: f32) -> f32 { return x - per * floor(x / per); }
+fn noiseP(p: vec2f, per: f32) -> f32 {
+  let i = floor(p);
+  var f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  let x0 = wrap(i.x, per);
+  let x1 = wrap(i.x + 1.0, per);
+  return mix(mix(hash(vec2f(x0, i.y)), hash(vec2f(x1, i.y)), f.x), mix(hash(vec2f(x0, i.y + 1.0)), hash(vec2f(x1, i.y + 1.0)), f.x), f.y);
+}
+@fragment fn fs(v: VOut) -> @location(0) vec4f {
+  let d = length(v.vUv);
+  let turn = atan2(v.vUv.y, v.vUv.x) / 6.2831853 + 0.5;
+  let t = D.uTime + v.vLook.y;
+  let ragged = noiseP(vec2f(turn * 14.0, t * 0.9), 14.0) * 0.6 + noiseP(vec2f(turn * 37.0, t * 1.7), 37.0) * 0.4;
+  let edge = 0.9 + 0.1 * ragged;
+  if (d > edge) { discard; }
+  let swirl = turn + 0.35 * log(d + 0.06) - t * 0.03;
+  let n1 = noiseP(vec2f(swirl * 7.0, d * 2.5 - t * 0.35), 7.0);
+  let n2 = noiseP(vec2f(swirl * 19.0, d * 5.0 - t * 0.6), 19.0);
+  let n3 = noiseP(vec2f(swirl * 43.0, d * 7.0 - t * 0.9), 43.0);
+  let fold = n1 * 0.5 + n2 * 0.32 + n3 * 0.18;
+  let light = smoothstep(0.42, 0.85, fold) * (0.35 + 0.65 * d) + 0.55 * exp(-d * d * 7.0);
+  var col = v.vDeep.rgb * (0.45 + 0.9 * n1) + mix(v.vRim.rgb, vec3f(1.0), 0.35 * light) * light * v.vDeep.a;
+  let in1 = (edge - d) / v.vRim.a;
+  let ring = exp(-in1 * in1 * 2.2);
+  col = mix(col, v.vRim.rgb * 1.1, ring * 0.85) + vec3f(0.8, 0.9, 1.0) * exp(-in1 * in1 * 22.0) * (0.6 + 0.4 * n2);
+  return vec4f(col, 1.0);
+}`
+});
+
+families.push(sprites, beams, ringCut, spaceFog, bright, blur, combine, flare, hyperTunnel, hyperTunnelCap, slipTunnel, slipTunnelCap, slipPortal);

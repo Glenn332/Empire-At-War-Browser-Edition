@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { CockpitView } from './sfcockpitview.js';
 import { isFlightView } from './sfcinecams.js';
+import { slipTunnel } from './sfslipspace.js';
 
 // The cinematic cameras (sfcinecams.js) are placed in the craft's own size (ChaseView.fit), so each frames every craft
 // alike.
@@ -14,10 +15,14 @@ const FLYBY = { ahead: 1.2, side: 1.2, up: 0.4, past: 7, far: 60, wait: 4 };
 
 const UNDER_HIGH = 0.6;
 
+// How much further than it flies the pilot's craft is drawn banked in a full turn (radians): 20 degrees more, 40 in all.
+const MORE_BANK = 0.35,
+  _bank = new THREE.Matrix4();
+
 // The speed streaks' pictures (ChaseView._makeVfxTexture), by kind.
 const vfxCanvases = new Map();
 
-export const chaseMethods = ({ LOOK, FEEL, WEIGHTY, _box, _fwd, _up, _right, _drawn, _shipQ, _xAxis, _cineUp, _h1, _h2, _cEye, _cUp, _cQ }) => ({
+export const chaseMethods = ({ LOOK, FEEL, WEIGHTY, FRAME, _box, _fwd, _up, _right, _drawn, _shipQ, _xAxis, _cineUp, _h1, _h2, _cEye, _cUp, _cQ }) => ({
   get inCockpit() {
     return this.on && this.k > 0.78 && this.cockpitBlend > 0.72;
   },
@@ -519,6 +524,43 @@ export const chaseMethods = ({ LOOK, FEEL, WEIGHTY, _box, _fwd, _up, _right, _dr
     }
   },
 
+  // Slides the camera `eye` to the inside of a turn, and up or down into a climb or dive (FRAME); `fp` is null while paused.
+  slideInto(fp, dt, dist, eye) {
+    if (fp) {
+      const k = 1 - Math.exp(-FRAME.pace * dt),
+        to = v => Math.max(-1, Math.min(1, v || 0));
+      this.slideSide = (this.slideSide || 0) + (to(fp.yawRate) - (this.slideSide || 0)) * k;
+      this.slideUp = (this.slideUp || 0) + (to(fp.pitchRate) - (this.slideUp || 0)) * k;
+    }
+    eye.addScaledVector(_right, (this.slideSide || 0) * FRAME.slide * dist).addScaledVector(_up, (this.slideUp || 0) * FRAME.dive * dist);
+  },
+
+  // The pilot's own craft is drawn banked further into a turn than it flies (its guns and hull go by the battle's roll,
+  // which this leaves alone). A craft shown at the same pose again is not turned twice.
+  bankDrawn(world, fp, dt) {
+    const u = world.possessedEntityId ? (this.bankUnit?.id === world.possessedEntityId ? this.bankUnit : world.units.find(x => x.id === world.possessedEntityId)) : null;
+    if (this.bankUnit && this.bankUnit !== u) this.bankUnit.view = undefined;
+    this.bankUnit = u;
+    if (fp) {
+      const rolling = Math.abs(fp.rollRate) > 0.05,
+        to = rolling ? 0 : -Math.max(-1, Math.min(1, fp.yawRate * 1.2)) * MORE_BANK,
+        was = this.moreBank || 0;
+      this.moreBank = was + (to - was) * (1 - Math.exp(-(Math.abs(to) > Math.abs(was) ? 5 : 3.5) * dt));
+    }
+    if (!u?.obj || u.hyper) return;
+    const more = this.moreBank || 0,
+      e = u.obj.matrix.elements,
+      did = (this.bankDid ||= [NaN, NaN, NaN]);
+    (u.view ||= { heading: 0, pitch: 0, roll: 0 }).heading = u.heading;
+    u.view.pitch = u.pitch || 0;
+    u.view.roll = (u.roll || 0) + more;
+    if (e[0] === did[0] && e[1] === did[1] && e[8] === did[2]) return;
+    u.obj.matrix.multiply(_bank.makeRotationY(more));
+    did[0] = e[0];
+    did[1] = e[1];
+    did[2] = e[8];
+  },
+
   // How far the chase view leans (radians, over to the left when above 0) for a turn of `turn`, -1 (left) to 1 (right).
   // It holds still while `turn` is null.
   leanInto(turn, dt) {
@@ -540,9 +582,10 @@ export const chaseMethods = ({ LOOK, FEEL, WEIGHTY, _box, _fwd, _up, _right, _dr
 
   // An explosion of this size in the battle, felt from as far off as it is large.
   blast(x, y, z, size) {
-    if (!this.on || !this.hasLastFlight || !(size >= 25) || this.hyperFrac > 0.01) return;
+    if (!this.on || !this.hasLastFlight || !(size >= 10) || this.hyperFrac > 0.01) return;
     const d = Math.hypot(x - this.lastEye.x, y - this.lastEye.y, z - this.lastEye.z),
-      felt = Math.min(0.6, (size * 0.6) / (d + 60)) - 0.05;
+      // (a fighter's only close by, and never much)
+      felt = size >= 25 ? Math.min(0.6, (size * 0.6) / (d + 60)) - 0.05 : d < 250 ? 0.25 * (1 - d / 250) : 0;
     if (felt > 0) this.addShake(felt);
   },
 
@@ -765,6 +808,7 @@ export const chaseMethods = ({ LOOK, FEEL, WEIGHTY, _box, _fwd, _up, _right, _dr
       const rearCap = new THREE.Mesh(capGeo.clone().scale(1, 1, -1), capMat);
       rearCap.frustumCulled = false;
       group.add(cylMesh, capMesh, rearMesh, rearCap);
+      slipTunnel([mat, rearMat], capMat); // (a source whose ships jump another way: sfslipspace.js)
       group.userData = { mat, capMat, rearMat };
       this.hyperTunnel = group;
       scene.add(group);

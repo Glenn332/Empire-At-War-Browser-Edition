@@ -5,10 +5,11 @@
 //
 // The fires sit on the ship's own hull: places on the triangles shots are tested against (collmesh.js), larger triangles
 // more often, the same ones for a ship every time. Each is a few tongues of flame licking out from the hull at their own
-// pace about a small white-hot heart, with dark smoke rolling off it (flame): drawn with the glow batch render.js
-// already has, and its smoke batch (wearSmoke), which darkens what is behind it.
+// pace about a small white-hot heart, with dark smoke rolling off it (flame): drawn with the shapes of sffx.js.
 
 import { solidOf } from './collmesh.js';
+import { CELL } from './sffxcells.js';
+import { slipHides, slipOf } from './sfslip.js';
 
 const BURNING = 0.05; // the share of ships that end up burning all over
 const UNHURT = 0.25; // the share that end up all but untouched,
@@ -21,17 +22,16 @@ const FIRES = [8, 60]; // a ship's places for fires, by its size
 const FIRE_PER = 25; // one for each so many units of its half length
 const PX = 0.00075; // a pixel, about this many units per unit of distance (42 degree view, ~1000 px high)
 const LEAST_PX = 0.7; // a fire smaller than this on screen is not drawn
-const SPARKS = 3500; // how near (units) a fire throws sparks
 const BLAST_EVERY = 16; // a ship worn right through blows out a patch of hull about this often (s)
 const BLAST_REACH = 14000; // how far off that is drawn
 const FULL_PX = 7; // a fire bigger than this on screen (px) is drawn in full; a smaller one as its heart, one tongue and one puff
 const SMOKE_PX = 2.5; // and one smaller than this without smoke
 
-// One fire at (x, y, z) on ship u, `size` across, flickering by `flick`; `p` (0 to 1) is its own, `px` its size on screen.
-// Its tongues lick out from the hull (away from the ship's middle), their tips redder; its smoke rolls off that way and
-// drifts astern, growing and thinning; only a large fire (by p) has a wide, faint glow about it.
-function flame(u, x, y, z, size, flick, p, now, px, sp, smoke, e, m0, m1, m2) {
-  // (the way the hull faces there, turned outwards: away from the ship's middle)
+// One fire at (x, y, z) on ship u, `size` across; `p` (0 to 1) is its own, `px` its size on screen. (m0, m1, m2) is the way
+// the hull faces there in the model's space, either way out. A scorch lies on the hull under it; tongues leap from it one
+// after another, each torn off as the next comes; its smoke rolls out and astern in a long plume.
+function flame(u, x, y, z, size, p, now, px, fx, e, m0, m1, m2) {
+  if (u.hyper && slipHides(u, x, y, size * 1.2)) return; // (behind its slipspace portal, or would reach through it)
   let nx = e[0] * m0 + e[4] * m1 + e[8] * m2,
     ny = e[1] * m0 + e[5] * m1 + e[9] * m2,
     nz = e[2] * m0 + e[6] * m1 + e[10] * m2;
@@ -39,74 +39,98 @@ function flame(u, x, y, z, size, flick, p, now, px, sp, smoke, e, m0, m1, m2) {
   nx /= nl;
   ny /= nl;
   nz /= nl;
+  // (turned outwards: away from the ship's middle)
   if (nx * (x - u.x) + ny * (y - u.y) + nz * (z - (u.z || 0)) < 0) ((nx = -nx), (ny = -ny), (nz = -nz));
-  // (it burns just off the hull, on the model's own surface, so the hull does not hide it)
-  x += nx * size * 0.12;
-  y += ny * size * 0.12;
-  z += nz * size * 0.12;
-  // (two ways across that, for the tongues' sway)
+  // (two ways along the hull, for where each tongue stands)
   let ax = -ny,
-    ay = nx,
-    az = 0;
+    ay = nx;
   const al = Math.hypot(ax, ay);
   if (al < 1e-3) ((ax = 1), (ay = 0));
   else ((ax /= al), (ay /= al));
-  const bx = ny * az - nz * ay,
-    by = nz * ax - nx * az,
-    bz = nx * ay - ny * ax;
-  sp.add(x + nx * size * 0.08, y + ny * size * 0.08, z + nz * size * 0.08, size * 0.4 * flick, 1, 0.86, 0.58, 0.85 * flick);
-  const tongues = px >= FULL_PX ? 4 : 1;
+  const bx = -nz * ay,
+    by = nz * ax,
+    bz = nx * ay - ny * ax,
+    h = u.heading || 0,
+    wx = -Math.cos(h),
+    wy = -Math.sin(h),
+    { fire, smoke } = fx,
+    full = px >= FULL_PX;
+  if (px >= SMOKE_PX) smoke.add(x + nx * size * 0.05, y + ny * size * 0.05, z + nz * size * 0.05, size * 1.7, 0.05, 0.045, 0.04, 0.85, CELL.scorch, p * 60, 1, 1, 2, nx, ny, nz);
+  const tongues = full ? 5 : px >= SMOKE_PX ? 2 : 1;
   for (let j = 0; j < tongues; j++) {
     const q = (p * 7.31 + j * 0.377) % 1,
-      lick = 0.5 + 0.5 * Math.sin(now * (6 + 5 * q) + q * 50),
-      sway = (q - 0.5) * 0.9 + 0.3 * Math.sin(now * (2.6 + 2 * q) + j * 1.7),
-      lean = 0.35 * Math.sin(now * (3.4 + q) + q * 20),
-      out = size * (0.18 + 0.6 * lick * (0.55 + 0.15 * j)),
-      tip = j / Math.max(1, tongues - 1),
-      ts = size * (0.6 - 0.09 * j) * (0.7 + 0.4 * lick) * flick,
-      // (a tongue is a run of blobs out from the hull, thinner and redder to its tip, so it reads as a flame, not a lamp)
-      links = px >= FULL_PX ? 4 : 1;
-    for (let k = 0; k < links; k++) {
-      const f = links > 1 ? k / (links - 1) : 0,
-        go = out * (0.3 + 0.75 * f),
-        side = size * 0.5 * (1 + 0.6 * f);
-      sp.add(
-        x + nx * go + (ax * sway + bx * lean) * side,
-        y + ny * go + (ay * sway + by * lean) * side,
-        z + nz * go + (az * sway + bz * lean) * side,
-        ts * (1 - 0.45 * f),
-        1,
-        0.62 - 0.3 * Math.max(tip, f),
-        0.22 - 0.17 * Math.max(tip, f),
-        (0.62 - 0.2 * tip) * (1 - 0.35 * f) * flick
-      );
-    }
+      beat = now * (1.1 + 0.9 * q) + q * 9,
+      turn = Math.floor(beat),
+      k = beat - turn,
+      r1 = share(turn * 7 + j, (p * 9973) | 0),
+      r2 = share(turn * 7 + j, (p * 7919) | 0),
+      tall = size * (0.45 + 0.6 * r1) * (0.55 + 0.45 * k) * (j ? 1 : 1.2),
+      on = size * 0.45 * (r1 - 0.5) * (j ? 2 : 0.6),
+      off = size * 0.45 * (r2 - 0.5) * (j ? 2 : 0.6),
+      // (it leans astern, as if dragged, and sways)
+      lean = 0.35 + 0.25 * Math.sin(now * (2 + q) + q * 20);
+    let dx = nx + wx * lean + ax * (r2 - 0.5) * 0.5,
+      dy = ny + wy * lean + ay * (r2 - 0.5) * 0.5,
+      dz = nz;
+    const dl = Math.hypot(dx, dy, dz) || 1;
+    dx /= dl;
+    dy /= dl;
+    dz /= dl;
+    const up = tall * (0.5 + 0.12 * k); // (its foot stays in the hull)
+    fire.add(x + ax * on + bx * off + dx * up, y + ay * on + by * off + dy * up, z + bz * off + dz * up, tall * 0.62, 1, 0.46 - 0.14 * k, 0.12 - 0.07 * k, 0.95 * Math.sin(Math.PI * Math.min(1, k * 1.15 + 0.08)) ** 0.7, CELL.flame + ((turn + j) & 3), 0, 1.6, 0, 1, dx, dy, dz);
   }
-  if (p > 0.72 && px >= FULL_PX) sp.add(x, y, z, size * 2.3 * flick, 1, 0.3, 0.05, 0.07 * flick);
-  if (!smoke || px < SMOKE_PX) return;
-  // (the smoke: astern of the ship as much as out from the hull)
-  const h = u.heading || 0;
-  let dx = nx - 0.7 * Math.cos(h),
-    dy = ny - 0.7 * Math.sin(h),
-    dz = nz + 0.15;
-  const dl = Math.hypot(dx, dy, dz) || 1;
-  dx /= dl;
-  dy /= dl;
-  dz /= dl;
-  // (a scorched patch under the fire)
-  smoke.add(x, y, z, size * 1.3, 0.9, 0.9, 0.9, 0.6);
-  const puffs = px >= FULL_PX ? 3 : 1;
+  // the seat of the fire, and the light a large one throws about it
+  const flick = 0.75 + 0.15 * Math.sin(now * (7 + 5 * p) + p * 40) + 0.1 * Math.sin(now * (17 + 9 * p) + p * 90);
+  fire.add(x + nx * size * 0.1, y + ny * size * 0.1, z + nz * size * 0.1, size * 0.42, 1, 0.55, 0.2, 0.6 * flick, CELL.ball + ((now * 5 + p * 40) & 3), p * 50);
+  if (p > 0.6 && full) {
+    const g = size * 1.9 * flick;
+    fx.glow.add(x + nx * size * 0.3, y + ny * size * 0.3, z + nz * size * 0.3, g, 1, 0.34, 0.08, 0.16);
+  }
+  if (px < SMOKE_PX) return;
+  // the smoke: out from the hull at first, then bent astern, spreading and thinning
+  const puffs = full ? 9 : 4;
   for (let m = 0; m < puffs; m++) {
-    const a = (now * 0.28 * (0.8 + 0.4 * p) + m / puffs + p) % 1,
-      far = size * (0.5 + 5 * a);
-    const sx = x + dx * far,
-      sy = y + dy * far,
-      sz = z + dz * far,
-      ss = size * (0.7 + 2.8 * a),
-      sa = (1 - a) * Math.min(1, a * 6);
-    smoke.add(sx, sy, sz, ss, 0.9, 0.93, 0.96, 0.85 * sa);
-    // (and the light it catches, so it shows as grey smoke against space as well as dark over the hull)
-    sp.add(sx, sy, sz, ss, 0.5, 0.47, 0.44, 0.16 * sa);
+    const beat = now * 0.16 * (0.8 + 0.4 * p) + m / puffs + p,
+      turn = Math.floor(beat),
+      a = beat - turn,
+      r1 = share(turn * 11 + m, (p * 6151) | 0) - 0.5,
+      r2 = share(turn * 11 + m, (p * 4093) | 0) - 0.5,
+      out = size * (0.7 + 1.9 * Math.sqrt(a)),
+      back = size * 8 * a * a,
+      wide = size * 1.3 * a;
+    // (lit by the fire at its foot, then grey)
+    const warm = Math.max(0, 1 - a * 5),
+      sx = x + nx * out + wx * back + ax * r1 * wide + bx * r2 * wide,
+      sy = y + ny * out + wy * back + ay * r1 * wide + by * r2 * wide;
+    if (u.hyper && slipHides(u, sx, sy, size * (0.3 + 1.2 * a))) continue;
+    smoke.add(
+      sx,
+      sy,
+      z + nz * out + bz * r2 * wide + size * 0.6 * a,
+      size * (0.6 + 2.4 * a),
+      0.36 + 0.4 * warm,
+      0.35 + 0.05 * warm,
+      0.34 - 0.12 * warm,
+      1.1 * Math.min(1, a * 7) * (1 - a) ** 1.1,
+      CELL.smoke + ((turn + m) & 3),
+      (r1 + r2) * 6 + a * r1 * 2,
+      1,
+      0.92
+    );
+  }
+  // embers
+  if (px < FULL_PX * 2) return;
+  for (let j = 0; j < 3; j++) {
+    const beat = now * (0.7 + 0.5 * p) + j / 3 + p * 5,
+      turn = Math.floor(beat),
+      k = beat - turn,
+      r1 = share(turn * 13 + j, (p * 3571) | 0) - 0.5,
+      r2 = share(turn * 13 + j, (p * 2917) | 0) - 0.5,
+      far = size * (0.4 + 2.6 * k),
+      dx = nx + ax * r1 + wx * k * 0.8,
+      dy = ny + ay * r1 + wy * k * 0.8,
+      dz = nz + r2 * 0.6;
+    fire.add(x + dx * far, y + dy * far, z + dz * far, size * 0.03, 1, 0.55, 0.2, 1.3 * (1 - k), CELL.spark, 0, 3, 0, 1, dx, dy, dz);
   }
 }
 
@@ -205,7 +229,7 @@ const SCAR_FIRES = 24, // the most fires round one place
   SCAR_FROM = 0.1, // how far they reach at first (a share of the ship's half length)
   SCAR_SPREAD = 0.025, // how much further each second
   SCAR_MOST = 0.8; // and at most
-function drawScars(u, time, now, dt, sp, eye, R) {
+function drawScars(u, time, now, dt, eye, R) {
   const S = u.sfScar,
     mesh = (u.rawModel && solidOf(u.rawModel)) || u.coll,
     e = u.obj?.matrix?.elements,
@@ -236,22 +260,21 @@ function drawScars(u, time, now, dt, sp, eye, R) {
         y = e[1] * x0 + e[5] * y0 + e[9] * z0 + e[13],
         z = e[2] * x0 + e[6] * y0 + e[10] * z0 + e[14],
         p = share(S[s + 4], 2000 + i),
-        size = base * (1.4 - 0.7 * (i / F.length)) * (0.7 + 0.6 * p),
-        flick = 0.72 + 0.18 * Math.sin(now * (7 + 5 * p) + p * 40) + 0.1 * Math.sin(now * (17 + 9 * p) + p * 90);
+        size = base * (1.4 - 0.7 * (i / F.length)) * (0.7 + 0.6 * p);
       if (size < least) continue;
-      flame(u, x, y, z, size * 1.3, flick, p, now, size / Math.max(1e-6, far * PX), sp, R.wearSmoke, e, m0, m1, m2);
+      flame(u, x, y, z, size * 1.3, p, now, size / Math.max(1e-6, far * PX), R.sfFx, e, m0, m1, m2);
       // (blasts where the fire is spreading)
-      if (dt > 0 && far < BLAST_REACH && d > reach * 0.6 && Math.random() < dt * 0.35) R.explosion(x, y, z, size * (0.8 + Math.random()));
+      if (dt > 0 && !u.hyper && far < BLAST_REACH && d > reach * 0.6 && Math.random() < dt * 0.35) R.explosion(x, y, z, size * (0.8 + Math.random()));
     }
   }
 }
 
 // Draws ship u's fires. `time` is the battle's clock (the host's, on a joined page), `now` the page's own, which the
-// flames flicker by. `sp` is the glow batch, `eye` the camera's place, R the renderer (its sparks and blasts).
-export function drawWear(u, time, now, dt, sp, eye, R) {
+// flames flicker by. `eye` is the camera's place, R the renderer (its flames and smoke, sffx.js, and its blasts).
+export function drawWear(u, time, now, dt, eye, R) {
   const solid = (u.rawModel && solidOf(u.rawModel)) || u.coll;
-  if (!solid || u.hyper) return;
-  if (u.sfScar) drawScars(u, time, now, dt, sp, eye, R);
+  if (!solid || (u.hyper && !slipOf(u))) return;
+  if (u.sfScar) drawScars(u, time, now, dt, eye, R);
   const wear = wearOf(u, time);
   if (wear <= 0) return;
   let F = u.sfFires;
@@ -278,16 +301,13 @@ export function drawWear(u, time, now, dt, sp, eye, R) {
       y = e[1] * x0 + e[5] * y0 + e[9] * z0 + e[13],
       z = e[2] * x0 + e[6] * y0 + e[10] * z0 + e[14],
       p = share(u.id, 1000 + i),
-      // (a fire starts small, and flickers out of step with the others)
-      size = base * (0.5 + 0.9 * p) * Math.min(1, lit - i + 0.25),
-      flick = 0.72 + 0.18 * Math.sin(now * (7 + 5 * p) + p * 40) + 0.1 * Math.sin(now * (17 + 9 * p) + p * 90);
+      // (a fire starts small; most stay so, and a few grow large)
+      size = base * (0.4 + 1.6 * p ** 3) * Math.min(1, lit - i + 0.25);
     if (size < least) continue;
-    flame(u, x, y, z, size * 1.25, flick, p, now, size / Math.max(1e-6, far * PX), sp, R.wearSmoke, e, W[i * 3], W[i * 3 + 1], W[i * 3 + 2]);
-    if (dt > 0 && far < SPARKS && Math.random() < dt * 3)
-      R.spawnParticle(x, y, z, (Math.random() - 0.5) * size, (Math.random() - 0.5) * size, (Math.random() - 0.2) * size, size * 0.12, 0, 0.5 + Math.random() * 0.7, 1, 0.55, 0.2, 0.8);
+    flame(u, x, y, z, size * 1.25, p, now, size / Math.max(1e-6, far * PX), R.sfFx, e, W[i * 3], W[i * 3 + 1], W[i * 3 + 2]);
   }
   // Now and then a patch of a worn hull blows out, more often the more worn it is.
-  if (dt > 0 && far < BLAST_REACH && !u.sfDoom && Math.random() < (dt / BLAST_EVERY) * wear * wear) {
+  if (dt > 0 && far < BLAST_REACH && !u.sfDoom && !u.hyper && Math.random() < (dt / BLAST_EVERY) * wear * wear) {
     const i = Math.floor(Math.random() * Math.max(1, Math.min(n, lit))) * 3;
     R.explosion(e[0] * F[i] + e[4] * F[i + 1] + e[8] * F[i + 2] + e[12], e[1] * F[i] + e[5] * F[i + 1] + e[9] * F[i + 2] + e[13], e[2] * F[i] + e[6] * F[i + 1] + e[10] * F[i + 2] + e[14], base * (0.8 + Math.random()));
   }

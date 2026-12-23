@@ -17,8 +17,8 @@
 
 const MAX_EMITTER_VERTS = 64;
 const ENGINE_NAME = /engine|thrust|exhaust/i;
-// Engine effects whose names do not say so: IG-2000's, the only effect its model has.
-const OTHER_ENGINE_EFFECTS = /^p_ig2000(\.alo)?$/i;
+// Engine effects whose names do not say so in full: IG-2000's, the only effect its model has, and "P_Eng_XG1" and the like.
+const OTHER_ENGINE_EFFECTS = /^p_ig2000(\.alo)?$|(^|_)eng(_|\d|$)/i;
 // Engine effects that fill a bar along the x of their bone, not one place (Slave I's): [half its length, y, z].
 const BAR_EFFECTS = { p_slaveenginebar: [4.25, 0.25, 0.25] };
 const BAR_POINTS = 5;

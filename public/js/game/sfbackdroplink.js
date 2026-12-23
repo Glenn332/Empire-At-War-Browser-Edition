@@ -69,6 +69,7 @@ export class SfBackdropLink {
     bolts.b.set(r.bolts.b.subarray(0, n * 4));
     bolts.c.set(r.bolts.c.subarray(0, n * 3));
     bolts.end();
+    this.backdrop.booms = r.booms;
     this.back = { glows: { center: r.glows.center, color: r.glows.color }, bolts: { a: r.bolts.a, b: r.bolts.b, c: r.bolts.c }, smoke: { center: r.smoke.center, color: r.smoke.color } };
     this.shownOnce = true;
     return true;

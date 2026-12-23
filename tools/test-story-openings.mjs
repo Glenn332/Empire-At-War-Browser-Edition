@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { openGame } from './megfs.mjs';
 import * as THREE from '../public/vendor/three/build/three.module.js';
 
-const archive = openGame(fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url)), [], { expansion: false });
+const archive = openGame(process.env.SWR_GAME || fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url)), [], { expansion: false });
 globalThis.fetch = async input => {
   if (String(input).startsWith('api/find?q=')) {
     const pattern = new RegExp(decodeURIComponent(String(input).slice(11)), 'i');
@@ -94,6 +94,20 @@ function battle(map) {
   assert.ok(Math.hypot(ship.x - falcon.pos[0], ship.y - falcon.pos[1]) > 1);
   assert.equal(scripts.wrap(freighter).Get_Position().z, ship.z);
   assert.equal(scripts.at(scripts.wrap(freighter)).z - capital.z, 310);
+}
+
+// The height a map gave a lone craft holds when it is not steered by the flight kernel too (as when it dogfights).
+{
+  const { FighterDecisions } = await import('../public/js/game/fighterdecisions.js');
+  const fits = FighterDecisions.prototype.fitsKernel;
+  FighterDecisions.prototype.fitsKernel = () => false;
+  const { world, place } = battle(corellia);
+  const freighter = place(falcon, 1),
+    [x, y] = corellia.objects.find(object => object.hint === 'falcon-goto').pos;
+  orderMove([freighter], x, y, false, false, true);
+  for (let frame = 0; frame < 150; frame++) world.update(1 / 30);
+  FighterDecisions.prototype.fitsKernel = fits;
+  assert.ok(Math.abs(freighter.fighters[0].z + 20) < 5, `the craft keeps its height: ${freighter.fighters[0].z}`);
 }
 
 {

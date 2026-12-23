@@ -15,6 +15,7 @@ const SHIPS = 2200,
   BOLT_LENGTH = 420,
   BOLT_WIDTH = 16,
   FLAK = 6, // bursts going on in a fight at once
+  BEAM = 1.1, // seconds a Covenant beam burns once it has reached its target
   FIRE = 0.7; // the share of their volleys the ships fire (user 2026-12-09: 30% less than at first)
 // (how many there are in a whole one: render.js lays half as many for a half one)
 export const BACKDROP_SHIPS = SHIPS,
@@ -357,6 +358,7 @@ export class SfBackdrop {
     this.glows = glows;
     this.bolts = bolts;
     this.tints = tints;
+    this.booms = []; // the frame's explosions, for the page to draw as fire and smoke (sffx.js drawBlast)
   }
 
   // Draws it as it is at battle time `t` (seconds): only the fights in front of a viewer at `eye` who looks along `look`, and
@@ -369,6 +371,7 @@ export class SfBackdrop {
     glows.begin();
     bolts.begin();
     this.smoke.begin();
+    this.booms.length = 0;
     if (eye)
       for (let i = 0; i < spots.length; i++) {
         const p = spots[i],
@@ -494,16 +497,19 @@ export class SfBackdrop {
       // what this volley is: its shots, the time between them, its speed (of BOLT_SPEED) and how far it curves
       let kind, shots, gap, speed, arc;
       if (plasma) {
-        if (heavy > 1 && pick < 0.2) [kind, shots, gap, speed, arc] = ['torpedo', 1 + Math.floor(2 * chance(i, turn, 2)), 0.5, 0.35, 0.18];
+        if (heavy > 1 && pick < 0.1) [kind, shots, gap, speed, arc] = ['beam', 1, 0, 6, 0];
+        else if (heavy > 1 && pick < 0.32) [kind, shots, gap, speed, arc] = ['torpedo', 1 + Math.floor(3 * chance(i, turn, 2)), 0.5, 0.35, 0.18];
         else [kind, shots, gap, speed, arc] = ['plasma', 2 + Math.floor(3 * heavy * chance(i, turn, 2)), 0.32, 0.55, 0];
-      } else if (heavy > 1 && pick < 0.22) [kind, shots, gap, speed, arc] = ['mac', 1, 0, 1.3, 0];
+      } else if (heavy > 1 && pick < 0.26) [kind, shots, gap, speed, arc] = ['mac', 1, 0, 1.3, 0];
       else if (pick < 0.5) [kind, shots, gap, speed, arc] = ['missile', 4 + Math.floor(5 * chance(i, turn, 2)), 0.12, 0.6, 0.12];
       else [kind, shots, gap, speed, arc] = ['gun', 10 + Math.floor(8 * heavy * chance(i, turn, 2)), 0.055, 1.5, 0];
       const flight = d / (BOLT_SPEED * K * speed),
-        hk = heavy * K;
+        hk = heavy * K,
+        // how long what it leaves stays: a beam burns on, and a shell's whole path glows for a moment
+        after = kind === 'beam' ? BEAM : kind === 'mac' ? 0.7 : 0.4;
       for (let k = 0; k < shots; k++) {
         const age = t - from - k * gap;
-        if (age < 0 || age > flight + 0.4) continue;
+        if (age < 0 || age > flight + after) continue;
         const spread = kind === 'gun' ? 0.2 : 0.5,
           ex = dx + (chance(i, turn, 10 + k) - 0.5) * foe.length * spread,
           ey = dy + (chance(i, turn, 20 + k) - 0.5) * foe.length * spread,
@@ -514,47 +520,56 @@ export class SfBackdrop {
           const b = Math.sin(Math.PI * h) * bend;
           return [x + ex * h + sx * b, y + ey * h + sy * b, z + ez * h + b * 0.3];
         };
+        // a line along its path from share h0 to h1, in pieces if it curves
+        const line = (h0, h1, width, r, g, b, pieces = 1) => {
+          let [ax, ay, az] = at(h0);
+          for (let q = 1; q <= pieces; q++) {
+            const k1 = q / pieces,
+              [bx, by, bz] = at(h0 + (h1 - h0) * k1),
+              lx = pieces > 1 ? (bx - ax) * 0.16 : 0,
+              ly = pieces > 1 ? (by - ay) * 0.16 : 0,
+              lz = pieces > 1 ? (bz - az) * 0.16 : 0,
+              // (a trail is brightest at its head)
+              lit = pieces > 1 ? 0.25 + 0.75 * k1 : 1;
+            this.bolts.add(ax - lx, ay - ly, az - lz, bx + lx, by + ly, bz + lz, width * lit, r * lit, g * lit, b * lit);
+            ax = bx;
+            ay = by;
+            az = bz;
+          }
+        };
         if (age > flight) {
-          const fade = 1 - (age - flight) / 0.4,
+          const fade = 1 - (age - flight) / after,
             [hx, hy, hz] = at(1),
-            big = kind === 'mac' ? 3 : kind === 'torpedo' ? 2.6 : kind === 'gun' ? 0.5 : 1.2;
-          if (plasma) this.glows.add(hx, hy, hz, (100 + 80 * (1 - fade)) * hk * big, Math.min(1, tint[0] + 0.4), Math.min(1, tint[1] + 0.3), 1, fade);
-          else this.glows.add(hx, hy, hz, (90 + 70 * (1 - fade)) * hk * big, 1, 0.75, 0.45, fade);
+            big = kind === 'mac' ? 3 : kind === 'torpedo' ? 2.6 : kind === 'beam' ? 1.8 : kind === 'gun' ? 0.4 : 1;
+          if (kind === 'mac') line(0, 1, wide * 0.7 * fade, fade, 0.75 * fade, 0.38 * fade);
+          else if (kind === 'beam') line(0, 1, wide * 2.2 * Math.min(1, fade * 3), 0.7, 0.5, 1);
+          if (plasma) this.glows.add(hx, hy, hz, (100 + 80 * (1 - fade)) * hk * big, Math.min(1, tint[0] + 0.25), Math.min(1, tint[1] + 0.15), 1, fade);
+          else this.glows.add(hx, hy, hz, (90 + 70 * (1 - fade)) * hk * big, 1, 0.72, 0.36, fade);
           continue;
         }
         const head = age / flight,
-          [hx, hy, hz] = at(head);
-        if (kind === 'gun') {
-          // a stream of short, thin tracers
-          const [tx, ty, tz] = at(Math.max(0, head - (long * 0.3) / d));
-          this.bolts.add(tx, ty, tz, hx, hy, hz, wide * 0.35, tint[0], tint[1], tint[2]);
-        } else if (kind === 'mac') {
-          // one heavy slug: a white-hot core in a glow
-          const [tx, ty, tz] = at(Math.max(0, head - (long * 0.45) / d));
-          this.bolts.add(tx, ty, tz, hx, hy, hz, wide * 1.4, 1, 0.92, 0.7);
-          this.glows.add(hx, hy, hz, 150 * hk, 1, 0.8, 0.45, 0.8);
-        } else if (kind === 'missile') {
-          // a motor's flare, and the smoke it leaves
-          this.glows.add(hx, hy, hz, 34 * hk, 1, 0.8, 0.5, 1);
-          for (let p = 1; p <= 4; p++) {
-            const back = head - (p * 90 * K) / d;
-            if (back <= 0) break;
-            const [px, py, pz] = at(back);
-            this.smoke.add(px, py, pz, (26 + 14 * p) * hk, 0.85, 0.88, 0.92, 0.42 * (1 - p / 5));
-          }
+          [hx, hy, hz] = at(head),
+          back = length => Math.max(0, head - length / d);
+        // (the guns' own light, as the heavy ones fire)
+        if ((kind === 'mac' || kind === 'torpedo' || kind === 'beam') && age < 0.3) this.glows.add(x, y, z, 260 * hk * (1 - age / 0.3), plasma ? tint[0] : 1, plasma ? tint[1] : 0.7, plasma ? 1 : 0.32, 1);
+        // a stream of short, thin tracers
+        if (kind === 'gun') line(back(long * 0.4), head, wide * 0.4, tint[0], tint[1], tint[2]);
+        // one heavy slug on a line of light
+        else if (kind === 'mac') line(back(long * 4), head, wide * 1.2, 1, 0.85, 0.5);
+        else if (kind === 'beam') line(0, head, wide * 2.2, 0.7, 0.5, 1);
+        // a motor's spark on a long pale trail
+        else if (kind === 'missile') {
+          this.glows.add(hx, hy, hz, 26 * hk, 1, 0.8, 0.5, 1);
+          line(back(900 * K), head, wide * 0.32, 0.6, 0.55, 0.72, 4);
+        }
+        // a bright ember on a violet trail
+        else if (kind === 'torpedo') {
+          this.glows.add(hx, hy, hz, 95 * hk, 0.85, 0.45, 1, 1);
+          line(back(1100 * K), head, wide * 0.55, 0.6, 0.25, 1, 5);
         } else {
-          // a glob of plasma (a torpedo's larger, and it leaves a fading wake)
-          const big = kind === 'torpedo' ? 2.2 : 1,
-            r = Math.min(1, tint[0] + 0.25),
-            g = Math.min(1, tint[1] + 0.2);
-          this.glows.add(hx, hy, hz, 75 * hk * big, r, g, 1, 1);
-          this.glows.add(hx, hy, hz, 28 * hk * big, 0.85, 0.95, 1, 1);
-          for (let p = 1; p <= (kind === 'torpedo' ? 4 : 2); p++) {
-            const back = head - (p * 60 * K * big) / d;
-            if (back <= 0) break;
-            const [px, py, pz] = at(back);
-            this.glows.add(px, py, pz, 60 * hk * big * (1 - p * 0.18), tint[0], tint[1], tint[2], 0.5 * (1 - p * 0.2));
-          }
+          // a bolt of plasma
+          this.glows.add(hx, hy, hz, 34 * hk, tint[0], tint[1], tint[2], 0.8);
+          line(back(long * 0.45), head, wide * 0.85, tint[0], tint[1], tint[2]);
         }
       }
     }
@@ -605,19 +620,21 @@ export class SfBackdrop {
     const every = 8 + 14 * chance(i, 0, 5),
       turn = Math.floor(t / every),
       age = t - (turn + 0.5 * chance(i, turn, 6)) * every,
-      life = 2.6;
-    if (age < 0 || age > life) return;
+      life = 3.2;
+    if (age < 0 || age >= life) return;
     const p = this.laid.spots[i],
       s = this.laid.ships[p.first + Math.floor(chance(i, turn, 7) * p.count)];
     if (!s) return;
     shipAt(s, t, at);
     if (!inSides(sides, at.x, at.y, at.z, at.x, at.y, at.z, s.length * 1.5)) return;
-    const k = age / life,
-      off = (chance(i, turn, 8) - 0.5) * s.length * 0.7,
-      size = s.length * (0.25 + 0.5 * Math.sqrt(k)),
-      a = (1 - k) ** 2;
-    this.glows.add(at.x + s.dx * off, at.y + s.dy * off, at.z + s.dz * off, size, 1, 0.62 - 0.3 * k, 0.3 - 0.22 * k, 1.5 * a);
-    if (k < 0.2) this.glows.add(at.x + s.dx * off, at.y + s.dy * off, at.z + s.dz * off, size * 0.6, 1, 0.95, 0.85, 1 - k * 5);
+    const off = (chance(i, turn, 8) - 0.5) * s.length * 0.7,
+      x = at.x + s.dx * off,
+      y = at.y + s.dy * off,
+      z = at.z + s.dz * off,
+      size = s.length * (0.16 + 0.14 * chance(i, turn, 9));
+    // (a short light over it all; the fire itself is ragged, and burns out into smoke)
+    if (age < 0.5) this.glows.add(x, y, z, size * 2.2, 1, 0.7, 0.4, 0.7 * (1 - age / 0.5) ** 2);
+    this.booms.push({ x, y, z, size, big: false, seed: (i * 977 + turn * 131) % 1000003, age, life });
   }
 }
 const ENGINE_WARM = [1, 0.62, 0.38],

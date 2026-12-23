@@ -505,6 +505,8 @@ export async function showStarfighterScoreboard(game, won) {
       )
     );
   let mapThumbs = ballot.length ? await loadThumbs(ballot) : [];
+  // (the battle was left while the maps were looked up: main.js endGame)
+  if (game.ended) return true;
 
   if (document.pointerLockElement) {
     try {
@@ -879,6 +881,8 @@ export async function showStarfighterScoreboard(game, won) {
     // Controller focus lock (D-Pad / Left Stick + A / Start + B to Leave + Y to Swap Sides)
     const pollPad = () => {
       if (closed) return;
+      // (the page was cleared under it, by the Escape menu's way out: its keys and countdown go with it)
+      if (!el.isConnected) return cleanup();
       const pad = typeof navigator !== 'undefined' ? activePad() : null;
       if (pad) {
         const btns = pad.buttons || [];

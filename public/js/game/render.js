@@ -39,6 +39,8 @@ function seismicTexture() {
   seismicTex.colorSpace = THREE.NoColorSpace;
   return seismicTex;
 }
+// The view angle (degrees) the cockpit is drawn at in the Starfighter modes, whatever the world's is.
+const PIT_FOV = 49;
 const WORLD_NEAR = 1.5;
 import { ParticleManager, particleReach } from '../particles.js';
 import { basisOf } from '../particlesim.js';
@@ -66,7 +68,16 @@ import { releaseRenderer } from '../rendererrelease.js';
 import { MirrorRenderer, mirrorSupported } from '../mirror.js';
 import { drawIonHull } from './sfion.js';
 import { beginHyperFx, endHyperFx, engineFlare } from './sfhyperfx.js';
+import { slipHides, slipOf } from './sfslip.js';
+import { cutRemains } from './sfslipspace.js';
+import { toneSky } from './sfscenery.js';
+import { ShotStyles } from './sfshotstyles.js';
+import { craftLook, effectScale, toneCraft } from './sfcraftlook.js';
 import { drawWear } from './sfdamage.js';
+import { SfFx } from './sffx.js';
+import { HurtCraft, drawDust, gunFlash, nearBolt } from './sfflightfx.js';
+import { SHIP_FLASH, THREAD_LONG, THREAD_WIDE, threadBolt } from './sfbolts.js';
+import { drawnAs, shotLight } from './sffactions.js';
 import { isFlightView } from './sfcinecams.js';
 import { rendererMethods } from './sfrender.js';
 import { mixin } from './sfmixin.js';
@@ -801,7 +812,7 @@ async function startGPU(acceptAdapter) {
   gpuEnv.programSources = programSources;
   gpuEnv.lighting = lighting;
   try {
-    const [{ GPURenderer }] = await Promise.all([import('../gpu/renderer.js'), import('../gpu/programs-space.js'), import('../gpu/programs-lens.js')]);
+    const [{ GPURenderer }] = await Promise.all([import('../gpu/renderer.js'), import('../gpu/programs-space.js'), import('../gpu/programs-lens.js'), import('../gpu/programs-sf.js')]);
     return await GPURenderer.create(null, acceptAdapter);
   } catch (e) {
     console.warn('webgpu', e);
@@ -815,7 +826,7 @@ async function startRenderThread() {
   let r = null;
   try {
     const webgpu = wantGPU();
-    r = new MirrorRenderer({ ...glOptions(), webgpu, programs: ['./gpu/programs-space.js', './gpu/programs-lens.js'] });
+    r = new MirrorRenderer({ ...glOptions(), webgpu, programs: ['./gpu/programs-space.js', './gpu/programs-lens.js', './gpu/programs-sf.js'] });
     const on = await Promise.race([r.started, new Promise(res => setTimeout(res, RENDER_THREAD_WAIT_MS, 'late'))]);
     if (on === (webgpu ? 'webgpu' : 'webgl')) {
       if (webgpu) r.gpuEnv(lighting, programSources);
@@ -910,18 +921,11 @@ export class Renderer {
     this.scriptedCamera = false;
     this.rig = new CameraRig(this.camera);
     this.sprites = new SpriteBatch(8000, glowTex());
-    // The smoke of the Fleet Battle ships' fires (sfdamage.js): it takes light away from what is behind it.
-    this.wearSmoke = new SpriteBatch(4000, glowTex());
-    this.wearSmoke.mesh.material.blendSrc = THREE.ZeroFactor;
-    this.wearSmoke.mesh.material.blendDst = THREE.OneMinusSrcColorFactor;
-    // (and leaves the picture's alpha as it was)
-    this.wearSmoke.mesh.material.blendSrcAlpha = THREE.ZeroFactor;
-    this.wearSmoke.mesh.material.blendDstAlpha = THREE.OneFactor;
-    this.wearSmoke.mesh.renderOrder = 4.6;
     this.bolts = new BoltBatch(4000, boltTex());
     this.pills = new LaserBatch(4000, false);
     this.kites = new LaserBatch(4000, true);
     this.shotModels = new ShotModels(this.scene);
+    this.shotStyles = new ShotStyles();
     this.shotFx = [];
     this.shotStamp = 0;
     // The pilot's own engine plumes on the hull camera: drawn with the own craft, after the world (draw), so its hull
@@ -929,7 +933,7 @@ export class Renderer {
     this.ownSprites = new SpriteBatch(64, glowTex());
     this.ownSprites.mesh.layers.set(COCKPIT_LAYER);
     this.ownSprites.mesh.visible = false;
-    this.scene.add(this.sprites.mesh, this.wearSmoke.mesh, this.bolts.mesh, this.pills.mesh, this.kites.mesh, this.ownSprites.mesh);
+    this.scene.add(this.sprites.mesh, this.bolts.mesh, this.pills.mesh, this.kites.mesh, this.ownSprites.mesh);
     this.fxParticles = new ParticleManager(this.scene);
     this.post = new PostFX(this.renderer);
     this.fxParticles.heatScene = this.post.heatScene;
@@ -953,6 +957,8 @@ export class Renderer {
   dispose(keep = false) {
     removeEventListener('resize', this.onResize);
     this.fxParticles?.dispose();
+    this.dropSfBackdrop();
+    this.disposed = true;
     this.instances?.jobs?.stop();
     this.post.resize(1, 1);
     if (this.shadows) {
@@ -1185,7 +1191,7 @@ export class Renderer {
   // inside the shadow camera's square; ships farther away cast nothing that can be seen.
   // Squadron fighters cast no shadow: they are small, many and move every step.
   castsShadowInView(unit) {
-    if (!unit.casters || !this.shadowsOn || unit.squad) return false;
+    if (!unit.casters || !this.shadowsOn || unit.squad || (unit.hyper && slipOf(unit))) return false;
     const f = this.flyShadow;
     if (f) {
       // (in flight: its distance from the shadow's middle across the sunlight, as the shadow camera sees it)
@@ -1411,6 +1417,7 @@ export class Renderer {
         // (cloning copies the textures; the copy draws the loaded ones)
         for (const [name, uniform] of Object.entries(src.uniforms)) if (uniform.value?.isTexture) o.material.uniforms[name].value = uniform.value;
         if (src.uniforms.time) o.material.uniforms.time = src.uniforms.time;
+        if (env.skyTone?.sky === t) toneSky(o.material, env.skyTone.tone);
         o.material.depthTest = false;
         o.material.depthWrite = false;
         o.frustumCulled = false;
@@ -1654,6 +1661,7 @@ export class Renderer {
     holder.scale.setScalar(type === u.type ? u.scale : type.num('Scale_Factor', u.scale) * (u.type ? u.scale / (u.type.num('Scale_Factor', 1) || 1) : 1));
     holder.add(inst.root);
     for (const [name, mesh] of inst.meshByName) if (/BLAST/.test(name)) mesh.visible = true;
+    if (u.hyper) cutRemains(u, holder);
     this.scene.add(holder);
     const proxies = inst.proxies.filter(p => !/engine/i.test(p.name)).map(p => ({ name: p.name, bone: p.bone, on: false }));
     const state = anim ? new AnimState(inst, anim, {}) : null;
@@ -1832,7 +1840,9 @@ export class Renderer {
     const grown = shot.vfx || 1, // (a fleet ship's shots in a Starfighter mode: sfshipscale.js)
       scale = shot.def._shotModel.scale * grown;
     const handles = [];
+    const craft = !shot.missile && shot.from?.isFighter && shot.from.world?.starfighterMode;
     for (const proxy of look.proxies) {
+      if (craft && SHIP_FLASH.test(proxy.name)) continue;
       const pose = frame => {
         const shown = shotEffectFrame(frame, shot, proxy, look, scale);
         frame.scale *= grown;
@@ -1848,7 +1858,8 @@ export class Renderer {
   attachProxy(u, px) {
     const state = this.fxParticles.state(px.name);
     if (state !== 'ready') return state === 'missing';
-    const l = px.local;
+    const l = px.local,
+      shown = u.world?.starfighterMode ? effectScale(px.name) : 1;
     const sys = this.fxParticles.spawn(
       px.name,
       f => {
@@ -1880,13 +1891,13 @@ export class Renderer {
         // An effect on the model's bones is as large as the model (Scale_Factor); a craft's engine effects are sized by
         // its speed in the Starfighter modes.
         const spdK = px.engine && u.isFighter && u.world?.starfighterMode ? 0.4 + 0.65 * Math.min(1.3, (u.speed || 0) / Math.max(1, u.maxSpeed || 1)) : 1;
-        f.scale = (u.scale || 1) * spdK * (1 + 0.4 * boostK);
+        f.scale = (u.scale || 1) * spdK * (1 + 0.4 * boostK) * shown;
         f.vx = c * u.speed * cp;
         f.vy = s * u.speed * cp;
         f.vz = u.speed * sp;
         return (
           u.obj.visible &&
-          !u.hyper &&
+          (!u.hyper || (slipOf(u) && u.hyper.shown && !slipHides(u, f.x, f.y))) &&
           !(px.engine && u.id === u.world?.possessedEntityId) &&
           (!px.engine || u.engineAlive()) &&
           (!px.turbo || u.turboOn()) &&
@@ -1927,6 +1938,7 @@ export class Renderer {
         this.rig.shake = Math.min(40, this.rig.shake + size * 0.05 * Math.min(1, 2500 / (Math.hypot(x - this.rig.x, y - this.rig.y) + 1)));
       return;
     }
+    if (this.sfFx?.on) return this.sfFx.blast(x, y, z || 0, size, big);
     const n = Math.min(60, 8 + Math.round(size / 6));
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2,
@@ -2043,8 +2055,11 @@ export class Renderer {
     });
   }
 
-  hit(x, y, z, size, file = '', minimumDetail = -1) {
+  // (`heavy`: how much larger a fleet ship's shot is drawn in a Starfighter battle, 1 for any other; its strike is as large)
+  hit(x, y, z, size, file = '', minimumDetail = -1, heavy = 1) {
+    this.shotStyles.hit(file, x, y, z);
     if (x === undefined || gfx.particle <= minimumDetail) return;
+    if (heavy > 1 && this.sfFx?.on) return this.sfFx.strike(x, y, z || 0, heavy, false);
     if (file && this.fxParticles.systems.length < 450 && this.fxParticles.state(file) === 'ready') {
       this.fxParticles.burst(file, x, y, z);
       return;
@@ -2056,8 +2071,10 @@ export class Renderer {
     }
   }
 
-  shieldHit(x, y, z, target, file = '', minimumDetail = -1) {
+  shieldHit(x, y, z, target, file = '', minimumDetail = -1, heavy = 1) {
+    this.shotStyles.hit(file, x, y, z);
     if (x === undefined || gfx.particle <= minimumDetail) return;
+    if (heavy > 1 && this.sfFx?.on) return this.sfFx.strike(x, y, z || 0, heavy, true);
     if (file && this.fxParticles.systems.length < 450 && this.fxParticles.state(file) === 'ready') {
       this.fxParticles.burst(file, x, y, z);
       return;
@@ -2266,7 +2283,8 @@ export class Renderer {
 
     const sp = this.sprites;
     sp.begin();
-    this.wearSmoke.begin();
+    // (the Starfighter modes' fire, smoke and blasts: made with their first battle)
+    if (world?.starfighterMode) (this.sfFx ||= new SfFx(this.scene, sp)).begin();
     this.ownSprites.begin();
     const ps = this.particles,
       drag = Math.exp(-dt * 1.5);
@@ -2311,12 +2329,26 @@ export class Renderer {
     // In a Starfighter battle a shot wholly out of view is not drawn (shotShown; _frustum is set for it below).
     let cullShots = false;
     const laserGrow = 1 + Math.max(pills.mesh.material.uniforms.zScale.value, kites.mesh.material.uniforms.zScale.value);
+    // (the pilot's own bolts are longer near the gun: sfflightfx.js)
+    const flown = world?.starfighterMode && world.possessedEntityId ? world.units.find(x => x.id === world.possessedEntityId && !x.dead) : null;
+    const bolt = (p, inv, batch, L) => {
+      if (flown && p.from === flown && !p.missile) {
+        const { length, width, back } = nearBolt(p.length, p.width, p.age, p.flown, _nearBolt);
+        batch.add(p.x - p.vx * inv * back, p.y - p.vy * inv * back, p.z - p.vz * inv * back, p.vx * inv, p.vy * inv, p.vz * inv, length, width, L);
+        return;
+      }
+      batch.add(p.x, p.y, p.z, p.vx * inv, p.vy * inv, p.vz * inv, p.length, p.width, L);
+    };
     const laser = (p, inv) => {
       // (a laser's width grows with its depth by up to 1 + its batch's zScale: laser.js)
       if (cullShots && !shotShown(p.x, p.y, p.z, p.length + p.width * laserGrow)) return;
-      const L = LaserBatch.lookOf(p.def);
-      (L.kite ? kites : pills).add(p.x, p.y, p.z, p.vx * inv, p.vy * inv, p.vz * inv, p.length, p.width, L);
+      if (world?.starfighterMode && !p.missile) return this.sfShot(p, inv, p.from && p.from === flown);
+      const L = LaserBatch.lookOf(world?.starfighterMode ? drawnAs(p) : p.def);
+      bolt(p, inv, L.kite ? kites : pills, L);
     };
+    const hurt = world?.starfighterMode ? (this.hurtCraft ||= new HurtCraft()) : null;
+    hurt?.begin();
+    this.puff ||= this.spawnParticle.bind(this);
     const lit = world && extraFxOn() ? (this.boltFeed ||= new BoltFeed()) : null,
       hulls = (this.hullList ||= []),
       cpos = cam.position;
@@ -2359,6 +2391,7 @@ export class Renderer {
     } else this.blasts = null;
     if (world) {
       const stamp = ++this.shotStamp;
+      this.shotStyles.begin(world, dt, cpos, this.chase?.inCockpit ? world.possessedEntityId : -1);
       if ((cullShots = !!world.starfighterMode)) _frustum.setFromProjectionMatrix(_pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
       const SX = cullShots ? world.shotStore() : null,
         sides = _frustum.planes;
@@ -2366,6 +2399,7 @@ export class Renderer {
         p.fxSeen = stamp;
         if (p.hidden) continue;
         const P = p.def;
+        if (flown && p.from === flown && !p.missile) gunFlash(p, flown, p.speed > 0 ? 1 / p.speed : 0, shotLight(p) || boltTint(P, p.r, p.g, p.b), this.ownSprites, lit);
         // (a bolt that is nowhere near the view has nothing more to it once its effects are started: most of them are)
         if (SX !== null && p.fxs !== null && !p.missile) {
           const row = p.row,
@@ -2418,6 +2452,11 @@ export class Renderer {
             cand.push(c);
           }
         }
+        // (a mod's shots that its source describes: sfshotstyles.js)
+        if (P._sfStyle && world.starfighterMode) {
+          this.shotStyles.draw(p, sp, bolts, stamp);
+          continue;
+        }
         if (!(P._cr ??= P.num('Projectile_Custom_Render', 0)) && !(P._sm ??= P.str('Space_Model_Name'))) continue;
         const inv = p.speed > 0 ? 1 / p.speed : 0;
         const look = this.shotModels.lookOf(p.def);
@@ -2426,14 +2465,17 @@ export class Renderer {
         const own = !!(world.starfighterMode && look?.parts.length) && !p.missile && this.chase?.inCockpit && p.from && p.from.id === world.possessedEntityId;
         // (a mod's starfighter torpedo model is a dark ball its particles glow around, which would hide the glow below)
         const craftOrdnance = !!(p.missile && world?.starfighterMode && !p.hidden && p.from?.isFighter);
+        // (a mod's craft bolt too thin to be seen from another craft is drawn as the base game's is: sfbolts.js)
+        if (look && !p.missile && world.starfighterMode && p.from?.isFighter && threadBolt(P, look)) {
+          p.fxs = NO_FX;
+          if (!cullShots || shotShown(p.x, p.y, p.z, p.length)) this.sfShot(p, inv, p.from === flown, p.width * THREAD_WIDE, p.length * THREAD_LONG);
+          continue;
+        }
         if (look) {
           if (p.fxs === null) {
             startShotIdle(p, p.def, look);
             p.fxs = look.proxies.length && !own ? this.startShotFx(p, look) : NO_FX;
           }
-          // (a mod craft gun's model may be only a muzzle flash: its source gives it a bolt to fly as, sffactions.js)
-          if (P._sfBolt && world?.starfighterMode && !p.missile && !p.hidden && (!cullShots || shotShown(p.x, p.y, p.z, p.length + p.width * laserGrow)))
-            kites.add(p.x, p.y, p.z, p.vx * inv, p.vy * inv, p.vz * inv, p.length, p.width, P._sfBolt);
           if (look.parts.length && !(craftOrdnance && /TORP/i.test(P.name)) && (!cullShots || shotShown(p.x, p.y, p.z, look.reach * p.def._shotModel.scale * (p.vfx || 1))))
             this.shotModels.add(
               this.shotModels.partsAt(look, p),
@@ -2499,9 +2541,11 @@ export class Renderer {
             y = f[k + 1] + f[k + 4] * a,
             z = f[k + 2] + f[k + 5] * a,
             look = sm.lookOf(P);
-          // (a mod's shot model may be particles only, with no core to draw thin: its source's tint flies instead)
-          const tint = look && !look.core.length ? P._sfBolt || P._sfTint : null;
-          if (look && !tint) {
+          if (P._sfStyle) {
+            this.shotStyles.streak(P._sfStyle, x, y, z, f[k + 11], f[k + 12], f[k + 13], a * Math.hypot(f[k + 3], f[k + 4], f[k + 5]), sp, bolts);
+            continue;
+          }
+          if (look) {
             if (!look.core.length) continue;
             const sc = P._shotModel.scale * f[k + 10];
             if (cullShots) {
@@ -2532,8 +2576,7 @@ export class Renderer {
               )
                 continue;
             }
-            const L = tint || LaserBatch.lookOf(P);
-            (L.kite ? kites : pills).add(x, y, z, f[k + 11], f[k + 12], f[k + 13], l, w, L);
+            this.farShot(P, x, y, z, f[k + 11], f[k + 12], f[k + 13], l, w, a);
           }
         }
       }
@@ -2551,11 +2594,12 @@ export class Renderer {
           if (k >= cap) continue;
           used.set(c.hi, k + 1);
           const p = c.p,
-            t = boltTint(p.def, p.r, p.g, p.b);
+            t = (world.starfighterMode && shotLight(p)) || boltTint(p.def, p.r, p.g, p.b);
           lit.add(p.x, p.y, p.z, c.reach, t[0], t[1], t[2], SPACE_BOLT.power / Math.sqrt(zk), 1, c.prio);
           if (++n >= lit.slots) break;
         }
       }
+      this.shotStyles.end(sp, bolts, stamp);
       const fx = this.shotFx;
       let fn = 0;
       for (let i = 0; i < fx.length; i++) {
@@ -2614,6 +2658,7 @@ export class Renderer {
               px.on = true;
               u.pendingProxies.push(px);
             }
+        if (world.starfighterMode) toneCraft(u);
         if (u.pendingProxies.length) u.pendingProxies = u.pendingProxies.filter(px => !this.attachProxy(u, px));
         // Only an animated unit asks whether it is in view; most units in a big battle are fighters that never do.
         if ((u.buildAnim && u.construction) || u.anim) {
@@ -2649,9 +2694,10 @@ export class Renderer {
         if (u.model && u.model.billboards.length && (!world.starfighterMode || shotShown(u.x, u.y, u.z || 0, (u.visualRadius || 50) * 2 + 100)))
           updateBillboards(u.model, cam, !!world?.starfighterMode);
         if (u.shieldMesh) {
-          const on = !!u.abilities?.some(s => s.active && s.def.kind === 'DEFEND');
+          const on = !u.sfDoom && !!u.abilities?.some(s => s.active && s.def.kind === 'DEFEND'); // (a ship breaking up has no shields left to light)
           if (u.shieldMesh.visible !== on) u.shieldMesh.visible = on;
         }
+        if (u.cloakMesh && u.cloakMesh.visible !== !!u.cloaked) u.cloakMesh.visible = !!u.cloaked;
         // The starfighter modes light the arrival instead of darkening it: a black hull on black space reads as nothing.
         if (u.hyper) {
           if (world.starfighterMode) this.hyperStreak(u, sp, bolts, world, lit);
@@ -2661,7 +2707,7 @@ export class Renderer {
         if (u.engineMeshes.length) {
           // (a ship jumping out in the starfighter modes burns its engines up to the leap: sfhyperfx.js engineFlare)
           const on =
-            !u.sfWreck && (!u.hyper || (world.starfighterMode && (u.hyper.out || isOwnJump(u, world)))) && (u.retreatFlight || u.hyper?.out || u.speed > u.maxSpeed * 0.08) && u.engineAlive();
+            !u.sfWreck && (!u.hyper || (world.starfighterMode && (u.hyper.out || slipOf(u) || isOwnJump(u, world)))) && (u.retreatFlight || u.hyper?.out || u.speed > u.maxSpeed * 0.08) && u.engineAlive();
           for (const m of u.engineMeshes) if (m.visible !== on) m.visible = on;
         }
         const isPlayerFighter = u.id === world.possessedEntityId;
@@ -2670,12 +2716,13 @@ export class Renderer {
           // Subtle, accurate 3D pitch+roll+S-Foil-synced engine plumes & toned-down afterburner flares.
           const bk = isPlayerFighter ? this.chase?.boosting || 0 : u.fstate?.boostBlend || 0;
           const thr = Math.max(0.18, Math.min(1.4, (u.speed || 0) / Math.max(1, u.maxSpeed || 1)));
-          const c = Math.cos(u.heading),
-            s = Math.sin(u.heading),
-            pi = u.pitch || 0,
+          const V = u.view || u,
+            c = Math.cos(V.heading),
+            s = Math.sin(V.heading),
+            pi = V.pitch || 0,
             cpi = Math.cos(pi),
             spi = Math.sin(pi),
-            ro = u.roll || 0,
+            ro = V.roll || 0,
             cro = Math.cos(ro),
             sro = Math.sin(ro);
           const bx = -c * cpi,
@@ -2686,7 +2733,7 @@ export class Renderer {
           u._engFoilBlend = u._engFoilBlend === undefined ? targetFoil : u._engFoilBlend + (targetFoil - u._engFoilBlend) * Math.min(1, dt * 2.2);
           const nozzles = engineNozzlesForUnit(u, u._engFoilBlend, n => this.fxParticles.state(n) !== 'missing'),
             ps = isPlayerFighter ? this.ownSprites : sp;
-          const [er, eg, eb] = starfighterProfileForType(u.type).engColor;
+          const [er, eg, eb] = craftLook(u.type)?.engine || starfighterProfileForType(u.type).engColor;
           const sizeK = Math.max(0.8, Math.min(2.4, u.craftSize || (u.scale || 0.7) / 0.7));
           for (const l of nozzles) {
             // Same roll as the model (UnitPoses / syncObj: heading, then pitch, then roll about the long axis).
@@ -2713,7 +2760,7 @@ export class Renderer {
         // nor on one out of view)
         if (
           u.isMobile &&
-          (!u.hyper || flare > 0) &&
+          (!u.hyper || flare > 0 || (world.starfighterMode && u.hyper.shown && slipOf(u))) &&
           u.engineGlows.length &&
           !u.sfWreck &&
           !(u.isFighter && world.possessedEntityId && u.id === world.possessedEntityId) &&
@@ -2737,10 +2784,13 @@ export class Renderer {
               rz = l.z * cro - l.y * sro,
               lx = pit ? l.x * cpi - rz * spi : l.x,
               lz = pit ? l.x * spi + rz * cpi : rz;
+            if (u.hyper && slipHides(u, u.x + c * lx - s * ly, u.y + s * lx + c * ly)) continue;
             sp.add(u.x + c * lx - s * ly, u.y + s * lx + c * ly, u.z + lz, size, 0.45, 0.65, 1, 0.9);
           }
         }
-        if (u.sfWear !== undefined && shotShown(u.x, u.y, u.z || 0, (u.visualRadius || 50) * 1.5)) drawWear(u, world.starfighterMode.time, world.time, dt, sp, cam.position, this);
+        if (hurt && u.isFighter && !u.hyper && u !== flown)
+          hurt.see(u, (u.x - cpos.x) ** 2 + (u.y - cpos.y) ** 2 + ((u.z || 0) - cpos.z) ** 2);
+        if (u.sfWear !== undefined && shotShown(u.x, u.y, u.z || 0, (u.visualRadius || 50) * 1.5)) drawWear(u, world.starfighterMode.time, world.time, dt, cam.position, this);
         if (!u.smokingPoints) continue;
         for (const hp of u.hardpoints) {
           if (hp.alive || !hp.smoke) continue;
@@ -2765,7 +2815,9 @@ export class Renderer {
         }
       }
     }
-    if (world?.starfighterMode) endHyperFx(sp, bolts, lit, cam.position);
+    hurt?.end(world.time, dt, sp, this.puff);
+    if (flown && !flown.hyper && this.chase?.on && !(this.chase.hyperFrac > 0.01)) drawDust(sp, cpos, flown, 1);
+    if (world?.starfighterMode) endHyperFx(sp, bolts, lit, cam.position, this.scene);
     if (world?.starfighterMode) this.stepIdlers(dt, cam);
     else for (const a of this.idlers) a.step(dt);
     for (const inst of this.sceneryBillboards) updateBillboards(inst, cam, !!world?.starfighterMode);
@@ -2813,7 +2865,7 @@ export class Renderer {
     if (pulls.length || this.tractor) (this.tractor ||= new TractorBeams(this.scene)).update(dt || 0, pulls, cam);
     if (superLasers.length || this.superLasers) (this.superLasers ||= new SuperLaserBeams(this.scene)).update(superLasers, cam);
     sp.end();
-    this.wearSmoke.end();
+    if (this.sfFx) this.drawSfFx(world, dt, cpos);
     this.ownSprites.end();
     bolts.end();
     pills.end();
@@ -2970,12 +3022,19 @@ export class Renderer {
     r.gpuLabel = 'cockpit';
     if (pitShown) {
       r.clearDepth();
+      // The cockpit keeps its size while speed and a boost widen the view of the world.
+      const fov = cam.fov;
       cam.near = pitNear;
+      if (world?.starfighterMode) cam.fov = PIT_FOV;
       cam.updateProjectionMatrix();
       const auto = this.scene.matrixWorldAutoUpdate;
       this.scene.matrixWorldAutoUpdate = false;
       this.drawLayer(r, cam, COCKPIT_LAYER);
       this.scene.matrixWorldAutoUpdate = auto;
+      if (cam.fov !== fov) {
+        cam.fov = fov;
+        cam.updateProjectionMatrix();
+      }
     }
     diag.lap('draw');
     r.gpuLabel = 'post';
@@ -3123,6 +3182,7 @@ const _v = new THREE.Vector3(),
   _mEngine = new THREE.Matrix4(),
   _w = { x: 0, y: 0, z: 0 },
   _s = { x: 0, y: 0, behind: false };
+const _nearBolt = {};
 const SPACE_BOLT = { radius: 220, missile: 150, beam: 260, power: 1.4, blastMin: 200, blastScale: 4, blastTime: 0.45, blastPower: 2.4, hull: 60, zoomAt: 1500, zoomMax: 2.5, camK: 0.02, perHull: 2, beamLag: 120 },
   _boltAt = new THREE.Vector3(),
   hullGrid = { size: 1, cells: new Map() },

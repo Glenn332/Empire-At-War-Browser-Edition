@@ -77,8 +77,10 @@ export const FORWARD = new Set([
 // (A Fleet Battle side's lanes, and the caches of where hulls and obstacles are, only steer the host's set pieces.)
 // (lastTicketsTo, a whole side's state, is only the host's last time-out tie-break)
 // (sectorCount and sectorPoints, the Fleet Battle sectors its squadrons are sent to, only steer the host's AI)
+// (mapSolidList and evenShare are worked out once by the host: the map's solids, and a small side's share of craft)
+// (rear, openingPilots and bf2CommandIds are the opening's: a page gets the command ships' ids with the sfOpening event)
 // (wrecks, the Fleet Battle's wrecks in order: a joined page has each wreck as a neutral ship)
-export const MODE_SKIP = new Set(['world', 'wrecks', 'options', 'lanes', 'hullCache', 'obstacleList', 'mapBlockList', 'mapFloorList', 'bf2Taken', 'bf2Dealt', 'story', 'pushAt', 'pushNow', 'pushMet', 'fliers', 'flierAt', 'dsCourse', 'dsLead', 'dsBack', 'lastTicketsTo', 'sectorCount', 'sectorPoints']);
+export const MODE_SKIP = new Set(['world', 'wrecks', 'wreckFallNext', 'options', 'lanes', 'hullCache', 'obstacleList', 'mapBlockList', 'mapFloorList', 'bf2Taken', 'bf2Dealt', 'story', 'pushAt', 'pushNow', 'pushMet', 'fliers', 'flierAt', 'dsCourse', 'dsLead', 'dsBack', 'lastTicketsTo', 'sectorCount', 'sectorPoints', 'rear', 'openingPilots', 'bf2CommandIds', 'mapSolidList', 'evenShare']);
 // A field bigger than this is working state of the host's, not something a page shows.
 export const BIG = 16384;
 // A still ship is sent this many times before a page is taken to have it, and every still ship again after this

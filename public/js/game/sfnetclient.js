@@ -5,11 +5,12 @@ import { db, particleFile } from '../gamedata.js';
 import { CHAT_MAX } from './netgame.js';
 import { encodeDirectState } from './spacebattlehooks.js';
 import { Player, HYPER, LOGIC_FPS, directState, projectileEffects } from './sim.js';
+import { slipRate } from './sfslip.js';
 import { guideOrdnance } from './sfordnance.js';
 import { crash } from './sfcrash.js';
 import { showSeismic } from './sfheroabilities.js';
 import { fireSound, weaponFireSound } from './weaponswap.js';
-import { sfGunReach, sfGunSound } from './sfvoice.js';
+import { sfGunPitch, sfGunReach, sfGunSound, sfOrdnanceSound, sfShipSound } from './sfvoice.js';
 import { normalizeFighterStats, normalizeLaunched, rosterForFaction } from './sfstats.js';
 import { sfShipGrowth } from './sfshipscale.js';
 import { BOLTS_BYTES, FarBolts } from './sffarbolts.js';
@@ -37,7 +38,7 @@ export const COPY_RUNS = new Set([
   'updateFighter', 'flight', 'pursuit', 'matchSpeed', 'sideCruise', 'sideError', 'marketOf', 'sfFighter',
   'sfSelfHeal', 'sfNoRepair', 'updateHeal', 'showHealFeedback', 'ionFieldAt', 'inField', 'fieldsNear', 'inIonStorm', 'updateFields', 'randomHardpoint',
   'sfFireWeapons', 'sfFireFighter', 'fireFighterSingle', 'firePlayerHardpointLasers',
-  'fireAiHardpointLasers', 'sfFighterHardpoints', 'updatePlayerAutoTurret', 'sfMainLaser', 'sfAiGunWait', 'fixedScatter', 'canShoot', 'inCone', 'inConeFrom', 'hpInCone',
+  'fireAiHardpointLasers', 'sfFighterHardpoints', 'updatePlayerAutoTurret', 'sfMainLaser', 'sfMainLaserSound', 'sfAiGunWait', 'fixedScatter', 'canShoot', 'inCone', 'inConeFrom', 'hpInCone',
   'arcOf', 'inArc', 'restricted', 'fireConeOf', 'hullAimAt', 'pickHardpoint', 'nearestHardpoint', 'nearestOf',
   'launchPoint', 'launch', 'firedOn', 'sfPulseDone', 'spendShot', 'beam',
   // shots in flight, what they strike, and how that looks and sounds (damage is put back, hookClient)
@@ -584,6 +585,9 @@ export const clientMethods = {
     const w = this.world;
     if (!(id >= 0) || w.winner) return;
     w.winner = w.teams.find(t => t.id === id) || null;
+    // (a page that came in after the win, or missed the news of it, has no gameover event coming: without one it would
+    // never open the scoreboard, nor follow the host to the next battle)
+    if (w.winner) this.overDue ??= { winner: w.winner };
   },
 
   event(ev) {
@@ -621,7 +625,10 @@ export const clientMethods = {
       } else w.fx.hit(x, y, z, 24, p.fx && p.fx.hit);
     } else if (ev[0] === 'ev') {
       const data = decodeRef(ev[2], F);
-      if (ev[1] === 'gameover' && data?.winner && !w.winner) w.winner = data.winner;
+      if (ev[1] === 'gameover') {
+        if (data?.winner && !w.winner) w.winner = data.winner;
+        return void (this.overDue ??= data || {});
+      }
       if (ev[1] === 'sfSeismic') return void (data && showSeismic(w, data));
       // (the opening waits for the next snapshot, which has the jumps of the ships it watches)
       if (ev[1] === 'sfOpening') this.openingDue = data;
@@ -793,8 +800,9 @@ export const clientMethods = {
     // (the copy is drawn this.delay behind the host: an arrival that far less along, a departure that far less gone,
     // held or not, so a jump never steps back when its hold ends)
     const out = !!(s.fl & 2),
-      f = Math.max(0, Math.min(HYPER.frames - 1e-3, s.hf + this.delay * LOGIC_FPS * (out ? 1 : -1))),
-      h = u.hyper;
+      h = u.hyper,
+      // (a slipspace passage runs slower, by the size of the ship: sfslip.js)
+      f = Math.max(0, Math.min(HYPER.frames - 1e-3, s.hf + this.delay * LOGIC_FPS * (h ? slipRate(u) : 1) * (out ? 1 : -1)));
     if (!h || !!h.out !== out) {
       // one the copy has flown to its end already is not flown again from a late snapshot
       if (out ? u.netLeft : u.netArrived) return;
@@ -900,7 +908,7 @@ export const clientMethods = {
     // (a craft or ship whose weapons are hardpoints, as most of a mod's are, is heard by the hardpoint's own sound)
     const hp = from?.hardpoints?.find(h => h.proj === def);
     if (made.missile && from && w.viewerSees(from)) {
-      const sfx = sfGunSound(hp ? weaponFireSound(from.type, hp) : fireSound(from.type, def), def) || (from.isFighter && 'Unit_Torpedo_Fire');
+      const sfx = from.isFighter ? sfOrdnanceSound(from.type, def, hp) : sfGunSound(hp ? sfShipSound(from.type, hp) : fireSound(from.type, def), def);
       if (sfx) {
         w.audio.play(sfx, x, y, undefined, { z, reach: sfShipGrowth(from) * sfGunReach(sfx) });
       }
@@ -910,12 +918,12 @@ export const clientMethods = {
         from.netSfxAt = w.time;
         // (a craft's main laser that is none of its hardpoints' is heard by its guns')
         const sfx = sfGunSound(
-          (hp ? weaponFireSound(from.type, hp) : from.weapon?.fireSfx || fireSound(from.type, def)) ||
+          (hp ? (from.isFighter ? weaponFireSound : sfShipSound)(from.type, hp) : from.weapon?.fireSfx || fireSound(from.type, def)) ||
             (from.isFighter && from.hardpoints?.find(h => h.isWeapon && h.fireSfx && isGun(h.proj))?.fireSfx),
           def
         );
         if (sfx) {
-          w.audio.playFrom(from, sfx, x, y, { z, reach: sfShipGrowth(from) * sfGunReach(sfx) });
+          w.audio.playFrom(from, sfx, x, y, { z, reach: sfShipGrowth(from) * sfGunReach(sfx), pitch: sfGunPitch(from, sfx) });
         }
       }
     }
@@ -938,6 +946,12 @@ export const clientMethods = {
   // Each step of the copy: its clock, where each ship is at that time, and what the pilot is doing.
   clientTick(dt) {
     if (this.held?.length) this.makeHeld();
+    // (the end of the battle, told once, from the copy's first step on: a page told while it still loads would take its
+    // battle for one that was left, and never finish loading)
+    if (this.overDue && !this.toldOver) {
+      this.toldOver = true;
+      this.world.onEvent('gameover', this.overDue);
+    }
     if (this.clock === null) return;
     const est = this.hostT + (this.now() - this.recvAt) / 1000 - this.delay;
     this.clock += dt;

@@ -3,6 +3,7 @@ import { simRandom } from './simrandom.js';
 import { meshHitNormal, solidOf } from './collmesh.js';
 import { turnToward, sweepBox } from './projflight.js';
 import { TRACK } from './sfordnance.js';
+import { slipOf, throughSlip } from './sfslip.js';
 
 export const worldMethods = ({ PROBE_CELL, NO_OBSTACLES, UNIT_CELL, UNIT_PAD, clamp, inJump, SIGHT_SLACK, HYPER, _p4, _ms0, _ms1, _msN, _msP, _ph, SF_ION_IMMUNE }) => {
   // Where on a ship hit as one hull (sfNoHp) a gun at (x, y) fires at. A ship's gun (`gun`, a hardpoint) picks a place
@@ -378,7 +379,8 @@ export const worldMethods = ({ PROBE_CELL, NO_OBSTACLES, UNIT_CELL, UNIT_PAD, cl
 
   // Exact 3D triangle mesh raycast against visible render geometry (`shapeOf`) + collision mesh + attached hardpoint meshes,
   // returning normalized hit fraction t in [0, 1] (or -1) and writing the outward world-space surface normal to `outNormal`.
-  meshStepNormal(o, x0, y0, z0, x1, y1, z1, outNormal) {
+  meshStepNormal(o, x0, y0, z0, x1, y1, z1, outNormal, whole = false) {
+    if (o.hyper && !whole && slipOf(o)) return throughSlip(o, x0, y0, z0, x1, y1, z1, (...step) => this.meshStepNormal(o, ...step, outNormal, true));
     const mesh = (o._shape !== undefined ? o._shape : (o._shape = o.rawModel ? solidOf(o.rawModel) : null)) || o.coll;
     const parts = o.hpShapeColl || o.hpColl;
     if (!mesh && !parts) return -1;

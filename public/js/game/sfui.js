@@ -16,11 +16,16 @@ import { FlightFeel } from './sfflightfeel.js';
 import { playerZLeash } from './sfflight.js';
 import { floorAt } from './sffloor.js';
 import { BattlefrontHUD } from './sfhud.js';
-import { actionNear, directShots, followUp, frameShot, openingShots, seen } from './sfcinema.js';
+import { actionNear, directShots, followUp, frameShot, openingShots, seen, startNow } from './sfcinema.js';
+import { BattleWatch, FleetScene } from './sfscene.js';
+import { FLEET_ENDING } from './sfshots.js';
 import { HangarPicker } from './sfhangar.js';
 import { activeLoadScreen } from './loadscreen.js';
 import { sbfLog } from './sflog.js';
 import { officerForFaction } from './sffactions.js';
+import { hardcoreOn } from './sfhardcore.js';
+import { HitSound } from './sfreticle.js';
+import { slipHides, slipOut } from './sfslip.js';
 
 // Seconds left on a battle clock that are called out; how often (ms) a tail and leaving the battle sound at most, and
 // how long a craft must sit on the pilot's tail first.
@@ -331,7 +336,9 @@ export const uiMethods = ({ rideFrac }) => ({
   },
 
   onBattlefrontHit(d) {
-    if (this.ctl?.battlefront) this.battlefrontHud?.noteHit(d);
+    if (!this.ctl?.battlefront) return;
+    this.battlefrontHud?.noteHit(d);
+    if (this.world?.starfighterMode && !hardcoreOn(this.world)) (this.hitSound ||= new HitSound(this.game.audio)).play(d?.kill ? 'kill' : d?.shield ? 'shield' : 'hull');
   },
 
   onBattlefrontDamaged(d) {
@@ -484,7 +491,11 @@ export const uiMethods = ({ rideFrac }) => ({
       return;
     }
     if (kind === 'sfEndCutscene' && d) {
+      const flown = this.flownLead(),
+        lead = flown && !flown.hyper ? flown : null,
+        inCockpit = this.r?.chase?.mode === 'cockpit';
       if (this.direct) this.releaseDirect();
+      this.sfCutscene?.scene?.end();
       this.hangarPicker?.hide();
       this.sfDeathCam = null;
       this.sfCutscene = null;
@@ -492,27 +503,37 @@ export const uiMethods = ({ rideFrac }) => ({
       this.select([]);
       const dur = d.duration || 4.5;
       // (the battle chose what to watch; sfcinema.js chooses the angles, and cuts to a fight nearby in a long shot)
-      this.sfEndCutscene = { ...d, shots: directShots(this.world, d.shots || [], dur), elapsed: 0, cutsceneDur: dur };
+      const won = d.winnerTeamId === this.player?.team?.id;
+      this.sfEndCutscene = {
+        ...d,
+        scene: d.acts ? FleetScene.ending(this.world, this.r.camera, this.player?.team, won, d.acts, dur, lead, inCockpit) : null,
+        shots: directShots(this.world, d.shots || [], dur),
+        elapsed: 0,
+        cutsceneDur: dur
+      };
       return;
     }
     if (kind === 'sfOpening' && d) {
       // The battle's opening: the fleets come in, as this pilot's side sees it (sfcinema.js); their own jump follows.
       const mode = this.world?.starfighterMode;
       if (!mode || this.game.observer) return;
+      this.endWatch();
       const dur = d.duration || 7,
         mine = mode.teamState?.get(this.player?.team?.id),
         theirs = mine && mode.otherTeam(mine);
-      const ds = d.kind === 'deep_strike';
+      const ds = d.kind === 'deep_strike',
+        scene = d.kind === 'bf2_fleet_battle' ? FleetScene.opening(this.world, this.r.camera, this.player?.team, dur, d.commandIds) : null;
       this.sfDeathCam = null;
       this.sfCutscene = {
         opening: true,
         duration: dur,
         left: dur,
         playing: false,
-        // (Deep Strike's orders come as its own banner)
-        title: ds ? '' : mode.academyPart ? mode.academyPart.label.toUpperCase() : d.kind === 'bf2_fleet_battle' ? 'FLEET BATTLE' : 'FLASH ACTION',
-        subtitle: ds || !mine || !theirs ? '' : `${mode.sideName(mine).toUpperCase()} · ${mode.sideName(theirs).toUpperCase()}`,
-        shots: openingShots(this.world, mode, this.player?.team, dur)
+        scene,
+        // (Deep Strike's orders come as its own banner, and a Fleet Battle's scene has its own captions)
+        title: ds || scene ? '' : mode.academyPart ? mode.academyPart.label.toUpperCase() : d.kind === 'bf2_fleet_battle' ? 'FLEET BATTLE' : 'FLASH ACTION',
+        subtitle: ds || scene || !mine || !theirs ? '' : `${mode.sideName(mine).toUpperCase()} · ${mode.sideName(theirs).toUpperCase()}`,
+        shots: scene ? [] : openingShots(this.world, mode, this.player?.team, dur)
       };
       this.hangarPicker?.hide();
       if (this.r?.chase?.cockpit?.root) this.r.chase.cockpit.root.visible = false;
@@ -641,6 +662,12 @@ export const uiMethods = ({ rideFrac }) => ({
     this.playCall(['Reinforcements_Selection_SFXEvent'], ['*_Choose_Reinforcements']);
   },
 
+  // Stops the view of the battle behind the Hangar and gives the camera its lens back.
+  endWatch() {
+    this.sfWatch?.end();
+    this.sfWatch = null;
+  },
+
   tickStarfighterMode(dt) {
     const sf = this.world?.starfighterMode;
     if (!sf) return;
@@ -670,25 +697,39 @@ export const uiMethods = ({ rideFrac }) => ({
       }
       this.hangarPicker?.hide();
       this.sfDeathCam = null;
+      this.endWatch();
+      // A pilot who joins as the battle ends was not sent the ending: they get one with no events in it.
+      if (!this.sfEndCutscene && sf.kind === 'bf2_fleet_battle') {
+        this.sfLateFor = (this.sfLateFor || 0) + dt;
+        if (this.sfLateFor > 1) this.onStarfighterEvent('sfEndCutscene', { winnerTeamId: this.world.winner.id, acts: [], duration: FLEET_ENDING, winText: 'THE BATTLE IS OVER', loseText: 'THE BATTLE IS OVER' });
+      }
       if (this.sfEndCutscene) {
         const ec = this.sfEndCutscene;
         ec.elapsed += dt;
+        if (ec.scene) {
+          ec.scene.tick(ec.elapsed);
+          this.r.cameraOverride = () => ec.scene.frame(ec.elapsed);
+        }
         // One shot after another (sfending.js, framed by sfcinema.js).
         const shots = ec.shots || [];
         let shot = shots[0],
           i = 0;
         shots.forEach((q, k) => ec.elapsed >= q.at && ((shot = q), (i = k)));
-        if (shot && shot.unit && !shot.insert && !seen(shot.unit)) {
-          // Its subject is gone: after its jump flash, or its blast, a fight nearby for the rest of the shot.
+        if (shot && shot.unit && !seen(shot.unit)) {
+          // Its subject is gone: after its jump flash, or its blast (a starfighter's is short), a fight nearby for the
+          // rest of the shot.
           shot.goneAt ??= ec.elapsed;
           const end = i + 1 < shots.length ? shots[i + 1].at : ec.cutsceneDur,
-            look = ec.elapsed - shot.goneAt > (shot.unit.dead ? 3.2 : 1.2) && end - ec.elapsed > 1.5 && !(ec.elapsed < shot.lookAt),
+            over = ec.elapsed - shot.goneAt > (shot.unit.dead && !shot.unit.isFighter ? 3.2 : 1.2),
+            look = !shot.insert && over && end - ec.elapsed > 1.5 && !(ec.elapsed < shot.lookAt),
             next = look && followUp(this.world, shot, end - ec.elapsed);
           if (look && !next) shot.lookAt = ec.elapsed + 0.25; // (a scan of the field, four times a second at most)
           if (next) {
             next.at = ec.elapsed;
             shots.splice(i + 1, 0, next);
             shot = next;
+          } else if (over && startNow(shots[i + 1], ec.elapsed)) {
+            shot = shots[i + 1]; // (nothing near: the next shot, rather than empty space)
           } else if (ec.elapsed - shot.goneAt > 3.2) shot.insert = true; // (nothing to cut to: it holds, and stops looking)
         }
         if (shot) {
@@ -702,6 +743,7 @@ export const uiMethods = ({ rideFrac }) => ({
             width: this.r.width,
             height: this.r.height,
             cutsceneOnly: true,
+            scene: ec.scene && { ...ec.scene.over(ec.elapsed), title: ec.scene.titleAt(ec.elapsed) },
             sfBanner: {
               title: won ? 'VICTORY' : 'DEFEAT',
               subtitle: (won ? ec.winText : ec.loseText) || (won ? 'ENEMY FLEET DESTROYED' : 'OUR FLEET WAS DESTROYED')
@@ -765,6 +807,7 @@ export const uiMethods = ({ rideFrac }) => ({
     }
     // Camera ownership in Starfighter Mode: never show the top-down RTS camera.
     const lead = this.direct && (this.direct.isSquad ? this.direct.fighters.find(f => !f.dead) : this.direct);
+    if (this.direct) this.endWatch();
     // (the pilot has had a craft in this battle, however it was launched: the Hangar shows the battle behind it from now on)
     if (lead) this.sfFlownIn = this.world;
     if (this.sfCutscene && this.sfCutscene.left > 0) {
@@ -791,23 +834,25 @@ export const uiMethods = ({ rideFrac }) => ({
         c.shots = this.arrivalShots(c);
         c.lookAt = elapsed + 0.2;
       }
+      if (c.scene) c.scene.tick(elapsed);
       let shot = c.shots[0],
         prev = null;
       for (const q of c.shots) if (elapsed >= q.at) (prev = shot), (shot = q);
       // (a shot that picks its subject as it starts: what has arrived by then)
-      if (shot.pick && !shot.picked) {
+      if (shot?.pick && !shot.picked) {
         const p = shot.pick();
         shot.picked = true;
         if (p && (p.unit || p.x !== undefined)) Object.assign(shot, p, { radius: p.radius || 0 });
         else if (prev && prev !== shot) Object.assign(shot, { ...prev, at: shot.at, dur: shot.dur, style: 'orbit', side: -(prev.side || 0.65), _at: prev._at });
       }
-      this.r.cameraOverride = () => frameShot(this.r.camera, shot, elapsed - shot.at);
+      this.r.cameraOverride = () => (c.scene ? c.scene.frame(elapsed) : frameShot(this.r.camera, shot, elapsed - shot.at));
       // Render only clean cinematic letterbox bars + phase title (suppresses all flight UI, crosshairs, radar, Hangar, & RTS HUD)
       (this.battlefrontHud ||= new BattlefrontHUD()).show(true);
       this.pendingHudState = {
         width: this.r.width,
         height: this.r.height,
         cutsceneOnly: true,
+        scene: c.scene?.over(elapsed),
         skipHint: this.sfSkipReady() ? 'SKIP: SPACE OR A BUTTON' : null,
         sfBanner: { title: c.title, subtitle: c.subtitle }
       };
@@ -819,13 +864,19 @@ export const uiMethods = ({ rideFrac }) => ({
           m.openingUntil = this.world.time;
           for (const u of this.world.units) if (u.player === this.player && u.hyper && !u.hyper.out && u.hyper.holdUntil > this.world.time) u.hyper.holdUntil = this.world.time;
         }
+        c.scene?.end();
         this.sfCutscene = null;
-        this.r.cameraOverride = null;
+        // (the pilot's own jump takes the view on the next frame: the battle must not be seen from above for one frame)
+        if (!lead?.hyper) this.r.cameraOverride = null;
       }
     } else if (lead && lead.hyper) {
       const isCockpit = (this.flightInput?.cameraMode || 'chase') === 'cockpit';
       this.sfWasHyper = true;
-      if (this.r.chase) this.r.chase.hyperFrac = rideFrac(lead.hyper);
+      // (through a slipspace portal: the view is out of it before the craft is at its place)
+      const slipped = slipOut(lead);
+      if (slipped && !this.sfSlipped && this.r.chase) this.r.chase.hyperShake = 0.48;
+      this.sfSlipped = slipped;
+      if (this.r.chase) this.r.chase.hyperFrac = rideFrac(lead.hyper, lead);
       if (isCockpit && this.r.chase) {
         // Ride hyperspace arrival RIGHT inside the 3D cockpit instead of staring at the back of the ship.
         if (this.r.cameraOverride) this.r.cameraOverride = null;
@@ -874,7 +925,10 @@ export const uiMethods = ({ rideFrac }) => ({
       // Hangar Picker orbital backdrop looking at your Flagship / fleet staging area
       const mySt = sf.teamState?.get(this.player?.team?.id);
       const home = mySt?.flagship && !mySt.flagship.dead ? mySt.flagship : mySt?.stageAnchor || { x: 0, y: 0, heading: 0 };
+      const watch = sf.kind === 'bf2_fleet_battle' && sf.matchLive && this.sfFlownIn === this.world ? (this.sfWatch ||= new BattleWatch(this.world, this.r.camera, this.player?.team)) : null;
       this.r.cameraOverride = () => {
+        // (a Fleet Battle has no Flagship to look at, so it shows its ships in turn)
+        if (watch?.frame(this.world.time)) return;
         const cam = this.r.camera;
         const ang = (home.heading || 0) + Math.PI * 0.78 + Math.sin(performance.now() * 0.00015) * 0.18;
         // (well clear of a Flagship's hull)
@@ -907,8 +961,9 @@ export const uiMethods = ({ rideFrac }) => ({
       if (this.r.cameraOverride) this.r.cameraOverride = null;
       if (this.sfWasHyper && lead && !lead.hyper) {
         this.sfWasHyper = false;
-        this.sfHyperExitUntil = performance.now() + 720;
-        if (this.r.chase) this.r.chase.hyperShake = 0.48;
+        // (what is left of a slipspace portal's parting goes on into the flight)
+        this.sfHyperExitUntil = performance.now() + (this.sfSlipped ? ((this.r.chase?.hyperFrac || 0) / 0.64) * 720 : 720);
+        if (this.r.chase && !this.sfSlipped) this.r.chase.hyperShake = 0.48;
         // (the chase view was entered before the jump and its blend stood still while the arrival camera drove the
         // view; it is whole again here, or it would swoop in from the battle view's place)
         if (this.r.chase?.on && this.r.chase.k < 1) {
@@ -1124,7 +1179,7 @@ export const uiMethods = ({ rideFrac }) => ({
   // piece, a nebula), not invincible or just arrived.
   canLockTarget(u, lead) {
     if (!u || u.dead || u.sfInvincible || u.sfSetPiece || !u.player || u.player.id < 0 || u.player.team === lead.player.team || !this.world.viewerSees(u)) return false;
-    if ((u.spawnProtectUntil || 0) > this.world.time) return false;
+    if ((u.spawnProtectUntil || 0) > this.world.time || slipHides(u, u.x, u.y)) return false;
     if (u.isPad && !(u.maxHealth > 0)) return false;
     return !(u.type && (u.type.bool('Is_Nebula') || u.type.bool('Is_Ion_Storm')));
   },

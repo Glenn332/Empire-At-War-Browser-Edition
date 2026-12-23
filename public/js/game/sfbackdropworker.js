@@ -96,7 +96,8 @@ onmessage = e => {
     t: m.t,
     glows: { count: g.count, center: g.center, color: g.color },
     bolts: { count: b.count, a: b.a, b: b.b, c: b.c },
-    smoke: { count: s.count, center: s.center, color: s.color }
+    smoke: { count: s.count, center: s.center, color: s.color },
+    booms: backdrop.booms
   };
   postMessage(out, [g.center.buffer, g.color.buffer, b.a.buffer, b.b.buffer, b.c.buffer, s.center.buffer, s.color.buffer]);
 };

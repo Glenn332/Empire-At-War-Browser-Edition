@@ -1,4 +1,5 @@
 import { SF_SENS, SF_SENS_RANGE, setSfSens } from './sfplayerflight.js';
+import { SF_PREFS, setSfPref } from './sfprefs.js';
 
 // Our page of the Tweaks screen (menus.js TWEAK_PAGES).
 
@@ -36,6 +37,33 @@ export const SF_TWEAKS = {
           'Stick centring',
           'How fast the mouse stick springs back to the middle when you stop moving the mouse, in the Starfighter modes. Off: it stays where you left it, so the craft keeps turning until you move the mouse back.'
         )
+      ]
+    },
+    {
+      title: 'In flight',
+      settings: [
+        {
+          id: 'IDC_TWEAK_SF_MINIMAP',
+          label: 'Minimap while flying',
+          tip: "The battle's map in the corner while you fly in the Starfighter modes. The radar beside your craft's card stays either way.",
+          min: 0,
+          max: 1,
+          step: 1,
+          show: value => (value ? 'On' : 'Off'),
+          get: () => SF_PREFS.minimap,
+          set: value => setSfPref('minimap', value)
+        },
+        {
+          id: 'IDC_TWEAK_SF_HIT_SOUND',
+          label: 'Hit sound',
+          tip: 'A soft tick when your guns hit an enemy and a low thump when one is destroyed, in the Starfighter modes. Hardcore has neither.',
+          min: 0,
+          max: 1,
+          step: 0.1,
+          show: value => (value > 0 ? `${Math.round(value * 100)}%` : 'Off'),
+          get: () => SF_PREFS.hitSound,
+          set: value => setSfPref('hitSound', Math.round(value * 10) / 10)
+        }
       ]
     },
     {

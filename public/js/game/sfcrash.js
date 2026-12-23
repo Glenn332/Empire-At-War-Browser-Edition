@@ -7,6 +7,7 @@ import { coverClose, coverHit } from './sfordnance.js';
 import { cruiseSpeed } from './sfcruise.js';
 import { sfCraftFlight } from './sfdefs.js';
 import { HARDCORE, hardcoreOn } from './sfhardcore.js';
+import { slipSolid } from './sfslip.js';
 
 // Speed is the speed into the surface, not along it: `from` is the least that hurts, taking `least` of the craft's
 // full hull and shields, rising evenly to all of them at its deadly speed (deadlySpeed). `safe` is how long the craft
@@ -151,7 +152,7 @@ export function crashAI(world, u) {
     // (how far off it is first: most are not near enough)
     const r = hullReach(o) + step;
     if ((o.x - x1) ** 2 + (o.y - y1) ** 2 + ((o.z || 0) - z1) ** 2 > r * r) continue;
-    if (o.dead || o.hyper || o.isFighter || !(o.rawModel || o.coll || o.hpShapeColl || o.hpColl)) continue;
+    if (o.dead || (o.hyper && !slipSolid(o)) || o.isFighter || !(o.rawModel || o.coll || o.hpShapeColl || o.hpColl)) continue;
     if (o.type && (o.type.bool('Is_Nebula') || o.type.bool('Is_Ion_Storm'))) continue;
     const t = world.meshStepNormal(o, x0, y0, z0, x1, y1, z1, _n);
     if (t >= 0 && (best < 0 || t < best)) {

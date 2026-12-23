@@ -937,6 +937,10 @@ const MODEL_NOZZLES = {
   uv_houndstooth: [[-31, 1.4, -2.4]], // the lip at the back of its hull
   nv_virago: [[-6.5, 1, 0]],
   cis_vulturetrf: [[-6.4, 0.3, 0]],
+  // Battlefront Commander GCW, whose own models have no engine particles: the backs of the bomber's two pods and of the
+  // headhunter's two engines
+  ev_tiebomber: [[-3.72, 2.95, 0]],
+  rev_z95_headhunter: [[-9.1, 2.92, -0.19]],
   // Empire at War Remake 4.0 (a model whose glow meshes are mostly running lights)
   empire_tie_avenger: [[-5.0, 0.8, 0]]
 };
@@ -944,6 +948,14 @@ const MODEL_NOZZLES = {
 // Models in MODEL_NOZZLES whose glow meshes should be overridden instead of used as fallback (the Remake TIE Avenger's
 // glow is mostly running lights).
 const OVERRIDE_NOZZLES = new Set(['empire_tie_avenger']);
+
+// A TIE's twin engines, close together in the middle of its back. A TIE whose model says nothing of its engines has these
+// when the pattern of the class it flies as is another craft's: a hero flying as an X-wing would have four of them round
+// its cockpit, and Battlefront Commander GCW's Phantom had two out beyond its hull.
+const TIE_NOZZLES = [
+  { x: -3, y: 0.5, z: 0 },
+  { x: -3, y: -0.5, z: 0 }
+];
 
 // A craft's engine nozzles in its own frame at its scale (x forward, y left, z up): where its model puts its engines
 // (sfengines.js), blended between the S-foils-open and closed sets by `foilBlend` (1 open); glow-mesh engines instead
@@ -973,7 +985,8 @@ export function engineNozzlesForUnit(unit, foilBlend = 1, hasEffect = null) {
   if (listed) return listed.flatMap(([x, y, z]) => [{ x, y, z }, { x, y: -y, z }]);
   const prof = starfighterProfileForType(type);
   const k = unit?.craftSize || sc / 0.7;
-  return prof.fallbackNozzles.map(n => {
+  const pattern = /(^|_)tie/i.test(stem || '') && prof.fallbackNozzles.some(n => Math.abs(n.y) > 1.2) ? TIE_NOZZLES : prof.fallbackNozzles;
+  return pattern.map(n => {
     const y = n.y * k,
       z = n.z * k;
     return { x: e?.hull ? rearOf(e.hull, y / sc, z / sc) * sc : n.x * k, y, z };

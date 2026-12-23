@@ -638,9 +638,9 @@ export class CockpitView {
     if (shJammed) {
       g.fillStyle = '#ffb347';
       g.fillText('SHD', 536, 54);
-      drawSegs(572, 43, 176, 12, 0.12, '#ffb347', 10);
+      // (the words stand in for the bar: over it they could not be read)
       g.fillStyle = '#ffd27a';
-      drawFit(g, 'ION INTERFERENCE', 582, 53, 160, 9.5, MFD_FONT);
+      drawFit(g, 'ION INTERFERENCE', 574, 54, 172, 11.5, MFD_FONT);
       g.font = `bold 11.5px ${MFD_FONT}`;
     } else {
       g.fillStyle = '#7adfff';

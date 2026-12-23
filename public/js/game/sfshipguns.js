@@ -224,6 +224,17 @@ export function strayCapVsFighter(world, from, target, proj, amount) {
   }
   return cap > 0 && amount > cap ? cap : 0;
 }
+// The most one hit from a ship may take from a craft's hull or shields, in a source that sets it (sffactions.js
+// craftHitMax). A share brings a ship's damage a second to its class's (above), but a gun that fires seldom and hard
+// (a MAC) or a missile, which has no share, would still destroy a craft at a stroke. `amount` is the hit before armor;
+// returns the share of it that lands, 1 when it is within the limit.
+export function shipHitLimit(target, proj, damageType, amount) {
+  const most = proj && SF_SOURCES[sfSource()]?.craftHitMax;
+  if (!most) return 1;
+  const lands = amount * Math.max(db.damageMod(damageType, target.armor), target.shield > 0 ? db.damageMod(damageType, target.shieldArmor) : 0),
+    top = isGun(proj) && !/MISSILE|ROCKET/i.test(proj.str('Projectile_Category')) ? most.gun : most.ordnance;
+  return lands > top ? top / lands : 1;
+}
 export function scatterVsFighter(u) {
   const c = shipClass(u);
   return (c && GUNS[tables().source]?.[c]?.scatter) ?? 1;

@@ -50,6 +50,11 @@ const PUSH_SHARE = 0.5, // the share of battles that have one
   DEEP = 3500, // they fall this far below the lowest ship of the battle, and are gone there, out of sight,
   CLEAR = 250, // unless a ship lies below them: then they go only this close above it, and break up there
   BACK_OFF = 4, // the corvette backs off this long once they have met, then turns away and jumps out
+  LEAVE_SPEED = 30, // at this pace, astern and then ahead,
+  LEAVE_PULL = 8, // gathered and lost at this much a second,
+  LEAVE_TURN = 0.22, // turning at most this fast (radians a second),
+  LEAVE_LEAN = 0.2, // leaning into it this far,
+  LEAVE_HALF = 1.7, // astern until it has only this far left to turn (radians)
   SLANT = 0.22, // how steeply the rammed ship is shoved down into the other (rise over run)
   AIM_RAYS = 9; // the heights tried for the corvette's mark (pushRun)
 
@@ -459,7 +464,7 @@ export const pushMethods = {
       const ch = Math.cos(v.heading),
         sh = Math.sin(v.heading),
         a = (c.x - v.x) * ch + (c.y - v.y) * sh;
-      P.at = { m: this.pushLocal(v, c), h: wrap(c.heading - v.heading), p: (c.pitch || 0) - (v.pitch || 0) };
+      P.at = { m: this.pushLocal(v, c), h: wrap(c.heading - v.heading), p: (c.pitch || 0) - (v.pitch || 0), r: (c.roll || 0) - (v.roll || 0) };
       // (struck off its middle it slews round as it goes, and heels over away from the corvette: it careens)
       const side = Math.sign(-P.dir.x * sh + P.dir.y * ch) || 1;
       P.spin = (Math.abs(a) > 0.1 * (v.hitA || 0) ? Math.sign(-a) : simRandom() < 0.5 ? -1 : 1) * side * between(...SLEW);
@@ -673,32 +678,41 @@ export const pushMethods = {
           tz = (v.z || 0) + vh.z0 + (P.lift || 0) - (u.z || 0) - me.z0,
           left = Math.hypot(tx, ty, tz),
           pace = clamp(left / Math.max(0.5, P.contactAt - this.time), top * 0.4, top),
-          turn = 0.12 * dt;
+          S = (F.steer ||= { yaw: 0, lift: 0 }), // (its turn and its climb, built up and eased off)
+          swing = (rate, off) => rate + clamp(clamp(off, -0.12, 0.12) - rate, -0.15 * dt, 0.15 * dt);
         u.speed = clamp(pace, (u.speed || 0) - top * 0.3 * dt, (u.speed || 0) + top * 0.3 * dt);
-        u.heading = wrap(u.heading + clamp(wrap(Math.atan2(ty, tx) - u.heading), -turn, turn));
-        u.pitch = clamp((u.pitch || 0) + clamp(Math.atan2(tz, Math.hypot(tx, ty)) - (u.pitch || 0), -turn, turn), -1.2, 1.2);
+        S.yaw = swing(S.yaw, wrap(Math.atan2(ty, tx) - u.heading));
+        S.lift = swing(S.lift, Math.atan2(tz, Math.hypot(tx, ty)) - (u.pitch || 0));
+        u.heading = wrap(u.heading + S.yaw * dt);
+        u.pitch = clamp((u.pitch || 0) + S.lift * dt, -1.2, 1.2);
         u.roll = (u.roll || 0) * (1 - ease(2));
         const flat = Math.cos(u.pitch) * u.speed;
         u.x += Math.cos(u.heading) * flat * dt;
         u.y += Math.sin(u.heading) * flat * dt;
         u.z = (u.z || 0) + Math.sin(u.pitch) * u.speed * dt;
       } else if (P.phase === 'crash' || P.phase === 'done') {
-        // Its work done, it lets go: it backs off the way it came, turns away and jumps out.
-        const L = (F.leave ||= { at: this.time }),
+        // Its work done, it lets go: it backs off the way it came, swings its bow round as it goes astern, then goes ahead
+        // on the curve until it points away, and jumps out. (`way`: its speed along its keel, astern below 0; it starts at
+        // what the shoved ship has left, so its bow comes out of the hull and is never driven back into it.)
+        const away = Math.atan2(-P.dir.y, -P.dir.x),
+          L = (F.leave ||= { at: this.time, way: Math.min(u.speed || 0, Math.hypot(P.vx, P.vy, P.vz)), pull: 0, yaw: 0, lift: 0, side: wrap(away - u.heading) < 0 ? -1 : 1 }),
           t = this.time - L.at,
-          away = Math.atan2(-P.dir.y, -P.dir.x),
-          turn = t > BACK_OFF ? 0.3 * dt : 0;
-        u.heading = wrap(u.heading + clamp(wrap(away - u.heading), -turn, turn));
-        u.pitch = (u.pitch || 0) * (1 - ease(0.5));
-        u.speed = Math.min(30, (u.speed || 0) + 8 * dt);
-        // (backing off: astern along the push, so it never crosses either hull)
-        const k = t > BACK_OFF ? 1 : -1,
-          hx = t > BACK_OFF ? Math.cos(u.heading) : P.dir.x,
-          hy = t > BACK_OFF ? Math.sin(u.heading) : P.dir.y;
-        u.x += hx * u.speed * dt * k;
-        u.y += hy * u.speed * dt * k;
-        if (t <= BACK_OFF) u.z = (u.z || 0) - P.dir.z * u.speed * dt;
-        if (t > BACK_OFF && Math.abs(wrap(away - u.heading)) < 0.15 && !u.hyper) {
+          left = t > BACK_OFF ? wrap(away - u.heading) * L.side : 0,
+          still = left < -0.5 ? left + 2 * Math.PI : left, // (how far it still has to turn, that way round)
+          astern = t <= BACK_OFF || still > LEAVE_HALF;
+        L.pull += (clamp((astern ? -LEAVE_SPEED : LEAVE_SPEED) - L.way, -LEAVE_PULL, LEAVE_PULL) - L.pull) * ease(2);
+        L.way += L.pull * dt;
+        L.yaw += (clamp(0.6 * still, 0, LEAVE_TURN) * L.side - L.yaw) * ease(1);
+        u.heading = wrap(u.heading + L.yaw * dt);
+        L.lift += (clamp(t > BACK_OFF ? -0.5 * (u.pitch || 0) : 0, -LEAVE_TURN / 2, LEAVE_TURN / 2) - L.lift) * ease(1);
+        u.pitch = (u.pitch || 0) + L.lift * dt;
+        u.roll = (u.roll || 0) + ((L.yaw / LEAVE_TURN) * LEAVE_LEAN - (u.roll || 0)) * ease(1);
+        u.speed = Math.abs(L.way);
+        const flat = Math.cos(u.pitch || 0) * L.way * dt;
+        u.x += Math.cos(u.heading) * flat;
+        u.y += Math.sin(u.heading) * flat;
+        u.z = (u.z || 0) + Math.sin(u.pitch || 0) * L.way * dt;
+        if (t > BACK_OFF && Math.abs(wrap(away - u.heading)) < 0.15 && L.way > LEAVE_SPEED * 0.5 && !u.hyper) {
           u.sfFlight = null;
           this.world.startHyperOut(u);
           return;
@@ -709,7 +723,7 @@ export const pushMethods = {
         this.pushWorld(v, P.at.m, u);
         u.heading = wrap(v.heading + P.at.h);
         u.pitch = (v.pitch || 0) + P.at.p;
-        u.roll = v.roll || 0;
+        u.roll = (v.roll || 0) + (P.at.r || 0);
         u.speed = Math.hypot(P.vx, P.vy, P.vz);
       } else u.speed = 0;
     } else if (P.phase === 'hit' || P.phase === 'dead' || P.phase === 'ram' || (P.phase !== 'crash' && P.phase !== 'done' && u === P.other)) {

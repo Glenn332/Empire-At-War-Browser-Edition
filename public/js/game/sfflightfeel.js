@@ -6,6 +6,7 @@
 
 import { db } from '../gamedata.js';
 import { ionLeft } from './sfion.js';
+import { slipOut } from './sfslip.js';
 import { HEAT, gunsLocked, heatOf } from './sfheat.js';
 import { sfCraftFlight, starfighterCapabilities } from './sfdefs.js';
 
@@ -132,7 +133,7 @@ export class FlightFeel {
 
   // Every frame: `lead` is the pilot's craft, if they have one.
   update(world, lead, input, chase) {
-    const riding = !!lead?.hyper && !world.winner;
+    const riding = !!lead?.hyper && !world.winner && !slipOut(lead);
     // In hyperspace the battle cannot be heard; coming out of it, all of it can at once.
     if (riding !== !!this.riding) {
       this.riding = riding;

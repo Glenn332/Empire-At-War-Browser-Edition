@@ -3,14 +3,25 @@ import * as THREE from 'three';
 import { BACKDROP_CRAFT, BACKDROP_OUTER, BACKDROP_SHIPS, SfBackdrop, layBackdrop, spreadBackdrop } from './sfbackdrop.js';
 import { SfBackdropLink } from './sfbackdroplink.js';
 import { SfBackdropArt, backdropKinds } from './sfbackdropart.js';
-import { SF_SOURCES, sfSource } from './sffactions.js';
+import { SF_SOURCES, fleetGunColours, gunColour, sfSource, shotLight } from './sffactions.js';
+import { boltTint } from './extrafx.js';
+import { ION, boltShape } from './sfbolts.js';
+import { nearBolt } from './sfflightfx.js';
+import { FarBlasts } from './sffx.js';
 import { drawHyper } from './sfhyperfx.js';
+import { slipOut } from './sfslip.js';
+import { ownSlip } from './sfslipspace.js';
 
 const sfLook = new THREE.Vector3(),
   sfView = new THREE.Frustum(),
   sfViewMatrix = new THREE.Matrix4(),
   sfWide = new THREE.Frustum(),
   sfWideMatrix = new THREE.Matrix4();
+
+const _shape = [0, 0],
+  _near = {},
+  isIon = def => (def._sfIon ??= /ION/i.test(def.name)),
+  isDart = def => (def._sfDart ??= def.num('Projectile_Custom_Render', 0) === 2);
 
 const NO_SF_BACKDROP = typeof location !== 'undefined' && new URLSearchParams(location.search).has('nobackdrop');
 
@@ -23,12 +34,13 @@ export const rendererMethods = ({ BACKDROP_LAYER, glowTex, boltTex, SpriteBatch,
   hyperStreak(u, sp, bolts, world, lit) {
     // The pilot's own squadron rides the hyperspace tunnel (chaseview.js) instead: it flies in formation at full size
     // from the first frame, with no streak, flash or stretch, while the sim moves it across the battlefield out of sight.
-    if (isOwnJump(u, world)) {
+    if (isOwnJump(u, world) && !slipOut(u)) {
       if (u.obj.scale.x !== u.scale || u.obj.scale.y !== u.scale) {
         u.obj.scale.setScalar(u.scale);
         u.obj.updateMatrix();
       }
       if (u.hyperGlow) u.hyperGlow[3] = 0;
+      ownSlip(u);
       return;
     }
     drawHyper(u, sp, bolts, lit, this.camera.position);
@@ -84,23 +96,62 @@ export const rendererMethods = ({ BACKDROP_LAYER, glowTex, boltTex, SpriteBatch,
     } while (performance.now() < until && !this.sfBackdropArt.gone && this.sfBackdropArt.tiles.length);
   },
 
+  // Shot p with no model of its own (sfbolts.js); `inv` is one over its speed. The pilot's own (`own`) are as long as
+  // sfflightfx.js has them, near the gun and past it.
+  sfShot(p, inv, own, width = p.width, length = p.length) {
+    const dx = p.vx * inv,
+      dy = p.vy * inv,
+      dz = p.vz * inv,
+      half = length / 2;
+    if (own) {
+      const near = nearBolt(length, width, p.age, p.flown, _near);
+      _shape[0] = near.width;
+      _shape[1] = near.length;
+    } else boltShape(width, length, isDart(p.def), p.speed, p.flown, _shape);
+    this.sfFx.bolts.add(p.x + dx * half, p.y + dy * half, p.z + dz * half, dx, dy, dz, _shape[0], _shape[1], isIon(p.def) ? ION : shotLight(p) || boltTint(p.def, p.r, p.g, p.b), isIon(p.def) ? p.age * 3 : null);
+  },
+  // The same for a shot sent only to be seen (sffarbolts.js), `age` seconds from its gun.
+  farShot(def, x, y, z, dx, dy, dz, length, width, age) {
+    boltShape(width, length, isDart(def), 0, Infinity, _shape);
+    const half = length / 2;
+    this.sfFx.bolts.add(x + dx * half, y + dy * half, z + dz * half, dx, dy, dz, _shape[0], _shape[1], isIon(def) ? ION : (def._sfLight ??= gunColour(def.name)) || boltTint(def), isIon(def) ? age * 3 : null);
+  },
+
+  // The end of a frame's fire and smoke (sffx.js); with no Starfighter battle on show, none of it.
+  drawSfFx(world, dt, eye) {
+    const fx = this.sfFx;
+    if (!world?.starfighterMode) {
+      fx.on = false;
+      fx.blasts.length = fx.strikes.length = 0;
+      fx.clear();
+    } else fx.drawBlasts(dt || 0, eye);
+    fx.end();
+  },
+
+  // Ends the battle beyond, and its thread (whose answers would keep the whole battle in memory).
+  dropSfBackdrop() {
+    if (!this.sfBackdrop) return;
+    for (const b of [this.sfBackdrop.glows, this.sfBackdrop.bolts, this.sfBackdrop.smoke]) {
+      this.scene.remove(b.mesh);
+      b.mesh.geometry.dispose();
+      b.mesh.material.dispose();
+    }
+    this.sfBackdropBlasts?.dispose(this.scene);
+    this.sfBackdropBlasts = null;
+    if (this.sfBackdropArt.mesh) this.scene.remove(this.sfBackdropArt.mesh);
+    this.sfBackdropArt.dispose();
+    this.sfBackdropLink?.stop();
+    this.sfBackdrop = this.sfBackdropArt = this.sfBackdropBall = this.sfBackdropLink = null;
+    this.backdrops--;
+  },
+
   // The battle beyond a Fleet Battle's own (sfbackdrop.js), drawn with the backdrops.
   updateSfBackdrop(world, dt, r) {
+    if (this.disposed) return; // (a battle left while it loads)
     const mode = world?.starfighterMode;
     if (this.sfBackdropOf !== world) {
       this.sfBackdropOf = world;
-      if (this.sfBackdrop) {
-        for (const b of [this.sfBackdrop.glows, this.sfBackdrop.bolts, this.sfBackdrop.smoke]) {
-          this.scene.remove(b.mesh);
-          b.mesh.geometry.dispose();
-          b.mesh.material.dispose();
-        }
-        if (this.sfBackdropArt.mesh) this.scene.remove(this.sfBackdropArt.mesh);
-        this.sfBackdropArt.dispose();
-        this.sfBackdropLink?.stop();
-        this.sfBackdrop = this.sfBackdropArt = this.sfBackdropBall = this.sfBackdropLink = null;
-        this.backdrops--;
-      }
+      this.dropSfBackdrop();
     }
     if (!this.sfBackdrop) {
       // (once the battle has its two sides)
@@ -144,12 +195,16 @@ export const rendererMethods = ({ BACKDROP_LAYER, glowTex, boltTex, SpriteBatch,
       this.sfBackdropBall = new THREE.Sphere(mid, Math.max(0, ...laid.ships.map(q => Math.hypot(q.x - mid.x, q.y - mid.y, q.z) + q.length + (q.far || 0))));
       // (a source whose guns are not lasers gives each side's colour: sffactions.js gunTints)
       const own = SF_SOURCES[sfSource()]?.gunTints;
+      // (else what its own ships fire; two sides that fire the same colour are told apart by the second's next one)
+      const fires = teams.map(t => fleetGunColours(t?.factionName || t?.faction || ''));
       const tints = teams.map((t, i) => {
         const empire = /EMPIRE|IMPERIAL|WARLORD/i.test(t?.factionName || t?.faction || '');
         if (own) return own[empire ? 'empire' : 'other'];
-        return empire ? [0.25, 1, 0.3] : i ? [0.35, 0.55, 1] : [1, 0.25, 0.18];
+        const mine = fires[i];
+        return (i && mine[0] === fires[0][0] && mine[1]) || mine[0] || (empire ? [0.25, 1, 0.3] : [1, 0.25, 0.18]);
       });
       this.sfBackdrop = new SfBackdrop(laid, glows, bolts, tints, smoke);
+      this.sfBackdropBlasts = new FarBlasts(this.scene, BACKDROP_LAYER);
       // (its glows, bolts and smoke worked out on a thread of their own: ?nobdthread keeps them on the page)
       if (!NO_BD_THREAD) this.sfBackdropLink = new SfBackdropLink(this.sfBackdrop, laid, tints);
       this.sfBackdropAt = world.time;
@@ -166,6 +221,7 @@ export const rendererMethods = ({ BACKDROP_LAYER, glowTex, boltTex, SpriteBatch,
     if (!art.done) art.step(r);
     // (no fire before the ships it comes from)
     for (const b of [this.sfBackdrop.glows, this.sfBackdrop.bolts, this.sfBackdrop.smoke]) b.mesh.visible = art.done;
+    this.sfBackdropBlasts.draw(art.done ? this.sfBackdrop.booms : [], eye);
     if (art.mesh && !art.mesh.parent) {
       art.mesh.layers.set(BACKDROP_LAYER);
       this.scene.add(art.mesh);

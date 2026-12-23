@@ -66,7 +66,9 @@ const CALLSIGNS = {
 
 // The faction rows. `officer` is the base game announcer whose lines (RHD, EHD or UHD) a Starfighter battle plays
 // for a faction whose own game gives it none (the mods leave theirs out). `roles` names the ship a mode's older roles take where a slot lists more than one: `raider`
-// (Flash Action's raiders) and `line` (Fleet Battle's smallest battle-line ship), both from the corvettes. `heavy`
+// (Flash Action's raiders) and `line` (Fleet Battle's smallest battle-line ship), both from the corvettes; and where a
+// mod's numbers go against what a corvette is, the ones that `roam` a Fleet Battle or `hold` a course in it (sffleet.js
+// corvetteJobs works out the rest from their speed and turn rate). `heavy`
 // lists the ships of a Fleet Battle's heavy lanes where they differ from `cruiser`, all of them from the row's slots.
 // A mod's row also gives `crafts` (each craft's archetype in sfdefs.js: the vanilla+ profile it flies with and
 // its squadron size, in place of the mod's own stats and twelve-craft squadrons) and `lengths` (each ship's length in
@@ -369,7 +371,7 @@ export const SF_FACTIONS = {
         corvette: ['Vigil_Corvette', 'Arquitens_E', 'Broadside_Cruiser'],
         convoy: ['Imperial_ATAT_Barge'],
         station: ['Skirmish_Empire_Star_Base_5'],
-        roles: { raider: 'Vigil_Corvette', line: 'Arquitens_E' },
+        roles: { raider: 'Vigil_Corvette', line: 'Arquitens_E', hold: ['Arquitens_E'] },
         aiFighters: ['TIE_Fighter_Squadron', 'TIE_Interceptor_Squadron', 'TIE_Hunter_Squadron', 'XG1_Starwing_Squadron'],
         aiBombers: ['TIE_Bomber_Squadron', 'TIE_Scimitar_Squadron'],
         roster: [
@@ -518,7 +520,7 @@ export const SF_FACTIONS = {
         corvette: ['E_Raider_Corvette', 'E_Imperial_Escort_Frigate', 'E_Beta_Cruiser'],
         convoy: ['T_Imperial_Action_Transport'],
         station: ['Empire_Star_Base_3'],
-        roles: { raider: 'E_Raider_Corvette', line: 'E_Beta_Cruiser' },
+        roles: { raider: 'E_Raider_Corvette', line: 'E_Beta_Cruiser', roam: ['E_Raider_Corvette'], hold: ['E_Imperial_Escort_Frigate'] },
         aiFighters: ['E_TIE_Fighter_S', 'E_TIE_Interceptor_S', 'E_TIE_Hunter_S'],
         aiBombers: ['E_TIE_Bomber_S', 'E_TIE_Defender_S', 'E_XG1_Star_Wing_S'],
         roster: [
@@ -952,7 +954,7 @@ export const SF_FACTIONS = {
         corvette: ['Skirmish_Warrior_Gunship', 'Skirmish_CR90', 'Skirmish_Corona', 'Skirmish_Marauder_NR'],
         convoy: ['Skirmish_DP20'],
         station: ['Rebel_Star_Base_5'],
-        roles: { raider: 'Skirmish_Warrior_Gunship', line: 'Skirmish_Marauder_NR' },
+        roles: { raider: 'Skirmish_Warrior_Gunship', line: 'Skirmish_Marauder_NR', hold: ['Skirmish_Marauder_NR'] },
         aiFighters: ['X_Wing_Squadron_Buildable', 'A_Wing_Squadron_Buildable', 'Z95_Squadron_Buildable'],
         aiBombers: ['Y_Wing_Squadron_Buildable', 'B_Wing_Squadron_Buildable'],
         roster: [
@@ -997,7 +999,7 @@ export const SF_FACTIONS = {
         corvette: ['Skirmish_IPV1', 'Skirmish_Raider_II_Corvette', 'Skirmish_Charger_C70', 'Skirmish_Adz_Patrol_Destroyer'],
         convoy: ['Skirmish_Galleon'],
         station: ['Empire_Star_Base_5'],
-        roles: { raider: 'Skirmish_IPV1', line: 'Skirmish_Adz_Patrol_Destroyer' },
+        roles: { raider: 'Skirmish_IPV1', line: 'Skirmish_Adz_Patrol_Destroyer', hold: ['Skirmish_Adz_Patrol_Destroyer'] },
         aiFighters: ['TIE_Fighter_Squadron_Buildable', 'TIE_Interceptor_Squadron_Buildable', 'TIE_Sentinel_Squadron_Buildable'],
         aiBombers: ['TIE_Bomber_Squadron_Buildable', 'Scimitar_Squadron_Buildable'],
         roster: [
@@ -1084,7 +1086,7 @@ export const SF_FACTIONS = {
         corvette: ['Skirmish_Raider_I_Corvette', 'Skirmish_Corellian_Buccaneer', 'Skirmish_Marauder_Picket_Cruiser'],
         convoy: ['Skirmish_Imperial_Cargo_Ship'],
         station: ['Empire_Star_Base_5'],
-        roles: { raider: 'Skirmish_Raider_I_Corvette', line: 'Skirmish_Marauder_Picket_Cruiser' },
+        roles: { raider: 'Skirmish_Raider_I_Corvette', line: 'Skirmish_Marauder_Picket_Cruiser', hold: ['Skirmish_Marauder_Picket_Cruiser'] },
         aiFighters: ['TIE_Fighter_Squadron_Buildable', 'TIE_Interceptor_Squadron_Buildable', 'TIE_gt_Squadron_Buildable'],
         aiBombers: ['TIE_Bomber_Squadron_Buildable', 'Starwing_Squadron_Buildable'],
         roster: [
@@ -1439,7 +1441,7 @@ export const SF_FACTIONS = {
           Longsword_Squadron: { arch: 'interceptor' },
           Late_Longsword_Squadron: { arch: 'heavyBomber' },
           HR_Noble_Six_Squadron: { arch: 'heroAce', as: 'multirole' },
-          HR_Chief_Broadsword_Squadron: { arch: 'heroAce', as: 'multirole', size: 4 }
+          HR_Chief_Broadsword_Squadron: { arch: 'heroAce', as: 'heavy', size: 4 }
         },
         lengths: {
           UNSC_INFINITY: 5694,
@@ -1529,7 +1531,16 @@ export const SF_FACTIONS = {
 // rows (a mod can reuse the base game's names for other factions: Fall of the Republic's "Rebel" is the CIS);
 // `marker` is a type only that mod has: the mod is in play where the game data has it.
 export const SF_SOURCES = {
-  base: { label: 'Star Wars: Empire at War', factions: { REBEL: 'REBELLION', EMPIRE: 'EMPIRE', UNDERWORLD: 'ZANN' } },
+  base: {
+    label: 'Star Wars: Empire at War',
+    // gunLooks: a craft whose lasers the game has in the other side's colour, and the shot they are drawn as (drawnAs): the
+    // Rebels' B-wing and V-wing fire the Empire's green. What the shot does is unchanged.
+    gunLooks: {
+      'B-WING': ['Proj_Ship_Small_Laser_Cannon_Green', 'Proj_Ship_Small_Laser_Cannon_Red'],
+      'V-WING_FIGHTER_R': ['Proj_Ship_Small_Laser_Cannon_Green', 'Proj_Ship_Small_Laser_Cannon_Red']
+    },
+    factions: { REBEL: 'REBELLION', EMPIRE: 'EMPIRE', UNDERWORLD: 'ZANN' }
+  },
   // speedScale: a mod's ships fly at its RTS speeds times this, to the base game's pace (Fall of the Republic's ships are
   // about 2.2 times as fast as the base game's of their class)
   [FOTR]: { label: 'Fall of the Republic', marker: 'Hyena_Squadron_Buildable', speedScale: 0.45, modelMetres: 2, factions: { REBEL: 'CIS', EMPIRE: 'REPUBLIC', HUTT_CARTELS: 'HUTTS' } },
@@ -1597,6 +1608,9 @@ export const SF_SOURCES = {
     marker: 'UNSC_INFINITY',
     // (its ships' heavy guns may not fire at craft in the mod: sfshipguns.js lets them in the Starfighter modes)
     gunsAtCraft: true,
+    // craftHitMax: the most one hit from a ship takes from a craft (sfshipguns.js shipHitLimit): its MAC shells and
+    // missiles are made to break ships, and the lightest craft here has 54 points of hull and shields together
+    craftHitMax: { gun: 24, ordnance: 40 },
     // icons: an Icon_Name the mod has no picture for, and the mod's own picture of the same craft
     icons: { 'I_BUTTON_UNSC_BROADSWORD.TGA': 'I_BUTTON_UNSC_BROAD.TGA' },
     // weaponClasses: how heavy a fleet ship's shot is drawn (sfshipscale.js), first match by projectile name. The mod's
@@ -1613,8 +1627,6 @@ export const SF_SOURCES = {
       [/MAC_SHELL_.*LIGHT|MAC_SHELL_GLADIUS/i, 0.4],
       [/MAC_SHELL/i, 0.5]
     ],
-    // craftBolts: a craft gun whose shot model is only a flash at the muzzle (the RTS never shows a craft's rounds in
-    // flight) gets a bolt of this colour drawn along its shot, first match by projectile name
     // backdropSpread: its ships are about twice the base game's length, so its battle beyond lies twice as far off
     // (sfbackdrop.js spreadBackdrop): seen from the map it looks as the base game's does, not a wall of flat pictures
     backdropSpread: 2,
@@ -1623,21 +1635,81 @@ export const SF_SOURCES = {
     backdropNear: 8,
     // gunTints: the background battle's fire for each side (the Covenant is the Empire's side): its colour, and what it
     // fires (sfbackdrop.js fireStyled: 1 the UNSC's autocannons, MACs and missiles, 2 the Covenant's plasma)
-    gunTints: { other: [1, 0.62, 0.22, 1], empire: [0.35, 0.65, 1, 2] },
+    gunTints: { other: [1, 0.55, 0.18, 1], empire: [0.5, 0.35, 1, 2] },
     // gunSounds: a gun's sound where the mod gives it none it has (its craft name the base game's Unit_Y_Wing_Fire,
     // and the Sabre its attack call): sfvoice.js sfGunSound, first match by projectile name
     gunSounds: [
       [/COVIE_FIGHTER_PLASMA|BANSHEE/i, 'Unit_Ion_Fire'],
       [/^PROJ_UNSC_(ASWAC|M2056|110MM|120MM)/i, 'Unit_UNSC_Machinegun_Fighter']
     ],
-    // shotTints: the colour a ship's shot is drawn in far off, where its particles are not (sffarbolts.js)
-    shotTints: [
-      [/COV|PLASMA|PULSE_LASER|FUEL_?ROD|SDV/i, [110, 190, 255]],
-      [/./, [255, 190, 90]]
+    // skies: the mod's own nebulae, one to a map (sfscenery.js sfSky): most of its maps have plain dark stars.
+    // Each with how bright it is drawn, of its own light: at full, the shots and the far ships are lost against them.
+    skies: [
+      ['Teal_Neubula_01', 0.5],
+      ['Blue_Neubula_01', 0.6],
+      ['Purple_Neubula_01', 0.3],
+      ['Orange_Neubula_01', 0.3]
     ],
-    craftBolts: [
-      [/COVIE_FIGHTER_PLASMA/i, [100, 200, 255]],
-      [/^PROJ_UNSC_(ASWAC|M2056|110MM|120MM)/i, [255, 196, 90]]
+    // slipspace: its ships come and go through a portal (sfslip.js), not in a streak of light. Each side's: its rim's
+    // color, how wide the rim is (a share of the portal), the color inside, and how bright the folds of light in it are.
+    // From the games: the UNSC's a dark swirl in a thin blue rim, the Covenant's a pale one with a broad violet rim.
+    slipspace: {
+      REBEL: { rim: [0.3, 0.78, 1], width: 0.1, deep: [0.02, 0.075, 0.2], folds: 0.55 },
+      EMPIRE: { rim: [0.62, 0.5, 1], width: 0.2, deep: [0.1, 0.13, 0.42], folds: 1.15 }
+    },
+    // effectScale: lights drawn smaller than the mod has them (sfcraftlook.js). Its craft's running lights and engine
+    // glows are as large as the craft, for a camera far above: at a pilot's distance they flood the view.
+    effectScale: [
+      [/NAVLIGHT/i, 0.05],
+      [/COVIE_SERENGINE|BANSHEE_ENGINE/i, 0.4],
+      [/UNSC_FIGHTERENGINES/i, 0.6]
+    ],
+    // craftLooks: a craft's hull tone and engine color, by model file (sfcraftlook.js). The Sabre's pale plates are lit
+    // to plain white by these maps: Reach's is dark gunmetal.
+    craftLooks: [
+      [/UNSC_SABRE/i, { tone: 0.16, glow: 0, engine: [1, 0.6, 0.28] }],
+      [/UNSC_(SHORTSWORD|LONGSWORD)/i, { tone: 0.55, glow: 0.3, engine: [1, 0.6, 0.28] }],
+      [/^UNSC/i, { engine: [1, 0.6, 0.28] }],
+      [/^COVN/i, { engine: [0.5, 0.42, 1] }]
+    ],
+    // shotStyles: how each shot looks (sfshotstyles.js), first match by projectile name. The mod's own are particle
+    // effects that fall behind a shot as fast as these modes fly it. The UNSC fires tracers, white-gold MAC shells that
+    // light their whole path, and missiles on long pale trails; the Covenant fires violet plasma.
+    shotStyles: [
+      [/^PROJ_UNSC_(ASWAC|M2056|110MM|120MM)/i, { color: [1, 0.55, 0.16], len: 46, width: 1.5, glow: 5, muzzle: { size: 9, secs: 0.06, color: [1, 0.6, 0.2] } }],
+      [/COVIE_FIGHTER_PLASMA/i, { color: [0.45, 0.3, 1], len: 46, width: 2.6, glow: 5 }],
+      [/FUEL_?ROD/i, { color: [0.3, 1, 0.35], len: 0, width: 0, glow: 26, core: 9, trail: { secs: 0.7, width: 2.2, color: [0.2, 0.9, 0.3] } }],
+      [/PLASMA_LANCE/i, { color: [0.75, 0.5, 1], len: 460, width: 26, glow: 46, core: 20, muzzle: { size: 110, secs: 0.12, color: [0.6, 0.35, 1] } }],
+      [/PLASMA_BEAM/i, { color: [0.6, 0.3, 1], len: 330, width: 14, glow: 0, muzzle: { size: 50, secs: 0.08, color: [0.55, 0.3, 1] } }],
+      [/PULSE_LASER/i, { color: [0.85, 0.3, 0.95], len: 220, width: 8, glow: 20 }],
+      [/CLUSTER_TORPEDO|COV_TORPEDO/i, { color: [0.8, 0.3, 1], len: 60, width: 10, glow: 62, core: 26, trail: { secs: 1.3, width: 10, color: [0.6, 0.25, 1], wave: 18 }, muzzle: { size: 90, secs: 0.25, color: [0.6, 0.3, 1] } }],
+      [/SDV_BOMBARDMENT|HEAVY_PLASMA/i, { color: [0.5, 0.35, 1], len: 90, width: 17, glow: 46, core: 18, muzzle: { size: 60, secs: 0.15, color: [0.5, 0.35, 1] } }],
+      [/PLASMA/i, { color: [0.45, 0.4, 1], len: 74, width: 13, glow: 34, core: 13, muzzle: { size: 40, secs: 0.12, color: [0.5, 0.35, 1] } }],
+      [/MAC_SHELL/i, { color: [1, 0.78, 0.4], len: 1100, width: 30, glow: 110, core: 40, wake: 0.5, muzzle: { size: 260, secs: 0.4, color: [1, 0.66, 0.26] } }],
+      [/SHIVA|BIDENT/i, { color: [1, 0.8, 0.55], len: 0, width: 0, glow: 46, core: 18, trail: { secs: 2.6, width: 12, color: [0.72, 0.68, 0.85] } }],
+      [/ARCHER_MISSILE|MEDUSA|ASGM/i, { color: [1, 0.75, 0.45], len: 0, width: 0, glow: 18, core: 7, trail: { secs: 1.3, width: 2.4, color: [0.7, 0.66, 0.85] } }],
+      [/ARCHER|HOWLER|ARES|STREAK/i, { color: [1, 0.75, 0.45], len: 0, width: 0, glow: 26, core: 10, trail: { secs: 2.2, width: 7.5, color: [0.72, 0.66, 0.82] }, muzzle: { size: 50, secs: 0.2, color: [1, 0.7, 0.4] } }],
+      [/ONAGER|CASTOR|COIL|BULLET_BREAK/i, { color: [1, 0.8, 0.5], len: 360, width: 8, glow: 22, muzzle: { size: 50, secs: 0.1, color: [1, 0.72, 0.35] } }],
+      [/SPITFIRE|SENTRY/i, { color: [1, 0.66, 0.28], len: 170, width: 9.5, glow: 22, muzzle: { size: 60, secs: 0.12, color: [1, 0.62, 0.24] } }],
+      [/^PROJ_UNSC_/i, { color: [1, 0.5, 0.14], len: 130, width: 5.5, glow: 11, muzzle: { size: 26, secs: 0.06, color: [1, 0.6, 0.2] } }],
+      // (what these modes give a craft that has no missile of its own: each side's as its own are)
+      [
+        /PROTON_TORPEDO_LIGHT|CONCUSSION_MISSILE/i,
+        {
+          color: [1, 0.75, 0.45], len: 0, width: 0, glow: 18, core: 7, trail: { secs: 1.3, width: 2.4, color: [0.7, 0.66, 0.85] },
+          EMPIRE: { color: [0.8, 0.3, 1], len: 0, width: 0, glow: 28, core: 10, trail: { secs: 0.9, width: 2.6, color: [0.6, 0.25, 1], wave: 4 } }
+        }
+      ]
+    ],
+    // hitFlashes: the light where such a shot lands, by the mod's own hit effect, which plays with it
+    hitFlashes: [
+      [/EXPLOSION_MAC/i, { size: 300, secs: 0.6, color: [1, 0.7, 0.3] }],
+      [/NUKE|EM_EXPLODE/i, { size: 700, secs: 0.9, color: [0.8, 0.85, 1] }],
+      [/COVIE_TORPEDO/i, { size: 190, secs: 0.55, color: [0.7, 0.35, 1] }],
+      [/COVIE_PLASMA/i, { size: 80, secs: 0.3, color: [0.5, 0.35, 1] }],
+      [/DAMAGE_SPACE_COVIE/i, { size: 60, secs: 0.16, color: [0.65, 0.4, 1] }],
+      [/EXPLOSION_MISSILE|EXPLOSION_LAND/i, { size: 80, secs: 0.3, color: [1, 0.62, 0.25] }],
+      [/UNSC_BULLET|SMALL_DAMAGE/i, { size: 26, secs: 0.12, color: [1, 0.65, 0.3] }]
     ],
     speedScale: 0.4,
     modelMetres: 2,
@@ -1749,6 +1821,7 @@ function fleetOf(row, identity, source) {
   if (row.backdropFame) fleet.backdropFame = row.backdropFame;
   fleet.raider = row.roles?.raider || first('corvette');
   fleet.cruiser = row.roles?.line || entryName(ships.corvette[ships.corvette.length - 1]) || null;
+  fleet.corvettes = { roam: row.roles?.roam || [], hold: row.roles?.hold || [] };
   fleet.aiFighters = row.aiFighters || [];
   // (a strike flies the free bombers: a bomber the Hangar sells for Battle Points comes only when a pilot buys it)
   const free = (row.aiBombers || []).filter(k => !((row.roster || []).find(r => r.key === k)?.bp > 0));
@@ -1831,17 +1904,11 @@ function markShips(row, src = {}) {
       if (src.speedScale && src.speedScale !== 1) t._sfSpeedScale = src.speedScale;
       if (src.modelMetres && !t._sfLengthM) t._sfModelMetres = src.modelMetres;
     }
-  if (src.craftBolts)
+  if (src.shotStyles)
     for (const t of db.types.values())
-      if (t.tag === 'Projectile' && !t._sfBolt) {
-        const hit = src.craftBolts.find(([re]) => re.test(t.name));
-        if (hit) t._sfBolt = { kite: true, u: 0.25, v: 0, size: 0.125, r: hit[1][0] / 255, g: hit[1][1] / 255, b: hit[1][2] / 255 };
-      }
-  if (src.shotTints)
-    for (const t of db.types.values())
-      if (t.tag === 'Projectile' && !t._sfTint) {
-        const c = src.shotTints.find(([re]) => re.test(t.name))?.[1];
-        if (c) t._sfTint = { kite: true, u: 0.25, v: 0, size: 0.125, r: c[0] / 255, g: c[1] / 255, b: c[2] / 255 };
+      if (t.tag === 'Projectile' && !t._sfStyle) {
+        const hit = src.shotStyles.find(([re]) => re.test(t.name));
+        if (hit) t._sfStyle = hit[1];
       }
   if (src.weaponClasses)
     for (const t of db.types.values())
@@ -1969,4 +2036,60 @@ export function sfFactionsOf(list) {
 export function sfPicks(picks, list) {
   const ok = sfFactionsOf(list);
   return picks.map((f, t) => (ok.includes(f) ? f : ok.find(x => x !== picks[1 - t]) || ok[0]));
+}
+
+// The projectile shot p is drawn as: its own, but for a craft its source gives another look (gunLooks).
+export function drawnAs(p) {
+  const t = p.from?.type;
+  if (!t) return p.def;
+  // (looked up once for a craft: this is asked of every shot, every frame)
+  const as = (t._sfGunLook ??= SF_SOURCES[sfSource()]?.gunLooks?.[String(t.name).toUpperCase()] || NO_LOOK);
+  return (as !== NO_LOOK && as[0].toUpperCase() === String(p.def.name).toUpperCase() && db.type(as[1])) || p.def;
+}
+const NO_LOOK = [];
+
+// The light shot p throws: the colour its bolt shows (a mod's shot can be named for another: Fall of the Republic's blue
+// 'Green_Blue', the Remake's 'Laser_Medium_G'), or null where that cannot be told.
+export function shotLight(p) {
+  const d = drawnAs(p);
+  if (d._sfLight === undefined) d._sfLight = gunColour(d.name);
+  return d._sfLight;
+}
+
+// The colours of a side's big guns, for the battle beyond (sfbackdrop.js): read from what its own ships fire, the one most
+// of its fleet's laser guns have first. It holds in any mod (Fall of the Republic's Republic fires blue on the Empire's
+// side, its Hutts yellow) with no list to keep.
+const GUN_COLOURS = [
+  // (a shot named for two colours is the one its model shows, so the model's name is read first)
+  [/PURPLE|MAGENTA|_M\d?(_|\.|$)/i, [0.75, 0.3, 1]],
+  [/CYAN/i, [0.25, 0.9, 1]],
+  [/YELLOW|_Y\d?(_|\.|$)/i, [1, 0.8, 0.25]],
+  [/ORANGE/i, [1, 0.55, 0.2]],
+  [/BLUE|_B\d?[A-Z]?(_|\.|$)/i, [0.35, 0.55, 1]],
+  [/GREEN|_G\d?[A-Z]?(_|\.|$)|LASER_[A-Z]+G\./i, [0.25, 1, 0.3]],
+  [/RED|_R\d?[A-Z]?(_|\.|$)/i, [1, 0.25, 0.18]]
+];
+export function gunColour(projectile) {
+  const t = db.type(projectile);
+  if (!t || !/LASER|_TL_|_LC_|MASER/i.test(t.name) || /ION/i.test(t.name)) return null;
+  for (const name of [t.str('Space_Model_Name') || '', t.name]) {
+    const hit = GUN_COLOURS.find(([re]) => re.test(name));
+    if (hit) return hit[1];
+  }
+  return null;
+}
+export function fleetGunColours(name) {
+  const fleet = fleetForFaction(name),
+    votes = new Map();
+  for (const slot of ['capital', 'cruiser', 'frigate'])
+    for (const e of fleet.ships[slot] || []) {
+      const t = db.type(entryName(e));
+      if (!t) continue;
+      const guns = [...t.list('HardPoints').map(h => db.hardpoint(h)?.str('Fire_Projectile_Type')), ...t.list('Projectile_Types')];
+      for (const g of guns) {
+        const c = g && gunColour(g);
+        if (c) votes.set(c, (votes.get(c) || 0) + 1);
+      }
+    }
+  return [...votes].sort((a, b) => b[1] - a[1]).map(([c]) => c);
 }

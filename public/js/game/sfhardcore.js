@@ -30,7 +30,3 @@ export function hardcoreHull(target, from, laser, d) {
   if (!laser || !target?.isFighter || !from?.isFighter || !(target.maxHealth > 0)) return d;
   return Math.max(d, target.maxHealth / (boostClassOf(target.type) === 'bomber' ? HARDCORE.bomberHits : HARDCORE.hits));
 }
-
-// Whether craft `t` is one a torpedo or missile doing `dmg` would finish: its shields down and its hull that low (the
-// hardcore AI's killShot).
-export const killable = (t, dmg) => !(t.shield > 0 && t.maxShield > 0) && t.health <= dmg;

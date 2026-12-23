@@ -179,7 +179,7 @@ export class CraftStock {
         const t = name && db.type(name);
         if (t) this.add(wants, t, owner, 1);
       }
-      for (const e of st.fleet?.ships?.corvette || []) {
+      for (const e of (st.fleet && m.corvetteJobs?.(st.fleet).roam) || []) {
         const t = db.type(Array.isArray(e) ? e[0] : e);
         if (t) this.add(wants, t, owner, 1);
       }

@@ -2,7 +2,7 @@
 // sensible and looking at its subject, cuts never repeat a style back to back, a long shot is broken up, and the
 // opening shows each side its own fleet first. Runs on CI (no game install needed).
 import assert from 'node:assert/strict';
-import { actionNear, directShots, frameShot, openingShots } from '../public/js/game/sfcinema.js';
+import { actionNear, directShots, frameShot, openingShots, startNow } from '../public/js/game/sfcinema.js';
 
 // a camera that remembers where it was put and what it looked at
 const cam = () => ({
@@ -46,6 +46,15 @@ const shots = directShots(world, [{ at: 0, unit: big, side: 0.6 }, { at: 8, unit
 for (let i = 1; i < shots.length; i++) assert.notEqual(shots[i].style, shots[i - 1].style, 'a new angle at each cut');
 assert(shots.length >= 3, 'the 8 s shot is broken up');
 assert(shots.every((s, i) => i === 0 || s.at >= shots[i - 1].at), 'in order');
+
+// a shot started early runs until it would have ended; one whose subject has gone is not started
+{
+  const s = { at: 8, dur: 4, unit: ship(5, 0, 0) };
+  assert(startNow(s, 6));
+  assert.deepEqual([s.at, s.dur], [6, 6]);
+  assert(!startNow({ at: 8, dur: 4, unit: ship(6, 0, 0, { dead: true }) }, 6));
+  assert(!startNow(undefined, 6));
+}
 
 // a fight near a place: a starfighter with an enemy close on it
 {
