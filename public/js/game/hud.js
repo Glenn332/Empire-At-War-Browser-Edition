@@ -14,7 +14,8 @@ import { groupedCredits, setComponentText } from './componenttext.js';
 import { buildCost, isUpgradeType, companySpaceUnits, spacePop } from './sim.js';
 import { encyclopediaAbilityIcons } from './nativeabilityicons.js';
 import { encyclopediaHeader, encyclopediaLines, classColumns } from './encyclopedialayout.js';
-import { layoutSelectionPanels, slotClickSelection } from './commandbargroups.js';
+import { layoutSelectionPanels, slotClickSelection, slotDoubleClickSelection } from './commandbargroups.js';
+import { DOUBLE_CLICK_MS } from './doubleclick.js';
 import { abilityLocked } from './blackmarket.js';
 import { powerSwitchedOff } from './battlepowers.js';
 import { battlePlanetName } from './battleplanet.js';
@@ -565,6 +566,13 @@ export const exactViewport = () => ({
   height: globalThis.visualViewport?.height || innerHeight
 });
 
+// the same units among the living, in any order
+function sameLiving(a, b) {
+  const live = new Set(a.filter(u => !u.dead)),
+    other = b.filter(u => !u.dead);
+  return live.size === other.length && other.every(u => live.has(u));
+}
+
 export class CommandBar {
   constructor(game, ui, data) {
     this.game = game;
@@ -618,6 +626,7 @@ export class CommandBar {
       else mm.setAttribute('style', style);
       delete mm.dataset.component;
     }
+    this.forgetSlotClick();
     this.offKeys?.();
     for (const off of this.windowWheelOffs || []) off();
     this.padMenu?.root.remove();
@@ -858,6 +867,11 @@ export class CommandBar {
   }
 
   abilityAt(n) {
+    // the buttons still show the selection from before the click while the tray holds its layout
+    if (this.slotHold) {
+      this.forgetSlotClick();
+      this.refresh();
+    }
     const kinds = this.abilityKinds(),
       kind = kinds[n - 1];
     if (!kind) return null;
@@ -1453,8 +1467,10 @@ export class CommandBar {
     this.buildBar = this.scrollBar(
       this.slots.map((_, i) => 's_select_' + String(i).padStart(2, '0')),
       offset => {
-        if (this.barMode === 'units') this.unitScroll = offset;
-        else this.buildScroll = offset;
+        if (this.barMode === 'units') {
+          this.forgetSlotClick();
+          this.unitScroll = offset;
+        } else this.buildScroll = offset;
         this.ui.hudTimer = 0;
       }
     );
@@ -1517,7 +1533,10 @@ export class CommandBar {
     sh.firstChild.style.backgroundImage = css(iconUrl('i_bar_shield_small10.tga'));
     s.onclick = ev => this.slotClick(i, ev);
     s.onmouseenter = () => this.slotHover(i);
-    s.onmouseleave = () => this.hideInfo();
+    s.onmouseleave = () => {
+      this.hideInfo();
+      if (this.slotClicked?.key === i) this.forgetSlotClick();
+    };
     return { el: s, hp, sh, item: null };
   }
 
@@ -1604,9 +1623,53 @@ export class CommandBar {
     this.ui.hudTimer = 0;
   }
 
+  // A click narrows the selection, which would move or hide the clicked portrait before a second click lands: the
+  // tray keeps its layout for the double-click time.
+  holdSlots(clicked) {
+    this.slotClicked = clicked;
+    this.slotHold = setTimeout(() => {
+      this.slotHold = null;
+      // the tray now rearranges: a later click there is on what it shows then
+      this.slotClicked = null;
+      this.ui.hudTimer = 0;
+    }, DOUBLE_CLICK_MS);
+  }
+
+  releaseSlotHold() {
+    if (!this.slotHold) return;
+    clearTimeout(this.slotHold);
+    this.slotHold = null;
+    this.ui.hudTimer = 0;
+  }
+
+  forgetSlotClick() {
+    this.releaseSlotHold();
+    this.slotClicked = null;
+  }
+
   slotClick(i, ev) {
     const it = this.slots[i].item,
-      ui = this.ui;
+      ui = this.ui,
+      now = performance.now(),
+      plain = !(ev.ctrlKey || ev.shiftKey || ev.metaKey || ev.altKey),
+      last = this.slotClicked;
+    this.forgetSlotClick();
+    // a triple-click must not narrow the type just selected down to one unit
+    if (plain && ev.detail >= 3 && this.slotDoubled?.key === i && now - this.slotDoubled.t <= DOUBLE_CLICK_MS) {
+      this.slotDoubled.t = now;
+      return;
+    }
+    this.slotDoubled = null;
+    // before looking at the slot: it may show another unit, or none, by the time of the second click
+    if (plain && last?.key === i && (ev.detail >= 2 || now - last.t <= DOUBLE_CLICK_MS)) {
+      const same = slotDoubleClickSelection(last.item);
+      if (same.length) {
+        ui.select(same, false);
+        ui.hudTimer = 0;
+        this.slotDoubled = { key: i, t: now };
+        return;
+      }
+    }
     if (!it) return;
     if (it.held) {
       const q = it.unit;
@@ -1619,7 +1682,10 @@ export class CommandBar {
           ui.selection.filter(x => !picked.includes(x)),
           false
         );
-      else ui.select(slotClickSelection(it), false);
+      else {
+        ui.select(slotClickSelection(it), false);
+        if (plain && picked.some(u => !u.dead)) this.holdSlots({ key: i, t: now, item: it, after: ui.selection.slice() });
+      }
     } else if (it.build) {
       const r = this.game.command({ c: 'build', b: it.builder.id, type: it.build.name, n: ev.shiftKey ? 5 : 1 });
       if (!(r && r.why)) this.game.audio.play('GUI_Button_Press_2_SFX');
@@ -2081,6 +2147,8 @@ export class CommandBar {
     }
 
     const L = this.layout();
+    // a selection changed by anything but the remembered click ends it
+    if (this.slotClicked && !sameLiving(this.slotClicked.after, ui.selection)) this.forgetSlotClick();
     const sig =
       L.mode +
       '|' +
@@ -2089,7 +2157,7 @@ export class CommandBar {
           it ? (it.held ? 'h' : '') + (it.group ? 'g' + it.unit.id + 'x' + it.group.length : it.unit ? 'u' + it.unit.id : 'b' + it.build.name) : ''
         )
         .join(',');
-    if (sig !== this.sig) {
+    if (sig !== this.sig && !this.slotHold) {
       this.sig = sig;
       L.items.forEach((it, i) => {
         const s = this.slots[i];
