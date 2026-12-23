@@ -25,7 +25,7 @@ const { seedSim } = await import('../public/js/game/simrandom.js');
 const { readModScripts } = await import('../public/js/game/gamemodes.js');
 const { combinedRules } = await import('../public/js/game/battlerules.js');
 const { sideAngles } = await import('../public/js/game/shieldsideview.js');
-const { AFT, FORE, PORT, STARBOARD, applySideRows, follow, sharesOf, sideFacing, sideRows, sidesOf } = await import('../public/js/game/shieldsides.js');
+const { AFT, FORE, PORT, STARBOARD, applySideRows, follow, sharesOf, showsOutline, sideFacing, sideRows, sidesOf } = await import('../public/js/game/shieldsides.js');
 
 const near = (value, wanted, what) => assert.ok(Math.abs(value - wanted) <= 1e-3 * Math.max(1, Math.abs(wanted)), `${what}: ${value}, not ${wanted}`);
 const total = values => values.reduce((sum, value) => sum + value, 0);
@@ -108,7 +108,12 @@ const page = { maxShield: points };
 applySideRows(sideRows([ship]), id => (id === ship.id ? page : null));
 near(page.maxShield, ship.maxShield, 'the page knows the whole shield');
 assert.deepEqual(sidesOf(page), [1, 0, 1, 1]);
-applySideRows([ship.id, NaN, 1, 1, 1, 1], () => page);
+assert.equal(showsOutline(page), false, 'a ring, unless a mod asks for the outline');
+applySideRows(sideRows([ship], true), () => page);
+assert.equal(showsOutline(page), true);
+assert.deepEqual(sidesOf(page), [1, 0, 1, 1]);
+assert.equal(showsOutline({ world: { battleRules: { shieldSideOutline: true } } }), true, 'also without a battle thread');
+applySideRows([ship.id, NaN, 1, 1, 1, 1, 0], () => page);
 near(page.maxShield, ship.maxShield, 'nonsense is ignored');
 
 for (let time = 0; time < 30; time += 1 / 30) world.update(1 / 30);

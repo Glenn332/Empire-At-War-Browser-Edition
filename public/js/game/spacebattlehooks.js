@@ -128,7 +128,7 @@ export function stepRecord(w, rec, spawns, events) {
       shots,
       points,
       abilities,
-      sides: w.battleRules?.shieldSides ? sideRows(w.units) : undefined,
+      sides: w.battleRules?.shieldSides ? sideRows(w.units, w.battleRules.shieldSideOutline) : undefined,
       wrecks,
       beams: w.beams.length ? w.beams.map(beamMessage) : undefined,
       players: rec.players,

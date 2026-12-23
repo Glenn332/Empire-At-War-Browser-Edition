@@ -100,13 +100,13 @@ export const sideShare = (unit, side) => (unit.shieldSides.most[side] > 0 ? unit
 // ---- what the page draws ----
 
 // Sent with each step of the battle thread, and by the host to the other players: the ship's id, the strength of all its
-// sides together and how full each is. A page needs no rules for it.
-const ROW = 6,
+// sides together, how full each is and whether they are drawn around its outline. A page needs no rules for it.
+const ROW = 7,
   STEPS = 200;
-export function sideRows(units) {
+export function sideRows(units, outlined = false) {
   const rows = [];
   for (const unit of units)
-    if (unit.shieldSides && !unit.dead) rows.push(unit.id, unit.maxShield, ...SIDES.map((name, side) => Math.ceil(sideShare(unit, side) * STEPS) / STEPS));
+    if (unit.shieldSides && !unit.dead) rows.push(unit.id, unit.maxShield, ...SIDES.map((name, side) => Math.ceil(sideShare(unit, side) * STEPS) / STEPS), outlined ? 1 : 0);
   return rows.length ? rows : undefined;
 }
 
@@ -115,9 +115,13 @@ export function applySideRows(rows, unitOf) {
     const unit = unitOf(rows[at]);
     if (!unit || !(rows[at + 1] > 0)) continue;
     unit.maxShield = rows[at + 1];
-    unit.shownSides = rows.slice(at + 2, at + ROW);
+    unit.shownSides = rows.slice(at + 2, at + 6);
+    unit.shownOutline = rows[at + 6] === 1;
   }
 }
+
+// Whether the sides of a ship are drawn around its outline (<Shield_Side_Outline>).
+export const showsOutline = unit => unit.shownOutline ?? !!unit.world?.battleRules?.shieldSideOutline;
 
 // How full each side of a ship is, or null for a ship with one shield.
 export const sidesOf = unit => unit.shownSides || (unit.shieldSides ? SIDES.map((name, side) => sideShare(unit, side)) : null);

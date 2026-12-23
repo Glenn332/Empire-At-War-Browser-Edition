@@ -2,113 +2,15 @@
 // unit's own outline in a colour. The player selects pieces by clicking or with a box, drags them, turns them with Q and E
 // and nudges them with the arrow keys. The script keeps where they are; this file only shows it and reports what was done.
 import { db } from '../gamedata.js';
-import { buildModel, getModelData, preloadModels } from '../model.js';
-import * as THREE from '../../vendor/three/build/three.module.js';
+import { outlineOf, tint } from './unitoutline.js';
 
 const DEGREES = Math.PI / 180;
 const DRAG = 3;
 const NUDGE = 25;
 const TURN = 15;
-const HIDDEN = /SHIELD|BLAST|DECAL|COLL|SHADOW|PROXY/i;
-const OUTLINE_PIXELS = 220;
 const ARROWS = { ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
 const round = value => Math.round(value * 10) / 10;
-
-// ---- the outline of a unit: its model flattened, bow up ----
-
 const outlines = new Map();
-
-const modelOf = type => type?.str('Space_Model_Name') || type?.str('Land_Model_Name');
-
-// A squadron or company shows its members where they fly.
-function membersOf(type) {
-  const names = type?.list('Squadron_Units') || [];
-  if (!names.length) return [{ type, x: 0, y: 0 }];
-  const offsets = type.tuples('Squadron_Offsets');
-  return names.map((name, index) => {
-    const [x, y] = (offsets[index] || []).map(Number);
-    return { type: db.type(name), x: x || 0, y: y || (offsets.length ? 0 : index * 30) };
-  });
-}
-
-function trianglesOf(type) {
-  const triangles = [],
-    corner = new THREE.Vector3();
-  for (const member of membersOf(type)) {
-    const data = getModelData(modelOf(member.type));
-    if (!data) continue;
-    const { root } = buildModel(data, { headless: true }),
-      scale = member.type.num('Scale_Factor', 1);
-    root.updateMatrixWorld(true);
-    root.traverseVisible(node => {
-      if (!node.isMesh || HIDDEN.test(node.name)) return;
-      const { position } = node.geometry.attributes,
-        { index } = node.geometry,
-        count = index ? index.count : position.count;
-      for (let at = 0; at + 2 < count; at += 3) {
-        const triangle = [];
-        for (let side = 0; side < 3; side++) {
-          corner.fromBufferAttribute(position, index ? index.getX(at + side) : at + side).applyMatrix4(node.matrixWorld);
-          // the model's bow is at -Y and its port side at +X; members stand along X, ahead of each other
-          triangle.push(-corner.x * scale - member.y, corner.y * scale - member.x);
-        }
-        triangles.push(triangle);
-      }
-    });
-  }
-  return triangles;
-}
-
-async function outlineOf(name) {
-  const type = db.type(name || '');
-  if (!type) return null;
-  await preloadModels([...new Set(membersOf(type).map(member => modelOf(member.type)).filter(Boolean))]);
-  const triangles = trianglesOf(type);
-  if (!triangles.length) return null;
-  let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
-  for (const [ax, ay, bx, by, cx, cy] of triangles) {
-    left = Math.min(left, ax, bx, cx);
-    right = Math.max(right, ax, bx, cx);
-    top = Math.min(top, ay, by, cy);
-    bottom = Math.max(bottom, ay, by, cy);
-  }
-  const width = Math.max(1, right - left),
-    height = Math.max(1, bottom - top),
-    scale = Math.min(4, OUTLINE_PIXELS / Math.max(width, height)),
-    shape = document.createElement('canvas');
-  shape.width = Math.ceil(width * scale) + 2;
-  shape.height = Math.ceil(height * scale) + 2;
-  const paint = shape.getContext('2d');
-  paint.setTransform(scale, 0, 0, scale, 1 - left * scale, 1 - top * scale);
-  paint.fillStyle = paint.strokeStyle = '#fff';
-  paint.lineWidth = 1 / scale;
-  for (const [ax, ay, bx, by, cx, cy] of triangles) {
-    paint.beginPath();
-    paint.moveTo(ax, ay);
-    paint.lineTo(bx, by);
-    paint.lineTo(cx, cy);
-    paint.closePath();
-    paint.fill();
-    paint.stroke();
-  }
-  return { shape, left, top, width, height, tinted: new Map() };
-}
-
-function tint(outline, color) {
-  let picture = outline.tinted.get(color);
-  if (!picture) {
-    picture = document.createElement('canvas');
-    picture.width = outline.shape.width;
-    picture.height = outline.shape.height;
-    const paint = picture.getContext('2d');
-    paint.drawImage(outline.shape, 0, 0);
-    paint.globalCompositeOperation = 'source-in';
-    paint.fillStyle = color;
-    paint.fillRect(0, 0, picture.width, picture.height);
-    outline.tinted.set(color, picture);
-  }
-  return picture;
-}
 
 // ---- the plan ----
 
@@ -144,7 +46,7 @@ export class PlanView {
     for (const { object } of plan.pieces) {
       if (!object || outlines.has(object)) continue;
       outlines.set(object, null);
-      outlineOf(object)
+      outlineOf(db.type(object))
         .then(outline => {
           outlines.set(object, outline);
           this.draw();

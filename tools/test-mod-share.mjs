@@ -172,7 +172,7 @@ await flush();
 Screen.Show('Squad', {
   Frame: 'Window', Title: 'Squad', Player: players.EMPIRE,
   1: { Type: 'Model', Color: '#ff0000', Units: [{ Object: 'SQUAD_STORMTROOPER', X: 1, Y: 2, Value: '1:1', Selected: true }, { Object: 'SQUAD_STORMTROOPER', Y: 14, Value: '1:2' }], On_Click: fn(), On_Drop: fn() },
-  2: { Type: 'Button', Text: 'a', Value: '1:1', Drag: '1:1', On_Drop: fn() },
+  2: { Type: 'Button', Text: 'a', Value: '1:1', Drag: '1:1', On_Drop: fn(), On_Right_Click: fn() },
   3: { Type: 'Button', Text: 'b', Value: '1:2', Drag: '1:2', Disabled: true, On_Drop: fn() }
 });
 await flush();
@@ -185,15 +185,17 @@ press([
   [taker.drop, ['nothing', '1:1']],
   [taker.drop, ['1:2', '1:2']],
   [taker.drop, ['1:2']],
+  [taker.rightClick, ['1:2']],
   [shut.drop, ['1:1', '1:2']]
 ]);
 assert.equal(host.clicked.length, accepted);
 press([
   [squadView.click, ['1:2', true, false]],
   [squadView.drop, ['1:1', '1:2']],
-  [taker.drop, ['1:2', '1:1']]
+  [taker.drop, ['1:2', '1:1']],
+  [taker.rightClick, ['1:1']]
 ]);
-assert.equal(host.clicked.splice(accepted).length, 3);
+assert.equal(host.clicked.splice(accepted).length, 4);
 Screen.Hide('Squad');
 await flush();
 await new Promise(resolve => setTimeout(resolve, 2000));

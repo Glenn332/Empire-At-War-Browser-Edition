@@ -144,6 +144,7 @@ export class ScreenBook {
         dashed: entry.Dashed === true,
         numeric: entry.Numeric === true,
         click: keep(entry.On_Click),
+        rightClick: keep(entry.On_Right_Click),
         change: keep(entry.On_Change),
         typing: kind === 'input' ? keep(entry.On_Change) : undefined,
         commit: keep(entry.On_Commit),
@@ -222,7 +223,7 @@ export class ScreenBook {
 
 const TEXTS = ['style', 'text', 'label', 'note', 'tip', 'placeholder', 'icon', 'fallback', 'drawing', 'copy'];
 const FLAGS = ['on', 'selected', 'disabled', 'dashed', 'numeric'];
-const CALLS = ['click', 'change', 'typing', 'commit', 'reset', 'place', 'drop', 'move', 'turn', 'area'];
+const CALLS = ['click', 'rightClick', 'change', 'typing', 'commit', 'reset', 'place', 'drop', 'move', 'turn', 'area'];
 const HUD_KINDS = ['text', 'bar', 'marker', 'unitbar'];
 const TEXT_LIMIT = 4000;
 const NEST_LIMIT = 20;
@@ -397,6 +398,7 @@ export function inputsOf(data) {
     note(element.area, (first, values) => values.length === 5 && values.slice(0, 4).every(Number.isFinite) && typeof values[4] === 'boolean');
     if (element.kind !== 'model') note(element.drop, (value, values) => !element.disabled && dragged.has(value) && values.length <= 2 && values[1] === element.value);
     else note(element.drop, (value, [, point, ...place]) => dragged.has(value) && (point !== undefined ? shown(point) : place.length === 3 && place.every(Number.isFinite) || !place.length));
+    if (!element.disabled) note(element.rightClick, own);
     note(element.reset, own);
     if (element.kind === 'choice') note(element.change, value => element.options.some(option => option.value === value));
     else if (element.kind === 'slider' || element.kind === 'stepper') note(element.change, value => Number.isFinite(value) && value >= element.low && value <= element.high);

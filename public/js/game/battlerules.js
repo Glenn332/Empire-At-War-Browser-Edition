@@ -41,6 +41,8 @@ const lateFleetRules = node => ({
 
 const READERS = {
   Shield_Sides: ['shieldSides', shieldSideRules],
+  // <Shield_Side_Outline />: the sides are drawn around the outline of the ship instead of as a ring (shieldsideview.js)
+  Shield_Side_Outline: ['shieldSideOutline', () => true],
   Wrecks: ['wrecks', wreckRules],
   Lasting_Damage: ['lastingDamage', lastingDamageRules],
   Ship_Ranks: ['ranks', shipRankRules],

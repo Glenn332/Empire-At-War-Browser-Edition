@@ -51,6 +51,7 @@ export const TAGS = [
       ['<Ship_Ranks>', 'Ships of a conquest gain experience and rise in rank. See below.'],
       ['<Choose_Reinforcements>', 'In a conquest, a right click on an entry of the reinforcement menu in space lists the ships of that type with their name, condition and rank. The one picked comes. A plain click still brings the strongest. An example is `<Choose_Reinforcements />`.'],
       ['<Late_Fleets>', 'Fleets on their way to a planet join a space battle there while it is fought. See below.'],
+      ['<Shield_Side_Outline>', 'Shows the shield sides of a ship around its own outline, seen from above, instead of as a ring. Needs `<Shield_Sides>`. An example is `<Shield_Side_Outline />`.'],
       ['<Hull_Follows_Main_Gun>', 'On land, a vehicle that stands still turns its hull when its longest-ranged gun cannot turn far enough to reach its target, even while shorter guns fire. Without the rule it only turns when none of its guns can fire. An example is `<Hull_Follows_Main_Gun />`.'],
       ['Setting="Sides"', 'On any of these rules: a toggle of your Tweaks pages that switches it on and off.']
     ]
@@ -936,6 +937,7 @@ export const SHARED_FIELDS = [
   ['Height', 'The height of a holder in pixels.'],
   ['Width', 'The width of an element in pixels.'],
   ['Widths', 'The columns of a `Table`.'],
+  ['On_Right_Click', 'Called with the `Value` of the element when the player right-clicks it. Not for a `Model` or a `Plan`, where the right button moves the view.'],
   ['Drag', 'The value of an element that can be dragged onto a `Model` or onto an element with `On_Drop`.'],
   ['On_Drop', 'Lets an element take what is dragged onto it. Calls `On_Drop(dragged, value)` with the `Drag` of the one and the `Value` of the other.'],
   ['Color', 'The colour of a holder, for example that of a team.'],

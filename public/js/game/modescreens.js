@@ -636,6 +636,7 @@ class ModeScreens {
         if (old) old.replaceWith(record.node);
         else parent.appendChild(record.node);
         if (element.kind === 'item') this.bindPreview(record);
+        this.bindRightClick(record);
       }
       record.element = element;
       const kind = KINDS[element.kind];
@@ -654,6 +655,18 @@ class ModeScreens {
       record.node.remove();
     }
     if (this.previewed && records.includes(this.previewed)) this.refreshPreview();
+  }
+
+  // On_Right_Click of an element. Without it the click goes on to what is around the element.
+  bindRightClick(record) {
+    if (['model', 'plan'].includes(record.element.kind)) return;
+    record.node.addEventListener('contextmenu', event => {
+      const { rightClick, value, disabled } = record.element;
+      if (rightClick === undefined || disabled) return;
+      event.preventDefault();
+      event.stopPropagation();
+      record.report(rightClick, value);
+    });
   }
 
   placeAtPointer(node) {
