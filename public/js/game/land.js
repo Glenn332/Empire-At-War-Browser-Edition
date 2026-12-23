@@ -659,6 +659,7 @@ class LandUnit {
     this.wallAt = undefined;
     this.detour = undefined;
     this.detourAt = undefined;
+    this.detourFrom = undefined;
     this.prioSet = undefined;
     this.stickiness = undefined;
     this.dmgTrack = undefined;
@@ -1715,6 +1716,14 @@ export class LandWorld {
       this.masks.push(mask);
     }
     return room + i * 4;
+  }
+  // The same ground as need, with the room route() searches at: any open cell, also one beside a wall.
+  tightNeed(need) {
+    const mask = this.maskOf(need);
+    if (mask === this.maskOf(1)) return 1;
+    let i = this.masks.indexOf(mask);
+    if (i < 1) i = this.masks.push(mask) - 1;
+    return 1 + i * 4;
   }
   // A unit standing on blocked ground (a member of a team that spawned inside a structure and was given a new order
   // before it was out) could take no step at all: it may walk on while it heads for open ground.
@@ -4060,6 +4069,7 @@ export class LandWorld {
     for (const u of squad.members) {
       u.path = [];
       u.target = null;
+      u.detourFrom = null;
     }
     if (squad.box) {
       squad.box.path.length = 0;
@@ -8315,13 +8325,27 @@ export class LandWorld {
       return false;
     }
     if (this.time < (u.detourAt || 0)) return false;
-    const foot = u.foot ? (u.need & ~3) | 1 : u.need;
     const team = !!(u.squad && u.squad.box && !u.squad.ext && u.slot);
-    if (!team && !this.isOpen(u.x, u.y, foot)) {
+    // A vehicle's route and its steps also use cells beside a wall, so standing on one is no dead end: it goes round
+    // with the room its size asks for, or else with the room of its route.
+    if (!team && !this.isOpen(u.x, u.y, (u.need & ~3) | 1)) {
       u.path.length = 0;
       return true;
     }
-    const way = terrainRound(this, u, to, hardExtent(u, 'X'), hardExtent(u, 'Y'), team);
+    // Going round again and again near one spot is no progress: the move is given up.
+    if (!team) {
+      const f = u.detourFrom;
+      if (!f || this.time - f.at > 20 || Math.hypot(u.x - f.x, u.y - f.y) > 4 * CELL)
+        u.detourFrom = { x: u.x, y: u.y, at: this.time, n: 1 };
+      else if (((f.at = this.time), ++f.n > 8)) {
+        u.path.length = 0;
+        u.detourFrom = null;
+        return true;
+      }
+    }
+    const round = need => terrainRound(this, u, to, hardExtent(u, 'X'), hardExtent(u, 'Y'), team, need);
+    let way = round(team ? (u.need & ~3) | 1 : u.need || 2);
+    if (!way && !team && !this.isOpen(u.x, u.y, u.need)) way = round(this.tightNeed(u.need));
     if (!way) {
       if (!team) {
         u.path.length = 0;
@@ -8563,7 +8587,10 @@ export class LandWorld {
 
   order(squad, x, y, facing = null, exact = false) {
     const m = squad.members;
-    for (const u of m) u.freeLeg = false;
+    for (const u of m) {
+      u.freeLeg = false;
+      u.detourFrom = null;
+    }
     if (this.clutterAt === this.time) this.clutterSent.push(squad);
     const fp = squad.formPending;
     squad.formPending = null;
