@@ -1,6 +1,6 @@
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { env } from './env.js';
-import { MAX_TEXTURES, MAX_REGISTERS } from '../d3d9/limits.js';
+import { MAX_TEXTURES } from '../d3d9/limits.js';
 
 export const PASS_WGSL = `
 struct Pass {
@@ -498,15 +498,19 @@ const d3d9Effect = {
   ],
   textures: m => Array.from({ length: MAX_TEXTURES }, (_, slot) => m.uniforms['sw_tex' + slot]?.value || null),
   block: {
-    size: 2 * MAX_REGISTERS * 16 + 16 + 3 * 16,
+    // (the vertex registers, the pixel registers, then the light scale and three light directions)
+    size: m => (m.uniforms.sw_vc.value.length / 4 + m.uniforms.sw_pc.value.length / 4 + 4) * 16,
     fill(m, f32) {
-      f32.set(m.uniforms.sw_vc.value, 0);
-      f32.set(m.uniforms.sw_pc.value, MAX_REGISTERS * 4);
+      const vc = m.uniforms.sw_vc.value,
+        pc = m.uniforms.sw_pc.value,
+        lights = vc.length + pc.length;
+      f32.set(vc, 0);
+      f32.set(pc, vc.length);
       const scale = m.uniforms.lightScale?.value;
-      f32.set(scale ? [scale.x, scale.y, scale.z, scale.w] : [1, 1, 1, 1], MAX_REGISTERS * 8);
+      f32.set(scale ? [scale.x, scale.y, scale.z, scale.w] : [1, 1, 1, 1], lights);
       ['sunDir', 'fillDir', 'fillDir2'].forEach((key, i) => {
         const d = m.uniforms[key]?.value;
-        if (d) f32.set([d.x, d.y, d.z, 0], MAX_REGISTERS * 8 + 4 + i * 4);
+        if (d) f32.set([d.x, d.y, d.z, 0], lights + 4 + i * 4);
       });
     }
   },

@@ -1187,7 +1187,7 @@ const relativeFunction = (name, array, count, wgsl, palette) => {
       : `  if (n >= ${palette.first} && n < ${palette.first + palette.count}) return sw_palette(n - ${palette.first});\n`
     : '';
   return wgsl
-    ? `fn ${name}(n: i32) -> vec4f {\n${paletteLine}  if (n < 0 || n >= ${MAX_REGISTERS}) { return vec4f(0.0); }\n  return ${array}[n];\n}\n`
+    ? `fn ${name}(n: i32) -> vec4f {\n${paletteLine}  if (n < 0 || n >= ${count}) { return vec4f(0.0); }\n  return ${array}[n];\n}\n`
     : `vec4 ${name}(int n) {\n${paletteLine}  if (n < 0 || n >= ${count}) return vec4(0.0);\n  return ${array}[n];\n}\n`;
 };
 
@@ -1374,6 +1374,8 @@ function buildWgsl(compiled, instanced, vertexColor) {
   const vs = compiled.wgslTranslation.vertex,
     ps = compiled.wgslTranslation.pixel;
   const palette = compiled.vertex.palette;
+  // The block's arrays hold just the registers the shaders read: the same counts as the material's sw_vc and sw_pc.
+  const { vertexCount, pixelCount } = compiled.glsl;
   const handed = handedOn(compiled).length;
   const read = D3D9_VARYINGS.filter(name => ps.varyingsRead.has(name));
   let location = 0;
@@ -1393,15 +1395,15 @@ function buildWgsl(compiled, instanced, vertexColor) {
   return `diagnostic(off, derivative_uniformity);
 ${PASS_WGSL}
 ${MODEL_DRAW_WGSL}
-struct Block { vc: array<vec4f, ${MAX_REGISTERS}>, pc: array<vec4f, ${MAX_REGISTERS}>, lightScale: vec4f, lightDir: array<vec4f, 3> }
+struct Block { vc: array<vec4f, ${vertexCount}>, pc: array<vec4f, ${pixelCount}>, lightScale: vec4f, lightDir: array<vec4f, 3> }
 @group(1) @binding(${MAX_TEXTURES * 2}) var<uniform> B: Block;
 ${textures}
 ${HELPERS.wgsl}
 ${INVERSE_WGSL}
 ${SUPPORT_WGSL}
 ${palette ? paletteWgsl(palette, instanced) : ''}
-${vs.translation.relativeConstants ? relativeFunction('sw_vcr', 'B.vc', MAX_REGISTERS, true, palette) : ''}
-${ps.translation.relativeConstants ? relativeFunction('sw_pcr', 'B.pc', MAX_REGISTERS, true, null) : ''}
+${vs.translation.relativeConstants ? relativeFunction('sw_vcr', 'B.vc', vertexCount, true, palette) : ''}
+${ps.translation.relativeConstants ? relativeFunction('sw_pcr', 'B.pc', pixelCount, true, null) : ''}
 struct VIn {
   @location(0) position: vec3f, @location(1) normal: vec3f, @location(2) uv: vec2f,
   @location(3) tangent: vec3f, @location(4) binormal: vec3f,
