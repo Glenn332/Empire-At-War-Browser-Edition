@@ -2234,6 +2234,8 @@ export class Renderer {
   }
 
   render(world, dt, drawOverlay) {
+    // (gpu/renderer.js: frees and skips more while a starfighter mode is drawn)
+    this.renderer.frugal = !!world?.starfighterMode;
     planetClock.value += dt;
     if (this.cameraOverride) this.cameraOverride(dt);
     else {

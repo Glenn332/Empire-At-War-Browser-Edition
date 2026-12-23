@@ -259,7 +259,7 @@ export class GPURenderer {
 
   constructor(device, canvas = null) {
     // (?norevz: the ordinary depth range, to compare)
-    this.revZ = device.features.has('depth32float-stencil8') && !(typeof location !== 'undefined' && /[?&]norevz/.test(location.search));
+    this.revZ = !!device.features?.has('depth32float-stencil8') && !(typeof location !== 'undefined' && /[?&]norevz/.test(location.search));
     this.rev = false;
     this.depthFormat = this.revZ ? DEPTH_REV : DEPTH;
     this.domElement = canvas || document.createElement('canvas');
@@ -321,6 +321,12 @@ export class GPURenderer {
     this.framedAt = new WeakMap();
     this.geoSeen = new WeakMap();
     this.geoId = ++geoIds;
+    // (render.js sets it while a starfighter mode is drawn: only then are disposed textures and geometry freed at once,
+    // and unchanged material values not sent again)
+    this.frugal = false;
+    this.keyOwners = new WeakMap();
+    this.idxOwners = new WeakMap();
+    this.geoKeys = new WeakMap();
     this.matState = new WeakMap();
     this.modules = new Map();
     this.pipelines = new Map();
@@ -581,11 +587,16 @@ export class GPURenderer {
     this.device.destroy();
     // a render target that outlives the battle (the sky atlas) would keep this renderer, and its last frame's lists
     // the battle's meshes, in memory
-    if (this.onTargetDispose) dropDisposeHandlers(new Set([this.onTargetDispose]));
+    const handlers = new Set([this.onTargetDispose, this.onTextureDispose, this.onGeometryDispose].filter(Boolean));
+    if (handlers.size) dropDisposeHandlers(handlers);
     this.lists = { opaque: [], transparent: [], items: [], n: 0 };
   }
   later(...xs) {
     for (const x of xs) if (x) this.trash.push(x);
+  }
+  destroyNowOrLater(...xs) {
+    if (this.encoder) this.later(...xs);
+    else for (const x of xs) x?.destroy();
   }
 
   // A render target's dispose() lets its GPU textures go now, as WebGL does: shadow maps, the full-screen bloom and
@@ -600,8 +611,86 @@ export class GPURenderer {
     if (t.depthTexture) this.depthViews.delete(t.depthTexture);
     t.removeEventListener?.('dispose', this.onTargetDispose);
     // a frame being recorded may still use them: they go after it is submitted
-    if (this.encoder) this.later(s.color, s.depth, s.multisampled);
-    else for (const x of [s.color, s.depth, s.multisampled]) x?.destroy();
+    this.destroyNowOrLater(s.color, s.depth, s.multisampled);
+  }
+
+  // A texture's dispose() frees its GPU copy now, matching WebGL and dropTarget().
+  // A texture used again after dispose() uploads anew (or restores its file pixels).
+  dropTexture(t) {
+    if (!this.frugal) return;
+    const e = this.textures.get(t);
+    if (!e || e.rt) return;
+    this.textures.delete(t);
+    t.removeEventListener?.('dispose', this.onTextureDispose);
+    if (e.tex) this.destroyNowOrLater(e.tex);
+  }
+
+  trackGeoOwner(mapName, key, geo, recordField) {
+    if (!key || !geo) return;
+    const owners = (this[mapName] ||= new WeakMap());
+    let set = owners.get(key);
+    if (!set) owners.set(key, (set = new Set()));
+    let found = false;
+    for (const ref of set) {
+      const o = ref.deref();
+      if (!o) set.delete(ref);
+      else if (o === geo) found = true;
+    }
+    if (!found) set.add(new WeakRef(geo));
+    const gk = (this.geoKeys ||= new WeakMap());
+    let rec = gk.get(geo);
+    if (!rec) gk.set(geo, (rec = { keys: new Set(), indices: new Set() }));
+    rec[recordField].add(key);
+  }
+
+  releaseGeoOwner(mapName, key, geo) {
+    const owners = this[mapName];
+    const set = owners?.get(key);
+    if (!set) return false;
+    let alive = false;
+    for (const ref of set) {
+      const o = ref.deref();
+      if (!o || o === geo) set.delete(ref);
+      else alive = true;
+    }
+    if (!set.size) owners.delete(key);
+    return alive;
+  }
+
+  // A geometry's dispose() frees its vertex and index GPU buffers only once no other live geometry shares them.
+  dropGeometry(geometry) {
+    if (!this.frugal) return;
+    const rec = this.geoKeys?.get(geometry);
+    const keys = rec ? [...rec.keys] : [];
+    const fallbackKey = geometry.attributes?.position || geometry;
+    if (!keys.includes(fallbackKey)) keys.push(fallbackKey);
+    const indices = rec ? [...rec.indices] : [];
+    if (geometry.index && !indices.includes(geometry.index)) indices.push(geometry.index);
+    const hasSeen = this.geoSeen.delete(geometry);
+    this.geoKeys?.delete(geometry);
+    geometry.gpuLast = null; // (vertexBuffer keeps what it was last drawn with there: its buffer goes now)
+    geometry.removeEventListener?.('dispose', this.onGeometryDispose);
+    const toFree = new Set();
+    let touched = hasSeen;
+    for (const keyAttr of keys) {
+      const byKey = this.geos.get(keyAttr);
+      const stillOwned = this.releaseGeoOwner('keyOwners', keyAttr, geometry);
+      if (byKey && !stillOwned) {
+        touched = true;
+        this.geos.delete(keyAttr);
+        for (const g of byKey.values()) if (g.buffer) toFree.add(g.buffer);
+      }
+    }
+    for (const idx of indices) {
+      const idxBuf = this.instBufs.get(idx);
+      const stillOwned = this.releaseGeoOwner('idxOwners', idx, geometry);
+      if (idxBuf && !stillOwned) {
+        touched = true;
+        this.instBufs.delete(idx);
+        if (idxBuf.buffer) toFree.add(idxBuf.buffer);
+      }
+    }
+    if (touched && toFree.size) this.destroyNowOrLater(...toFree);
   }
 
   begin() {
@@ -1326,7 +1415,7 @@ export class GPURenderer {
     r.vo.length = 0;
     this.vertexBuffers(r, pipe, geometry, object, instances);
     if (r.indexed) {
-      const ib = this.indexBuffer(index);
+      const ib = this.indexBuffer(index, geometry);
       r.ib = ib.buffer;
       r.ibFormat = ib.format;
     }
@@ -1791,12 +1880,15 @@ export class GPURenderer {
         entries.push({ binding: e.binding + 1, resource: this.sampler(list[i], views[i].levels) });
     });
     if (fam.block) {
-      if (!S.block)
+      if (!S.block) {
+        const size = fam.block.size;
         S.block = {
-          buffer: this.device.createBuffer({ size: fam.block.size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
-          f32: new Float32Array(fam.block.size / 4),
+          buffer: this.device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
+          f32: new Float32Array(size / 4),
+          sent: null,
           frame: -1
         };
+      }
       entries.push({ binding: fam.layout.find(e => e.buffer).binding, resource: { buffer: S.block.buffer } });
       this.fillBlock(S, m);
     }
@@ -1809,8 +1901,24 @@ export class GPURenderer {
   fillBlock(S, m) {
     if (S.block.frame === this.frameNo) return;
     S.block.frame = this.frameNo;
-    S.fam.block.fill(m, S.block.f32);
-    this.device.queue.writeBuffer(S.block.buffer, 0, S.block.f32);
+    const block = S.block;
+    S.fam.block.fill(m, block.f32);
+    if (!this.frugal) {
+      block.sent = null;
+      this.device.queue.writeBuffer(block.buffer, 0, block.f32);
+      return;
+    }
+    // Most materials' values stay the same from frame to frame: upload only changed ones. Compared as bits, so that
+    // -0 and NaN count as what they are.
+    const now = (block.u32 ||= new Uint32Array(block.f32.buffer));
+    let sent = block.sent;
+    if (sent) {
+      let i = 0;
+      while (i < now.length && now[i] === sent[i]) i++;
+      if (i === now.length) return;
+      sent.set(now);
+    } else block.sent = now.slice();
+    this.device.queue.writeBuffer(block.buffer, 0, block.f32);
   }
 
   geometryOf(pipe, geometry) {
@@ -1822,7 +1930,11 @@ export class GPURenderer {
       seen = last && last.by === this.geoId && last.names === names ? last : null;
     if (!seen) {
       byGeo = this.geoSeen.get(geometry);
-      if (!byGeo) this.geoSeen.set(geometry, (byGeo = new Map()));
+      if (!byGeo) {
+        this.geoSeen.set(geometry, (byGeo = new Map()));
+        if (typeof geometry.addEventListener === 'function')
+          geometry.addEventListener('dispose', (this.onGeometryDispose ||= ev => this.dropGeometry(ev.target)));
+      }
       seen = byGeo.get(names);
     }
     if (seen) {
@@ -1845,6 +1957,7 @@ export class GPURenderer {
       sig += (a ? attrId(a) + '.' + a.version : '-') + ',';
     }
     const keyAttr = attrs.position || geometry;
+    this.trackGeoOwner('keyOwners', keyAttr, geometry, 'keys');
     let byKey = this.geos.get(keyAttr);
     if (!byKey) this.geos.set(keyAttr, (byKey = new Map()));
     const lay = names.map(n => n[0]).join(',');
@@ -1999,7 +2112,8 @@ export class GPURenderer {
     }
   }
 
-  indexBuffer(index) {
+  indexBuffer(index, owner = null) {
+    if (owner) this.trackGeoOwner('idxOwners', index, owner, 'indices');
     let b = this.instBufs.get(index);
     if (!b || b.version !== index.version) {
       const arr = index.array,
@@ -2048,6 +2162,8 @@ export class GPURenderer {
     if (!e) {
       e = { id: attrId(t), gen: 0, version: 0, view: null, tex: null, levels: 1, w: 0, h: 0, fmt: '' };
       this.textures.set(t, e);
+      if (typeof t.addEventListener === 'function')
+        t.addEventListener('dispose', (this.onTextureDispose ||= ev => this.dropTexture(ev.target)));
     }
     if (t.version > 0 && e.version !== t.version) {
       try {
@@ -2185,7 +2301,8 @@ export class GPURenderer {
       e.fmt = fmt;
       e.levels = levels;
       e.layers = layers;
-      e.gen++;
+      // gen is unique over every texture allocation so cached pass bind groups never alias a destroyed view
+      e.gen = this.texGen = (this.texGen || 0) + 1;
     }
     for (const x of writes)
       q.writeTexture({ texture: e.tex, mipLevel: x.level }, x.data, { bytesPerRow: x.bytesPerRow, rowsPerImage: x.rows }, x.size);
