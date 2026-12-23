@@ -9,13 +9,14 @@ export const beamMessage = beam => [
   beam.color,
   beam.width,
   beam.bone,
-  beam.kind
+  beam.kind,
+  beam.age
 ];
 
-export function beamFromMessage(unitById, [from, to, color, width, bone, kind]) {
+export function beamFromMessage(unitById, [from, to, color, width, bone, kind, age = 0]) {
   const source = unitById.get(from),
     target = Array.isArray(to) ? { x: to[0], y: to[1], z: to[2] } : unitById.get(to);
-  return source && target ? { a: source, b: target, color, width, bone, kind, until: Infinity } : null;
+  return source && target ? { a: source, b: target, color, width, bone, kind, age, until: Infinity } : null;
 }
 
 // Deep equality for the plain values the props channel carries (numbers, strings, null and arrays
@@ -195,7 +196,7 @@ export class SpaceRecorder {
     this.recordRoster(w);
     this.world_ = [
       w.lastViewerCombat ?? null,
-      (w.reveals || []).map(r => [w.teams.indexOf(r.team), r.x, r.y, r.r, r.until === Infinity ? -1 : r.until]),
+      (w.reveals || []).map(r => [w.teams.indexOf(r.team), r.x, r.y, r.r, r.until === Infinity ? -1 : r.until, r.playerOnly ?? null]),
       w.reveal ? 1 : 0,
       w.fogLifted || 0,
       (w.specialWeapons || []).map(sw => [sw.firedAt, sw.readyAt, sw.left]),
@@ -353,7 +354,7 @@ export class SpaceRecorder {
         (p.reinforcements || []).map(t => t.name).join('|'),
         [...p.upgrades].join('|'),
         p.everBought ? [...p.everBought].map(([t, n]) => t.name + '=' + n).join('|') : '',
-        p.stats,
+        p.stats && { ...p.stats },
         p.bounty || 0,
         p.lockedTech ? [...p.lockedTech].map(t => t.name) : [],
         p.unlockedTech ? [...p.unlockedTech].map(t => t.name) : []
@@ -392,6 +393,7 @@ export class SpaceRecorder {
       g: p.g,
       b: p.b,
       missile: !!p.missile,
+      fuse: p.fuse,
       from: p.from ? p.from.id : 0
     });
   }

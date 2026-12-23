@@ -5,7 +5,24 @@ import { UNIT, SHOT, POINT, ABILITY, beamFromMessage } from './spacerecord.js';
 import { encodeDirectState } from './spacebattlehooks.js';
 import { battleSnapshot } from './spaceprobe.js';
 import { TURN } from './netgame.js';
-import { pageOverlay } from '../vfs.js';
+import { answerWorkerFile } from '../vfs.js';
+import { activeLanguage } from '../language.js';
+import { edition } from '../edition.js';
+
+const battleWorker = () => new Worker(new URL('./spacebattleworker.js', import.meta.url), { type: 'module' });
+
+// Read the battle data while the page prepares models and effects.
+export function prepareBattleWorker(game) {
+  const worker = (game.loadingWorker = battleWorker());
+  worker.onmessage = event => {
+    if (event.data.k === 'vfs') answerWorkerFile(worker, event.data);
+  };
+  worker.onerror = () => {
+    worker.terminate();
+    game.loadingWorker = null;
+  };
+  worker.postMessage({ k: 'prepare', base: new URL('.', location.href).href, edition: edition(), language: activeLanguage });
+}
 
 const MAX_IN_FLIGHT = 4,
   STALL_TICKS = 3;
@@ -51,10 +68,12 @@ export class SpaceMirror {
       for (const f of q.fighters) page.set(f.id, f);
     }
     for (const u of w.units) page.set(u.id, u);
-    this.worker = new Worker(new URL('./spacebattleworker.js', import.meta.url), { type: 'module' });
+    this.worker = game.loadingWorker || battleWorker();
+    game.loadingWorker = null;
     this.worker.onmessage = e => {
       const m = e.data;
       if (m.k === 'ready') {
+        this.initialIds = m.ids;
         for (const [wid, pid] of m.ids) {
           const x = page.get(pid);
           if (x) this.match(wid, x);
@@ -90,8 +109,11 @@ export class SpaceMirror {
         this.saves.delete('r' + m.id);
         s?.res(m);
       } else if (m.k === 'replayed') game.replayFinished?.(m);
-      else if (m.k === 'result') game.commandResult(m.cmd, { why: m.why });
-      else if (m.k === 'vfs') this.answerFile(m);
+      else if (m.k === 'result') {
+        if (game.lock?.tacticalStream) game.lock.tacticalStream.feedback(m.pid, m.cmd, { why: m.why });
+        else game.commandResult(m.cmd, { why: m.why });
+      }
+      else if (m.k === 'vfs') answerWorkerFile(this.worker, m);
       else if (m.k === 'spawnJobs') {
         for (let i = 0; i < m.n; i++) {
           const wk = new Worker(new URL('./jobworker.js', import.meta.url), { type: 'module' });
@@ -104,20 +126,29 @@ export class SpaceMirror {
         wk.onerror = e => console.error('route thread', e.message);
         wk.postMessage({ kind: 'port', port: m.port }, [m.port]);
         this.jobWorkers.push(wk);
-      } else if (m.ok === false) console.error('space worker:', m.error);
+      } else if (m.ok === false) {
+        console.error('space worker:', m.error);
+        if (!this.ready) this.onFail(new Error('the battle thread could not set up the battle'));
+      }
     };
-    this.worker.onerror = e => console.error('space worker', e.message);
+    this.worker.onerror = e => {
+      console.error('space worker', e.message);
+      // a battle thread that dies before it is ready (out of memory, a script that failed to load) would leave the
+      // loading screen waiting for it for ever
+      if (!this.ready) this.onFail(new Error('the battle thread stopped while setting up the battle' + (e.message ? ': ' + e.message : '')));
+    };
     this.worker.postMessage({
       ...start,
       k: 'run',
       base: new URL('.', location.href).href,
       nojobs: new URLSearchParams(location.search).has('nojobs')
     });
-    this.whenReady = new Promise(res => {
+    this.whenReady = new Promise((res, rej) => {
       this.onReady = res;
+      this.onFail = rej;
     });
     game.execute = (pid, cmd) => {
-      this.pending.push([pid, this.ours(cmd)]);
+      this.pending.push([pid, game.lock?.tacticalStream ? cmd : this.ours(cmd)]);
       return {};
     };
     game.hashState = () => {
@@ -128,20 +159,6 @@ export class SpaceMirror {
       p.human = false;
       return true;
     };
-  }
-
-  async answerFile(m) {
-    let result;
-    try {
-      const o = await pageOverlay();
-      if (m.op === 'meta') result = o ? { names: o.names, whole: !!o.whole } : null;
-      else if (o) result = await o[m.op](...m.args);
-    } catch (e) {
-      console.warn('space worker file', m.op, m.args && m.args[0], e);
-    }
-    if (result instanceof ArrayBuffer) result = result.slice(0);
-    else if (ArrayBuffer.isView(result)) result = result.slice().buffer;
-    this.worker.postMessage({ k: 'vfsr', id: m.id, result }, result instanceof ArrayBuffer ? [result] : []);
   }
 
   save(name = '') {
@@ -264,6 +281,10 @@ export class SpaceMirror {
   frame(real = 0) {
     const g = this.game;
     if (!this.ready) return;
+    if (g.lock?.tacticalStream && !g.lock.host) {
+      if (this.lastAt) g.present(Math.min(1, (performance.now() - this.lastAt) / (this.poseInterval || 1000 / 15)));
+      return;
+    }
     if (g.lock) this.lockFrame(real);
     else {
       const pace = (g.paused || g.tacticalMovies?.pausesMode ? 'p' : '') + g.speed;
@@ -359,8 +380,9 @@ export class SpaceMirror {
       this.stats.applyMs += this.lastAt - t;
     }
     // Everything here is shown, the battle runs and nothing holds it, yet no step for ten seconds: the battle thread
-    // has stopped. Say so instead of leaving a frozen battle.
-    if (single && !held && !Q.length && !this.heldFor && !g.over && now - this.quietFrom > 10000) {
+    // has stopped. Say so instead of leaving a frozen battle. (A copy of another player's battle has no thread of its
+    // own here: a quiet host is the network's, not a stopped battle.)
+    if (single && this.saves && !held && !Q.length && !this.heldFor && !g.over && now - this.quietFrom > 10000) {
       if (!this.silent) {
         this.silent = true;
         console.error('space worker: no battle step for ' + Math.round((now - this.quietFrom) / 1000) + ' s at game time ' + this.shown);
@@ -422,6 +444,7 @@ export class SpaceMirror {
     const lock = this.game.lock,
       flight = this.flights.shift();
     if (!flight) return;
+    lock.tacticalStream?.step(m);
     this.answeredAt = performance.now();
     if (m.hash !== undefined && flight.hashTurn >= 0) {
       lock.hashes.set(flight.hashTurn, m.hash);
@@ -515,7 +538,7 @@ export class SpaceMirror {
     if (st) {
       if (st[0] !== null) w.lastViewerCombat = st[0];
       w.reveals = st[1]
-        .map(([ti, x, y, r, until]) => ({ team: w.teams[ti], x, y, r, until: until < 0 ? Infinity : until }))
+        .map(([ti, x, y, r, until, playerOnly]) => ({ playerOnly: playerOnly ?? undefined, team: w.teams[ti], x, y, r, until: until < 0 ? Infinity : until }))
         .filter(r => r.team);
       w.reveal = !!st[2];
       w.fogLifted = st[3];
@@ -563,7 +586,7 @@ export class SpaceMirror {
       const ty = db.type(s.type),
         owner = this.playerById(s.player, null);
       if (!ty || !owner || this.byW.has(s.wid)) continue;
-      const en = w.spawn(ty, owner, s.x, s.y, s.heading);
+      const en = w.spawn(ty, owner, s.x, s.y, s.heading, s.flight);
       if (!en) continue;
       this.match(s.wid, en);
       if (en.isSquad && s.fighters)
@@ -714,9 +737,11 @@ export class SpaceMirror {
         continue;
       }
       if (child === -4) {
+        const fresh = !e.construction;
         e.construction ||= { result: db.type(e.type.str('Tactical_Buildable_Constructed')) };
         e.construction.left = a;
         e.construction.total = b;
+        if (fresh && e.construction.result && w.bring) w.bring(e.construction.result);
         continue;
       }
       const c = child >= 0 ? this.byW.get(child) || null : null;
@@ -796,6 +821,7 @@ export class SpaceMirror {
             const ty = db.type(type);
             if (!ty) return;
             it = q[i] = { type: ty };
+            if (w.bring) w.bring(ty);
           }
           it.total = total;
           it.left = left;
@@ -830,6 +856,7 @@ export class SpaceMirror {
           g: f.g,
           b: f.b,
           missile: f.missile,
+          fuse: f.fuse,
           from: f.from || 0,
           age: 0,
           hidden: false,

@@ -75,7 +75,8 @@ export function crashedBy(world, u) {
 export function crash(world, u, speed, slack = 0) {
   const share = crashTakes(world, speed, deadlySpeed(u)),
     st = u.fstate;
-  if (!share || !st || u.dead || u.hyper || u.invulnerable || u.limbo || world.time < (st.crashSafeUntil || 0) - slack) return false;
+  // (sfInvincible: Flight Academy's pilots, who come away from a crash unhurt)
+  if (!share || !st || u.dead || u.hyper || u.invulnerable || u.sfInvincible || u.limbo || world.time < (st.crashSafeUntil || 0) - slack) return false;
   if ((u.spawnProtectUntil || 0) > world.time) return false;
   st.crashSafeUntil = world.time + CRASH.safe;
   if (world.netCopy) {

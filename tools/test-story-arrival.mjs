@@ -184,6 +184,14 @@ onLanded(null);
   const hero = [...db.types.values()].find(t => t.bool('Is_Named_Hero') && !t.list('Company_Units').length);
   const waitingEv = (name, type, ...params) => ({ ...ev(name, type, ...params), plot: { owner: me }, prereqs: [] });
   const allowed = (events, f) => host(events).entryAllowed(f, planet);
+  const covert = { type: db.type('Underworld_Saboteur_Team') || company, stealth: true };
+  const visitor = fleet(me, [covert]);
+  assert.equal(allowed([], visitor), true, 'A stealth agent can corrupt a restricted planet');
+  assert.equal(allowed([], fleet(me, [covert, { type: ship, stealth: false }])), false);
+  assert.equal(allowed([], fleet(me, [covert, { type: hero, stealth: true }])), false);
+  const tutorial = host([]);
+  tutorial.game.galaxy.players = [{ faction: me, tutorial: true }];
+  assert.equal(tutorial.entryAllowed(visitor, planet), false, 'Tutorial players still need a matching event');
   assert.equal(allowed([], fleet(me, [{ type: ship }])), false, 'nothing waits for it');
   assert.equal(allowed([waitingEv('in', 'STORY_ENTER', P)], fleet(me, [{ type: ship }])), true, 'a waiting STORY_ENTER lets it in');
   assert.equal(
@@ -277,6 +285,13 @@ onLanded(null);
     const h = host([level(2, 'SPACE'), level(base.num('Base_Level', 0) + 1, 'SPACE'), level(1, 'LAND'), { ...ev('none', 'STORY_CONSTRUCT_LEVEL', '', '1', 'SPACE'), active: true }]);
     constructStory(h, base, me, planet);
     assert.deepEqual(fired, ['lvl2SPACE'], 'a star base at or above the level on a listed planet fires STORY_CONSTRUCT_LEVEL; an empty planet list never does');
+  }
+  for (const [behavior, expected] of [['DUMMY_GROUND_BASE', ['GROUND', 'EITHER', 'default']], ['DUMMY_STAR_BASE', ['SPACE', 'EITHER', 'default']]]) {
+    fired = [];
+    const domains = ['SPACE', 'GROUND', 'EITHER', undefined];
+    const events = domains.map(domain => ({ ...ev(domain || 'default', 'STORY_CONSTRUCT_LEVEL', P, '2', domain), active: true }));
+    constructStory(host(events), { name: 'Base', list: () => [behavior], num: () => 2 }, me, planet);
+    assert.deepEqual(fired, expected);
   }
   fired = [];
   const h = host([{ ...ev('bounce', 'STORY_INVASION_BOUNCED', P), active: true }]);

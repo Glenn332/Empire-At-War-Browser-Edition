@@ -159,7 +159,7 @@ export const hostMethods = {
   },
 
   shotOut(made) {
-    if (!made.def || made.point || made.wait || !made.target || made.target.spot) return false;
+    if (!made.def || made.point || made.fuse || !made.target || made.target.spot) return false;
     const name = made.def.name;
     let d = this.defIds.get(name);
     if (d === undefined) {
@@ -242,7 +242,8 @@ export const hostMethods = {
       // (a battle that is won takes no more pilots: the page keeps asking, and the next battle answers)
       if (this.world.winner) return;
       const t = this.now();
-      if (t - (P.asked?.[m.k] ?? -Infinity) < ASK_EVERY) return;
+      // (the answers of a password check follow the hello at once: net.js passwordAccepted counts the tries)
+      if (m.login === undefined && m.proof === undefined && t - (P.asked?.[m.k] ?? -Infinity) < ASK_EVERY) return;
       (P.asked ||= {})[m.k] = t;
       return m.k === 'hello' ? this.hello(from, m, P) : this.seatFor(from, P, m.team);
     }
@@ -353,10 +354,7 @@ export const hostMethods = {
       setTimeout(() => this.session.kick(from), 300);
       return;
     }
-    if (C.password && m.password !== C.password) {
-      this.session.askPassword(from, m.password !== undefined);
-      return;
-    }
+    if (this.session.passwordAccepted && !this.session.passwordAccepted(from, m)) return;
     P.name = String(m.name || 'Player').slice(0, 24);
     this.session.admit?.(from);
     if (P.player) return this.sendStart(from, P);

@@ -124,10 +124,10 @@ varying vec4 vTint;
 attribute vec4 instanceTint;
 #endif
 uniform vec2 uvScroll;
-#ifdef NATIVE_MESH_ADDITIVE
+#ifdef UV_SCROLL_RATE
 uniform vec2 uvScrollRate;
 #endif
-#if defined(NATIVE_MESH_ADDITIVE) || defined(SKYDOME)
+#if defined(UV_SCROLL_RATE) || defined(SKYDOME)
 uniform float time;
 #endif
 #ifdef SKYDOME
@@ -152,7 +152,7 @@ mat4 boneAt(float b) { return boneMatrices[int(b)]; }
 #endif
 void main() {
   vUv = uv + uvScroll;
-#ifdef NATIVE_MESH_ADDITIVE
+#ifdef UV_SCROLL_RATE
   vUv += time * uvScrollRate;
 #endif
 #ifdef SKYDOME
@@ -464,7 +464,7 @@ function makePlanetMaterial(p) {
   const tex = (name, sampler, stage) => {
     const source = name ? loadTexture(name) : whiteTexture(),
       texture = name && cap ? capClone(source, cap) : source.clone();
-    texture.userData = { ...source.userData };
+    texture.userData = { ...source.userData, cap };
     const ready = Promise.all([source.userData.ready, selected]).then(([, { effect, technique, lod }]) => {
       texture.copy(source);
       texture.isCompressedTexture = source.isCompressedTexture === true;
@@ -695,7 +695,8 @@ function makeMaterial(mat, format, teamColor, selfShadow = false) {
   const nebula = shader === 'nebula.fx';
   const emissiveAdditive = shader === 'meshadditiveemissive.fx';
   const nativeAdditive = /^(mesh|rskin)additive(vcolor|2x)?\.fx$/.test(shader) || emissiveAdditive || nebula;
-  const uvScrollRate = nativeAdditive ? (p.UVScrollRate || [0, 0]).map(v => v * (nebula ? 3 : 1)) : null;
+  const scrollsTexture = nativeAdditive || shader === 'meshalphascroll.fx';
+  const uvScrollRate = scrollsTexture ? (p.UVScrollRate || [0, 0]).map(v => v * (nebula ? 3 : 1)) : null;
   const skinned = /RSkin|B4I4/.test(format);
   const key =
     shader === 'planet.fx'
@@ -751,6 +752,7 @@ function makeMaterial(mat, format, teamColor, selfShadow = false) {
   const defines = {};
   if (additive) defines.ADDITIVE = 1;
   if (nativeAdditive) defines.NATIVE_MESH_ADDITIVE = 1;
+  if (scrollsTexture) defines.UV_SCROLL_RATE = 1;
   if (nebula) defines.NEBULA = 1;
   const zeroRGB = value => value?.length >= 3 && value[0] === 0 && value[1] === 0 && value[2] === 0;
   if (shader === 'meshgloss.fx' && zeroRGB(p.Diffuse) && zeroRGB(p.Specular)) defines.NATIVE_MESH_GLOSS_EMISSIVE = 1;
@@ -808,7 +810,7 @@ function makeMaterial(mat, format, teamColor, selfShadow = false) {
       ghost: { value: 0 },
       dissolve: { value: 0 },
       uvScroll: { value: new THREE.Vector2() },
-      ...(nativeAdditive
+      ...(scrollsTexture
         ? { uvScrollRate: { value: new THREE.Vector2(uvScrollRate[0] || 0, uvScrollRate[1] || 0) }, time: planetClock }
         : {}),
       ...(nebula ? { nebulaWave: { value: new THREE.Vector3(p.DistortionScale ?? 0, p.SFreq ?? 0, p.TFreq ?? 0) } } : {}),
@@ -894,7 +896,7 @@ function cappedTexture(name) {
     cap = planetCap;
   if (!cap) return source;
   const texture = capClone(source, cap);
-  texture.userData = { ...source.userData };
+  texture.userData = { ...source.userData, cap };
   const ready = Promise.resolve(source.userData.ready).then(() => {
     texture.copy(source);
     capCopy(texture, cap);
@@ -1734,6 +1736,11 @@ function loadEffectsOf(model) {
 
 export function getModelData(name) {
   return name ? ready.get(name.toUpperCase()) || null : null;
+}
+
+// A model whose load has finished, whether it gave a mesh, a particle effect or nothing.
+export function modelSettled(name) {
+  return !!name && ready.has(name.toUpperCase());
 }
 
 export function flattenModel(inst) {

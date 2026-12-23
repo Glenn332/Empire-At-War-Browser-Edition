@@ -15,6 +15,7 @@ globalThis.fetch = async input => {
 const { db, loadGameData } = await import('../public/js/gamedata.js');
 await loadGameData();
 const { MpBattles, checkedResult, REPORT_TIMEOUT } = await import('../public/js/game/galacticmpbattle.js');
+const { Lockstep, TURN } = await import('../public/js/game/netgame.js');
 const { isTacticalSuperweapon } = await import('../public/js/game/tacticalsuperweapon.js');
 
 const types = [...db.types.values()];
@@ -54,6 +55,51 @@ const battle = (mode, attackerUnits) => ({
     }
   }
 });
+
+// Opposing commanders share the tactical host's mission outcome, even with co-op seats.
+{
+  const { recordMissionLost } = await import('../public/js/game/linktactical.js');
+  const players = ['EMPIRE', 'REBEL', 'REBEL', 'EMPIRE'].map((faction, peer) => ({ faction, peer, human: true }));
+  for (const player of players) {
+    const encounter = battle('space', []);
+    encounter.setup.campaign.storyPlots = [{ name: 'Mission.xml' }];
+    const battles = new MpBattles({
+      setup: { players, net: { me: player.peer, session: {} } },
+      me: player.faction,
+      playable: () => true,
+      isHuman: () => true,
+      playerName: faction => faction,
+      battleSetup: () => encounter.setup
+    });
+    battles.begin(encounter);
+    const tactical = { setup: encounter.setup, human: { factionName: player.faction } };
+    recordMissionLost(tactical, 'Empire');
+    assert.equal(tactical.storyDelayed, undefined);
+    recordMissionLost(tactical, 'Rebel');
+    assert.deepEqual(tactical.storyDelayed, [{ type: 'STORY_MISSION_LOST', name: 'Mission.xml' }]);
+  }
+}
+
+// A linked battle returns the campaign counters and any new tactical flags.
+{
+  const { StoryFlags } = await import('../public/js/game/storyflags.js');
+  const mission = battle('space', []);
+  const flags = new StoryFlags();
+  flags.set('Cycle', 3);
+  flags.set('Mission_Result', -1);
+  const report = { winner: 'defender', storyFlags: JSON.parse(JSON.stringify(flags.snapshot())) };
+  assert.equal(checkedResult(galaxy, mission, report).storyFlags, undefined);
+  mission.linkedSession = {};
+  report.storyFlags.push([4_294_967_295, 0], [-1, 4], ['bad', 1], [1, 1.5], [2, 2_147_483_648], [4_294_967_296, 1]);
+  const result = checkedResult(galaxy, mission, report);
+  assert.deepEqual(result.storyFlags, [...flags.snapshot(), [4_294_967_295, 0]]);
+  const restored = new StoryFlags(result.storyFlags);
+  assert.equal(restored.increment('Cycle', 1), true);
+  assert.equal(restored.get('Cycle'), 4);
+  assert.equal(restored.get('Mission_Result'), -1);
+  report.storyFlags = [[null, 1]];
+  assert.equal(checkedResult(galaxy, mission, report).storyFlags, undefined);
+}
 
 // Fields that do not belong to the battle are dropped or clamped.
 {
@@ -154,6 +200,43 @@ const fakeGame = () => {
     playerName: f => f
   };
 };
+// A spectator returned to the galaxy at Tibrin, while its connection remained live.
+{
+  const game = fakeGame();
+  const tactical = battle('space', [{ gid: '0:0', type: ship.name }]);
+  const leader = new Lockstep(
+    { setup: tactical.setup, netPlayer: index => tactical.setup.players[index] },
+    { session: { on: () => () => {}, broadcast() {}, send() {} }, me: 0, spectators: [2, 3] }
+  );
+  try {
+    leader.started = true;
+    leader.tick = 696 * TURN;
+    leader.issued = 698;
+    leader.turns.set(696, []);
+    leader.ackOf.set(1, 695);
+    leader.ackOf.set(3, 695);
+    assert.equal(leader.step(), false);
+    leader.receive(1, { k: 'spectatorDone' });
+    leader.receive(3, { k: 'spectatorDone', e: 1 });
+    assert.equal(leader.gone.size, 0, 'fighters and messages from another epoch cannot leave this way');
+    const spectator = new MpBattles(game);
+    spectator.current = tactical;
+    tactical.spectator = true;
+    tactical.setup.net = { me: 2, session: { send: (peer, message) => {
+      assert.equal(peer, 0);
+      leader.receive(2, message);
+    } } };
+    game.message = () => {};
+    game.order = () => assert.fail('spectators do not report a winner');
+    spectator.returned({ winner: 'attacker' });
+    assert.deepEqual([...leader.gone], [2]);
+    assert.deepEqual(leader.collected, [], 'no faction leaves the campaign');
+    assert.equal(leader.step(), true, 'the remaining players can advance');
+  } finally {
+    leader.close();
+  }
+}
+
 const warn = console.warn;
 console.warn = () => {};
 try {
@@ -223,11 +306,31 @@ try {
     m.result('EMPIRE', 1, win, 0);
     assert.equal(game.applied.length, 1, 'against the AI the human side decides');
   }
+  for (const mode of ['space', 'land']) {
+    const game = fakeGame();
+    const battles = new MpBattles(game);
+    const current = battle(mode, [{ gid: '0:0', type: ship.name }]);
+    current.humans = ['REBEL'];
+    current.setup.net = { authoritative: true };
+    battles.current = current;
+    battles.result('REBEL', 1, { ...lose, mode }, 1);
+    for (let i = 0; i <= REPORT_TIMEOUT; i++) battles.tick();
+    assert.equal(game.applied.length, 0, 'a guest cannot decide casualties even after a timeout');
+    battles.result('EMPIRE', 1, { ...win, mode }, 0);
+    battles.result('EMPIRE', 1, { ...win, mode }, 0);
+    assert.equal(game.applied.length, 1, 'a spectating host commits the outcome once');
+  }
   {
     const game = fakeGame(),
       m = new MpBattles(game);
     const b = battle('land', [{ gid: '0:0', type: ship.name }]);
     b.setup.shooter = true;
+    const guest = new MpBattles(game);
+    guest.current = { ...b, setup: { ...b.setup, shooterNet: { role: 'client' } } };
+    let waiting = false;
+    guest.waitForOutcome = () => { waiting = true; };
+    guest.returned(lose);
+    assert.equal(waiting, true, 'Battlefront guests wait for the host instead of reporting local losses');
     m.current = b;
     m.result('REBEL', 1, { ...lose, mode: 'land' }, 1);
     assert.equal(game.applied.length, 0, 'shooter battles take only the host report');

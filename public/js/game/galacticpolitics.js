@@ -2,6 +2,7 @@ import { db } from '../gamedata.js';
 import { adjustCredits } from './galacticeconomy.js';
 import { planetPolitics } from './planetstats.js';
 import { shipOwner } from './galacticowner.js';
+import { strategicStealth } from './galacticfog.js';
 
 const key = s => String(s || '').toUpperCase();
 const ability = (type, tag) => type?.sub('Abilities').flatMap(a => a.all(tag)) || [];
@@ -40,7 +41,10 @@ export function presenceController(g, p, orbit) {
     const q = p.production?.[k]?.[0];
     if (q?.owner) return { owner: q.owner, by: 'production' };
   }
-  if (!surfaceReachable(p)) for (const f of orbit || []) if (f.owner && live(f.units)) return { owner: f.owner, by: 'orbit' };
+  // A stealthed fleet holds no planet: TR's Custom GC parks its stealthed setup markers over space-only planets, and the
+  // original leaves those planets neutral.
+  if (!surfaceReachable(p))
+    for (const f of orbit || []) if (f.owner && f.units.some(u => u && !u.dead && !strategicStealth(u, f.owner))) return { owner: f.owner, by: 'orbit' };
   if (!p.destroyed && retainsResidualInfluence(p.type) && p.owner) return { owner: p.owner, by: 'residual' };
   const leaning = Math.max(0, Math.min(5, planetPolitics(p))),
     faction = db.faction(p.type.str('Political_Faction').trim());
@@ -62,40 +66,42 @@ export function politicalEffects(g, p) {
   return p.politicalEffects;
 }
 
-function heroesAt(g, p, orbit) {
-  const out = [];
-  for (const u of p.garrison) if (!u.dead) out.push({ owner: u.owner, type: u.carries || u.type });
-  for (const f of orbit || []) for (const u of f.units) if (!u.dead) out.push({ owner: f.owner, type: u.carries || u.type });
-  return out;
+// Company membership and automatic abilities come from the type. Only ownership and presence vary each tick.
+const politicalAbilities = new WeakMap();
+function automaticChanges(type) {
+  const cached = politicalAbilities.get(type);
+  if (cached) return cached;
+  const changes = [];
+  const members = type.list?.('Company_Units').map(name => db.type(name)).filter(Boolean) || [];
+  for (const member of [type, ...members]) {
+    for (const bonus of ability(member, 'Political_Control_Bonus_Ability'))
+      if (yes(bonus.val('Initially_Enabled', 'Yes')) && !groundActivated(bonus))
+        changes.push({ group: 3, value: bonus.num('Political_Change', 1) });
+    for (const sabotage of ability(member, 'Sabotage_Political_Control_Ability'))
+      if (yes(sabotage.val('Initially_Enabled', 'Yes')) && !groundActivated(sabotage))
+        changes.push({ group: 14, value: -Math.max(1, sabotage.num('Political_Change', 1)) });
+  }
+  politicalAbilities.set(type, changes);
+  return changes;
 }
 
-function automaticEffects(g, p, orbit) {
-  const out = [];
-  for (const { owner, type } of heroesAt(g, p, orbit)) {
-    const members = [
-      type,
-      ...(type.list ? type : { list: () => [] })
-        .list('Company_Units')
-        .map(n => db.type(n))
-        .filter(Boolean)
-    ];
-    for (const t of members) {
-      for (const a of ability(t, 'Political_Control_Bonus_Ability'))
-        if (yes(a.val('Initially_Enabled', 'Yes')) && !groundActivated(a) && key(owner) === key(p.owner))
-          out.push({ group: 3, value: a.num('Political_Change', 1), source: key(a.attrs?.Name || t.name) });
-      for (const a of ability(t, 'Sabotage_Political_Control_Ability'))
-        if (yes(a.val('Initially_Enabled', 'Yes')) && !groundActivated(a) && key(owner) !== key(p.owner))
-          out.push({ group: 14, value: -Math.max(1, a.num('Political_Change', 1)), source: key(a.attrs?.Name || t.name) });
+export function politicalGroups(galaxy, planet, orbit) {
+  const groups = new Map();
+  function include(effect) {
+    groups.set(effect.group, Math.max(groups.get(effect.group) ?? -Infinity, effect.value));
+  }
+  function collect(units, fleet) {
+    for (const unit of units) {
+      if (unit.dead) continue;
+      for (const change of automaticChanges(unit.carries || unit.type)) {
+        const friendly = key(fleet ? fleet.owner : unit.owner) === key(planet.owner);
+        if (friendly === (change.group === 3)) include(change);
+      }
     }
   }
-  return out;
-}
-
-export function politicalGroups(g, p, orbit) {
-  const groups = new Map();
-  for (const e of [...politicalEffects(g, p), ...automaticEffects(g, p, orbit)]) {
-    groups.set(e.group, Math.max(groups.get(e.group) ?? -Infinity, e.value));
-  }
+  for (const effect of politicalEffects(galaxy, planet)) include(effect);
+  collect(planet.garrison, null);
+  for (const fleet of orbit || []) collect(fleet.units, fleet);
   return groups;
 }
 
@@ -206,6 +212,16 @@ export function onControllerChange(fn) {
 
 export const politicallyHeld = p => (p.politicalValue ?? 1) > 0;
 
+export function stationaryFleetsByPlanet(fleets) {
+  const byPlanet = new Map();
+  for (const fleet of fleets) {
+    if (fleet.leg || fleet.planet < 0 || !fleet.units.length) continue;
+    if (!byPlanet.has(fleet.planet)) byPlanet.set(fleet.planet, []);
+    byPlanet.get(fleet.planet).push(fleet);
+  }
+  return byPlanet;
+}
+
 export function stepPolitics(g, dt, captured = null) {
   if (!(dt > 0)) return;
   const top = maxControl(),
@@ -215,11 +231,7 @@ export function stepPolitics(g, dt, captured = null) {
   for (const p of g.planets) {
     if (p.background) continue;
     if (p.politicalChecked === undefined || p.politicalChecked < 0 || now - p.politicalChecked >= 0.25 || now < p.politicalChecked) {
-      if (!orbitOf) {
-        orbitOf = new Map();
-        for (const f of g.fleets)
-          if (!f.leg && f.planet >= 0 && f.units.length) (orbitOf.get(f.planet) || orbitOf.set(f.planet, []).get(f.planet)).push(f);
-      }
+      orbitOf ??= stationaryFleetsByPlanet(g.fleets);
       const orbit = orbitOf.get(p.index),
         claim = presenceController(g, p, orbit);
       if (claim.owner && key(claim.owner) !== key(p.owner) && p.politicalValue === undefined) p.owner = claim.owner;

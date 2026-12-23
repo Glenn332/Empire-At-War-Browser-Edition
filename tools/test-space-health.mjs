@@ -173,7 +173,7 @@ const quiet = u => {
 
   for (const h of mc.hardpoints) h.health = h.maxHealth;
   mc.health = mc.maxHealth * 0.5;
-  mc.heal = { range: 0, percent: 0.1, amount: 0, interval: 1, timer: 0, cats: [] };
+  mc.heal = { style: 'Space_Automatic', range: 0, percent: 0.1, amount: 0, interval: 1, timer: 0, cats: [] };
   w.updateHeal(mc, DT);
   near(mc.health, mc.maxHealth * 0.6, 'no hardpoint hurt: the hull is healed instead');
   mc.heal = undefined;
@@ -219,7 +219,7 @@ const quiet = u => {
 }
 
 {
-  const { snapshot, restore } = await import('../public/js/game/savegame.js');
+  const { snapshot, restore, saveRefs } = await import('../public/js/game/savegame.js');
   const live = battle(6);
   const sd = live.w.spawn(T('Star_Destroyer'), live.empire, 0, 0),
     mc = live.w.spawn(T('Calamari_Cruiser'), live.rebel, 3000, 0);
@@ -236,9 +236,25 @@ const quiet = u => {
     speed: 1,
     human: live.empire
   };
+  const marker = { mapMarker: true };
+  live.w.mapObjects = new Map([[12, [marker]]]);
+  const markerReference = saveRefs(live.w).refs.get(marker);
+  assert.ok(markerReference);
+  mc.mapIndex = 13;
+  mc.noOpportunity = true;
+  mc.setOrder({ kind: 'attack', target: sd });
   const save = JSON.parse(JSON.stringify(snapshot(game, 'pools')));
   const back = battle(6);
+  const restoredMarker = { mapMarker: true };
+  back.w.mapObjects = new Map([[12, [restoredMarker]]]);
+  const cruiser = back.w.spawn(mc.type, back.rebel, -2000, 1000);
+  cruiser.mapIndex = 13;
   const { refs } = restore({ world: back.w }, save);
+  assert.equal(refs.get(markerReference), restoredMarker);
+  assert.equal(cruiser.x, mc.x);
+  assert.equal(cruiser.y, mc.y);
+  assert.equal(cruiser.noOpportunity, true);
+  assert.equal(cruiser.order.target?.type.name, sd.type.name);
   const sd2 = [...refs.values()].find(e => e && e.type && e.type.name === 'Star_Destroyer');
   assert(sd2, 'the Star Destroyer is back');
   near(sd2.health, sd.health, 'the hull is saved on its own', 0.11);

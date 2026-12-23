@@ -1597,6 +1597,48 @@ export const SF_SOURCES = {
     marker: 'UNSC_INFINITY',
     // (its ships' heavy guns may not fire at craft in the mod: sfshipguns.js lets them in the Starfighter modes)
     gunsAtCraft: true,
+    // icons: an Icon_Name the mod has no picture for, and the mod's own picture of the same craft
+    icons: { 'I_BUTTON_UNSC_BROADSWORD.TGA': 'I_BUTTON_UNSC_BROAD.TGA' },
+    // weaponClasses: how heavy a fleet ship's shot is drawn (sfshipscale.js), first match by projectile name. The mod's
+    // shots are particle effects with glows of their own, far larger than a laser bolt's: its plasma would otherwise
+    // be drawn as heaviest of all and fill the view.
+    weaponClasses: [
+      [/PLASMA_BEAM_CORVETTE/i, 0.1],
+      [/PLASMA_BEAM/i, 0.12],
+      [/PLASMA_LANCE/i, 0.2],
+      [/HEAVY_PLASMA/i, 0.6],
+      [/PLASMA|PULSE_LASER/i, 0.5],
+      [/SUPER.*MAC|PUNIC_MAC|SOF_MAC/i, 0.8],
+      [/HEAVY_MAC/i, 0.6],
+      [/MAC_SHELL_.*LIGHT|MAC_SHELL_GLADIUS/i, 0.4],
+      [/MAC_SHELL/i, 0.5]
+    ],
+    // craftBolts: a craft gun whose shot model is only a flash at the muzzle (the RTS never shows a craft's rounds in
+    // flight) gets a bolt of this colour drawn along its shot, first match by projectile name
+    // backdropSpread: its ships are about twice the base game's length, so its battle beyond lies twice as far off
+    // (sfbackdrop.js spreadBackdrop): seen from the map it looks as the base game's does, not a wall of flat pictures
+    backdropSpread: 2,
+    // backdropNear: its ships near enough are drawn as models, at least this many of them, though its detailed models
+    // pass the triangles the battle beyond is given for them (sfbackdropart.js near): user 2026-12-10, 8
+    backdropNear: 8,
+    // gunTints: the background battle's fire for each side (the Covenant is the Empire's side): its colour, and what it
+    // fires (sfbackdrop.js fireStyled: 1 the UNSC's autocannons, MACs and missiles, 2 the Covenant's plasma)
+    gunTints: { other: [1, 0.62, 0.22, 1], empire: [0.35, 0.65, 1, 2] },
+    // gunSounds: a gun's sound where the mod gives it none it has (its craft name the base game's Unit_Y_Wing_Fire,
+    // and the Sabre its attack call): sfvoice.js sfGunSound, first match by projectile name
+    gunSounds: [
+      [/COVIE_FIGHTER_PLASMA|BANSHEE/i, 'Unit_Ion_Fire'],
+      [/^PROJ_UNSC_(ASWAC|M2056|110MM|120MM)/i, 'Unit_UNSC_Machinegun_Fighter']
+    ],
+    // shotTints: the colour a ship's shot is drawn in far off, where its particles are not (sffarbolts.js)
+    shotTints: [
+      [/COV|PLASMA|PULSE_LASER|FUEL_?ROD|SDV/i, [110, 190, 255]],
+      [/./, [255, 190, 90]]
+    ],
+    craftBolts: [
+      [/COVIE_FIGHTER_PLASMA/i, [100, 200, 255]],
+      [/^PROJ_UNSC_(ASWAC|M2056|110MM|120MM)/i, [255, 196, 90]]
+    ],
     speedScale: 0.4,
     modelMetres: 2,
     factions: { REBEL: 'UNSC', EMPIRE: 'COVENANT' },
@@ -1789,6 +1831,24 @@ function markShips(row, src = {}) {
       if (src.speedScale && src.speedScale !== 1) t._sfSpeedScale = src.speedScale;
       if (src.modelMetres && !t._sfLengthM) t._sfModelMetres = src.modelMetres;
     }
+  if (src.craftBolts)
+    for (const t of db.types.values())
+      if (t.tag === 'Projectile' && !t._sfBolt) {
+        const hit = src.craftBolts.find(([re]) => re.test(t.name));
+        if (hit) t._sfBolt = { kite: true, u: 0.25, v: 0, size: 0.125, r: hit[1][0] / 255, g: hit[1][1] / 255, b: hit[1][2] / 255 };
+      }
+  if (src.shotTints)
+    for (const t of db.types.values())
+      if (t.tag === 'Projectile' && !t._sfTint) {
+        const c = src.shotTints.find(([re]) => re.test(t.name))?.[1];
+        if (c) t._sfTint = { kite: true, u: 0.25, v: 0, size: 0.125, r: c[0] / 255, g: c[1] / 255, b: c[2] / 255 };
+      }
+  if (src.weaponClasses)
+    for (const t of db.types.values())
+      if (t.tag === 'Projectile' && t._sfClass === undefined) {
+        const hit = src.weaponClasses.find(([re]) => re.test(t.name));
+        if (hit) t._sfClass = hit[1];
+      }
 }
 
 // The fleet table as the base game has it (the tests read every ship it names).

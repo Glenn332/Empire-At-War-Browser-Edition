@@ -102,11 +102,25 @@ assert(a.foe === null && b.foe === null, 'The attack is popped for every squad')
 assert(orders.some(o => o.q === a && o.x === 2000) && orders.some(o => o.q === b && o.x === 2000), 'The attack-move resumes at once');
 far.members[0].x = a.members[0].x;
 far.members[0].y = 50;
+b.members[0].x = a.members[0].x;
+b.members[0].y = 20;
 tick();
-assert.equal(G.foe, null, 'New targets are refused while the leader is far from the leash');
-a.members[0].x = world.leashAt(G).x;
+assert.equal(G.foe, null, 'New targets are refused while every squad is far from the leash');
+assert(a.foe === far && b.foe === far, 'A refused squad still fights a foe within its own weapon range');
+orders.length = 0;
+far.members[0].y = 400;
 tick();
-assert.equal(G.foe, far, 'Back near the leash it takes targets again');
+assert(a.foe === null && b.foe === null, 'Its own fight ends once the foe is out of its weapon range');
+assert(orders.some(o => o.q === a && o.x === 2000) && orders.some(o => o.q === b && o.x === 2000), 'and the march goes on');
+far.members[0].y = 50;
+b.members[0].x = world.leashAt(G).x;
+b.members[0].y = 0;
+far.members[0].x = b.members[0].x;
+tick();
+assert.equal(G.foe, far, 'A squad near the leash takes the foe it found although the leader is far from it');
+a.members[0].x = b.members[0].x = world.leashAt(G).x;
+tick(1);
+assert.equal(G.foe, far, 'With the whole group back near the leash the fight goes on');
 a.members[0].x = world.leashAt(G).x - f - 10;
 far.members[0].x = a.members[0].x;
 far.members[0].y = 10;
@@ -118,8 +132,13 @@ far.members = [];
 tick();
 assert.equal(G.foe, null, 'A dead target pops the attack');
 assert.equal(a.foe, null);
+assert.equal(G.leash, null, 'The target death ends the leash');
+for (const unit of world.units) if (unit.squad === far) unit.dead = true;
+const next = make(1, a.members[0].x + 100, 30);
+tick();
+assert.equal(G.foe, next, 'After a long fight the next foe in range is taken, the old leash no longer refusing it');
 console.log(
   JSON.stringify({
-    checks: 'acquire range, group attack, leash start and speed, leash failure and pop, refusal, all in range, target death'
+    checks: 'acquire range, group attack, leash start and speed, leash failure and pop, refusal, all in range, target death, leash ends with the target, each squad asked with its own range and place, refused squads fight what is in their weapon range'
   })
 );

@@ -81,7 +81,8 @@ const caches = new WeakMap(),
   typeEffects = new WeakMap();
 const yes = value => !/^(no|false|0)$/i.test(String(value ?? 'Yes').trim());
 function effects(type, depth = 0) {
-  if (typeEffects.has(type)) return typeEffects.get(type);
+  const cached = typeEffects.get(type);
+  if (cached) return cached;
   const result = { stealth: type.bool('Is_Stealth_Company'), company: type.bool('Is_Stealth_Company'), cloaks: [], members: [], spies: [] };
   typeEffects.set(type, result);
   for (const a of type.sub('Abilities').flatMap(n => n.children)) {
@@ -147,23 +148,41 @@ export function unitVisible(g, u, viewer, p, { ground = false, structure = false
   }
   return !!(ground ? v?.groundContents : v?.fleetContents);
 }
-function spyMasks(g, viewer, orbit) {
-  const masks = new Uint32Array(g.planets.length);
-  const grant = (type, at) => {
+// Record presence while gathering the viewer's spies. A hidden fleet can scout but cannot reveal neighbouring planets.
+function scouting(galaxy, viewer) {
+  const masks = new Uint32Array(galaxy.planets.length),
+    inOrbit = new Uint8Array(galaxy.planets.length),
+    visible = new Uint8Array(galaxy.planets.length);
+  function grant(type, origin) {
     for (const spy of effects(type).spies) {
-      if (spy.range <= 0) masks[at.index] |= spy.mask;
+      if (spy.range <= 0) masks[origin.index] |= spy.mask;
       else
-        for (const p of g.planets)
-          if (!p.background && p.pos.reduce((s, n, k) => s + (n - at.pos[k]) ** 2, 0) < spy.range ** 2) masks[p.index] |= spy.mask;
+        for (const planet of galaxy.planets)
+          if (!planet.background && planet.pos.reduce((sum, value, index) => sum + (value - origin.pos[index]) ** 2, 0) < spy.range ** 2)
+            masks[planet.index] |= spy.mask;
     }
-  };
-  for (const p of g.planets) {
-    if (same(p.owner, viewer)) grant(p.type, p);
-    if (p.station && same(p.stationOwner || p.owner, viewer)) grant(p.station, p);
-    for (const u of [...p.groundStructures, ...p.orbitalStructures, ...p.garrison]) if (same(u.owner, viewer)) grant(u.type, p);
-    for (const f of orbit[p.index]) if (same(f.owner, viewer)) for (const u of f.units) grant(u.carries || u.type, p);
   }
-  return masks;
+  function grantOwned(records, planet) {
+    for (const record of records) if (same(record.owner, viewer)) grant(record.type, planet);
+  }
+  for (const planet of galaxy.planets) {
+    if (same(planet.owner, viewer)) grant(planet.type, planet);
+    if (planet.station && same(planet.stationOwner || planet.owner, viewer)) grant(planet.station, planet);
+    grantOwned(planet.groundStructures, planet);
+    grantOwned(planet.orbitalStructures, planet);
+    grantOwned(planet.garrison, planet);
+  }
+  for (const fleet of galaxy.fleets) {
+    if (fleet.leg || !fleet.units.length || !same(fleet.owner, viewer)) continue;
+    const planet = galaxy.planets[fleet.planet];
+    if (!planet) continue;
+    inOrbit[planet.index] = 1;
+    for (const unit of fleet.units) {
+      grant(unit.carries || unit.type, planet);
+      if (!visible[planet.index] && !strategicStealth(unit, fleet.owner)) visible[planet.index] = 1;
+    }
+  }
+  return { masks, inOrbit, visible };
 }
 
 function neighbours(g) {
@@ -263,9 +282,7 @@ function advance(g, state, viewer, elapsedFrames) {
   const faction = db.faction(viewer),
     minLevel = faction?.num('Minimum_Visible_Base_Level', 1) ?? 1;
   const baseline = same(viewer, 'Rebel') || same(viewer, 'Underworld') ? 0x11 : 0;
-  const orbit = g.planets.map(() => []);
-  for (const f of g.fleets) if (!f.leg && f.planet >= 0 && f.units.length) orbit[f.planet]?.push(f);
-  const spies = spyMasks(g, viewer, orbit);
+  const scouts = scouting(g, viewer);
   const qualified = [],
     adjacent = neighbours(g),
     limit = 30 * db.constants.num('Planet_Reveal_Delay_Time', 0.5);
@@ -279,10 +296,8 @@ function advance(g, state, viewer, elapsedFrames) {
       v.discovered = true;
     }
     const corrupted = (p.currentCorruption ?? -1) !== -1 && !!faction?.bool('Benefits_From_Corruption');
-    const ownOrbit = orbit[p.index].filter(f => friendly(f.owner, viewer));
-    const present = ownOrbit.some(f => f.units.some(u => !strategicStealth(u, f.owner)));
     let direct = (strength(p) > 0 && friendly(controller(p), viewer)) || corrupted;
-    if (!present) v.revealFrames = 0;
+    if (!scouts.visible[p.index]) v.revealFrames = 0;
     else if (!direct) {
       direct = ticks > 0 && (v.revealFrames > limit || v.revealFrames + ticks > Math.floor(limit) + 1);
       v.revealFrames = Math.min(Math.floor(limit) + 1, v.revealFrames + ticks);
@@ -291,16 +306,19 @@ function advance(g, state, viewer, elapsedFrames) {
       v.discovered = true;
       qualified.push(p.index);
     }
-    let mask = (g.observer || friendly(targetController(p), viewer) ? VIS.ALL : baseline) | spies[p.index];
+    let mask = (g.observer || friendly(targetController(p), viewer) ? VIS.ALL : baseline) | scouts.masks[p.index];
     for (const m of p.visibilityModifiers || []) if (same(m.owner, viewer) && (m.expires == null || m.expires > g.time)) mask |= m.mask;
     if (corrupted) mask |= VIS.ALL;
     if (v.mask & VIS.OWNER && !(mask & VIS.OWNER)) v.rememberedOwner = controller(p);
     v.mask = mask;
     const groundOwner = p.groundStructures[0]?.owner;
     const spaceOwner = p.station ? p.stationOwner || p.owner : null;
-    const groundBlocked = p.type.bool('Planet_Groundbase_Stealth') && groundOwner && !friendly(groundOwner, viewer) && !corrupted;
-    const spaceBlocked = p.type.bool('Planet_Starbase_Stealth') && spaceOwner && !friendly(spaceOwner, viewer) && !corrupted;
-    const groundLevel = Math.min(5, p.groundStructures.filter(u => same(u.owner, groundOwner)).length);
+    const hiddenGround = p.type.bool('Planet_Groundbase_Stealth'),
+      hiddenSpace = p.type.bool('Planet_Starbase_Stealth');
+    const groundBlocked = hiddenGround && groundOwner && !friendly(groundOwner, viewer) && !corrupted;
+    const spaceBlocked = hiddenSpace && spaceOwner && !friendly(spaceOwner, viewer) && !corrupted;
+    let groundLevel = 0;
+    for (const structure of p.groundStructures) if (same(structure.owner, groundOwner) && ++groundLevel === 5) break;
     v.groundBlocked = !!groundBlocked;
     v.spaceBlocked = !!spaceBlocked;
     v.groundLevel = !groundBlocked && (!!(mask & VIS.GROUND_LEVEL) || friendly(groundOwner, viewer) || groundLevel >= minLevel);
@@ -315,8 +333,8 @@ function advance(g, state, viewer, elapsedFrames) {
     v.ownerKnown =
       corrupted ||
       same(controller(p), viewer) ||
-      (!p.type.bool('Planet_Groundbase_Stealth') &&
-        ((!p.type.bool('Planet_Starbase_Stealth') && !!(mask & VIS.OWNER)) || ownOrbit.length > 0)) ||
+      (!hiddenGround &&
+        ((!hiddenSpace && !!(mask & VIS.OWNER)) || !!scouts.inOrbit[p.index])) ||
       (v.spaceLevel && (p.spaceLevel || 0) > 0) ||
       (v.groundLevel && groundLevel > 0) ||
       (v.groundContents && p.garrison.length > 0);

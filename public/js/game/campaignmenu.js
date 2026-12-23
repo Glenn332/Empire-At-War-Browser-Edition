@@ -12,6 +12,7 @@ import {
   techRange,
   optionBoxes,
   offersRandomEvents,
+  battleChecks,
   popCapRowsLayout,
   popCapSliders
 } from './campaignsettings.js';
@@ -151,6 +152,7 @@ export async function openCampaignMenu({ start, cancel = null, audio = null, tut
       ...(chosen?.custom ? { campaignSettings: { ...chosen } } : {}),
       // off unless the player ticks it, and never in a tutorial, which teaches the ground battles
       options: {
+        ...(chosen?.battleModes && Object.values(chosen.battleModes).some(Boolean) ? { battleModes: chosen.battleModes } : {}),
         groundAutoResolve: chosen?.groundAutoResolve === true,
         ...(offersRandomEvents() ? { randomEvents: settings?.randomEvents !== false } : {}),
         ...(chosen?.landPopCap ? { landPopCap: chosen.landPopCap } : {}),
@@ -282,6 +284,7 @@ export async function campaignOptionsDialog(st, campaign, faction) {
     optionBoxes(dlg, st, 'Auto-resolve all ground battles');
     // not a custom setting: the caps leave credits and tech at the campaign's own values
     popCapSliders(dlg, st);
+    battleChecks(dlg, st);
   };
   if (!limits.custom)
     for (const id of ['IDC_SKIRMISH_CREDITS_SLIDER', 'IDC_SKIRMISH_STARTING_TECH_LEVEL_SLIDER', 'IDC_SKIRMISH_MAX_TECH_LEVEL_SLIDER', 'IDC_ALLOW_AUTORESOLVE_COMBO'])

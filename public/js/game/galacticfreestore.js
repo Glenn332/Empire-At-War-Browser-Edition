@@ -275,63 +275,63 @@ export class GalacticFreeStore {
     return this.inTransit(record);
   }
 
-  moveObject(o, dest) {
-    const record = this.record(o),
-      to = dest?.__planet || dest?.__object?.planet || dest?.__object;
+  moveObject(object, destination) {
+    const record = this.record(object),
+      to = destination?.__planet || destination?.__object?.planet || destination?.__object;
     if (!record || !this.entries.has(record) || !to || to.index === undefined) return false;
     if (this.game.paused || this.game.battle) return false;
-    const g = this.galaxy,
-      at = this.where(record),
-      from = at?.planet;
+    const galaxy = this.galaxy,
+      location = this.where(record),
+      from = location?.planet;
     if (from && from.restricted) return false;
     if (this.inTransit(record)) return false;
     if (from === to) return true;
-    let fleet = at.fleet;
+    let fleet = location.fleet;
     if (!fleet) {
-      if (orbitBlockaded(g, from)) return false;
-      fleet = embarkGround(g, from.index, this.owner, { records: [record], fresh: true });
+      if (orbitBlockaded(galaxy, from)) return false;
+      fleet = embarkGround(galaxy, from.index, this.owner, { records: [record], fresh: true });
       if (!fleet) return false;
       this.game.fleetView?.(fleet)?.catch?.(() => {});
     } else if (fleet.units.length > 1) {
-      fleet.units = fleet.units.filter(u => u !== record);
+      fleet.units = fleet.units.filter(unit => unit !== record);
       fleet = { owner: this.owner, units: [record], planet: from.index, pos: null, path: [], dest: -1, leg: null };
-      g.fleets.push(fleet);
+      galaxy.fleets.push(fleet);
       this.game.fleetView?.(fleet)?.catch?.(() => {});
     }
-    this.plans.locationTime = -Infinity;
+    if (fleet !== location.fleet) this.plans.indexFleet(fleet, true);
     const status = { record, fleet, dest: to, done: false };
     this.statuses.push(status);
     this.hop(status);
     this.plans.tally('moves');
-    if (D.on) D.log('move', 'G', g.time, who(this.c), nameOf(record) + ' from ' + (from ? from.name : '?') + ' to ' + to.name, 'freestore');
+    if (D.on) D.log('move', 'G', galaxy.time, who(this.c), nameOf(record) + ' from ' + (from ? from.name : '?') + ' to ' + to.name, 'freestore');
     return true;
   }
-  hop(s) {
-    const g = this.galaxy,
-      f = s.fleet;
-    if (!g.fleets.includes(f) || !f.units.includes(s.record) || this.plans.reservations.has(s.record)) {
-      s.done = true;
+  hop(status) {
+    const galaxy = this.galaxy,
+      fleet = status.fleet;
+    if (!galaxy.fleets.includes(fleet) || !fleet.units.includes(status.record) || this.plans.reservations.has(status.record)) {
+      status.done = true;
       return;
     }
-    if (f.leg || f.path?.length) return;
-    const at = g.planets[f.planet];
-    if (!at || at === s.dest) {
-      s.done = true;
+    if (fleet.leg || fleet.path?.length) return;
+    const location = galaxy.planets[fleet.planet];
+    if (!location || location === status.dest) {
+      status.done = true;
       return;
     }
-    const m = this.plans.network.matrix(this.c),
-      cost = m.row(at.index).cost[s.dest.index];
+    const matrix = this.plans.network.matrix(this.c),
+      cost = matrix.row(location.index).cost[status.dest.index];
     if (cost === INF || cost >>> 16 > 0) {
-      s.done = true;
+      status.done = true;
       return;
     }
-    const next = this.plans.network.path(this.owner, at, s.dest)[1];
+    const next = this.plans.network.path(this.owner, location, status.dest)[1];
     const controller = next && this.orbitController(next);
-    if (!next || (controller && controller !== this.owner) || !orderMove(g, f, next.index, p => p === next)) {
-      s.done = true;
+    if (!next || (controller && controller !== this.owner) || !orderMove(galaxy, fleet, next.index, planet => planet === next)) {
+      status.done = true;
       return;
     }
-    this.plans.locationTime = -Infinity;
+    this.plans.indexFleet(fleet);
   }
   orbitController(p) {
     if (p.station && (p.spaceLevel || 0) > 0) return p.stationOwner || p.owner;

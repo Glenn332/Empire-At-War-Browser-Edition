@@ -52,7 +52,7 @@ export const SF_MODES = {
     title: 'FLIGHT ACADEMY',
     squads: 1,
     solo: true,
-    about: 'Learn to fly one control at a time, then put it all to use against a target ship and a drone fighter.'
+    about: 'Learn the controls one at a time, then use them against a target ship and a drone fighter.'
   }
 };
 

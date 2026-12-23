@@ -1,4 +1,5 @@
 import { activeLanguage } from '../language.js';
+import { edition } from '../edition.js';
 import { snapshot, saveRefs } from './savegame.js';
 import { isPlainObject } from './plainobject.js';
 import { campaignWorldState } from './spacecampaign.js';
@@ -12,7 +13,7 @@ export function battleSnapshot(game, save = null, refs = null) {
   const pids = [],
     hyper = [];
   for (const [r, e] of refs) {
-    if (!e || e.dead) continue;
+    if (!e || e.dead || e.mapMarker) continue;
     pids.push([r, e.id]);
     if (e.isSquad ? e.hyper > 0 : e.hyper) hyper.push(r);
     if (e.isSquad) e.fighters.forEach((f, i) => pids.push([r + '.' + i, f.id]));
@@ -55,6 +56,7 @@ export function battleSnapshot(game, save = null, refs = null) {
         }
       : null,
     language: activeLanguage,
+    edition: edition(),
     autofire: !!w.autofire,
     fog: !!w.fog,
     cheats: !!w.cheats,
@@ -76,6 +78,7 @@ export function battleSnapshot(game, save = null, refs = null) {
       .map(p => ({
         id: p.id,
         team: w.teams.indexOf(p.team),
+        faction: p.factionName.toUpperCase() !== String(p.team.factionName).toUpperCase() ? p.factionName : undefined,
         human: !!p.human,
         credits: p.credits,
         popCap: p.popCapFixed,

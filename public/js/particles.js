@@ -932,12 +932,20 @@ export class ParticleManager {
     if (!name) return null;
     let key = name.toUpperCase();
     if (!key.endsWith('.ALO')) key += '.ALO';
-    const d = defs.get(key);
+    let d = defs.get(key);
     if (d === undefined) {
       loadParticles(name);
       return null;
     }
     if (!d || d instanceof Promise) return null;
+    // (`drop`: its emitters whose texture this matches are left out, as an effect of its own)
+    if (opts.drop && d.emitters.some(e => opts.drop.test(e.texture || ''))) {
+      const own = key + '|' + opts.drop.source;
+      if (!defs.has(own)) defs.set(own, { ...d, emitters: d.emitters.filter(e => !opts.drop.test(e.texture || '')) });
+      key = own;
+      d = defs.get(key);
+      if (!d.emitters.length) return null;
+    }
     if (!this.sent.has(key)) {
       this.sent.add(key);
       this.worker.postMessage({ type: 'def', key, def: d });

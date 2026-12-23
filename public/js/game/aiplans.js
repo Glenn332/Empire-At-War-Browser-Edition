@@ -230,6 +230,39 @@ function readPlan(code) {
   };
 }
 
+// The same settings read from the globals a plan script's Definitions set when it runs. Scripts shipped compiled
+// build their TaskForce table step by step, which the text reading above cannot see; running them reads every
+// script the same way.
+function planFromDefinitions(read) {
+  const number = (name, fallback) => {
+    const value = read(name);
+    return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+  };
+  const taskForces = read('TaskForce'),
+    requiredCategories = read('RequiredCategories');
+  return {
+    forces: (Array.isArray(taskForces) ? taskForces : [])
+      .filter(force => Array.isArray(force) && typeof force[0] === 'string')
+      .map(force => readForce(force.map(String))),
+    ignoreTarget: read('IgnoreTarget') === true,
+    engaged: read('AllowEngagedUnits') !== false,
+    freeStore: read('AllowFreeStoreUnits') !== false,
+    magic: read('MagicPlan') === true,
+    min: number('MinContrastScale', 1.1),
+    max: number('MaxContrastScale', 1.5),
+    perFail: number('PerFailureContrastAdjust', 0.1),
+    extraCost: number('MinimumCost', 0) + number('AdditionalCost', 0),
+    required: (Array.isArray(requiredCategories) ? requiredCategories : [])
+      .map(entry =>
+        String(entry)
+          .split('|')
+          .map(category => category.trim().toUpperCase())
+          .filter(Boolean)
+      )
+      .filter(categories => categories.length)
+  };
+}
+
 export class Plans {
   constructor(host) {
     this.host = host;
@@ -317,7 +350,7 @@ export class Plans {
         });
       }
       needs.idle = /^[ \t]*AllowEngagedUnits\s*=\s*false/m.test(code);
-      this.defs.set(key, readPlan(code));
+      this.defs.set(key, this.runDefinitions(key, src) || readPlan(code));
       this.needs.set(key, needs);
       for (const g of m[1]
         .split('|')
@@ -342,6 +375,30 @@ export class Plans {
       setTimeout(step, 30);
     };
     setTimeout(step, 30);
+  }
+
+  // Runs a plan script's Definitions in a scratch environment and reads the settings they leave behind.
+  // Returns null when the script does not load, so the text reading is used instead.
+  runDefinitions(key, source) {
+    const host = this.host,
+      vm = host.vm;
+    if (!vm || typeof host.makeEnv !== 'function') return null;
+    const scratch = { name: key, values: new Map(), prox: [], events: [], threads: [], threadIds: 0, ai: null };
+    const previous = host.current;
+    try {
+      host.makeEnv(scratch);
+      host.current = scratch;
+      if (vm.run(source, key, scratch.env)) return null;
+      let result = vm.call(scratch.env, 'Base_Definitions');
+      if (result.missing) result = vm.call(scratch.env, 'Definitions');
+      if (!result.ok && !result.missing) return null;
+      return planFromDefinitions(name => vm.read(scratch.env, name));
+    } catch {
+      return null;
+    } finally {
+      host.current = previous;
+      if (scratch.env !== undefined) vm.free(scratch.env);
+    }
   }
 
   adjustment(ai) {
@@ -794,6 +851,20 @@ export class Plans {
   }
   endSelection() {
     this.pass = null;
+  }
+  // Prevent_AI_Usage takes a unit a plan already holds out of that plan, so the AI no longer uses it at all. In the
+  // original the mission script starts before the AI's first plans, so its guards are never taken; here the first
+  // plans can run first (Bespin's point guards were already in a defensive rush when the script marked them).
+  letGo(e) {
+    const inst = e && e.aiPlan;
+    if (!inst) return;
+    e.aiPlan = null;
+    unset(e);
+    for (const f of inst.forces || []) f.units = f.units.filter(x => x !== e);
+    for (const list of inst.staffed ? inst.staffed.values() : []) {
+      const i = list.indexOf(e);
+      if (i >= 0) list.splice(i, 1);
+    }
   }
   unheld(e, ai, o = {}) {
     return !!o.all || !e.aiPlan || e.aiPlan.state === 'over' || this.open(e, ai);

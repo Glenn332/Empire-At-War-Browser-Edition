@@ -167,6 +167,8 @@ for (const S of A.ai.goals.sides.values()) {
   S.mindAt = -1;
 }
 A.ai.invalidate();
+// perceived values held for a while are not saved: a loaded game reads them afresh
+A.ai.heldValues.clear();
 A.ai.plans.routeCache.clear();
 A.ai.plans.network.cache.clear();
 for (const c of A.ai.controllers.values()) {

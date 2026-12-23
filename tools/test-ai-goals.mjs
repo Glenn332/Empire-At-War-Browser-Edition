@@ -200,6 +200,14 @@ function rig({ defs, desire, budget, ext = 1, catOrder = [], removable = {} }) {
   assert.equal(r.G.exhausted(S, 'UNBUDGETED'), true, 'and it has no allocation, so only its drawn phase runs');
   assert.equal(r.G.exhausted(S, 'BUDGETED'), false);
 }
+{
+  // Kessel's Dark Troopers: Tactical_Targeted's budget is Game.ForceVisibility, 0 while no enemy is seen, and a
+  // category its budget can't pay for starts nothing in the drawn phase either
+  const r = rig({ defs: [cat('X', 'BROKE'), cat('Y', 'PAID')], desire: { X: 5, Y: 5 }, budget: { BROKE: 0, PAID: 1 } });
+  r.run();
+  assert(!r.started.includes('X'), 'a budgeted category with no share and nothing allocated starts no goal');
+  assert(r.started.includes('Y'));
+}
 
 seedSim(5);
 const P = Object.create(Plans.prototype);

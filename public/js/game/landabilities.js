@@ -1,6 +1,7 @@
 import { db } from '../gamedata.js';
 import { hardpointModes } from './firemodes.js';
 import { simRandom } from './simrandom.js';
+import { projectileDamageDelay } from './deathprojectiles.js';
 import { abilityLocked } from './blackmarket.js';
 import { powerSwitchedOff } from './battlepowers.js';
 import { swapped } from './weaponswap.js';
@@ -244,17 +245,15 @@ export function setSide(world, q, side, dieAfter = 0) {
 
 export const blastFactor = (d, r, tiers) => (tiers > 0 ? Math.max(0, Math.min(1, 1 - Math.floor((d * tiers) / r) / (tiers + 1))) : 1);
 
-export function blast(world, P, x, y, side, on = null) {
+export function blast(world, P, x, y, side, on = null, { skipStun = false, shot = null } = {}) {
   if (!P) return;
-  const at = { x, y, z: world.groundZ(x, y) };
-  fx(
-    world,
-    P.str('Projectile_Lifetime_Detonation_Particle') ||
+  const at = { x, y, z: shot?.z ?? world.groundZ(x, y) };
+  const particle = shot
+    ? P.str('Projectile_' + (shot.struck ? 'Object' : shot.ground ? 'Ground' : 'Lifetime') + '_Detonation_Particle')
+    : P.str('Projectile_Lifetime_Detonation_Particle') ||
       P.str('Projectile_Ground_Detonation_Particle') ||
-      P.str('Projectile_Object_Detonation_Particle'),
-    at,
-    4
-  );
+      P.str('Projectile_Object_Detonation_Particle');
+  fx(world, particle, at, shot ? 0 : 4);
   sound(world, P.str('Projectile_SFXEvent_Detonate'), at);
   const foes = (r, pred) => near(world, x, y, r, u => !world.ally(u.side, side) && pred(u));
   if (P.bool('Projectile_Convert_Enemy_On_Detonation')) {
@@ -268,7 +267,7 @@ export function blast(world, P, x, y, side, on = null) {
       setSide(world, q, side, m ? m.type.num('Converted_To_Enemy_Die_Time_Seconds', 60) : 60);
     }
   }
-  if (P.bool('Projectile_Stun_On_Detonation')) {
+  if (!skipStun && P.bool('Projectile_Stun_On_Detonation')) {
     const cats = names(P.str('Projectile_Stun_Victims_Category_Mask')),
       types = names(P.str('Projectile_Stun_Victims_Unit_Types'));
     for (const u of foes(P.num('Projectile_Stun_Radius', 100), u => fits(u, cats, types))) {
@@ -307,8 +306,20 @@ export function blast(world, P, x, y, side, on = null) {
     const tiers = P.bool('Projectile_Blast_Area_Dropoff') ? Math.max(1, P.num('Projectile_Blast_Area_Dropoff_Tiers', 3)) : 0;
     const inner = P.str('Internal_Damage_Type').trim();
     for (const u of near(world, x, y, r, u => world.blastReaches(u, side, P))) {
-      if (inner) u.lastDamage = inner;
-      world.hurt(u, dmg * blastFactor(Math.hypot(u.x - x, u.y - y), r, tiers) * db.damageMod(P.str('Damage_Type'), u.armor));
+      const amount = dmg * blastFactor(Math.hypot(u.x - x, u.y - y), r, tiers) * db.damageMod(P.str('Damage_Type'), u.armor);
+      const delay = projectileDamageDelay(P);
+      if (delay > 0) {
+        const due = world.time + delay;
+        effect(world, () => {
+          if (u.dead) return true;
+          if (world.time < due) return false;
+          world.hurt(u, amount, null, '', P);
+          return true;
+        });
+      } else {
+        if (inner) u.lastDamage = inner;
+        world.hurt(u, amount);
+      }
     }
   }
   if (P.num('Land_FOW_Reveal_Range', 0) > 0 && !dmg)
@@ -421,6 +432,10 @@ export function abilityBlocked(world, q, kind) {
   return alive >= st.def.node.num('Max_Num_Spawned_Objects', 1) ? 'Too many troops deployed' : null;
 }
 
+function activationRange(ability, target) {
+  return ability.range + (ability.kind === 'CAPTURE_VEHICLE' ? Math.max(0, target.unit?.hitRadius || 0) : 0);
+}
+
 export function useAbility(world, q, kind, tgt = null) {
   const st = q.abilityState(kind);
   if (!st || !q.members.length) return 'Not available';
@@ -451,11 +466,12 @@ export function useAbility(world, q, kind, tgt = null) {
     const why = cantTarget(world, q, def, tgt);
     if (why) return why;
     const at = tgt.unit || tgt,
-      d = dist(c, at);
-    if (d > def.range) {
+      d = dist(c, at),
+      range = activationRange(def, tgt);
+    if (d > range) {
       q.pending = { kind, tgt };
       q.foe = null;
-      const k = (d - def.range * 0.85) / d;
+      const k = (d - range * 0.85) / d;
       world.order(q, c.x + (at.x - c.x) * k, c.y + (at.y - c.y) * k);
       return null;
     }
@@ -1060,10 +1076,10 @@ function start(world, q, st, c, tgt) {
     case 'TARGETED_HACK': {
       fx(world, sv('Bribed_Effect'), t, t.aimZ + sn('Effect_Z_Offset', 0));
       if (kind === 'TACTICAL_BRIBE') {
-        for (const u of t.squad.members) {
-          u.bribed = true;
-          fx(world, sv('Bribed_Effect_Small'), u, u.aimZ || 0);
-        }
+        // the engine puts both effects on the unit the bribe was aimed at, the small one at its feet, not one on
+        // every member of its squad
+        fx(world, sv('Bribed_Effect_Small'), t, 0);
+        for (const u of t.squad.members) u.bribed = true;
         const cloak = q.abilityState('STEALTH');
         if (cloak && cloak.active) finish(world, q, cloak);
       }
@@ -1347,7 +1363,7 @@ export function tickAbilities(world, dt) {
       const st = q.abilityState(p.kind),
         c = st && casterOf(q, p.kind);
       if (!c || cantTarget(world, q, st.def, p.tgt)) q.pending = null;
-      else if (dist(c, p.tgt.unit || p.tgt) <= st.def.range) {
+      else if (dist(c, p.tgt.unit || p.tgt) <= activationRange(st.def, p.tgt)) {
         q.pending = null;
         world.stop(q);
         useAbility(world, q, p.kind, p.tgt);

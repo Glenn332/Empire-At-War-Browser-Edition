@@ -435,6 +435,7 @@ function nextStarbaseLevel(g, p) {
 }
 
 const enemyInOrbit = (g, p, owner) =>
+  (p.station && p.stationOwner && p.stationOwner !== owner) ||
   g.fleets.some(f => f.planet === p.index && !f.leg && f.owner !== owner && f.units.some(u => !u.dead) && !f.units.every(u => strategicStealth(u, f.owner)));
 
 function planetLimited(p, type) {
@@ -607,6 +608,8 @@ export function stepProduction(g, seconds, ai = null, conflictAt = null) {
     const levels = { ground: groundLevel(p, p.owner), space: p.station && starbaseOwner === p.owner ? p.spaceLevel || 0 : 0 },
       seen = baseLevels.get(p);
     baseLevels.set(p, levels);
+    // Keep tracking base losses on idle planets without enumerating empty queues.
+    if (!p.production.space?.length && !p.production.ground?.length) continue;
     for (const [kind, list] of Object.entries(p.production)) {
       const changed = seen && levels[kind] < seen[kind];
       for (let i = list.length - 1; i >= 0; i--) {

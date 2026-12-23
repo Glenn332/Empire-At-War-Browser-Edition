@@ -33,6 +33,7 @@ export function campaignDefaults(campaign, faction) {
     autoResolve: 2,
     groundAutoResolve: false,
     randomEvents: true,
+    battleModes: {},
     landPopCap: 0,
     spacePopCap: 0
   };
@@ -58,6 +59,8 @@ export function applyGroundAutoResolve(g, setup) {
   const events = setup?.options?.randomEvents;
   if (events !== undefined) g.randomEvents = !!events;
   setPopCaps(g, setup?.options);
+  if (!setup?.restore) g.battleModes = { ...(setup?.options?.battleModes || battlefrontOf(setup)) };
+  else if (!setup.restore.battleModes && (setup.shooter || setup.spaceShooter)) g.battleModes = battlefrontOf(setup);
 }
 
 // Pop cap overrides for the battles a galactic conquest fights. 0 keeps the game's own caps (the faction's space cap,
@@ -78,10 +81,80 @@ export function setPopCaps(g, o) {
   for (const r of POP_ROWS) if (o[r.key] !== undefined) g[r.key] = popValue(r, o[r.key]);
 }
 
-// Grows a slider dialog by two rows for the land and space pop cap sliders. Everything is measured from the dialog's
-// own controls, so a mod that rearranges the dialog keeps its layout: the rows copy a slider row of the dialog when it
-// has one with its label and value beside the slider, else they get plain rows across the dialog's width. They go
-// under the lowest settings control, and every group box that spans that line grows with them.
+// The space Battlefront Fighter size (Options, Tweaks) of this machine. The host sends theirs with a campaign or
+// battle setup so every player's craft are the size the host deals hits at.
+export function localCraftScale() {
+  try {
+    return clampCraftScale(JSON.parse(localStorage.getItem('swr-space-shooter-settings') || '{}').size);
+  } catch {
+    return 1;
+  }
+}
+
+const clampCraftScale = value => Math.max(1, Math.min(4, +value || 1));
+
+// A multiplayer campaign's Battlefront switches live in its setup, which is saved with the campaign and sent to hot
+// joiners. The battle that is running keeps its own setup; the next battle copies these.
+export function battlefrontOf(setup) {
+  return { land: !!setup?.shooter, space: !!setup?.spaceShooter };
+}
+
+export function setBattlefront(setup, { land, space, craftScale }) {
+  if (!setup) return;
+  if (typeof land === 'boolean') {
+    if (land) setup.shooter = true;
+    else delete setup.shooter;
+  }
+  if (typeof space === 'boolean') {
+    if (space) {
+      setup.spaceShooter = true;
+      setup.craftScale = clampCraftScale(craftScale ?? setup.craftScale);
+    } else {
+      delete setup.spaceShooter;
+      delete setup.craftScale;
+    }
+  }
+}
+
+const battleChoices = [
+  ['land', 'Battlefront land'],
+  ['space', 'Battlefront space'],
+  ['orbital', 'Battlefront Planetary'],
+  ['rts', 'Planetary']
+];
+const battleId = key => 'IDC_SWR_BATTLE_' + key.toUpperCase();
+
+export function battleRows(width, top, step) {
+  return battleChoices.map(([key, text], index) => ({
+    id: battleId(key), text, kind: 'CONTROL', cls: 'Button', style: 'BS_AUTOCHECKBOX | WS_TABSTOP',
+    x: 24, y: top + step * index, w: width - 48, h: Math.min(24, step)
+  }));
+}
+
+export function battleChecks(dialog, settings, change = () => {}, enabled = true) {
+  const modes = { ...settings.battleModes };
+  settings.battleModes = modes;
+  const refresh = () => {
+    for (const [key, label] of battleChoices) {
+      const id = battleId(key);
+      if (!dialog.ctl(id)) continue;
+      const individual = key === 'land' || key === 'space';
+      const allowed = enabled && !(individual && (modes.orbital || modes.rts));
+      dialog.setText(id, label);
+      dialog.check(id, !!modes[key], checked => {
+        if (!allowed) return refresh();
+        modes[key] = checked;
+        if (checked && !individual) modes[key === 'rts' ? 'orbital' : 'rts'] = false;
+        refresh();
+        change({ ...modes });
+      });
+      dialog.enable(id, allowed);
+    }
+  };
+  refresh();
+}
+
+// Fit the pop cap sliders and battle choices under the last row of the game or mod dialog.
 export function popCapRowsLayout(def) {
   if (!def?.controls?.length) return {};
   const cs = def.controls,
@@ -139,11 +212,12 @@ export function popCapRowsLayout(def) {
     below = Math.max(0, ...spans.filter(c => !grows.has(c)).map(c => c.y + c.h + 8));
   const top = Math.min(0, ...parts.map(c => c.dy)),
     first = Math.max(lowest.y + step, line + 6, below - top),
-    grow = first - lowest.y + step * (POP_ROWS.length - 1);
+    grow = first - lowest.y + step * (POP_ROWS.length + battleChoices.length - 1);
   const extra = POP_ROWS.flatMap((r, i) =>
     parts.map(({ dy, ...c }, k) => ({ ...c, id: r.id + ['_TEXT', '', '_VALUE'][k], text: '', y: first + step * i + dy }))
   );
-  const ours = c => POP_ROWS.some(r => c.id.startsWith(r.id));
+  extra.push(...battleRows(W, first + step * POP_ROWS.length, step));
+  const ours = c => c.id.startsWith('IDC_SWR_BATTLE_') || POP_ROWS.some(r => c.id.startsWith(r.id));
   return {
     size: { w: def.w, h: def.h + grow },
     extra,

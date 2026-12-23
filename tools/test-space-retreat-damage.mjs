@@ -17,7 +17,7 @@ const S = await import('../public/js/game/sim.js');
 const { loadMap } = await import('../public/js/ted.js');
 const { preloadModels } = await import('../public/js/model.js');
 const { seedSim } = await import('../public/js/game/simrandom.js');
-const { spaceRetreat } = await import('../public/js/game/spacecampaign.js');
+const { spaceRetreat, startCinematicRetreat, stepCinematicJumps } = await import('../public/js/game/spacecampaign.js');
 
 const DT = 1 / 30;
 const typeNamed = name => {
@@ -91,4 +91,20 @@ function battle() {
   assert(!leaving.targetableUnit, 'a ship flying out is no longer a target');
 }
 
-console.log(JSON.stringify({ checks: 'space retreat countdown damage', ok: true }));
+{
+  const { world, rebel, leaving, attacker } = battle();
+  const game = { world, audio: nothing };
+  const squadron = { player: rebel, type: leaving.type, isSquad: true, fighters: [] };
+  world.squads.push(squadron);
+  startCinematicRetreat(game, rebel.id, 1);
+  assert(!leaving.retreated, 'scheduling a jump does not save a ship before it escapes');
+  for (let frame = 0; frame < 300; frame++) {
+    world.time += DT;
+    stepCinematicJumps(game, DT);
+  }
+  assert(leaving.dead && leaving.retreated, 'a cinematic jump removes a ship from battle but keeps it in the campaign');
+  assert(squadron.dead && squadron.retreated, 'a squadron also returns to the galaxy');
+  assert(!attacker.dead && !attacker.retreated, 'the other fleet stays in the battle');
+}
+
+console.log(JSON.stringify({ checks: 'space retreat countdown damage and cinematic jumps', ok: true }));

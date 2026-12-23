@@ -39,7 +39,7 @@ globalThis.fetch = async input => {
 
 const { db, loadGameData } = await import('../public/js/gamedata.js');
 await loadGameData();
-const { loadCampaignData, startingGalaxy } = await import('../public/js/game/galaxy.js');
+const { loadCampaignData, startingGalaxy, stampIds } = await import('../public/js/game/galaxy.js');
 const { GalacticGame } = await import('../public/js/game/galactic.js');
 const { GalacticStoryHost } = await import('../public/js/game/galacticstory.js');
 const { GalacticAI } = await import('../public/js/game/galacticai.js');
@@ -47,7 +47,8 @@ const { GalacticBattles } = await import('../public/js/game/galacticbattles.js')
 const { GalacticVictory } = await import('../public/js/game/galacticvictory.js');
 const { PendingBattle } = await import('../public/js/game/galacticpending.js');
 const { stepVisibility } = await import('../public/js/game/galacticfog.js');
-const { galaxyHash, runCommand, orders, GTICK, GalacticNet } = await import('../public/js/game/galacticnet.js');
+const { galaxyHash, orders, GTICK } = await import('../public/js/game/galacticnet.js');
+const { Lockstep } = await import('../public/js/game/netgame.js');
 const { humanPath } = await import('../public/js/game/fleets.js');
 const { seedSim } = await import('../public/js/game/simrandom.js');
 const { loadBlackMarket } = await import('../public/js/game/blackmarket.js');
@@ -68,9 +69,11 @@ const HASH_EVERY = 30,
   ORDER_EVERY = 150;
 const steps = Math.round(seconds / GTICK);
 
-async function galaxyRun() {
+// Replay the host turns under the other human seat, including its own fog and order feedback.
+const turns = new Map();
+async function galaxyRun(peer) {
   const players = sides.map((faction, i) =>
-    i < 2 ? { human: true, peer: 0, name: 'P' + i, faction, color: '#ffffff' } : { human: false, faction, difficulty: 'hard', color: '#ffffff' }
+    i < 2 ? { human: true, peer: i, name: 'P' + i, faction, color: '#ffffff' } : { human: false, faction, difficulty: 'hard', color: '#ffffff' }
   );
   const setup = {
     mode: 'galactic',
@@ -79,7 +82,17 @@ async function galaxyRun() {
     seed: 4242,
     options: { credits: 10000, tech: 1, maxTech: 5, autoResolve: false, randomEvents: false },
     players,
-    net: { session: { id: 0, on: () => () => {}, send() {}, broadcast() {} }, me: 0 }
+    net: {
+      me: peer,
+      session: {
+        id: peer,
+        on: () => () => {},
+        send() {},
+        broadcast(message) {
+          if (message.k === 'turn') turns.set(message.n, JSON.parse(JSON.stringify(message.cmds)));
+        }
+      }
+    }
   };
   const game = Object.create(GalacticGame.prototype);
   Object.assign(game, {
@@ -95,7 +108,7 @@ async function galaxyRun() {
     over: false
   });
   const proto = GalacticGame.prototype;
-  for (const k of ['fleetView', 'syncFleetViews', 'message', 'refreshLanguage', 'fit', 'showMessage']) {
+  for (const k of ['fleetView', 'message', 'refreshLanguage', 'fit', 'showMessage']) {
     const d = Object.getOwnPropertyDescriptor(proto, k);
     if (d && typeof d.value === 'function') game[k] = () => {};
   }
@@ -108,6 +121,7 @@ async function galaxyRun() {
   seedSim(setup.seed >>> 0);
   const g = (game.galaxy = startingGalaxy(data, campaign));
   game.multiplayerGalaxy(g);
+  stampIds(g);
   g.budgetCreditChange = (owner, amount) => game.ai?.creditChange?.(owner, amount);
   g.storyEntry = (fleet, planet) => !!game.story?.entryAllowed?.(fleet, planet);
   g.onBounce = (fleet, to) => game.story?.fleetBounced?.(fleet, g.planets[to]);
@@ -123,9 +137,15 @@ async function galaxyRun() {
   }
   game.battles = new GalacticBattles(game);
   game.pendingBattle = new PendingBattle(game);
-  game.net = new GalacticNet(game, setup.net);
-  await game.net.lock.ready();
-  const L = game.net.lock;
+  // Let votes time out normally without opening a browser dialog in the headless simulation.
+  game.pendingBattle.openVote = async () => {};
+  // Replay the same recorded inputs into two independent simulations. Live
+  // campaign clients receive state instead and are covered by test-campaign-stream.
+  const L = new Lockstep(game, setup.net);
+  game.net = { lock: L, host: L.host };
+  if (peer === 0) L.ackOf.set(1, Infinity);
+  else for (const [turn, commands] of turns) L.turns.set(turn, commands);
+  L.begin();
   const humans = players.filter(p => p.human).map(p => p.faction);
   const log = [],
     ms = [];
@@ -145,18 +165,15 @@ async function galaxyRun() {
       if (!targets.length) continue;
       const t = targets[k % targets.length];
       const cmd = orders.move(g, fleet, t.i);
-      if (f === game.me) game.order(cmd);
-      else {
-        game.actingPid = humans.indexOf(f);
-        runCommand(game, f, cmd);
-      }
+      const player = humans.indexOf(f);
+      L.collected.push([player, { c: 'select', p: fleet.planet }], [player, cmd]);
       moves++;
     }
   };
   for (let step = 0; step < steps; step++) {
     if (game.story.pending?.size) await Promise.all([...game.story.pending.values()]);
     if (step % HASH_EVERY === 0) log.push(galaxyHash(game));
-    if (step % ORDER_EVERY === 0) sendFleets(step / ORDER_EVERY);
+    if (peer === 0 && step % ORDER_EVERY === 0) sendFleets(step / ORDER_EVERY);
     if (game.pendingBattle?.request && game.pendingBattle.request.id !== lastVote) {
       lastVote = game.pendingBattle.request.id;
       battles++;
@@ -173,16 +190,17 @@ async function galaxyRun() {
     L.stepped();
     if (game.over) break;
   }
+  log.push(galaxyHash(game));
   const state = { paused: game.paused, busy: game.busy, held: game.held, over: game.over, battle: !!game.battle, pending: !!game.pendingBattle?.request, holds: game.holds?.size };
-  game.net.stop();
+  L.close();
   return { state, log, ms, battles, moves, planets: g.planets.filter(p => p.owner).map(p => p.owner[0]).join(''), time: Math.round(g.time) };
 }
 
 const mean = a => a.reduce((x, y) => x + y, 0) / Math.max(1, a.length);
 const pct = (a, p) => [...a].sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(a.length * p))];
 const t0 = performance.now();
-const a = await galaxyRun(),
-  b = await galaxyRun();
+const a = await galaxyRun(0),
+  b = await galaxyRun(1);
 let diff = -1;
 for (let i = 0; i < Math.max(a.log.length, b.log.length); i++)
   if (a.log[i] !== b.log[i]) {
@@ -197,7 +215,7 @@ console.log(`  step ${now.stepMs} ms (p99 ${now.p99}, worst ${now.worst})`);
 if (verbose) console.log('  state', JSON.stringify(a.state), 'owners', a.planets, '| hashes', a.log.slice(0, 6).join(' '));
 
 const fails = [];
-if (diff >= 0) fails.push(`the same galaxy ran differently twice: checkpoint ${diff} (step ${diff * HASH_EVERY}) differs`);
+if (diff >= 0) fails.push(`the host and client disagree: checkpoint ${diff} (step ${diff * HASH_EVERY}) differs`);
 const sample = sampleFile();
 const key = `${hostname()}|${campaignName}|${seconds}|${mod || ''}`;
 const base = sample ? null : readBaseline('lockstep-galaxy', key);

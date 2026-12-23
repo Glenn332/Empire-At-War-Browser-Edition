@@ -30,6 +30,7 @@ export class GalacticMovies {
   constructor(game, hud, { anchor = null, root = null } = {}) {
     this.game = game;
     this.generation = 0;
+    this.loading = false;
     this.active = false;
     this.movie = null;
     this.root = root;
@@ -54,12 +55,15 @@ export class GalacticMovies {
   }
   async play(name, loop = false) {
     this.stop();
+    // Reserve the command bar while the file loads so the advisor cannot start another movie.
+    this.loading = true;
     const generation = this.generation;
     try {
       const movie = (await movieDefinitions()).get(key(name));
       if (!movie || !this.anchor || generation !== this.generation) return false;
       const buffer = await fetchBinary(movie.val('Movie_File'));
       if (!buffer || generation !== this.generation) return false;
+      if (key(name) !== 'LIGHT_LOOP') this.game.galacticLog?.dismissPopup();
       this.movie = movie;
       this.active = true;
       this.canvas.dataset.movie = name;
@@ -77,6 +81,8 @@ export class GalacticMovies {
         this.finish();
       }
       return false;
+    } finally {
+      if (generation === this.generation) this.loading = false;
     }
   }
   resize() {
@@ -113,6 +119,7 @@ export class GalacticMovies {
   }
   stop() {
     this.generation++;
+    this.loading = false;
     this.player.stop();
     this.finish();
   }

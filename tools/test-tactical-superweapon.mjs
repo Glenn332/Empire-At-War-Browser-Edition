@@ -80,11 +80,25 @@ const target = {
 };
 manager.addTarget(target);
 const unit = makeUnit(a);
+unit.maxSpeed = 30 * type.num('Max_Speed', 0) * db.constants.num('Object_Max_Speed_Multiplier_Space', 1);
 manager.add(unit);
 manager.update();
 const r = manager.record(unit);
 assert.equal(r.state, 3);
 assert.equal(unit.z, type.num('TSW_Z_Adjust_Relative_To_Target_Pos'));
+const { ScriptHost: MissionHost } = await import('../public/js/game/scripts.js');
+const mission = Object.assign(Object.create(MissionHost.prototype), { world, missing: new Map() });
+const weapon = mission.unitWrap(unit);
+const initialSpeed = unit.maxSpeed;
+weapon.Override_Max_Speed(0.20);
+const startDistance = manager.distance(r);
+for (let i = 0; i < 60; i++) manager.update();
+assert(manager.distance(r) < startDistance);
+assert.equal(r.speed, Math.fround(0.20 * db.constants.num('Object_Max_Speed_Multiplier_Space', 1)));
+assert.equal(r.speedLimit, r.speed);
+assert(!manager.fire(unit));
+weapon.Override_Max_Speed(false);
+assert.equal(unit.maxSpeed, initialSpeed);
 for (let i = 0; i < 200000 && r.state !== 4; i++) manager.update();
 assert.equal(r.state, 4);
 assert(voices.some(x => x[1] === 0));
@@ -185,6 +199,31 @@ assert(!sideBeaten({ units: [{ type: fixture({ Space_Victory_Relevant: 'Yes' }),
 a.team.players = [{ reinforcements: [fixture({ Space_Victory_Relevant: 'Yes' })] }];
 assert(sideBeaten({ units: [], squads: [] }, a.team), 'ships still waiting as reinforcements do not keep a side in the battle');
 a.team.players = [{ reinforcements: [] }];
+// Losing the original defender does not eliminate a third hostile fleet.
+{
+  const { campaignCheck } = await import('../public/js/game/spacecampaign.js');
+  const teams = ['Underworld', 'Empire', 'Rebel'].map((factionName, id) => ({ id, factionName }));
+  const players = teams.map(team => ({ id: team.id, team, factionName: team.factionName }));
+  const ship = fixture({ Victory_Relevant: 'Yes' });
+  const units = players.map(player => ({ player, type: ship }));
+  const game = {
+    setup: { campaign: { linked: true, attacker: { team: 0 }, defender: { team: 1 } } },
+    campaignBook: {},
+    world: { units, squads: [], players, teams, fleetLosses: new Set() },
+    tacticalVictory: new TacticalVictory()
+  };
+  campaignCheck(game);
+  units[1].dead = true;
+  game.world.fleetLosses.add(teams[1]);
+  campaignCheck(game);
+  assert.ok(!game.tacticalVictory.winner, 'the Rebel fleet is still hostile');
+  players[0].team = teams[2];
+  campaignCheck(game);
+  assert.ok(!game.tacticalVictory.winner, 'changing sides does not count as a loss');
+  game.world.fleetLosses.add(teams[1]);
+  campaignCheck(game);
+  assert.equal(game.tacticalVictory.winner.team, teams[0], 'allies do not block victory');
+}
 const v = new TacticalVictory();
 let checks = 0;
 v.update(1, () => checks++);

@@ -2,6 +2,11 @@ import { ChunkReader, fetchBinary, fetchHead, fetchPart, findFiles } from './vfs
 import { db } from './gamedata.js';
 import { loadTextureCanvas, decodeTGA } from './dds.js';
 
+// The map can reserve squads for patrols and other scripted orders. Prevent_AI_Usage can change this later.
+export function applyMapAI(unit, placement) {
+  if (placement?.allowAI === false && unit.scriptNoAI === undefined) unit.noAI = unit.scriptNoAI = true;
+}
+
 export function parseMapMarkerHeader(buffer) {
   const r = new ChunkReader(buffer),
     markers = [];
@@ -309,11 +314,14 @@ function parseEnvironment(r, c) {
 // the passability flag the land game reads as impassable (TERRAIN.IMPASSABLE)
 const OUTSIDE_MAP = 256;
 
+const mapTerrains = ['Temperate', 'Arctic', 'Desert', 'Forest', 'Swamp', 'Volcanic', 'Urban', 'Space'];
+
 export function parseTED(buffer) {
   const r = new ChunkReader(buffer);
   const map = {
     textId: '',
     planet: '',
+    terrainType: mapTerrains[0],
     objects: [],
     environment: null,
     terrain: null,
@@ -326,7 +334,8 @@ export function parseTED(buffer) {
     for (const c of r.chunks(start, end)) {
       if (depth === 0 && c.type === 0 && !c.container) {
         for (const k of r.minis(c)) {
-          if (k.type === 8) map.textId = utf16(r, k.start, k.size);
+          if (k.type === 6 && k.size === 4) map.terrainType = mapTerrains[r.dv.getUint32(k.start, true)] ?? mapTerrains[0];
+          else if (k.type === 8) map.textId = utf16(r, k.start, k.size);
           else if (k.type === 9) map.planet = utf16(r, k.start, k.size);
         }
       } else if (c.type === 0x103 && !c.container) {
@@ -551,14 +560,18 @@ function parseObject(r, c) {
     if (a.type !== 0x459) continue;
     for (const b of r.chunks(a.start, a.end)) {
       if (b.type !== 0x4b0) continue;
-      const o = { id: 0, crc: 0, owner: -1, type: null, pos: [0, 0, 0], rot: [0, 0, 0], scale: 1, hint };
+      // health: the hull fraction the map editor gave the object (a damaged AT-ST and Dark Troopers in FoC's first
+      // mission, the tutorials' wrecked bases); the engine starts the object at that share of its health
+      const o = { id: 0, crc: 0, owner: -1, type: null, pos: [0, 0, 0], rot: [0, 0, 0], scale: 1, health: 1, hint };
       for (const k of r.minis(b)) {
         if (k.type === 0) o.id = r.u32(k.start);
         else if (k.type === 1) o.crc = r.u32(k.start);
         else if (k.type === 2) o.owner = r.dv.getInt32(k.start, true);
-        else if (k.type === 3) o.scale = r.f32(k.start);
+        else if (k.type === 3) o.health = r.f32(k.start);
         else if (k.type === 4) o.pos = r.vec(k.start, 3);
         else if (k.type === 5) o.rot = r.vec(k.start, 3);
+        else if (k.type === 40 && k.size) o.allowAI = r.dv.getUint8(k.start) !== 0;
+        else if (k.type === 41 && k.size) o.garrisonSpawn = r.dv.getUint8(k.start) !== 0;
       }
       o.type = db.typesByCrc.get(o.crc) || null;
       return o.type ? o : null;

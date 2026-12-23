@@ -6,10 +6,13 @@
 // One Sandbox serves space and land: spaceSandboxWorld and landSandboxWorld below adapt each battle to the same calls.
 import * as THREE from 'three';
 import { db } from '../gamedata.js';
+import { eraSelector } from './battleera.js';
 import { iconUrl } from '../icons.js';
 import { SkirmishAI } from './ai.js';
 import { orderStop } from './orders.js';
 import { PALETTE } from './slotrows.js';
+import { CarrierPreview } from './carrierpreview.js';
+import { isCompanyType, companySpaceUnits } from './sim.js';
 import { sandboxCatalogue, catalogueFactions, labelOf, SANDBOX_UNIT_GROUPS, SANDBOX_OBJECT_GROUPS } from './sandboxroster.js';
 import { SandboxStats, MAIN_FIELDS, fieldsOf, linksOf, looksNumeric, findObject } from './sandboxstats.js';
 
@@ -52,10 +55,12 @@ const toggle = (label, checked, onChange) => {
 };
 const factionLabel = name => db.t(db.faction(name)?.str('Text_ID')) || name;
 const playSound = (game, name) => game.audio?.play?.(name);
+const round = value => Math.round(value * 10) / 10;
 
 export class Sandbox {
   constructor(game, world) {
     this.game = game;
+    this.preview = new CarrierPreview();
     this.world = world;
     // The player that is you watching, owning nothing, while you play no team.
     this.observer = game.setup.sandbox.observer ?? -1;
@@ -74,8 +79,13 @@ export class Sandbox {
     this.hookScripts();
     this.applyFog();
     this.placed = [];
+    // Map objects moved or taken away: a save keeps them, since the battle save knows map objects only as the map
+    // placed them.
+    this.movedMap = new Set();
+    this.mapGone = new Set();
     this.view = {
       panel: '',
+      unitEra: null,
       units: { group: 'all', faction: '', search: '', singles: false },
       objects: { group: 'all', faction: '', search: '' },
       stats: { search: '', object: null, trail: [], filter: '' },
@@ -91,6 +101,121 @@ export class Sandbox {
     this.build();
     this.listen();
     this.sweep = setInterval(() => this.sweepTeams(), SWEEP_SECONDS * 1000);
+    const saved = game.setup.restore?.battle?.sandbox;
+    if (saved) this.restoreState(saved, game.loadedSave?.refs).catch(error => console.warn('sandbox restore', error));
+  }
+
+  // ---- saving -----------------------------------------------------------------------------------------------------
+
+  // The setup a save starts the battle with again: a sandbox setup, with each team in the colour it has now. You are
+  // the watching player in it; the team you played is taken over again from the sandbox state.
+  setupForSave(players) {
+    const sandbox = this.game.setup.sandbox;
+    return {
+      preBuilt: false,
+      spaceWorker: false,
+      sandbox: { teams: sandbox.teams, active: sandbox.active, observer: sandbox.observer },
+      players: players.map((player, index) => ({
+        ...player,
+        ...(this.observer >= 0 ? { human: index === this.observer } : {}),
+        ...(index < this.world.teamCount ? { color: this.world.teamInfo(index).color } : {}),
+        auto: false
+      }))
+    };
+  }
+
+  // What the battle save does not hold: the teams in play and their switches, the team you play, fog, what was placed
+  // from the panels (props and structures the battle save leaves out are placed again) and map objects moved or
+  // removed. refOf names a unit the battle save holds (space).
+  saveState(refOf) {
+    const world = this.world;
+    const placed = [];
+    for (const { entity, row } of this.placed) {
+      if ((row.group !== 'structure' && row.group !== 'prop') || !row.type || !world.objectAlive(entity)) continue;
+      const kept = { type: row.type.name, group: row.group, label: row.label };
+      const ref = world.mode === 'space' ? refOf?.(entity) : null;
+      if (ref) {
+        placed.push({ ...kept, ref });
+        continue;
+      }
+      const pose = world.objectPose(entity);
+      if (pose) placed.push({ ...kept, team: row.group === 'prop' ? -1 : world.teamOfEntity(entity), x: round(pose.x), y: round(pose.y), turn: +pose.turn.toFixed(4) });
+    }
+    const moved = [];
+    for (const ref of this.movedMap) {
+      const index = world.mapIndexOf(ref),
+        pose = world.objectAlive(ref) ? world.objectPose(ref) : null;
+      if (index >= 0 && pose) moved.push({ m: index, x: round(pose.x), y: round(pose.y), turn: +pose.turn.toFixed(4) });
+    }
+    return {
+      active: this.activeTeams(),
+      numbers: [...this.numbers],
+      calm: [...this.calm],
+      commanders: [...this.commanders],
+      shielded: [...this.shielded],
+      controlled: world.controlled(),
+      team: this.team,
+      fog: this.fogWanted,
+      placed,
+      moved,
+      gone: [...this.mapGone]
+    };
+  }
+
+  async restoreState(state, refs) {
+    const world = this.world,
+      teams = [...Array(world.teamCount).keys()];
+    const known = list => (Array.isArray(list) ? list.filter(index => teams.includes(index)) : []);
+    if (known(state.active).length) this.active = new Set(known(state.active));
+    this.numbers = new Map((Array.isArray(state.numbers) ? state.numbers : []).filter(([index]) => this.active.has(index)));
+    for (const index of this.active)
+      if (!this.numbers.has(index)) {
+        const taken = new Set(this.numbers.values());
+        let number = 1;
+        while (taken.has(number)) number++;
+        this.numbers.set(index, number);
+      }
+    const calm = known(state.calm);
+    for (const index of teams) this.setCalm(index, calm.includes(index));
+    this.shielded = new Set(known(state.shielded).filter(index => this.active.has(index)));
+    this.fogWanted = !!state.fog;
+    if (state.controlled !== this.observer && this.active.has(state.controlled)) this.takeOver(state.controlled);
+    else this.applyFog();
+    if (this.active.has(state.team)) this.team = state.team;
+    for (const index of known(state.commanders)) if (this.active.has(index)) this.setCommander(index, true);
+    for (const index of Array.isArray(state.gone) ? state.gone : []) {
+      const ref = world.mapObject(index);
+      if (ref) world.removeObject(ref);
+      this.mapGone.add(index);
+    }
+    for (const move of Array.isArray(state.moved) ? state.moved : []) {
+      const ref = world.mapObject(move.m);
+      if (!ref) continue;
+      await world.dragObject(ref, move.x, move.y, move.turn || 0, true);
+      this.movedMap.add(ref);
+    }
+    const placed = (Array.isArray(state.placed) ? state.placed : []).flatMap(kept => {
+      const type = db.type(kept.type);
+      return type ? [{ kept, row: { type, name: type.name, group: kept.group, label: kept.label || labelOf(type) } }] : [];
+    });
+    // what the battle save brought back is found at once; what it leaves out is placed again after
+    for (const { kept, row } of placed) {
+      const entity = kept.ref ? refs?.get(kept.ref) : null;
+      if (entity && world.objectAlive(entity)) this.placed.push({ entity, row });
+    }
+    for (const { kept, row } of placed) {
+      if (kept.ref) continue;
+      try {
+        const made = await world.spawn(row, kept.team ?? -1, kept.x, kept.y, kept.turn || 0);
+        for (const entity of made) this.placed.push({ entity, row });
+      } catch (error) {
+        console.warn('sandbox restore place', kept.type, error);
+      }
+    }
+    this.sweepTeams();
+    this.showTeam();
+    this.updatePlacingNote();
+    this.render();
   }
 
   // Whether the computer commander of the team holding this player (space) or side (land) is switched off.
@@ -99,6 +224,7 @@ export class Sandbox {
   }
 
   dispose() {
+    this.preview.dispose();
     clearInterval(this.sweep);
     this.disarm();
     for (const [target, type, handler, capture] of this.handlers) target.removeEventListener(type, handler, capture);
@@ -213,6 +339,7 @@ export class Sandbox {
   }
 
   render() {
+    this.preview.hide();
     const panel = this.view.panel;
     this.pane.textContent = '';
     if (!panel) return;
@@ -330,6 +457,7 @@ export class Sandbox {
 
     const list = element('div', 'sb-list sb-scroll');
     const fill = () => {
+      this.preview.hide();
       list.textContent = '';
       const words = filters.search.toLowerCase();
       const shown = rows.filter(
@@ -351,7 +479,14 @@ export class Sandbox {
       fill();
     };
     fill();
-    this.pane.append(countRow, searchRow, groupChips, list);
+    this.pane.append(countRow);
+    if (kind === 'units')
+      this.pane.appendChild(eraSelector('sb-select', this.view.unitEra, value => {
+        this.view.unitEra = value;
+        this.preview.refresh?.();
+        this.updatePlacingNote();
+      }, 'sandbox'));
+    this.pane.append(searchRow, groupChips, list);
     if (kind === 'objects') this.renderPlacedObjects();
     if (kind === this.view.panel && document.activeElement === document.body) search.focus({ preventScroll: true });
   }
@@ -393,6 +528,15 @@ export class Sandbox {
     text.append(element('b', '', row.label), element('small', '', factions ? `${row.name} · ${factions}` : row.name));
     item.append(icon, text);
     item.title = row.name;
+    if (this.world.mode === 'space' && this.view.panel === 'units') {
+      this.preview.bind(item, () => ({
+        label: row.label,
+        ships: isCompanyType(row.type) ? companySpaceUnits(row.type) : [row.type],
+        player: this.game.world.players.find(player => player.id === this.team) ?? this.game.world.neutral,
+        era: this.view.unitEra ?? this.game.world.battleEra,
+        enabled: this.game.world.carrierFighters
+      }));
+    }
     item.onclick = () => {
       if (this.armed?.row === row) this.disarm();
       else this.arm(row);
@@ -434,6 +578,7 @@ export class Sandbox {
     this.placingNote.append(
       'Click to place ',
       Object.assign(element('b'), { textContent: (this.view.count > 1 ? this.view.count + ' × ' : '') + row.label }),
+      !prop && this.view.panel === 'units' && this.view.unitEra !== null ? ' · Era ' + this.view.unitEra : '',
       prop ? '' : ' for ',
       prop ? '' : Object.assign(element('b'), { textContent: this.teamInfo(this.team).label }),
       ' · drag for a line, wheel to turn · hold Shift to place more · right click or Esc to cancel'
@@ -443,9 +588,10 @@ export class Sandbox {
 
   async placeSpots(row, spots, facing) {
     const team = row.group === 'prop' ? -1 : this.team;
+    const unitEra = this.view.panel === 'units' ? this.view.unitEra : null;
     for (const spot of spots) {
       try {
-        const made = await this.world.spawn(row, team, spot.x, spot.y, facing);
+        const made = await this.world.spawn(row, team, spot.x, spot.y, facing, unitEra);
         for (const entity of made) this.placed.push({ entity, row });
       } catch (error) {
         console.warn('sandbox place', row.name, error);
@@ -456,7 +602,7 @@ export class Sandbox {
     this.sweepTeams();
   }
 
-  async place(row, at, count) {
+  async place(row, at, count, unitEra) {
     const team = row.group === 'prop' ? -1 : this.team,
       center = this.world.center(),
       heading = Math.atan2(center.y - at.y, center.x - at.x);
@@ -468,7 +614,7 @@ export class Sandbox {
         x = at.x + Math.cos(heading + Math.PI / 2) * across * spacing - Math.cos(heading) * back * spacing,
         y = at.y + Math.sin(heading + Math.PI / 2) * across * spacing - Math.sin(heading) * back * spacing;
       try {
-        const made = await this.world.spawn(row, team, x, y, heading);
+        const made = await this.world.spawn(row, team, x, y, heading, unitEra);
         for (const entity of made) this.placed.push({ entity, row });
       } catch (error) {
         console.warn('sandbox place', row.name, error);
@@ -652,6 +798,9 @@ export class Sandbox {
   }
 
   removeObject(ref) {
+    const index = this.world.mapIndexOf(ref);
+    if (index >= 0) this.mapGone.add(index);
+    this.movedMap.delete(ref);
     this.world.removeObject(ref);
     this.placed = this.placed.filter(entry => entry.entity !== ref);
     if (this.view.panel === 'objects') this.render();
@@ -659,7 +808,9 @@ export class Sandbox {
 
   async turnObject(ref, by) {
     const pose = this.world.objectPose(ref);
-    if (pose) await this.world.dragObject(ref, pose.x, pose.y, pose.turn + by, true);
+    if (!pose) return;
+    if (this.world.mapIndexOf(ref) >= 0) this.movedMap.add(ref);
+    await this.world.dragObject(ref, pose.x, pose.y, pose.turn + by, true);
   }
 
   startMove(ref) {
@@ -703,6 +854,7 @@ export class Sandbox {
     this.moving = null;
     this.placingNote.hidden = true;
     const at = move.at || move.from;
+    if (this.world.mapIndexOf(move.ref) >= 0) this.movedMap.add(move.ref);
     this.world.dragObject(move.ref, at.x, at.y, move.turn, true);
     if (this.view.panel === 'objects') this.render();
   }
@@ -953,7 +1105,7 @@ export class Sandbox {
         label: labelOf(type),
         group: 'unit'
       };
-      await this.place(row, { x: at.x + 120, y: at.y + 120 }, 1);
+      await this.place(row, { x: at.x + 120, y: at.y + 120 }, 1, entity.unitEra);
     }
   }
 
@@ -1169,7 +1321,7 @@ export class Sandbox {
         type = this.world.typeOf(entity);
       if (!at || team < 0 || !type) continue;
       this.world.remove(entity);
-      await this.world.spawn({ type, name: type.name, label: labelOf(type), group: 'unit' }, team, at.x, at.y, at.heading || 0);
+      await this.world.spawn({ type, name: type.name, label: labelOf(type), group: 'unit' }, team, at.x, at.y, at.heading || 0, entity.unitEra);
     }
     this.render();
   }
@@ -1228,6 +1380,12 @@ export class Sandbox {
         this.applyFog();
       })
     );
+    if (this.world.mode === 'space')
+      switches.appendChild(
+        toggle('Carriers launch fighters and bombers', game.world.carrierFighters, enabled => {
+          game.world.carrierFighters = enabled;
+        })
+      );
     const field = element('div', 'sb-chips');
     field.append(
       button('', 'Heal everything', () => this.heal(this.world.everything().filter(entity => this.world.teamOfEntity(entity) >= 0))),
@@ -1295,7 +1453,7 @@ export function spaceSandboxWorld(game) {
   const rebuild = (entity, owner, keep) => {
     const lead = entity.isSquad ? entity.fighters.find(fighter => !fighter.dead && fighter.health > 0) : entity;
     if (!owner || !lead || entity.dead) return null;
-    const made = world.spawn(entity.type, owner, lead.x, lead.y, lead.heading || 0);
+    const made = world.spawn(entity.type, owner, lead.x, lead.y, lead.heading || 0, { unitEra: entity.unitEra });
     if (!made) return null;
     if (made.isSquad && keep) {
       const kept = entity.fighters.filter(fighter => !fighter.dead && fighter.health > 0);
@@ -1385,6 +1543,8 @@ export function spaceSandboxWorld(game) {
     },
     objectType: ref => ref.type || null,
     objectAlive: ref => !ref.dead,
+    mapIndexOf: ref => (!ref.isSquad && ref.mapIndex !== undefined ? ref.mapIndex : -1),
+    mapObject: index => world.units.find(unit => unit.mapIndex === index && !unit.dead) || null,
     objectPose(ref) {
       const lead = ref.isSquad ? ref.fighters.find(fighter => !fighter.dead) : ref;
       return lead ? { x: lead.x, y: lead.y, turn: lead.heading || 0 } : null;
@@ -1416,11 +1576,11 @@ export function spaceSandboxWorld(game) {
     },
     teamColor: index => player(index)?.color || null,
     center: () => ({ x: (world.min.x + world.max.x) / 2, y: (world.min.y + world.max.y) / 2 }),
-    async spawn(row, index, x, y, heading) {
+    async spawn(row, index, x, y, heading, unitEra) {
       const art = game.artFor(row.type);
       if (art) await art;
       const owner = index >= 0 ? player(index) : world.neutral;
-      const made = world.spawn(row.type, owner, x, y, heading);
+      const made = world.spawn(row.type, owner, x, y, heading, { unitEra });
       world.recountPop();
       return made ? [made] : [];
     },
@@ -1612,6 +1772,9 @@ export function landSandboxWorld(game) {
     },
     objectType: ref => ref.type || null,
     objectAlive: ref => (ref.grp ? !ref.removed : !!ref.members?.some(unit => !unit.dead)),
+    // map props are known by their place in the map (sandbox props have none)
+    mapIndexOf: ref => (ref.grp && ref.source?.mapIndex >= 0 ? ref.source.mapIndex : -1),
+    mapObject: index => (game.props || []).find(entry => entry.source?.mapIndex === index && !entry.removed) || null,
     objectPose(ref) {
       if (ref.grp) return { x: ref.x, y: ref.y, turn: ((ref.rot?.[2] ?? 0) * Math.PI) / 180 };
       const unit = ref.members?.[0];
@@ -1658,7 +1821,7 @@ export function landSandboxWorld(game) {
     },
     teamColor: index => world.colors?.[index] || null,
     center: () => ({ x: ((world.n - 1) * 20) / 2, y: ((world.n - 1) * 20) / 2 }),
-    async spawn(row, index, x, y, heading) {
+    async spawn(row, index, x, y, heading, unitEra) {
       const spot = open(x, y),
         side = index >= 0 ? index : world.wild;
       if (row.group === 'prop') {
@@ -1671,7 +1834,7 @@ export function landSandboxWorld(game) {
         const unit = await world.finishSite(site, row.type, side);
         return unit?.squad ? [unit.squad] : [];
       }
-      const squad = await world.spawn(row.type.name, spot.x, spot.y, heading, side);
+      const squad = await world.spawn(row.type.name, spot.x, spot.y, heading, side, null, null, null, unitEra);
       return squad ? squad.mates || [squad] : [];
     },
     selection: () => (game.ui?.selection || []).filter(squad => !squad.dead && squad.members?.length),
@@ -1698,7 +1861,7 @@ export function landSandboxWorld(game) {
             dy = oy - from.y;
           return { ...member, x: lead.x + c * dx - s * dy, y: lead.y + s * dx + c * dy, h: heading, sh: Infinity };
         });
-        const made = await world.spawn(squad.type.name, lead.x, lead.y, heading, squad.side, members);
+        const made = await world.spawn(squad.type.name, lead.x, lead.y, heading, squad.side, members, null, null, squad.unitEra);
         if (made) {
           removeSquad(squad);
           return made;
@@ -1739,7 +1902,7 @@ export function landSandboxWorld(game) {
           h: unit.heading || 0,
           sh: Infinity,
         }));
-        made = await world.spawn(squad.type.name, lead.x, lead.y, lead.heading || 0, index, members);
+        made = await world.spawn(squad.type.name, lead.x, lead.y, lead.heading || 0, index, members, null, null, squad.unitEra);
       }
       if (!made) return null;
       made.members.forEach((unit, i) => living[i] && copyVitals(living[i], unit));

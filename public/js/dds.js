@@ -435,7 +435,68 @@ function keepChain(name, repeat, mips) {
     if (chainBytes <= CHAIN_BUDGET) break;
     chains.delete(k);
     chainBytes -= c.bytes;
+    storeLevels(k, c);
   }
+}
+
+// Keep overflow out of the JS heap. Unlink the cache immediately so only this page
+// can use it and the browser can reclaim it when the page closes.
+const STORAGE_BUDGET = 256 << 20;
+const stored = new Map();
+let storage,
+  storedBytes = 0,
+  nextEntry = 0;
+
+async function temporaryCache() {
+  const name = 'swr-mips-' + crypto.randomUUID();
+  const cache = await caches.open(name);
+  return (await caches.delete(name)) ? cache : null;
+}
+
+function storeLevels(key, chain) {
+  if (!globalThis.isSecureContext || stored.has(key) || storedBytes + chain.bytes > STORAGE_BUDGET) return;
+  storage ??= temporaryCache().catch(() => null);
+  const path = new URL('mips/' + ++nextEntry, location.href).href;
+  const layout = chain.levels.map(({ width, height, data }) => ({ width, height, length: data.byteLength }));
+  const ready = storage
+    .then(async cache => {
+      if (!cache) throw new Error('No temporary storage');
+      await cache.put(path, new Response(new Blob(chain.levels.map(level => level.data))));
+      return cache;
+    })
+    .catch(() => {
+      stored.delete(key);
+      storedBytes -= chain.bytes;
+      return null;
+    });
+  stored.set(key, { ready, path, layout, whole: chain.whole });
+  storedBytes += chain.bytes;
+}
+
+async function readLevels(entry) {
+  const cache = await entry.ready;
+  const response = await cache?.match(entry.path);
+  if (!response) return null;
+  const buffer = await response.arrayBuffer();
+  let offset = 0;
+  const mipmaps = entry.layout.map(({ width, height, length }) => {
+    const data = new Uint8Array(buffer, offset, length);
+    offset += length;
+    return { width, height, data };
+  });
+  const { width, height } = mipmaps[0];
+  return { mipmaps, source: new THREE.Source({ width, height }) };
+}
+
+async function picturesFor(file, cap) {
+  const small = keptChain(file, cap);
+  if (small) return small;
+  const entry = stored.get(chainKey(file.name, file.repeat));
+  if (entry && (entry.whole || cap > 0)) {
+    const saved = await readLevels(entry).catch(() => null);
+    if (saved) return saved;
+  }
+  return picture(file.name, file.repeat);
 }
 
 // The kept levels shaped like a loaded picture, or null when this texture needs the file.
@@ -527,8 +588,7 @@ export function capTexture(t, cap) {
   if (!file) return;
   const load = ++capLoads;
   t.userData.capLoad = load;
-  const small = keptChain(file, cap);
-  (small ? Promise.resolve(small) : picture(file.name, file.repeat)).then(real => {
+  picturesFor(file, cap).then(real => {
     if (t.userData.capLoad !== load || !real.mipmaps?.length) return;
     t.mipmaps = real.mipmaps.slice();
     t.source = real.source;
@@ -566,8 +626,7 @@ function restorePictures(t, keep = false) {
   const file = files.get(t.source);
   if (!file || restoring.has(t) || hasPictures(t)) return;
   restoring.add(t);
-  const small = keptChain(file, t.userData.cap | 0);
-  t.userData.pictures = (small ? Promise.resolve(small) : picture(file.name, file.repeat)).then(real => {
+  t.userData.pictures = picturesFor(file, t.userData.cap | 0).then(real => {
     restoring.delete(t);
     t.mipmaps = real.mipmaps.slice();
     t.source = real.source;
@@ -594,25 +653,28 @@ export function releaseKeptPictures() {
   }
 }
 
+// Space warm-up scans the session cache. Uploading a placeholder would read the file again
+// and keep its pictures until the next switch, even for art used only in earlier battles.
+// Compiling or drawing a material still restores the textures it actually uses.
 export async function texturesReady() {
   let n = -1;
   while (n !== textures.size) {
     n = textures.size;
     await Promise.all([...textures.values()].map(t => t.userData.ready));
   }
-  return [...textures.values()];
+  return [...textures.values()].filter(hasPictures);
 }
 
-export async function eachTextureReady(fn) {
+export async function eachTextureReady(upload) {
   const seen = new Set();
-  for (let fresh; (fresh = [...textures.values()].filter(t => !seen.has(t))).length; )
+  for (let fresh; (fresh = [...textures.values()].filter(texture => !seen.has(texture))).length; )
     await Promise.all(
-      fresh.map(t => {
-        seen.add(t);
-        return Promise.resolve(t.userData.ready).then(() => fn(t));
+      fresh.map(async texture => {
+        seen.add(texture);
+        await texture.userData.ready;
+        if (hasPictures(texture)) return upload(texture);
       })
     );
-  return [...textures.values()];
 }
 
 export function textureBytes() {

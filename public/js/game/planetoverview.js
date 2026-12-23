@@ -8,7 +8,6 @@ import { NativePanel, loadNativePanelAssets, typeIcon } from './nativepanel.js';
 import { planetMaxGroundSlots } from './planetstats.js';
 export { overviewIcon } from './nativepanel.js';
 import { intelligence, unitVisible, VIS } from './galacticfog.js';
-import { canViewBaseLayout } from './baselayoutdata.js';
 import { canOpenPlanetInfo } from './planetinfodata.js';
 import { dropOverviewUnits, pathfinderCell, pathfinderAuto } from './fleetmanagement.js';
 import { orders } from './galacticnet.js';
@@ -603,7 +602,7 @@ export class PlanetOverview extends NativePanel {
     if (this.baseLabel) this.baseLabel.hidden = !!p.destroyed;
     if (this.baseLabel2) {
       this.baseLabel2.hidden = !!p.destroyed;
-      this.setText(this.baseLabel2, p.destroyed || canViewBaseLayout(game.galaxy, p, game.me) ? '' : db.t('TEXT_UNKNOWN'));
+      this.setText(this.baseLabel2, p.destroyed || state.known ? '' : db.t('TEXT_UNKNOWN'));
     }
     const terrain = p.destroyed ? 8 : Math.max(0, p.type.num('Zoomed_Terrain_Index', 0));
     this.paint(terrain, state.known);

@@ -24,6 +24,9 @@ function textureUrl(name) {
 }
 
 export async function showLoadScreen({ setup, map, land, staged = false }) {
+  // The parent runs the shared loading screen and owns the multiplayer session.
+  // The embedded space simulation only receives player identity and spectators.
+  if (setup.orbitalSpace && setup.orbitalRTS) return null;
   const skirmish = !setup.campaign;
   const id = skirmish ? 'IDD_SKIRMISH_BATTLE_LOAD_DIALOG' : land ? 'IDD_LAND_BATTLE_LOAD_DIALOG' : 'IDD_SPACE_BATTLE_LOAD_DIALOG';
   const dlg = await openDialog(id, { modal: true, nativeImages: true, nativeFonts: true, nativeLists: true }).catch(() => null);
@@ -79,8 +82,8 @@ export async function showLoadScreen({ setup, map, land, staged = false }) {
   // A Starfighter battle's title and text are its mode's (a map with no planet of its own names none).
   const ownPlanet = db.type(setup.campaign?.planetType || map.planet);
   const brief = !land && setup.starfighterMode ? sfBriefing(setup, ownPlanet ? name : '', db.t(map.textId) || '') : null;
-  if (brief) dlg.setText('IDC_STATIC_PLANET_NAME', brief.title, colour);
-  else dlg.setText('IDC_STATIC_PLANET_NAME', `${db.t(land ? 'TEXT_PREPARE_FOR_LAND_BATTLE' : 'TEXT_PREPARE_FOR_SPACE_BATTLE')} ${name}`, colour);
+  const briefing = setup.campaign?.orbital ? 'Planetary Battle' : db.t(land ? 'TEXT_PREPARE_FOR_LAND_BATTLE' : 'TEXT_PREPARE_FOR_SPACE_BATTLE');
+  dlg.setText('IDC_STATIC_PLANET_NAME', brief ? brief.title : `${briefing} ${name}`, colour);
   if (owner) dlg.setText('IDC_STATIC_FACTION', db.t(owner.str('Text_ID')) || owner.name, colour);
   if (!skirmish) dlg.setText('IDC_STATIC_CREDIT', planet ? String(Math.round(planet.num('Planet_Credit_Value', 0))).padStart(4) : '0', white);
   dlg.setText('IDC_STATIC_NATIVE', text('Describe_Population'), white);
@@ -95,46 +98,51 @@ export async function showLoadScreen({ setup, map, land, staged = false }) {
   if (brief && skirmish) dlg.setText('IDC_STATIC', 'Briefing:');
   dlg.textList('IDC_LIST_REFERENCE', brief ? brief.text : text('Describe_History'));
 
-  if (setup.net) active.rows = playerRows(dlg, setup);
-  else
-    for (let i = 0; dlg.ctl('IDC_PLAYER_NAME_' + i); i++) {
-      dlg.show('IDC_PLAYER_NAME_' + i, false);
-      dlg.show('IDC_PROGRESS' + i, false);
-    }
-  dlg.show('IDC_PROGRESS_SOLO', !setup.net);
-  dlg.progress('IDC_PROGRESS_SOLO', 0);
+  active.rows = battleProgress(dlg, setup);
   dlg.show('IDC_BEGIN_BUTTON', false);
   return dlg;
 }
 
 export function loadProgress(frac) {
   if (!active) return;
-  active.dlg.progress('IDC_PROGRESS_SOLO', frac);
   active.rows?.mine(frac);
 }
 
-function playerRows(dlg, setup) {
-  const { session, me } = setup.net;
-  const players = setup.players.map((p, i) => ({ p, i })).filter(({ p }) => p.human);
-  const playerOf = new Map(players.flatMap(({ p, i }) => (p.peers || [p.peer]).filter(x => x !== undefined).map(peer => [peer, i])));
-  const shares = new Map();
-  const share = i => {
-    const m = shares.get(i);
-    return m && m.size ? Math.min(...m.values()) : 0;
-  };
+export function battleProgress(dlg, setup) {
   let rows = 0;
-  while (dlg.ctl('IDC_PLAYER_NAME_' + rows)) rows++;
+  while (dlg.ctl('IDC_PROGRESS' + rows)) rows++;
+  const multiplayer = setup.net && rows && setup.players.some(player => player.human);
+  dlg.show('IDC_PROGRESS_SOLO', !multiplayer);
+  if (!multiplayer) {
+    // Some battle dialogs supply only the numbered bars, even for a single player.
+    const bar = dlg.ctl('IDC_PROGRESS_SOLO') ? 'IDC_PROGRESS_SOLO' : 'IDC_PROGRESS0';
+    for (let i = 0; i < rows || dlg.ctl('IDC_PLAYER_NAME_' + i); i++) {
+      dlg.show('IDC_PLAYER_NAME_' + i, false);
+      dlg.show('IDC_PROGRESS' + i, bar === 'IDC_PROGRESS' + i);
+    }
+    dlg.progress(bar, 0);
+    return { mine: fraction => dlg.progress(bar, fraction) };
+  }
+  const { session, me } = setup.net;
+  const players = setup.players.filter(player => player.human);
+  const host = me === 0;
+  const shares = new Map();
+  const groups = players.map(player => player.peers?.length ? player.peers : [player.peer ?? me]);
+  for (const peers of groups) for (const peer of peers) shares.set(peer, 0);
   let off = 0;
   const max = () => Math.max(0, players.length - rows);
   const bars = () => {
-    for (let r = 0; r < rows && off + r < players.length; r++) dlg.progress('IDC_PROGRESS' + r, share(players[off + r].i));
+    for (let row = 0; row < rows && off + row < players.length; row++) {
+      const fraction = Math.min(...groups[off + row].map(peer => shares.get(peer)));
+      dlg.progress('IDC_PROGRESS' + row, fraction);
+    }
   };
   const draw = () => {
-    for (let r = 0; r < rows; r++) {
-      const e = players[off + r];
-      dlg.show('IDC_PLAYER_NAME_' + r, !!e);
-      dlg.show('IDC_PROGRESS' + r, !!e);
-      if (e) dlg.setText('IDC_PLAYER_NAME_' + r, e.p.name || '');
+    for (let row = 0; row < rows; row++) {
+      const player = players[off + row];
+      dlg.show('IDC_PLAYER_NAME_' + row, !!player);
+      dlg.show('IDC_PROGRESS' + row, !!player);
+      if (player) dlg.setText('IDC_PLAYER_NAME_' + row, player.name || '');
     }
     bars();
     if (up) {
@@ -204,29 +212,38 @@ function playerRows(dlg, setup) {
   }
   draw();
 
-  const set = (peer, f) => {
-    const i = playerOf.get(peer);
-    if (i === undefined || !Number.isFinite(f)) return;
-    if (!shares.has(i)) shares.set(i, new Map());
-    shares.get(i).set(peer, Math.max(0, Math.min(1, f)));
+  const set = (peer, fraction) => {
+    if (!shares.has(peer) || !Number.isFinite(fraction) || fraction > 1 || fraction <= shares.get(peer)) return false;
+    shares.set(peer, fraction);
     bars();
+    return true;
   };
-  const unhook = session.on('message', (from, m) => {
-    if (m?.k !== 'loadp') return;
-    if (session.host) {
-      set(from, m.f);
-      session.broadcast({ k: 'loadp', p: from, f: m.f }, from);
-    } else if (from === 0) set(m.p, m.f);
+  // Dialogs open at different times. Catch up in either order, including clients
+  // already waiting at the start of the battle when the host opens the dialog.
+  const unhook = session.on('message', (from, message) => {
+    if (message?.k === 'loadQuery') {
+      if (host) {
+        for (const [peer, fraction] of shares)
+          if (fraction > 0) session.send(from, { k: 'loadp', p: peer, f: fraction });
+      } else if (from === 0 && shares.has(me)) session.send(0, { k: 'loadp', f: shares.get(me) });
+      return;
+    }
+    if (message?.k !== 'loadp') return;
+    if (host) {
+      if (set(from, message.f)) session.broadcast({ k: 'loadp', p: from, f: message.f }, from);
+    } else if (from === 0) set(message.p, message.f);
   });
+  if (host) session.broadcast({ k: 'loadQuery' });
+  else session.send(0, { k: 'loadQuery' });
   let said = -1;
   return {
-    mine(f) {
-      set(me, f);
-      const step = Math.floor(f * 50);
+    mine(fraction) {
+      if (!set(me, fraction)) return;
+      const step = Math.floor(fraction * 50);
       if (step === said) return;
       said = step;
-      if (session.host) session.broadcast({ k: 'loadp', p: me, f });
-      else session.send(0, { k: 'loadp', f });
+      if (host) session.broadcast({ k: 'loadp', p: me, f: fraction });
+      else session.send(0, { k: 'loadp', f: fraction });
     },
     close() {
       unhook();
@@ -243,13 +260,70 @@ export function dropLoadScreen() {
   screen.dlg.close();
 }
 
+// A line under the loading bars about who the battle is waiting for, and the host's button to go on without them.
+// Without the dialog it goes in the plain loading text.
+export function showLoadWait(text, skip = null) {
+  const dlg = active?.dlg;
+  if (!dlg) {
+    const t = document.getElementById('loadText');
+    if (t && text) t.textContent = text;
+    let b = document.getElementById('loadSkip');
+    if (skip && t && !b) {
+      b = document.createElement('button');
+      b.id = 'loadSkip';
+      b.textContent = 'Continue without them';
+      t.after(b);
+    }
+    if (b) {
+      b.hidden = !skip;
+      b.onclick = skip;
+    }
+    return;
+  }
+  let w = active.wait;
+  if (!w) {
+    const like = dlg.ctl('IDC_BEGIN_BUTTON'),
+      left = like ? parseFloat(like.style.left) : 0,
+      top = like ? parseFloat(like.style.top) : 0,
+      width = like ? parseFloat(like.style.width) : 0;
+    const line = document.createElement('div');
+    line.className = 'dlg-txt load-wait';
+    line.style.cssText = `position:absolute;right:${dlg.el.offsetWidth - left - width}px;top:${top - 26 * dlg.kx}px;width:${560 * dlg.kx}px;text-align:right;font-size:13px;color:#c8b46a;text-shadow:0 0 3px #000`;
+    dlg.el.appendChild(line);
+    // the begin button's twin, so it takes the dialog's own button art and lettering
+    let button = null;
+    if (like) {
+      const wide = Math.max(width, 240 * dlg.kx);
+      button = dlg.clone('IDC_BEGIN_BUTTON', 'IDC_LOAD_SKIP', left + width - wide);
+      if (button) {
+        button.style.width = wide + 'px';
+        dlg.setText('IDC_LOAD_SKIP', 'Continue without them');
+        dlg.on('IDC_LOAD_SKIP', () => w.skip?.());
+      }
+    }
+    w = active.wait = { line, button };
+  }
+  w.line.textContent = text || '';
+  w.line.hidden = !text;
+  w.skip = skip
+    ? () => {
+        w.skip = null;
+        if (w.button) dlg.show('IDC_LOAD_SKIP', false);
+        skip();
+      }
+    : null;
+  if (w.button) dlg.show('IDC_LOAD_SKIP', !!skip);
+}
+
 export async function endLoadScreen({ direct = false, hold = () => {}, unlock = () => {} } = {}) {
   const screen = active;
   if (!screen) return;
   const { dlg } = screen;
-  dlg.progress('IDC_PROGRESS_SOLO', 1);
+  screen.wait?.line.remove();
+  screen.wait?.button?.remove();
+  screen.wait = null;
   screen.rows?.mine(1);
-  screen.rows?.close();
+  screen.rows?.close?.();
   if (!direct) {
     dlg.show('IDC_BEGIN_BUTTON', true);
     window.game?.audio?.play?.('GUI_Text_Hint_SFX');
@@ -271,6 +345,8 @@ export async function endLoadScreen({ direct = false, hold = () => {}, unlock = 
     unlock();
     hold(false);
   }
+  // Keep the loading art over the linked battle until its first full-size paint.
+  if (window.game?.setup?.linkedTactical) await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   if (active === screen) active = null;
   dlg.close();
 }

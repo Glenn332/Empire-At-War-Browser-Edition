@@ -18,6 +18,7 @@ let SX: usize = 0,
   SSD: usize = 0,
   SR: usize = 0,
   SF: usize = 0;
+let forwardOffset: usize = 0, lateralOffset: usize = 0;
 let TX: usize = 0,
   TY: usize = 0,
   TDX: usize = 0,
@@ -113,6 +114,8 @@ export function setup(table: usize, hmask: i32, cap: i32): void {
   SLIST = <usize>ii(table, 35);
   SSTAMP = <usize>ii(table, 36);
   SCAND = <usize>ii(table, 37);
+  forwardOffset = <usize>ii(table, 38);
+  lateralOffset = <usize>ii(table, 39);
   HMASK = hmask;
   CAP = cap;
 }
@@ -133,7 +136,7 @@ let nStill: i32 = 0,
   gw: i32 = 0,
   gh: i32 = 0,
   B: i32 = 0;
-let TS: f64 = 0,
+let frameSeconds: f64 = 0,
   TB: f64 = 0,
   TCELL: f64 = 0,
   wminx: f64 = 0,
@@ -161,7 +164,9 @@ function touch(
   ex0: f64,
   ey0: f64,
   ex1: f64,
-  ey1: f64
+  ey1: f64,
+  enter: f64 = 0,
+  leave: f64 = 1
 ): bool {
   const px = ax - ex0,
     py = ay - ey0,
@@ -173,26 +178,30 @@ function touch(
   if (d1 == 0) d1 = 1;
   const R0 = reach(eax, esd, edx, edy, px / d0, py / d0) + reach(qax, qsd, qdx, qdy, px / d0, py / d0);
   const R1 = reach(eax, esd, edx, edy, qx / d1, qy / d1) + reach(qax, qsd, qdx, qdy, qx / d1, qy / d1);
-  const c = px * px + py * py - R0 * R0;
-  if (c <= 0) return true;
-  const vx = qx - px,
-    vy = qy - py,
-    dR = R1 - R0;
-  const a = vx * vx + vy * vy - dR * dR,
-    b = 2 * (px * vx + py * vy - R0 * dR);
-  if (a + b + c <= 0) return true;
-  if (a > 0) {
-    const t = -b / (2 * a);
-    if (t > 0 && t < 1 && c - (b * b) / (4 * a) <= 0) return true;
-  }
-  return false;
+  // The full interval determines directional reach. Only the relative
+  // motion is clipped to the time spent on this part of the route.
+  const startX = px - (ex1 - ex0) * enter, startY = py - (ey1 - ey0) * enter;
+  const velocityX = bx - ax - (ex1 - ex0) * (leave - enter);
+  const velocityY = by - ay - (ey1 - ey0) * (leave - enter);
+  const change = R1 - R0;
+  const c = startX * startX + startY * startY - R0 * R0;
+  if (c < 0) return true;
+  const a = velocityX * velocityX + velocityY * velocityY - change * change;
+  const b = 2 * (startX * velocityX + startY * velocityY - R0 * change);
+  const end = a + b + c;
+  if (a === 0) return c <= 0 || end <= 0;
+  if (end < 0) return true;
+  if (a < 0) return false;
+  // A single tangency has no interval inside the footprint.
+  return b * b > 4 * a * c && (c === 0 || end === 0 || (b < 0 && -b < 2 * a));
 }
 
 function stillBits(i: i32, qdx: f64, qdy: f64, ax: f64, ay: f64, bx: f64, by: f64): i32 {
-  const field = f(SF, i) != 0;
+  const obstacle = f(SF, i);
+  const field = obstacle == 1;
   const ex = f(SX, i),
     ey = f(SY, i),
-    R = (field ? qr : sqr) + f(SR, i);
+    R = (obstacle == 2 ? sqr : qr) + f(SR, i);
   const px = ax - ex,
     py = ay - ey,
     vx = bx - ax,
@@ -207,7 +216,7 @@ function stillBits(i: i32, qdx: f64, qdy: f64, ax: f64, ay: f64, bx: f64, by: f6
   if (field) hit = touch(qdx, qdy, ax, ay, bx, by, f(SAX, i), f(SSD, i), 1, 0, ex, ey, ex, ey);
   else {
     const keep = qsd;
-    qsd = sqsd;
+    if (obstacle == 2) qsd = sqsd;
     hit = touch(qdx, qdy, ax, ay, bx, by, f(SAX, i), f(SSD, i), f(SDX, i), f(SDY, i), ex, ey, ex, ey);
     qsd = keep;
   }
@@ -232,7 +241,7 @@ function readStillGrid(): void {
   sminy = f(P, 74);
 }
 
-function sweep(ax: f64, ay: f64, bx: f64, by: f64, t0: f64, t1: f64): i32 {
+function sweep(ax: f64, ay: f64, bx: f64, by: f64, t0: f64, t1: f64, costOnly: bool = false): i32 {
   let bits: i32 = 0;
   let qdx = bx - ax,
     qdy = by - ay;
@@ -263,6 +272,13 @@ function sweep(ax: f64, ay: f64, bx: f64, by: f64, t0: f64, t1: f64): i32 {
           const i = ii(SLIST, j);
           if (ii(SSTAMP, i) == run) continue;
           is(SSTAMP, i, run);
+          // Search costs only distinguish a blocked step from a penalized
+          // step. A hard blocker settles the result in any visitation order.
+          if (costOnly) {
+            bits |= stillBits(i, qdx, qdy, ax, ay, bx, by);
+            if (bits & hardMask) return bits;
+            continue;
+          }
           let at = n++;
           while (at > 0 && ii(SCAND, at - 1) > i) {
             is(SCAND, at, ii(SCAND, at - 1));
@@ -280,26 +296,39 @@ function sweep(ax: f64, ay: f64, bx: f64, by: f64, t0: f64, t1: f64): i32 {
       bits |= stillBits(i, qdx, qdy, ax, ay, bx, by);
       if (bits & STILL) break;
     }
-  const run = ++irun;
+  if (!nT || (costOnly && (bits & hardMask) != 0)) return bits;
+  const intervalAge = f(P, 69);
+  t0 += intervalAge;
+  t1 += intervalAge;
+  if (t0 < 0 || t1 < t0) return bits;
+  const interval = TB;
   let b0 = <i32>Math.floor(t0 / TB);
-  if (b0 < 0) b0 = 0;
+  if (b0 >= B) b0 = B - 1;
   let b1 = <i32>Math.floor(t1 / TB);
   if (b1 > B - 1) b1 = B - 1;
-  let c0 = <i32>Math.floor((minx - wminx) / TCELL) + 1;
-  if (c0 < 0) c0 = 0;
-  let c1 = <i32>Math.floor((maxx - wminx) / TCELL) + 1;
-  if (c1 > gw - 1) c1 = gw - 1;
-  let r0 = <i32>Math.floor((miny - wminy) / TCELL) + 1;
-  if (r0 < 0) r0 = 0;
-  let r1 = <i32>Math.floor((maxy - wminy) / TCELL) + 1;
-  if (r1 > gh - 1) r1 = gh - 1;
-  const j0f = Math.min(<f64>(S - 1), t0 / TS),
-    j1f = Math.min(<f64>(S - 1), t1 / TS);
-  const ja = <i32>Math.floor(j0f),
-    fa = j0f - <f64>ja,
-    jb = <i32>Math.floor(j1f),
-    fb = j1f - <f64>jb;
-  for (let b = b0; b <= b1; b++)
+  // Split a long step at tracking boundaries. The same ship can move in
+  // one interval and be parked in the next, so deduplicate per interval.
+  const duration = t1 - t0;
+  for (let b = b0; b <= b1; b++) {
+    const start = b * interval;
+    const first = b === b0 ? t0 : start + frameSeconds;
+    if (first > t1) break;
+    const last = Math.min(t1, start + interval);
+    const from = duration > 0 ? (first - t0) / duration : 0;
+    const to = duration > 0 ? (last - t0) / duration : 1;
+    const startX = ax + (bx - ax) * from, startY = ay + (by - ay) * from;
+    const endX = ax + (bx - ax) * to, endY = ay + (by - ay) * to;
+    let c0 = <i32>Math.floor((Math.min(startX, endX) - qr - wminx) / TCELL) + 1;
+    if (c0 < 0) c0 = 0;
+    let c1 = <i32>Math.floor((Math.max(startX, endX) + qr - wminx) / TCELL) + 1;
+    if (c1 > gw - 1) c1 = gw - 1;
+    let r0 = <i32>Math.floor((Math.min(startY, endY) - qr - wminy) / TCELL) + 1;
+    if (r0 < 0) r0 = 0;
+    let r1 = <i32>Math.floor((Math.max(startY, endY) + qr - wminy) / TCELL) + 1;
+    if (r1 > gh - 1) r1 = gh - 1;
+    const enter = Math.min(1, Math.max(0, (t0 - start) / interval)), leave = Math.min(1, (t1 - start) / interval);
+    const run = ++irun;
+    let hit: i32 = 0;
     for (let cy = r0; cy <= r1; cy++)
       for (let cx = c0; cx <= c1; cx++) {
         const c = (b * gh + cy) * gw + cx;
@@ -307,33 +336,36 @@ function sweep(ax: f64, ay: f64, bx: f64, by: f64, t0: f64, t1: f64): i32 {
           const k = ii(TLIST, i);
           if (ii(TSTAMP, k) == run) continue;
           is(TSTAMP, k, run);
-          const oa = k * S + ja,
-            ob = k * S + jb,
-            na = ja < S - 1 ? oa + 1 : oa,
-            nb = jb < S - 1 ? ob + 1 : ob;
-          const xa = <f64>g32(TX, oa),
-            ya = <f64>g32(TY, oa),
-            xb = <f64>g32(TX, ob),
-            yb = <f64>g32(TY, ob);
-          const ex0 = xa + (<f64>g32(TX, na) - xa) * fa,
-            ey0 = ya + (<f64>g32(TY, na) - ya) * fa;
-          const ex1 = xb + (<f64>g32(TX, nb) - xb) * fb,
-            ey1 = yb + (<f64>g32(TY, nb) - yb) * fb;
-          const px = ax - ex0,
-            py = ay - ey0,
-            vx = bx - ex1 - px,
-            vy = by - ey1 - py,
-            vv = vx * vx + vy * vy;
-          let t = vv > 1e-9 ? -(px * vx + py * vy) / vv : 0.0;
-          t = t < 0 ? 0 : t > 1 ? 1 : t;
-          const R = qr + f(TR, k),
-            cxx = px + vx * t,
-            cyy = py + vy * t;
-          if (cxx * cxx + cyy * cyy > R * R) continue;
-          if (touch(qdx, qdy, ax, ay, bx, by, f(TAX, k), f(TSD, k), <f64>g32(TDX, ob), <f64>g32(TDY, ob), ex0, ey0, ex1, ey1))
-            return bits | MOVING;
+          const previous = k * S + b, current = previous + 1;
+          let x = <f64>g32(TX, previous), y = <f64>g32(TY, previous);
+          const dx = <f64>g32(TX, current) - x, dy = <f64>g32(TY, current) - y;
+          const stationary = dx === 0 && dy === 0;
+          const kind = stationary ? STILL : MOVING;
+          if (hit & kind) continue;
+          if (forwardOffset) {
+            const forward = f(forwardOffset, k), lateral = f(lateralOffset, k);
+            const facingX = <f64>g32(TDX, current), facingY = <f64>g32(TDY, current);
+            x = x + forward * facingX - lateral * facingY;
+            y = y + forward * facingY + lateral * facingX;
+          }
+          const ex0 = x + dx * enter, ey0 = y + dy * enter;
+          const ex1 = x + dx * leave, ey1 = y + dy * leave;
+          const px = startX - ex0, py = startY - ey0;
+          const vx = endX - ex1 - px, vy = endY - ey1 - py;
+          const squared = vx * vx + vy * vy;
+          const fraction = squared > 1e-9 ? Math.max(0, Math.min(1, -(px * vx + py * vy) / squared)) : 0;
+          const reach = qr + f(TR, k);
+          const closestX = px + vx * fraction, closestY = py + vy * fraction;
+          if (closestX * closestX + closestY * closestY > reach * reach) continue;
+          if (touch(qdx, qdy, startX, startY, endX, endY, f(TAX, k), f(TSD, k), <f64>g32(TDX, current), <f64>g32(TDY, current), x, y, x + dx, y + dy, enter, leave)) {
+            if (costOnly && stationary) return bits | STILL;
+            hit |= kind;
+            if (hit === (STILL | MOVING)) return bits | hit;
+          }
         }
       }
+    if (hit) return bits | hit;
+  }
   return bits;
 }
 
@@ -489,7 +521,9 @@ function heapPop(): i32 {
   return top;
 }
 @inline function slotOf(key: i32): i32 {
-  let i = <i32>((<u32>key * 0x9e3779b1) & (<u32>HMASK));
+  // The high bits hold the X coordinate. Mix them in before masking.
+  const mixed = key * <i32>0x9e3779b1;
+  let i = (mixed ^ (mixed >>> 16)) & HMASK;
   while (ii(HGEN, i) == gen && ii(HKEY, i) != key) i = (i + 1) & HMASK;
   return i;
 }
@@ -505,8 +539,20 @@ function add(n: i32, op: i32, x: f64, y: f64, h: f64, dt: f64, s: f64, mult: f64
     if (mapped && (jump || from > nearOff)) return;
     cost *= offMap;
   }
+  // A collision can only raise a nonnegative cost when the multiplier
+  // is at least one. Discard already dominated states before sweeping.
+  let key: i32 = -1, slot: i32 = -1;
+  const parentCost = f(NG, n);
+  if (op == 0 || op == 2 || op == 3 || op == 4) {
+    const headingBin = <i32>Math.floor(((((h % TAU) + TAU) % TAU) / TAU) * <f64>N);
+    key = ((<i32>Math.floor((x - ux) / cell) + 2048) * 4096 + (<i32>Math.floor((y - uy) / cell) + 2048)) * 64 + headingBin;
+    slot = slotOf(key);
+    if (op != 4 && ii(HGEN, slot) == gen) {
+      if (ii(HSHUT, slot) || (shipCost >= 1 && cost >= 0 && f(HVAL, slot) <= parentCost + cost)) return;
+    }
+  }
   const t0 = f(NT, n),
-    bits = sweep(sx, sy, x, y, t0, t0 + dt);
+    bits = sweep(sx, sy, x, y, t0, t0 + dt, true);
   if (bits & hardMask) {
     if (jump || from > near) {
       if (op == 4) op4hard++;
@@ -515,21 +561,16 @@ function add(n: i32, op: i32, x: f64, y: f64, h: f64, dt: f64, s: f64, mult: f64
   }
   if (op == 4) op4++;
   if (bits) cost *= shipCost;
-  const gg = f(NG, n) + cost;
-  let key: i32 = -1;
-  if (op == 0 || op == 2 || op == 3 || op == 4) {
-    const hb = <i32>Math.floor(((((h % TAU) + TAU) % TAU) / TAU) * <f64>N);
-    key = ((<i32>Math.floor((x - ux) / cell) + 2048) * 4096 + (<i32>Math.floor((y - uy) / cell) + 2048)) * 64 + hb;
-    const sl = slotOf(key);
-    if (ii(HGEN, sl) == gen) {
-      if (ii(HSHUT, sl) || f(HVAL, sl) <= gg) return;
-      fs(HVAL, sl, gg);
+  const gg = parentCost + cost;
+  if (slot >= 0) {
+    if (ii(HGEN, slot) == gen) {
+      if (ii(HSHUT, slot) || f(HVAL, slot) <= gg) return;
     } else {
-      is(HGEN, sl, gen);
-      is(HKEY, sl, key);
-      fs(HVAL, sl, gg);
-      is(HSHUT, sl, 0);
+      is(HGEN, slot, gen);
+      is(HKEY, slot, key);
+      is(HSHUT, slot, 0);
     }
+    fs(HVAL, slot, gg);
   }
   if (count >= CAP) return;
   pushed++;
@@ -568,7 +609,7 @@ export function search(): i32 {
   gw = <i32>f(P, 11);
   gh = <i32>f(P, 12);
   B = <i32>f(P, 13);
-  TS = f(P, 14);
+  frameSeconds = f(P, 14);
   TB = f(P, 15);
   TCELL = f(P, 16);
   wminx = f(P, 17);
@@ -671,8 +712,8 @@ export function search(): i32 {
         is(HSHUT, sl, 1);
       }
     }
-    const full = Math.abs(ns - v) < 1e-3,
-      isSlow = Math.abs(ns - slow) < 1e-3,
+    const full = Math.abs(ns - v) < acc / 30,
+      isSlow = Math.abs(ns - slow) < acc / 30,
       ch = jcos(nh),
       sh = jsin(nh);
     if (nop == 6) {
@@ -693,7 +734,7 @@ export function search(): i32 {
       }
       continue;
     }
-    if (nop == 1) add(n, 4, gx, gy, jatan2(gy - ny, gx - nx), dGoal / v, v, 0.98);
+    if (nop == 1) add(n, 4, gx, gy, nh, dGoal / v, v, 0.98);
     if (full) {
       const L = Math.min(dGoal, step);
       if (L > 1) add(n, 0, nx + ch * L, ny + sh * L, nh, L / v, v, 1);
@@ -713,11 +754,23 @@ export function search(): i32 {
           faceJump(n, 15 + side, nx, ny, nh, ns);
         }
       } else if (Math.abs(phi) <= th && nop != 1) {
-        const a = Math.abs(phi),
-          sg: f64 = phi > 0 ? 1 : phi < 0 ? -1 : 1,
-          fw = rr * jsin(a),
-          sd = rr * (1 - jcos(a)) * sg;
-        add(n, 1, nx + ch * fw - sh * sd, ny + sh * fw + ch * sd, nh + phi, a / om, v, 0.99);
+        // Leave the turning circle on the tangent to the goal. A point inside
+        // the circle cannot be reached with this turn and a straight leg.
+        const side: f64 = phi < 0 ? -1 : 1;
+        const offsetX = gx - (nx - sh * rr * side);
+        const offsetY = gy - (ny + ch * rr * side);
+        const square = offsetX * offsetX + offsetY * offsetY - rr * rr;
+        if (square > 0) {
+          const straight = Math.sqrt(square);
+          const forwardX = offsetX * straight - side * rr * offsetY;
+          const forwardY = offsetY * straight + side * rr * offsetX;
+          const scale = straight / (square + rr * rr);
+          const heading = phi === 0 ? nh : jatan2(forwardY, forwardX);
+          const angle = Math.abs(wrap(heading - nh));
+          const x = phi === 0 ? nx : gx - scale * forwardX;
+          const y = phi === 0 ? ny : gy - scale * forwardY;
+          add(n, 1, x, y, heading, angle / om, v, 0.99);
+        }
       }
       const tm = 1 + 0.5 / Math.max(1, dGoal / 400);
       add(n, 2, nx + ch * arcF - sh * arcS, ny + sh * arcF + ch * arcS, nh + th, arcT, v, tm);
@@ -725,8 +778,9 @@ export function search(): i32 {
       const dd = (v * v - slow * slow) / (2 * dec);
       add(n, 6, nx + ch * dd, ny + sh * dd, nh, (v - slow) / dec, slow, 1);
     } else {
-      const dd = Math.max(0, (v * v - ns * ns) / (2 * acc));
-      add(n, 5, nx + ch * dd, ny + sh * dd, nh, Math.max(FRAME, (v - ns) / acc), v, 1);
+      const rate = ns > v ? dec : acc;
+      const distance = Math.abs(v * v - ns * ns) / (2 * rate);
+      add(n, 5, nx + ch * distance, ny + sh * distance, nh, Math.abs(v - ns) / rate, v, 1);
     }
     if (n == 0) {
       if (nTurns > 0) add(n, 8, nx, ny, turn0, Math.abs(wrap(turn0 - nh)) / om, 0, 1);
@@ -759,7 +813,7 @@ export function sweepOnly(ax: f64, ay: f64, bx: f64, by: f64, t0: f64, t1: f64):
   gw = <i32>f(P, 11);
   gh = <i32>f(P, 12);
   B = <i32>f(P, 13);
-  TS = f(P, 14);
+  frameSeconds = f(P, 14);
   TB = f(P, 15);
   TCELL = f(P, 16);
   wminx = f(P, 17);

@@ -1,7 +1,8 @@
 import * as THREE from 'three';
+import { lockMouse } from '../rawmouse.js';
 import { db, spawnList } from '../gamedata.js';
 import { heightAt } from './terrain.js';
-import { buildsFor, costOf, inCategory, isUpgrade, missingFor, isHeroCompany, animReady, animClip, turretWalker } from './land.js';
+import { buildsFor, costOf, inCategory, isUpgrade, missingFor, isHeroCompany, animReady, animClip, turretWalker, airborne } from './land.js';
 import { AnimState } from '../ala.js';
 import { setParticleDepth } from '../particles.js';
 import { PostFX } from './post.js';
@@ -14,11 +15,13 @@ import { iconUrl } from '../icons.js';
 import { simRandom } from './simrandom.js';
 import { settlePose } from './posecache.js';
 import { MOD } from './combatmods.js';
+import { GroundTactics } from './groundtactics.js';
 import { categoryOf, CAT } from './projflight.js';
 import { weaponFireSound } from './weaponswap.js';
 import { pressed, held, keysOf, keyName } from './keybinds.js';
 import { canGarrison, putInside, ungarrison } from './landbase.js';
 import { Overlord } from './overlord.js';
+import { PlanetaryDeploy } from './planetarydeploy.js';
 import { ShuttleWaves } from './shuttle.js';
 import { isSpawner, sideTech } from './landgarrison.js';
 import { eawSkin } from './eawskin.js';
@@ -27,12 +30,13 @@ import { thiefOut } from './landabilities.js';
 import { SoldierRig, ROLL_TIME, rollTravel } from './soldierrig.js';
 import { Ragdolls, RAG } from './ragdoll.js';
 import { DigMesh, craterFor } from './terraindig.js';
-import { SkyWar, skyShipsPerType, noSkyShipsInConquest } from './skywar.js';
+import { SkyWar } from './skywar.js';
 import { battlefrontResolveAllowed, resolveLandSkirmish, refusalText } from './battlefrontresolve.js';
 import { LaserBatch } from './laser.js';
 import { groundKind } from './landdecals.js';
 import { Wrecks, WRECK } from './landwreck.js';
 import { poseOf } from './skybattle.js';
+import { OrbitLink, orbitalWanted, orbitalPlayable } from './orbitlink.js';
 
 // a seeded random source (the same numbers for the same seed on every screen)
 function seededRandom(seed) {
@@ -101,6 +105,9 @@ const REACH = 1600,
   BOT_TICK = 0.25,
   LIGHT_HIT = 14,
   AIR = { slow: 0.35, cruise: 0.7, accel: 0.8, floor: 12, ceil: 380, climb: 0.9, lift: 0.6, roll: 0.9, look: 60 },
+  // setting a craft down (see touchDown): braking (times the fliers' acceleration), sinking (units/s, at least, and
+  // the share of the height left per second), and the speed it counts as stopped under
+  TOUCH = { brake: 1.6, sink: 40, ease: 1.2, still: 4 },
   RADAR = { size: 170, range: 900 },
   // Aiming down the sights is slow; firing from the hip keeps most of the pace.
   ADS_SPEED = 0.55,
@@ -125,7 +132,7 @@ const REACH = 1600,
   LOW_TICKETS = 0.2,
   PAD_TOPS = { cell: 10, kinds: /(Build|Outpost|Mineral_Processor)_Pad/i, inset: 3, maxUp: 24 },
   INCOME_PER_MIN = 2000,
-  BOT_RESPAWN = { delay: 10, perTick: 3, vehicle: 0.12, maxVehicles: 6 },
+  BOT_RESPAWN = { delay: 10, perTick: 3, vehicle: 0.12 },
   // Both sides field specialists (any foot class well above the side's basic trooper in cost) at the same
   // rate, and vehicles by tier at the same odds: light, medium and heavy by cost per unit.
   SPECIALIST = { share: 0.2, basic: 1.6 },
@@ -209,19 +216,17 @@ const REACH = 1600,
   TICKETS = { start: 150, foot: 1, vehicle: 2, bleed: 5 },
   AIM_PITCH = { chest: 0.35, arms: 0.65, raise: 0.45, min: -1, max: 1.1 },
   SPREAD_OUT = { far: 120, min: 10, max: 55 },
-  HOP = { min: 40, max: 70, every: [5, 8] },
-  CALM = { blind: 1, end: 1.5, stop: 60 },
+  CALM = { end: 1.5, stop: 60 },
   SEP = { gap: 1.7, min: 11, speed: 20 },
-  COVER = { health: 0.55, hurt: 2, ring: [35, 60, 90], hold: [3, 5.5] },
   SKILL = {
-    easy: { strafe: 0.1, cover: 0.3, aim: 1.5, react: [0.45, 0.8] },
-    normal: { strafe: 0.2, cover: 0.6, aim: 1, react: [0.25, 0.6] },
-    hard: { strafe: 0.3, cover: 0.85, aim: 0.7, react: [0.18, 0.4] }
+    easy: { cover: 0.3, aim: 1.5, react: [0.45, 0.8] },
+    normal: { cover: 0.6, aim: 1, react: [0.25, 0.6] },
+    hard: { cover: 0.85, aim: 0.7, react: [0.18, 0.4] }
   },
-  TEAM = { size: 4, join: 450, tick: 2, bound: 260, swap: 4, slot: 24, follow: 45, hop: [40, 75], guard: 350, look: 300, reroute: 80, routeAge: 12, offRoute: 140 },
+  TEAM = { size: 4, join: 450, tick: 2, bound: 260, slot: 24, follow: 45, look: 300, reroute: 80, routeAge: 12, offRoute: 140 },
   SUPP = { near: 26, add: 0.3, decay: 2.5, cover: 0.55, aim: 2 },
   ACC = { base: 0.012, tSpeed: 60, own: 40, settle: 0.35, settleT: 2.5 },
-  VEH = { bail: 0.2, halt: 2.5, gap: 2, fast: 160, overshoot: 180, run: 5, within: 0.85 },
+  VEH = { bail: 0.2 },
   // A bot-flown gunship's attack runs: a new run every few seconds while idle, aimed past the target so it
   // overflies it and turns back rather than hovering on top.
   FLY_RUN = { every: 4, past: 250, reach: 2500 },
@@ -521,6 +526,7 @@ const SHOOTER_CSS = `
 .sh-stat .sh-meter { flex: 1 1 auto; height: calc(4px * var(--eaw-k, 1)); }
 .sh-foot { display: flex; align-items: center; justify-content: flex-end; gap: calc(10px * var(--eaw-k, 1)); margin-top: auto; padding-top: calc(14px * var(--eaw-k, 1)); }
 .sh-status { flex: 1 1 auto; min-width: 0; font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .12em; text-transform: uppercase; color: var(--sh-dim); }
+.sh-tip.sh-warn { color: var(--sh-enemy-soft, #ff7a64); }
 .sh-go { min-width: calc(150px * var(--eaw-k, 1)); }
 .sh-board { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); z-index: 65; min-width: calc(500px * var(--eaw-k, 1)); display: none; pointer-events: none; }
 .sh-board .sh-title { margin-bottom: 12px; }
@@ -558,6 +564,7 @@ const _fwd = new THREE.Vector3(),
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 
 export const shooterWanted = setup =>
+  !setup.orbitalRTS &&
   setup.mode === 'land' &&
   !setup.net &&
   !setup.campaign?.linked &&
@@ -565,7 +572,7 @@ export const shooterWanted = setup =>
   !setup.restore &&
   (!setup.benchmark || new URLSearchParams(location.search).has('shooter')) &&
   !setup.spectate &&
-  (new URLSearchParams(location.search).has('shooter') || !!globalThis.shooterMode || !!setup.shooter);
+  (new URLSearchParams(location.search).has('shooter') || !!setup.shooter);
 
 export class Shooter {
   constructor(game) {
@@ -611,6 +618,7 @@ export class Shooter {
     this.headUntil = 0;
     this.hurtMarks = [];
     this.bots = new Map();
+    this.tactics = new GroundTactics(this);
     this.offsets = new Map();
     this.raw = false;
     this.botAt = 0;
@@ -627,8 +635,6 @@ export class Shooter {
     const tk = new URLSearchParams(location.search).get('tickets');
     this.ticketStart = Math.max(1, parseInt(tk, 10) || (+globalThis.shooterTickets >= 50 ? Math.round(+globalThis.shooterTickets) : TICKETS.start));
     this.tickets = game.setup.benchmark ? null : game.factions.map(() => this.ticketStart);
-    // the host's sky (Tweaks, Sky ships per type) goes out with the setup, so every screen flies the same one
-    if (game.setup.shooterNet && game.setup.shooterNet.role !== 'client' && game.setup.skyShips === undefined) game.setup.skyShips = skyShipsPerType(game);
     this.conquest = game.setup.campaign ? { ready: false, pools: new Map(), byUnit: new WeakMap(), crewed: new WeakSet() } : null;
     this.bleedAt = 0;
     this.ticketEl = null;
@@ -957,13 +963,13 @@ export class Shooter {
     // are trimmed like any others.
     if (this.isDummy(m.type)) return false;
     if (m.foot) {
-      const queued = this.noFootClass[q.side] ? 0 : this.respawns[q.side]?.length || 0;
+      const queued = this.conquest || this.noFootClass[q.side] ? 0 : this.respawns[q.side]?.length || 0;
       if (this.popUsed(q.side) + (this.spawningN[q.side] || 0) + queued <= this.fieldCap(q.side)) return false;
     } else {
       if (this.conquest || (m.kind !== 'VEHICLE' && m.kind !== 'AIR')) return false;
       let n = 0;
       for (const u of w.units) if (!u.dead && !u.gone && u.side === q.side && !u.foot && !u.structure && u.speed > 0 && (u.kind === 'VEHICLE' || u.kind === 'AIR') && !u.squad?.native) n++;
-      if (n <= BOT_RESPAWN.maxVehicles) return false;
+      if (n <= this.vehicleCap()) return false;
     }
     this.discard(q);
     return true;
@@ -1042,7 +1048,7 @@ export class Shooter {
     q.members.length = 0;
   }
 
-  respawnDelay(side) {
+  botRespawnDelay(side) {
     const w = this.world;
     let own = 0,
       foe = 0;
@@ -1094,6 +1100,7 @@ export class Shooter {
     else {
       const g = heightAt(w.terrain, u.x, u.y) + Math.min(u.lift || 0, 6);
       u.z = u.z > g ? Math.max(g, u.z - 50 * dt) : g;
+      u.grounded = u.z <= g + 0.5;
     }
     u.holder.position.set(u.x, u.y, u.z);
     u.holder.rotation.z = u.heading + Math.PI / 2;
@@ -1101,7 +1108,8 @@ export class Shooter {
   }
 
   pilotStep(u, dt) {
-    if (u.pilot === this.A) return this.airStep(u, dt);
+    // (a craft with handling of its own, e.g. one flown down from a space battle, see orbitflight.js, flies by it)
+    if (u.pilot === this.A) return u.handling && !this.A.land ? u.handling.step(u, dt, this) : this.airStep(u, dt);
     const w = this.world,
       P = u.pilot;
     u.path.length = 0;
@@ -1282,8 +1290,9 @@ export class Shooter {
         seen.set(k, e);
         out.push(e);
       }
-      const n = String(g.factions[s] || 'Side ' + s);
-      if (!e.names.includes(n)) e.names.push(n);
+      const faction = db.faction(g.factions[s]);
+      const displayName = (faction && db.t(faction.str('Text_ID'))) || g.factions[s] || 'Side ' + s;
+      if (!e.names.includes(displayName)) e.names.push(displayName);
       if (s === this.me) e.mine = true;
     }
     for (const e of out) e.label = e.names.join(' / ');
@@ -1324,24 +1333,45 @@ export class Shooter {
     return out;
   }
 
+  addCompanyPool(gid, type, side) {
+    if (!type || isHeroCompany(type)) return false;
+    const infantry = this.leafTypes(type).filter(unit =>
+      walksFoot(unit) && !inCategory(unit, 'HERO') && !inCategory(unit, 'STRUCTURE') &&
+      unit.tag !== 'GroundStructure' && !unit.bool('Is_Named_Hero')
+    );
+    if (!infantry.length) return false;
+    const units = infantry.map(unit => this.isDummy(unit) ? this.realOf(unit) || unit : unit);
+    const size = this.nominalSoldiers(type);
+    this.conquest.pools.set(gid, {
+      gid, side, type, units, dummy: this.isDummy(infantry[0]) ? infantry[0] : null,
+      lives: Math.round(size * this.conquestMult()), size, alive: 0, pending: 0
+    });
+    return true;
+  }
+
+  trainCompany(gid, type, side) {
+    if (!this.conquest?.ready || !this.addCompanyPool(gid, type, side)) return false;
+    this.conquestTally();
+    this.standSince?.delete(this.world.team[side]);
+    this.ticketStart = Math.max(this.ticketStart, ...this.tickets);
+    return true;
+  }
+
   conquestSetup() {
     const C = this.conquest,
       cb = this.game.setup.campaign,
       book = this.game.invasionBook;
     if (!C || C.ready || !cb || !book || book.pending) return;
-    const mult = this.conquestMult();
-    for (const sideRec of [cb.attacker, cb.defender]) {
-      for (const rec of sideRec.units || []) {
-        const t = db.type(rec.type);
-        if (!t || isHeroCompany(t)) continue;
-        const leaves = this.leafTypes(t).filter(
-          k => walksFoot(k) && !inCategory(k, 'HERO') && !inCategory(k, 'STRUCTURE') && k.tag !== 'GroundStructure' && !k.bool('Is_Named_Hero')
-        );
-        if (!leaves.length) continue;
-        const real = leaves.map(k => (this.isDummy(k) ? this.realOf(k) || k : k));
-        const size = this.nominalSoldiers(t);
-        C.pools.set(rec.gid, { gid: rec.gid, side: sideRec.side, type: t, units: real, dummy: this.isDummy(leaves[0]) ? leaves[0] : null, lives: Math.round(size * mult), size, alive: 0, pending: 0 });
-      }
+    for (const force of [cb.attacker, cb.defender]) {
+      for (const record of force.units || []) this.addCompanyPool(record.gid, db.type(record.type), force.side);
+    }
+    // A company supplies either Battlefront respawns or a whole RTS drop.
+    // Keep its campaign record until a soldier actually deploys.
+    for (const record of book.waiting) {
+      if (!C.pools.has(record.gid)) continue;
+      const ready = this.world.ready[record.side];
+      const index = ready.indexOf(record.type);
+      if (index >= 0) ready.splice(index, 1);
     }
     C.ready = true;
     C.start = new Map();
@@ -1356,6 +1386,7 @@ export class Shooter {
     const C = this.conquest;
     if (!C) return;
     const P = C.pools.get(gid);
+    if (P) P.deployed = true;
     for (const m of q.mates ? q.mates.flatMap(x => x.members) : q.members)
       if (!C.byUnit.has(m)) {
         C.byUnit.set(m, gid);
@@ -1412,7 +1443,11 @@ export class Shooter {
       const k = this.ticketTeam(s);
       if (!teams.has(k)) continue;
       let n = cars.get(s) || 0;
-      for (const P of C.pools.values()) if (P.side === s) n += P.lives;
+      if (!w.planetary?.cutOff(s)) {
+        n += this.incomingVehicles(s);
+        for (const record of this.game.invasionBook?.waiting || []) if (record.side === s && record.vehicles) n += record.vehicles.length;
+      }
+      for (const pool of C.pools.values()) if (pool.side === s) n += w.planetary?.cutOff(s) ? pool.alive : pool.lives;
       sum.set(k, (sum.get(k) || 0) + n);
     }
     for (let s = 0; s < T.length; s++) if (sum.has(this.ticketTeam(s))) T[s] = sum.get(this.ticketTeam(s));
@@ -1426,6 +1461,7 @@ export class Shooter {
   }
 
   conquestClasses(side) {
+    if (this.world.planetary?.cutOff(side) || this.world.planetary?.surface) return [];
     const C = this.conquest,
       out = [];
     if (!C?.ready) return out;
@@ -1472,6 +1508,7 @@ export class Shooter {
     for (const q of [...this.crewed]) {
       const v = q.members[0];
       if (!v || v.dead || q.crew.in || C.crewed.has(q) || q.side < 0 || n >= CONQUEST.crewMax) continue;
+      if (w.planetary?.cutOff(q.side)) continue;
       C.crewed.add(q);
       const t = this.crewType(q.side);
       if (!t) continue;
@@ -1523,7 +1560,7 @@ export class Shooter {
     if (!C?.ready) return null;
     for (const P of C.pools.values()) {
       const spare = Math.min(P.lives, P.size) - P.alive - P.pending;
-      if (spare <= 0 || !P.units[0]) continue;
+      if (this.world.planetary?.cutOff(P.side) || spare <= 0 || !P.units[0]) continue;
       const units = this.poolUnits(P);
       for (const [, c] of this.splitCard({ company: P.type, foot: true, cost: 0, gid: P.gid, spare, dummy: P.dummy }, units, units[0])) (out[P.side] ||= []).push([P.type.name, c.unit.name, spare, P.gid]);
     }
@@ -1535,6 +1572,8 @@ export class Shooter {
       cb = this.game.setup.campaign;
     if (!C?.ready || winner === null || winner === undefined) return false;
     const loser = winner === cb.attacker.side ? cb.defender.side : cb.attacker.side;
+    if (this.world.planetary?.cutOff(loser)) return false;
+    if (this.game.invasionBook?.vehicles?.nextDrop(loser)) return true;
     for (const P of C.pools.values()) if (P.side === loser && P.lives > P.alive && this.points(loser).length) return true;
     return false;
   }
@@ -1543,10 +1582,15 @@ export class Shooter {
     const C = this.conquest;
     if (!C?.ready || !out || !Array.isArray(out.alive)) return;
     const alive = new Set(out.alive);
+    const campaign = this.world.planetary;
     for (const P of C.pools.values()) {
-      if (P.lives > 0) alive.add(P.gid);
+      const stranded = campaign?.stranded && P.side === campaign.attacker && (P.deployed || !out.reserves?.includes(P.gid));
+      if (stranded ? P.alive > 0 : P.lives > 0) alive.add(P.gid);
       else alive.delete(P.gid);
     }
+    if (out.reserves) out.reserves = out.reserves.filter(id => !C.pools.get(id)?.deployed);
+    // Local recruits have no fleet or garrison id yet.
+    for (const record of this.game.invasionBook?.trained || []) alive.delete(record.gid);
     out.alive = [...alive];
   }
 
@@ -1558,6 +1602,12 @@ export class Shooter {
     const since = (this.standSince ||= new Map()),
       standingOf = team => w.units.filter(u => !u.dead && !u.gone && u.side >= 0 && w.team[u.side] === team && !u.structure && u.speed > 0 && !u.squad?.native).length;
     for (let side = 0; side < T.length; side++) {
+      // After losing orbit the landing force fights until its last unit falls.
+      // Ground victory checks include vehicles, heroes and descending craft.
+      if (w.planetary?.cutOff(side)) {
+        since.delete(w.team[side]);
+        continue;
+      }
       if (T[side] > 0) continue;
       const team = w.team[side];
       if (team === undefined || w.beaten.has(team)) continue;
@@ -1621,7 +1671,7 @@ export class Shooter {
       const done = new Set();
       for (let s = 0; s < this.tickets.length; s++) {
         const k = this.ticketTeam(s);
-        if (w.team[s] === team || done.has(k) || this.tickets[s] <= 0) continue;
+        if (w.team[s] === team || done.has(k) || this.tickets[s] <= 0 || w.planetary?.cutOff(s)) continue;
         done.add(k);
         this.spend(s, 1);
       }
@@ -1634,21 +1684,21 @@ export class Shooter {
     document.body.appendChild(e);
   }
 
-  drawTickets() {
-    if (!this.ticketEl) return;
-    const T = this.teamTickets(),
-      key = T.map(e => `${e.mine ? 1 : 0}${e.label}:${e.t}`).join('|');
-    if (this.ticketKey === key) return;
-    this.ticketKey = key;
-    this.ticketEl.replaceChildren(
-      ...T.map(e => {
-        const sp = document.createElement('span'),
-          b = document.createElement('b');
-        if (e.mine) sp.className = 'mine';
-        sp.textContent = e.label;
-        b.textContent = String(e.t);
-        sp.appendChild(b);
-        return sp;
+  drawTickets(container = this.ticketEl, teams = null) {
+    if (!container) return;
+    teams ??= this.teamTickets();
+    const key = teams.map(team => `${team.mine ? 1 : 0}${team.label}:${team.t}`).join('|');
+    if (container.ticketKey === key) return;
+    container.ticketKey = key;
+    container.replaceChildren(
+      ...teams.map(team => {
+        const faction = document.createElement('span'),
+          count = document.createElement('b');
+        if (team.mine) faction.className = 'mine';
+        faction.textContent = team.label;
+        count.textContent = String(team.t);
+        faction.appendChild(count);
+        return faction;
       })
     );
   }
@@ -1663,6 +1713,14 @@ export class Shooter {
     const w = this.world,
       order = w.order,
       advance = w.advance;
+    const pace = w.paceOf;
+    w.paceOf = unit => {
+      const normal = pace.call(w, unit);
+      const state = unit.foot && this.bots.get(unit);
+      if (!state || !this.isBot(unit.squad)) return normal;
+      if (state.sprintUntil > w.time) return normal * 1.18;
+      return state.mode === 'fight' && !this.meleeOf(unit) ? normal * 0.94 : normal;
+    };
     w.advance = sq => {
       if (this.isBot(sq) && this.bots.has(sq.members[0])) {
         sq.advance = w.time + 1.5;
@@ -1672,7 +1730,8 @@ export class Shooter {
     };
     w.order = (sq, x, y, facing = null, exact = false) => {
       if (!this.raw && sq.direct) return true;
-      if (!this.raw && sq.crew) {
+      if (!this.raw && sq.crew && !sq.held && !sq.noAI && !this.playerHeld(sq)) {
+        if (this.tactics.trips.has(sq.members[0])) return true;
         const vs = this.vstate.get(sq);
         if (vs && w.time < vs.halt) {
           vs.later = [x, y];
@@ -1727,7 +1786,7 @@ export class Shooter {
     let best = null,
       score = Infinity;
     for (const e of w.foesNear(u.x, u.y, reach + 40)) {
-      if (e === u || e.dead || e.inside || e.flies || e.side < 0 || e.untargetable || e.limbo || !w.enemy(u, e)) continue;
+      if (e === u || e.dead || e.inside || airborne(e) || e.side < 0 || e.untargetable || e.limbo || !w.enemy(u, e)) continue;
       const dx = e.x - u.x,
         dy = e.y - u.y,
         d = Math.hypot(dx, dy) - Math.max(0, e.hitRadius || 0);
@@ -1879,6 +1938,7 @@ export class Shooter {
 
   isBot(sq) {
     const u = sq && sq.members.length === 1 ? sq.members[0] : null;
+    if (!u || u.dead || u.gone || u.remote || u === this.body || sq.held || sq.entering || sq.arriving) return false;
     return !!u && (u.kind === 'INFANTRY' || (u.foot && !u.structure)) && !u.pilot && !u.inside && u.speed > 0 && sq.side >= 0 && sq.side !== this.world.wild && !sq.native && !sq.direct && !sq.noAI;
   }
 
@@ -1926,12 +1986,19 @@ export class Shooter {
   think() {
     const w = this.world,
       now = w.time;
-    for (const [u, st] of this.bots) if (u.dead || u.gone) this.bots.delete(u);
+    this.tactics.scan();
+    for (const unit of this.bots.keys()) if (unit.dead || unit.gone || !this.isBot(unit.squad)) this.bots.delete(unit);
     for (const sq of w.squads) {
       if (!this.isBot(sq)) continue;
       const u = sq.members[0];
       let st = this.bots.get(u);
       if (!st) this.bots.set(u, (st = this.newBot(now + Math.random() * 1.5)));
+      if (this.tactics.evade(u, st, now)) continue;
+      if (now >= st.roleAt) {
+        st.roleAt = now + 2;
+        st.role = this.tactics.role(u, this.teamOf.get(u));
+        this.tactics.support(u);
+      }
       const box = sq.box && !sq.ext ? sq.box : null,
         walking = u.path.length > 0 || (!!box && box.path.length > 0);
       if (!walking && now >= (st.unstickAt || 0)) {
@@ -1975,6 +2042,12 @@ export class Shooter {
       if (st.mode === 'cover') {
         if (now < st.until) continue;
         st.mode = '';
+        const opening = st.opening;
+        st.opening = null;
+        if (opening && st.memory?.until > now && this.tactics.open(u, opening)) {
+          st.chaseAt = st.followAt = now + 0.8;
+          if (this.send(sq, opening.x, opening.y, null, 0.8)) continue;
+        }
         const L = st.later;
         st.later = null;
         if (L) w.order(sq, L[0], L[1], L[2], L[3]);
@@ -1988,6 +2061,13 @@ export class Shooter {
         else if (st.mode === 'fight' && (st.calmAt = st.calmAt || now + CALM.end) <= now) {
           st.calmAt = 0;
           st.mode = '';
+          st.approached = false;
+          const memory = st.memory;
+          st.memory = null;
+          if (memory?.until > now && !this.teamOf.get(u)?.post && Math.hypot(memory.x - u.x, memory.y - u.y) > 40) {
+            const spot = w.nearestOpen(memory.x, memory.y, (u.need & ~3) | 1);
+            if (spot && this.send(sq, spot.x, spot.y, null, 1)) continue;
+          }
           const L = st.later || (st.resume ? [st.resume.x, st.resume.y, null, false] : null);
           st.later = null;
           st.resume = null;
@@ -2010,32 +2090,32 @@ export class Shooter {
         }
       } else st.idleSince = now;
       const t = u.target;
-      if (!t || t.dead || u.path.length || now < st.next) continue;
-      // (a melee bot keeps charging)
-      if (this.meleeOf(u)) continue;
-      const K = this.skill(sq.side);
-      if (((now - (u.lastHit ?? -9) < COVER.hurt && u.health < u.maxHealth * COVER.health) || this.suppressed(u) > SUPP.cover) && now >= st.covered && Math.random() < K.cover) {
-        st.covered = now + 12;
-        const spot = this.cover(u, t);
+      if (!t || t.dead || t.cloaked || !w.targetEnemy(u, t) || !this.sees(u, t) || this.meleeOf(u)) continue;
+      const reloading = this.reloadOf.has(u);
+      const wounded = now - (u.lastHit ?? -9) < 2 && u.health < u.maxHealth * 0.6;
+      const pinned = this.suppressed(u) > SUPP.cover;
+      const skill = this.skill(sq.side);
+      const exposed = walking && !st.approached && st.mode === 'fight' && now >= st.sprintUntil;
+      if ((wounded || pinned || reloading || exposed) && now >= st.covered) {
+        st.approached = true;
+        st.covered = now + 2;
+        const spot = this.tactics.cover(u, t);
         if (spot) {
-          const d = Math.hypot(spot.x - u.x, spot.y - u.y),
-            go = d / Math.max(10, u.speed) + 0.4;
-          st.mode = 'cover';
-          st.until = now + go + COVER.hold[0] + Math.random() * (COVER.hold[1] - COVER.hold[0]);
-          st.next = st.until;
-          this.send(sq, spot.x, spot.y, Math.atan2(t.y - spot.y, t.x - spot.x), go + 0.3);
-          continue;
+          const duration = Math.hypot(spot.x - u.x, spot.y - u.y) / Math.max(10, u.speed);
+          if (this.send(sq, spot.x, spot.y, Math.atan2(t.y - spot.y, t.x - spot.x), duration + 0.3)) {
+            st.mode = 'cover';
+            st.opening = spot.opening;
+            st.sprintUntil = now + duration;
+            st.until = Math.max(this.reloadOf.get(u) || 0, now + duration + 1.7 - skill.cover);
+            st.next = st.covered = st.until + 2;
+            continue;
+          }
         }
       }
-      st.next = now + HOP.every[0] + Math.random() * (HOP.every[1] - HOP.every[0]);
-      if (Math.random() >= K.strafe) continue;
-      const side = Math.atan2(t.y - u.y, t.x - u.x) + (Math.random() < 0.5 ? 1 : -1) * Math.PI / 2,
-        r = HOP.min + Math.random() * (HOP.max - HOP.min),
-        x = u.x + Math.cos(side) * r,
-        y = u.y + Math.sin(side) * r;
-      if (!w.isOpen(x, y, (u.need & ~3) | 1)) continue;
-      if (!this.lineClear(this.fake({ x, y }, u), t)) continue;
-      this.send(sq, x, y, Math.atan2(t.y - y, t.x - x), r / Math.max(10, u.speed) + 0.3);
+      if (!walking && now >= st.next && st.role !== 'marksman' && st.role !== 'heavy') {
+        st.next = now + 5;
+        if (pinned || wounded) this.reposition(sq, u, st, t, now);
+      }
     }
     this.march();
     this.drivers();
@@ -2131,7 +2211,7 @@ export class Shooter {
         const a = base + da,
           x = u.x + Math.cos(a) * r,
           y = u.y + Math.sin(a) * r;
-        if (!w.isOpen(x, y, need) || !this.lineClear(this.fake({ x, y }, u), t)) continue;
+        if (!this.tactics.open(u, { x, y }) || !this.lineClear(this.fake({ x, y }, u), t)) continue;
         best = { x, y };
         break;
       }
@@ -2241,7 +2321,7 @@ export class Shooter {
   }
 
   newBot(next) {
-    return { next, mode: '', until: 0, later: null, covered: 0, scan: 0, resume: null, attacker: null, attackedAt: -99, reactAt: 0, chaseAt: 0, idleSince: undefined, retryAt: 0, retreatAt: 0, followAt: 0, unstickAt: 0, groundHits: 0, hitAt: 0, reposAt: 0, fx: 0, fy: 0, fAt: -1, skip: null, skipUntil: 0 };
+    return { next, roleAt: 0, sprintUntil: 0, evadeUntil: 0, mode: '', until: 0, later: null, covered: 0, scan: 0, resume: null, attacker: null, attackedAt: -99, reactAt: 0, chaseAt: 0, idleSince: undefined, retryAt: 0, retreatAt: 0, followAt: 0, unstickAt: 0, groundHits: 0, hitAt: 0, reposAt: 0, fx: 0, fy: 0, fAt: -1, skip: null, skipUntil: 0 };
   }
 
   destOf(u) {
@@ -2272,9 +2352,9 @@ export class Shooter {
     if (now - (u.lastHit ?? -99) < RETREAT.hit) return true;
     const R = (u.range || 150) * reach,
       t = u.target;
-    if (t && !t.dead && Math.hypot(t.x - u.x, t.y - u.y) < R) return true;
+    if (t && !t.dead && !t.cloaked && Math.hypot(t.x - u.x, t.y - u.y) < R && this.sees(u, t)) return true;
     const w = this.world;
-    for (const e of w.foesNear ? w.foesNear(u.x, u.y, R) : []) if (!e.dead && !e.inside && !e.structure && w.enemy(u, e) && Math.hypot(e.x - u.x, e.y - u.y) < R) return true;
+    for (const e of w.foesNear ? w.foesNear(u.x, u.y, R) : []) if (!e.dead && !e.inside && !e.structure && !e.cloaked && w.targetEnemy(u, e) && Math.hypot(e.x - u.x, e.y - u.y) < R && this.sees(u, e)) return true;
     return false;
   }
 
@@ -2416,7 +2496,7 @@ export class Shooter {
       let best = null,
         bd = TEAM.join;
       for (const T of this.teams) {
-        if (T.side !== u.side || T.mates.length >= TEAM.size || T.mates.includes(u)) continue;
+        if (T.side !== u.side || !T.mates.length || T.mates.length >= TEAM.size || T.mates.includes(u)) continue;
         const d = Math.hypot(T.lead.x - u.x, T.lead.y - u.y);
         if (d < bd) {
           bd = d;
@@ -2440,119 +2520,35 @@ export class Shooter {
       if (T.mates.length !== 1) continue;
       const u = T.mates[0],
         O = join(u);
-      if (!O || O.mates.length === 1) continue;
+      if (!O || !O.mates.length) continue;
       O.mates.push(u);
       this.teamOf.set(u, O);
       T.mates.length = 0;
     }
     this.teams = this.teams.filter(T => T.mates.length > 0);
-    for (let s = 0; s < this.game.factions.length; s++) this.directSide(s);
+    this.tactics.command.update();
   }
 
-  directSide(side) {
-    const w = this.world,
-      teams = this.teams.filter(T => T.side === side);
-    if (!teams.length) return;
-    const foes = w.units.filter(e => !e.dead && !e.inside && e.side >= 0 && e.side !== w.wild && !e.structure && e.speed > 0 && !w.ally(e.side, side)),
-      bases = this.points(side),
-      fromBase = p => bases.reduce((m, b) => Math.min(m, Math.hypot(b.x - p.x, b.y - p.y)), Infinity),
-      G = TEAM.guard,
-      asks = [];
-    for (const p of w.points) {
-      if (p.locked) continue;
-      const own = p.side >= 0 && w.ally(p.side, side),
-        taking = p.taker >= 0 && !w.ally(p.taker, side),
-        value = p.reinforce ? 1.5 : 1;
-      let threat = 0;
-      for (const e of foes) if (Math.abs(e.x - p.x) < G && Math.abs(e.y - p.y) < G && Math.hypot(e.x - p.x, e.y - p.y) < G) threat++;
-      const want = Math.min(3, 1 + Math.floor(threat / 4));
-      if (own) {
-        if (taking || threat) asks.push({ p, role: 'defend', want, score: value * 2 + threat * 0.2 + (taking ? 1 : 0) });
-      } else asks.push({ p, role: 'attack', want, score: value - fromBase(p) / 1500 });
-    }
-    asks.sort((a, b) => b.score - a.score);
-    const free = new Set(teams),
-      armor = foes.filter(e => (e.kind === 'VEHICLE' || e.kind === 'AIR') && !e.foot && !(e.squad?.crew && !e.squad.crew.in));
-    if (armor.length && teams.length >= 3) {
-      let hunter = null,
-        hs = 0;
-      for (const T of teams) {
-        const n = T.mates.filter(m => this.antiArmor(m)).length;
-        if (n > hs || (n === hs && n > 0 && T.role === 'hunt')) {
-          hs = n;
-          hunter = T;
-        }
-      }
-      if (hunter) {
-        let prey = hunter.prey && !hunter.prey.dead && armor.includes(hunter.prey) ? hunter.prey : null;
-        if (!prey) {
-          let bd = Infinity;
-          for (const e of armor) {
-            const d = Math.hypot(e.x - hunter.lead.x, e.y - hunter.lead.y);
-            if (d < bd) {
-              bd = d;
-              prey = e;
-            }
-          }
-        }
-        this.task(hunter, 'hunt', null, prey);
-        free.delete(hunter);
-      }
-    }
-    for (const A of asks)
-      for (const T of free)
-        if (A.want > 0 && T.post === A.p && T.role === A.role && this.canGo(T, A.p)) {
-          A.want--;
-          free.delete(T);
-        }
-    for (const A of asks)
-      while (A.want > 0 && free.size) {
-        let best = null,
-          bd = Infinity;
-        for (const T of free) {
-          if (!this.canGo(T, A.p)) continue;
-          const d = Math.hypot(T.lead.x - A.p.x, T.lead.y - A.p.y);
-          if (d < bd) {
-            bd = d;
-            best = T;
-          }
-        }
-        if (!best) break;
-        this.task(best, A.role, A.p, null);
-        free.delete(best);
-        A.want--;
-      }
-    const atk = asks.filter(A => A.role === 'attack');
-    let i = 0;
-    for (const T of free) {
-      let A = null;
-      for (let k = 0; k < atk.length && !A; k++) {
-        const c = atk[(i + k) % atk.length];
-        if (this.canGo(T, c.p)) A = c;
-      }
-      i++;
-      if (A) this.task(T, 'attack', A.p, null);
-      else {
-        const any = asks.find(c => this.canGo(T, c.p));
-        if (any) this.task(T, any.role, any.p, null);
-        else this.task(T, 'push', null, null);
-      }
-    }
-  }
-
-  task(T, role, p, prey) {
-    if (T.role === role && T.post === p && T.prey === prey) return;
-    T.role = role;
-    T.post = p;
-    T.prey = prey;
-    T.spot = null;
-    T.moveAt = 0;
+  task(team, role, post, prey) {
+    if (team.role === role && team.post === post && team.prey === prey) return;
+    team.role = role;
+    team.post = post;
+    team.prey = prey;
+    team.spot = null;
+    team.route = null;
+    team.reassigned = true;
+    team.fails = 0;
+    team.sAt = this.world.time;
+    team.moveAt = 0;
+    team.swapAt = 0;
   }
 
   goalOf(T) {
     const w = this.world;
+    const S = this.shelterOf(T.lead);
+    if (S) return this.shelterSpot(T, S, T.lead);
     if (T.role === 'hunt') return T.prey && !T.prey.dead ? T.prey : null;
-    if (T.role === 'push') return T.pushFoe > this.world.time ? this.nearestFoe(T.lead) : this.objective(T.lead);
+    if (T.role === 'push') return T.pushFoe > this.world.time ? this.tactics.lastContact(T.lead) : this.objective(T.lead);
     const p = T.post;
     if (!p) return null;
     if (!T.spot) {
@@ -2616,7 +2612,13 @@ export class Shooter {
     if (d <= TEAM.bound * 1.3) return { x: gx, y: gy };
     if (T) {
       const p = this.alongRoute(T, L, gx, gy, need);
-      if (p) return p;
+      if (p) {
+        if (T.role !== 'attack') return p;
+        const waypoint = this.tactics.command.advance(T, L, p);
+        const angle = Math.atan2(waypoint.y - L.y, waypoint.x - L.x) + this.tactics.command.flank(T) * Math.PI / 2;
+        const flank = { x: waypoint.x + Math.cos(angle) * 70, y: waypoint.y + Math.sin(angle) * 70 };
+        return w.clear(L.x, L.y, flank.x, flank.y, need) && w.clear(flank.x, flank.y, waypoint.x, waypoint.y, need) ? flank : waypoint;
+      }
     }
     const ux = (gx - L.x) / d,
       uy = (gy - L.y) / d,
@@ -2645,13 +2647,14 @@ export class Shooter {
       now = w.time;
     for (const T of this.teams) {
       let L = T.lead;
-      if (!L || L.dead) continue;
+      if (!L || L.dead || !this.isBot(L.squad)) continue;
       const modeOf = m => {
         const st = this.bots.get(m);
+        if (!this.isBot(m.squad) || st?.evadeUntil > now) return 'busy';
         return st && st.mode && (st.mode !== 'fight' && st.mode !== 'cover' ? true : now < st.until) ? st.mode : '';
       };
       if (modeOf(L) === 'retreat') {
-        const alt = T.mates.find(m => !m.dead && modeOf(m) !== 'retreat');
+        const alt = T.mates.find(member => !member.dead && !modeOf(member));
         if (!alt) continue;
         T.lead = L = alt;
       }
@@ -2659,7 +2662,7 @@ export class Shooter {
         T.sx = L.x;
         T.sy = L.y;
         T.sAt = now;
-        this.overwatch(T, now);
+        this.tactics.regroup(T, this.goalOf(T), now);
         continue;
       }
       const goal = this.goalOf(T);
@@ -2677,11 +2680,17 @@ export class Shooter {
         continue;
       }
       if (!modeOf(L) && now >= T.moveAt) {
+        if (dest && dist > hold && now - T.sAt >= STALL.still / 2 && T.sidestepAt !== T.sAt) {
+          T.sidestepAt = T.sAt;
+          if (this.tactics.sidestep(T, goal, now)) continue;
+        }
         T.moveAt = now + (there ? 2 : 1.5);
-        if (!there && (!dest || T.role === 'hunt' || Math.hypot(dest.x - goal.x, dest.y - goal.y) > TEAM.bound * 1.5 + 10)) {
+        if (!there && (T.reassigned || !dest || T.role === 'hunt' || Math.hypot(dest.x - goal.x, dest.y - goal.y) > TEAM.bound * 1.5 + 10)) {
           const b = this.boundTo(L, goal.x, goal.y, T);
-          if (b && this.send(L.squad, b.x, b.y, null, 0.5)) T.fails = 0;
-          else if (this.freeTrapped(L, goal)) T.fails = 0;
+          if (b && this.send(L.squad, b.x, b.y, null, 0.5)) {
+            T.fails = 0;
+            T.reassigned = false;
+          } else if (this.freeTrapped(L, goal)) T.fails = 0;
           else if (++T.fails >= STALL.fails) {
             this.giveUp(T);
             continue;
@@ -2708,7 +2717,10 @@ export class Shooter {
         } else {
           const k = Math.ceil(i / 2),
             back = TEAM.slot * k,
-            lat = (i % 2 ? 1 : -1) * TEAM.slot * k;
+            width = TEAM.slot * k * 1.35,
+            side = i % 2 ? 1 : -1,
+            wide = { x: anchor.x - cd * back - sd * side * width, y: anchor.y - sd * back + cd * side * width },
+            lat = w.clear(anchor.x, anchor.y, wide.x, wide.y, (m.need & ~3) | 1) ? side * width : side * 5;
           x = anchor.x - cd * back - sd * lat;
           y = anchor.y - sd * back + cd * lat;
         }
@@ -2717,118 +2729,55 @@ export class Shooter {
         const o = w.nearestOpen(x, y, (m.need & ~3) | 1);
         if (!o) continue;
         st.followAt = now + 1;
+        if (!there && Math.hypot(m.x - L.x, m.y - L.y) > TEAM.slot * 4) st.sprintUntil = now + 1.5;
         this.send(m.squad, o.x, o.y, there ? null : dir, 0.5);
       }
     }
   }
 
-  overwatch(T, now) {
-    const w = this.world,
-      hot = T.mates.find(m => !m.dead && this.bots.get(m)?.mode === 'fight' && m.target && !m.target.dead);
-    if (hot)
-      for (const m of T.mates) {
-        const st = this.bots.get(m);
-        if (m === hot || m.dead || !st || st.mode || m.target || now < st.followAt || this.destOf(m)) continue;
-        if (Math.hypot(hot.x - m.x, hot.y - m.y) <= TEAM.slot * 3) continue;
-        const a = Math.random() * Math.PI * 2,
-          o = w.nearestOpen(hot.x + Math.cos(a) * TEAM.slot * 1.5, hot.y + Math.sin(a) * TEAM.slot * 1.5, (m.need & ~3) | 1);
-        if (!o) continue;
-        st.followAt = now + 2;
-        this.send(m.squad, o.x, o.y, Math.atan2(hot.target.y - o.y, hot.target.x - o.x), 0.5);
-      }
-    if (now < T.swapAt) return;
-    T.swapAt = now + TEAM.swap;
-    T.phase ^= 1;
-    T.mates.forEach((m, i) => {
-      if (m.dead || i % 2 !== T.phase) return;
-      const st = this.bots.get(m),
-        t = m.target;
-      if (!st || st.mode !== 'fight' || !t || t.dead || m.path.length) return;
-      const d = Math.hypot(t.x - m.x, t.y - m.y);
-      if (d < m.range * 0.45 || !this.sees(m, t)) return;
-      const r = TEAM.hop[0] + Math.random() * (TEAM.hop[1] - TEAM.hop[0]),
-        a = Math.atan2(t.y - m.y, t.x - m.x) + (Math.random() - 0.5) * 0.9,
-        x = m.x + Math.cos(a) * r,
-        y = m.y + Math.sin(a) * r;
-      if (!w.isOpen(x, y, (m.need & ~3) | 1)) return;
-      st.next = now + 2;
-      this.send(m.squad, x, y, Math.atan2(t.y - y, t.x - x), r / Math.max(10, m.speed) + 0.3);
-    });
-  }
-
-  fastCar(v) {
-    return !v.flies && v.kind === 'VEHICLE' && v.speed >= VEH.fast;
-  }
-
-  vorder(q, x, y) {
+  vorder(squad, x, y) {
     this.raw = true;
     try {
-      this.world.order(q, x, y, null, true);
+      // Ground vehicles need the normal route planner and footprint clearance.
+      // A direct exit path is only appropriate for the flying units here.
+      return this.world.order(squad, x, y, null, !!squad.members[0]?.flies);
     } finally {
       this.raw = false;
     }
   }
 
   drivers() {
-    const w = this.world,
-      now = w.time;
-    for (const q of this.crewed) {
-      const C = q.crew,
-        v = q.members[0];
-      if (!v || v.dead || !C.in || C.in === this.body || q === this.rideQ || q === this.gunQ || q.noAI) continue;
-      let vs = this.vstate.get(q);
-      if (!vs) this.vstate.set(q, (vs = { halt: 0, gap: 0, later: null, held: false, sign: 1 }));
-      if (v.health < v.maxHealth * VEH.bail) {
-        for (const c of [C.in, C.gunner]) if (c && c !== this.body && !c.dead) this.eject(c, q, false);
+    const now = this.world.time;
+    for (const squad of this.crewed) {
+      const crew = squad.crew;
+      const vehicle = squad.members[0];
+      if (!vehicle || vehicle.dead || !crew.in || crew.in.dead || crew.in.remote || crew.in === this.body ||
+          crew.gunner?.remote || this.playerHeld(squad) || squad.noAI || squad.held) {
+        this.vstate.delete(squad);
         continue;
       }
-      if (now >= vs.halt && vs.held) {
-        vs.held = false;
-        vs.gap = now + VEH.gap;
-        const L = vs.later;
-        vs.later = null;
-        if (L) this.vorder(q, L[0], L[1]);
+      let state = this.vstate.get(squad);
+      if (!state) {
+        state = { halt: 0, later: null, sign: 1, checkAt: 0, routeAt: 0, boardAt: 0, returnUntil: 0 };
+        this.vstate.set(squad, state);
       }
-      if (v.flies) {
-        this.flyRun(q, v, vs, now);
+      if (vehicle.health < vehicle.maxHealth * VEH.bail) {
+        this.tactics.unload(vehicle);
+        for (const member of [crew.in, crew.gunner]) if (member && !member.dead) this.eject(member, squad, false);
         continue;
       }
-      const t = v.target && !v.target.dead && !v.target.inside ? v.target : null;
-      if (!t || now < vs.halt) continue;
-      const d = Math.hypot(t.x - v.x, t.y - v.y);
-      if (this.fastCar(v)) {
-        if (d > v.range * 1.6) continue;
-        const a = Math.atan2(t.y - v.y, t.x - v.x) + vs.sign * 0.35,
-          o = w.nearestOpen(t.x + Math.cos(a) * VEH.overshoot, t.y + Math.sin(a) * VEH.overshoot, v.need);
-        vs.sign = -vs.sign;
-        if (!o) continue;
-        const p = this.destOf(v);
-        if (!vs.held) vs.later = p ? [p.x, p.y] : null;
-        this.vorder(q, o.x, o.y);
-        vs.halt = now + VEH.run;
-        vs.held = true;
-      } else if (now >= vs.gap && this.destOf(v) && d <= this.standOff(v, t) && this.sees(v, t)) {
-        const p = this.destOf(v);
-        vs.later = p ? [p.x, p.y] : null;
-        vs.halt = now + VEH.halt;
-        vs.held = true;
-        v.path.length = 0;
-        if (q.box && !q.ext && q.box.path) q.box.path.length = 0;
+      if (vehicle.flies) {
+        this.flyRun(squad, vehicle, state, now);
+        continue;
       }
+      if (now < state.halt) continue;
+      this.tactics.drive(vehicle, state, now);
     }
-  }
-
-  // How far off a bot's vehicle stops to fight: its own reach, but no further than its target's (VEH.within of it),
-  // so what it shoots can shoot back; a vehicle that outranges rifles would otherwise shell soldiers from where no
-  // soldier can touch it.
-  standOff(v, t) {
-    const r = t.range > 0 ? t.range * VEH.within : v.range;
-    return Math.max(v.range * 0.4, Math.min(v.range, r));
   }
 
   combat(sq, u, st, now) {
     const w = this.world,
-      R = u.range,
+      R = Math.max(1, u.range || 0),
       mel = !!this.meleeOf(u),
       V = mel ? Math.max(R * VISION, BOT_MELEE.seek) : R * VISION,
       cur = u.target && !u.target.dead && !u.target.inside ? u.target : null,
@@ -2843,9 +2792,9 @@ export class Shooter {
     near.sort((a, b) => a[0] - b[0]);
     let best = null,
       bs = Infinity;
-    const score = (e, d, seen) => {
+    const score = (e, d) => {
       const hp = e.maxHealth > 0 ? e.health / e.maxHealth : 1;
-      let s = d / R + hp * 0.35 + (seen ? 0 : 0.6);
+      let s = d / R + hp * 0.35;
       if (e === cur) s -= 0.3;
       if (e === st.attacker && now - (st.attackedAt || -99) < 4) s -= 0.6;
       if (e.structure) s += 0.4;
@@ -2856,17 +2805,17 @@ export class Shooter {
       const [d, e] = near[i];
       if (e === st.skip && now < st.skipUntil) continue;
       if (!this.sees(u, e)) continue;
-      const s = score(e, d, true);
+      const s = score(e, d);
       if (s < bs) {
         bs = s;
         best = e;
       }
     }
     const a = st.attacker;
-    if (a && !a.dead && !a.inside && a !== best && !(a === st.skip && now < st.skipUntil) && now - (st.attackedAt || -99) < 4 && w.enemy(u, a)) {
+    if (a && !a.cloaked && !a.dead && !a.inside && a !== best && !(a === st.skip && now < st.skipUntil) && now - (st.attackedAt || -99) < 4 && w.enemy(u, a) && w.targetEnemy(u, a)) {
       const d = Math.hypot(a.x - u.x, a.y - u.y);
-      if (d <= V * 1.5) {
-        const s = score(a, d, this.sees(u, a));
+      if (d <= V * 1.5 && this.sees(u, a)) {
+        const s = score(a, d);
         if (s < bs) {
           bs = s;
           best = a;
@@ -2874,26 +2823,24 @@ export class Shooter {
       }
     }
     if (!best) return false;
+    if (cur !== best) this.callOut(u, best);
+    st.memory = this.tactics.observe(u, best, now);
     if (best !== cur || sq.foe !== best.squad || st.mode !== 'fight') this.engage(sq, u, best, st);
     st.until = now + FIGHT_HOLD;
     st.calmAt = 0;
-    const d = Math.hypot(best.x - u.x, best.y - u.y),
-      sees = this.sees(u, best);
-    if (sees) st.blindAt = 0;
-    else st.blindAt ||= now;
-    const blind = !sees && now - st.blindAt >= CALM.blind;
-    if ((d > R * 0.95 || blind) && now >= (st.chaseAt || 0) && u.speed > 0) {
+    const d = Math.hypot(best.x - u.x, best.y - u.y);
+    if (d > R * 0.95 && now >= (st.chaseAt || 0) && u.speed > 0) {
       st.chaseAt = now + (mel ? BOT_MELEE.repath : 2.5);
-      if (d <= R * 0.95 && now >= (st.reposAt || 0) && this.reposition(sq, u, st, best, now)) return true;
-      const k = Math.max(0, d - R * 0.7) / Math.max(1, d),
-        x = u.x + (best.x - u.x) * (d > R * 0.95 ? k : 0.5),
-        y = u.y + (best.y - u.y) * (d > R * 0.95 ? k : 0.5),
+      const preferred = st.role === 'marksman' || st.role === 'heavy' ? 0.9 : 0.7;
+      const k = Math.max(0, d - R * preferred) / Math.max(1, d),
+        x = u.x + (best.x - u.x) * k,
+        y = u.y + (best.y - u.y) * k,
         o = w.nearestOpen(x, y, (u.need & ~3) | 1);
       if (!o || !this.send(sq, o.x, o.y, Math.atan2(best.y - o.y, best.x - o.x), 1.6)) {
         st.skip = best;
         st.skipUntil = now + STALL.skip;
       } else st.chaseTo = o;
-    } else if (d <= R * 0.9 && sees && u.path.length && !(sq.clearGo > now)) {
+    } else if (d <= R * 0.9 && u.path.length && !(sq.clearGo > now)) {
       const end = this.destOf(u),
         chase = st.chaseTo && end && Math.hypot(end.x - st.chaseTo.x, end.y - st.chaseTo.y) < 30;
       if (end && !chase && Math.hypot(end.x - u.x, end.y - u.y) > CALM.stop) {
@@ -2934,7 +2881,26 @@ export class Shooter {
     return best;
   }
 
+  // A base shield a side's AI keeps under, from the battle's own rule (an Orbital Battlefront in a galactic
+  // conquest: a defender with no invader ashore, see orbitgc.js), else null.
+  shelterOf(u) {
+    return (u && this.game.orbitalShelter?.(u)) || null;
+  }
+
+  // a spot of its own under the shelter for a team or unit (`key`), kept while it stays under the same one
+  shelterSpot(key, S, u) {
+    const kept = (this.shelterSpots ||= new WeakMap()).get(key);
+    if (kept && kept.x0 === S.x && kept.y0 === S.y) return kept.spot;
+    const a = Math.random() * Math.PI * 2,
+      r = Math.random() * S.r * 0.6,
+      spot = this.world.nearestOpen(S.x + Math.cos(a) * r, S.y + Math.sin(a) * r, ((u?.need ?? 0) & ~3) | 1) || { x: S.x, y: S.y };
+    this.shelterSpots.set(key, { x0: S.x, y0: S.y, spot });
+    return spot;
+  }
+
   objective(u) {
+    const S = this.shelterOf(u);
+    if (S) return this.shelterSpot(u, S, u);
     const hunt = this.huntGoal(u);
     if (hunt) return hunt;
     const w = this.world,
@@ -2956,6 +2922,7 @@ export class Shooter {
       }
     }
     if (best) return best;
+    if (!u.flies) return this.tactics.lastContact(u) || this.points(u.side)[0] || null;
     for (const e of w.units) {
       if (e.dead || e.inside || e.side < 0 || !w.enemy(u, e)) continue;
       const d = Math.hypot(e.x - u.x, e.y - u.y);
@@ -2993,33 +2960,11 @@ export class Shooter {
     st.attacker = from;
     st.attackedAt = w.time;
     this.callOut(u, from);
-    if (st.mode === 'retreat') return;
+    if (st.mode === 'retreat' || st.evadeUntil > w.time) return;
     if (st.mode === 'cover' && w.time < st.until) return;
     if (w.time < (st.reactAt || 0)) return;
     st.reactAt = w.time + 0.4;
     this.combat(sq, u, st, w.time);
-  }
-
-  cover(u, t) {
-    const w = this.world,
-      need = (u.need & ~3) | 1,
-      away = Math.atan2(u.y - t.y, u.x - t.x);
-    let best = null,
-      bs = Infinity;
-    for (const r of COVER.ring)
-      for (let k = 0; k < 10; k++) {
-        const a = away + ((k - 4.5) / 10) * Math.PI * 1.4,
-          x = u.x + Math.cos(a) * r,
-          y = u.y + Math.sin(a) * r;
-        if (!w.isOpen(x, y, need)) continue;
-        if (this.lineClear(t, this.fake({ x, y }, u))) continue;
-        const s = r - Math.hypot(x - t.x, y - t.y) * 0.2;
-        if (s < bs) {
-          bs = s;
-          best = { x, y };
-        }
-      }
-    return best;
   }
 
   jitter(u) {
@@ -3162,6 +3107,8 @@ export class Shooter {
   }
 
   airStep(u, dt) {
+    u.grounded = false;
+    if (this.A.land) return this.touchStep(u, dt);
     const w = this.world,
       A = this.A,
       T = w.terrain,
@@ -3446,6 +3393,59 @@ export class Shooter {
     if (mine && e && e.sound && Math.random() < IMPACT.ricochet) g.audio?.play(e.sound, x, y);
   }
 
+  // A craft that came down from the space battle (Orbital Battlefront) is got out of on the ground: in the air the
+  // exit key sets it down first (touchStep), and it is left parked there for anyone to fly off in again.
+  mustLand() {
+    const v = this.rideQ?.members[0];
+    return !!v && !v.dead && v.flies && !!v.fromSpace && v.pilot === this.A;
+  }
+
+  // The handling of its own of the craft the player flies (see orbitflight.js), while it flies; null when it has none.
+  ownHandling() {
+    const v = this.rideQ?.members[0];
+    return this.state === 'alive' && v && !v.dead && v.handling && v.pilot === this.A && !this.A.land ? v.handling : null;
+  }
+
+  touchDown() {
+    if (this.A.land) return;
+    this.A.land = { t: 0 };
+    this.A.boost = false;
+    this.A.barrel = null;
+    this.note('Setting down');
+  }
+
+  // Setting down: slowing to a stop and sinking to the ground (the parked height) with the wings level, then out.
+  touchStep(u, dt) {
+    const w = this.world,
+      A = this.A,
+      top = (w.n - 1) * 20;
+    A.land.t += dt;
+    A.v = Math.max(0, A.v - Math.max(u.speed, 20) * AIR.accel * TOUCH.brake * dt);
+    const x = Math.max(20, Math.min(top - 20, u.x + Math.cos(u.heading) * A.v * dt)),
+      y = Math.max(20, Math.min(top - 20, u.y + Math.sin(u.heading) * A.v * dt)),
+      g = heightAt(w.terrain, x, y) + Math.min(u.lift || 0, 6);
+    u.x = x;
+    u.y = y;
+    u.z = Math.max(g, u.z - Math.max(TOUCH.sink, (u.z - g) * TOUCH.ease) * dt);
+    u.v = A.v;
+    A.roll -= A.roll * Math.min(1, dt * 4);
+    A.tilt -= A.tilt * Math.min(1, dt * 4);
+    u.path.length = 0;
+    u.target = null;
+    w.setAnim(u, 'move');
+    w.show(u, dt);
+    u.holder.position.set(u.x, u.y, u.z);
+    u.holder.quaternion
+      .setFromAxisAngle(_Z, u.heading + Math.PI / 2)
+      .multiply(_q.setFromAxisAngle(_Y, A.roll))
+      .multiply(_q.setFromAxisAngle(_X, A.tilt));
+    if (u.z > g + 0.5 || A.v > TOUCH.still) return;
+    A.land = null;
+    A.v = 0;
+    u.grounded = true;
+    this.leave();
+  }
+
   // n sparks flying off (x, y, z), hot white going to the bolt's colour t, `big` their size and speed.
   sparks(x, y, z, n, t, big) {
     const S = (this.sparkList ||= []);
@@ -3708,6 +3708,11 @@ export class Shooter {
     }
     if (this.state !== 'alive') {
       M.f = M.s = 0;
+      if (this.link?.maps.choosing && this.panel.style.display !== 'none') {
+        if (down(14) || down(15)) this.link.maps.focusBattle(down(15));
+        if (down(0)) this.link.maps.confirmBattle();
+        return;
+      }
       if (down(0)) {
         if (this.introUntil > performance.now()) this.introUntil = 0;
         else this.deploy();
@@ -3759,7 +3764,10 @@ export class Shooter {
       if (down(12)) this.ability(0);
       if (down(14)) this.ability(1);
       if (down(15)) this.ability(2);
-      if (down(13)) this.bigMap.style.display = this.bigMap.style.display === 'none' ? 'flex' : 'none';
+      if (down(13)) {
+        if (this.link) this.link.maps.toggle();
+        else this.bigMap.style.display = this.bigMap.style.display === 'none' ? 'flex' : 'none';
+      }
       this.scoreEl.style.display = B(8) || held(this.keys, 'SHOOTER_SCORES') ? 'block' : 'none';
       if (down(9)) this.openSettings();
     }
@@ -3899,12 +3907,17 @@ export class Shooter {
     const u = this.lens.uniforms,
       sc = lighting.sunColor.value,
       top = Math.max(1e-3, sc.r, sc.g, sc.b),
-      k = GRADE.sun,
+      orbitalLight = this.ownHandling()?.orbitalLight || 0,
+      surface = 1 - orbitalLight,
+      k = GRADE.sun * surface,
       real = this.realDt || 0.016;
     u.tint.value.setRGB(1 + (sc.r / top - 1) * k, 1 + (sc.g / top - 1) * k, 1 + (sc.b / top - 1) * k);
-    u.sat.value = GRADE.sat;
-    u.contrast.value = GRADE.contrast;
-    u.vignette.value = GRADE.vignette;
+    const spacePost = this.link?.space?.spaceShooter?.r?.post;
+    this.postFx.strength = GRADE.bloom * surface + (spacePost?.strength ?? 1) * orbitalLight;
+    this.postFx.mBright.uniforms.cutoff.value = GRADE.cutoff * surface + (spacePost?.mBright?.uniforms.cutoff.value ?? 0.9) * orbitalLight;
+    u.sat.value = 1 + (GRADE.sat - 1) * surface;
+    u.contrast.value = 1 + (GRADE.contrast - 1) * surface;
+    u.vignette.value = GRADE.vignette * surface;
     const focus = typeof globalThis.shooterFocus === 'number' ? globalThis.shooterFocus : globalThis.shooterFocus === false ? 0 : 1,
       aim = this.state === 'alive' && this.zoom && focus > 0 && !(this.role === 'scout' && !this.seatOf());
     this.focusK += ((aim ? focus : 0) - this.focusK) * Math.min(1, real * GRADE.focus);
@@ -3913,7 +3926,7 @@ export class Shooter {
     let mx = 0,
       my = 0;
     const blur = typeof globalThis.shooterBlur === 'number' ? globalThis.shooterBlur : globalThis.shooterBlur ? 1 : 0;
-    if (blur > 0 && this.state === 'alive') {
+    if (blur > 0 && this.state === 'alive' && orbitalLight < 1) {
       const cam = this.game.camera,
         fy = (cam.fov * Math.PI) / 180,
         fx = 2 * Math.atan(Math.tan(fy / 2) * cam.aspect);
@@ -4763,6 +4776,7 @@ export class Shooter {
             else if (!u.structure && (this.dealt.get(u) || 0) > 0) this.creditAssist(u, this.dealt.get(u));
           }
           this.peerCredit(u, from, shot);
+          this.tactics.command.lost(u);
           if (u.side >= 0) this.losses[u.side] = (this.losses[u.side] || 0) + 1;
           if (this.tickets && u.side >= 0 && u.side < this.tickets.length && !u.structure)
             this.spend(u.side, u.foot ? TICKETS.foot : TICKETS.vehicle, this.conquest?.ready ? u : null);
@@ -4850,11 +4864,11 @@ export class Shooter {
       this.fxAt = w.time + DAMAGE_FX.every;
       this.damageFx();
     }
-    if (w.time >= this.directAt) {
+    if (!this.netClient && w.time >= this.directAt) {
       this.directAt = w.time + TEAM.tick;
       this.organize();
     }
-    if (w.time >= this.botAt) {
+    if (!this.netClient && w.time >= this.botAt) {
       this.botAt = w.time + BOT_TICK;
       this.think();
     }
@@ -4864,6 +4878,7 @@ export class Shooter {
       if (this.conquest) {
         if (!this.conquest.ready) this.conquestSetup();
         else {
+          this.game.invasionBook?.vehicles?.fill();
           this.conquestMap();
           this.conquestTally();
           this.crewVehicles();
@@ -5142,11 +5157,14 @@ export class Shooter {
     if (lead.flies) {
       const A = this.A;
       A.v = 0;
+      A.land = null;
       A.roll = A.tilt = 0;
       A.yaw = lead.heading;
       lead.pilot = A;
       this.pitch = 0.15;
-      this.note(
+      if (lead.handling)
+        this.note(`${this.nameOf(lead.type)}: mouse to fly, A D roll, Q E turn, W S throttle, ${this.keyText('SHOOTER_SPRINT')} boost, ${this.keyText('SHOOTER_ENTER')} to set down`);
+      else this.note(
         `${this.nameOf(lead.type)}: mouse to steer and climb, W S speed, ${this.keyText('SHOOTER_SPRINT')} boost, ${this.keyText('SHOOTER_DODGE')} barrel roll, ${this.keyText('SHOOTER_JUMP')} ${this.keyText('SHOOTER_CROUCH')} up and down, ${this.keyText('SHOOTER_ENTER')} to get out`
       );
     } else {
@@ -5302,16 +5320,17 @@ export class Shooter {
     const w = this.world,
       faction = this.game.factions[side],
       out = new Map();
-    const netCls = this.netClient && this.conquest ? this.game.shooterNet?.netClasses?.[side] : null;
+    const netCls = this.netClient && this.conquest ? this.game.shooterNet?.netClasses?.[side] || [] : null;
     if (this.conquest?.ready || netCls) {
-      if (netCls)
+      if (netCls && !w.planetary?.cutOff(side))
         for (const [cname, uname, spare, gid] of netCls) {
           const t = db.type(cname),
             k = db.type(uname);
           if (t && k && !out.has('gid:' + gid + '>' + uname)) out.set('gid:' + gid + '>' + uname, { company: t, unit: k, units: [k], foot: true, cost: 0, gid, spare });
         }
-      else for (const c of this.conquestClasses(side)) out.set('gid:' + c.gid + '>' + c.unit.name, c);
-      for (const q of w.squads) {
+      else if (!netCls) for (const c of this.conquestClasses(side)) out.set('gid:' + c.gid + '>' + c.unit.name, c);
+      // Field heroes are cards for the player to take, never something a bot respawns as (the bots' list asks for vehicles).
+      for (const q of vehicles ? [] : w.squads) {
         const m = q.members[0];
         if (q.side !== side || q.members.length !== 1 || !this.fieldHero(q)) continue;
         out.set('hero:' + m.type.name, { company: q.type, unit: m.type, cost: 0, hero: q });
@@ -5441,8 +5460,11 @@ export class Shooter {
       }
       let coming = 0;
       for (const t of w.transports) if (t.side === s && t.stage === 'land' && !t.cargo) coming += this.sizeOf(db.type(t.typeName));
-      const want = this.fieldCap() - this.popUsed(s) - coming - q.length - (this.spawningN[s] || 0);
-      const delay = this.benchN ? 0 : this.respawnDelay(s);
+      const available = Math.max(0, this.fieldCap() - this.popUsed(s) - coming - (this.spawningN[s] || 0));
+      // A player may have deployed or the slider may have changed during the delay.
+      if (this.conquest && q.length > available) q.length = available;
+      const want = available - q.length;
+      const delay = this.benchN ? 0 : this.botRespawnDelay(s);
       for (let i = 0; i < want; i++) q.push(now + delay);
       let n = 0;
       while (q.length && q[0] <= now && n < (this.benchN ? 12 : BOT_RESPAWN.perTick)) {
@@ -5498,6 +5520,10 @@ export class Shooter {
     if (!u || !t) return false;
     if (u.foot && t.structure) return this.bots.has(u) && this.harmless(t) && !this.antiArmor(u);
     if (u.foot || u.structure || !t.foot || t.structure) return false;
+    return this.carrier(u);
+  }
+
+  carrier(u) {
     let v = this.carriers.get(u.type);
     if (v === undefined) this.carriers.set(u.type, (v = /\bGARRISON_(VEHICLE|HOVER)\b/i.test(u.type.str('LandBehavior') + ' ' + u.type.str('Behavior'))));
     return v;
@@ -5519,7 +5545,8 @@ export class Shooter {
     }
     const opts = this.options[s] || [],
       feet = opts.filter(c => c.foot && !c.hero && (!c.gid || c.spare > 0)),
-      cars = opts.filter(c => !c.foot),
+      // A hero card is no vehicle: a bot taking one would spawn a copy of the hero.
+      cars = opts.filter(c => !c.foot && !c.hero && !c.heroSpawn),
       pts = this.points(s);
     this.noFootClass[s] = !feet.length;
     if (!feet.length || !pts.length) return false;
@@ -5527,7 +5554,7 @@ export class Shooter {
     // Vehicles still on their way count too, or several respawns in a row all see room under the cap.
     let rides = this.carsComing[s] || 0;
     if (cars.length) for (const u of w.units) if (!u.dead && u.side === s && !u.structure && u.speed > 0 && !u.foot) rides++;
-    if (cars.length && rides < BOT_RESPAWN.maxVehicles && Math.random() < BOT_RESPAWN.vehicle) pick = this.vehicleOf(cars);
+    if (cars.length && rides < this.vehicleCap() && Math.random() < BOT_RESPAWN.vehicle) pick = this.vehicleOf(cars);
     else if (!feet.some(c => c.gid)) pick = this.footOf(feet);
     else {
       const wt = feet.map(c => (c.gid ? Math.max(0.1, c.spare || 0) : 1 / Math.sqrt(c.cost + 20)) * (this.reachOfClass(c) < SHORT.range ? SHORT.weight : 1)),
@@ -5541,23 +5568,18 @@ export class Shooter {
     }
     const kinds = pick.units || [pick.unit],
       t = kinds[Math.floor(Math.random() * kinds.length)],
-      p = pts[Math.floor(Math.random() * pts.length)],
+      p = this.tactics.command.spawnPoint(s, pts),
       need = t.str('MovementClass').match(/infantry/i) ? 1 : 3,
       o = this.spawnNear(p, need);
     if (!o) return false;
-    this.spawningN[s] = (this.spawningN[s] || 0) + 1;
+    const release = this.reserveSpawn(s, pick.gid);
     const car = !pick.foot;
     if (car) this.carsComing[s] = (this.carsComing[s] || 0) + 1;
-    const pool = pick.gid ? this.conquest?.pools.get(pick.gid) : null;
-    if (pool) {
-      pool.pending++;
-      pick.spare--;
-    }
+    if (pick.gid) pick.spare--;
     const face = Math.atan2(w.n * 10 - o.y, w.n * 10 - o.x),
       done = q => {
-        this.spawningN[s] = Math.max(0, (this.spawningN[s] || 1) - 1);
+        release();
         if (car) this.carsComing[s] = Math.max(0, (this.carsComing[s] || 1) - 1);
-        if (pool) pool.pending = Math.max(0, pool.pending - 1);
         if (q && pick.gid) this.claimFor(q, pick.gid);
       };
     if (this.waves.on()) {
@@ -6266,6 +6288,41 @@ export class Shooter {
     return -1;
   }
 
+  // A level pad on sloping terrain can expose its underside at eye level.
+  // Extend only the lower rim of this instance, leaving the walking surface
+  // and every other instance of the model at their original heights.
+  groundPad(mesh, terrain, base) {
+    const geometry = mesh.geometry;
+    const bounds = geometry.boundingBox;
+    const matrix = mesh.matrixWorld.elements;
+    if (mesh.isSkinnedMesh || matrix[10] <= 0 || Math.abs(matrix[2]) + Math.abs(matrix[6]) > 0.001) return;
+    const thickness = (bounds.max.z - bounds.min.z) * matrix[10];
+    if (thickness <= 0 || thickness > PAD_TOPS.maxUp) return;
+
+    const bottom = bounds.min.z * matrix[10] + matrix[14];
+    if (bottom > base + 0.01) return;
+    let ground = bottom;
+    const sample = new THREE.Vector3();
+    const columns = Math.ceil((bounds.max.x - bounds.min.x) * Math.hypot(matrix[0], matrix[1]) / PAD_TOPS.cell);
+    const rows = Math.ceil((bounds.max.y - bounds.min.y) * Math.hypot(matrix[4], matrix[5]) / PAD_TOPS.cell);
+    if (!columns || !rows) return;
+    for (let i = 0; i <= columns; i++)
+      for (let j = 0; j <= rows; j++) {
+        const x = THREE.MathUtils.lerp(bounds.min.x, bounds.max.x, i / columns);
+        const y = THREE.MathUtils.lerp(bounds.min.y, bounds.max.y, j / rows);
+        sample.set(x, y, bounds.min.z).applyMatrix4(mesh.matrixWorld);
+        ground = Math.min(ground, heightAt(terrain, sample.x, sample.y));
+      }
+    if (ground >= bottom - 0.01) return;
+    const extended = geometry.clone();
+    const positions = extended.attributes.position;
+    for (let i = 0; i < positions.count; i++)
+      if (positions.getZ(i) <= bounds.min.z + 0.001) positions.setZ(i, (ground - matrix[14]) / matrix[10]);
+    extended.computeBoundingBox();
+    extended.computeBoundingSphere();
+    mesh.geometry = extended;
+  }
+
   padLayer() {
     const w = this.world,
       T = w.terrain,
@@ -6285,6 +6342,7 @@ export class Shooter {
       h.updateMatrixWorld(true);
       inv.copy(h.matrixWorld).invert();
       box.makeEmpty();
+      const surfaces = [];
       const world = new THREE.Box3(),
         shown = o => {
           for (let a = o; a && a !== h.parent; a = a.parent) if (a.visible === false) return false;
@@ -6297,11 +6355,13 @@ export class Shooter {
         box.union(part);
         part.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
         world.union(part);
+        surfaces.push(o);
       });
       if (box.isEmpty()) continue;
       const top = world.max.z - 0.5,
         inset = PAD_TOPS.inset / Math.max(1e-3, h.scale.x);
       if (top - heightAt(T, (world.min.x + world.max.x) / 2, (world.min.y + world.max.y) / 2) > PAD_TOPS.maxUp) continue;
+      for (const surface of surfaces) this.groundPad(surface, T, world.min.z);
       for (let j = Math.max(0, Math.floor(world.min.y / C)); j <= Math.min(W - 1, Math.ceil(world.max.y / C)); j++)
         for (let i = Math.max(0, Math.floor(world.min.x / C)); i <= Math.min(W - 1, Math.ceil(world.max.x / C)); i++) {
           p.set((i + 0.5) * C, (j + 0.5) * C, top).applyMatrix4(inv);
@@ -6402,6 +6462,7 @@ export class Shooter {
   }
 
   income(dt) {
+    if (this.game.setup.campaign?.orbital) return;
     const w = this.world,
       g = (INCOME_PER_MIN / 60) * dt;
     for (let s = 0; s < this.game.factions.length; s++) {
@@ -6463,30 +6524,92 @@ export class Shooter {
     return true;
   }
 
+  vehicleCap() {
+    const limit = Math.round(+globalThis.shooterVehicles);
+    return limit >= 31 ? Infinity : limit > 0 ? limit : 6;
+  }
+
+  vehicleMembers(type) {
+    if (!type || this.heroCompany(type) || this.isHeroType(type)) return [];
+    const members = type.has('Company_Units') ? this.leafTypes(type) : [type];
+    return members.filter(member => !walksFoot(member) && !this.isHeroType(member) && !this.isDummy(member) &&
+      !inCategory(member, 'INFANTRY') && !inCategory(member, 'STRUCTURE') && member.tag !== 'GroundStructure');
+  }
+
+  incomingVehicles(side) {
+    let count = 0;
+    for (const transport of this.world.transports) {
+      if (transport.side === side && transport.vehicleMembers && !transport.craft.dead && !transport.out)
+        count += transport.vehicleMembers.length;
+    }
+    return count;
+  }
+
+  // Company drops and building garrisons can load models at the same time.
+  reserveVehicles(side, count) {
+    const loading = (this.loadingVehicles ||= []);
+    loading[side] = (loading[side] || 0) + count;
+    return () => { loading[side] -= count; };
+  }
+
+  vehicleRoom(side) {
+    let room = this.vehicleCap() - this.incomingVehicles(side) - (this.loadingVehicles?.[side] || 0);
+    for (const squad of this.crewed) {
+      const vehicle = squad.members[0];
+      if (squad.side === side && vehicle && !vehicle.dead && !vehicle.gone && !this.heroRides.has(squad)) room--;
+    }
+    return Math.max(0, room);
+  }
+
   fieldCap() {
     const c = +globalThis.shooterCap;
     return this.benchN || (c >= 10 ? Math.round(c) : FIELD_CAP);
   }
 
-  sizeOf(t) {
-    if (!t) return 1;
-    let n = this.sizes.get(t);
-    if (n === undefined) this.sizes.set(t, (n = t.has('Company_Units') ? Math.max(1, t.list('Company_Units').length) : 1));
-    return n;
+  sizeOf(type) {
+    if (!type) return 1;
+    if (this.sizes.has(type)) return this.sizes.get(type);
+    const company = type.has('Company_Units');
+    let size = company ? Math.max(1, type.list('Company_Units').length) : 1;
+    if (this.conquest) {
+      const members = company ? this.leafTypes(type) : [type];
+      size = members.filter(member => walksFoot(member) && !this.isHeroType(member)).length;
+    }
+    this.sizes.set(type, size);
+    return size;
   }
 
   popUsed(side) {
-    const w = this.world;
-    let n = 0;
-    for (const u of w.units) if (!u.dead && !u.gone && u.side === side && u.foot && !u.structure && !u.pilot && !u.squad?.native && u.speed > 0 && !this.isDummy(u.type)) n++;
-    return n;
+    let count = 0;
+    for (const unit of this.world.units) {
+      if (unit.dead || unit.gone || unit.side !== side || !unit.foot || unit.structure || unit.squad?.native || !(unit.speed > 0) || this.isDummy(unit.type)) continue;
+      if (this.conquest) {
+        if ((unit.inside && !unit.boarding) || this.isHeroType(unit.type)) continue;
+      } else if (unit.pilot) continue;
+      count++;
+    }
+    return count;
+  }
+
+  soldierFull(side) {
+    return this.conquest && this.popUsed(side) + (this.spawningN[side] || 0) >= this.fieldCap();
+  }
+
+  reserveSpawn(side, gid) {
+    const pool = this.conquest?.pools.get(gid);
+    this.spawningN[side] = (this.spawningN[side] || 0) + 1;
+    if (pool) pool.pending++;
+    return () => {
+      this.spawningN[side]--;
+      if (pool) pool.pending--;
+    };
   }
 
   async deploy() {
     const w = this.world,
       c = this.pick,
       p = this.from;
-    if (!c || this.spawning || this.state === 'alive') return;
+    if (this.link?.maps.choosing || this.link?.maps.claiming || w.planetary?.surface || !c || this.spawning || this.state === 'alive') return;
     if (w.time < this.readyAt) return;
     const heroic = !!(c.hero || c.heroSpawn);
     if (heroic && !this.heroUnlocked()) return;
@@ -6522,7 +6645,9 @@ export class Shooter {
     const cost = this.tickets ? 0 : c.cost;
     if (this.tickets && this.tickets[this.me] <= 0) return;
     if (!p || w.credits[this.me] < cost) return;
+    if (w.planetary?.cutOff(this.me)) return;
     if (this.netClient) return this.netDeploy(c, p);
+    if (c.gid && this.soldierFull(this.me)) return this.flash('Soldier limit reached. Take over a friendly unit.');
     if (this.waves.on() && !heroic) {
       if (this.waves.waiting(this.me, 'me')) return;
       this.probe(c, this.me);
@@ -6562,14 +6687,22 @@ export class Shooter {
   boardFailed(shot = false) {
     if (this.boardCost) this.world.credits[this.me] += this.boardCost;
     this.boardCost = 0;
+    if (this.world.planetary?.surface) return;
     this.flash(shot ? 'Your shuttle was shot down' : 'Could not deploy');
     if (this.state !== 'alive' && !this.game.over) this.openDeploy();
   }
 
   async spawnClass(c, o, face, side) {
-    const q = await this.spawnClassRaw(c, o, face, side);
-    if (q && c.gid) this.claimFor(q, c.gid);
-    return q;
+    if (!c.gid) return this.spawnClassRaw(c, o, face, side);
+    if (this.soldierFull(side)) return null;
+    const release = this.reserveSpawn(side, c.gid);
+    try {
+      const squad = await this.spawnClassRaw(c, o, face, side);
+      if (squad) this.claimFor(squad, c.gid);
+      return squad;
+    } finally {
+      release();
+    }
   }
 
   async spawnClassRaw(c, o, face, side) {
@@ -6602,7 +6735,14 @@ export class Shooter {
     const u = await N.requestDeploy(c.company.name, p.x, p.y, 0, c.unit?.name || '');
     this.spawning = false;
     if (!u || u.dead || this.state === 'alive') {
-      if (!u) this.flash('Could not deploy');
+      if (!u) {
+        // (a wave the host lost on the way down, or that never came: out of its troop bay, back to the deploy screen)
+        if (this.waves.room && !this.waves.room.F) {
+          this.waves.endRoom();
+          if (this.state !== 'alive' && !this.game.over) this.openDeploy();
+        }
+        if (this.state !== 'command') this.flash('Could not deploy');
+      }
       return;
     }
     if (hero) this.heroUsed();
@@ -6652,6 +6792,10 @@ export class Shooter {
     }
   }
 
+  get respawnDelay() {
+    return RESPAWN;
+  }
+
   // The side a person plays, or -1 for someone without a seat (a spectator, or a player still picking a slot)
   seatSide(peer) {
     return this.game.players.findIndex(p => (p.human && p.peer === peer) || p.peers?.includes(peer));
@@ -6664,6 +6808,7 @@ export class Shooter {
   }
 
   async remoteDeploy(peer, name, x, y, vid = 0, notify = null, unit = '') {
+    if (this.world.planetary?.surface) return null;
     const w = this.world,
       side = this.peerSide(peer),
       had = this.remotes.get(peer);
@@ -6696,6 +6841,7 @@ export class Shooter {
       c = mine.find(k => k.unit?.name === unit) || mine[Math.floor(simRandom() * mine.length)];
     if (!c || !Number.isFinite(x) || !Number.isFinite(y)) return null;
     if (this.tickets && this.tickets[side] <= 0) return null;
+    if (c.gid && this.soldierFull(side)) return null;
     const hero = !!(c.hero || c.heroSpawn);
     let q = null;
     if (c.hero) {
@@ -6806,7 +6952,7 @@ export class Shooter {
   // it for the client's side.
   autoResolve(side = this.me, peer = null) {
     const g = this.game;
-    if (g.over || !battlefrontResolveAllowed(g)) return false;
+    if (g.over || this.world.planetary?.surface || !battlefrontResolveAllowed(g)) return false;
     if (this.netClient) {
       g.shooterNet?.session?.send(0, { k: 'sh-ar' });
       return true;
@@ -6981,6 +7127,8 @@ export class Shooter {
       if (d > most) {
         m.x = last.x + (dx / d) * most;
         m.y = last.y + (dy / d) * most;
+        const network = this.game.shooterNet;
+        network?.battle?.correct(peer, network.ids.get(u), [m.x - n[0], m.y - n[1], 0]);
       }
     }
     let at = now;
@@ -7199,7 +7347,7 @@ export class Shooter {
     this.hud.style.display = 'block';
     this.ov?.possessed(u, landed);
     this.lock();
-    this.hints();
+    if (!this.link?.inSpace) this.hints();
   }
 
   // The foe under the crosshair, shown at the top of the screen with its name and health, as in the classic
@@ -7265,6 +7413,30 @@ export class Shooter {
     this.hud.style.display = 'none';
     if (document.pointerLockElement) document.exitPointerLock?.();
     if (this.killerName) this.banner(`Killed by ${this.killerName}`);
+    this.game.keys?.clear?.();
+  }
+
+  // Gone from the field without dying (the Orbital Battlefront's climb out to the space battle): the craft the
+  // player flies and the pilot in it leave the battle, and the deploy screen is where the player comes back to.
+  departed() {
+    const b = this.body,
+      q = this.rideQ;
+    this.targetHud(true);
+    this.leave(false);
+    this.untwist();
+    if (b) {
+      b.pilot = undefined;
+      if (b.squad) this.discard(b.squad);
+    }
+    if (q) this.discard(q);
+    this.state = 'deploy';
+    this.body = null;
+    this.fire = this.zoom = false;
+    this.scopeIn = false;
+    this.scopeEl.style.display = 'none';
+    this.fovNow = this.cfg.fov;
+    if (this.game.camera) this.setFov(this.game.camera, this.cfg.fov, 1);
+    this.crouched = false;
     this.game.keys?.clear?.();
   }
 
@@ -7338,9 +7510,10 @@ export class Shooter {
     const dx = tx - at.x,
       dy = ty - at.y,
       dl = Math.hypot(dx, dy) || 1;
-    const ex = at.x - (dx / dl) * 22,
-      ey = at.y - (dy / dl) * 22,
-      ez = Math.max(heightAt(w.terrain, ex, ey) + 6, at.z + 16);
+    const clearance = this.lastCam.clearance || 22;
+    const ex = at.x - (dx / dl) * clearance,
+      ey = at.y - (dy / dl) * clearance,
+      ez = Math.max(heightAt(w.terrain, ex, ey) + 6, at.z + Math.max(16, clearance * 0.7));
     cam.position.set(D.from.x + (ex - D.from.x) * ease, D.from.y + (ey - D.from.y) * ease, D.from.z + (ez - D.from.z) * ease);
     cam.up.set(0, 0, 1);
     cam.lookAt(tx, ty, tz);
@@ -7721,9 +7894,9 @@ export class Shooter {
     return true;
   }
 
-  // The field cap limits respawned soldiers, which keep the field full; a hero brought to the battle still lands
+  // Campaign vehicles and heroes can land even with a full infantry roster.
   passesFieldCap(t) {
-    return !!t && (isHeroCompany(t) || this.isHeroType(t));
+    return !!t && (isHeroCompany(t) || this.isHeroType(t) || (this.conquest && this.sizeOf(t) === 0));
   }
 
   heroSpawnPoint(p) {
@@ -7804,6 +7977,7 @@ export class Shooter {
     }
     for (const q of this.crewed) {
       const v = q.members[0];
+      if (this.world.planetary?.cutOff(this.me) && !this.botCrew(q)) continue;
       if (!v || v.dead || this.heroRides.has(q) || !this.world.ally(q.side, this.me) || (q.crew.in && !this.botCrew(q)) || q === this.rideQ || v.health < v.maxHealth * VEH.bail) continue;
       out.push({ company: q.type, unit: v.type, cost: 0, vehicle: q });
     }
@@ -7827,7 +8001,7 @@ export class Shooter {
       this.eject(bot, q, false);
       return bot;
     }
-    if (!v) return null;
+    if (!v || w.planetary?.cutOff(side)) return null;
     const a = v.heading + Math.PI / 2,
       o = w.nearestOpen(v.x + Math.cos(a) * (v.hitRadius + 12), v.y + Math.sin(a) * (v.hitRadius + 12)) || { x: v.x, y: v.y };
     // A company spawner is no body: it has no model and cannot be hit. Take a soldier its script makes.
@@ -7846,6 +8020,29 @@ export class Shooter {
   cards() {
     const cls = this.classes();
     return [...cls, ...this.rides(), ...this.heroCards(), ...this.reserveHeroCards()];
+  }
+
+  // whether the space battle is a start at all (offered from the first deploy screen on, waiting while it loads)
+  // (in a galactic conquest only to a side with something up there: a defender whose orbit was lost has no station
+  // to start from, see orbitgc.js)
+  spaceOffered() {
+    return orbitalPlayable(this.game) && !!this.link && !this.link.failed && !this.link.skirmish?.space && (!this.link.gc || this.link.gc.spaceOpen(this.me));
+  }
+
+  // Enemy anti-air over the landing zone a deploy from point p comes down at, when the drop comes down through
+  // the space battle overhead (see orbitdrops.js): { guns, dps }, else null. Kept for half a second per point.
+  dropCover(p) {
+    const drops = this.waves.on() && this.waves.hostDrops();
+    if (!drops || !p || p.squad || p.home) return null;
+    const now = performance.now(),
+      cache = (this.coverCache ||= new Map()),
+      kept = cache.get(p);
+    if (kept && now - kept.at < 500) return kept.cover;
+    const zone = this.waves.near(this.waves.zones(this.me), p) || p,
+      cover = drops.coverAt(this.me, zone.x, zone.y);
+    if (cache.size > 64) cache.clear();
+    cache.set(p, { at: now, cover });
+    return cover;
   }
 
   spawnSpots() {
@@ -8398,14 +8595,27 @@ export class Shooter {
     return this.game.renderer.domElement;
   }
 
+  get spaceMouse() {
+    return this.link?.inSpace && document.pointerLockElement === this.canvas() ? this.link.space.spaceShooter : null;
+  }
+
   lock() {
-    const c = this.canvas();
-    if (document.pointerLockElement !== c) c.requestPointerLock?.()?.catch?.(() => {});
+    if (this.link?.maps.open) return;
+    lockMouse(this.canvas());
   }
 
   input() {
     const g = this.game,
       on = (ev, fn) => g.listen(ev, fn, { capture: true });
+    const onMouse = (type, method, surface) => {
+      const route = event => {
+        const space = this.spaceMouse;
+        if (!space) return surface(event);
+        event.stopImmediatePropagation();
+        space[method](event);
+      };
+      g.listen(type, route, { capture: true, passive: false });
+    };
     on('keydown', e => {
       if (e.code === 'Escape') this.escAt = performance.now();
       if (e.code === 'Escape' && document.pointerLockElement === this.canvas()) document.exitPointerLock?.();
@@ -8413,6 +8623,16 @@ export class Shooter {
       if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
       if (this.setEl && this.setEl.style.display !== 'none') {
         if (e.code === 'Escape' || pressed(e, 'SHOOTER_SETTINGS')) this.closeSettings();
+        e.stopImmediatePropagation();
+        return;
+      }
+      if (this.link && pressed(e, 'SHOOTER_MAP')) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (!e.repeat) this.link.maps.toggle();
+        return;
+      }
+      if (this.link?.maps.open) {
         e.stopImmediatePropagation();
         return;
       }
@@ -8447,7 +8667,12 @@ export class Shooter {
           e.stopImmediatePropagation();
           return;
         }
-        if (e.code === 'Enter') this.deploy();
+        if (this.link?.maps.choosing) {
+          if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') this.link.maps.focusBattle(e.code === 'ArrowRight');
+          if (e.code === 'Enter' && !e.repeat) this.link.maps.confirmBattle();
+          if (e.code === 'Tab' || e.code === 'Space') return;
+          e.preventDefault();
+        } else if (e.code === 'Enter' && e.target !== this.link?.maps.back) this.deploy();
         else if (/^(Key[WASD]|Arrow)/.test(e.code)) return;
         e.stopImmediatePropagation();
         return;
@@ -8458,6 +8683,12 @@ export class Shooter {
         if (!e.repeat) document.body.classList.toggle('hud-hidden');
         return;
       }
+      // (a craft flown with a cockpit of its own takes its keys first: see orbitcockpit.js)
+      const pit = this.state === 'alive' && this.ownHandling()?.pit;
+      const took = pit ? pit.key(e) : false;
+      if (took === 'hold') this.keys.add(e.code);
+      if (took === 'exit' && !e.repeat) this.mustLand() ? this.touchDown() : this.leave();
+      if (took) return;
       this.keys.add(e.code);
       if (e.repeat) return;
       if (pressed(e, 'SHOOTER_JUMP')) {
@@ -8471,7 +8702,7 @@ export class Shooter {
       if (rl && this.state === 'alive' && !this.seatOf()) this.reload();
       if (pressed(e, 'SHOOTER_SETTINGS')) this.openSettings();
       if (pressed(e, 'SHOOTER_MAP')) this.bigMap.style.display = this.bigMap.style.display === 'none' ? 'flex' : 'none';
-      if (pressed(e, 'SHOOTER_ENTER')) this.seated() ? this.leave() : this.enter();
+      if (pressed(e, 'SHOOTER_ENTER')) this.seated() ? (this.mustLand() ? this.touchDown() : this.leave()) : this.enter();
       if (pressed(e, 'DIRECT_VIEW')) {
         if (this.seatOf() && !this.post) this.cockpit = !this.cockpit;
         else this.third = !this.third;
@@ -8491,17 +8722,20 @@ export class Shooter {
       }
       if (this.state === 'alive' && this.owns(e)) e.stopImmediatePropagation();
     });
-    on('mousemove', e => {
+    onMouse('mousemove', 'mouseMove', e => {
       if ((this.state !== 'alive' && !this.waves?.inRoom()) || document.pointerLockElement !== this.canvas()) return;
       e.stopImmediatePropagation();
       const C = this.cfg,
         k = (this.zoom ? (this.role === 'scout' && !this.seatOf() ? SCOPE.sens : this.scopeIn && !this.seatOf() ? SCOPE.rifleSens : 0.45) * C.ads : 1) * C.sens;
       // mouse aim assist (a setting): slower over or near a foe
       const a = C.mouseAssist && this.state === 'alive' && !this.seatOf() && this.assistNow() ? MOUSE_ASSIST.slow : 1;
+      // (a craft with handling of its own takes the mouse as its stick)
+      const own = this.ownHandling();
+      if (own) return own.mouse(e.movementX, e.movementY);
       this.yaw = wrap(this.yaw - e.movementX * SENS * k * a);
       this.pitch = Math.max(-1.4, Math.min(1.35, this.pitch - e.movementY * SENS * k * a * (C.invert ? -1 : 1)));
     });
-    on('mousedown', e => {
+    onMouse('mousedown', 'mouseDown', e => {
       if (this.introUntil > performance.now()) this.introUntil = 0;
       if (!this.owns(e)) return;
       if (this.state === 'command') return;
@@ -8515,18 +8749,20 @@ export class Shooter {
         return;
       }
       if (this.state !== 'alive') return;
+      if (this.ownHandling()?.pit?.button(e.button, true)) return;
       if (e.button === 0) this.fire = true;
       if (e.button === 2) {
         if (!this.zoom && this.cfg.mouseAssist) this.aimSnap();
         this.zoom = true;
       }
     });
-    on('mouseup', e => {
+    onMouse('mouseup', 'mouseUp', e => {
       if (e.button === 0) this.fire = false;
       if (e.button === 2) this.zoom = false;
+      this.ownHandling()?.pit?.button(e.button, false);
       if (this.state === 'alive' && this.owns(e)) e.stopImmediatePropagation();
     });
-    on('wheel', e => {
+    onMouse('wheel', 'wheel', e => {
       if (!this.owns(e)) return;
       // Aiming down the sights: wheel up looks through the scope, wheel down comes back out.
       if (this.state === 'alive' && this.zoom && !this.seatOf() && !this.melee && e.deltaY) {
@@ -8535,13 +8771,13 @@ export class Shooter {
         e.preventDefault();
         return;
       }
-      if (this.state === 'alive') {
+      if (this.state === 'alive' || (this.ov?.on && this.waves.inRoom())) {
         e.stopImmediatePropagation();
         this.ov?.wheelAlive(e);
       } else if (this.state === 'command' && this.ov?.wheelCommand(e)) e.stopImmediatePropagation();
     });
     on('contextmenu', e => {
-      if (this.state === 'alive') e.preventDefault();
+      if (this.spaceMouse || this.state === 'alive') e.preventDefault();
     });
     on('blur', () => {
       this.keys.clear();
@@ -8551,6 +8787,7 @@ export class Shooter {
     document.addEventListener(
       'pointerlockchange',
       () => {
+        if (this.link?.inSpace) this.link.space.spaceShooter.updatePointerLock();
         if (document.pointerLockElement !== this.canvas()) {
           this.fire = this.zoom = false;
           this.keys.clear();
@@ -8565,6 +8802,7 @@ export class Shooter {
   // the game menu opens here, as it would on Escape. Not when we let it go ourselves (settings, death, the end),
   // nor when the Escape reached the page (the game's own handler opens the menu then).
   lostLock() {
+    if (this.link?.maps.open || this.link?.inSpace) return;
     const g = this.game;
     if (this.gone || g.over || g.menus?.open || (this.state !== 'alive' && !this.waves?.inRoom())) return;
     if (this.setEl && this.setEl.style.display !== 'none') return;
@@ -8622,6 +8860,11 @@ export class Shooter {
   }
 
   frame(real, cam) {
+    if (this.link?.fronts?.surface && !this.link.failed) {
+      if (this.game.over && !this.ended) this.endStats();
+      this.link.frame();
+      return;
+    }
     const commanding = this.state === 'command' && this.ov?.on;
     // A battle won or lost from Overlord's tactical view ends there too: the soldier view's own end check never
     // runs while the player commands squads, and the results screen is what hands the battle back.
@@ -8632,9 +8875,11 @@ export class Shooter {
     if (commanding) {
       if (!this.ended) this.ov.frame(real, cam);
     } else {
-      if (this.state === 'alive') this.ov?.tickAlive(real);
+      if (this.state === 'alive' || this.waves.inRoom()) this.ov?.tickAlive(real);
       this.frameCore(real, cam);
     }
+    // Impacts and flashes outlive the pilot. Keep aging them through the kill camera and deployment.
+    this.feelFx(real, cam);
     this.ov?.after(cam);
     this.stepBotRigs(real, cam);
     this.hookBodies();
@@ -8652,10 +8897,19 @@ export class Shooter {
       }
     }
     this.digs?.flush();
-    // no ambient sky ships in a galactic conquest battle, nor with the Tweaks setting at 0 (see skyShipsPerType)
-    if (!this.sky && this.cfg.sky !== false && t > 1 && this.game.scene && !this.ended && !noSkyShipsInConquest(this.game) && skyShipsPerType(this.game) > 0) this.sky = new SkyWar(this);
+    // (the Orbital Battlefront tweak needs the air battle overhead: the space battle is fought there)
+    if (!this.sky && (this.cfg.sky !== false || orbitalWanted(this.game.setup)) && t > 1 && this.game.scene && !this.ended) this.sky = new SkyWar(this);
     this.sky?.step(dt, this.game.camera);
+    // the Orbital Battlefront's space battle, fought alongside in the space game's own frame (alone, or a
+    // multiplayer galactic conquest's)
+    if (!this.link) this.openOrbit();
+    this.link?.frame();
     this.musicStep(dt);
+  }
+
+  openOrbit() {
+    if (!this.link && orbitalWanted(this.game.setup) && orbitalPlayable(this.game) && !this.ended) this.link = new OrbitLink(this);
+    return this.link;
   }
 
   // How hot the fight is around the player, 0 to 1: shots and blasts nearby, hits taken, kills, air strikes.
@@ -8945,6 +9199,7 @@ export class Shooter {
     }
     const rl = this.reloadOf.get(u);
     I.dt = real;
+    I.sprint = this.bots.get(u)?.sprintUntil > wt && u.v > 2;
     I.yaw = yaw;
     I.pitch = pitch;
     I.heading = u.heading;
@@ -8958,14 +9213,29 @@ export class Shooter {
     return I;
   }
 
+  // Retract the chase camera before a wall cuts across the view of the vehicle.
+  clearVehicleCamera(camera, vehicle, height) {
+    if (!this.rocks) return;
+    const position = camera.position;
+    const distance = Math.hypot(position.x - vehicle.x, position.y - vehicle.y);
+    const start = vehicle.z + height;
+    const hit = this.rockCut({}, vehicle.x, vehicle.y, start, position.x, position.y, position.z);
+    if (hit < 0) return;
+    const fraction = Math.max(0, hit - (this.rocks.cell + camera.near * 2) / Math.max(distance, 1));
+    position.x = vehicle.x + (position.x - vehicle.x) * fraction;
+    position.y = vehicle.y + (position.y - vehicle.y) * fraction;
+    position.z = start + (position.z - start) * fraction;
+  }
+
   frameCore(real, cam) {
     const g = this.game,
       w = this.world,
-      v = g.view,
-      b = this.body;
+      v = g.view;
     const P = this.P;
     this.realDt = real;
     this.gamepad(real);
+    // up in the space battle (see orbitlink.js): the land battle goes on undrawn and its deploy screen waits
+    if (this.link?.inSpace) return;
     if (g.over && !this.ended) this.endStats();
     if ((this.benchN || this.game.setup.shooterNet?.spectator) && this.state !== 'alive') {
       this.panel.style.display = 'none';
@@ -8973,17 +9243,18 @@ export class Shooter {
       this.introAt = 1;
       if (this.watch(cam, real)) return;
     }
-    if (this.state !== 'alive' || !b) {
-      if (this.waves.inRoom()) {
-        const k = this.keys,
-          M = this.padMove,
-          f = Math.max(-1, Math.min(1, (held(k, 'SCROLL_UP') ? 1 : 0) - (held(k, 'SCROLL_DOWN') ? 1 : 0) + M.f)),
-          s = Math.max(-1, Math.min(1, (held(k, 'SCROLL_RIGHT') ? 1 : 0) - (held(k, 'SCROLL_LEFT') ? 1 : 0) + M.s));
-        if (this.waves.roomFrame(cam, real, { f, s })) {
-          this.lastCam = null;
-          return;
-        }
+    // A ramp exit can transfer control to a soldier during roomFrame.
+    // Read the body afterwards so that the exit frame uses its camera.
+    if (this.state !== 'alive' && this.waves.inRoom()) {
+      const forward = (held(this.keys, 'SCROLL_UP') ? 1 : 0) - (held(this.keys, 'SCROLL_DOWN') ? 1 : 0) + this.padMove.f;
+      const sideways = (held(this.keys, 'SCROLL_RIGHT') ? 1 : 0) - (held(this.keys, 'SCROLL_LEFT') ? 1 : 0) + this.padMove.s;
+      if (this.waves.roomFrame(cam, real, { f: Math.max(-1, Math.min(1, forward)), s: Math.max(-1, Math.min(1, sideways)) })) {
+        this.lastCam = null;
+        return;
       }
+    }
+    const b = this.body;
+    if (this.state !== 'alive' || !b) {
       if (this.state === 'dead' && this.lastCam && w.time < this.deadAt + DEATH_CAM) {
         this.killCam(cam, real);
         return;
@@ -9031,7 +9302,10 @@ export class Shooter {
         A.yaw = this.yaw;
         A.pitch = this.pitch;
         A.boost = held(k, 'SHOOTER_SPRINT') && f > 0;
-        if (P.dodge && !A.barrel) A.barrel = { t: 0, dir: s < 0 ? -1 : 1 };
+        if (lead.handling && !A.land) {
+          const yawKeys = (k.has('KeyE') ? 1 : 0) - (k.has('KeyQ') ? 1 : 0);
+          lead.handling.input({ roll: s, yaw: yawKeys, faster: f > 0, slower: f < 0, boost: held(k, 'SHOOTER_SPRINT') }, real, null);
+        } else if (P.dodge && !A.barrel) A.barrel = { t: 0, dir: s < 0 ? -1 : 1 };
       }
       P.dodge = false;
     } else {
@@ -9152,10 +9426,17 @@ export class Shooter {
       cam.position.z += (Math.random() - 0.5) * m;
     }
     this.shake *= Math.exp(-real * 8);
+    if (!inner && seat && !seat.structure && !seat.flies && !this.post && !artyOn)
+      this.clearVehicleCamera(cam, seat, this.heightOfSeat(seat));
+    else if (!seat && this.big && !fp) this.clearVehicleCamera(cam, b, this.big.top);
     const floor = heightAt(w.terrain, cam.position.x, cam.position.y) + 2;
     if (cam.position.z < floor) cam.position.z = floor;
-    cam.up.set(0, 0, 1);
-    cam.lookAt(cam.position.x + d.x, cam.position.y + d.y, cam.position.z + d.z);
+    const own = seat && this.ownHandling();
+    if (own) own.view(cam, d, real, seat, w.terrain);
+    else {
+      cam.up.set(0, 0, 1);
+      cam.lookAt(cam.position.x + d.x, cam.position.y + d.y, cam.position.z + d.z);
+    }
     // First person dodge roll: the view dips and tilts with the roll instead of turning over.
     if (fp && this.rigLive && this.rig?.rollW > 0) {
       cam.rotateX(this.rig.camTilt.pitch);
@@ -9165,7 +9446,9 @@ export class Shooter {
       const boosting = !!seat && this.A.boost && this.rideQ && this.rideQ.members[0]?.pilot === this.A,
         want = this.zoom && !(this.melee && !seat) ? (scoped ? (this.role === 'scout' ? SCOPE.fov : SCOPE.rifleFov) : ZOOM_FOV * (this.cfg.fov / FOV)) : this.cfg.fov + (running ? SPRINT_FOV : 0) + (boosting ? BOOST.fov : 0);
       this.fovNow += (want - this.fovNow) * Math.min(1, real * 10);
-      this.setFov(cam, Math.round(this.fovNow * 10) / 10, fp || inner ? 0.3 : 1);
+      // (a craft with handling of its own frames its own view)
+      if (own && own.fov > 0) this.setFov(cam, Math.round(own.fov * 10) / 10, own.near || 1);
+      else this.setFov(cam, Math.round(this.fovNow * 10) / 10, fp || inner ? 0.3 : 1);
     }
     b.holder.visible = !b.inside;
     this.eyeAt.copy(cam.position);
@@ -9203,7 +9486,8 @@ export class Shooter {
     v.dist = 1300;
     (this.lastCam ||= { p: new THREE.Vector3(), q: new THREE.Quaternion() }).p.copy(cam.position);
     this.lastCam.q.copy(cam.quaternion);
-    this.feelFx(real, cam);
+    // The seat may be gone by the next frame. Pull clear of the explosion and smoke on aircraft deaths.
+    this.lastCam.clearance = seat?.flies ? Math.max(45, (seat.hitRadius || 0) * 3) : 22;
     this.drawHud();
     this.drawTags(cam);
   }
@@ -9413,7 +9697,7 @@ export class Shooter {
     this.panel.style.display = 'none';
     const g = this.game,
       w = this.world,
-      won = w.winner === g.myTeam,
+      won = g.orbitalWon?.() ?? w.winner === g.myTeam,
       el = document.createElement('div');
     el.className = 'sh-end';
     el.innerHTML = `<div class="sh-panel sh-end-box"><div class="sh-head"><div class="sh-title"></div><div class="sh-sub"></div></div>
@@ -9665,7 +9949,9 @@ export class Shooter {
     this.mapCv.addEventListener('mousedown', e => this.mapClick(e));
     this.mapCv.addEventListener('mousemove', e => {
       this.mapHover = this.mapPoint(e);
-      this.mapCv.style.cursor = this.mapHover ? 'pointer' : 'default';
+      const controls = this.link?.maps.deployLandControls;
+      const marker = controls?.nearest(controls.point(e));
+      this.mapCv.style.cursor = this.link?.maps.choosing || this.mapHover || (marker && controls.canTake(marker.unit)) ? 'pointer' : 'default';
     });
   }
 
@@ -9719,21 +10005,24 @@ export class Shooter {
     this.refreshDeploy(true);
   }
 
-  drawMap(cv = this.mapCv) {
+  drawMap(cv = this.mapCv, controls) {
     const big = cv !== this.mapCv,
       x = cv.getContext('2d'),
       F = this.mapFrame(this.mapCv),
       w = this.world,
-      ground = this.groundImage(),
+      preview = this.link?.maps.surface,
+      ground = preview || this.groundImage(),
       t = performance.now() / 1000,
       S = cv.width / F.W;
+    controls?.begin(F.ox * S, F.oy * S, F.k * S, F.lo[0], F.hi[1], F.hi[0], F.lo[1]);
     x.setTransform(S, 0, 0, S, 0, 0);
     x.fillStyle = '#05080b';
     x.fillRect(0, 0, F.W, F.W);
     if (ground) {
       const C = 20;
       x.imageSmoothingEnabled = true;
-      x.drawImage(ground, F.lo[0] / C, (F.side - F.hi[1]) / C, (F.hi[0] - F.lo[0]) / C, (F.hi[1] - F.lo[1]) / C, F.ox, F.oy, (F.hi[0] - F.lo[0]) * F.k, (F.hi[1] - F.lo[1]) * F.k);
+      if (preview) x.drawImage(preview, F.ox, F.oy, F.W - 2 * F.ox, F.W - 2 * F.oy);
+      else x.drawImage(ground, F.lo[0] / C, (F.side - F.hi[1]) / C, (F.hi[0] - F.lo[0]) / C, (F.hi[1] - F.lo[1]) / C, F.ox, F.oy, (F.hi[0] - F.lo[0]) * F.k, (F.hi[1] - F.lo[1]) * F.k);
       x.fillStyle = 'rgba(0,0,0,0.3)';
       x.fillRect(0, 0, F.W, F.W);
     }
@@ -9754,6 +10043,7 @@ export class Shooter {
       x.fillStyle = ally ? `rgba(${PAL.allyRGB},0.9)` : `rgba(${PAL.enemyRGB},0.9)`;
       const px = F.X(u.x),
         py = F.Y(u.y);
+      controls?.mark(u, px * S, py * S);
       if (u.structure) x.fillRect(px - 3, py - 3, 6, 6);
       else x.fillRect(px - 1.5, py - 1.5, soldier(u) ? 3 : 4.5, soldier(u) ? 3 : 4.5);
     }
@@ -9772,6 +10062,22 @@ export class Shooter {
           x.beginPath();
           x.arc(px, py, r + 6 + 3 * Math.sin(t * 5), 0, Math.PI * 2);
           x.stroke();
+        }
+        // a drop zone under enemy anti-air: a dashed ring in the enemy's colour (outside the selection's pulse),
+        // marked AA
+        if (this.dropCover(p)?.guns) {
+          x.strokeStyle = `rgba(${PAL.enemyRGB},0.95)`;
+          x.lineWidth = 2.5;
+          x.setLineDash([5, 4]);
+          x.beginPath();
+          x.arc(px, py, r + 11, 0, Math.PI * 2);
+          x.stroke();
+          x.setLineDash([]);
+          x.fillStyle = `rgba(${PAL.enemyRGB},1)`;
+          x.font = 'bold 9px Bahnschrift,"Segoe UI",sans-serif';
+          x.textAlign = 'center';
+          x.textBaseline = 'bottom';
+          x.fillText('AA', px, py - r - 13);
         }
         x.fillStyle = sel ? '#eef3f8' : p.squad ? `rgba(${PAL.allyRGB},0.95)` : 'rgba(80,200,120,0.95)';
         x.strokeStyle = '#05080b';
@@ -9872,7 +10178,9 @@ export class Shooter {
   }
 
   openDeploy() {
+    if (this.world.planetary?.surface) return;
     this.panel.style.display = 'flex';
+    this.link?.maps.resetDeployment();
     this.listKey = '';
     this.refreshDeploy(true);
   }
@@ -9882,7 +10190,7 @@ export class Shooter {
     const now = performance.now();
     if (now >= (this.mapAt || 0)) {
       this.mapAt = now + 50;
-      this.drawMap();
+      this.drawMap(this.mapCv, this.link?.maps.deployLandControls);
     }
     if (!force && now < (this.panelAt || 0)) return;
     this.panelAt = now + 400;
@@ -9988,6 +10296,11 @@ export class Shooter {
         foot.insertBefore(t, b);
       }
     }
+    if (g.setup.campaign?.orbital && this.tipEl && !g.spectator && !g.setup.shooterNet?.spectator) {
+      this.planetaryDeploy ||= new PlanetaryDeploy(this);
+      this.planetaryDeploy.update();
+    }
+    this.link?.maps.updateDeployment(!!pc && !out);
     const canSendAI = !!pc && !!pc.heroSpawn && !this.netClient;
     this.goAI.style.display = canSendAI ? '' : 'none';
     this.goAI.disabled = !canSendAI || locked || !this.from || this.spawning;
@@ -9998,8 +10311,21 @@ export class Shooter {
       this.go.disabled = true;
       return;
     }
+    const coverGuns = (!free && this.dropCover(this.from)?.guns) || 0;
+    // a full-width line over the footer when the chosen drop zone is under enemy anti-air
+    if (!this.coverEl && this.tipEl) {
+      this.coverEl = document.createElement('div');
+      this.coverEl.className = 'sh-tip sh-warn';
+      this.tipEl.parentElement.insertBefore(this.coverEl, this.tipEl.nextSibling);
+    }
+    if (this.coverEl) {
+      this.coverEl.style.display = coverGuns ? '' : 'none';
+      this.coverEl.textContent = coverGuns ? `Drop zone under fire from ${coverGuns} enemy anti-air ${coverGuns === 1 ? 'gun' : 'guns'}: your shuttle may be shot down on the way in` : '';
+    }
     this.wait.textContent = this.heroLanding
       ? 'Your hero is landing - you take command when they reach the ground'
+      : w.planetary?.cutOff(this.me) && !free
+      ? 'Orbit lost · No reinforcements. Use M to take over a surviving unit.'
       : out
       ? 'No tickets left'
       : locked
@@ -10080,7 +10406,7 @@ export class Shooter {
     this.drawVehicleHud(now);
     this.drawCompass(u);
     this.drawFeed(now);
-    if (this.bigMap.style.display !== 'none' && now >= (this.bigAt || 0)) {
+    if (!this.link && this.bigMap.style.display !== 'none' && now >= (this.bigAt || 0)) {
       this.bigAt = now + 100;
       this.drawMap(this.bigCv);
     }
@@ -10675,6 +11001,7 @@ export class Shooter {
   }
 
   dispose() {
+    this.link?.dispose();
     this.waves?.dispose();
     if (this.game.shotLooks) this.game.shotLooks.boost = null;
     for (const f of this.flashPool || []) f.parent?.remove(f);
@@ -10722,3 +11049,6 @@ export class Shooter {
     if (document.pointerLockElement) document.exitPointerLock?.();
   }
 }
+
+// the land fliers' flight limits (the Orbital Battlefront's climb out to space reads the ceiling)
+export { AIR };

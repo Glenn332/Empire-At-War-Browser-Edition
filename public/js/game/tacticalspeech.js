@@ -34,6 +34,7 @@ export function releaseTacticalSpeech(game) {
 }
 
 export function stepTacticalSpeech(game, real) {
-  game.audio?.speech?.update();
+  // A linked battle can start before the browser permits playback in its frame.
+  game.audio?.speech?.update(game.tacticalStory && !game.paused ? real : 0);
   game.screenText?.update(real);
 }

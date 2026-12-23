@@ -1,3 +1,4 @@
+import { readyForLandBattle, moveSetupGroup } from './landsetup.js';
 import { db } from '../gamedata.js';
 import { bombingRun, garrison, ungarrison, orbitalBombard, canExit } from './landbase.js';
 import { PICKS_UNIT, SILENT } from './landabilities.js';
@@ -7,7 +8,20 @@ import { isUpgrade, buildsFor } from './land.js';
 
 export function executeLand(game, side, cmd) {
   const w = game.world;
-  const squad = id => (id ? w.squads.find(q => q.id === id && !q.dead) || null : null);
+  if (cmd.c === 'tutorialInput') {
+    if (game.tacticalStory?.hearsOrdersOf(w.sidePlayers[side])) game.tacticalStory.command(w, cmd);
+    return {};
+  }
+  if (cmd.c === 'setupMove') {
+    moveSetupGroup(game, side, cmd);
+    return {};
+  }
+  if (cmd.c === 'endSetup') {
+    readyForLandBattle(game, side);
+    return {};
+  }
+  if (w.planetary?.surface) return { why: 'The land battle is over' };
+  const squad = id => (id ? w.squads.find(candidate => candidate.id === id && !candidate.dead && !candidate.arriving) || null : null);
   const own = () => (Array.isArray(cmd.u) ? cmd.u : []).map(squad).filter(q => q && q.side === side);
   const movers = () => own().filter(q => q.isMobile && !q.native);
   const num = v => (Number.isFinite(+v) ? +v : 0);
@@ -202,7 +216,7 @@ export function executeLand(game, side, cmd) {
       for (let i = 0; i < n && !why; i++) {
         const s = siteFor(),
           u = b && b.members[0];
-        why = s ? w.startSite(s, t, side) : u ? w.buy(u, t, side) : 'Cannot be built there';
+        why = s ? w.startSite(s, t, side) : u ? w.buy(u, t, side, true) : 'Cannot be built there';
       }
       return why && n === 1 ? { why } : {};
     }

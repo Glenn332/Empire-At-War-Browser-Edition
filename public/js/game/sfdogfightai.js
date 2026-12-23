@@ -1519,7 +1519,7 @@ function sfTarget(world, u, fg, ctx, profile, skill, doScan, leash) {
   const busy = bomber && ((tgt && !tgt.isSquad) || (order?.kind === 'attack' && order.target && !order.target.dead && !order.target.isSquad && !squad.direct)),
     hunts = !bomber || !!tgt?.isSquad;
   if (exactTarget && !exactTarget.dead && exactTarget.isFighter) return takeTarget(world, u, fg, exactTarget);
-  if (u.retreatFlight) return null;
+  if (u.retreatFlight || u.sfDrone) return null;
 
   const call = fg.dragCall;
   if (call) {

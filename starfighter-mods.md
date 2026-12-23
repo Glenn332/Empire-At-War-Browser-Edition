@@ -7,7 +7,6 @@ This guide is for adding an Empire at War mod to Flash Action, Fleet Battle and 
 
 Read these as well:
 
-- `starfighter-factions.md` has the design of the slots and the faction rows.
 - `starfighter-hud.md` has the rules for every word a player reads.
 
 Where this guide and the design notes differ, follow the code. Unless a path is given, files are in `public/js/game/`,
@@ -469,7 +468,7 @@ damage.
   whose XML only lists `Proj_Ship_Proton_Rocket`). A missile craft matches `MISSILE`, falling back to
   `Proj_Ship_Concussion_Missile`, `Proj_Ship_Concussion_Missile_Bossk` or `Proj_Ship_Proton_Torpedo_Light`. Follow
   `starfighter-hud.md`'s weapon words in Hangar descriptions and HUD text: `blasters` for a craft's main weapons,
-  `torpedo` for its tracking anti-ship weapon (including mod proton rockets), `missile` for dumbfire concussion
+  `torpedo` for its tracking anti-ship weapon (including mod proton rockets), `missile` for concussion
   missiles, `bomb` for mod proton bombs, and `ship weapons` for fleet ships. The description, flight, damage and count
   must all agree.
 - **Torpedoes and bombs go through shields, missiles and rockets don't.** `craftShields()` in `sfordnance.js` decides
@@ -477,8 +476,9 @@ damage.
   shots from a plain hardpoint too, such as a mod's wrist rockets (`Proj_Wrist_rocket`) or speeder bombs
   (`Proj_Speeder_Bomb_Concussion`): `armOrdnance()` and `launchPoint()` in `sim.js` both use it. Ships' ordnance, and
   every shot outside the Starfighter modes, keep the game's setting.
-- **Missiles are dumbfire.** A pilot's missiles and an AI pilot's missiles fly straight. A pilot's torpedo homes only
-  after a lock (two seconds on a craft, the profile's `torpLockTime` on a ship); without one it is dumbfire too.
+- **Missiles need no lock.** A missile flies straight, and tracks only what is within 6 degrees of dead ahead (`TRACK` in
+  `sfordnance.js`), from a pilot or an AI pilot. A pilot's torpedo homes only after a lock (two seconds on a craft, the
+  profile's `torpLockTime` on a ship); without one it is dumbfire.
 - **A locked hit damages the locked system.** A homing torpedo fired at a locked hardpoint hits that hardpoint. A
   missile fired with a hardpoint locked carries it (`lockHp`) and damages it if it hits that ship, wherever it lands.
 - **A hit near a key system with no mesh damages it.** A craft's shot that strikes a Deep Strike target, neither aimed
@@ -1014,7 +1014,18 @@ its second faction. Add an entry when that craft is a poor first craft (an inter
 torpedo lesson, and a craft with no S-foils skips that one). The target ship is the enemy's `frigate` slot. The drone is
 its first `aiFighters` type. Check that the lessons name the right keys and that every lesson can be finished in that
 craft, including the cinematic camera lesson (done on the first cinematic camera picked).
-`tools/test-flight-academy.mjs` runs the base game.
+
+The four parts are rows of `ACADEMY_PARTS` in `sfacademyparts.js` (name, craft, target ship, whether controls are
+locked) and their lessons are in `sfacademylessons.js`. The menu, the end screen and the order all follow those rows. A
+part a game has no craft for shows as "(None)" in the menu and is left out of the end screen. The Hero, the enemy Hero
+and the craft of Fighter Types are picked by rule from the mod's roster. Name others in its `ACADEMY` row with `hero`,
+`villain`, `roles` and `target`. A lesson for something the craft or the pilot's controls lack is skipped, so read the
+texts for each mod: `SHOW=1 node tools/test-flight-academy-games.mjs <mod id>` prints them.
+
+`tools/test-academy-parts.mjs` checks the parts, menu and end screen without game files.
+`tools/test-flight-academy.mjs` runs Basic Training in the base game, and `tools/test-flight-academy-games.mjs` flies
+every part in the base game and each installed mod. Both run with no mod scripts, so also fly each part in the browser:
+`play.html?autostart&sfmode=academy&part=heroes` (or `types`, `practice`).
 
 ### Hardcore
 
@@ -1191,7 +1202,7 @@ check. Read the output too: `have` lists leave out uninstalled mods, so a passin
     Strike targets, both attacking sides, all Hangar craft, every ship choice and each difficulty. Check the result
     screen and the next match.
 16. **Update the docs.** Record the mod version, choices, stand-ins, estimates and remaining problems. Update
-    `starfighter-factions.md` and this guide if a rule changed. Don't put game or mod assets in the repo.
+    this guide if a rule changed. Don't put game or mod assets in the repo.
 
 ### Tests
 

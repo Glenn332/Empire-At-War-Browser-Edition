@@ -45,7 +45,6 @@ const LABELS = {
 
 const TARGET = {
   BARRAGE: 'point',
-  CLUSTER_BOMB: 'point',
   FOW_REVEAL_PING: 'point',
   WEAKEN_ENEMY: 'point',
   BUZZ_DROIDS: 'point',
@@ -59,6 +58,7 @@ const TARGET = {
   SUPER_LASER: 'unit'
 };
 const SELF = new Set([
+  'CLUSTER_BOMB',
   'SWAP_WEAPONS',
   'HUNT',
   'BLAST',
@@ -201,7 +201,10 @@ export function parseAbilities(type) {
       else if (kind === 'LASER_DEFENSE') duration = sn('Defense_Duration_In_Secs', 30);
       else if (kind === 'LEECH_SHIELDS') duration = sn('Duration_In_Secs', 25);
       else if (kind === 'CORRUPT_SYSTEMS') duration = 0;
-      else if (kind === 'TRACTOR_BEAM') duration = 20;
+      // A tractor beam with no Expiration_Seconds (every stock one) holds until it is broken: the target dies or leaves
+      // its activation range, or the tractor beam hardpoint goes. The Rebel Corellia mission counts on it holding the
+      // Falcon, and wins as soon as the Falcon is free.
+      else if (kind === 'TRACTOR_BEAM') duration = duration || Infinity;
       else if (kind === 'FULL_SALVO' && !duration) duration = 7;
       else if (kind === 'SELF_DESTRUCT' && !duration) duration = 3.5;
       else if (kind === 'LUCKY_SHOT' || kind === 'DEPLOY_SQUAD') duration = 0;
@@ -395,7 +398,7 @@ export function validTarget(def, target) {
 // superlaser (the Sovereign, the Eclipse, the Darksaber and the like) destroys whatever it hits.
 export const SF_OFF_ABILITIES = new Set(['LUCKY_SHOT', 'TRACTOR_BEAM', 'LEECH_SHIELDS', 'SUPER_LASER']);
 // A Critical Strike is a LUCKY_SHOT that does work in them, as hard as SF_CRIT_TORPEDOES proton torpedoes.
-const SF_CRIT_TORPEDOES = 2;
+export const SF_CRIT_TORPEDOES = 2;
 const sfCritical = def => def.kind === 'LUCKY_SHOT' && /_Critical_Strike$/i.test(def.node?.val?.('GUI_Activated_Ability_Name')?.trim() || '');
 // (a Hero's Lucky Shot is one too: sfheroabilities.js)
 function sfOff(world, def) {
@@ -419,6 +422,7 @@ export function useAbility(world, e, kind, on = true, target = null, approach = 
     if (kind === 'DEFEND' && world.inIonStorm && world.inIonStorm(lead)) return 'Shields do not work inside an ion storm';
     if (kind === 'INTERDICT' && lead.hardpoints?.some(h => h.kind === 'HARD_POINT_GRAVITY_WELL' && !h.alive))
       return 'The gravity well is destroyed';
+    if (kind === 'TRACTOR_BEAM' && !tractorReady(lead)) return 'The tractor beam is destroyed';
     if (st0.cooldown > 0) return `Recharging (${Math.ceil(st0.cooldown)}s)`;
     if (def.target === 'unit') {
       let t = target && target.isSquad ? target.fighters[0] : target;
@@ -458,6 +462,9 @@ export function useAbility(world, e, kind, on = true, target = null, approach = 
   return any ? null : 'Not ready';
 }
 
+// The engine lets a tractor beam start, and keep holding, only while one of the ship's tractor beam hardpoints is alive.
+const tractorReady = u => !!u.hardpoints?.some(h => h.kind === 'HARD_POINT_TRACTOR_BEAM' && h.alive);
+
 export function recharge(u, st, secs) {
   if (secs === undefined) {
     const m = u && u.cmods;
@@ -475,7 +482,7 @@ function swapWeapon(u) {
 function retarget(u, st, target) {
   st.data = { target, t: st.data ? st.data.t : 0 };
   const kind = st.def.kind;
-  if ((kind === 'TRACTOR_BEAM' || kind === 'ENERGY_WEAPON' || kind === 'LEECH_SHIELDS') && !u.squad) u.target = target;
+  if ((kind === 'ENERGY_WEAPON' || kind === 'LEECH_SHIELDS') && !u.squad) u.target = target;
 }
 
 function start(world, u, st, target) {
@@ -498,13 +505,12 @@ function start(world, u, st, target) {
   if (kind === 'SWAP_WEAPONS') swapWeapon(u);
   switch (kind) {
     case 'CLUSTER_BOMB': {
-      const proj = db.type(def.spec ? def.spec.val('Bomb_Type') : '') || db.type('Proj_Cluster_Bomb');
-      const n = def.spec ? def.spec.num('Number_Of_Bombs', 12) : 12;
-      for (let i = 0; i < n && proj; i++) {
-        const a = simRandom() * TAU,
-          r = Math.sqrt(simRandom()) * 170;
-        world.launchPoint(proj, u, u.x, u.y, u.z + 10, target.x + Math.cos(a) * r, target.y + Math.sin(a) * r, 0, { delay: i * 0.08 });
-      }
+      const bomb = db.type(def.spec?.val('Bomb_Type') || 'Proj_Cluster_Bomb');
+      if (!bomb) break;
+      const count = Math.max(1, Math.trunc(def.spec?.num('Number_Of_Bombs', 1) ?? 1));
+      const seconds = def.spec?.num('Detonation_Time_In_Secs', 1) ?? 1;
+      world.releaseClusterBombs(u, bomb, count, seconds > 0 ? seconds : 1);
+      sound(world, u, def.spec?.val('SFXEvent_Activate'));
       break;
     }
     case 'FOW_REVEAL_PING': {
@@ -591,12 +597,16 @@ function start(world, u, st, target) {
     }
     case 'SUPER_LASER':
       if (!u.squad) u.target = target;
+      if (!facesLaserTarget(def.spec)) startSuperLaserClip(u, def.spec, st.data);
       sound(world, u, def.sfxTarget);
       break;
     case 'DEPLOY_SQUAD':
       if (!world.deploySquad(u)) st.cooldown = 0;
       break;
+    // A tractor beam only holds and slows its target, it gives the ship no attack order: Corellia's Star Destroyer
+    // tractors the Falcon without turning all its guns on it.
     case 'TRACTOR_BEAM':
+      break;
     case 'ENERGY_WEAPON':
     case 'LEECH_SHIELDS':
       if (!u.squad) u.target = target;
@@ -608,7 +618,19 @@ function start(world, u, st, target) {
         secs = def.sfFuse ?? def.node.num('Bomb_Countdown_Seconds', bomb ? 1.5 : 0),
         { x, y, z } = u,
         // (a Hero's Seismic Charge in the Starfighter modes hits as its rule says: sfheroabilities.js)
-        go = def.sfBlast && world.starfighterMode ? () => def.sfBlast(world, u, x, y, z) : () => world.detonate(proj, u.player, x, y, z, 1);
+        sfBlast = def.sfBlast && world.starfighterMode ? () => def.sfBlast(world, u, x, y, z) : null,
+        go = sfBlast || (() => world.detonate(proj, u.player, x, y, z, 1));
+      if (
+        bomb &&
+        !sfBlast &&
+        secs > 0 &&
+        proj.behaviors().has('BOMB') &&
+        proj.str('Projectile_Category').toUpperCase() === 'STATIC_BOMB' &&
+        !proj.bool('Projectile_Instant_Heal_On_Detonation')
+      ) {
+        world.launchPoint(proj, u, x, y, z, x, y, z, { fuse: secs });
+        break;
+      }
       if (secs > 0) world.delayed(secs, x, y, z, go);
       else go();
       if (bomb) {
@@ -717,7 +739,7 @@ export function tickAbilities(world, u, dt) {
         }
         break;
       case 'TRACTOR_BEAM':
-        if (!tgt || tgt.dead || !inRange(u, tgt, def.range * 1.15)) {
+        if (!tgt || tgt.dead || !inRange(u, tgt, def.range * 1.15) || !tractorReady(u)) {
           ended(world, u, st);
           continue;
         }
@@ -729,7 +751,7 @@ export function tickAbilities(world, u, dt) {
             speed: 1 - (def.spec ? def.spec.num('Target_Speed_Decrease_Percent', 0.75) : 0.75)
           });
         }
-        world.beam(u, tgt, [0.45, 0.6, 1], 10, 'HP_trac_bone', 'tractor');
+        world.beam(u, tgt, [0.45, 0.6, 1], 10, 'HP_trac_bone', 'tractor', d.t);
         break;
       case 'ENERGY_WEAPON':
         if (!tgt || tgt.dead || !inRange(u, tgt, def.range * 1.2)) {
@@ -879,19 +901,20 @@ function superLaserStep(world, unit, abilityState, target, dt) {
   if (!data.phase) data.phase = 'delay';
   if (data.phase === 'delay') {
     if (data.t < (spec ? spec.num('Fire_Delay', 0) : 0)) return false;
-    data.phase = spec && /^(yes|true|1)$/i.test(spec.val('Face_Target').trim()) ? 'turn' : 'charge';
-    if (data.phase === 'charge') startSuperLaserClip(unit, spec, data);
+    data.phase = facesLaserTarget(spec) ? 'turn' : 'charge';
   }
   if (data.phase === 'turn') {
     if (!turnTowardTarget(unit, target, spec, dt)) return false;
     data.phase = 'charge';
     startSuperLaserClip(unit, spec, data);
+    return false;
   }
   if (data.phase === 'charge') {
-    data.clipTime += dt;
-    if (!superLaserFireFrameReached(unit, spec, data.clipTime)) return false;
+    if (!superLaserFireFrameReached(unit, spec, data.t - data.clipStart)) return false;
     data.phase = 'fire';
     data.fireLeft = def.node.num('Expiration_Seconds', 0);
+    data.fireStart = data.t;
+    showSuperLaser(world, unit, target, spec, 0);
     if (!world.audible || world.audible(unit.x, unit.y, unit.player))
       world.audio.playFrom(unit, def.node.val('SFXEvent_Special_Ability_Loop').trim(), unit.x, unit.y);
     return false;
@@ -908,12 +931,21 @@ function superLaserStep(world, unit, abilityState, target, dt) {
     z: target.z,
     quiet: simRandom() > dt * 12
   });
-  world.beam(unit, target, superLaserColor(spec), spec ? spec.num('Line_Width', 35) : 35, superLaserBone(spec), 'superlaser');
+  showSuperLaser(world, unit, target, spec, data.t - data.fireStart);
   return false;
 }
 
+function showSuperLaser(world, unit, target, spec, age) {
+  if (!spec?.val('Beam_Texture_Name').trim()) return;
+  world.beam(unit, target, superLaserColor(spec), spec.num('Line_Width', 35), superLaserBone(spec), 'superlaser', age);
+}
+
+function facesLaserTarget(spec) {
+  return spec && /^(yes|true|1)$/i.test(spec.val('Face_Target').trim());
+}
+
 function startSuperLaserClip(unit, spec, data) {
-  data.clipTime = 0;
+  data.clipStart = data.t;
   unit.playAnim?.('ATTACK', { index: spec ? spec.num('Attack_Anim_Sub_Index', 0) : 0 });
 }
 
@@ -921,7 +953,7 @@ function startSuperLaserClip(unit, spec, data) {
 function superLaserFireFrameReached(unit, spec, clipTime) {
   const clip = getALA(animName(unit.type.str('Space_Model_Name'), 'ATTACK', spec ? spec.num('Attack_Anim_Sub_Index', 0) : 0));
   if (!clip) return true;
-  return clipTime >= clip.duration || clipTime * clip.fps >= (spec ? spec.num('Fire_Frame', 0) : 0);
+  return clipTime >= clip.duration || clipTime * clip.fps + 1e-8 >= (spec ? spec.num('Fire_Frame', 0) : 0);
 }
 
 // Yaw only, at Turn_Rate degrees per logic frame (the unit's own Max_Rate_Of_Turn when Turn_Rate is not above 0).
@@ -948,7 +980,7 @@ function superLaserColor(spec) {
         .split(/[\s,]+/)
         .map(Number)
     : [];
-  return rgb.length >= 3 && rgb.every(Number.isFinite) ? [rgb[0] / 255, rgb[1] / 255, rgb[2] / 255] : [0, 0.93, 0.47];
+  return rgb.length >= 3 && rgb.every(Number.isFinite) ? [rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, (rgb[3] ?? 255) / 255] : [1, 1, 1, 1];
 }
 
 function superLaserBone(spec) {
@@ -1020,7 +1052,7 @@ export function aiUseAbilities(world, e, onlyAuto = false) {
     const def = st.def;
     if ((onlyAuto && !st.auto) || st.active || st.cooldown > 0 || !def.spec || def.blast) continue;
     if (def.target === 'unit' && (!hostile(lead, victim) || !validTarget(def, victim))) continue;
-    if (def.target !== 'none' && def.range && !inRange(lead, victim, def.range)) continue;
+    if ((def.target !== 'none' || def.kind === 'CLUSTER_BOMB') && def.range && !inRange(lead, victim, def.range)) continue;
     const chance = def.spec.val('Activation_Chance').trim() === '' ? 1 : def.spec.num('Activation_Chance', 1);
     if (!(chance > 0) || simRandom() > chance) continue;
     ready.push(st);

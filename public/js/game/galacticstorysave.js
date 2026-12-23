@@ -80,6 +80,7 @@ export function withPlaces(host, fn) {
 }
 
 export function locate(host, record) {
+  if (record.stationPlanet) return record.dead ? null : { l: 's', p: record.stationPlanet.index };
   if (placed?.host === host) {
     const at = placed.map.get(record);
     return at ? { ...at } : null;
@@ -119,11 +120,20 @@ function describeObject(host, o) {
     if (object.finalBlowOwner) flags.fb = object.finalBlowOwner;
     return {
       k: 'ob',
-      ...(where || { dead: 1, t: object.type.name, ow: object.owner }),
+      ...(where || { dead: 1 }),
+      // A planet can lose its entire surface while the campaign scripts are suspended.
+      ...(!where || isSurfaceLocation(where) ? { t: object.type.name, ow: object.owner } : {}),
       ...(Object.keys(flags).length ? { fl: flags } : {})
     };
   }
   if (o.__force) return { k: 'fl', o: (o.__objects || []).map(x => describeObject(host, { __object: x })) };
+  if (o.__moveBlock)
+    return {
+      k: 'mb',
+      o: o.__moveBlock.objects.map(x => describeObject(host, { __object: x })),
+      to: o.__moveBlock.to,
+      born: o.__moveBlock.born
+    };
   if (o.__type) return { k: 'ty', n: o.__type.name };
   if (o.__faction !== undefined) return { k: 'pc', n: o.__faction };
   if (o.__pos) return { k: 'ps', x: o.x, y: o.y, z: o.z };
@@ -149,6 +159,11 @@ function locateObject(host, record) {
     return j >= 0 ? { m: at, j } : null;
   }
   return locate(host, record);
+}
+
+function isSurfaceLocation(location) {
+  const list = (location.m || location).l;
+  return list === 'r' || list === 'g';
 }
 
 function objectAt(host, d) {
@@ -191,7 +206,10 @@ export function recordAt(host, d) {
     owner = fleet?.owner;
   } else if (d.l) {
     planet = g.planets[d.p];
-    record = planet?.[{ g: 'groundStructures', o: 'orbitalStructures', r: 'garrison' }[d.l]]?.[d.i];
+    if (d.l === 's' && planet) {
+      record = host.stationRecord(planet);
+      owner = record?.owner;
+    } else record = planet?.[{ g: 'groundStructures', o: 'orbitalStructures', r: 'garrison' }[d.l]]?.[d.i];
   } else return undefined;
   return record ? { record, planet, owner } : null;
 }
@@ -210,6 +228,8 @@ function resolveObject(host, d) {
         e = plot?.events.get(key(d.e));
       return e && host.eventWrapperOf(plot, e);
     }
+    case 'pt':
+      return host.planningTarget(g.planets[d.i]);
     case 'pl':
       return host.planet(g.planets[d.i]);
     case 'ty':
@@ -220,6 +240,12 @@ function resolveObject(host, d) {
       return host.position(d.x, d.y, d.z);
     case 'fl':
       return host.fleet(d.o.map(x => resolveObject(host, x)));
+    case 'mb':
+      return host.moveBlock(
+        d.o.map(x => resolveObject(host, x)?.__object).filter(o => o && !o.dead),
+        d.to,
+        d.born
+      );
     case 'wt': {
       const list = host.weightedTypes.Create();
       for (const [name, w] of d.it) list.Add_Type(name, w);
@@ -232,7 +258,8 @@ function resolveObject(host, d) {
     }
     case 'ob': {
       let found = objectAt(host, d);
-      if (found === undefined) found = { record: { type: db.type(d.t), owner: d.ow, planet: null, pos: [0, 0, 0], dead: true } };
+      if (found === undefined || (!found && d.t && isSurfaceLocation(d) && host.game.galaxy.planets[(d.m || d).p]?.destroyed))
+        found = { record: { type: db.type(d.t), owner: d.ow, planet: null, pos: [0, 0, 0], dead: true } };
       if (!found) return undefined;
       const { record, planet, owner } = found;
       const wrapper = host.object(record, planet, owner),
@@ -318,6 +345,7 @@ function writeStory(host, objects) {
     neutralized: [...(host.neutralized || [])],
     flags: host.flags.snapshot(),
     values: s.js(host.values),
+    scoringInboxes: s.js(host.scoringInboxes || new Map()),
     battleClasses: (host.battleClasses || [[], []]).map(set => [...set]),
     aiFlags: [...host.aiFlags].map(([k, set]) => [k, [...set]]),
     created: host.created.map(o => ({
@@ -345,6 +373,7 @@ function writeStory(host, objects) {
           active: e.active,
           disabled: e.disabled,
           elapsedFrom: e.elapsedFrom,
+          ...(e.inactiveDelay > 0 ? { inactiveFrom: e.inactiveFrom } : {}),
           params: e.params,
           rewards: e.rewards,
           reward: e.reward,
@@ -352,6 +381,8 @@ function writeStory(host, objects) {
           entries: e.entries,
           battleCount: e.battleCount || 0,
           ...(e.sideFrom ? { sideFrom: e.sideFrom } : {}),
+          ...(e.sideRewards ? { sideRewards: e.sideRewards } : {}),
+          ...(e.sideDialogs ? { sideDialogs: e.sideDialogs } : {}),
           remainingCounts: e.remainingCounts || null,
           timed: host.timedEvents.has(e)
         })
@@ -384,6 +415,7 @@ export async function restoreStory(host, data) {
   host.plotHash.buckets = data.plotBuckets || 8;
   host.eventTypes.clear();
   host.timedEvents.clear();
+  host.inactivityEvents?.clear();
   host.storyScripts.clear();
   for (const sp of data.plots) {
     if (sp.generated) restoreGeneratedPlot(host, sp);
@@ -482,6 +514,7 @@ export async function restoreStory(host, data) {
     host.objectScripts.delete(holder);
   }
   host.values = restored.js(data.values);
+  host.scoringInboxes = data.scoringInboxes ? restored.js(data.scoringInboxes) : new Map();
   host.storyGoals = restored.js(data.goals);
   host.storyGoalAt = +data.goalAt || 0;
   if (data.objectives) host.objectives.restore(data.objectives);
@@ -495,7 +528,9 @@ export async function restoreStory(host, data) {
   for (const sp of data.plots) {
     const plot = [...host.plots.values()].find(p => key(p.name) === key(sp.name) && key(p.owner) === key(sp.owner));
     if (!plot) continue;
+    // a plot a save had switched on stays on, also one an older save loaded late that now reads as suspended
     if (sp.suspended) plot.active = false;
+    else if (plot.active === false) plot.active = true;
     for (const se of sp.events) {
       const e = plot.events.get(key(se.name));
       if (!e) continue;

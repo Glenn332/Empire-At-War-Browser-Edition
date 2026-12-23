@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import { BoxGeometry, Mesh, PerspectiveCamera } from 'three';
+globalThis.window ??= new EventTarget();
+globalThis.localStorage ??= { getItem: () => null };
+const { Shooter } = await import('../public/js/game/shooter.js');
+
+const { Overlord } = await import('../public/js/game/overlord.js');
+const terrain = { size: 9, heights: new Float32Array(81).fill(10) };
+const shooter = Object.assign(Object.create(Shooter.prototype), { world: { terrain } });
+const geometry = new BoxGeometry(40, 40, 4);
+geometry.computeBoundingBox();
+const pad = new Mesh(geometry);
+pad.position.set(60, 60, 12);
+pad.updateMatrixWorld();
+shooter.groundPad(pad, terrain, 10);
+assert.equal(pad.geometry, geometry);
+terrain.heights[2 * terrain.size + 2] = 3;
+shooter.groundPad(pad, terrain, 10);
+assert.equal(pad.geometry.boundingBox.min.z, -9);
+assert.equal(pad.geometry.boundingBox.max.z, 2);
+assert.equal(geometry.boundingBox.min.z, -2);
+
+const width = 20;
+const roofs = new Float32Array(width * width).fill(-Infinity);
+const bases = new Float32Array(width * width).fill(Infinity);
+shooter.rocks = { cell: 8, w: width, a: roofs, lo: bases };
+const vehicle = { x: 20, y: 20, z: 10 };
+const camera = new PerspectiveCamera();
+camera.position.set(120, 20, 45);
+shooter.clearVehicleCamera(camera, vehicle, 30);
+assert.equal(camera.position.x, 120);
+roofs[2 * width + 8] = 90;
+bases[2 * width + 8] = 10;
+shooter.clearVehicleCamera(camera, vehicle, 30);
+assert.ok(camera.position.x > vehicle.x && camera.position.x < 64);
+const command = Object.assign(Object.create(Overlord.prototype), { sh: shooter });
+assert.equal(command.cameraFloor({ x: 63, y: 20 }, 1), 92);
+assert.equal(command.cameraFloor({ x: 100, y: 20 }, 1), 12);

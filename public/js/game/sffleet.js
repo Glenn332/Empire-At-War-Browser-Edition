@@ -542,6 +542,9 @@ export const fleetMethods = {
       u.accel *= 0.65;
     }
     if (role !== 'hangar') limitShipHandling(u);
+    // (sim.js updateShip works out a ship's pace each step from these)
+    u.baseAcceleration = u.accel;
+    u.deceleration = u.baseDeceleration = u.accel * 1.5;
     // Flash Action's ships sit a little above and below each other (the two sides mirrored), so a line is not a flat
     // sheet. Nothing like a Fleet Battle's levels: all of it stays within easy reach.
     if (this.kind === 'flash_action') {

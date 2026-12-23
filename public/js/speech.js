@@ -122,7 +122,7 @@ export class SpeechPlayer {
     while (this.buffers.size > 4) this.buffers.delete(this.buffers.keys().next().value);
     return safe;
   }
-  update() {
+  update(elapsed = 0) {
     if (this.suspended || !this.events || !this.queue.length) return;
     const record = this.queue[0];
     if (record.state === 'ended') {
@@ -142,7 +142,18 @@ export class SpeechPlayer {
       }
       record.name = record.event.name;
     }
-    if (!this.audio.ctx || this.audio.ctx.state !== 'running') return;
+    const context = this.audio.ctx;
+    if (!context || (context.state !== 'running' && !elapsed)) return;
+    // A campaign can start before the first gesture unlocks audio. Follow the actual
+    // recording silently until then, resuming at the same offset if audio starts.
+    if (context.state === 'suspended' && record.state === 'ready') {
+      record.offset = Math.min(record.duration, record.offset + elapsed);
+      if (record.offset === record.duration) {
+        record.state = 'ended';
+        record.reason = 'ended';
+      }
+      return;
+    }
     if (record.state === 'queued') {
       const event = record.event;
       record.state = 'loading';

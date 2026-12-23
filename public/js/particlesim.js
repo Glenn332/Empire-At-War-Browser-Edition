@@ -216,6 +216,9 @@ class System {
     this.dead = false;
     this.visible = true;
     this.f = { x: 0, y: 0, z: 0, rot: 0, roll: 0, scale: 1, vx: 0, vy: 0, bright: 1, dx: 0, dy: 0, dz: 0, lr: 0, ll: 0, lt: 0, ...f };
+    this.previousX = this.f.x;
+    this.previousY = this.f.y;
+    this.previousZ = this.f.z;
     this.emitters = def.emitters
       .filter(e => !e.heat || sim.heatOn)
       .map(e => ({
@@ -298,7 +301,7 @@ class System {
     parts.length = n;
   }
 
-  spawn(s, age, at) {
+  spawn(s, age, at, frameRemaining = 0) {
     const e = s.e,
       f = this.f,
       sc = f.scale * this.scale;
@@ -477,9 +480,10 @@ class System {
         ry = _t[1];
         rz = _t[2];
       }
-      p.x = f.x + cr * lx - sr * ly;
-      p.y = f.y + sr * lx + cr * ly;
-      p.z = f.z + lz;
+      // Emit along the distance travelled during this frame so fast trails stay continuous.
+      p.x = f.x + (this.previousX - f.x) * frameRemaining + cr * lx - sr * ly;
+      p.y = f.y + (this.previousY - f.y) * frameRemaining + sr * lx + cr * ly;
+      p.z = f.z + (this.previousZ - f.z) * frameRemaining + lz;
       p.vx = cr * vx - sr * vy;
       p.vy = sr * vx + cr * vy;
       p.vz = vz;
@@ -506,7 +510,8 @@ class System {
         const n = (e.burst ? e.perBurst : 1) * (e.emitMode === 3 && this.points ? this.points.length : 1);
         const age = Math.min(s.time - s.next, e.lifetime * 0.9) - dt;
         const dens = this.density * (e.burst && n <= 2 ? 1 : this.sim.detail);
-        for (let i = 0; i < n; i++) if (dens >= 1 || Math.random() < dens) this.spawn(s, age);
+        const frameRemaining = !s.bursts || e.objectSpace || e.burst ? 0 : Math.max(0, Math.min(1, (s.time - s.next) / dt));
+        for (let i = 0; i < n; i++) if (dens >= 1 || Math.random() < dens) this.spawn(s, age, null, frameRemaining);
         s.bursts++;
         s.next += e.emitMode === 3 && !e.burst ? Math.max(e.interval, Math.min(0.25, e.lifetime)) : e.interval;
       }
@@ -605,6 +610,9 @@ class System {
       const e = s.e;
       if (this.emitting && !e.slave && (!e.burst || e.nBursts === 0 || s.bursts < e.nBursts)) pending = true;
     }
+    this.previousX = this.f.x;
+    this.previousY = this.f.y;
+    this.previousZ = this.f.z;
     if (!live && !pending) this.dead = true;
   }
 

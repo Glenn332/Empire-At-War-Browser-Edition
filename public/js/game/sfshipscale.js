@@ -219,7 +219,7 @@ export function sfWeaponVfx(shooter, proj) {
 }
 
 // How much larger than in the RTS a fleet ship is drawn in a starfighter mode (1 to 5; 1 for fighters and outside the
-// modes). Its guns are heard as much further off (audio.js reachNext): beside its hull a pilot is as near its guns as
+// modes). Its guns are heard as much further off (audio.js play): beside its hull a pilot is as near its guns as
 // the RTS's camera is beside the smaller ship.
 export function sfShipGrowth(shooter) {
   if (!shooter || shooter.isFighter || !shooter.world?.starfighterMode) return 1;

@@ -11,7 +11,7 @@ globalThis.fetch = async input => {
 };
 const { db, loadGameData } = await import('../public/js/gamedata.js');
 await loadGameData();
-const { obliterate } = await import('../public/js/game/galacticobliterate.js');
+const { obliterate, planetFactionChange } = await import('../public/js/game/galacticobliterate.js');
 const [A, B] = [...db.factions.values()].filter(f => f.bool('Is_Playable')).map(f => f.name);
 const planetType = [...db.types.values()].find(t => t.tag.toLowerCase() === 'planet');
 const station = [...db.types.values()].find(t => t.num('Base_Level', 0) > 0);
@@ -51,5 +51,21 @@ const make = () => {
   obliterate(w.game, w.p, A);
   assert.equal(w.p.station, station, 'a star base held by someone else stays');
   assert.equal(w.p.orbitalStructures.length, 1);
+}
+{
+  const { game, g: galaxy, p: planet } = make();
+  galaxy.players = [];
+  game.me = B;
+  galaxy.fleets[0].units = [{ type: planetType }, { type: planetType }];
+  game.story.despawn = unit => {
+    const index = planet.garrison.indexOf(unit);
+    if (index >= 0) planet.garrison.splice(index, 1);
+  };
+  planetFactionChange(game, planet, B);
+  assert.equal(planet.owner, B);
+  assert.deepEqual(planet.garrison.map(unit => unit.owner), [B]);
+  assert.deepEqual(galaxy.fleets.map(fleet => fleet.owner), [B, A]);
+  assert(galaxy.fleets[1].leg, 'Traveling fleets are unaffected by a handover');
+  assert.equal(planet.station, null);
 }
 console.log('ok', A, B);

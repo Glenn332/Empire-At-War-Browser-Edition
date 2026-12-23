@@ -7,6 +7,7 @@
 import './workeroverlay.js';
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { db, loadGameData } from '../gamedata.js';
+import { useEdition } from '../edition.js';
 import { keepPositionsOnly } from '../alo.js';
 import { loadMap } from '../ted.js';
 import { getModelData } from '../model.js';
@@ -262,6 +263,7 @@ onmessage = e => {
   const m = e.data;
   if (m?.k === 'run') {
     globalThis.SWR_BASE = m.base;
+    useEdition(m.edition);
     run(m).catch(err => postMessage({ k: 'failed', why: String(err?.stack || err) }));
   } else if (m && m.k !== 'vfsr') {
     if (copy) copy(m);

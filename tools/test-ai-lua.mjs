@@ -399,6 +399,15 @@ for (const u of [sd, cal, neb]) for (const h of u.hardpoints) h.isWeapon = false
     assert(r.ok, r.error);
     return r.value;
   };
+  const emptyForce = plan(empire, ['Empty']).forces[0];
+  vm.set(probe, 'EmptyForce', emptyForce.wrapper);
+  assert.equal(lua('return Find_Nearest(EmptyForce, "Star_Destroyer") ~= nil'), true, 'an empty force searches from the origin');
+  const pod = w.spawn(T('UM01_Death_Star_Black_Box'), rebel, 3900, 0, 0);
+  assert(!pod.selectable);
+  const findPod = 'return Find_Nearest(EmptyForce, "UM01_DEATH_STAR_BLACK_BOX") ~= nil';
+  assert.equal(lua(findPod), true, 'mission scripts can locate an unselectable data pod');
+  pod.dead = true;
+  assert.equal(lua(findPod), false);
   const names = lua(
     'local t = {} for _, o in pairs(Find_All_Objects_Of_Type(Find_Player("Empire"))) do table.insert(t, o.Get_Type().Get_Name()) end return table.concat(t, " ")'
   ).split(' ');

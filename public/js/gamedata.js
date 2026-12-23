@@ -30,6 +30,10 @@ function sealedLookup(names, map, name) {
 }
 const baseLevelKeys = new Set(['Required_Ground_Base_Level', 'Required_Star_Base_Level']);
 
+export function isLandBaseComponent(type) {
+  return (type._basePart ??= type.list('LandBehavior').some(behavior => behavior.toUpperCase() === 'DUMMY_LAND_BASE_LEVEL_COMPONENT'));
+}
+
 export class ObjType {
   constructor(tag, name) {
     this.tag = tag;
@@ -330,7 +334,7 @@ export function autoColors(players, teamFactions, palette) {
   const used = new Set(players.filter(p => !p.auto && p.color).map(p => String(p.color).toLowerCase()));
   for (const p of players) {
     if (!p.auto && p.color) continue;
-    const own = factionColor(teamFactions[p.team]);
+    const own = factionColor(p.faction || teamFactions[p.team]);
     p.color = own && !used.has(own) ? own : palette.find(c => !used.has(c.toLowerCase())) || p.color || palette[0];
     used.add(String(p.color).toLowerCase());
   }
@@ -356,6 +360,13 @@ export const db = {
   text: new Map(),
   type(name) {
     return name ? sealedLookup(typeNames, this.types, name) : undefined;
+  },
+  // A type made while the game runs (an Orbital Battlefront's craft from space, see orbitcraft.js): known by its
+  // name from now on, also where it was looked up before it was made.
+  addType(t) {
+    const key = t.name.toUpperCase();
+    this.types.set(key, t);
+    for (const n of typeNames.keys()) if (n.trim().toUpperCase() === key) typeNames.delete(n);
   },
   hardpoint(name) {
     return name ? this.hardpoints.get(name.trim().toUpperCase()) : undefined;
@@ -396,6 +407,8 @@ function readObjects(root, into, pendingVariants) {
       const t = new ObjType(node.tag, name);
       for (const c of node.children) {
         const key = c.tag.toLowerCase();
+        // These faction tags share one message sound. The last tag wins and urgent popups have no separate default.
+        if (into === db.factions && /^sfxevent_hud_advisor_(message|urgent|hint)$/.test(key)) t.advisorSound = c.text.trim();
         if (c.children.length) {
           let arr = t.subs.get(key);
           if (!arr) t.subs.set(key, (arr = []));

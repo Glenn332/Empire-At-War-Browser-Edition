@@ -213,7 +213,7 @@ export function sfNetLink(game) {
   const cfg = game.setup?.sfNet;
   if (!cfg?.session || !cfg.relaunch) return null;
   const host = cfg.role === 'host',
-    base = { session: cfg.session, name: cfg.name, version: cfg.version, data: cfg.data, password: cfg.password, listing: cfg.listing, relaunch: cfg.relaunch };
+    base = { session: cfg.session, name: cfg.name, version: cfg.version, data: cfg.data, listing: cfg.listing, relaunch: cfg.relaunch };
   return {
     sf: true,
     session: cfg.session,
@@ -252,7 +252,7 @@ export function sfNetLink(game) {
 export function rejoinBattle(cfg, team, fail = null) {
   const S = cfg.session;
   let done = false;
-  const hello = () => !done && S.send(0, { k: 'hello', name: cfg.name, version: cfg.version, data: cfg.data, fmt: SF_NET_FORMAT, ...(cfg.password ? { password: cfg.password } : {}) });
+  const hello = () => !done && S.send(0, { k: 'hello', name: cfg.name, version: cfg.version, data: cfg.data, fmt: SF_NET_FORMAT });
   const stop = why => {
     if (done) return;
     done = true;

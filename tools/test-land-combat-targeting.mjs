@@ -54,12 +54,25 @@ const make = (type, side, x, y = 0, more = {}) => {
   return unit;
 };
 const tick = () => (world.time += 1e-3);
+const { executeLand } = await import('../public/js/game/landcommands.js');
 
 const trooper = db.type('Stormtrooper'),
   walker = db.type('AT_ST_Walker'),
   barracks = db.type('R_Ground_Barracks');
 assert(trooper && walker && barracks);
 assert(barracks.categories().has('STRUCTURE'));
+
+{
+  const attacker = make(walker, 0, 0).squad;
+  attacker.id = 1;
+  const incoming = new LandSquad(world, trooper, 1, { arriving: true });
+  incoming.id = 2;
+  incoming.members = [0];
+  world.squads.push(incoming);
+  executeLand({ world }, 0, { c: 'move', u: [attacker.id], t: incoming.id });
+  assert.ok(!attacker.foe, 'An incoming company has no target until it lands');
+  world = newWorld();
+}
 
 // 1. Range to a structure runs to its edge, as an ordered attack already measured it and as the space battle does.
 const open = {
@@ -142,6 +155,42 @@ world.time = tank.guns[0].scanAt + 1e-3;
 world.fireGuns(tank, 1 / 30);
 assert.equal(tank.guns[0].target, farMan, 'and otherwise fires on what it can reach');
 tank.squad.foe = null;
+
+// Movement and category are independent. A gunship can use a ground locomotor.
+world = newWorld();
+const emplacement = make(barracks, 0, 0, 0, { structure: true });
+const flakGun = gun();
+flakGun.spare.add('VEHICLE');
+emplacement.guns = [flakGun];
+emplacement.prioSet = { ...open, rank: new Map([['AIRGUNSHIP', 2], ['AIRSPEEDER', 1]]), memo: null };
+const aircraftType = (name, ...categories) => ({
+  name,
+  str: () => '',
+  categories: () => new Set(categories)
+});
+const gunship = make(aircraftType('Gunship', 'AIRGUNSHIP', 'ANTIVEHICLE'), 1, 100, 0, { kind: 'VEHICLE', flies: false });
+const damagedGunship = make(gunship.type, 1, 25, 0, { health: 10, flies: true });
+const speeder = make(aircraftType('Speeder', 'AIRSPEEDER'), 1, 280, 0, { flies: true });
+make(aircraftType('Transport', 'AIRSPEEDER', 'VEHICLE'), 1, 5, 0, { flies: true });
+tick();
+world.fireGuns(emplacement, 1 / 30);
+assert.equal(flakGun.target, speeder, 'Priority beats damage and distance for opportunity fire');
+speeder.dead = true;
+tick();
+world.fireGuns(emplacement, 1 / 30);
+assert.equal(flakGun.target, gunship, 'Immediately take the first eligible gunship despite its movement class');
+gunship.dead = true;
+damagedGunship.dead = true;
+tick();
+world.fireGuns(emplacement, 1 / 30);
+assert.equal(flakGun.target, null, 'A restricted secondary category rules out even a flying transport');
+gunship.dead = false;
+world.time += 0.5;
+world.fireGuns(emplacement, 1 / 30);
+assert.equal(flakGun.target, null, 'An empty scan waits through the half-second mark');
+world.time += 1 / 30 + 1e-6;
+world.fireGuns(emplacement, 1 / 30);
+assert.equal(flakGun.target, gunship, 'Scan again on the next frame');
 
 // 4. A turret head on a unit with no main weapon: standing, it takes a target behind it and turns its hull to it.
 world = newWorld();

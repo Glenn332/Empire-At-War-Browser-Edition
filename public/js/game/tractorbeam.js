@@ -3,84 +3,119 @@ import { db } from '../gamedata.js';
 import { Bolts } from './landbolts.js';
 import { loadLandTables } from './landtables.js';
 
-const DOTS = [0.45, 0.7, 0.5, 0.89],
-  PERIOD = 50 / 30,
-  DOT = 3.5,
-  MAX = 32;
-const _c = new THREE.Vector3(),
-  _d = new THREE.Vector3(),
-  _s = new THREE.Vector3();
+const DOT_PHASES = [0.45, 0.7, 0.5, 0.89];
+const DOT_PERIOD_TICKS = 50;
+const DOT_SIZE = 3.5;
+const MAX_BEAMS = 32;
+const cameraPosition = new THREE.Vector3();
+const direction = new THREE.Vector3();
+const side = new THREE.Vector3();
+const dotStart = new THREE.Vector3();
+const dotEnd = new THREE.Vector3();
+
+// The beam and its dots share a plane, with V decreasing towards the target.
+function createBatch(scene, capacity, material, color) {
+  const geometry = new THREE.BufferGeometry();
+  const coordinates = new Float32Array(capacity * 8);
+  const colors = new Float32Array(capacity * 16);
+  const indices = new Uint16Array(capacity * 6);
+  for (let i = 0; i < capacity; i++) {
+    coordinates.set([0, 1, 1, 1, 0, 0, 1, 0], i * 8);
+    for (let j = 0; j < 4; j++) colors.set(color, i * 16 + j * 4);
+    indices.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 2, i * 4 + 1, i * 4 + 3], i * 6);
+  }
+  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(capacity * 12), 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(coordinates, 2));
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 4));
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  geometry.setDrawRange(0, 0);
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 6;
+  scene.add(mesh);
+  return mesh;
+}
+
+function writeQuad(mesh, index, start, end, halfWidth) {
+  const positions = mesh.geometry.attributes.position;
+  const x = side.x * halfWidth,
+    y = side.y * halfWidth,
+    z = side.z * halfWidth;
+  positions.setXYZ(index * 4, start.x + x, start.y + y, start.z + z);
+  positions.setXYZ(index * 4 + 1, start.x - x, start.y - y, start.z - z);
+  positions.setXYZ(index * 4 + 2, end.x + x, end.y + y, end.z + z);
+  positions.setXYZ(index * 4 + 3, end.x - x, end.y - y, end.z - z);
+}
+
+function showBatch(mesh, count) {
+  mesh.geometry.setDrawRange(0, count * 6);
+  if (count) mesh.geometry.attributes.position.needsUpdate = true;
+  mesh.visible = count > 0;
+}
 
 export class TractorBeams {
   constructor(scene) {
     this.lightning = new Bolts(scene);
     this.defs = null;
     loadLandTables()
-      .then(t => (this.defs = t.lightning))
+      .then(tables => (this.defs = tables.lightning))
       .catch(() => {});
-    const C = db.constants,
-      rgb = C.str('Tractor_Beam_Color')
-        .split(',')
-        .map(parseFloat)
-        .filter(Number.isFinite);
-    this.width = C.num('Tractor_Beam_Width', 10) || 10;
-    this.color = rgb.length >= 3 ? rgb.slice(0, 3).map(v => Math.min(1, Math.max(0, v / 255))) : [1, 1, 1];
-    this.pos = new Float32Array(MAX * 12);
-    this.col = new Float32Array(MAX * 16);
-    const uv = new Float32Array(MAX * 8),
-      index = new Uint32Array(MAX * 6);
-    for (let i = 0; i < MAX; i++) {
-      uv.set([0, 0, 1, 0, 0, 1, 1, 1], i * 8);
-      index.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 2, i * 4 + 1, i * 4 + 3], i * 6);
-    }
-    const g = (this.geo = new THREE.BufferGeometry());
-    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
-    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    g.setAttribute('color', new THREE.BufferAttribute(this.col, 4));
-    g.setIndex(new THREE.BufferAttribute(index, 1));
-    g.setDrawRange(0, 0);
-    this.mesh = new THREE.Mesh(g, this.lightning.material(C.str('Tractor_Beam_Texture').trim() || 'tractor_beam00.tga'));
-    this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = 6;
-    scene.add(this.mesh);
-    this.time = 0;
+    const constants = db.constants;
+    const texture = constants.str('Tractor_Beam_Texture').trim() || 'tractor_beam00.tga';
+    const color = constants.vec('Tractor_Beam_Color', []);
+    const channels = [0, 1, 2, 3].map(index => (Number.isFinite(color[index]) ? THREE.MathUtils.clamp(color[index], 0, 255) : 255));
+    this.width = constants.num('Tractor_Beam_Width', 2);
+    this.mesh = createBatch(
+      scene,
+      MAX_BEAMS,
+      this.lightning.material(texture),
+      channels.map(value => Math.floor(value) / 255)
+    );
+    this.dots = createBatch(
+      scene,
+      MAX_BEAMS * DOT_PHASES.length,
+      this.lightning.material('w_galaxy_dot.tga'),
+      channels.map(value => Math.floor(value * 0.7) / 255)
+    );
     this.arcs = new Map();
   }
 
-  update(dt, beams, camera, sprites) {
-    this.time += dt;
-    camera.getWorldPosition(_c);
-    const [r, g, b] = this.color,
-      hw = this.width / 2,
-      P = this.pos,
-      seen = new Set();
-    let q = 0;
-    for (const B of beams) {
-      const a = B.from,
-        t = B.to;
-      _d.subVectors(t, a);
-      if (q < MAX) {
-        _s.subVectors(_c, a).cross(_d).normalize().multiplyScalar(hw);
-        P.set([a.x + _s.x, a.y + _s.y, a.z + _s.z, a.x - _s.x, a.y - _s.y, a.z - _s.z], q * 12);
-        P.set([t.x + _s.x, t.y + _s.y, t.z + _s.z, t.x - _s.x, t.y - _s.y, t.z - _s.z], q * 12 + 6);
-        for (let v = 0; v < 4; v++) this.col.set([r, g, b, 1], q * 16 + v * 4);
-        q++;
-      }
-      for (const off of DOTS) {
-        const f = 1 - ((((this.time / PERIOD + off) % 1) + 1) % 1);
-        sprites.add(a.x + _d.x * f, a.y + _d.y * f, a.z + _d.z * f, DOT / 2, Math.min(1, r * 0.7), Math.min(1, g * 0.7), Math.min(1, b * 0.7), 1);
-      }
-      const key = B.a.id + '>' + B.b.id;
+  update(elapsed, beams, camera) {
+    camera.getWorldPosition(cameraPosition);
+    const width = this.width > 0 ? this.width : this.mesh.material.uniforms.map.value.image?.width || 2;
+    const seen = new Set();
+    let lineCount = 0;
+    let dotCount = 0;
+    for (const beam of beams) {
+      const key = beam.a.id + '>' + beam.b.id;
       seen.add(key);
       let arc = this.arcs.get(key);
-      if (!arc) this.arcs.set(key, (arc = { a: B.a, b: B.b, effect: 'Tractor_Beam', until: Infinity, from: new THREE.Vector3(), to: new THREE.Vector3() }));
-      arc.from.copy(a);
-      arc.to.copy(t);
+      if (!arc) {
+        arc = { a: beam.a, b: beam.b, effect: 'Tractor_Beam', until: Infinity, from: new THREE.Vector3(), to: new THREE.Vector3() };
+        this.arcs.set(key, arc);
+      }
+      arc.from.copy(beam.from);
+      arc.to.copy(beam.to);
+      if (lineCount >= MAX_BEAMS) continue;
+      direction.subVectors(beam.to, beam.from);
+      const length = direction.length();
+      if (!length) continue;
+      direction.divideScalar(length);
+      side.subVectors(cameraPosition, beam.from).cross(direction).normalize();
+      writeQuad(this.mesh, lineCount++, beam.from, beam.to, width / 2);
+      // The first step happens on activation. Each link has its own game clock.
+      const ticks = Math.max(1, Math.round((beam.age || 0) * 30));
+      for (const phase of DOT_PHASES) {
+        const progress = 1 + phase - ticks / DOT_PERIOD_TICKS;
+        const wrapped = progress > 1 ? progress % 1 : progress < 0 ? 1 + (progress % 1) : progress;
+        dotStart.copy(beam.from).addScaledVector(direction, wrapped * length - DOT_SIZE / 2);
+        dotEnd.copy(dotStart).addScaledVector(direction, DOT_SIZE);
+        writeQuad(this.dots, dotCount++, dotStart, dotEnd, DOT_SIZE / 2);
+      }
     }
-    for (const k of this.arcs.keys()) if (!seen.has(k)) this.arcs.delete(k);
-    this.geo.setDrawRange(0, q * 6);
-    if (q) this.geo.attributes.position.needsUpdate = this.geo.attributes.color.needsUpdate = true;
-    this.mesh.visible = q > 0;
-    if (this.defs) this.lightning.update(dt, { bolts: [...this.arcs.values()], time: 0, look: null }, this.defs, camera);
+    for (const key of this.arcs.keys()) if (!seen.has(key)) this.arcs.delete(key);
+    showBatch(this.mesh, lineCount);
+    showBatch(this.dots, dotCount);
+    if (this.defs) this.lightning.update(elapsed, { bolts: [...this.arcs.values()], time: 0, look: null }, this.defs, camera);
   }
 }

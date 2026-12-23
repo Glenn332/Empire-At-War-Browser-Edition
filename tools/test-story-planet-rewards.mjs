@@ -39,6 +39,20 @@ e1.params = ['P3'];
 run('PICK_PLANET', 'NO_SUCH_FILTER', 'P3');
 assert.deepEqual(e1.params, ['Kuat'], 'an unknown filter takes the first planet');
 
+for (const [filter, expected] of Object.entries({
+  FILTER_NONE: 'Kuat',
+  FILTER_FRIENDLY_ONLY: 'Yavin',
+  FILTER_NEUTRAL_ONLY: 'Tatooine',
+  FILTER_ENEMY_ONLY: 'Kuat',
+  FILTER_FRIENDLY_AND_NEUTRAL: 'Yavin',
+  FILTER_ENEMY_AND_NEUTRAL: 'Kuat',
+  FILTER_FRIENDLY_AND_ENEMY: 'Kuat'
+})) {
+  e1.params = ['PLACEHOLDER'];
+  run('PICK_PLANET', filter, 'PLACEHOLDER');
+  assert.deepEqual(e1.params, [expected], filter);
+}
+
 const kuat = planets[1];
 const credit = planetCreditValue(kuat),
   maxBase = planetMaxStarbase(kuat);

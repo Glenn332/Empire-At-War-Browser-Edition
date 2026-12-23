@@ -1,4 +1,4 @@
-import { simRandom } from './simrandom.js';
+import { GalacticRandom } from './galacticrandom.js';
 import { db } from '../gamedata.js';
 import { forceKind } from './galaxy.js';
 import { strategicPower, strategicCategories, startingSpawns } from './galacticforces.js';
@@ -128,7 +128,7 @@ export function autoCombatant(type, owner, { record = null, station = false, tra
   const spawns = !transport && tech >= 0 ? startingSpawns(resolved, tech).filter(s => s.count > 0) : [];
   return {
     spawns,
-    spawnPower: spawns.reduce((n, s) => f(n + f(strategicPower(s.type) * s.count)), 0),
+    spawnPower: spawns.reduce((total, spawn) => total + f(strategicPower(spawn.type) * spawn.count), 0),
     type: resolved,
     original: type,
     owner,
@@ -204,12 +204,13 @@ export function orbitBombingRun(g, planet, owner) {
   if (!type || !db.type(type)) return null;
   return { owner, type, count };
 }
-function buckets(roster, contrast) {
+function buckets(roster, contrast, aggregateOnly) {
   const out = [{ category: null, power: 0 }, ...Array.from(contrast.keys(), category => ({ category, power: 0 }))];
   const add = (type, power) => {
-    out[0].power += power;
-    const row = out.find((r, i) => i && matches(type, r.category));
+    const row = out.find(entry => entry.category && matches(type, entry.category));
+    if (!row && !aggregateOnly) return;
     if (row) row.power += power;
+    out[0].power += power;
   };
   for (const u of roster) {
     for (const type of u.parts) add(type, strategicPower(type));
@@ -217,7 +218,21 @@ function buckets(roster, contrast) {
   }
   return out;
 }
-export function subtractForces(roster, initial, contrast, attackOnly = [], scale = 1) {
+// Each combatant gets one strike. Skip powerless spawns before trying the body or ground base parts.
+function firstStrike(combatant) {
+  for (const spawn of combatant.spawns || []) {
+    if (spawn.count > 0 && strategicPower(spawn.type) > 0) return spawn.type;
+  }
+  return combatant.parts.find(type => strategicPower(type) > 0);
+}
+
+function terrainFactor(type, terrain) {
+  if (!terrain) return 1;
+  const member = db.type(type.list('Company_Units')[0]) || type;
+  return terrain.get(key(member.str('MovementClass').trim())) ?? 1;
+}
+
+export function subtractForces(roster, initial, contrast, attackOnly = [], scale = 1, { terrain, space = true } = {}) {
   const out = initial.map(r => ({ ...r }));
   const bonuses = new Map();
   for (const u of roster) {
@@ -229,11 +244,11 @@ export function subtractForces(roster, initial, contrast, attackOnly = [], scale
         for (let i = 0; i < 32; i++) if (categories & (1n << BigInt(i))) bonuses.set(i, Math.max(bonuses.get(i) || 0, bonus));
       }
   }
-  for (const u of attackOnly.concat(roster)) {
-    const s = u.spawns && u.spawns[0],
-      type = s ? s.type : u.parts[0];
+  for (const combatant of attackOnly.concat(roster)) {
+    const type = firstStrike(combatant);
     if (!type) continue;
-    const original = f(f(strategicPower(type) * (s ? s.count : 1)) * scale);
+    const original = f(strategicPower(type) * scale),
+      effectiveness = terrainFactor(type, terrain);
     if (!(original > 0)) continue;
     let factor = 0;
     const cats = typeMask(type);
@@ -244,15 +259,16 @@ export function subtractForces(roster, initial, contrast, attackOnly = [], scale
       weight = 0;
     for (let j = 1; j < out.length; j++)
       if (out[j].power > 0) {
-        const c = contrastWeight(type, contrast.get(out[j].category));
-        if (!(c > 0)) continue;
-        const p = original * c,
-          b = out[j].power,
-          score = c * Math.max(0, 1 - ((b - p) / Math.max(b, p)) ** 2);
+        const contrastValue = contrastWeight(type, contrast.get(out[j].category)),
+          effectiveWeight = contrastValue * effectiveness;
+        if (!(effectiveWeight > 0)) continue;
+        const potential = original * effectiveWeight,
+          targetPower = out[j].power,
+          score = effectiveWeight * Math.max(0, 1 - ((targetPower - potential) / Math.max(targetPower, potential)) ** 2);
         if (score > best) {
           best = score;
           chosen = j;
-          weight = f(c);
+          weight = space ? f(contrastValue) : f(f(contrastValue) * f(effectiveness));
         }
       }
     if (!chosen) {
@@ -278,44 +294,59 @@ function downgrade(type, budget, allowance) {
   }
   return type;
 }
-function casualties(roster, budget, won, playable, space, settings, random, enemyKiller) {
-  const alive = new Set(),
+
+function transportSurvivors(roster, won, playable, losses) {
+  const transports = roster.filter(unit => unit.transport);
+  if (won) return new Set(transports);
+  const alive = new Set();
+  if (!playable || transports.length <= 1) return alive;
+  const quota = Math.floor(f(f(f(1 - losses) * transports.length) + 0.5));
+  for (const hero of [true, false]) {
+    for (const unit of transports) {
+      if (alive.size >= quota) return alive;
+      if (!!unit.hero === hero) alive.add(unit);
+    }
+  }
+  return alive;
+}
+
+function casualties(roster, budget, won, playable, settings, drawIndex, enemyKiller) {
+  const alive = transportSurvivors(roster, won, playable, settings.transportLosses),
     stations = new Map(),
-    pending = roster.filter(u => !u.transport),
-    transports = roster.filter(u => u.transport);
-  let quota = won
-    ? transports.length
-    : playable && transports.length > 1
-      ? Math.floor(f(f(f(1 - settings.transportLosses) * transports.length) + 0.5))
-      : 0;
-  for (const u of transports.filter(u => u.hero).concat(transports.filter(u => !u.hero))) if (quota-- > 0) alive.add(u);
-  const smallest = roster.filter(u => !u.transport && !u.groundBase).reduce((a, u) => (!a || u.power < a.power ? u : a), null);
+    // Only rescued hero transports leave the draw list during transport selection.
+    pending = roster.filter(unit => won || !unit.transport || !unit.hero || !alive.has(unit));
+  let smallest = null;
+  for (const unit of roster) {
+    if (!unit.transport && !unit.groundBase && (!smallest || unit.power < smallest.power)) smallest = unit;
+  }
   while (pending.length) {
-    const hero = pending.findIndex(u => u.hero || forceKind(u.original) === 'ground structure'),
-      index = hero >= 0 ? hero : Math.min(pending.length - 1, Math.floor(random() * pending.length)),
-      u = pending.splice(index, 1)[0];
-    if (u.spawnPower) budget = Math.max(0, budget - u.spawnPower);
-    if (u.groundBase) {
-      if (won) alive.add(u);
+    const priority = pending.findIndex(unit => unit.hero || forceKind(unit.original) === 'ground structure'),
+      index = priority >= 0 ? priority : pending.length === 1 ? 0 : drawIndex(pending.length),
+      unit = pending.splice(index, 1)[0];
+    if (unit.transport) continue;
+    if (unit.groundBase) {
+      if (won) alive.add(unit);
       continue;
     }
-    if (matches(u.type, 'SUPER')) {
-      if (won || (playable && !enemyKiller)) {
-        alive.add(u);
-        if (u.station) stations.set(u, u.original);
+    if (!won && (!playable || (!unit.hero && forceKind(unit.original) === 'ground structure'))) continue;
+    if (matches(unit.type, 'SUPER')) {
+      if (won || !enemyKiller) {
+        alive.add(unit);
+        if (unit.station) stations.set(unit, unit.original);
       }
       continue;
     }
-    if (u.station) {
-      const type = won ? downgrade(u.original, budget, settings.allowance) : null;
+    if (unit.spawnPower) budget = Math.max(0, budget - unit.spawnPower);
+    if (unit.station) {
+      const type = won ? downgrade(unit.original, budget, settings.allowance) : null;
       if (type) {
-        alive.add(u);
-        stations.set(u, type);
+        alive.add(unit);
+        stations.set(unit, type);
         budget = Math.max(0, budget - strategicPower(type));
       }
-    } else if (budget - f(u.power * settings.allowance) > 0) {
-      alive.add(u);
-      budget = Math.max(0, budget - u.power);
+    } else if (budget > f(unit.power * settings.allowance)) {
+      alive.add(unit);
+      budget = Math.max(0, budget - unit.power);
     }
   }
   if (won && !alive.size && smallest) {
@@ -324,65 +355,106 @@ function casualties(roster, budget, won, playable, space, settings, random, enem
   }
   return { alive, stations };
 }
+
+// Overrun is checked before matching contrast categories. Count the stationed forces themselves.
+function overrunPower(roster) {
+  let total = 0;
+  for (const unit of roster) {
+    for (const type of unit.parts) total = f(total + strategicPower(type));
+  }
+  return total;
+}
+
 export function overrunSide(attacker, defender, contrast, constants = db.constants) {
   const multiple = f(constants.num('Overrun_Auto_Resolve_Multiple', 0));
   if (!(multiple > 0)) return -1;
-  const raw = [buckets(attacker, contrast), buckets(defender, contrast)].map(r => r[0].power),
-    weak = raw[0] < raw[1] ? 0 : 1;
-  return Math.min(...raw) * multiple < Math.max(...raw) && ![attacker, defender][weak].some(u => u.hero) ? weak : -1;
+  const attackPower = overrunPower(attacker),
+    defensePower = overrunPower(defender),
+    weak = attackPower < defensePower ? 0 : 1;
+  if (f(Math.min(attackPower, defensePower) * multiple) >= Math.max(attackPower, defensePower)) return -1;
+  return (weak === 0 ? attacker : defender).some(unit => unit.hero) ? -1 : weak;
 }
+
+function battleWinner(remaining, playable, humanBattle, firstSide) {
+  const scores = remaining.map(positiveTotal);
+  if (!scores[0] && !scores[1]) return 1;
+  if (scores[0] && scores[1] && !humanBattle) {
+    if (!playable[firstSide]) return 1 - firstSide;
+    if (!playable[1 - firstSide]) return firstSide;
+  }
+  return scores[firstSide] > scores[1 - firstSide] ? firstSide : 1 - firstSide;
+}
+
 export function resolveAutoBattle(
   attacker,
   defender,
   contrast,
-  { space = true, random = simRandom, constants = db.constants, bombardment = null, scale = 1 } = {}
+  {
+    space = true,
+    random,
+    galacticRandom = new GalacticRandom(),
+    constants = db.constants,
+    bombardment = null,
+    scale = 1,
+    terrain = null,
+    aggregateOnly = false,
+    humanBattle = false
+  } = {}
 ) {
   const settings = {
     allowance: f(constants.num('AutoResolveAttritionAllowanceFactor', 0.333333)),
     transportLosses: f(constants.num('AutoResolveTransportLosses', 0.333333))
   };
-  const initial = [buckets(attacker, contrast), buckets(defender, contrast)],
+  const conditions = { terrain, space },
+    rosters = [attacker, defender],
+    initial = rosters.map(roster => buckets(roster, contrast, aggregateOnly)),
+    support = !space && bombardment ? [{ parts: [bombardment] }] : [],
     remaining = [
-      subtractForces(defender, initial[0], contrast),
-      subtractForces(attacker, initial[1], contrast, !space && bombardment ? [{ parts: [bombardment] }] : [])
+      subtractForces(defender, initial[0], contrast, [], 1, conditions),
+      subtractForces(attacker, initial[1], contrast, support, 1, conditions)
     ];
-  const playable = [attacker, defender].map(roster => db.faction(roster[0]?.owner)?.bool('Is_Playable') || false);
-  let winner = positiveTotal(remaining[0]) > positiveTotal(remaining[1]) ? 0 : 1;
-  if (positiveTotal(remaining[0]) > 0 && positiveTotal(remaining[1]) > 0 && playable[0] !== playable[1]) winner = playable[0] ? 0 : 1;
-  const special = [attacker, defender].map(r => r.map(specialCombatant)),
-    supers = special.map(r => r.some(u => u.super)),
-    killers = special.map(r => r.some(u => u.killer));
-  if (initial[0][0].power <= 0 && initial[1][0].power <= 0 && space && !supers.some(Boolean))
+  const playable = rosters.map(roster => db.faction(roster[0]?.owner)?.bool('Is_Playable') || false),
+    special = rosters.map(roster => roster.map(specialCombatant)),
+    supers = special.map(side => side.some(unit => unit.super)),
+    killers = special.map(side => side.some(unit => unit.killer));
+  if (space && initial.every(rows => rows[0].power <= 0) && !supers.some(Boolean)) {
     return {
       winner: attacker.length > defender.length ? 0 : 1,
       initial,
       remaining,
-      sides: [attacker, defender].map(r => ({ alive: new Set(r), stations: new Map(r.filter(u => u.station).map(u => [u, u.original])) }))
+      retreat: true,
+      sides: rosters.map(roster => ({
+        alive: new Set(roster),
+        stations: new Map(roster.filter(unit => unit.station).map(unit => [unit, unit.original]))
+      }))
     };
-  const raw = initial.map(r => r[0].power),
-    weak = raw[0] < raw[1] ? 0 : 1,
-    multiple = f(constants.num('Overrun_Auto_Resolve_Multiple', 0));
-  const overrun = multiple > 0 && Math.min(...raw) * multiple < Math.max(...raw) && ![attacker, defender][weak].some(u => u.hero);
-  let retreat = overrun;
-  if (overrun) winner = 1 - weak;
-  if (supers[1] && !killers[0]) {
-    winner = 1;
-    retreat = true;
-  } else if (supers[0] && !killers[1]) {
-    winner = 0;
-    retreat = true;
   }
-  const result = [];
-  for (const i of [1, 0]) {
-    const roster = [attacker, defender][i],
-      won = i === winner,
-      name = (overrun ? 'Retreat' : '') + (won ? 'AutoResolveWinnerAttrition' : 'AutoResolveLoserAttrition'),
-      attrition = constants.num(name, overrun ? (won ? 0.5 : 0.65) : won ? 0.75 : 0.8);
-    const budget =
-      !won && !playable[i] ? 0 : f((remaining[i][0].power + (initial[i][0].power - remaining[i][0].power) * f(1 - f(attrition))) * scale);
-    result[i] = casualties(roster, budget, won, playable[i], space, settings, random, killers[1 - i]);
+  // Defending fleets enter first. A lone defending station enters after the attacking fleet.
+  const firstSide = space && defender.length && defender.every(unit => unit.station) ? 0 : 1,
+    overrun = overrunSide(attacker, defender, contrast, constants);
+  let winner = overrun >= 0 ? 1 - overrun : battleWinner(remaining, playable, humanBattle, firstSide);
+  if (supers[1] && !killers[0]) winner = 1;
+  else if (supers[0] && !killers[1]) winner = 0;
+
+  const result = [],
+    drawIndex = random ? count => Math.min(count - 1, Math.floor(random() * count)) : count => galacticRandom.index(count);
+  for (const side of [firstSide, 1 - firstSide]) {
+    const won = side === winner,
+      name = (overrun >= 0 ? 'Retreat' : '') + (won ? 'AutoResolveWinnerAttrition' : 'AutoResolveLoserAttrition'),
+      attrition = constants.num(name, overrun >= 0 ? (won ? 0.5 : 0.65) : won ? 0.75 : 0.8),
+      residual = remaining[side][0].power,
+      lost = initial[side][0].power - residual,
+      budget = !won && !playable[side] ? 0 : (residual + lost * f(1 - f(attrition))) * scale;
+    result[side] = casualties(rosters[side], budget, won, playable[side], settings, drawIndex, killers[1 - side]);
   }
-  return { winner, initial, remaining, sides: result, retreat, superweaponDestroyed: supers[1 - winner] && killers[winner] };
+  return {
+    winner,
+    initial,
+    remaining,
+    sides: result,
+    retreat: result[1 - winner].alive.size > 0,
+    superweaponDestroyed: supers[1 - winner] && killers[winner]
+  };
 }
 
 export const packContrast = table =>

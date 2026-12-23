@@ -217,15 +217,19 @@ export class SpaceMind extends Reason {
         case 'FORCENBTD':
           return this.norm(this.sum(own, c, [], att), this.sum(own, null, [], 0));
         case 'REINFORCEMENTSUNNORMALIZED':
-          return self
-            ? p.reinforcements.reduce(
+          // Variable_Enemy: every enemy player's waiting units, counted in full as the engine does
+          return (self ? [p] : w.players.filter(x => x.id >= 0 && x !== p && x.team !== p.team && x.reinforcements)).reduce(
+            (all, q) =>
+              all +
+              q.reinforcements.reduce(
                 (n, ty) =>
                   n +
                   (ty.num('AI_Combat_Power', 0) ||
                     ty.list('Squadron_Units').reduce((m, x) => m + (db.type(x) ? db.type(x).num('AI_Combat_Power', 20) : 0), 0)),
                 0
-              )
-            : 0;
+              ),
+            0
+          );
         case 'BASELEVEL':
           return self ? this.level : this.theirLevel;
         case 'TECHLEVEL': {
@@ -329,6 +333,8 @@ export class SpaceMind extends Reason {
           const kind =
             'HARD_POINT_' +
             ((params.find(([k]) => /Hard_Point_Type/i.test(k)) || [0, ''])[1].match(/\[([^\]]*)\]/) || ['', ''])[1].trim().toUpperCase();
+          // Hangar scripts check the bay before scheduling launches.
+          if (w.carrierFighters === false && kind === 'HARD_POINT_FIGHTER_BAY' && w.scripts?.current?.e === u && !w.scripts.game.setup?.sandbox) return 0;
           const hps = u ? u.hardpoints.filter(h => h.kind === kind) : [];
           return hps.length ? hps.filter(h => h.alive).length / hps.length : 0;
         }

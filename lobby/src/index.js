@@ -1,3 +1,4 @@
+import { RelayBudget, countLobbyEvent } from './relay.js';
 import { cleanContent } from './content.js';
 const MAX_FRAME = 64 * 1024;
 const MAX_PEERS = 108;
@@ -24,58 +25,37 @@ const JOIN_BURST = 20,
 const META_GAP = 3000;
 // how long a data centre reuses the game list before asking the registry again
 const LIST_CACHE_SECONDS = 5;
-// relayed messages a socket may send: a burst (a saved game in pieces) and a steady rate after it
-const RELAY_BURST = { host: 8000, join: 2000 };
-const RELAY_RATE = { host: 800, join: 200 };
-// and the bytes they carry: a joiner only sends orders, its own craft and now and then a report, while the host sends
-// whole saved games
-const RELAY_BYTES_BURST = { host: 256 * 1024 * 1024, join: 8 * 1024 * 1024 };
-const RELAY_BYTES_RATE = { host: 16 * 1024 * 1024, join: 512 * 1024 };
 const HALL_BURST = 20,
   HALL_RATE = 2;
 
-// An address, for the per-address limits. An IPv6 address counts by its /64, the block one connection is given.
-const ipOf = req => {
-  const ip = req.headers.get('CF-Connecting-IP') || '';
-  if (!ip.includes(':')) return ip;
-  const [head, tail = ''] = ip.toLowerCase().split('::'),
-    a = head ? head.split(':') : [],
-    b = tail ? tail.split(':') : [],
-    groups = ip.includes('::') ? [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill('0'), ...b] : a;
-  return groups.slice(0, 4).map(g => g.replace(/^0+(?=.)/, '')).join(':') + '::/64';
-};
-// the room keeps only a hash of its host's owner key; a host that sends none (an older page) gets a key nobody holds,
-// so its code is never opened again
-const ownerHash = async key => {
-  const text = typeof key === 'string' && key.length >= 16 && key.length <= 128 ? key : crypto.randomUUID() + crypto.randomUUID();
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
-};
-
-// a token bucket per socket, kept in memory: it starts full again if the object is evicted, which is fine. `cost` is
-// how many messages this one counts as. What a socket sends over its budget is counted too, wearing off at the same
-// rate: one that is a whole burst over is closed, as every message it sends is still a request to pay for.
-const buckets = new WeakMap(),
-  byteBuckets = new WeakMap();
-const OVERSPENT = 4008;
-function spend(ws, burst, rate, cost = 1, store = buckets) {
-  const now = Date.now();
-  let b = store.get(ws);
-  if (!b) store.set(ws, (b = { left: burst, at: now, over: 0 }));
-  const gained = ((now - b.at) / 1000) * rate;
-  b.left = Math.min(burst, b.left + gained);
-  b.over = Math.max(0, b.over - gained);
-  b.at = now;
-  if (b.left >= cost) {
-    b.left -= cost;
-    return true;
-  }
-  if (++b.over > burst)
-    try {
-      ws.close(OVERSPENT, 'too many messages');
-    } catch {}
-  return false;
+const ipOf = req => req.headers.get('CF-Connecting-IP') || '';
+const SESSION_LIFETIME = 24 * 60 * 60 * 1000;
+const CREDENTIAL_WAIT = 10000;
+async function secretHash(secret) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret));
+  return Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('');
 }
+
+const buckets = new WeakMap();
+function spend(socket, burst, rate) {
+  const now = Date.now();
+  let bucket = buckets.get(socket);
+  if (!bucket) buckets.set(socket, (bucket = { left: burst, at: now }));
+  bucket.left = Math.min(burst, bucket.left + ((now - bucket.at) / 1000) * rate);
+  bucket.at = now;
+  if (bucket.left < 1) return false;
+  bucket.left--;
+  return true;
+}
+
+async function limited(request, environment, category) {
+  const address = ipOf(request);
+  if (!address || !environment.REQUEST_LIMIT) return false;
+  const result = await environment.REQUEST_LIMIT.limit({ key: category + ':' + address });
+  return !result.success;
+}
+
+const cooldown = headers => json({ error: 'too many requests' }, 429, { ...headers, 'Retry-After': '60' });
 
 const allows = (entry, origin) => {
   if (entry === '*' || entry === origin) return true;
@@ -109,6 +89,7 @@ export default {
     if (!c.ok) return json({ error: 'origin not allowed' }, 403);
 
     if (url.pathname === '/lobbies' && req.method === 'GET') {
+      if (await limited(req, env, 'list')) return cooldown(c.headers);
       // every player's browser polls the list: keep it a few seconds in this data centre's cache, so those polls
       // share one registry call instead of each costing a Durable Object request
       const key = new Request('https://lobby-cache.internal/lobbies');
@@ -139,11 +120,15 @@ export default {
     }
     if (url.pathname === '/hall') {
       if (req.headers.get('Upgrade') !== 'websocket') return json({ error: 'websocket expected' }, 426, c.headers);
+      if (await limited(req, env, 'hall')) return cooldown(c.headers);
       return env.HALL.get(env.HALL.idFromName('main')).fetch(req);
     }
-    const m = url.pathname.match(/^\/lobby\/([A-Za-z0-9_-]{6,32})$/);
+    const m = url.pathname.match(/^\/session\/([A-Za-z0-9_-]{6,32})$/);
     if (m) {
       if (req.headers.get('Upgrade') !== 'websocket') return json({ error: 'websocket expected' }, 426, c.headers);
+      if (['owner', 'token', 'password'].some(field => url.searchParams.has(field))) return json({ error: 'invalid session URL' }, 400, c.headers);
+      const category = url.searchParams.has('resume') ? 'resume' : url.searchParams.get('role') === 'host' ? 'host' : 'join';
+      if (await limited(req, env, category)) return cooldown(c.headers);
       const room = env.LOBBY.get(env.LOBBY.idFromName(m[1]));
       const fwd = new URL(req.url);
       fwd.searchParams.set('lobby', m[1]);
@@ -259,7 +244,6 @@ export class Hall {
   }
 
   async webSocketMessage(ws, raw) {
-    if (!spend(ws, HALL_BURST, HALL_RATE)) return;
     if (typeof raw !== 'string' || raw.length > 1024) return;
     let msg;
     try {
@@ -267,6 +251,8 @@ export class Hall {
     } catch {
       return;
     }
+    if (!msg || typeof msg !== 'object') return;
+    if (!spend(ws, HALL_BURST, HALL_RATE)) return countLobbyEvent('hallLimit');
     const me = ws.deserializeAttachment() || {};
     me.at = Date.now();
     if (msg.t === 'name') {
@@ -332,9 +318,7 @@ function cleanMeta(meta) {
     content: cleanContent(meta.content),
     locked: !!meta.locked,
     started: !!meta.started,
-    hotjoin: !!meta.hotjoin,
-    // (a Starfighter battle's AI difficulty, for the list's AI column)
-    ai: s(meta.ai, 16)
+    hotjoin: !!meta.hotjoin
   };
 }
 
@@ -343,6 +327,8 @@ export class Lobby {
     this.ctx = ctx;
     this.env = env;
     this.joins = new Map();
+    this.handshakes = new WeakMap();
+    this.relay = new RelayBudget(env.ROOM_LIMITS === 'enforce');
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"t":"ping"}', '{"t":"pong"}'));
   }
 
@@ -351,7 +337,7 @@ export class Lobby {
     return this.ctx
       .getWebSockets()
       .map(ws => ({ ws, a: ws.deserializeAttachment() || {} }))
-      .filter(s => !s.a.counted && fresh(this.ctx, s.ws, s.a, now));
+      .filter(s => !s.a.opening && !s.a.counted && fresh(this.ctx, s.ws, s.a, now));
   }
   async prune() {
     const now = Date.now();
@@ -365,95 +351,181 @@ export class Lobby {
   find(id) {
     return this.sockets().find(s => s.a.id === id);
   }
+  recipients(sender, destination) {
+    // Individual messages also carry admission replies. Group delivery only reaches admitted guests.
+    if (destination !== '*' && !Array.isArray(destination)) return [this.find(destination)].filter(Boolean);
+    let selected = null;
+    if (destination !== '*') {
+      if (!destination.length || destination.length > MAX_PEERS || !destination.every(id => Number.isSafeInteger(id) && id > 0)) return [];
+      selected = new Set(destination);
+    }
+    return this.sockets().filter(player => player.ws !== sender && !player.a.pending && (!selected || selected.has(player.a.id)));
+  }
   send(ws, msg) {
     try {
       ws.send(JSON.stringify(msg));
     } catch {}
   }
-  joinAllowed(ip) {
+  joinAllowed(address) {
     const now = Date.now();
-    let b = this.joins.get(ip);
-    if (!b) this.joins.set(ip, (b = { left: JOIN_BURST, at: now }));
-    b.left = Math.min(JOIN_BURST, b.left + ((now - b.at) / 1000) * JOIN_RATE);
-    b.at = now;
-    if (this.joins.size > 4096) for (const [k, v] of this.joins) if (v.left >= JOIN_BURST - 1) this.joins.delete(k);
-    if (b.left < 1) return false;
-    b.left--;
+    let bucket = this.joins.get(address);
+    if (!bucket) {
+      if (this.joins.size >= 4096) this.joins.delete(this.joins.keys().next().value);
+      this.joins.set(address, (bucket = { left: JOIN_BURST, at: now }));
+    }
+    bucket.left = Math.min(JOIN_BURST, bucket.left + ((now - bucket.at) / 1000) * JOIN_RATE);
+    bucket.at = now;
+    if (bucket.left < 1) return false;
+    bucket.left--;
     return true;
   }
   registry() {
     return this.env.REGISTRY.get(this.env.REGISTRY.idFromName('main'));
   }
 
-  async fetch(req) {
-    const url = new URL(req.url);
-    const name = cleanName(url.searchParams.get('name'));
-    const lobby = url.searchParams.get('lobby'),
-      ip = ipOf(req);
-    await this.prune();
-    const present = this.sockets();
-    const host = present.find(s => s.a.role === 'host');
-    const [client, server] = Object.values(new WebSocketPair());
-    const refuse = (code, why) => {
-      server.accept();
-      server.close(code, why);
-      return new Response(null, { status: 101, webSocket: client });
+  async fetch(request) {
+    const query = new URL(request.url).searchParams;
+    const opening = {
+      lobby: query.get('lobby'),
+      name: cleanName(query.get('name')),
+      ip: ipOf(request),
+      resume: query.get('resume'),
+      host: query.get('role') === 'host',
+      at: Date.now()
     };
-    const resume = url.searchParams.get('resume'),
-      token = url.searchParams.get('token');
-    let id, role;
+    const [client, socket] = Object.values(new WebSocketPair());
+    const response = new Response(null, { status: 101, webSocket: client });
+    await this.prune();
+    if (opening.host || opening.resume !== null) {
+      // Unauthenticated sockets are invisible to the room and have a separate, short-lived allowance.
+      const waiting = this.ctx.getWebSockets().map(peer => peer.deserializeAttachment()).filter(player => player?.opening);
+      if (waiting.length >= MAX_PEERS || waiting.filter(player => player.ip === opening.ip).length >= ROOM_PER_IP) {
+        socket.accept();
+        socket.close(4010, 'too many pending connections');
+        return response;
+      }
+      this.ctx.acceptWebSocket(socket);
+      socket.serializeAttachment({ ...opening, opening: true });
+      this.handshakes.set(socket, setTimeout(() => this.rejectOpening(socket), CREDENTIAL_WAIT));
+    } else {
+      await this.ctx.blockConcurrencyWhile(() => this.startSession(socket, opening, null));
+    }
+    return response;
+  }
+
+  rejectOpening(socket) {
+    clearTimeout(this.handshakes.get(socket));
+    this.handshakes.delete(socket);
+    socket.serializeAttachment({ counted: true });
+    socket.close(4004, 'session credentials required');
+  }
+
+  async issueToken(id, gated, pending) {
+    const token = crypto.randomUUID();
+    await this.ctx.storage.put('tok:' + id, {
+      digest: await secretHash(token),
+      expires: Date.now() + SESSION_LIFETIME,
+      gated,
+      pending
+    });
+    return token;
+  }
+
+  async startSession(socket, opening, credentials) {
+    const { lobby, name, ip, resume } = opening;
+    const refuse = (code, reason) => {
+      if (!credentials) socket.accept();
+      else socket.serializeAttachment({ counted: true });
+      socket.close(code, reason);
+    };
+    const present = this.sockets();
+    const host = present.find(player => player.a.role === 'host');
+    let id;
+    let gated = false;
+    let pending = false;
     if (resume !== null) {
       id = Number(resume);
+      if (!Number.isSafeInteger(id) || id < 0 || typeof credentials.token !== 'string' || !/^[0-9a-f-]{36}$/.test(credentials.token)) return refuse(4004, 'no such game');
+      const digest = await secretHash(credentials.token);
       const known = await this.ctx.storage.get('tok:' + id);
-      if (!known || known !== token || present.some(s => s.a.id === id)) return refuse(4004, 'no such game');
-      role = id === 0 ? 'host' : 'join';
       const away = (await this.ctx.storage.get('away')) || {};
+      if (!known || known.digest !== digest || known.expires <= Date.now() || (away[id] && away[id] <= Date.now()))
+        return refuse(4004, 'no such game');
+      gated = known.gated;
+      pending = known.pending;
+      // The old socket can still look alive when its connection died without a close.
+      for (const previous of present.filter(player => player.a.id === id)) {
+        previous.ws.serializeAttachment({ ...previous.a, counted: true });
+        try {
+          previous.ws.close(4005, 'replaced');
+        } catch {}
+      }
       delete away[id];
       await this.ctx.storage.put('away', away);
     } else {
-      role = url.searchParams.get('role') === 'host' ? 'host' : 'join';
       const open = !!(await this.ctx.storage.get('lobby'));
-      if (role === 'host' && open) return refuse(4009, 'game already has a host');
-      // a game code stays its first host's: after it closes, only the browser that opened it can open it again, so an old
-      // invite link can't be taken over by someone else and lead players into their game
-      const owner = role === 'host' ? await ownerHash(url.searchParams.get('owner')) : null,
-        claimed = role === 'host' ? await this.ctx.storage.get('owner') : null;
-      if (role === 'host' && claimed && claimed !== owner) return refuse(4009, 'this game code belongs to another host');
-      if (role === 'join' && (!open || !host)) return refuse(4004, 'no such game');
-      if (role === 'join' && (await this.ctx.storage.get('locked'))) return refuse(4011, 'the game has already started');
+      if (opening.host && open) return refuse(4009, 'game already has a host');
+      if (!opening.host && (!open || !host)) return refuse(4004, 'no such game');
+      if (!opening.host && (await this.ctx.storage.get('locked'))) return refuse(4011, 'the game has already started');
       if (present.length >= MAX_PEERS) return refuse(4010, 'game is full');
-      if (ip && present.filter(s => s.a.ip === ip).length >= ROOM_PER_IP) return refuse(4010, 'too many connections from this address');
-      if (role === 'join' && ip && !this.joinAllowed(ip)) return refuse(4010, 'too many tries from this address: wait a minute');
-      if (role === 'join') {
-        id = (await this.ctx.storage.get('next')) || 1;
-        await this.ctx.storage.put('next', id + 1);
-      } else {
+      if (ip && present.filter(player => player.a.ip === ip).length >= ROOM_PER_IP) return refuse(4010, 'too many connections from this address');
+      if (opening.host) {
+        if (typeof credentials.owner !== 'string' || !/^[0-9a-f]{48}$/.test(credentials.owner))
+          return refuse(4009, 'game owner key required');
+        const owner = await secretHash(credentials.owner);
+        const claimed = await this.ctx.storage.get('owner');
+        if (claimed && claimed !== owner) return refuse(4009, 'this game code belongs to another host');
         id = 0;
+        gated = credentials.gated === true;
         await this.ctx.storage.put('owner', owner);
         await this.ctx.storage.put('lobby', lobby);
         await this.ctx.storage.put('ip', ip);
+      } else {
+        if (ip && !this.joinAllowed(ip)) return refuse(4010, 'too many tries from this address: wait a minute');
+        pending = !!host.a.gated;
+        id = (await this.ctx.storage.get('next')) || 1;
+        await this.ctx.storage.put('next', id + 1);
       }
     }
-    const tok = resume !== null ? token : crypto.randomUUID();
-    await this.ctx.storage.put('tok:' + id, tok);
-    this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ id, role, name, ip, at: Date.now() });
-    this.send(server, { t: 'welcome', id, token: tok, resumed: resume !== null });
+    const token = await this.issueToken(id, gated, pending);
+    const role = id === 0 ? 'host' : 'join';
+    countLobbyEvent(resume !== null ? 'resumes' : role === 'host' ? 'rooms' : 'joins');
+    if (!credentials) this.ctx.acceptWebSocket(socket);
+    socket.serializeAttachment({ id, role, name, ip, gated, pending, at: Date.now() });
+    this.send(socket, { t: 'welcome', id, token, resumed: resume !== null, relayGroups: role === 'host' });
     if (host && resume === null) this.send(host.ws, { t: 'join', id, name });
-    return new Response(null, { status: 101, webSocket: client });
   }
 
   async webSocketMessage(ws, raw) {
-    const me = ws.deserializeAttachment() || {},
-      burst = RELAY_BURST[me.role] || RELAY_BURST.join,
-      rate = RELAY_RATE[me.role] || RELAY_RATE.join;
-    if (!spend(ws, burst, rate)) return;
+    const me = ws.deserializeAttachment() || {};
+    if (me.opening) {
+      if (typeof raw !== 'string' || raw.length > 512 || Date.now() - me.at >= CREDENTIAL_WAIT) return this.rejectOpening(ws);
+      let credentials;
+      try {
+        credentials = JSON.parse(raw);
+      } catch {
+        return this.rejectOpening(ws);
+      }
+      if (credentials?.t !== 'credentials') return this.rejectOpening(ws);
+      clearTimeout(this.handshakes.get(ws));
+      this.handshakes.delete(ws);
+      // Serialize verification and replacement so two simultaneous resumes cannot use the same token.
+      return this.ctx.blockConcurrencyWhile(() => this.startSession(ws, me, credentials));
+    }
     if (typeof raw !== 'string' || raw.length > MAX_FRAME) return;
     let msg;
     try {
       msg = JSON.parse(raw);
     } catch {
       return;
+    }
+    if (!msg || typeof msg !== 'object' || me.counted) return;
+    if (msg.t === 'renew' && Date.now() - me.at >= SESSION_LIFETIME / 4) {
+      return this.ctx.blockConcurrencyWhile(async () => {
+        const token = await this.issueToken(me.id, me.gated, me.pending);
+        ws.serializeAttachment({ ...me, at: Date.now() });
+        this.send(ws, { t: 'renewed', token });
+      });
     }
     if (msg.t === 'ping') return this.send(ws, { t: 'pong' });
     if (msg.t === 'bye') {
@@ -466,32 +538,39 @@ export class Lobby {
       return;
     }
     if (msg.t === 'to') {
-      const role = me.role === 'host' ? 'host' : 'join';
-      if (!spend(ws, RELAY_BYTES_BURST[role], RELAY_BYTES_RATE[role], raw.length, byteBuckets)) return;
-      if (msg.to === '*') {
-        if (me.role !== 'host') return;
-        // (one message for each player it reaches, the one already paid for among them)
-        const to = this.sockets().filter(s => s.ws !== ws);
-        if (to.length > 1 && !spend(ws, burst, rate, to.length - 1)) return;
-        const out = JSON.stringify({ t: 'from', from: me.id, d: msg.d });
-        for (const s of to)
-          try {
-            s.ws.send(out);
-          } catch {}
+      if (me.role !== 'host' && msg.to !== 0) return;
+      if (!this.relay.accept(ws, me, msg.d, raw)) return;
+      const recipients = this.recipients(ws, msg.to);
+      if (!recipients.length) return;
+      const frame = JSON.stringify({ t: 'from', from: me.id, d: msg.d });
+      if (!this.relay.forward(me, msg.d, frame, recipients.length)) {
+        ws.close(4012, 'room relay capacity exceeded');
         return;
       }
-      if (me.role !== 'host' && msg.to !== 0) return;
-      const target = this.find(msg.to);
-      if (target) this.send(target.ws, { t: 'from', from: me.id, d: msg.d });
+      for (const recipient of recipients) {
+        try {
+          recipient.ws.send(frame);
+        } catch {
+          countLobbyEvent('sendError');
+        }
+      }
       return;
     }
-    if (msg.t === 'meta' && me.role === 'host' && !me.counted) {
-      // at most one listing write every few seconds; the latest one is kept and sent when the gap is over. A listing
-      // the registry refused is not sent again until the game's details change.
-      const meta = cleanMeta(msg.meta),
-        said = JSON.stringify(meta);
-      if (this.refused && said === this.refusedMeta) return;
-      this.meta = meta;
+    if (me.role !== 'host') return;
+    if (msg.t === 'admit' && me.gated && Number.isSafeInteger(msg.id) && msg.id > 0) {
+      if (!spend(ws, 128, 16)) return;
+      const key = 'tok:' + msg.id;
+      const record = await this.ctx.storage.get(key);
+      if (!record?.pending) return;
+      await this.ctx.storage.put(key, { ...record, pending: false });
+      countLobbyEvent('admissions');
+      const target = this.find(msg.id);
+      if (target) target.ws.serializeAttachment({ ...target.a, pending: false });
+      return;
+    }
+    if (msg.t === 'meta') {
+      // at most one listing write every few seconds; the latest one is kept and sent when the gap is over
+      this.meta = cleanMeta(msg.meta);
       const wait = (this.metaAt || 0) + META_GAP - Date.now();
       if (wait > 0) {
         this.metaTimer ||= setTimeout(() => {
@@ -503,14 +582,8 @@ export class Lobby {
       await this.list(ws);
       return;
     }
-    if (me.role !== 'host') return;
     if (msg.t === 'lock') {
-      // (written only when it changes)
-      const on = !!msg.on;
-      if (this.locked === undefined) this.locked = !!(await this.ctx.storage.get('locked'));
-      if (on === this.locked) return;
-      this.locked = on;
-      await this.ctx.storage.put('locked', on);
+      await this.ctx.storage.put('locked', !!msg.on);
       return;
     }
     if (msg.t === 'kick' && Number.isInteger(msg.id) && msg.id !== 0) {
@@ -543,7 +616,6 @@ export class Lobby {
     const refused = meta && res.ok === false;
     if (refused !== !!this.refused) this.send(ws, { t: 'listing', ok: !refused, why: res.why || '' });
     this.refused = refused;
-    this.refusedMeta = refused ? JSON.stringify(meta) : null;
   }
 
   async webSocketClose(ws, code) {
@@ -555,6 +627,8 @@ export class Lobby {
   }
 
   async gone(ws) {
+    clearTimeout(this.handshakes.get(ws));
+    this.handshakes.delete(ws);
     const me = ws.deserializeAttachment() || {};
     if (me.counted) return;
     me.counted = true;

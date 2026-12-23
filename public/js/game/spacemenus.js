@@ -1,3 +1,4 @@
+import { spaceTickets, ticketPosition } from './battlefronttickets.js';
 import { iconUrl } from '../icons.js';
 
 const FONT = 'Bahnschrift, "DIN Alternate", Rajdhani, "Segoe UI", system-ui, sans-serif';
@@ -245,8 +246,7 @@ export function refreshDeploy(ss, all) {
   ss.infoEl.innerHTML = `${icon ? `<img src="${icon}">` : '<div class="ss-noimg"></div>'}<div style="flex:1;min-width:0"><div class="ss-iname">${esc(e.name)}</div><div class="ss-irole">${L.isFighter ? 'Pilot' : 'Captain'} · ${esc(cls)}</div><div class="ss-stats">${bar('Hull', mine.hull / top.hull)}${bar('Shields', mine.shield / top.shield)}${bar('Firepower', mine.guns / top.guns)}${bar('Speed', mine.speed / top.speed)}</div></div>`;
 }
 
-export function drawMap(ss) {
-  const cv = ss.mapEl;
+export function drawMap(ss, cv = ss.mapEl, controls) {
   if (!cv) return;
   const x = cv.getContext('2d'),
     w = ss.world,
@@ -256,11 +256,23 @@ export function drawMap(ss) {
     sy = w.max.y - w.min.y,
     s = (W - pad * 2) / Math.max(sx, sy),
     team = ss.game.human.team,
-    to = (px, py) => [pad + (px - w.min.x) * s, W - pad - (py - w.min.y) * s];
-  (ss.mapView ||= {}).to = to;
+    left = ss.toggleOrbitMap ? (W - sx * s) / 2 : pad,
+    top = ss.toggleOrbitMap ? (W - sy * s) / 2 : W - pad - sy * s,
+    to = (px, py) => [left + (px - w.min.x) * s, top + (w.max.y - py) * s];
+  controls?.begin(left, top, s, w.min.x, w.max.y, w.max.x, w.min.y);
+  if (cv === ss.mapEl) (ss.mapView ||= {}).to = to;
   x.clearRect(0, 0, W, W);
   x.fillStyle = 'rgba(6,10,16,0.92)';
   x.fillRect(0, 0, W, W);
+  const background = ss.orbitBackground;
+  if (background) {
+    x.globalAlpha = 0.7;
+    const scale = (W - pad * 2) / Math.max(background.width, background.height),
+      width = background.width * scale,
+      height = background.height * scale;
+    x.drawImage(background, (W - width) / 2, (W - height) / 2, width, height);
+    x.globalAlpha = 1;
+  }
   x.strokeStyle = 'rgba(255,255,255,0.06)';
   x.lineWidth = 1;
   for (let i = 1; i < 8; i++) {
@@ -303,6 +315,7 @@ export function drawMap(ss) {
     if (u.dead || u.hyper || u.player.id < 0 || !u.targetableUnit) continue;
     const [px, py] = to(u.x, u.y),
       mine = u.player.team === team;
+    controls?.mark(u, px, py);
     x.fillStyle = mine ? OWN : FOE;
     if (u.isStation) {
       x.fillRect(px - 6, py - 6, 12, 12);
@@ -349,7 +362,7 @@ const syncPage = (id, value) => {
 export function openSettings(ss) {
   if (!ss.setEl) buildSettings(ss);
   ss.setEl.classList.remove('hidden');
-  if (document.pointerLockElement) document.exitPointerLock?.();
+  ss.unlockPointer();
 }
 
 function buildSettings(ss) {
@@ -422,10 +435,17 @@ function buildSettings(ss) {
   group('Battle');
   range('Enemy pilot skill', 0, 100, 10, () => Math.round((C.skill ?? 0.5) * 100), cfg('skill', 'optSpaceSkill', 100), v => (v <= 20 ? `Rookies ${v}%` : v >= 80 ? `Aces ${v}%` : `${v}%`));
   range('Fighters per side', 10, 150, 5, () => Math.round(+globalThis.spaceShooterCap || 50), global('spaceShooterCap', 'swr-space-cap', 'optSpaceCap'), v => String(v));
-  range('Frigates per side', 0, 20, 1, () => Math.round(globalThis.spaceShooterShips ?? 4), global('spaceShooterShips', 'swr-space-ships', 'optSpaceShips'), v => (v ? String(v) : 'Off'));
-  range('Capital ships per side', 0, 10, 1, () => Math.round(globalThis.spaceShooterCapitals ?? 2), global('spaceShooterCapitals', 'swr-space-capitals', 'optSpaceCapitals'), v => (v ? String(v) : 'Off'));
-  range('Tickets', 100, 4000, 50, () => Math.round(+globalThis.spaceShooterTickets || 1200), global('spaceShooterTickets', 'swr-space-tickets', 'optSpaceTickets'), v => String(v));
-  body.appendChild(tag('ss-note')).append('Fighters and warships per side change the battle at once; tickets apply from the next battle. The same settings are in Options, Tweaks.');
+  if (ss.game.setup?.campaign) {
+    body.appendChild(tag('ss-note')).append('Fighters and bombers share this limit, including carrier launches. Larger ships use your fleet and tactical population cap.');
+  } else {
+    range('Frigates per side', 0, 20, 1, () => Math.round(globalThis.spaceShooterShips ?? 4), global('spaceShooterShips', 'swr-space-ships', 'optSpaceShips'), v => (v ? String(v) : 'Off'));
+    range('Capital ships per side', 0, 10, 1, () => Math.round(globalThis.spaceShooterCapitals ?? 2), global('spaceShooterCapitals', 'swr-space-capitals', 'optSpaceCapitals'), v => (v ? String(v) : 'Off'));
+    const setTickets = global('spaceShooterTickets', 'swr-space-tickets', 'optSpaceTickets');
+    range('Space tickets', 0, spaceTickets.length - 1, 1,
+      () => ticketPosition(spaceTickets, +globalThis.spaceShooterTickets || 1200),
+      index => setTickets(spaceTickets[index]), index => String(spaceTickets[index]));
+    body.appendChild(tag('ss-note')).append('Fighters and warships per side change the battle at once; tickets apply from the next battle. The same settings are in Options, Tweaks.');
+  }
   E.querySelector('.ss-btn').onclick = () => E.classList.add('hidden');
   for (const ev of ['mousedown', 'keydown', 'wheel']) E.addEventListener(ev, e => e.stopPropagation());
 }
@@ -524,5 +544,5 @@ export function showEnd(ss, won, next) {
     next && next();
   };
   document.body.appendChild(el);
-  if (document.pointerLockElement) document.exitPointerLock?.();
+  ss.unlockPointer();
 }

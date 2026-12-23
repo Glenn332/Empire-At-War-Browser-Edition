@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { lockMouse } from '../rawmouse.js';
 import { db } from '../gamedata.js';
 import { LOGIC_FPS } from './sim.js';
 import { addStatus, refreshMods } from './abilities.js';
@@ -481,10 +482,10 @@ const X = new THREE.Vector3(1, 0, 0),
 
 export const spaceShooterWanted = setup => {
   const q = new URLSearchParams(location.search);
-  if (q.has('nospaceshooter')) return false;
+  if (setup.orbitalRTS || setup.starfighterMode || q.has('nospaceshooter')) return false;
   if (setup.net || setup.campaign?.linked || setup.attract || setup.linkedTactical || setup.spectate || setup.restore || setup.sandbox) return false;
   if (setup.benchmark && !q.has('spaceshooter')) return false;
-  return q.has('spaceshooter') || !!globalThis.spaceShooterMode || !!setup.spaceShooter;
+  return q.has('spaceshooter') || !!setup.spaceShooter;
 };
 
 const pretty = s =>
@@ -545,6 +546,10 @@ const spotAt = (x, y, z) => ({
   player: { id: -1, team: { id: -1 } },
   type: { name: '', categories: () => null, num: (k, d) => d }
 });
+
+// The fighter rules and look, for a craft flown on with them elsewhere (the Orbital Battlefront's fighter over the
+// battlefield, see orbitcockpit.js)
+export const FIGHTER = { RAPID, ENERGY, CM, ASSIST, COL, CFG, sizeOf, intercept, isMissile, isHoming, isBomb };
 
 export class SpaceShooter {
   constructor(game) {
@@ -712,8 +717,18 @@ export class SpaceShooter {
     this.startIntro();
   }
 
+  get respawnDelayMs() {
+    return 3800;
+  }
+
   get flying() {
     return this.state === 'fly' && !!this.me;
+  }
+
+  // how far up and down a flown craft may go from the battle's plane (z), and how near the battle's edges it is
+  // told to turn back (edge)
+  get flightLimits() {
+    return { z: ZLIM, edge: EDGE };
   }
 
   hook() {
@@ -840,10 +855,7 @@ export class SpaceShooter {
       this.keys.clear();
       this.mouse.l = this.mouse.r = this.mouse.m = false;
     });
-    on(document, 'pointerlockchange', () => {
-      this.locks = document.pointerLockElement === this.r.dom;
-      this.resume.classList.toggle('hidden', this.locks || !this.flying);
-    });
+    on(document, 'pointerlockchange', () => this.updatePointerLock());
   }
 
   // Ends the RTS movie camera and the unit track camera: both hide the HUD, and the craft and overlord views
@@ -864,7 +876,7 @@ export class SpaceShooter {
 
   inView(e) {
     const t = e.target;
-    return !!t && (t === this.r.dom || this.r.dom.contains(t) || t === document.body);
+    return !!t && (t === this.orbitLink?.shooter.canvas() || t === this.r.dom || this.r.dom.contains(t) || t === document.body);
   }
 
   keyDown(e) {
@@ -872,6 +884,12 @@ export class SpaceShooter {
     const g = this.game;
     if (g.menus && g.menus.open) return;
     if (e.code === 'Escape' || /^F\d+$/.test(e.code)) return;
+    if (this.toggleOrbitMap && this.state !== 'intro' && pressed(e, 'SHOOTER_MAP')) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (!e.repeat) this.toggleOrbitMap();
+      return;
+    }
     // The movie and squad cameras (Space by default) hide the whole HUD; pressed on the intro or deploy screen
     // they stayed on unseen and left the overlord view without its interface after launch.
     if ((this.state === 'intro' || this.state === 'deploy') && (pressed(e, 'BATTLE_CAM') || pressed(e, 'SQUAD_CAM'))) {
@@ -888,6 +906,7 @@ export class SpaceShooter {
       return;
     }
     if (this.state === 'deploy') {
+      if (e.target === this.orbitLink?.backEl) return;
       if (e.code === 'Enter' || e.code === 'NumpadEnter') {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -1036,11 +1055,26 @@ export class SpaceShooter {
     return isDecor(u);
   }
 
+  // A Planetary flight keeps one lock on the surface canvas across both views.
+  updatePointerLock() {
+    const target = this.orbitLink?.shooter.canvas() || this.r.dom;
+    this.locks = (!this.orbitLink || this.orbitLink.inSpace) && target.ownerDocument.pointerLockElement === target;
+    this.resume.classList.toggle('hidden', this.locks || !this.flying);
+  }
+
+  unlockPointer() {
+    if (this.orbitLink && !this.orbitLink.inSpace) return;
+    const target = this.orbitLink?.shooter.canvas() || this.r.dom;
+    if (target.ownerDocument.pointerLockElement === target) target.ownerDocument.exitPointerLock();
+  }
+
   lockPointer() {
-    try {
-      const p = this.r.dom.requestPointerLock?.();
-      if (p && p.catch) p.catch(() => {});
-    } catch {}
+    if (this.orbitLink) {
+      if (this.orbitLink.inSpace) this.orbitLink.shooter.lock();
+      this.updatePointerLock();
+      return;
+    }
+    lockMouse(this.r.dom);
   }
 
   press(code, shift) {
@@ -1461,7 +1495,7 @@ export class SpaceShooter {
   // resolve, a skirmish by the director (field units plus tickets). Returns false when it was refused.
   resolveFor(player) {
     const g = this.game;
-    if (g.over || g.world.winner || !player || !battlefrontResolveAllowed(g)) return false;
+    if (g.over || g.orbitalWin || g.world.winner || !player || !battlefrontResolveAllowed(g)) return false;
     if (g.setup.campaign) return !!g.autoResolveNow(player);
     return this.director.resolveSkirmish(player);
   }
@@ -1638,13 +1672,13 @@ export class SpaceShooter {
     return GROUPS;
   }
 
-  openDeploy() {
+  openDeploy(keepPointer = false) {
     this.state = 'deploy';
     this.deploy.classList.remove('hidden');
     this.card.classList.add('hidden');
     this.resume.classList.add('hidden');
     document.body.classList.remove('ss-fly');
-    if (document.pointerLockElement === this.r.dom) document.exitPointerLock?.();
+    if (!keepPointer) this.unlockPointer();
     this.r.cameraOverride = null;
     this.setNear(this.camNear);
     this.r.camera.fov = this.camFov;
@@ -1709,7 +1743,7 @@ export class SpaceShooter {
   }
 
   launch() {
-    if (this.state !== 'deploy') return;
+    if (this.state !== 'deploy' || this.orbitLink?.maps.claiming) return;
     this.refreshList(true);
     const e = this.pick;
     if (!e || !this.cands.includes(e)) {
@@ -2097,9 +2131,10 @@ export class SpaceShooter {
     }
     if (!this.me) return;
     this.lift = null;
+    const keepPointer = !!this.me.leftSpace;
     this.freeHome();
     this.release();
-    this.openDeploy();
+    this.openDeploy(keepPointer);
   }
 
   wantsPad(H) {
@@ -3312,6 +3347,7 @@ export class SpaceShooter {
       want = top * BOOST.mult;
       this.boost = Math.max(0, this.boost - BOOST.drain * dt);
     } else this.boost = Math.min(1, this.boost + BOOST.fill * dt * (0.5 + 0.5 * this.kE));
+    if (this.orbitLink && !this.drifting) want *= this.orbitLink.craft.descentSpeedFactor;
     const acc = clamp(F.thrust || u.accel || 0, top * FTHRUST.accel, top * FTHRUST.most),
       up = acc * (this.boosting ? FTHRUST.boost : 1),
       gap = want - u.speed,
@@ -3545,7 +3581,7 @@ export class SpaceShooter {
         const ok = w.launch(g.proj, u, spot, null, P.x, P.y, P.z, g.damageType, 0, { range: g.range, damage: g.damage, mult: 1 / RAPID });
         if (ok !== false) {
           this.stats.shots++;
-          if (g.sfx) w.audio.play(g.sfx, P.x, P.y);
+          if (g.sfx) w.audio.playPilotShot(g.sfx, P);
           const col = (g.col ||= g.proj.vec('Projectile_Laser_Color', [255, 120, 90, 255])),
             S = sizeOf(u);
           this.r.spawnParticle?.(P.x, P.y, P.z, this.vel.x, this.vel.y, this.vel.z, S * 0.22, S * 0.35, 0.07, col[0] / 255, col[1] / 255, col[2] / 255, 1);
@@ -3585,7 +3621,7 @@ export class SpaceShooter {
       this.stats.shots++;
       this.ammo--;
       this.ammoT = 0;
-      if (g.sfx) w.audio.play(g.sfx, P.x, P.y);
+      if (g.sfx) w.audio.playPilotShot(g.sfx, P);
     }
   }
 
@@ -3990,6 +4026,7 @@ export class SpaceShooter {
 
   frame(real) {
     const g = this.game;
+    if (g.orbitalWin) return;
     this.padStep(real);
     this.ov.frame(real);
     if (this.state === 'over') return;
@@ -4034,7 +4071,10 @@ export class SpaceShooter {
     }
     if (this.state === 'dead') {
       this.pain = Math.max(0, this.pain - real * 0.6);
-      if (now - this.deathAt > 3800) this.openDeploy();
+      if (now - this.deathAt > this.respawnDelayMs) {
+        this.openDeploy();
+        if (this.orbitLink?.inSpace) this.orbitLink.returnToMaps();
+      }
       return;
     }
     const u = this.me;
@@ -4093,7 +4133,8 @@ export class SpaceShooter {
         if (this.keys.has('KeyS')) this.throttle = Math.max(0, this.throttle - real * 0.7);
         if (P.active && P.ly) this.throttle = clamp(this.throttle - P.ly * real * 0.9, 0, 1);
       }
-      c.boost = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || !!ph[BTN.A];
+      // (noBoost: boosting held off from outside, e.g. the Orbital Battlefront's cloud on the way down)
+      c.boost = !this.noBoost && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || !!ph[BTN.A]);
       c.fire = (this.mouse.l && this.locks) || (P.active && P.rt);
       if (this.mouse.rDown) {
         this.mouse.rDown = false;
@@ -4434,7 +4475,7 @@ export class SpaceShooter {
     this.card.classList.add('hidden');
     this.resume.classList.add('hidden');
     document.body.classList.remove('ss-fly');
-    if (document.pointerLockElement === this.r.dom) document.exitPointerLock?.();
+    this.unlockPointer();
   }
 
   camera(dt) {
@@ -4555,6 +4596,8 @@ export class SpaceShooter {
   }
 
   overlay(g) {
+    // (a land battle's rider passing through in a drop ship, see orbitride.js: its own screen, nothing drawn over it)
+    if (this.passenger) return true;
     if (this.state === 'intro') return !!this.introAt;
     if (this.state === 'foot') {
       this.drawCrewNames(g);
@@ -4798,7 +4841,7 @@ export class SpaceShooter {
     }
   }
 
-  drawMarkers(g, W, H) {
+  drawMarkers(g, W, H, opacity = 1) {
     const u = this.me,
       w = this.world,
       team = u.player.team,
@@ -4818,7 +4861,7 @@ export class SpaceShooter {
       if (_s.behind || _s.x < -20 || _s.y < -20 || _s.x > W + 20 || _s.y > H + 20) continue;
       const foe = o.player.team !== team;
       const a = clamp(1.2 - d / (fighter ? reach * 0.55 : reach), 0.35, 1);
-      g.globalAlpha = a;
+      g.globalAlpha = a * opacity;
       const r = fighter ? 4 : o.isMobile ? 6 : 7,
         col = this.colorOf(o.player);
       g.fillStyle = col;
@@ -5512,14 +5555,14 @@ export class SpaceShooter {
     g.globalAlpha = 1;
   }
 
-  drawFeed(g, W, H) {
+  drawFeed(g, W, H, opacity = 1) {
     const now = performance.now();
     if (!this.help && this.state !== 'dead') keyTip(g, 'I', 'Show controls', W - 28, 30, { size: 10, align: 'right', color: COL.dim });
     let y = 62;
     for (const f of this.feed) {
       const t = (now - f.at) / 7000;
       if (t > 1) continue;
-      g.globalAlpha = t < 0.85 ? 1 : (1 - t) / 0.15;
+      g.globalAlpha = opacity * (t < 0.85 ? 1 : (1 - t) / 0.15);
       g.font = `600 12px ${FONT}`;
       g.letterSpacing = '0.5px';
       const tw = g.measureText(f.text).width;

@@ -1,5 +1,5 @@
-import { db } from '../gamedata.js';
-import { fetchText, findFiles } from '../vfs.js';
+import { db, isLandBaseComponent } from '../gamedata.js';
+import { fetchText, simulationFiles } from '../vfs.js';
 import { parseXML } from '../xml.js';
 import { simRandom } from './simrandom.js';
 
@@ -97,7 +97,7 @@ let PLAYERS = null;
 export async function aiSets(faction) {
   PLAYERS ||= (async () => {
     const out = new Map();
-    const files = await findFiles('XML\\\\AI\\\\PLAYERS\\\\[^\\\\]*\\.XML$').catch(() => []);
+    const files = await simulationFiles('XML\\\\AI\\\\PLAYERS\\\\[^\\\\]*\\.XML$');
     for (const f of files) {
       const s = ((await fetchText('Data/XML/AI/Players/' + f.split('\\').pop()).catch(() => null)) || '').replace(/<!--[\s\S]*?-->/g, '');
       const name = /<Name>\s*([^<]*?)\s*<\/Name>/.exec(s),
@@ -217,7 +217,7 @@ export async function aiFreeStore(faction, playerTypeName = null) {
 }
 
 const dirFiles = async dir =>
-  (await findFiles('XML\\\\AI\\\\' + dir + '\\\\[^\\\\]*\\.XML$').catch(() => [])).map(f =>
+  (await simulationFiles('XML\\\\AI\\\\' + dir + '\\\\[^\\\\]*\\.XML$')).map(f =>
     f
       .split('\\')
       .pop()
@@ -415,7 +415,7 @@ let HINTS = null;
 export function loadHintSets() {
   return (HINTS ||= (async () => {
     const sets = new Map(),
-      files = await findFiles('XML\\\\AI\\\\HINTSETS\\\\[^\\\\]*\\.XML$').catch(() => []);
+      files = await simulationFiles('XML\\\\AI\\\\HINTSETS\\\\[^\\\\]*\\.XML$');
     for (const path of files) {
       const text = await fetchText(path).catch(() => null);
       if (!text) continue;
@@ -451,8 +451,16 @@ const inCats = (u, want) => !want || want.some(c => cats(u).includes(c) || (c ==
 const upperName = t => (t._upperName ??= t.name.toUpperCase());
 // a Parameter_Type list narrows a perception to the named object types; none given leaves it open
 const named = (u, types) => !types || !types.length || types.includes(upperName(u.type));
-const BASE_PART = 'DUMMY_LAND_BASE_LEVEL_COMPONENT';
-const basePart = t => (t._basePart ??= t.list('LandBehavior').some(b => b.toUpperCase() === BASE_PART));
+// Without a type list, the pad count tells the AI whether to capture more territory.
+// Starting base slots also have a pad type, but are already assigned to the team.
+const fieldPad = site => site?.pad && (!site.base || site.plain);
+function matchesConstruction(construction, types) {
+  const type = construction.uc || construction.type;
+  if (!type) return false;
+  if (types.includes(upperName(type))) return true;
+  const result = db.type(type.str('Tactical_Buildable_Constructed'));
+  return result && types.includes(upperName(result));
+}
 export const catParam = params => {
   const p = params
     .filter(([k]) => /Parameter_Category/i.test(k))
@@ -553,7 +561,11 @@ export class Mind extends Reason {
     this.sees = sees;
     const w = world;
     this.friends = w.units.filter(u => !u.dead && u.side >= 0 && w.ally(u.side, side) && !u.bomber);
-    this.foes = w.units.filter(u => !u.dead && u.side >= 0 && !w.ally(u.side, side) && !u.bomber && !u.inside);
+    // the neutral side is no one's enemy (its native wildlife aside, as in world.enemy): FoC's first mission starts its
+    // prisoners neutral, and counting them as Zann's force made the Empire want to retreat and run Burn_Units_Land
+    this.foes = w.units.filter(
+      u => !u.dead && u.side >= 0 && !w.ally(u.side, side) && (u.side !== w.wild || !!u.squad?.native) && !u.bomber && !u.inside
+    );
     const weigh = (u, att) => power(u) * (att ? 1 - (1 - Math.max(0, Math.min(1, u.health / (u.maxHealth || 1)))) * att : 1);
     this.weigh = weigh;
     const sum = (list, c, att = 0, types = null) => list.reduce((n, u) => n + (inCats(u, c) && named(u, types) ? weigh(u, att) : 0), 0);
@@ -785,25 +797,34 @@ export class Mind extends Reason {
           return this.norm(this.sum(own, c, att, types), this.sum(own, null, 0));
         case 'REINFORCEMENTSUNNORMALIZED': {
           // the companies waiting to land, by the units in them that the category and type lists let through
-          // (Need_Heroes_Landed asks for LandHero only)
-          if (!self) return 0;
+          // (Need_Heroes_Landed asks for LandHero only). For Variable_Enemy it is every enemy's waiting companies,
+          // counted in full as the engine does: no fog, and no check that they may land yet.
           let n = 0;
-          for (const ty of w.ready[side] || [])
-            for (const x of ty.list('Company_Units')) {
-              const ut = db.type(x);
-              if (!ut || (types.length && !types.includes(upperName(ut)))) continue;
-              if (c) {
-                const has = ut.categories();
-                if (!c.some(k => has.has(k) || (k === 'HERO' && [...has].some(y => /HERO/.test(y))))) continue;
+          const sides = self ? [side] : w.ready.map((_, s) => s).filter(s => s !== side && s !== w.wild && !w.ally(s, side));
+          for (const s of sides)
+            for (const ty of w.ready[s] || [])
+              for (const x of ty.list('Company_Units')) {
+                const ut = db.type(x);
+                if (!ut || (types.length && !types.includes(upperName(ut)))) continue;
+                if (c) {
+                  const has = ut.categories();
+                  if (!c.some(k => has.has(k) || (k === 'HERO' && [...has].some(y => /HERO/.test(y))))) continue;
+                }
+                n += ut.num('AI_Combat_Power', 30);
               }
-              n += ut.num('AI_Combat_Power', 30);
-            }
           return n;
         }
-        case 'TACTICALBUILTSTRUCTURECOUNT':
-          // with a type list: every standing structure of those types. With none it is the built half of
-          // Build_Pad_Count ("the total count, occupied or not"): only what stands on a build pad, not the base
-          return own.filter(u => u.structure && (types.length ? types.includes(upperName(u.type)) : !!(u.site && u.site.pad))).length;
+        case 'TACTICALBUILTSTRUCTURECOUNT': {
+          let count = 0;
+          for (const unit of own)
+            if (unit.structure && (types.length ? named(unit, types) : fieldPad(unit.site))) count++;
+          for (const site of w.sites) {
+            const construction = site.building;
+            if (!construction || site.structure || construction.side < 0 || w.ally(construction.side, side) !== self) continue;
+            if (types.length ? matchesConstruction(construction, types) : fieldPad(site)) count++;
+          }
+          return count;
+        }
         case 'HASUNIT':
           return own.some(u => types.includes(u.type.name.toUpperCase())) ||
             types.some(n => this.owned.has(n)) ||
@@ -820,11 +841,15 @@ export class Mind extends Reason {
           // a battle for a planet: the ground base that still stands, one level a base structure
           // (Allowed_As_Defender_Land and Want_To_Retreat_From_Land test it against 0, "we don't have a base left")
           if (w.campaign)
-            return Math.min(db.constants.num('MaximumGroundbaseLevel', 5), own.filter(u => u.structure && !u.dead && basePart(u.type)).length);
+            return Math.min(db.constants.num('MaximumGroundbaseLevel', 5), own.filter(unit => unit.structure && !unit.dead && isLandBaseComponent(unit.type)).length);
           return 1 + [...this.owned].filter(n => /LEVEL_\w+_TECH/.test(n)).length;
         case 'OPENBUILDPADCOUNT':
           return w.sites.filter(
-            s => !s.structure && !s.building && (!types.length || (s.pad && types.includes(upperName(s.pad)))) && w.siteOptions(s, side).length
+            site =>
+              !site.structure &&
+              !site.building &&
+              (types.length ? site.pad && types.includes(upperName(site.pad)) : fieldPad(site)) &&
+              w.siteOptions(site, side).length
           ).length;
         case 'CREDITSUNNORMALIZED':
           return w.credits[side];
@@ -878,15 +903,8 @@ export class Mind extends Reason {
           if (!s || !(s.structure || s.building)) return 0;
           if (!types.length) return 1;
           // with a type list: only when what stands (or is going up) on the pad is one of the types
-          const has = [];
-          if (s.structure && s.structure.type) has.push(upperName(s.structure.type));
-          const uc = s.building && s.building.uc;
-          if (uc) {
-            has.push(upperName(uc));
-            const made = uc.str && db.type(uc.str('Tactical_Buildable_Constructed'));
-            if (made) has.push(upperName(made));
-          }
-          return has.some(n => types.includes(n)) ? 1 : 0;
+          if (s.structure?.type && named(s.structure, types)) return 1;
+          return s.building && matchesConstruction(s.building, types) ? 1 : 0;
         }
         case 'ISCONTESTABLE':
           return t.point ? 1 : 0;

@@ -21,6 +21,8 @@ globalThis.fetch = async input => {
 };
 const { loadGameData } = await import('../public/js/gamedata.js');
 await loadGameData();
+const { GalacticStoryHost } = await import('../public/js/game/galacticstory.js');
+const { PendingBattle } = await import('../public/js/game/galacticpending.js');
 const { GalacticGame } = await import('../public/js/game/galactic.js');
 const { GalacticStoryDialog } = await import('../public/js/game/galacticstorydialog.js');
 const { ScriptUI } = await import('../public/js/game/scriptui.js');
@@ -146,6 +148,15 @@ const exchange = peers => {
   q[0].scriptPauses = 1;
   q[0].holds.clear();
   q[0].watchHolds(5000);
+  const notices = [];
+  q[0].showScreenText = request => notices.push(request);
+  q[0].setup.players[1].faction = 'Empire';
+  q[0].story.choices = new Map([[7, { owner: 'EMPIRE' }]]);
+  q[0].watchHolds(6500);
+  assert.match(notices[0].text, /Guest/);
+  q[0].scriptPauses = 0;
+  q[0].watchHolds(8000);
+  assert.equal(notices[1].remove, true);
   assert(q[0].messages.some(m => /campaign script has paused/.test(m)), 'a script pause is said out loud');
 }
 
@@ -206,10 +217,62 @@ const exchange = peers => {
     m.game.uiPid = undefined;
   }
   assert.equal(host.signals.length, guest.signals.length, 'both machines carry out the same clicks');
+  // A vote opens separately from the map. A scripted filter behind it still belongs to the shared turn.
+  const queued = [];
+  guest.game.order = command => queued.push(command);
+  guest.game.pendingBattle = { request: { id: 1 }, click() {} };
+  guest.ui.state('B_SPACE_FILTER01').visible = true;
+  guest.ui.click('B_SPACE_FILTER01');
+  assert.deepEqual(guest.signals, host.signals, 'the guest must not run a filter before the shared turn');
+  assert.deepEqual(queued, [{ c: 'ui', name: 'B_SPACE_FILTER01' }]);
+  for (const machine of [host, guest]) {
+    machine.game.uiPid = 1;
+    machine.ui.click(queued[0].name, false, true);
+    machine.game.uiPid = undefined;
+  }
+  assert.deepEqual(guest.signals, host.signals);
+  assert.equal(guest.signals.length, 3);
+  comps.set('B_DROID_HELP', comp());
+  guest.ui.state('B_DROID_HELP').visible = true;
+  let toggles = 0;
+  guest.game.galacticLog = { toggle: () => toggles++ };
+  guest.ui.click('B_DROID_HELP');
+  assert.equal(toggles, 1);
+  assert.deepEqual(guest.signals, host.signals);
+  for (const machine of [host, guest]) machine.ui.click(queued[1].name, false, true);
+  assert.equal(toggles, 1, 'replaying the story click does not reopen the local window');
+  assert.deepEqual(guest.signals, host.signals);
+  assert.equal(guest.signals.at(-1), 'B_DROID_HELP');
+
   // a disabled button is shared state: refused everywhere
   for (const m of [host, guest]) m.ui.state('B_SPACE_FILTER01').enabled = false;
   for (const m of [host, guest]) assert.equal(m.ui.click('B_SPACE_FILTER01', false, true), false);
   assert.equal(host.ui.elsewhere(), false, 'outside a click nothing is attributed to another player');
+}
+
+// An unowned plot must spawn the same hero for both viewers, even outside a command.
+for (const viewer of [0, 1]) {
+  const game = peer(viewer);
+  game.setup.players[1].faction = 'Empire';
+  game.me = game.setup.players[viewer].faction;
+  game.galaxy.humans.push('EMPIRE');
+  game.isHuman = proto.isHuman;
+  game.galaxy.groundAutoResolve = true;
+  game.galaxy.players = [{ faction: 'Rebel', tutorial: true }, { faction: 'Empire' }];
+  const pending = new PendingBattle(game);
+  assert.equal(pending.groundAuto({ mode: 'land', attacker: 'Rebel', defender: 'Underworld' }), false);
+  assert.equal(pending.groundAuto({ mode: 'land', attacker: 'Empire', defender: 'Underworld' }), true);
+  const recipients = [];
+  const story = Object.assign(Object.create(GalacticStoryHost.prototype), {
+    game,
+    spawnReward: (parameters, owner) => recipients.push(owner)
+  });
+  const event = { plot: {}, reward: 'SPAWN_HERO', rewards: [] };
+  story.reward(event);
+  game.actingPid = 1;
+  story.reward(event);
+  story.reward({ ...event, plot: { owner: 'Rebel' } });
+  assert.deepEqual(recipients, ['Rebel', 'Empire', 'Rebel']);
 }
 
 // 6. The land minimap: a point on it is a spot of the playable area, north up.

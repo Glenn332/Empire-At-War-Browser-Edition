@@ -222,15 +222,53 @@
         text-transform: uppercase;
         color: var(--bone-3);
       }
-      #kofi {
-        min-height: 36px;
+      .support {
         display: flex;
         align-items: center;
+        padding: 3px;
+        border-radius: 7px;
+        background: #000;
+        box-shadow: 0 0 0 1px var(--line-hi);
+        font: 600 12px/1 Helvetica, sans-serif;
         letter-spacing: 0;
         text-transform: none;
+        color: var(--bone);
       }
-      #kofi a.kofi-button {
-        box-shadow: 0 0 0 1px var(--line-hi);
+      .support span {
+        padding: 0 10px;
+        border-right: 1px solid var(--line-hi);
+        line-height: 18px;
+      }
+      .support a {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        height: 34px;
+        padding: 0 8px;
+        border-radius: 5px;
+        color: white;
+        text-decoration: none;
+      }
+      .support svg {
+        width: 16px;
+        height: 16px;
+        fill: currentColor;
+      }
+      .support a:is(:hover, :focus-visible) {
+        background: var(--line-hi);
+      }
+      @media (max-width: 410px) {
+        .support {
+          flex-wrap: wrap;
+          justify-content: center;
+          width: fit-content;
+        }
+        .support span {
+          width: 100%;
+          text-align: center;
+          border: 0;
+          padding: 5px 0 0;
+        }
       }
       .repo {
         display: inline-flex;
@@ -903,6 +941,10 @@
         color: var(--bone-3);
       }
 
+      footer a {
+        color: var(--bone-2);
+      }
+
       dialog {
         width: min(620px, calc(100vw - 32px));
         max-height: calc(100vh - 32px);
@@ -1141,10 +1183,33 @@
         <div class="sub"><span id="subName">Forces of Corruption</span> · in the browser</div>
         <div class="credit">
           Created by Glenn332
-          <div id="kofi"><a class="ask" href="https://ko-fi.com/Z4S429CUIG" target="_blank" rel="noopener">Support me on Ko-fi</a></div>
+          <div class="support" role="group" aria-labelledby="supportLabel">
+            <span id="supportLabel">Support me</span>
+            <a href="https://www.patreon.com/c/glenn332" target="_blank" rel="noopener">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  d="M22.957 7.21c-.004-3.064-2.391-5.576-5.191-6.482-3.478-1.125-8.064-.962-11.384.604C2.357 3.231 1.093 7.391 1.046 11.54c-.039 3.411.302 12.396 5.369 12.46 3.765.047 4.326-4.804 6.068-7.141 1.24-1.662 2.836-2.132 4.801-2.618 3.376-.836 5.678-3.501 5.673-7.031Z"
+                />
+              </svg>
+              Patreon
+            </a>
+            <a href="https://github.com/sponsors/Glenn332/" target="_blank" rel="noopener" aria-label="GitHub Sponsors">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><use href="#githubLogo" /></svg>
+              Sponsors
+            </a>
+            <a href="https://ko-fi.com/Z4S429CUIG" target="_blank" rel="noopener">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M1 4h17a5.5 5.5 0 0 1 0 11h-1a7 7 0 0 1-7 6H8a7 7 0 0 1-7-7Zm16 3v5h1a2.5 2.5 0 0 0 0-5Z" fill-rule="evenodd" />
+                <path fill="#ff4557" d="M9 17 4.7 12.7C2 10 5.8 6.1 8.5 8.8L9 9.3l.5-.5c2.7-2.7 6.5 1.2 3.8 3.9Z" />
+              </svg>
+              Ko-fi
+            </a>
+          </div>
+          <a id="toHost" class="repo hidden" href="play.html">Back to Empire at War</a>
           <a class="repo" href="https://github.com/Glenn332/Empire-At-War-Browser-Edition" target="_blank" rel="noopener">
             <svg viewBox="0 0 16 16" aria-hidden="true">
               <path
+                id="githubLogo"
                 d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"
               />
             </svg>
@@ -1246,6 +1311,7 @@
             <input id="file" type="file" accept=".tar,.gz,.tgz,application/x-tar,application/gzip" hidden />
             <div class="bar"><div id="bar"></div></div>
             <p id="status" class="status"></p>
+            <button type="button" class="ask hidden" id="cancelGameImport">Cancel import</button>
             <div id="stored"></div>
             <p class="note">
               A copy of the game folder in one file, kept in this browser's own storage.
@@ -1262,6 +1328,7 @@
         <p class="modadd"><button id="addMod">Add a mod folder…</button><button id="addModArchive">Import a mod archive…</button></p>
         <input id="modFile" type="file" accept=".tar,.gz,.tgz,application/x-tar,application/gzip" hidden />
         <p id="modStatus" class="status"></p>
+        <button type="button" class="ask hidden" id="cancelModImport">Cancel import</button>
         <div id="profiles" class="profiles hidden">
           <h3>Mod profiles</h3>
           <div id="profileList"></div>
@@ -1295,6 +1362,12 @@
       <footer>
         Star Wars: Empire at War: Forces of Corruption © Lucasfilm Ltd. / Petroglyph. A fan project, not affiliated with either; it ships
         none of the game and runs only on your own copy.
+        <a
+          href="https://github.com/Glenn332/Empire-At-War-Browser-Edition/blob/main/README.md#code-signing-policy"
+          target="_blank"
+          rel="noopener"
+          >Code signing policy</a
+        >
       </footer>
     </main>
 
@@ -1412,6 +1485,7 @@
     </script>
     <script type="module">
       window.swrStarted = true;
+      import { hostMenu } from './js/game/sfhost.js';
       import { startServiceWorker, packInfo, importPack, fileStream, removePack, assetsAvailable, ensureOriginal } from './js/pack.js';
       import { EDITIONS, edition, setEdition } from './js/edition.js';
       import {
@@ -1447,6 +1521,11 @@
       import { desktopStrip } from './js/appupdate.js';
 
       const $ = id => document.getElementById(id);
+      if (hostMenu()) {
+        $('toHost').href = hostMenu();
+        $('toHost').classList.remove('hidden');
+        $('edition').closest('section').classList.add('hidden'); // (a mod folder plays Forces of Corruption: edition.js)
+      }
 
       function stars() {
         const c = $('stars'),
@@ -2188,18 +2267,29 @@
         }
       }
 
-      async function run(file, size, plain) {
-        if (busy) return;
-        const est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate().catch(() => null) : null;
-        const held = (await packInfo())?.tarSize || 0;
-        if (plain && est && est.quota && size > est.quota - (est.usage || 0) + held) {
-          status(
-            `Not enough room: the archive needs ${mb(size)}, this browser lets the page keep ${mb(est.quota - (est.usage || 0) + held)}. Free up disk space and try again.`,
-            'bad'
-          );
-          return;
-        }
+      function beginImport(buttonId) {
         busy = true;
+        const controller = new AbortController();
+        const button = $(buttonId);
+        button.classList.remove('hidden');
+        button.onclick = () => {
+          button.disabled = true;
+          controller.abort();
+        };
+        return {
+          signal: controller.signal,
+          finish() {
+            button.classList.add('hidden');
+            button.onclick = null;
+            button.disabled = false;
+            busy = false;
+          }
+        };
+      }
+
+      async function run(file, size) {
+        if (busy) return;
+        const task = beginImport('cancelGameImport');
         status('Importing…');
         const t = { name: file.name, size, read: 0, files: 0, last: '', stage: '' };
         let kept = 0;
@@ -2209,9 +2299,9 @@
           const r = await importPack(
             fileStream(file),
             size,
-            (f, n, last) => {
+            (f, n, last, lowSpace) => {
               $('bar').style.width = Math.round(f * 100) + '%';
-              status(`Importing… ${n.toLocaleString()} files`);
+              status(`Importing… ${n.toLocaleString()} files${lowSpace ? ' · low storage' : ''}`);
               Object.assign(t, { read: f * size, files: n, last: last || t.last });
               if (performance.now() - kept > 500) {
                 kept = performance.now();
@@ -2222,24 +2312,23 @@
               status(text + '…');
               t.stage = text;
               trace(t);
-            }
+            },
+            task.signal
           );
           status(
             `Imported ${r.files.toLocaleString()} files (${mb(r.tarSize)}) in ${((performance.now() - t0) / 1000).toFixed(0)} s. Ready to launch, also offline.`,
             'ok'
           );
         } catch (e) {
-          console.error(e);
-          status(
-            e.name === 'QuotaExceededError'
-              ? 'Import failed: the browser ran out of storage space for this site. Free up disk space, or use the installed game folder instead.'
-              : 'Import failed: ' + e.message,
-            'bad'
-          );
+          if (e.name === 'AbortError') status('Import cancelled.');
+          else status(e.name === 'QuotaExceededError'
+            ? 'Storage full. A replacement needs space for both copies until the new archive is ready. Free space or use the installed folder.'
+            : 'Import failed. ' + e.message, 'bad');
           $('bar').style.width = '0';
+        } finally {
+          trace(null);
+          task.finish();
         }
-        trace(null);
-        busy = false;
         refresh();
       }
 
@@ -2251,7 +2340,7 @@
           status(`“${f.name}” is not a .tar. See “How to make one” below.`, 'bad');
           return;
         }
-        run(f, f.size, !/\.t?gz$/i.test(f.name));
+        run(f, f.size);
       };
       drop.onclick = () => file.click();
       file.onchange = () => {
@@ -2283,21 +2372,6 @@
         });
         $('howArchive').onclick = () => d.showModal();
         $('howProtected').onclick = () => $('protectedHelp').showModal();
-      }
-
-      {
-        const s = document.createElement('script');
-        s.src = 'https://storage.ko-fi.com/cdn/widget/Widget_2.js';
-        s.crossOrigin = 'anonymous';
-        s.onload = () => {
-          const w = window.kofiwidget2;
-          w.init('Support me on Ko-fi', '#000000', 'Z4S429CUIG');
-          $('kofi').innerHTML = w
-            .getHTML()
-            .replace(/<img /g, '<img crossorigin="anonymous" ')
-            .replace(/content:url\([^)]*\)/g, '');
-        };
-        document.head.append(s);
       }
 
       function folderHelp() {
@@ -2792,33 +2866,23 @@
           modStatus(`“${f.name}” is not a .tar. Make a .tar of the mod's folder, as for the game.`, 'bad');
           return;
         }
-        const est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate().catch(() => null) : null;
-        if (!/\.t?gz$/i.test(f.name) && est && est.quota && f.size > est.quota - (est.usage || 0)) {
-          modStatus(
-            `Not enough room: the archive needs ${mb(f.size)}, this browser lets the page keep ${mb(est.quota - (est.usage || 0))} more. Free up disk space and try again.`,
-            'bad'
-          );
-          return;
-        }
-        busy = true;
+        const task = beginImport('cancelModImport');
         const t0 = performance.now();
         modStatus(`Importing ${f.name}…`);
         try {
-          const m = await addModArchive(f, t => modStatus(`Importing ${f.name}: ${t}`));
+          const m = await addModArchive(f, text => modStatus(`Importing ${f.name} · ${text}`), task.signal);
           modStatus(
             `${m.name} imported in ${((performance.now() - t0) / 1000).toFixed(0)} s: ${m.count.toLocaleString()} files. It loads the next time a battle starts.`,
             'ok'
           );
         } catch (e) {
-          console.error(e);
-          modStatus(
-            e.name === 'QuotaExceededError'
-              ? 'Import failed: the browser ran out of storage space for this site. Free up disk space, or add the mod folder instead.'
-              : 'Import failed: ' + e.message,
-            'bad'
-          );
+          if (e.name === 'AbortError') modStatus('Import cancelled.');
+          else modStatus(e.name === 'QuotaExceededError'
+            ? 'Storage full. Free space or add the mod folder instead.'
+            : 'Import failed. ' + e.message, 'bad');
+        } finally {
+          task.finish();
         }
-        busy = false;
         showMods();
         refresh();
       };
@@ -3088,7 +3152,7 @@
       }
       showMods();
       findLocal();
-      desktopStrip();
+      if (!hostMenu()) desktopStrip();
       if (modsSupported())
         nameMods().then(
           changed => changed && showMods(),

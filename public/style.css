@@ -375,6 +375,35 @@ input[type='range'] {
   padding: 3px 10px;
 }
 
+#connection-quality {
+  position: fixed;
+  top: max(42px, 5.5vh, var(--portrait-bottom, 0px));
+  /* Leave the scaled production sidebar clear. */
+  right: min(6vh, 4.5vw);
+  z-index: 110;
+  pointer-events: none;
+  text-align: right;
+  font-size: clamp(13px, 1.65vh, 20px);
+  font-variant-numeric: tabular-nums;
+  text-shadow: 1px 1px 2px #000;
+  color: var(--good);
+}
+#connection-quality span,
+#connection-quality div:not(:empty) {
+  padding: 3px 8px;
+  background: var(--glass);
+}
+#connection-quality[data-level="1"] {
+  color: var(--gold);
+}
+#connection-quality[data-level="2"],
+#connection-quality[data-level="3"] {
+  color: var(--bad);
+}
+#connection-quality div {
+  margin-top: 5px;
+  color: var(--ink);
+}
 #messages {
   /* one 1024x768 design pixel, scaled with the screen like the HUD and never below 1px */
   --unit: max(1px, min(calc(100vh / 768), calc(100vw / 1024)));
@@ -1420,15 +1449,45 @@ body:not(.original-hud) .heroframe {
   white-space: nowrap;
   overflow: hidden;
 }
+#encyc:has(> .unit-card) {
+  width: max-content;
+}
+#encyc .unit-card .etop {
+  min-height: var(--bar-height);
+  height: auto;
+  padding-left: var(--name-x);
+}
+#encyc .unit-card .etop b {
+  white-space: pre;
+  line-height: var(--bar-height);
+}
+#encyc .unit-card .ebody {
+  padding: 0 var(--inset) 2px;
+  max-height: calc(var(--encyc-max, 9999px) - var(--bar-height));
+}
+#encyc .unit-card .eclass {
+  background: center no-repeat;
+  padding-left: calc(var(--name-x) - var(--inset));
+}
+#encyc .unit-card .eclass > span:first-child {
+  position: relative;
+  white-space: pre;
+}
+#encyc .unit-card .eabil {
+  flex-direction: row-reverse;
+  gap: 0;
+  margin-left: auto;
+}
+#encyc .unit-card .etext {
+  white-space: pre;
+}
 #encyc .epop {
   position: absolute;
-  left: 11px;
+  transform: translateX(-50%);
   top: 0;
-  line-height: 20px;
+  line-height: var(--bar-height);
   z-index: 2;
   color: #ffd738;
-  font-weight: 700;
-  text-shadow: 0 0 2px #000;
 }
 #encyc .epop.adds {
   color: #00ff00;
@@ -1898,6 +1957,10 @@ details.saves[open] summary {
   flex: none;
 }
 
+/* Keep the suspended galaxy covered even while the battle canvas is resizing. */
+body:has(> .linked-battle) > :not(.linked-battle) {
+  visibility: hidden;
+}
 .dlg-veil {
   position: fixed;
   inset: 0;
@@ -1956,6 +2019,7 @@ body.attract #buildTag {
 .dlg-btn:hover {
   background: var(--over);
 }
+.dlg-btn[aria-pressed='true'],
 .dlg-btn:active {
   background: var(--down);
 }
@@ -2062,6 +2126,13 @@ body.attract #buildTag {
 }
 .dlg-row .note {
   opacity: 0.75;
+}
+.battlefront-maps .dlg-row > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.battlefront-maps .dlg-row .note {
+  flex: none;
 }
 .dlg-edit input {
   position: absolute;
@@ -2658,4 +2729,93 @@ body.attract #buildTag {
 .cursor-refresh,
 .cursor-refresh * {
   cursor: default !important;
+}
+
+.planetary-flight {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  z-index: 10000;
+  cursor: none;
+  touch-action: none;
+}
+.planetary-flight canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.planetary-travel :is(#hud, #view canvas.overlay, .objective-panel, .planetary-hint, #buildTag) {
+  opacity: var(--planetary-hud);
+  pointer-events: none;
+}
+.planetary-hint,
+.planetary-overview {
+  font: 600 clamp(13px, 1.65vh, 20px)/1.35 'EmpireAtWar-Medium', 'Segoe UI', sans-serif;
+  color: var(--ink);
+  background: rgba(4, 12, 23, 0.94);
+  border: 1px solid #577b9d;
+  box-shadow: inset 0 0 12px #203c58, 0 2px 8px #0009;
+}
+.planetary-hint:not([hidden]) {
+  position: fixed;
+  z-index: 61;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  padding: 0.35em 0.9em;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.planetary-hint kbd {
+  font: inherit;
+  color: var(--gold);
+  border: 1px solid #8e8153;
+  padding: 0 0.32em;
+  border-radius: 3px;
+}
+.planetary-hint kbd + span + kbd {
+  margin-left: 0.9em;
+}
+.planetary-overview {
+  padding: 1em;
+  text-align: center;
+}
+.planetary-overview::backdrop {
+  background: rgba(0, 4, 10, 0.72);
+}
+.planetary-fronts {
+  display: flex;
+  gap: 1em;
+  margin-bottom: 1em;
+}
+.planetary-fronts button {
+  padding: 0;
+  border: 1px solid var(--line);
+  background: #0a1929;
+  color: var(--ink);
+  font: inherit;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.planetary-fronts button[aria-current=true] {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+.planetary-fronts button:hover,
+.planetary-fronts button:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.planetary-fronts span {
+  display: block;
+  padding: 0.55em;
+}
+.planetary-fronts canvas {
+  width: min(43vw, 72vh);
+  height: min(43vw, 72vh);
+  display: block;
 }

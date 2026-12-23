@@ -305,6 +305,28 @@ export function layBackdrop(seed, min, max, { lengths = [SIZES, SIZES], fame = [
   return { spots, ships: list, squads };
 }
 
+// A layout made as if its ships were `k` times smaller, grown `k` times about the map's middle (cx, cy): a source whose
+// ships are much longer than the base game's (Humanity's Retaliation) has its battle beyond as far off as it is larger, so
+// it looks from the map as the base game's does, and no more of it comes near enough to need a model (sfbackdropart.js).
+// What it draws is grown as much (SfBackdrop reads `scale`).
+export function spreadBackdrop(laid, cx, cy, k) {
+  if (!(k > 1)) return laid;
+  const grow = o => {
+    o.x = cx + (o.x - cx) * k;
+    o.y = cy + (o.y - cy) * k;
+    o.z *= k;
+  };
+  for (const s of laid.ships) {
+    grow(s);
+    s.length *= k;
+    s.far *= k;
+  }
+  for (const p of laid.spots) grow(p);
+  for (const q of laid.squads) q.r *= k;
+  laid.scale = k;
+  return laid;
+}
+
 const at = { x: 0, y: 0, z: 0 },
   to = { x: 0, y: 0, z: 0 };
 export function shipAt(s, t, out) {
@@ -341,6 +363,7 @@ export class SfBackdrop {
   // of those only what can be within the view's four side planes `sides`. (Each reach below is the furthest that part is drawn.)
   frame(t, eye = null, look = null, sides = null) {
     const { ships, squads, spots } = this.laid,
+      K = this.laid.scale || 1,
       glows = this.glows,
       bolts = this.bolts;
     glows.begin();
@@ -353,7 +376,7 @@ export class SfBackdrop {
           y = p.y - eye.y,
           z = p.z - eye.z;
         const d = Math.hypot(x, y, z);
-        this.seen[i] = x * look.x + y * look.y + z * look.z < 0.25 * d - 5000 ? 0 : d > PLAIN ? 1 : 2;
+        this.seen[i] = x * look.x + y * look.y + z * look.z < 0.25 * d - 5000 * K ? 0 : d > PLAIN * K ? 1 : 2;
       }
     for (let i = 0; i < ships.length; i++) {
       const s = ships[i],
@@ -381,23 +404,23 @@ export class SfBackdrop {
       const q = squads[i];
       if (this.seen[ships[q.ship].spot] < 2) continue;
       shipAt(ships[q.ship], t, at);
-      if (!inSides(sides, at.x, at.y, at.z, at.x, at.y, at.z, q.r * 1.1 + 120)) continue;
+      if (!inSides(sides, at.x, at.y, at.z, at.x, at.y, at.z, q.r * 1.1 + 120 * K)) continue;
       const a = q.phase + q.rate * t,
         cosTurn = Math.cos(q.turn),
         sinTurn = Math.sin(q.turn);
       for (let k = 0; k < q.size; k++) {
-        const b = a - Math.sign(q.rate) * (k * 70) / q.r,
+        const b = a - Math.sign(q.rate) * (k * 70 * K) / q.r,
           u = Math.cos(b) * q.r,
           v = Math.sin(b) * q.r * 0.6,
-          w = Math.sin(b + 1) * q.r * q.tilt * 0.5 + ((k % 3) - 1) * 45;
-        glows.add(at.x + u * cosTurn - v * sinTurn, at.y + u * sinTurn + v * cosTurn, at.z + w, 26, 0.75, 0.85, 1, 0.55);
+          w = Math.sin(b + 1) * q.r * q.tilt * 0.5 + ((k % 3) - 1) * 45 * K;
+        glows.add(at.x + u * cosTurn - v * sinTurn, at.y + u * sinTurn + v * cosTurn, at.z + w, 26 * K, 0.75, 0.85, 1, 0.55);
       }
     }
     for (let i = 0; i < spots.length; i++)
       if (this.seen[i] && !spots[i].formed) {
         const p = spots[i];
         this.blast(i, t, sides);
-        if (this.seen[i] > 1 && inSides(sides, p.x, p.y, p.z, p.x, p.y, p.z, 3800)) this.flak(i, t);
+        if (this.seen[i] > 1 && inSides(sides, p.x, p.y, p.z, p.x, p.y, p.z, 3800 * K)) this.flak(i, t);
       }
     glows.end();
     this.smoke.end();
@@ -407,21 +430,23 @@ export class SfBackdrop {
   // Ship i's volleys at its foe: each bolt from where it is fired to where it lands, with a flash there.
   fire(i, s, t, x, y, z, spot, sides) {
     const foe = this.laid.ships[s.foe],
+      K = this.laid.scale || 1,
       tint = this.tints[s.side];
     shipAt(foe, t, to);
-    if (!inSides(sides, x, y, z, to.x, to.y, to.z, foe.length * 0.4 + 450)) return;
+    if (!inSides(sides, x, y, z, to.x, to.y, to.z, foe.length * 0.4 + 450 * K)) return;
     const dx = to.x - x,
       dy = to.y - y,
       dz = to.z - z,
-      d = Math.hypot(dx, dy, dz) || 1,
-      flight = d / BOLT_SPEED,
+      d = Math.hypot(dx, dy, dz) || 1;
+    if (tint[3]) return this.fireStyled(i, s, t, x, y, z, spot, tint, foe, dx, dy, dz, d, K);
+    const flight = d / (BOLT_SPEED * K),
       // how much of the time this part of the battle is firing: it comes and goes
       busy = spot ? 0.45 + 0.5 * (0.5 + 0.5 * Math.sin((t * TAU) / spot.busy + spot.turn)) : 0.3,
       // (the large ships' guns throw heavier bolts, and more of them)
       heavy = s.length > 1400 ? 1.6 : 1,
       // (those fired across the front are seen from much further off)
-      wide = BOLT_WIDTH * heavy * (s.long ? 1.8 : 1),
-      long = BOLT_LENGTH * heavy * (s.long ? 1.8 : 1),
+      wide = BOLT_WIDTH * K * heavy * (s.long ? 1.8 : 1),
+      long = BOLT_LENGTH * K * heavy * (s.long ? 1.8 : 1),
       last = Math.floor(t / s.every);
     for (let turn = last; turn >= 0 && turn * s.every > t - s.every - flight - 2; turn--) {
       if (chance(i, turn) > busy * FIRE) continue;
@@ -442,7 +467,94 @@ export class SfBackdrop {
           this.bolts.add(x + ex * tail, y + ey * tail, z + ez * tail, x + ex * head, y + ey * head, z + ez * head, wide, tint[0], tint[1], tint[2]);
         } else {
           const fade = 1 - (age - flight) / 0.3;
-          this.glows.add(x + ex, y + ey, z + ez, (90 + 70 * (1 - fade)) * heavy, 1, 0.75, 0.45, fade);
+          this.glows.add(x + ex, y + ey, z + ez, (90 + 70 * (1 - fade)) * heavy * K, 1, 0.75, 0.45, fade);
+        }
+      }
+    }
+  }
+
+  // Ship i's volleys for a side whose guns are not lasers (its tint's fourth value: 1 shells and missiles, as the UNSC's
+  // autocannons, MACs and missile pods; 2 plasma, as the Covenant's): what each volley is is chosen per volley.
+  fireStyled(i, s, t, x, y, z, spot, tint, foe, dx, dy, dz, d, K) {
+    const busy = spot ? 0.45 + 0.5 * (0.5 + 0.5 * Math.sin((t * TAU) / spot.busy + spot.turn)) : 0.3,
+      heavy = s.length > 1400 ? 1.6 : 1,
+      wide = BOLT_WIDTH * K * heavy * (s.long ? 1.8 : 1),
+      long = BOLT_LENGTH * K * heavy * (s.long ? 1.8 : 1),
+      plasma = tint[3] === 2,
+      slowest = d / (BOLT_SPEED * K * 0.35),
+      last = Math.floor(t / s.every),
+      // a side at right angles to the line of fire, for the curving shots
+      side = Math.hypot(dx, dy) || 1,
+      sx = -dy / side,
+      sy = dx / side;
+    for (let turn = last; turn >= 0 && turn * s.every > t - s.every - slowest - 2; turn--) {
+      if (chance(i, turn) > busy * FIRE) continue;
+      const from = (turn + 0.6 * chance(i, turn, 1)) * s.every,
+        pick = chance(i, turn, 3);
+      // what this volley is: its shots, the time between them, its speed (of BOLT_SPEED) and how far it curves
+      let kind, shots, gap, speed, arc;
+      if (plasma) {
+        if (heavy > 1 && pick < 0.2) [kind, shots, gap, speed, arc] = ['torpedo', 1 + Math.floor(2 * chance(i, turn, 2)), 0.5, 0.35, 0.18];
+        else [kind, shots, gap, speed, arc] = ['plasma', 2 + Math.floor(3 * heavy * chance(i, turn, 2)), 0.32, 0.55, 0];
+      } else if (heavy > 1 && pick < 0.22) [kind, shots, gap, speed, arc] = ['mac', 1, 0, 1.3, 0];
+      else if (pick < 0.5) [kind, shots, gap, speed, arc] = ['missile', 4 + Math.floor(5 * chance(i, turn, 2)), 0.12, 0.6, 0.12];
+      else [kind, shots, gap, speed, arc] = ['gun', 10 + Math.floor(8 * heavy * chance(i, turn, 2)), 0.055, 1.5, 0];
+      const flight = d / (BOLT_SPEED * K * speed),
+        hk = heavy * K;
+      for (let k = 0; k < shots; k++) {
+        const age = t - from - k * gap;
+        if (age < 0 || age > flight + 0.4) continue;
+        const spread = kind === 'gun' ? 0.2 : 0.5,
+          ex = dx + (chance(i, turn, 10 + k) - 0.5) * foe.length * spread,
+          ey = dy + (chance(i, turn, 20 + k) - 0.5) * foe.length * spread,
+          ez = dz + (chance(i, turn, 30 + k) - 0.5) * foe.length * 0.15,
+          bend = arc * d * (chance(i, turn, 40 + k) - 0.5) * 2;
+        // where the shot is at share h of its flight (a curving one bows out to one side and back)
+        const at = h => {
+          const b = Math.sin(Math.PI * h) * bend;
+          return [x + ex * h + sx * b, y + ey * h + sy * b, z + ez * h + b * 0.3];
+        };
+        if (age > flight) {
+          const fade = 1 - (age - flight) / 0.4,
+            [hx, hy, hz] = at(1),
+            big = kind === 'mac' ? 3 : kind === 'torpedo' ? 2.6 : kind === 'gun' ? 0.5 : 1.2;
+          if (plasma) this.glows.add(hx, hy, hz, (100 + 80 * (1 - fade)) * hk * big, Math.min(1, tint[0] + 0.4), Math.min(1, tint[1] + 0.3), 1, fade);
+          else this.glows.add(hx, hy, hz, (90 + 70 * (1 - fade)) * hk * big, 1, 0.75, 0.45, fade);
+          continue;
+        }
+        const head = age / flight,
+          [hx, hy, hz] = at(head);
+        if (kind === 'gun') {
+          // a stream of short, thin tracers
+          const [tx, ty, tz] = at(Math.max(0, head - (long * 0.3) / d));
+          this.bolts.add(tx, ty, tz, hx, hy, hz, wide * 0.35, tint[0], tint[1], tint[2]);
+        } else if (kind === 'mac') {
+          // one heavy slug: a white-hot core in a glow
+          const [tx, ty, tz] = at(Math.max(0, head - (long * 0.45) / d));
+          this.bolts.add(tx, ty, tz, hx, hy, hz, wide * 1.4, 1, 0.92, 0.7);
+          this.glows.add(hx, hy, hz, 150 * hk, 1, 0.8, 0.45, 0.8);
+        } else if (kind === 'missile') {
+          // a motor's flare, and the smoke it leaves
+          this.glows.add(hx, hy, hz, 34 * hk, 1, 0.8, 0.5, 1);
+          for (let p = 1; p <= 4; p++) {
+            const back = head - (p * 90 * K) / d;
+            if (back <= 0) break;
+            const [px, py, pz] = at(back);
+            this.smoke.add(px, py, pz, (26 + 14 * p) * hk, 0.85, 0.88, 0.92, 0.42 * (1 - p / 5));
+          }
+        } else {
+          // a glob of plasma (a torpedo's larger, and it leaves a fading wake)
+          const big = kind === 'torpedo' ? 2.2 : 1,
+            r = Math.min(1, tint[0] + 0.25),
+            g = Math.min(1, tint[1] + 0.2);
+          this.glows.add(hx, hy, hz, 75 * hk * big, r, g, 1, 1);
+          this.glows.add(hx, hy, hz, 28 * hk * big, 0.85, 0.95, 1, 1);
+          for (let p = 1; p <= (kind === 'torpedo' ? 4 : 2); p++) {
+            const back = head - (p * 60 * K * big) / d;
+            if (back <= 0) break;
+            const [px, py, pz] = at(back);
+            this.glows.add(px, py, pz, 60 * hk * big * (1 - p * 0.18), tint[0], tint[1], tint[2], 0.5 * (1 - p * 0.2));
+          }
         }
       }
     }
@@ -474,16 +586,17 @@ export class SfBackdrop {
 
   // Flak bursts in fight i: a flash, and a dark puff that hangs a while.
   flak(i, t) {
-    const p = this.laid.spots[i];
+    const p = this.laid.spots[i],
+      K = this.laid.scale || 1;
     for (let k = 0; k < FLAK; k++) {
       const every = 2.2 + 2.6 * chance(i, k, 60),
         turn = Math.floor(t / every + k / FLAK),
         age = (t / every + k / FLAK - turn) * every,
-        x = p.x + (chance(i, turn, 61 + k) - 0.5) * 4200,
-        y = p.y + (chance(i, turn, 71 + k) - 0.5) * 4200,
-        z = p.z + (chance(i, turn, 81 + k) - 0.5) * 1800;
-      if (age < 0.22) this.glows.add(x, y, z, 130 + 300 * age, 1, 0.72, 0.4, 1 - age / 0.22);
-      this.smoke.add(x, y, z, 70 + 45 * age, 0.85, 0.92, 1, 0.6 * Math.max(0, 1 - age / every));
+        x = p.x + (chance(i, turn, 61 + k) - 0.5) * 4200 * K,
+        y = p.y + (chance(i, turn, 71 + k) - 0.5) * 4200 * K,
+        z = p.z + (chance(i, turn, 81 + k) - 0.5) * 1800 * K;
+      if (age < 0.22) this.glows.add(x, y, z, (130 + 300 * age) * K, 1, 0.72, 0.4, 1 - age / 0.22);
+      this.smoke.add(x, y, z, (70 + 45 * age) * K, 0.85, 0.92, 1, 0.6 * Math.max(0, 1 - age / every));
     }
   }
 

@@ -76,7 +76,7 @@
           if (tries === 0) location.reload();
           else if (tries === 1)
             Promise.resolve(navigator.serviceWorker?.getRegistrations())
-              .then(list => Promise.all((list || []).map(r => r.unregister())))
+              .then(list => Promise.all((list || []).filter(r => r.scope === new URL('./', location.href).href).map(r => r.unregister())))
               .catch(() => {})
               .then(() => location.reload());
           else {
@@ -111,7 +111,7 @@
         <h1>Empire at War</h1>
         <div id="loadText">Starting…</div>
         <div class="bar"><div id="loadBar"></div></div>
-        <a id="needData" class="hidden" href="./" style="display: block; margin-top: 16px; color: #4fb3ff">Import your game data →</a>
+        <a id="needData" class="hidden" href="index.html" style="display: block; margin-top: 16px; color: #4fb3ff">Import your game data →</a>
       </div>
     </div>
 
@@ -158,7 +158,7 @@
           /></label>
           <p class="savestatus hint"></p>
         </details>
-        <p class="hint" style="float: right; margin: 0"><a href="./" style="color: #7f95ab">Game data</a></p>
+        <p class="hint" style="float: right; margin: 0"><a href="index.html" style="color: #7f95ab">Game data</a></p>
         <p class="hint">
           Left click / drag: select · Right click: move or attack · M: move · T: attack · F: attack-move · G: guard · X: stop · R: special
           ability · WASD: pan · Wheel: zoom · Q/E: rotate · Home/End: tilt · C: cinematic camera · Ctrl+1-9: groups · Space:
@@ -218,6 +218,9 @@
           <label for="optMultiPlace">Call in several reinforcements at once</label><input id="optMultiPlace" type="checkbox" />
         </div>
         <div class="row">
+          <label for="optPlanetaryFlight">Fly through clouds when switching between land and space</label><input id="optPlanetaryFlight" type="checkbox" checked />
+        </div>
+        <div class="row">
           <label for="optRecordBattles">Record space skirmishes for bug report replays</label><input id="optRecordBattles" type="checkbox" />
         </div>
         <div class="row">
@@ -237,19 +240,16 @@
           <label for="optClearShots">Land units move to get a clear shot</label><input id="optClearShots" type="checkbox" />
         </div>
         <div class="row">
-          <label for="optSpaceShooter">Battlefront mode (space battles)</label><input id="optSpaceShooter" type="checkbox" />
-        </div>
-        <div class="row">
           <label for="optSpaceCap">Fighters per side</label><input id="optSpaceCap" type="range" min="10" max="150" step="5" />
         </div>
         <div class="row">
-          <label for="optSpaceShips">Frigates per side</label><input id="optSpaceShips" type="range" min="0" max="20" step="1" />
+          <label for="optSpaceShips">Frigates per side (skirmish)</label><input id="optSpaceShips" type="range" min="0" max="20" step="1" />
         </div>
         <div class="row">
-          <label for="optSpaceCapitals">Capital ships per side</label><input id="optSpaceCapitals" type="range" min="0" max="10" step="1" />
+          <label for="optSpaceCapitals">Capital ships per side (skirmish)</label><input id="optSpaceCapitals" type="range" min="0" max="10" step="1" />
         </div>
         <div class="row">
-          <label for="optSpaceTickets">Space tickets</label><input id="optSpaceTickets" type="range" min="100" max="4000" step="50" />
+          <label for="optSpaceTickets">Space tickets</label><input id="optSpaceTickets" type="range" min="100" max="50000" step="50" />
         </div>
         <div class="row">
           <label for="optSpaceSens">Space: mouse sensitivity</label><input id="optSpaceSens" type="range" min="30" max="250" step="5" />
@@ -294,9 +294,6 @@
           <label for="optAutosaveKeep">Galactic autosaves kept</label><input id="optAutosaveKeep" type="range" min="1" max="20" step="1" />
         </div>
         <div class="row">
-          <label for="optShooter">Battlefront mode (land battles)</label><input id="optShooter" type="checkbox" />
-        </div>
-        <div class="row">
           <label for="optSpaceBattlefront">Squadron piloting (space battles)</label><input id="optSpaceBattlefront" type="checkbox" />
         </div>
         <div class="row">
@@ -306,10 +303,22 @@
           <label for="optShooterCap">Soldiers per side</label><input id="optShooterCap" type="range" min="10" max="200" step="5" />
         </div>
         <div class="row">
-          <label for="optShooterTickets">Tickets</label><input id="optShooterTickets" type="range" min="50" max="500" step="10" />
+          <label for="optShooterVehicles">Vehicles per side</label><input id="optShooterVehicles" type="range" min="1" max="31" step="1" />
         </div>
         <div class="row">
-          <label for="optShooterSkyShips">Sky ships per type</label><input id="optShooterSkyShips" type="range" min="0" max="8" step="1" />
+          <label for="optSkyFighters">Fighter squadrons per side (land skirmish)</label><input id="optSkyFighters" type="range" min="0" max="5" step="1" />
+        </div>
+        <div class="row">
+          <label for="optSkyBombers">Bomber squadrons per side (land skirmish)</label><input id="optSkyBombers" type="range" min="0" max="3" step="1" />
+        </div>
+        <div class="row">
+          <label for="optSkyFrigates">Frigates and corvettes per side (land skirmish)</label><input id="optSkyFrigates" type="range" min="0" max="4" step="1" />
+        </div>
+        <div class="row">
+          <label for="optSkyCapitals">Capital ships per side (land skirmish)</label><input id="optSkyCapitals" type="range" min="0" max="2" step="1" />
+        </div>
+        <div class="row">
+          <label for="optShooterTickets">Land tickets</label><input id="optShooterTickets" type="range" min="50" max="50000" step="10" />
         </div>
         <div class="row">
           <label for="optShooterConquest">Conquest tickets per soldier</label><input id="optShooterConquest" type="range" min="10" max="50" step="5" />

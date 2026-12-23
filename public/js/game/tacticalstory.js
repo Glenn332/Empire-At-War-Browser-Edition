@@ -4,6 +4,7 @@ import { linkedParent } from './linktactical.js';
 import { StoryPlots } from './storyplots.js';
 import { StoryFlags } from './storyflags.js';
 import { TacticalCampaign } from './tacticalcampaign.js';
+import { aiPlayerTypes, difficultyAdjustment } from './landbrain.js';
 import { db } from '../gamedata.js';
 import { setRetreatDisabled } from './retreat.js';
 import { loadTacticalCameraData } from './tacticalcameradata.js';
@@ -12,10 +13,13 @@ import { openRetryDialog } from './retrydialog.js';
 import { storyWorldReward } from './storyworldrewards.js';
 import { installTacticalSpeech } from './tacticalspeech.js';
 import { setBattlePower } from './battlepowers.js';
+import { pollUnitMotion, pollGarrisons, recordMoveOrder } from './tacticalunitevents.js';
 const key = s =>
   String(s || '')
     .replace(/\\/g, '/')
     .toUpperCase();
+// a multiplayer battle, on the page (its lockstep session) or on the battle thread
+export const lockstepBattle = game => !!(game?.setup?.net || game?.lockstepBattle);
 const atoi = s => parseInt(String(s ?? '').trim(), 10) || 0;
 const present = s => s !== undefined && s !== null && String(s).trim().length > 0;
 export class TacticalStoryHost extends StoryPlots {
@@ -28,7 +32,9 @@ export class TacticalStoryHost extends StoryPlots {
     for (const request of game.setup.campaign?.storyPlots || []) await host.readPlot(request.name, '', request.owner);
     if (sandboxGate(game)) await host.readPlot(sandboxPlot(game), '', game.human?.factionName || game.factions?.[game.me]);
     if (game.setup.tacticalStoryPlot)
-      await host.readPlot(game.setup.tacticalStoryPlot, '', game.human?.factionName || game.factions?.[game.me]);
+      await host.readPlot(game.setup.tacticalStoryPlot, '', host.storySide());
+    if (host.galaxy || host.plots.size) await host.loadControlTypes();
+    if (host.galaxy) await host.applyCampaignControl();
     await installTacticalSpeech(game, host);
     installLinkedPresentation(game, scripts);
     const at = game.ui?.bar?.movieAt;
@@ -105,7 +111,7 @@ export class TacticalStoryHost extends StoryPlots {
       case '':
         break;
       case 'CREDITS': {
-        const owner = key(e.plot?.owner || this.factionOf({ side: game.me })),
+        const owner = key(e.plot?.owner || this.storySide()),
           amount = parseFloat(p[0]) || 0,
           w = game.world;
         if (w.credits && game.factions) {
@@ -144,6 +150,7 @@ export class TacticalStoryHost extends StoryPlots {
         else openRetryDialog(game);
         break;
       case 'DISABLE_REINFORCEMENTS': {
+        if (!String(p[0] ?? '').trim()) break;
         const on = (parseInt(p[0], 10) || 0) === 0,
           list = (game.reinforcementsEnabled ||= {});
         const off = (game.world.reinforcementsOff ||= new Set());
@@ -153,10 +160,12 @@ export class TacticalStoryHost extends StoryPlots {
           else off.add(key(f));
         }
         game.ui?.refresh?.();
+        // the flag is the galaxy player's own too: the battles after this one start with it
+        this.galaxyReward(e);
         break;
       }
       case 'SET_ADVISOR': {
-        const owner = e.plot?.owner || this.factionOf({ side: game.me });
+        const owner = e.plot?.owner || this.storySide();
         (game.advisorEnabled ||= {})[key(owner)] = (parseInt(p[0], 10) || 0) !== 0;
         break;
       }
@@ -164,6 +173,7 @@ export class TacticalStoryHost extends StoryPlots {
         const on = (parseInt(p[0], 10) || 0) !== 0;
         if (game.world) game.world.fog = on;
         if (game.setup) game.setup.fog = on;
+        this.galaxyReward(e);
         break;
       }
       case 'SET_SANDBOX_OBJECTIVES':
@@ -267,7 +277,7 @@ export class TacticalStoryHost extends StoryPlots {
       case 'NEW_POWER_FOR_ALL':
       case 'REMOVE_POWER_FROM_ALL': {
         const type = db.type(p[0]),
-          owner = e.plot?.owner || this.factionOf({ side: game.me });
+          owner = e.plot?.owner || this.storySide();
         if (!type || !present(p[1])) break;
         if (setBattlePower(game.world, owner, type.name, p[1], e.reward === 'REMOVE_POWER_FROM_ALL')) game.world.refreshBonuses?.(type);
         break;
@@ -309,7 +319,7 @@ export class TacticalStoryHost extends StoryPlots {
         break;
       }
       case 'GIVE_BLACK_MARKET': {
-        const owner = e.plot?.owner || this.factionOf({ side: game.me }),
+        const owner = e.plot?.owner || this.storySide(),
           w = game.world;
         if (!present(p[0]) || !w) break;
         if (Array.isArray(w.market)) {
@@ -336,11 +346,20 @@ export class TacticalStoryHost extends StoryPlots {
       }
       case 'TUTORIAL_PLAYER':
       case 'LOAD_CAMPAIGN':
+      // a player's build list and tech cap are the galaxy player's own: they change there, as in the original game
+      case 'BUILDABLE_UNIT':
+      case 'LOCK_UNIT':
+      case 'ENABLE_BUILDABLE':
+      case 'DISABLE_BUILDABLE':
+      case 'SET_MAX_TECH_LEVEL':
         // the galaxy's share: it takes these when the battle hands back
         this.galaxyReward(e);
         break;
       case 'SWITCH_CONTROL':
-        if (!this.switchControl(p[0], p[1])) this.unsupported('Reward.SWITCH_CONTROL');
+        if (p[0] && p[1]) {
+          this.switchControl(p[0], p[1]);
+          if (this.galaxy?.players?.some(player => key(player.faction) === key(p[0]))) this.galaxyReward(e);
+        }
         break;
       default:
         // On the battle thread the page's share goes to the page (forwardStoryReward).
@@ -348,35 +367,90 @@ export class TacticalStoryHost extends StoryPlots {
           this.unsupported('Reward.' + e.reward);
     }
   }
-  // Hands a computer-run space player to the named AI player type (its goal sets and templates), as the galactic
-  // reward does. Players run by a person, and land battles, are not switched here.
+  async loadControlTypes() {
+    this.controlTypes = new Map((await aiPlayerTypes()).map(profile => [profile.name, profile]));
+  }
+  async applyCampaignControl() {
+    const game = this.game;
+    const land = this.scripts?.land || game.landBattle;
+    if (land ? !game.switchLandControl : !game.addComputerPlayer) return;
+    const players = land ? game.players : game.world.players;
+    for (const [index, player] of players.entries()) {
+      if (player.human) continue;
+      const faction = land ? game.factions[index] : player.factionName;
+      const campaignPlayer = this.galaxy.players.find(candidate => key(candidate.faction) === key(faction));
+      if (campaignPlayer?.ai) this.switchControl(faction, campaignPlayer.ai);
+    }
+    await Promise.all(land ? game.ai.map(controller => controller?.ready) : game.ais.map(controller => controller.brainReady));
+  }
+  // The controller is independent of the player slot. Human removes the controller without transferring ownership.
   switchControl(faction, playerTypeName) {
-    if (this.scripts?.land) {
-      const side = (this.game.factions || []).findIndex(name => key(name) === key(faction));
-      if (side < 0) return true; // no side of that faction in this land battle: nothing to hand over
-      return !!playerTypeName && !!this.game.switchLandControl?.(side, playerTypeName);
+    if (!faction || !playerTypeName) return;
+    const game = this.game;
+    const land = this.scripts?.land || game.landBattle;
+    const side = land ? game.factions.findIndex(name => key(name) === key(faction)) : -1;
+    const player = land ? game.world.sidePlayers[side] : game.world.players.find(candidate => key(candidate.factionName) === key(faction));
+    const campaignPlayer = this.galaxy?.players?.find(candidate => key(candidate.faction) === key(faction));
+    if (!player && !campaignPlayer) return;
+    const controller = land ? game.ai[side] : game.ais?.find(candidate => candidate.player === player);
+    const current = land ? controller?.playerType : player?.aiPlayerType;
+    const active = land ? controller && !controller.disabled && (!game.players[side].human || controller.playerType) : controller;
+    const previous = current || db.faction(faction)?.str('Basic_AI') || 'None';
+    const human = key(playerTypeName) === 'HUMAN';
+    if (!human && active && key(previous) === key(playerTypeName) && this.controlTypes?.has(previous)) return;
+    const profile = human ? null : this.controlTypes?.get(playerTypeName);
+    if (!human && !profile) this.errors.set('AI control ' + faction, 'Unrecognized AI player type: ' + playerTypeName);
+    else this.errors.delete('AI control ' + faction);
+    (this.pendingControl ||= new Map()).set(key(faction), profile?.name || 'Human');
+    if (!player) return;
+
+    const commander = land ? game.scripts?.commanders[side] : controller;
+    if (commander) this.stopController(commander, player, land ? side : null);
+    if (land) game.switchLandControl(side, profile);
+    else this.switchSpaceControl(player, controller, profile);
+  }
+  stopController(commander, player, side) {
+    const game = this.game;
+    const land = side !== null;
+    const plans = this.scripts?.plans;
+    for (const plan of plans?.live || []) {
+      if (plan.ai !== commander) continue;
+      plan.gside = undefined;
+      plans.stop(plan);
     }
-    const ai = (this.game.ais || []).find(candidate => key(candidate.player?.factionName) === key(faction));
-    const player = (this.game.world?.players || []).find(candidate => key(candidate.factionName) === key(faction));
-    if (!player) {
-      // no player of that faction here yet: it plays under this type once a script brings it in (ScriptHost.inBattle)
-      if (playerTypeName) (this.pendingControl ||= new Map()).set(key(faction), playerTypeName);
-      return true;
+    (land ? game.goals : game.world.goals)?.sides.delete(land ? side : commander);
+    for (const instance of this.scripts?.instances || []) {
+      if (!instance.fs || instance.player !== player) continue;
+      this.scripts.drop(instance);
+      instance.state = 'over';
     }
-    if (!ai && player && !player.human && playerTypeName && this.game.addComputerPlayer) {
-      player.aiPlayerType = playerTypeName;
-      this.game.addComputerPlayer(player);
-      return true;
+  }
+  switchSpaceControl(player, controller, profile) {
+    const game = this.game;
+    const faction = player.factionName;
+    if (controller) game.ais.splice(game.ais.indexOf(controller), 1);
+    player.aiPlayerType = profile?.name || 'Human';
+    const replacement = profile && game.addComputerPlayer(player);
+    if (game.ai === controller && game.ais) game.ai = game.ais[0];
+    if (!player.human) {
+      this.applySpaceDifficulty(player, null);
+      if (replacement) {
+        const adjustment = difficultyAdjustment(faction, player.difficulty || game.setup.difficulty, profile).then(value => {
+          if (game.ais.includes(replacement)) this.applySpaceDifficulty(player, value);
+        });
+        replacement.brainReady = Promise.all([replacement.brainReady, adjustment]).then(() => replacement.brain);
+      }
     }
-    if (!ai || !playerTypeName || !('brainReady' in ai)) return false;
-    ai.player.aiPlayerType = playerTypeName;
-    ai.brainReady = import('./spacebrain.js')
-      .then(({ loadSpaceBrain }) => loadSpaceBrain(ai.player.factionName, playerTypeName))
-      .then(brain => {
-        if (brain) ai.brain = brain;
-      })
-      .catch(() => {});
-    return true;
+  }
+  applySpaceDifficulty(player, adjustment) {
+    if (player.adjust === adjustment) return;
+    player.adjust = adjustment;
+    for (const unit of this.game.world.units || []) {
+      if (unit.player !== player || unit.dead) continue;
+      const fraction = unit.maxShield ? unit.shield / unit.maxShield : 0;
+      unit.applyBonuses();
+      unit.shield = unit.maxShield * fraction;
+    }
   }
   // Rewards whose effect is on the galaxy (tech, Black Market, campaign loads, the galactic pause): the galaxy replays
   // them when the battle hands back, since the original runs them on the one player and galaxy both modes share.
@@ -390,11 +464,11 @@ export class TacticalStoryHost extends StoryPlots {
   }
   computerFaction(faction) {
     const game = this.game;
-    if (this.scripts?.land) {
+    if (this.scripts?.land || game.landBattle) {
       const side = (game.factions || []).findIndex(name => key(name) === key(faction));
-      return side >= 0 && !!game.ai?.[side] && !game.players?.[side]?.human;
+      return side >= 0 && !!game.ai?.[side] && !game.ai[side].disabled && (!game.players?.[side]?.human || !!game.ai[side].playerType);
     }
-    return (game.world?.players || []).some(p => key(p.factionName) === key(faction) && !p.human && p.id >= 0);
+    return (game.ais || []).some(controller => key(controller.player.factionName) === key(faction));
   }
   // Check_Story_Flag in a battle: a TRIGGER_AI flag of the player's faction, for the target the script names.
   checkAIFlag(player, name, target, clear) {
@@ -409,6 +483,13 @@ export class TacticalStoryHost extends StoryPlots {
     if (result && clear) flags.delete(id);
     return result;
   }
+  // The local player plays at the level of its battle side, else the level the game was set up with.
+  storyDifficulty() {
+    const human = key(this.storySide()),
+      player = (this.game.world?.players || []).find(candidate => key(candidate.factionName) === human),
+      level = key(player?.difficulty || this.game.setup?.difficulty || 'normal');
+    return level === 'EASY' || level === 'HARD' ? level : 'NORMAL';
+  }
   controlFor(faction) {
     return this.pendingControl?.get(key(faction)) || null;
   }
@@ -419,6 +500,8 @@ export class TacticalStoryHost extends StoryPlots {
     this.pollDestroyed();
     this.pollProximity();
     this.pollFogReveal();
+    pollUnitMotion(this);
+    pollGarrisons(this);
   }
   pollFogReveal() {
     const objects = (this.eventTypes.get('STORY_FOG_OBJECT_REVEAL') || []).filter(e => this.waiting(e)),
@@ -427,12 +510,13 @@ export class TacticalStoryHost extends StoryPlots {
     const game = this.game,
       w = this.scripts?.world || game.world;
     if (!w?.viewFogged) return;
-    const me = key(game.human?.factionName || this.factionOf({ side: game.me })),
+    const me = key(this.storySide()),
+      fogged = this.foggedFor(w, me),
       lead = u => (u?.isSquad ? u.fighters?.[0] : u) || u,
       typeName = u => key((u.scriptType || u.type || lead(u)?.type)?.name);
     for (const e of points) {
       if (e.plot?.owner && key(e.plot.owner) !== me) continue;
-      if (!w.viewFogged(parseFloat(e.params[0]) || 0, parseFloat(e.params[1]) || 0)) this.fire(e);
+      if (!fogged(parseFloat(e.params[0]) || 0, parseFloat(e.params[1]) || 0)) this.fire(e);
     }
     if (!objects.length) return;
     const all = [...(w.selectables?.() || []), ...(w.units || [])].filter(u => u && !u.dead);
@@ -442,20 +526,50 @@ export class TacticalStoryHost extends StoryPlots {
         .split(/[\s,]+/)
         .filter(Boolean)
         .map(key);
-      if (all.some(u => wanted.includes(typeName(u)) && !w.viewFogged(lead(u).x, lead(u).y))) this.fire(e);
+      if (all.some(u => wanted.includes(typeName(u)) && !fogged(lead(u).x, lead(u).y))) this.fire(e);
     }
+  }
+  // Whether a spot is in the fog for the story side. Alone that is what this machine shows; in multiplayer each machine
+  // shows its own side's fog, so the story side's sight is worked out from where its units stand, alike everywhere.
+  foggedFor(w, side) {
+    const game = this.game;
+    if (!lockstepBattle(game)) return (x, y) => w.viewFogged(x, y);
+    if (game.setup.fog === false) return () => false;
+    if (w.sightEyes) {
+      const index = (game.factions || []).findIndex(f => key(f) === side);
+      if (index < 0) return () => false;
+      const { eyes, all } = w.sightEyes(index);
+      return (x, y) => !all && !eyes.some(([ex, ey, r2]) => (x - ex) ** 2 + (y - ey) ** 2 <= r2);
+    }
+    const player = (w.players || []).find(p => key(p.factionName) === side);
+    if (!w.fog || !player || (player.bit && w.fogLifted & player.bit)) return () => false;
+    const eyes = (w.units || []).filter(o => !o.dead && o.player?.team === player.team && o.revealRange > 0);
+    return (x, y) => !eyes.some(o => (x - o.x) ** 2 + (y - o.y) ** 2 <= o.revealRange ** 2);
   }
   selected(list) {
     for (const s of list || []) if (s?.type?.name) this.signal('STORY_SELECT_UNIT', s.type.name);
   }
   command(world, cmd) {
+    if (cmd?.c === 'tutorialInput') {
+      if (cmd.name === 'click' || cmd.name === 'drag_select') this.generic(cmd.name);
+      return;
+    }
     const all = [...(world?.units || []), ...(world?.squads || [])],
       find = id => (id ? all.find(u => u.id === id && !u.dead) : null),
       units = (Array.isArray(cmd?.u) ? cmd.u : []).map(find).filter(Boolean);
     if (cmd?.c === 'move' && !cmd.t && cmd.x !== undefined)
-      for (const u of units) this.commanded(u.type?.name, { x: +cmd.x || 0, y: +cmd.y || 0, z: +cmd.z || 0 });
+      for (const u of units) {
+        const at = { x: +cmd.x || 0, y: +cmd.y || 0, z: +cmd.z || 0 };
+        recordMoveOrder(this, u, at);
+        this.commanded(u.type?.name, at);
+      }
     else if (cmd?.c === 'formmove')
-      for (const [id, x, y] of Array.isArray(cmd.p) ? cmd.p : []) this.commanded(find(id)?.type?.name, { x: +x || 0, y: +y || 0, z: 0 });
+      for (const [id, x, y] of Array.isArray(cmd.p) ? cmd.p : []) {
+        const unit = find(id),
+          at = { x: +x || 0, y: +y || 0, z: 0 };
+        recordMoveOrder(this, unit, at);
+        this.commanded(unit?.type?.name, at);
+      }
     else if (cmd?.c === 'guard' && cmd.t) {
       const target = find(cmd.t);
       if (target) for (const u of units) this.guarded(u.type?.name, target.type?.name);
@@ -503,7 +617,7 @@ export class TacticalStoryHost extends StoryPlots {
     if (!list.length) return;
     const game = this.game,
       w = this.scripts?.world || game.world,
-      me = key(game.human?.factionName || this.factionOf({ side: game.me })),
+      me = key(this.storySide()),
       lead = u => (u?.isSquad ? u.fighters?.[0] : u) || u,
       typeName = u => key((u.scriptType || u.type || lead(u)?.type)?.name),
       // a squadron answers to its team container's name too (Rogue_Squadron_Space_Story_Container)
@@ -536,11 +650,43 @@ export class TacticalStoryHost extends StoryPlots {
       if (near) this.fire(e);
     }
   }
+  // The side the battle's story is told for. Alone that is this machine's player; in multiplayer every machine has to
+  // agree, so it is the side whose campaign story asked for the battle (else the first side people play), whoever
+  // this machine plays or watches.
+  storySide() {
+    const game = this.game;
+    if (!lockstepBattle(game)) return game.human?.factionName || this.factionOf({ side: game.me });
+    const asked = game.setup.linkedTactical?.player,
+      people = (this.scripts?.world || game.world)?.players?.filter(p => p.human) || [];
+    return asked || people[0]?.factionName || game.setup.players?.find(p => p.human)?.faction || '';
+  }
+  // Whether the story hears this player's orders: alone the local player's, in multiplayer the story side's.
+  hearsOrdersOf(player) {
+    if (!lockstepBattle(this.game)) return player === this.game.human;
+    return !!player && key(player.factionName) === key(this.storySide());
+  }
   reinforceOwner(e) {
-    return e.plot?.owner || this.factionOf({ side: this.game.me });
+    return e.plot?.owner || this.storySide();
   }
   factionOf(u) {
     return u?.player?.factionName ?? this.game.factions?.[u?.side] ?? '';
+  }
+  // The faction must still have a selectable combat object that counts toward
+  // victory. A surviving build-pad turret or civilian need not be hunted down.
+  countsForElimination(unit) {
+    if (unit.arriving || unit.forming) return true;
+    const type = unit.type;
+    if (!type) return false;
+    const cache = (this.eliminationTypes ||= new WeakMap());
+    if (!cache.has(type)) {
+      const land = this.scripts?.land ?? !!this.game.world.sidePlayers;
+      const relevant = type.bool('Victory_Relevant') || type.bool(land ? 'Land_Victory_Relevant' : 'Space_Victory_Relevant');
+      const selectable = land
+        ? [...type.list('Behavior'), ...type.list('LandBehavior')].some(behavior => key(behavior) === 'SELECTABLE')
+        : type.behaviors().has('SELECTABLE');
+      cache.set(type, relevant && selectable);
+    }
+    return cache.get(type);
   }
   pollDestroyed() {
     const list = this.eventTypes.get('STORY_CHECK_DESTROYED');
@@ -556,9 +702,10 @@ export class TacticalStoryHost extends StoryPlots {
       if (mode === 'DESTROY_ALL_INDIGENOUS_SPAWNERS') {
         const t = key(e.params[2]);
         done = !!t && !all.some(u => key(u.type?.name) === t);
-      } else if (mode === 'DESTROY_ALL') done = !!faction && !all.some(mine);
-      else if (mode === 'DESTROY_ALL_UNITS') done = !!faction && !all.some(u => mine(u) && !u.structure);
-      else if (mode === 'DESTROY_ALL_STRUCTURES') done = !!faction && !all.some(u => mine(u) && u.structure);
+      } else if (mode === 'DESTROY_ALL' || mode === 'DESTROY_ALL_UNITS') {
+        const includeStructures = mode === 'DESTROY_ALL';
+        done = !!faction && !all.some(unit => mine(unit) && (includeStructures || !unit.structure) && this.countsForElimination(unit));
+      } else if (mode === 'DESTROY_ALL_STRUCTURES') done = !!faction && !all.some(u => mine(u) && u.structure);
       if (done) this.fire(e);
     }
   }

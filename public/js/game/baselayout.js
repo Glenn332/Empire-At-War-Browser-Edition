@@ -240,7 +240,8 @@ export class BaseLayout extends NativePanel {
     }
     if (this.dragging) return;
     const own = p.owner === viewer;
-    this.layout = assignBaseLayout(p, this.header.markers, own);
+    // Opening the panel on one peer must not change the next battle's deployment.
+    this.layout = assignBaseLayout(p, this.header.markers, own && !this.game.net);
     this.root.dataset.planet = p.name;
     this.root.setAttribute('aria-label', title(p.type) + ' — ' + db.t('TEXT_BASE_LAYOUT'));
     const putText = (name, value) => {
@@ -507,6 +508,7 @@ export class BaseLayout extends NativePanel {
           p: p.index,
           f: fleetRef(g, from.entry.fleet),
           unit: ref(from.entry.unit),
+          occupant: ref(target.slot.record),
           id: target.slot.marker.id,
           marker: target.slot.marker.type.name
         });

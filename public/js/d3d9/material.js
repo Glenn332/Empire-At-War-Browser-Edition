@@ -735,7 +735,15 @@ function constantProgramCode(program, wgsl, language, inputRegister, prefix = 's
       default: return out + at;
     }
   };
-  const target = (o, component) => (o.table === 'temp' ? temp : out) + (o.offset + component);
+  // Outputs can be sparse. Computing opacity in a high register must leave the
+  // material colours and lighting in the preceding registers intact.
+  const writtenRegisters = new Set();
+  const target = (destination, component) => {
+    const offset = destination.offset + component;
+    if (destination.table === 'temp') return temp + offset;
+    writtenRegisters.add(offset >> 2);
+    return out + offset;
+  };
   for (const instruction of program.code) {
     const { inputs, scalar: firstScalar, components, name, output } = instruction;
     if (output.relative) throw new Error('a constant program with relative addressing in the shader');
@@ -753,7 +761,7 @@ function constantProgramCode(program, wgsl, language, inputRegister, prefix = 's
     }
   }
   const outputs = new Map();
-  for (let register = 0; register * 4 < program.outputComponents; register++) {
+  for (const register of writtenRegisters) {
     const name = prefix + 'q' + register;
     const parts = [0, 1, 2, 3].map(c => (register * 4 + c < program.outputComponents ? out + (register * 4 + c) : '0.0'));
     lines.push(wgsl ? `let ${name} = vec4f(${parts.join(', ')});` : `vec4 ${name} = vec4(${parts.join(', ')});`);

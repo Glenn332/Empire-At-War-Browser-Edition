@@ -3,7 +3,8 @@
 // the address has ?nosfthread (wantsThread). It is not a multiplayer battle to the rest of the page: game.sfNet is not
 // set, so it pauses, and so on, as one run on the page.
 import * as THREE from 'three';
-import { pageOverlay } from '../vfs.js';
+import { answerWorkerFile } from '../vfs.js';
+import { edition } from '../edition.js';
 import { activeLanguage } from '../language.js';
 import { Player } from './sim.js';
 import { SfNet } from './sfnet.js';
@@ -53,32 +54,17 @@ export function spareBattleThread() {
   worker.onerror = e => drop(e.message);
   worker.onmessage = e => {
     const m = e.data;
-    if (m.k === 'vfs') answerFile(worker, m);
+    if (m.k === 'vfs') answerWorkerFile(worker, m);
     else if (m.k === 'log') console[m.level === 'warn' ? 'warn' : 'error']('[battle thread] ' + m.text);
     else if (m.k === 'failed') drop(m.why);
   };
-  worker.postMessage({ k: 'prep', base: base(), language: activeLanguage, setup: null });
+  worker.postMessage({ k: 'prep', base: base(), edition: edition(), language: activeLanguage, setup: null });
 }
 
 // A battle that will not use it (on the page, or in multiplayer) ends the spare thread, and the memory it holds.
 export function dropSpareBattleThread() {
   spare?.worker.terminate();
   spare = null;
-}
-
-// (a file from a mod folder the page has open: workeroverlay.js)
-async function answerFile(worker, m) {
-  let result;
-  try {
-    const o = await pageOverlay();
-    if (m.op === 'meta') result = o ? { names: o.names, whole: !!o.whole } : null;
-    else if (o) result = await o[m.op](...m.args);
-  } catch (e) {
-    console.warn('battle thread file', m.op, m.args?.[0], e);
-  }
-  if (result instanceof ArrayBuffer) result = result.slice(0);
-  else if (ArrayBuffer.isView(result)) result = result.slice().buffer;
-  worker?.postMessage({ k: 'vfsr', id: m.id, result }, result instanceof ArrayBuffer ? [result] : []);
 }
 
 export class SfBattleLink {
@@ -106,6 +92,7 @@ export class SfBattleLink {
     this.worker.postMessage({
       k: 'prep',
       base: base(),
+      edition: edition(),
       language: activeLanguage,
       setup: { teamFactions: [...(s.teamFactions || [])], starfighterMode: s.starfighterMode }
     });
@@ -164,7 +151,7 @@ export class SfBattleLink {
     }
     else if (m.k === 'log') console[m.level === 'warn' ? 'warn' : 'error']('[battle thread] ' + m.text);
     else if (m.k === 'failed') this.failed(m.why);
-    else if (m.k === 'vfs') answerFile(this.worker, m);
+    else if (m.k === 'vfs') answerWorkerFile(this.worker, m);
     else if (m.k === 'spawnRoute') {
       const wk = new Worker(new URL('./pathworker.js', import.meta.url), { type: 'module' });
       wk.onerror = e => console.error('route thread', e.message);

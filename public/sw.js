@@ -1,5 +1,8 @@
-const SHELL = 'swr-shell-v4';
 const SCOPE = new URL(self.registration.scope).pathname;
+// In a mod folder (js/game/sfhost.js): the host's folder, whose server has the game files this one does not
+const HOST = /^.*\/(?=mods\/[^/]+\/$)/.exec(self.registration.scope)?.[0];
+const SHELLS = HOST ? 'swr-starfighter-' : 'swr-shell-';
+const SHELL = SHELLS + 'v4';
 
 const MIME = {
   xml: 'text/xml; charset=windows-1252',
@@ -19,8 +22,10 @@ function loadPack() {
       if (!navigator.storage || !navigator.storage.getDirectory) return null;
       const root = await navigator.storage.getDirectory();
       const idx = await (await root.getFileHandle('index.json')).getFile();
-      const tar = await (await root.getFileHandle('game.tar')).getFile();
       const data = JSON.parse(await idx.text());
+      const name = data.archive ?? 'game.tar';
+      if (!/^game(?:-[0-9a-f-]{36})?\.tar$/.test(name)) return null;
+      const tar = await (await root.getFileHandle(name)).getFile();
       if (data.tarSize !== tar.size) return null;
       return { index: new Map(Object.entries(data.files)), eaw: data.eaw ? new Map(Object.entries(data.eaw)) : null, file: tar };
     } catch {
@@ -37,7 +42,7 @@ self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e =>
   e.waitUntil(
     (async () => {
-      for (const k of await caches.keys()) if (k.startsWith('swr-shell-') && k !== SHELL) await caches.delete(k);
+      for (const k of await caches.keys()) if (k.startsWith(SHELLS) && k !== SHELL) await caches.delete(k);
       await self.clients.claim();
       await loadPack();
     })()
@@ -60,6 +65,8 @@ function lookup(index, key) {
 }
 
 async function network(request) {
+  const rel = HOST && new URL(request.url).href.slice(self.registration.scope.length);
+  if (rel && /^(asset|api)\//.test(rel)) request = new Request(HOST + rel, request);
   try {
     return await fetch(request);
   } catch {
@@ -179,7 +186,7 @@ self.addEventListener('fetch', event => {
   const url = new URL(req.url);
   if (url.origin !== location.origin || !url.pathname.startsWith(SCOPE)) return;
   const wants = req.mode === 'navigate' || ISOLATED.has(req.destination);
-  if (hasPack === false) {
+  if (hasPack === false && !(HOST && /^(asset|api)\//.test(url.pathname.slice(SCOPE.length)))) {
     if (wants)
       event.respondWith(
         fresh(req)
@@ -192,6 +199,7 @@ self.addEventListener('fetch', event => {
   const rel = url.pathname.slice(SCOPE.length);
   if (rel.startsWith('asset/')) event.respondWith(serveAsset(req, rel.slice(6)));
   else if (rel === 'api/find') event.respondWith(serveFind(req, url));
+  else if (HOST && rel.startsWith('api/')) event.respondWith(network(req));
   else if (rel === 'build.json') return;
   else event.respondWith(wants ? serveShell(req).then(isolate) : serveShell(req));
 });

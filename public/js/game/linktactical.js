@@ -1,16 +1,16 @@
-import { retreatDestination } from './fleetretreat.js';
+import { retreatGround } from './fleetretreat.js';
 import { db, autoColors } from '../gamedata.js';
-import { snapshotGalaxy, enteredOrbit } from './galaxy.js';
+import { snapshotGalaxy } from './galaxy.js';
 import { carriedCompany, companySpaceForm } from './invasion.js';
+import { ridesFlagship } from './campaignbattle.js';
 import { destroyPlanet } from './planetdestruction.js';
 import { StoryFlags } from './storyflags.js';
 import { adjustCredits } from './galacticeconomy.js';
 import { missionResult } from './galacticcorruption.js';
 import { defeatHeroStory } from './galacticbattleevents.js';
-import { orderMove } from './fleets.js';
 import { orbitBombingRun } from './galacticautoresolve.js';
 import { takeBattleGlobalValues } from './globalvalues.js';
-import { campaignPowers, replayGalaxyRewards, takeBattlePowers } from './battlepowers.js';
+import { campaignPowers, campaignFog, campaignReinforcementsOff, replayGalaxyRewards, takeBattlePowers } from './battlepowers.js';
 import { shipOwner } from './galacticowner.js';
 import { battlePopulationFree } from './cheats.js';
 const key = s => String(s || '').toUpperCase();
@@ -75,26 +75,32 @@ export function linkedTacticalSetup(game, request) {
   const add = (gid, record, owner, kind) => {
     participants.set(gid, { record, owner, kind });
     const company = carriedCompany(record),
-      form = space && company && companySpaceForm(company);
+      form = space && company && companySpaceForm(company),
+      missionHero = space && company && key(company.name) === key(request.hero);
     return {
       gid,
       type: (form || (space ? record.type : company || record.type)).name,
-      ...(form ? { company: company.name } : {}),
+      // a hero who rides the ship (Tyber Zann in his shuttle) comes along as its passenger, as in a galactic battle
+      ...(form || missionHero || (space && company && ridesFlagship(company)) ? { company: company.name } : {}),
       markerId: record.markerId ?? -1,
+      ...(request.invasionIds?.includes(gid) ? { lead: true } : {}),
       pathfinder: !!record.pathfinder
     };
   };
   const units = (owner, defender = false) => {
     if (!request.sandbox || !humanSide(owner)) return [];
-    if (!space && defender)
-      return p.garrison.flatMap((u, i) => (u.owner === owner && !u.dead ? [add('g:' + i, u, owner, 'garrison')] : []));
-    return g.fleets.flatMap((f, fi) =>
+    const garrison = () => p.garrison.flatMap((u, i) => (u.owner === owner && !u.dead ? [add('g:' + i, u, owner, 'garrison')] : []));
+    if (!space && defender) return garrison();
+    // An empty planet is taken the moment the troops land, before the story's STORY_LAND_ON starts its battle
+    // (the Empire's Kashyyyk): the troops are on the ground by then and fight for the attacker.
+    const landed = !space && p.owner === owner ? garrison() : [];
+    return landed.concat(g.fleets.flatMap((f, fi) =>
       f.planet === p.index && !f.leg
         ? f.units.flatMap((u, ui) =>
             !u.dead && shipOwner(u, f) === owner && (space || carriedCompany(u)) ? [add(fi + ':' + ui, u, owner, 'fleet')] : []
           )
         : []
-    );
+    ));
   };
   const attacker = { team: 0, side: side(owners[0]), units: units(owners[0]) },
     defender = {
@@ -109,10 +115,27 @@ export function linkedTacticalSetup(game, request) {
   // The story battle's hero (LINK_TACTICAL parameter 6) fights for the attacker in a sandbox battle: the original hands
   // it to the attacker's forces, and mission scripts find it without spawning it (AotR's Endor: Rogue Squadron for the
   // Rebels, the E_TIE_Defender_S scout for the Empire). One already in the attacking fleet is not doubled.
+  // A hero company flies as its own ship in space (Boba_Fett_Team is Slave_I there), so that ship counts as the hero too.
+  // A company whose units include the hero brings it as well (Tyber_Zann_Team_No_Peacebringer is Tyber_Zann_Passenger
+  // on the ground at Bespin).
+  const heroType = db.type(request.hero || ''),
+    heroShip = space && heroType ? companySpaceForm(heroType) : null,
+    holds = name =>
+      db
+        .type(name || '')
+        ?.list('Company_Units')
+        .some(n => key(n) === key(request.hero));
   if (
     request.sandbox &&
     request.hero &&
-    !attacker.units.some(u => key(u.type) === key(request.hero) || key(u.company) === key(request.hero))
+    !attacker.units.some(
+      u =>
+        key(u.type) === key(request.hero) ||
+        key(u.company) === key(request.hero) ||
+        (heroShip && key(u.type) === key(heroShip.name)) ||
+        holds(u.type) ||
+        holds(u.company)
+    )
   )
     attacker.units.push({ gid: 'hero', type: request.hero, markerId: -1, pathfinder: false });
   const defending = owners[1];
@@ -134,22 +157,30 @@ export function linkedTacticalSetup(game, request) {
   }
   const context = space ? game.story?.battleContext(p, owners) : null;
   const storyPlots = [];
+  const fog = campaignFog(g, space ? 'space' : 'land');
+  // a land battle switches the story fog back on for the battles after it
+  if (!space) delete g.storyFogOff;
   const setup = {
     mode: request.mode,
     mapFile: request.map,
     credits: 0,
     popCap: 0,
     popFree: battlePopulationFree(g),
-    fog: true,
+    fog,
     preBuilt: false,
     teamFactions,
     players,
+    // the campaign's AI player type of each computer faction (AI_Player_Control), for the players the map adds
+    aiPlayerTypes: Object.fromEntries(
+      g.players.filter(q => q.ai && !/human/i.test(q.ai)).map(q => [String(q.faction).toUpperCase(), q.ai])
+    ),
     linkedTactical: { ...request },
     tacticalStoryPlot: request.plot,
     campaign: {
       planet: p.index,
       planetType: p.type.name,
       campaignName: g.campaign.name,
+      difficulty: game.setup.difficulty,
       galaxy: snapshotGalaxy(g),
       sides: owners,
       storyPlots,
@@ -157,7 +188,11 @@ export function linkedTacticalSetup(game, request) {
       planetOwner: defender.weapons?.length ? defending : null,
       planetWeapons: defender.weapons || [],
       globalValues: game.globalValues?.() || {},
+      // a story battle is fought inside the campaign too, so its AI scripts read galactic values as in any battle
+      // (FundTacticalStructures funds the Empire at Bespin from Land_Tactical_Budget_Clamped)
+      galacticPerceptions: game.galacticPerceptions?.({ p: p.index }) || {},
       abilityOverrides: campaignPowers(g.players),
+      reinforcementsOff: campaignReinforcementsOff(g.players),
       // the players of a story battle are the campaign's own, with their galactic credits
       treasury: game.tacticalTreasury?.({ attacker: request.attacker, defender: request.defender, p: p.index }) || null,
       bombingRun: space ? null : orbitBombingRun(g, p.index, request.attacker),
@@ -244,27 +279,6 @@ function refundType(game, type, owner) {
   const amount = type.num('Build_Cost_Credits', 0),
     adjust = game.ai?.controllers?.get(key(owner))?.adjustment?.credit ?? 1;
   if (amount > 0) adjustCredits(game.galaxy, owner, amount * adjust);
-}
-function retreatGround(game, p, owner, forced = false) {
-  const units = [];
-  for (const u of p.garrison)
-    if (!u.dead && u.owner === owner) {
-      const t = db.type(u.type.list('Company_Transport_Unit')[0]);
-      if (t) {
-        u.carries = u.type;
-        u.type = t;
-        units.push(u);
-      }
-    }
-  if (!units.length) return false;
-  p.garrison = p.garrison.filter(u => !units.includes(u));
-  const g = game.galaxy,
-    fleet = { owner, planet: p.index, units, path: [], dest: -1, leg: null, pos: null };
-  g.fleets.push(fleet);
-  enteredOrbit(p, owner, units);
-  const dest = retreatDestination(g, p, owner, true, forced);
-  if (dest !== p) orderMove(g, fleet, dest.index, null, 0, { free: true });
-  return true;
 }
 export function finishLinkedTactical(game, session, result) {
   const g = game.galaxy,
@@ -427,7 +441,7 @@ export function linkedParent(game) {
 }
 export function recordMissionLost(game, winner) {
   if (linkedParent(game) || !game.setup?.campaign) return;
-  const human = game.human?.factionName ?? game.factions?.[game.me],
+  const human = game.setup.campaign.missionPlayer ?? game.human?.factionName ?? game.factions?.[game.me],
     name = game.setup.tacticalStoryPlot || game.setup.campaign.storyPlots?.at(-1)?.name;
   if (!name || String(winner).toUpperCase() === String(human).toUpperCase()) return;
   (game.storyDelayed ||= []).push({ type: 'STORY_MISSION_LOST', name });
@@ -464,14 +478,38 @@ export function missionMapActor(setup, object) {
       (setup.mode === 'land' && beh.has('WALK_LOCOMOTOR')))
   );
 }
+// The team a mission faction fights beside: the first side one of the two lists as an ally (the faction's Allies)
+// while neither lists the other as an enemy. -1 when it stands alone.
+export function alliedTeam(teamFactions, owner) {
+  const up = s => String(s || '').toUpperCase(),
+    lists = (a, b, tag) => !!db.faction(a)?.list(tag).some(n => up(n) === up(b));
+  return teamFactions.findIndex(
+    f => up(f) !== up(owner) && (lists(f, owner, 'Allies') || lists(owner, f, 'Allies')) && !lists(f, owner, 'Enemies') && !lists(owner, f, 'Enemies')
+  );
+}
 export function ensureMissionPlayers(setup, map) {
   if (!setup.linkedTactical) return;
   for (const o of map.objects) {
     const owner = authoredMapOwner(setup, o);
-    if (!owner || db.faction(owner)?.bool('Is_Neutral') || setup.teamFactions.includes(owner) || !missionMapActor(setup, o)) continue;
-    const team = setup.teamFactions.length;
+    if (
+      !owner ||
+      db.faction(owner)?.bool('Is_Neutral') ||
+      setup.teamFactions.includes(owner) ||
+      setup.players.some(p => p.faction === owner) ||
+      !missionMapActor(setup, o)
+    )
+      continue;
+    // A faction allied with a side (the Ewok-owned Falcon at Corellia, for the Rebels) is its own player on that
+    // side's team; any other gets a team of its own.
+    const side = alliedTeam(setup.teamFactions, owner),
+      aiPlayerType = setup.aiPlayerTypes?.[owner.toUpperCase()],
+      player = { human: false, auto: true, color: '#f7c90d', difficulty: 'medium', ...(aiPlayerType ? { aiPlayerType } : {}) };
+    if (side >= 0) {
+      setup.players.push({ ...player, team: side, faction: owner });
+      continue;
+    }
+    setup.players.push({ ...player, team: setup.teamFactions.length });
     setup.teamFactions.push(owner);
-    setup.players.push({ team, human: false, auto: true, color: '#f7c90d', difficulty: 'medium' });
   }
   autoColors(setup.players, setup.teamFactions, ['#3686f2', '#e0352b', '#f7c90d', '#3fc45a', '#b05cf0', '#ff8a1f', '#27c9c9', '#f06aa8']);
 }

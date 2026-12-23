@@ -79,6 +79,7 @@ export class ScriptUI {
       el.addEventListener('click', () => {
         if (!this.forcedNativeDepth && !el.disabled && !el.classList.contains('dis')) {
           if (game.paused && String(name).toUpperCase() !== 'B_PLAY_PAUSE') game.scriptClickAt = performance.now();
+          if (game.net && name === 'B_PLAY_PAUSE') return;
           if (game.net) game.order({ c: 'ui', name, native: true });
           else game.story?.clickGUI(name);
         }
@@ -342,8 +343,18 @@ export class ScriptUI {
       s = this.state(key);
     // shown or hidden is each player's own view; whether the button works (enabled) is shared, so a click arriving from
     // another player is checked against that alone and runs the same everywhere
+    if (net && LOCAL_KEYS.has(key)) {
+      this.game.story?.clickGUI(key);
+      return true;
+    }
     if (!c || (!forced && ((!net && !s.visible) || !s.enabled))) return false;
     if (!forced && !net && this.game.paused && key !== 'B_PLAY_PAUSE') this.game.scriptClickAt = performance.now();
+    // Only local player input can request a shared pause. A script or a relayed click cannot press it for the host.
+    if (this.game.net && key === 'B_PLAY_PAUSE') return false;
+    if (this.game.net && !net && key === 'ATTACK_BUTTON' && this.game.pauseShellOpen) {
+      if (!forced && !net) this.game.setUserPaused(false);
+      return true;
+    }
     const own = !forced && !net && this.handlers?.get(key);
     if (own) {
       this.game.audio?.play(c.val('Click_SFX') || 'GUI_Button_Press_2_SFX');
@@ -351,14 +362,9 @@ export class ScriptUI {
       if (!this.game.net) this.game.story?.clickGUI(key);
       return true;
     }
-    if (
-      this.game.net &&
-      !forced &&
-      !net &&
-      !LOCAL_KEYS.has(key) &&
-      !(key === 'ATTACK_BUTTON' && this.game.pauseShellOpen) &&
-      !this.game.pendingBattle?.request
-    ) {
+    // The multiplayer vote has its own dialog and orders. A pending vote must never
+    // let a map button run its story handler on the clicking machine alone.
+    if (this.game.net && !forced && !net && !LOCAL_KEYS.has(key)) {
       this.game.audio?.play(c.val('Click_SFX') || 'GUI_Button_Press_2_SFX');
       this.game.order({ c: 'ui', name: key });
       // The click takes effect a few turns later on every machine; light the button now so it reads as pressed.
@@ -432,9 +438,9 @@ export class ScriptUI {
     if (!forced && !net) this.game.audio?.play(c.val('Click_SFX') || 'GUI_Button_Press_2_SFX');
     if (!forced && !net && key === 'B_OPTION_G') this.game.toggleMenu();
     if (key === 'B_FAST_FORWARD' && !net) this.game.setFastForward?.(tab ? s.selected : !this.game.fastForward);
-    // a vote button casts the clicking player's own vote, from that player's machine
-    if (!theirs) this.game.pendingBattle?.click(key);
-    if (key === 'ATTACK_BUTTON' && this.game.pauseShellOpen) this.game.setUserPaused(false);
+    // Only the single-player battle prompt uses these buttons.
+    if (!theirs && !this.game.net) this.game.pendingBattle?.click(key);
+    if (!net && key === 'ATTACK_BUTTON' && this.game.pauseShellOpen) this.game.setUserPaused(false);
     if (key === 'B_DROID_HELP' && !net) this.game.galacticLog?.toggle();
     if ((key === 'HACK_CLOSE' || key === 'HACK_HACK') && !this.game.hackPanel?.open) this.visibility('hack_shell', false);
     if (key === 'B_STORY_ARC_G' && !net) {
@@ -442,13 +448,25 @@ export class ScriptUI {
       if (this.game.storyDialog?.opened) this.game.storyDialog.close();
       else this.game.storyDialog?.showSummary();
     }
-    if (!forced) this.game.story?.clickGUI(key);
+    if (!forced && this.game.net && !net) this.game.order({ c: 'ui', name: key });
+    else if (!forced) this.game.story?.clickGUI(key);
     return true;
   }
 
   pick(clientX, clientY) {
     const scale = this.guiScale(),
-      modal = this.modal;
+      modal = this.modal,
+      frames = new Map();
+    // A shell on the command bar sits in the bar's root, which the HUD places and zooms itself (hud.js placeHudRoot):
+    // its buttons stand at left/bottom offsets from that root's bottom-left corner, in the root's zoomed units.
+    const frameOf = root => {
+      let f = frames.get(root);
+      if (!f) {
+        const box = root.getBoundingClientRect();
+        frames.set(root, (f = { left: box.left, bottom: box.bottom, zoom: root.currentCSSZoom || scale }));
+      }
+      return f;
+    };
     let best = null,
       depth = -Infinity;
     for (const rec of this.controls.values()) {
@@ -458,8 +476,9 @@ export class ScriptUI {
       const anim = shell.boneDelta && mesh.bone !== undefined ? shell.boneDelta(mesh.bone) : [0, 0],
         extra = shell.offsets?.get(name) || [0, 0],
         moved = [anim[0] + extra[0], anim[1] + extra[1]];
-      const x = (shell.centered ? (clientX - shell.screenX) / scale : clientX / scale) - moved[0];
-      const y = (shell.centered ? (shell.screenY - clientY) / scale : (innerHeight - clientY) / scale) - moved[1];
+      const f = shell.centered ? null : frameOf(shell.root);
+      const x = (f ? (clientX - f.left) / f.zoom : (clientX - shell.screenX) / scale) - moved[0];
+      const y = (f ? (f.bottom - clientY) / f.zoom : (shell.screenY - clientY) / scale) - moved[1];
       for (let i = 0; i < mesh.indices.length; i += 3) {
         const a = mesh.verts[mesh.indices[i]],
           b = mesh.verts[mesh.indices[i + 1]],

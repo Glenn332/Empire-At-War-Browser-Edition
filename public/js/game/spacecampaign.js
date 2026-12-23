@@ -6,7 +6,7 @@
 import { db } from '../gamedata.js';
 import { RetreatCoordinator, hasRetreatPrevention } from './retreat.js';
 import { isTacticalSuperweapon } from './tacticalsuperweapon.js';
-import { sideBeaten, battleResult } from './campaignbattle.js';
+import { sideBeaten, battleResult, spaceVictoryRelevant } from './campaignbattle.js';
 import { plainGlobalValues } from './globalvalues.js';
 import { resolveTactical, spaceRosters } from './tacticalautoresolve.js';
 
@@ -114,15 +114,7 @@ export function spaceRetreat(game, cb) {
     flightEnd: () => {
       w.retreatState = null;
     },
-    remove: (e, lost) => {
-      if (e.isSquad || e.fighters) {
-        e.dead = true;
-        if (!lost) e.retreated = true;
-        return;
-      }
-      if (!lost) e.retreated = true;
-      w.removeUnit(e);
-    },
+    remove: (entity, lost) => finishRetreatFlight(w, entity, lost),
     // A finished retreat clears a story's hold on victory (ENABLE_VICTORY 0) before the other side wins, as the original
     // does: AotR's Endor (Empire) holds victory all battle and ends with the Empire retreating.
     end: enemy => {
@@ -135,6 +127,14 @@ export function spaceRetreat(game, cb) {
     },
     show: (...a) => game.retreatLine?.(...a)
   }));
+}
+
+// Both scripted jumps and player retreats remove the ship from combat. Only a
+// loss should remove its campaign record when the battle ends.
+function finishRetreatFlight(world, entity, lost) {
+  if (!lost) entity.retreated = true;
+  if (entity.isSquad || entity.fighters) entity.dead = true;
+  else world.removeUnit(entity);
 }
 
 export function startCinematicRetreat(game, id, seconds) {
@@ -177,8 +177,7 @@ export function stepCinematicJumps(game, dt) {
     j.left -= dt * 30;
     if (j.left <= 0) {
       j.done = true;
-      if (e.isSquad || e.fighters) e.dead = true;
-      else w.removeUnit(e);
+      finishRetreatFlight(w, e, false);
     }
   }
   game.cinematicJumps = jumps.filter(j => !j.done);
@@ -215,15 +214,41 @@ export function autoResolveBattle(game, player) {
   return true;
 }
 
+// A story can bring in a third fleet, make a truce and then break it. Only
+// the original sides can win. Check their current enemies when a ship leaves
+// play, so boarding the last enemy ship does not itself end the mission.
+function checkFleetLosses(game, campaign) {
+  const world = game.world;
+  const losses = world.fleetLosses;
+  if (!losses.size) return;
+  for (const side of [campaign.attacker, campaign.defender]) {
+    const principal = world.teams[side.team];
+    const player = world.players.find(candidate => candidate.factionName === principal.factionName);
+    const allies = player?.team || principal;
+    if (losses.size === 1 && losses.has(allies)) continue;
+    const hostile = unit =>
+      !unit.dead && unit.player.id >= 0 && unit.player.team !== allies && spaceVictoryRelevant(unit.type);
+    if (world.units.some(hostile) || world.squads.some(hostile)) continue;
+    game.tacticalVictory.request(principal, 11, 210);
+    break;
+  }
+  losses.clear();
+}
+
 export function campaignCheck(game) {
   const w = game.world,
     cb = game.setup.campaign;
   if (!cb || game.over || game.tacticalVictory.winner) return;
+  if (cb.orbitSecured && sideBeaten(w, w.teams[cb.defender.team])) {
+    game.tacticalVictory.request(w.teams[cb.attacker.team], 11, 0);
+    return;
+  }
   const station = game.campaignBook?.station;
   if (db.constants.bool('Space_Station_Destruction_Forces_Retreat') && station && station.dead) {
     game.tacticalVictory.request(w.teams[cb.attacker.team], 15, 210);
     return;
   }
+  if (cb.linked && w.players?.length > 2 && w.fleetLosses) return checkFleetLosses(game, cb);
   // A story battle's script brings sides in itself (Thrawn's Revenge's Katana Fleet spawns the whole enemy fleet as the
   // battle opens), so there a side is only beaten once it has had a ship on the field.
   const fielded = cb.linked ? (game.campaignBook.fielded ||= new Set()) : null;
@@ -234,6 +259,11 @@ export function campaignCheck(game) {
       continue;
     }
     if (fielded && !fielded.has(s.team)) continue;
+    // The last flight can fall between replacement waves.
+    if (w.conquestFleet) {
+      w.conquestFleet.fill(team, game.campaignBook.anchors[s.team]);
+      if (!sideBeaten(w, team)) continue;
+    }
     const other = w.teams[s === cb.attacker ? cb.defender.team : cb.attacker.team];
     game.tacticalVictory.request(other, 11, 210);
     return;
@@ -246,11 +276,16 @@ export function campaignVictoryStep(game) {
   const result = game.tacticalVictory.update(game.world.tacticalSuperweapons.disableDepth, () => campaignCheck(game));
   if (!result) return null;
   game.world.winner = result.team;
+  return campaignOutcome(game, result.team, result.type);
+}
+
+// The battle's outcome as it stands, `team` the winner, `type` how it won.
+export function campaignOutcome(game, team, type) {
   return {
-    ...battleResult(game.world, game.campaignBook, game.setup.campaign, result.team.id),
+    ...battleResult(game.world, game.campaignBook, game.setup.campaign, team.id, { fieldLost: type === 16 }),
     ...game.tacticalCampaign?.result(game.campaignBook),
     sides: game.setup.teamFactions.slice(),
-    victoryType: result.type,
+    victoryType: type,
     globalValues: plainGlobalValues(game.scripts?.values),
     ...(game.world.powerOverrides ? { powers: game.world.powerOverrides } : {}),
     ...(game.tacticalStory?.galaxyRewards?.length ? { galaxyRewards: game.tacticalStory.galaxyRewards.slice() } : {})

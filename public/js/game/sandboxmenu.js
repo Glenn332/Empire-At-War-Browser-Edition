@@ -54,6 +54,7 @@ export function sandboxSetup({ mode, mapFile, factions, fog = false }) {
   return {
     mode,
     mapFile,
+    carrierFighters: true,
     credits: 10000,
     popCap: 0,
     fog,
@@ -78,7 +79,6 @@ export async function openSandbox({ spaceMaps, landMaps, factions, cancel, start
   const state = {
     mode: saved.mode === 'land' && landMaps.length ? 'land' : spaceMaps.length ? 'space' : 'land',
     maps: { space: saved.maps?.space, land: saved.maps?.land },
-    fog: false,
     search: ''
   };
   for (const mode of ['space', 'land'])
@@ -123,21 +123,14 @@ export async function openSandbox({ spaceMaps, landMaps, factions, cancel, start
   const previewBox = element('div', 'sb-preview-box');
   const previewText = element('div', 'sb-preview-text');
   preview.append(previewBox, previewText);
-  const fog = element('label', 'sb-toggle');
-  const fogBox = element('input');
-  fogBox.type = 'checkbox';
-  fogBox.onchange = () => {
-    state.fog = fogBox.checked;
-  };
-  fog.append(fogBox, element('span', '', 'Fog of war'));
   const about = element('div', 'sb-about');
   for (const line of [
-    'The battle starts empty, with two teams and no bases.',
+    'The battle starts empty. Choose an era in Place units before adding each group.',
     'You watch until you take a team over with Play as in the Teams panel; add and remove teams there too.',
     'A team can field units of every faction. Its faction only sets what its computer commander builds.'
   ])
     about.appendChild(element('p', '', line));
-  detailColumn.append(preview, element('h2', 'sb-h2', 'Options'), fog, about);
+  detailColumn.append(preview, about);
   body.append(mapColumn, detailColumn);
 
   const foot = element('div', 'sb-foot');
@@ -151,7 +144,7 @@ export async function openSandbox({ spaceMaps, landMaps, factions, cancel, start
     if (!mapFile) return;
     remember();
     close();
-    start(sandboxSetup({ mode: state.mode, mapFile, factions, fog: state.fog }));
+    start(sandboxSetup({ mode: state.mode, mapFile, factions }));
   });
   foot.append(back, element('div', 'sb-note'), go);
   panel.append(head, body, foot);
@@ -210,7 +203,6 @@ export async function openSandbox({ spaceMaps, landMaps, factions, cancel, start
 
   function refresh() {
     for (const { mode, node } of modeButtons) node.classList.toggle('sb-on', mode === state.mode);
-    fogBox.checked = state.fog;
     fillMaps();
     showPreview();
   }

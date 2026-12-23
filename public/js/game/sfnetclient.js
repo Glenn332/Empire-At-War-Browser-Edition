@@ -4,13 +4,14 @@ import { addHeat, gunsLocked, isGun, lockGuns } from './sfheat.js';
 import { db, particleFile } from '../gamedata.js';
 import { CHAT_MAX } from './netgame.js';
 import { encodeDirectState } from './spacebattlehooks.js';
-import { Player, HYPER, LOGIC_FPS, directState } from './sim.js';
+import { Player, HYPER, LOGIC_FPS, directState, projectileEffects } from './sim.js';
 import { guideOrdnance } from './sfordnance.js';
 import { crash } from './sfcrash.js';
 import { showSeismic } from './sfheroabilities.js';
 import { fireSound, weaponFireSound } from './weaponswap.js';
+import { sfGunReach, sfGunSound } from './sfvoice.js';
 import { normalizeFighterStats, normalizeLaunched, rosterForFaction } from './sfstats.js';
-import { sfShipGrowth, sfWeaponVfx } from './sfshipscale.js';
+import { sfShipGrowth } from './sfshipscale.js';
 import { BOLTS_BYTES, FarBolts } from './sffarbolts.js';
 import { preparedType } from './sfcraftstock.js';
 import { poleFlipped } from './unitposes.js';
@@ -35,12 +36,12 @@ export const COPY_RUNS = new Set([
   // the pilot's craft: how it flies and what it fires
   'updateFighter', 'flight', 'pursuit', 'matchSpeed', 'sideCruise', 'sideError', 'marketOf', 'sfFighter',
   'sfSelfHeal', 'sfNoRepair', 'updateHeal', 'showHealFeedback', 'ionFieldAt', 'inField', 'fieldsNear', 'inIonStorm', 'updateFields', 'randomHardpoint',
-  'fireFighter', 'fireFighterSingle', 'fireFighterWeapons', 'firePlayerHardpointLasers',
-  'fireAiHardpointLasers', 'updateFighterHardpoints', 'updatePlayerAutoTurret', 'sfMainLaser', 'sfAiGunWait', 'fixedScatter', 'canShoot', 'inCone', 'inConeFrom', 'hpInCone',
+  'sfFireWeapons', 'sfFireFighter', 'fireFighterSingle', 'firePlayerHardpointLasers',
+  'fireAiHardpointLasers', 'sfFighterHardpoints', 'updatePlayerAutoTurret', 'sfMainLaser', 'sfAiGunWait', 'fixedScatter', 'canShoot', 'inCone', 'inConeFrom', 'hpInCone',
   'arcOf', 'inArc', 'restricted', 'fireConeOf', 'hullAimAt', 'pickHardpoint', 'nearestHardpoint', 'nearestOf',
-  'launchPoint', 'launch', 'firedOn', 'pulseDone', 'spendShot', 'beam',
+  'launchPoint', 'launch', 'firedOn', 'sfPulseDone', 'spendShot', 'beam',
   // shots in flight, what they strike, and how that looks and sounds (damage is put back, hookClient)
-  'addShot', 'alignShotRows', 'updateProjectiles', 'seekTarget', 'seekTake', 'jammed', 'shotEnded', 'shotFliesOn',
+  'addShot', 'showProjectile', 'revealPendingShots', 'projectileImpact', 'alignShotRows', 'updateProjectiles', 'seekTarget', 'seekTake', 'jammed', 'shotEnded', 'shotFliesOn',
   'shotHidden', 'shotStore', 'shotStrike', 'shotStruck', 'makeHitGrid', 'shotsReach', 'sortFriendHitters', 'fileHitters', 'fileEveryHitter', 'razable', 'cullOf',
   'meshStep', 'meshStepNormal', 'sceneryStepNormal', 'areaDamage', 'blastHit', 'blastSurface', 'delayed', 'applyDamage',
   'damageProxies', 'damageRate', 'defenseOf', 'healthVoice', 'ionHit', 'ionImmune', 'noteIon'
@@ -120,15 +121,14 @@ export const clientMethods = {
     w.damage = function (target, amount, opts) {
       if (self.applying) return damage.call(this, target, amount, opts);
       const keep = { health: target.health, shield: target.shield, hp: target.hardpoints?.map(h => h.health), st: target.statuses?.length };
-      const from = opts?.from,
-        vfx = from && !from.isFighter && opts.proj ? sfWeaponVfx(from, opts.proj) : 1;
-      self.withoutMode(() => damage.call(this, target, amount, opts ? { ...opts, vfx } : opts));
+      const armor = self.withoutMode(() => damage.call(this, target, amount, opts));
       target.health = keep.health;
       target.shield = keep.shield;
       if (keep.hp) target.hardpoints.forEach((h, i) => (h.health = keep.hp[i]));
       // An ion hit does stall the pilot's own fighter (it is flown here, so its stun has to be here too); on any other
       // ship, which the copy does not step, a status would never run out.
       if (keep.st !== undefined && target.statuses.length > keep.st && !this.isPossessed(target)) target.statuses.length = keep.st;
+      return armor;
     };
     const ionStun = w.ionStun;
     w.ionStun = function (u, d) {
@@ -615,8 +615,10 @@ export const clientMethods = {
       if (p.hidden) return;
       if (x === undefined) return void w.fx.hit(p.x, p.y, p.z, 10); // (shot down)
       const u = this.byId.get(hit);
-      if (u && !u.dead && u.player?.team !== p.team) w.damage(u, p.damage, { damageType: p.damageType, attacker: p.owner, from: p.from, shields: p.shields, hull: p.hull, x, y, z, fx: p.fx, proj: p.def });
-      else w.fx.hit(x, y, z, 24, p.fx && p.fx.hit);
+      if (u && !u.dead && u.player?.team !== p.team) {
+        const armor = w.damage(u, p.damage, { damageType: p.damageType, attacker: p.owner, from: p.from, shields: p.shields, hull: p.hull, x, y, z, proj: p.def });
+        w.projectileImpact(p, u, armor, x, y, z);
+      } else w.fx.hit(x, y, z, 24, p.fx && p.fx.hit);
     } else if (ev[0] === 'ev') {
       const data = decodeRef(ev[2], F);
       if (ev[1] === 'gameover' && data?.winner && !w.winner) w.winner = data.winner;
@@ -879,10 +881,7 @@ export const clientMethods = {
       vfx,
       width,
       length,
-      fx: (def._fx ||= {
-        hit: particleFile(def.str('Projectile_Object_Detonation_Particle')),
-        shield: particleFile(def.str('Projectile_Absorbed_By_Shields_Particle'))
-      }),
+      fx: projectileEffects(def),
       r: D.r,
       g: D.g,
       b: D.b,
@@ -901,22 +900,22 @@ export const clientMethods = {
     // (a craft or ship whose weapons are hardpoints, as most of a mod's are, is heard by the hardpoint's own sound)
     const hp = from?.hardpoints?.find(h => h.proj === def);
     if (made.missile && from && w.viewerSees(from)) {
-      const sfx = (hp ? weaponFireSound(from.type, hp) : fireSound(from.type, def)) || (from.isFighter && 'Unit_Torpedo_Fire');
+      const sfx = sfGunSound(hp ? weaponFireSound(from.type, hp) : fireSound(from.type, def), def) || (from.isFighter && 'Unit_Torpedo_Fire');
       if (sfx) {
-        w.audio.reachNext = sfShipGrowth(from);
-        w.audio.play(sfx, x, y, undefined, z);
+        w.audio.play(sfx, x, y, undefined, { z, reach: sfShipGrowth(from) * sfGunReach(sfx) });
       }
     } else if (from && !made.missile && from.id !== w.possessedEntityId && w.audible(x, y, from.player)) {
       // A gun's report, as the host's battle plays it: once for a burst (its bolts come one by one).
       if (!(from.netSfxAt > w.time - 0.08)) {
         from.netSfxAt = w.time;
         // (a craft's main laser that is none of its hardpoints' is heard by its guns')
-        const sfx =
+        const sfx = sfGunSound(
           (hp ? weaponFireSound(from.type, hp) : from.weapon?.fireSfx || fireSound(from.type, def)) ||
-          (from.isFighter && from.hardpoints?.find(h => h.isWeapon && h.fireSfx && isGun(h.proj))?.fireSfx);
+            (from.isFighter && from.hardpoints?.find(h => h.isWeapon && h.fireSfx && isGun(h.proj))?.fireSfx),
+          def
+        );
         if (sfx) {
-          w.audio.reachNext = sfShipGrowth(from);
-          w.audio.playFrom(from, sfx, x, y, z);
+          w.audio.playFrom(from, sfx, x, y, { z, reach: sfShipGrowth(from) * sfGunReach(sfx) });
         }
       }
     }

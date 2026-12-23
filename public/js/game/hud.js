@@ -1,4 +1,4 @@
-import { FAST_FORWARD } from './galacticspeed.js';
+import { fastForwardToggle } from './galacticspeed.js';
 import { db, loadFileList } from '../gamedata.js';
 import { fetchText, fetchBinary } from '../vfs.js';
 import { BinkPlayer } from '../bink.js';
@@ -7,18 +7,20 @@ import { parseXML } from '../xml.js';
 import { loadALO, parseALO } from '../alo.js';
 import { loadTextureCanvas } from '../dds.js';
 import { iconUrl, iconCanvasRect, iconAtlas, drawIcon, warmIcons, iconAdditiveUrl, tintCanvas, atlasLayer, iconSource } from '../icons.js';
+import { fontPixels } from '../fontpolicy.js';
 import { fontFamily } from '../fonts.js';
 import { snapPictures } from './pixelsnap.js';
 import { groupedCredits, setComponentText } from './componenttext.js';
 import { buildCost, isUpgradeType, companySpaceUnits, spacePop } from './sim.js';
-import { parseAbilities } from './abilities.js';
+import { encyclopediaAbilityIcons } from './nativeabilityicons.js';
+import { encyclopediaHeader, encyclopediaLines, classColumns } from './encyclopedialayout.js';
 import { layoutSelectionPanels, slotClickSelection } from './commandbargroups.js';
 import { abilityLocked } from './blackmarket.js';
 import { powerSwitchedOff } from './battlepowers.js';
 import { battlePlanetName } from './battleplanet.js';
 import { playerSpecial } from './superweapon.js';
 import { SuperLaserSwitch } from './superlaserswitch.js';
-import { withKey, keysOf, keyName, onBindingsChange } from './keybinds.js';
+import { withKey, keysOf, keyName, onBindingsChange, tacticalKeys } from './keybinds.js';
 import { TooltipGate } from './tooltipgate.js';
 import { loadBarSkins, textureKey, decodeSkinIcons } from './barskins.js';
 
@@ -685,6 +687,8 @@ export class CommandBar {
       help = this.helpAt;
     // zoom, not a transform, like the bar (placeHudRoot): its own left and bottom are zoomed too
     Object.assign(info.style, { transform: '', zoom: s, left: help.x + 'px', bottom: help.y + 'px' });
+    const card = info.querySelector('.unit-card');
+    if (card) this.unitCardFonts(card);
     this.queueInfoSnap();
     info.style.setProperty('--encyc-max', Math.max(80, innerHeight / s - help.y - 4) + 'px');
     side.style.right = 2 * s + 'px';
@@ -1321,7 +1325,7 @@ export class CommandBar {
       title: db.t('TEXT_TOOLTIP_STORY_BUTTON')
     });
     this.bPause = this.button('b_play_pause_t', { onClick: () => game.togglePause() });
-    this.bFast = this.button('b_fast_forward_t', { onClick: () => game.setSpeed(game.speed > 1 ? 1 : FAST_FORWARD) });
+    this.bFast = this.button('b_fast_forward_t', { onClick: () => game.setSpeed(fastForwardToggle(game.speed)) });
     this.bCamera = this.button('b_camera_t', { onClick: () => game.cine.toggle() });
     const sw = (game.world.specialWeapons || []).find(x => x.player === p);
     const swi = sw ? sw.index : 0;
@@ -1429,8 +1433,8 @@ export class CommandBar {
         keyBadge(b, id);
       keyBadge(this.bOptions, null, 'Escape');
       orders.forEach(([, , text, id], i) => {
-        this.orderButtons[i].title = withKey(text, id);
-        keyBadge(this.orderButtons[i], id);
+        this.orderButtons[i].title = withKey(text, id, game.setup);
+        keyBadge(this.orderButtons[i], id, tacticalKeys(id, game.setup)[0]);
       });
       this.abilityTips();
     };
@@ -1679,39 +1683,26 @@ export class CommandBar {
         .slice(0, 3);
     const good = icons('Encyclopedia_Good_Against'),
       bad = icons('Encyclopedia_Vulnerable_To');
-    let abil = [];
-    try {
-      const u = db.type(type.list('Squadron_Units')[0]) || (type.has('Company_Units') && companySpaceUnits(type)[0]) || type;
-      abil = parseAbilities(u).slice(0, 3);
-    } catch {
-      abil = [];
-    }
+    const abilitySource = type.sub('Unit_Abilities_Data').length ? type : craft || companySpaceUnits(type)[0] || type;
+    const abilities = encyclopediaAbilityIcons(abilitySource);
     const cost = builder ? buildCost(type) : 0,
       use = this.world.tacticalPop?.(type) ?? src('Population_Value').num('Population_Value', 0),
       pop = use > 0 ? -use : type.num('Additional_Population_Capacity', 0);
     box.classList.remove('hint');
-    box.innerHTML = `<div class="etop"><i class="eicon"></i><span class="epop"></span><b></b><span class="ecost"></span></div>
-      <div class="ebody"><div class="eclass"><span></span><span class="eabil"></span></div><div class="eline"></div>
+    box.innerHTML = `<div class="unit-card"><div class="etop"><i class="eicon"></i><span class="epop"></span><b></b><span class="ecost"></span></div>
+      <div class="ebody"><div class="eclass"><span></span><span class="eabil"></span></div>
       <p class="etext"></p><p class="ewhy"></p>
-      <div class="eagainst"><div class="good"><em></em><div class="eframe"><s></s></div></div><div class="bad"><em></em><div class="eframe"><s></s></div></div></div></div>`;
+      <div class="eagainst"><div class="good"><em></em><div class="eframe"><s></s></div></div><div class="bad"><em></em><div class="eframe"><s></s></div></div></div></div></div>`;
     const q = sel => box.querySelector(sel);
-    q('.etop').style.backgroundImage = css(iconUrl('e_topbar.tga'));
-    q('.eicon').style.backgroundImage = css(iconUrl(iconNameFor(type)));
-    q('.etop b').textContent = flagship ? name + ' - ' + db.t('TEXT_FLAGSHIP') : name;
-    q('.epop').textContent = pop ? String(Math.abs(pop)) : '';
-    q('.epop').classList.toggle('adds', pop > 0);
-    q('.ecost').textContent = builder ? String(cost) : '';
-    q('.ebody').style.backgroundImage = css(iconUrl('e_background.tga'));
-    // a unit with its own name (ShipNameTextFiles) shows it in quotes in place of its class
-    q('.eclass span').textContent = unitName ? `"${unitName}"` : cls;
-    for (const a of abil) {
-      const i = document.createElement('i');
-      i.style.backgroundImage = `${css(abilityIcon(a.kind, a.icon))}, ${css(this.tex('special_button_00', 'Blank_Texture_Name'))}`;
-      i.title = a.label || '';
-      q('.eabil').appendChild(i);
-    }
-    q('.eline').style.backgroundImage = css(iconUrl('e_line2.tga'));
-    q('.etext').textContent = text;
+    this.layoutUnitCard(q('.unit-card'), {
+      portrait: iconNameFor(type),
+      population: pop,
+      heading: flagship ? name + ' - ' + db.t('TEXT_FLAGSHIP') : name,
+      subtitle: unitName ? `"${unitName}"` : cls,
+      cost: builder ? cost : undefined,
+      abilities,
+      text
+    });
     const fill = (sel, label, list) => {
       const d = q(sel);
       d.style.display = list.length ? '' : 'none';
@@ -1730,6 +1721,69 @@ export class CommandBar {
     if (builder) this.infoWhy(type, builder);
     box.classList.remove('hidden');
     this.queueInfoSnap();
+  }
+
+  unitCardFonts(card) {
+    const applyFont = (element, componentName) => {
+      const component = this.comp(componentName);
+      if (!component) return;
+      const face = component.val('Font_Name') || 'Arial',
+        pixels = fontPixels(Math.round(this.scale * 768), component.num('Font_Point_Size', 7));
+      element.style.fontFamily = fontFamily(face);
+      element.style.fontWeight = /bold/i.test(face) ? 'bold' : 'normal';
+      element.style.fontSize = (pixels * component.num('Scale', 1)) / this.scale + 'px';
+    };
+    applyFont(card, 'ENCYCLOPEDIA_TEXT');
+    applyFont(card.querySelector('.etop b'), 'ENCYCLOPEDIA_HEADER_TEXT');
+    applyFont(card.querySelector('.epop'), 'ENCYCLOPEDIA_CENTER_TEXT');
+  }
+
+  layoutUnitCard(card, { portrait, population, heading, subtitle, cost, abilities, text }) {
+    const select = selector => card.querySelector(selector),
+      header = encyclopediaHeader(db.constants, population, !!portrait),
+      background = this.comp('ENCYCLOPEDIA_BACK'),
+      body = this.comp('ENCYCLOPEDIA_TEXT'),
+      title = this.comp('ENCYCLOPEDIA_HEADER_TEXT'),
+      [columns, lineHeight] = body?.val('Size').trim().split(/[\s,]+/).map(Number) || [41, 14],
+      barHeight = iconCanvasRect(header.bar)?.h || 20,
+      picture = iconCanvasRect(portrait);
+    this.unitCardFonts(card);
+    card.style.width = (parseFloat(background?.val('Size')) || 262) + 'px';
+    const inset = parseFloat(background?.val('Offset'));
+    card.style.setProperty('--inset', (Number.isFinite(inset) ? inset : 5) + 'px');
+    card.style.setProperty('--name-x', header.name + 'px');
+    card.style.setProperty('--bar-height', barHeight + 'px');
+    card.style.lineHeight = (lineHeight || 14) + 'px';
+    select('.etop').style.backgroundImage = css(iconUrl(header.bar));
+    select('.epop').style.left = header.badge + 'px';
+    Object.assign(select('.eicon').style, {
+      backgroundImage: css(iconUrl(portrait)),
+      left: header.icon - (picture?.w || 0) / 2 + 'px',
+      top: barHeight / 2 - header.iconY - (picture?.h || 0) / 2 + 'px',
+      width: (picture?.w || 0) + 'px',
+      height: (picture?.h || 0) + 'px'
+    });
+    select('.etop b').textContent = encyclopediaLines(heading, (parseFloat(title?.val('Size')) || 40) + (cost === undefined ? 8 : 0)).join('\n');
+    select('.epop').textContent = population ? String(Math.abs(population)) : '';
+    select('.epop').classList.toggle('adds', population > 0);
+    select('.ecost').textContent = cost === undefined ? '' : String(cost);
+    select('.ebody').style.backgroundImage = css(iconUrl('e_background.tga'));
+    select('.eclass span').textContent = encyclopediaLines(subtitle, classColumns(abilities.length)).join('\n');
+    select('.eclass span').style.bottom = header.classY + 'px';
+    for (const ability of abilities) {
+      const picture = iconCanvasRect(ability);
+      if (!picture) continue;
+      const icon = document.createElement('i');
+      icon.style.backgroundImage = css(iconUrl(ability));
+      icon.style.width = picture.w + 'px';
+      icon.style.height = picture.h + 'px';
+      select('.eabil').appendChild(icon);
+    }
+    const divider = iconCanvasRect('e_line.tga');
+    select('.eclass').style.minHeight = (divider?.h || lineHeight) + 'px';
+    select('.eclass').style.backgroundImage = css(iconUrl('e_line.tga'));
+    select('.eclass').style.backgroundSize = divider ? divider.w + 'px ' + divider.h + 'px' : 'auto';
+    select('.etext').textContent = text.split('\n').flatMap(line => encyclopediaLines(line, columns || 41)).join('\n');
   }
 
   showWeather(m) {

@@ -9,3 +9,4 @@ dist-app/
 dist-release/
 
 tools/baselines/
+/sf-guns/

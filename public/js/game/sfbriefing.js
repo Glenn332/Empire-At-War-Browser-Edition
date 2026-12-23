@@ -10,6 +10,7 @@
 import { db } from '../gamedata.js';
 import { fleetForFaction, sfIdentity } from './sffactions.js';
 import { DS_VARIANTS, sfModeKey } from './sfmodes.js';
+import { academyPart } from './sfacademyparts.js';
 import { DS_ESCORTS, DS_TRANSPORTS } from './sfdeepstrike.js';
 
 export const SF_ADJECTIVES = {
@@ -37,9 +38,9 @@ const MODE_NAMES = { flash_action: 'Flash Action', bf2_fleet_battle: 'Fleet Batt
 export const BRIEFINGS = {
   // (Flight Academy's texts and title name no place: where the lessons are flown does not matter to them)
   flight_academy: [
-    'Learn to fly, one control at a time. Then put it all to use against a target ship and a drone fighter.',
-    'Each lesson teaches one control, and the next starts when you have used it. The last ones send you against a target ship and a drone fighter.',
-    'Take the lessons in order, one control each. Finish with a target ship and a drone fighter.'
+    'Learn the controls one at a time, then use them against a target ship and a drone fighter.',
+    'Use each control to move on to the next lesson. A target ship and a drone fighter are your last targets.',
+    'Learn to steer, target and fire, then shoot down a drone fighter.'
   ],
   flash_action: [
     '{Own} and {enemy} squadrons have met {near}. Win the opening dogfight to attack first, then destroy the enemy frigates and their flagship.',
@@ -155,7 +156,10 @@ export function sfBriefing(setup, place = '', mapName = '', random = Math.random
   if (!mode) return null;
   const variant = mode === 'deep_strike' && DS_VARIANTS[setup.sfOptions?.variant];
   const where = (place || mapName).replace(/^The /, 'the ');
-  const title = MODE_NAMES[mode] + (variant ? `: ${variant}` : '') + (where && mode !== 'flight_academy' ? ` at ${where}` : '');
+  // (Flight Academy's part has its own name, and one line on what it teaches)
+  const part = mode === 'flight_academy' && setup.sfOptions?.academy && academyPart(setup.sfOptions.academy);
+  if (part && part.id !== 'basic') return { title: `${MODE_NAMES[mode]}: ${part.label}`, text: part.about };
+  const title = MODE_NAMES[mode] + (part ? `: ${part.label}` : '') + (variant ? `: ${variant}` : '') + (where && mode !== 'flight_academy' ? ` at ${where}` : '');
   const key = briefingKey(setup),
     texts = BRIEFINGS[key],
     at = 'swr.sfbriefing.' + key;

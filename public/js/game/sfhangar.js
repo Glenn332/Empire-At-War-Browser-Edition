@@ -8,6 +8,7 @@ import { activePad } from './padcursor.js';
 import { SF_FACTIONS, fleetForFaction, rosterForFaction } from './sfmode.js';
 import { starfighterProfileForType } from './sfdefs.js';
 import { db } from '../gamedata.js';
+import { SF_SOURCES, sfSource } from './sffactions.js';
 import { iconUrlLarge } from '../icons.js';
 import { seconds } from './sfnotices.js';
 import { heroAbilityNames } from './sfheroabilities.js';
@@ -404,7 +405,7 @@ function factionTheme(factionName) {
 // The short name on a craft's stand-in picture, by faction table row.
 const MONOGRAM = {
   REBELLION: 'REB', EMPIRE: 'IMP', ZANN: 'ZAN', REPUBLIC: 'REP', CIS: 'CIS', HUTTS: 'HUT', NEWREPUBLIC: 'NR',
-  ERIADU: 'ERI', MALDROOD: 'MAL', PENTASTAR: 'PEN', ZSINJ: 'ZSJ', CSA: 'CSA', EOTH: 'EOTH', MANDALORIANS: 'MND', BLACK_SUN: 'BS'
+  ERIADU: 'ERI', MALDROOD: 'MAL', UNSC: 'UNSC', COVENANT: 'COV', PENTASTAR: 'PEN', ZSINJ: 'ZSJ', CSA: 'CSA', EOTH: 'EOTH', MANDALORIANS: 'MND', BLACK_SUN: 'BS'
 };
 // A faction's own colour (its Color in the game's data), lightened to read on the Hangar's dark tiles. Null if none.
 function factionAccent(factionName) {
@@ -426,6 +427,13 @@ function roleLabel(entry) {
   return elite + 'STARFIGHTER';
 }
 
+// The colour the Hangar shows a side in: the base game's three their own, a mod's sides their faction's.
+export function hangarAccent(factionName) {
+  const identity = fleetForFaction(factionName)?.identity,
+    own = identity && !['REBELLION', 'EMPIRE', 'ZANN'].includes(identity) ? factionAccent(factionName) : null;
+  return own || factionTheme(factionName).accent;
+}
+
 function resolveShipMeta(entry) {
   let t = null;
   let memberType = null;
@@ -438,6 +446,9 @@ function resolveShipMeta(entry) {
     }
     const iconName = t?.str?.('Icon_Name') || memberType?.str?.('Icon_Name') || '';
     url = iconName ? iconUrlLarge(iconName) : '';
+    // (a mod can name an icon it has not got: the source's table gives the one it has)
+    const stand = !url && iconName && SF_SOURCES[sfSource()]?.icons?.[iconName.trim().toUpperCase()];
+    if (stand) url = iconUrlLarge(stand);
   } catch {}
 
   let prof = null;
@@ -471,6 +482,9 @@ function resolveShipMeta(entry) {
 
   return { t, url, prof, speedPips, hullPips, torpPips, torpMax, alt };
 }
+
+// A roster craft's own picture ('' for none).
+export const craftPicture = entry => resolveShipMeta(entry).url;
 
 function renderFlatBar(label, pips, fillColor) {
   const pct = Math.max(0, Math.min(100, pips * 20));
@@ -757,12 +771,11 @@ export class HangarPicker {
     this._lastRenderKey = renderKey;
 
     // (the name from the faction table: a mod's REBEL may be the Confederacy)
-    const theme = { ...factionTheme(this.factionName) },
+    const theme = { ...factionTheme(this.factionName), accent: hangarAccent(this.factionName) },
       identity = fleetForFaction(this.factionName)?.identity;
     theme.label = SF_FACTIONS[identity]?.label.toUpperCase() || theme.label;
-    // (a mod's sides have their own short name and colour; the base game's three keep theirs)
+    // (a mod's sides have their own short name)
     theme.monogram = MONOGRAM[identity] || theme.monogram;
-    if (identity && !['REBELLION', 'EMPIRE', 'ZANN'].includes(identity)) theme.accent = factionAccent(this.factionName) || theme.accent;
 
     const tilesHtml = this.roster
       .map((r, i) => {

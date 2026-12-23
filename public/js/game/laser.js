@@ -162,19 +162,29 @@ export class LaserBatch {
     this.sleek = !!on;
     this.mesh.material = on ? this.sleekMat : this.plain;
   }
-  static lookOf(P) {
-    if (P._laser) return P._laser;
-    const file = P.str('Space_Model_Name') || P.str('Land_Model_Name'),
-      kite = P.num('Projectile_Custom_Render', 0) === 2;
-    const slot = P.has('Projectile_Texture_Slot')
-      ? P.list('Projectile_Texture_Slot').map(Number)
-      : P.has('Projectile_Laser_Color')
-        ? [2, 0]
-        : [/G\.ALO$/i.test(file) ? 3 : 0, 0];
-    const c = kite ? P.vec('Projectile_Laser_Color', [255, 255, 255, 255]).map(x => x / 255) : [1, 1, 1, 1];
-    const size = kite ? 0.125 : 0.25,
-      a = c[3] ?? 1;
-    return (P._laser = { kite, u: (slot[0] || 0) * size, v: (slot[1] || 0) * size, size, r: c[0] * a, g: c[1] * a, b: c[2] * a });
+  static lookOf(projectile) {
+    if (projectile._laser) return projectile._laser;
+    const mode = projectile.num('Projectile_Custom_Render', 0);
+    const kite = mode === 2;
+    const size = kite ? 0.125 : 0.25;
+    let [column = 0, row = 0] = projectile.list('Projectile_Texture_Slot').map(Number);
+    if (!mode && !projectile.has('Projectile_Texture_Slot')) {
+      // Only a stand-in for a missing model needs a guessed colour.
+      const file = projectile.str('Space_Model_Name') || projectile.str('Land_Model_Name');
+      column = projectile.has('Projectile_Laser_Color') ? 2 : /G\.ALO$/i.test(file) ? 3 : 0;
+    }
+    // Beam colours come from the atlas. Only kites take the projectile tint.
+    const [red, green, blue, alpha = 255] = kite ? projectile.vec('Projectile_Laser_Color', [255, 255, 255, 255]) : [255, 255, 255];
+    const intensity = alpha / (255 * 255);
+    return (projectile._laser = {
+      kite,
+      u: (column || 0) * size,
+      v: (row || 0) * size,
+      size,
+      r: red * intensity,
+      g: green * intensity,
+      b: blue * intensity
+    });
   }
   begin() {
     this.count = 0;

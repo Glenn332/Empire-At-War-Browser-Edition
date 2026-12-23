@@ -1,10 +1,25 @@
 import { db } from '../gamedata.js';
 import { simRandom } from './simrandom.js';
-import { animName } from '../ala.js';
+import { animName, loadALA } from '../ala.js';
 const key = x => String(x || '').toUpperCase(),
   f = Math.fround;
 export const isTacticalSuperweapon = t => !!t?.behaviors().has('TACTICAL_SUPER_WEAPON');
 export const isSuperweaponTarget = t => !!t?.behaviors().has('DUMMY_TACTICAL_SUPER_WEAPON_TARGET');
+
+// A ship can have a superlaser without the planet attack. Both battle and view need its clip for Fire_Frame.
+export async function loadSuperLaserAnimations() {
+  const clips = new Set();
+  for (const type of db.types.values()) {
+    for (const block of type.sub('Abilities')) {
+      for (const ability of block.children) {
+        if (ability.tag.toUpperCase() !== 'SUPER_LASER_ABILITY') continue;
+        const model = type.str('Space_Model_Name');
+        if (model) clips.add(animName(model, 'ATTACK', ability.num('Attack_Anim_Sub_Index', 0)));
+      }
+    }
+  }
+  await Promise.all(Array.from(clips, name => Promise.resolve(loadALA(name)).catch(() => null)));
+}
 // The ATTACK clips a superweapon plays: the planet shot, and the superlaser's Attack_Anim_Sub_Index clip.
 export function superweaponClipNames(type) {
   const model = type.str('Space_Model_Name'),
@@ -60,6 +75,7 @@ export class TacticalSuperweapons {
       target: null,
       targetType: null,
       speed: 0,
+      speedLimit: 0,
       acceleration: 0,
       left: 0,
       previousDistance: 0,
@@ -172,7 +188,10 @@ export class TacticalSuperweapons {
       t = r.target;
     if (!t) return false;
     const distance = this.distance(r),
-      max = f(u.type.num('Max_Speed', 0) * (u.bonus?.speed ?? 1) * (u.mods?.speed ?? 1));
+      // Movement here is per tick. The unit holds the current scripted limit per second.
+      limit = u.maxSpeed == null ? u.type.num('Max_Speed', 0) : u.maxSpeed / 30,
+      max = f(limit * (u.bonus?.speed ?? 1) * (u.mods?.speed ?? 1));
+    r.speedLimit = max;
     r.speed = f(Math.max(0, Math.min(max, f(r.speed + r.acceleration))));
     if (r.speed > 0 && distance > 0) {
       const scale = r.speed / distance;

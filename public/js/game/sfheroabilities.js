@@ -103,14 +103,16 @@ export function boundHeroAbilities(u) {
   }
 }
 
-// The names of the Hero abilities a Hero squadron's leader brings (the Hangar's briefing).
-export function heroAbilityNames(key) {
+// The Hero abilities a Hero squadron's leader brings: their names (the Hangar's briefing), and their kinds.
+function leadAbilities(key) {
   const t = db.type(key),
     lead = db.type(t?.list?.('Squadron_Units')?.[0] || '') || t;
   if (!lead) return [];
   const own = parseAbilities(lead);
-  return ORDER.map(k => own.find(d => d.kind === k)).filter(Boolean).map(d => String(d.label || d.kind).toUpperCase());
+  return ORDER.map(k => own.find(d => d.kind === k)).filter(Boolean);
 }
+export const heroAbilityNames = key => leadAbilities(key).map(d => String(d.label || d.kind).toUpperCase());
+export const heroAbilityKinds = key => leadAbilities(key).map(d => d.kind);
 
 // The abilities the Hero Ability key fires, in the order it tries them.
 // Only the Hero itself has them: its squadron's leader (sfstats.js heroLead), not its wingmen.

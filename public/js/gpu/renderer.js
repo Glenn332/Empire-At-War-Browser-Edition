@@ -105,6 +105,42 @@ const MIP_FILTERS = new Set([
   THREE.LinearMipmapLinearFilter
 ]);
 
+// Box-filters one level of raw pixels (rows padded to `align` bytes) down so its larger side
+// is `cap`, keeping the aspect ratio. Each output pixel averages the source pixels it covers.
+export function shrinkPixels(m, comps, float, align, cap) {
+  const sw = m.width,
+    sh = m.height,
+    k = cap / Math.max(sw, sh),
+    dw = Math.max(1, Math.floor(sw * k)),
+    dh = Math.max(1, Math.floor(sh * k)),
+    bpc = float ? 4 : 1,
+    srcRow = (Math.ceil((sw * comps * bpc) / align) / bpc) * align,
+    dstRow = (Math.ceil((dw * comps * bpc) / align) / bpc) * align,
+    Kind = float ? Float32Array : Uint8Array,
+    src = new Kind(m.data.buffer, m.data.byteOffset, Math.floor(m.data.byteLength / bpc)),
+    out = new Kind(dstRow * dh),
+    sum = new Float64Array(comps),
+    x0s = new Int32Array(dw + 1);
+  for (let x = 0; x <= dw; x++) x0s[x] = Math.min(sw, Math.round((x * sw) / dw));
+  for (let y = 0; y < dh; y++) {
+    const y0 = Math.min(sh - 1, Math.round((y * sh) / dh)),
+      y1 = Math.max(y0 + 1, Math.min(sh, Math.round(((y + 1) * sh) / dh)));
+    for (let x = 0; x < dw; x++) {
+      const x0 = Math.min(sw - 1, x0s[x]),
+        x1 = Math.max(x0 + 1, x0s[x + 1]);
+      sum.fill(0);
+      for (let sy = y0; sy < y1; sy++) {
+        let i = sy * srcRow + x0 * comps;
+        for (let sx = x0; sx < x1; sx++) for (let c = 0; c < comps; c++) sum[c] += src[i++];
+      }
+      const n = (y1 - y0) * (x1 - x0),
+        o = y * dstRow + x * comps;
+      for (let c = 0; c < comps; c++) out[o + c] = float ? sum[c] / n : Math.round(sum[c] / n);
+    }
+  }
+  return { data: out, width: dw, height: dh };
+}
+
 function blendOf(m) {
   if (m.blending === THREE.NoBlending || (m.blending === THREE.NormalBlending && m.transparent === false)) return undefined;
   const add = (s, d, op = 'add') => ({ srcFactor: s, dstFactor: d, operation: op });
@@ -176,7 +212,7 @@ const _proj = new THREE.Matrix4(),
 
 let geoIds = 0;
 export class GPURenderer {
-  static async open(wait = START_WAIT_MS) {
+  static async open(wait = START_WAIT_MS, acceptAdapter = null) {
     let late = false;
     const within = p =>
       Promise.race([
@@ -193,10 +229,17 @@ export class GPURenderer {
       if (late) console.warn('webgpu: no adapter in ' + wait + ' ms');
       return null;
     }
+    if (acceptAdapter && !acceptAdapter(adapter.info)) return null;
     const requiredFeatures = ['texture-compression-bc', 'float32-filterable', 'depth32float-stencil8', ...(GPU_TIME ? ['timestamp-query'] : [])].filter(f =>
       adapter.features.has(f)
     );
-    const asked = adapter.requestDevice({ requiredFeatures });
+    // The default device limit is 8192, but mods ship bigger textures (12800x12800 galaxy maps,
+    // 16384x8192 planets): ask for whatever the adapter supports. Textures still over it are
+    // scaled down at upload.
+    const requiredLimits = {};
+    const maxDim = adapter.limits?.maxTextureDimension2D;
+    if (maxDim > 8192) requiredLimits.maxTextureDimension2D = maxDim;
+    const asked = adapter.requestDevice({ requiredFeatures, requiredLimits });
     const device = await within(asked);
     if (!device) {
       console.warn('webgpu: no device in ' + wait + ' ms');
@@ -209,8 +252,8 @@ export class GPURenderer {
     return device;
   }
 
-  static async create(canvas = null) {
-    const device = await GPURenderer.open();
+  static async create(canvas = null, acceptAdapter = null) {
+    const device = await GPURenderer.open(START_WAIT_MS, acceptAdapter);
     return device ? new GPURenderer(device, canvas) : null;
   }
 
@@ -247,12 +290,15 @@ export class GPURenderer {
     this.curViewport = null;
     this.target = null;
     this.losses = 0;
+    this.disposed = false;
     this.lost = false;
     this.init(device);
   }
 
   init(device) {
     this.device = device;
+    this.textureBatch = null;
+    this.compileBatch = null;
     this.context.configure({
       device,
       format: this.format,
@@ -306,19 +352,42 @@ export class GPURenderer {
       console.warn('webgpu error:', text);
     });
     device.lost.then(info => {
-      if (this.device !== device || info.reason === 'destroyed') return;
+      if (this.disposed || this.device !== device || info.reason === 'destroyed') return;
       console.warn('webgpu: the graphics device was lost, starting it again', info.message);
       this.lost = true;
-      this.restore();
+      const adapter = device.adapterInfo;
+      const chip = [adapter?.vendor, adapter?.architecture, adapter?.description].filter(Boolean).join(' ') || 'unknown';
+      const scene = this.sceneName || (typeof window === 'undefined' ? 'render worker' : 'game');
+      const detail = `${scene}, frame ${this.frameNo}, ${chip}, ${this.pending.size} pending pipelines, ${this.pslots.used} draw slots`;
+      const batch = this.textureBatch;
+      const progress = batch ? `, texture uploads ${batch.completed}/${batch.total} complete` : '';
+      this.restore(`${detail}${progress}: ${info.message || info.reason}`);
     });
   }
 
-  async restore() {
-    if (++this.losses > LOSSES) return dropGPU();
-    const device = await GPURenderer.open(RESTORE_WAIT_MS).catch(() => null);
-    if (!device) return dropGPU();
-    for (const k of LAZY) delete this[k];
-    this.init(device);
+  async restore(reason) {
+    if (++this.losses > LOSSES) return dropGPU(`Repeated device loss: ${reason}`);
+    // A graphics reset can leave both APIs temporarily unavailable. Allow one more
+    // request after a quick failure, without doubling the wait for a hung adapter.
+    const started = performance.now();
+    const reopen = () => GPURenderer.open(RESTORE_WAIT_MS).catch(() => null);
+    let device = await reopen();
+    if (!device && !this.disposed && performance.now() - started < 1000) {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      if (!this.disposed) device = await reopen();
+    }
+    if (this.disposed) {
+      device?.destroy();
+      return;
+    }
+    if (!device) return dropGPU(`Could not reopen device: ${reason}`);
+    for (const property of LAZY) delete this[property];
+    try {
+      this.init(device);
+    } catch (error) {
+      device.destroy();
+      return dropGPU(`Could not restore graphics: ${error.message}`);
+    }
     this.lost = false;
     console.warn('webgpu: graphics device started again');
   }
@@ -445,6 +514,31 @@ export class GPURenderer {
   getContext() {
     return null;
   }
+  // Bound the staging memory used by a whole map of textures. Keep each texture
+  // together and wait for its batch to finish before sending the next one.
+  async uploadTextureBatches(textures) {
+    const device = this.device;
+    const batch = (this.textureBatch = { completed: 0, total: textures.length });
+    const byteLimit = 16 * 1024 * 1024;
+    let bytes = 0;
+    for (let i = 0; i < textures.length; i++) {
+      const texture = textures[i];
+      // Uploading can release the pictures immediately.
+      const size = texture.mipmaps?.length
+        ? texture.mipmaps.reduce((sum, level) => sum + (level.data?.byteLength || 0), 0)
+        : texture.image?.data?.byteLength || 0;
+      if (bytes && (bytes + size > byteLimit || i - batch.completed >= 64)) {
+        await device.queue.onSubmittedWorkDone();
+        batch.completed = i;
+        bytes = 0;
+      }
+      if (this.lost || this.disposed || device !== this.device) return;
+      if (this.sent(texture)) bytes += size;
+    }
+    if (bytes) await device.queue.onSubmittedWorkDone();
+    batch.completed = textures.length;
+  }
+
   initTexture(t) {
     this.sent(t);
   }
@@ -470,9 +564,20 @@ export class GPURenderer {
   }
   compileAsync(scene, camera) {
     this.compile(scene, camera);
-    return this.settle();
+    // A camera cut can request many fading materials in the same frame. Compile
+    // while each mesh is visible, then wait once for all work in this batch.
+    if (!this.compileBatch) {
+      const device = this.device;
+      this.compileBatch = Promise.resolve().then(() => {
+        if (this.disposed || device !== this.device) return;
+        this.compileBatch = null;
+        return this.settle();
+      });
+    }
+    return this.compileBatch;
   }
   dispose() {
+    this.disposed = true;
     this.device.destroy();
     // a render target that outlives the battle (the sky atlas) would keep this renderer, and its last frame's lists
     // the battle's meshes, in memory
@@ -938,7 +1043,7 @@ export class GPURenderer {
         group: null,
         key: '',
         slots: new WeakMap(),
-        runs: new Map()
+        runs: new WeakMap()
       };
       list[k] = ctx;
     }
@@ -1813,8 +1918,14 @@ export class GPURenderer {
     const need = Math.ceil((floats * 4) / 256) * 256;
     let a = this.arenaObj;
     if (a.used + need > a.cap) {
+      // One draw can span a resize between its transforms, tints and bones.
+      // Bundles also bind the newest storage buffer for the entire run. Keep
+      // every offset valid there while earlier draws still use the old buffer.
+      const replacement = this.makeArena(Math.max(a.cap * 2, need * 2));
+      replacement.f32.set(a.f32.subarray(0, a.used / 4));
+      replacement.used = a.used;
       this.retired.push(a);
-      a = this.arenaObj = this.makeArena(Math.max(a.cap * 2, need * 2));
+      a = this.arenaObj = replacement;
     }
     const at = a.used;
     a.used += need;
@@ -2005,7 +2116,20 @@ export class GPURenderer {
       fmt = (comps === 1 ? 'r' : comps === 2 ? 'rg' : 'rgba') + (float ? '32float' : '8unorm');
       const bpp = comps * (float ? 4 : 1),
         align = t.unpackAlignment || 4;
-      const mips = t.mipmaps && t.mipmaps.length ? t.mipmaps : [{ data: img.data, width: w, height: h }];
+      let mips = t.mipmaps && t.mipmaps.length ? t.mipmaps : [{ data: img.data, width: w, height: h }];
+      // Larger than the device allows: start at the first mip level that fits, or scale the
+      // top level down when there is none (uncompressed mod textures such as a 12800x12800
+      // galaxy map usually have a single level).
+      const cap = d.limits.maxTextureDimension2D;
+      if (Math.max(w, h) > cap && !t.isData3DTexture) {
+        let skip = 0;
+        while (skip < mips.length - 1 && Math.max(mips[skip].width, mips[skip].height) > cap) skip++;
+        mips = mips.slice(skip);
+        const top = mips[0];
+        if (Math.max(top.width, top.height) > cap) mips = [shrinkPixels(top, comps, float, align, cap)];
+        w = mips[0].width;
+        h = mips[0].height;
+      }
       levels = mips.length;
       mips.forEach((m, k) => {
         const tight = m.width * bpp,

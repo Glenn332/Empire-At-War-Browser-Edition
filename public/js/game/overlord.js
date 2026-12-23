@@ -345,6 +345,21 @@ export class Overlord {
     this.whoosh(kind);
   }
 
+  // The surface collision grid includes buildings, props and wrecks. Keep the
+  // near plane clear at cell boundaries as well as over the middle of a roof.
+  cameraFloor(position, near) {
+    const grid = this.sh.rocks;
+    let floor = heightAt(this.sh.world.terrain, position.x, position.y);
+    if (grid) {
+      const column = Math.floor(position.x / grid.cell);
+      const row = Math.floor(position.y / grid.cell);
+      for (let y = Math.max(0, row - 1); y <= Math.min(grid.w - 1, row + 1); y++)
+        for (let x = Math.max(0, column - 1); x <= Math.min(grid.w - 1, column + 1); x++)
+          floor = Math.max(floor, grid.a[y * grid.w + x]);
+    }
+    return floor + Math.max(2, near * 2);
+  }
+
   applyBlend(cam) {
     const B = this.blend;
     if (!B) return;
@@ -364,6 +379,7 @@ export class Overlord {
       cam.near = near;
       cam.updateProjectionMatrix();
     }
+    if (this.sh.rocks) cam.position.z = Math.max(cam.position.z, this.cameraFloor(cam.position, near));
     this.veil.style.opacity = (s * 0.95).toFixed(3);
     this.scan.style.opacity = (s * 0.6).toFixed(3);
     this.card.style.opacity = (B.kind === 'out' ? Math.max(0, Math.sin(Math.PI * Math.min(1, k * 1.25))) : Math.max(0, Math.sin(Math.PI * Math.min(1, k * 1.4)))).toFixed(3);
@@ -417,7 +433,7 @@ export class Overlord {
     o.stop(t + d + 0.02);
   }
 
-  release() {
+  release(notify = true) {
     const sh = this.sh,
       w = sh.world,
       b = sh.body;
@@ -444,7 +460,7 @@ export class Overlord {
     if (!sh.netClient) {
       w.dropCombatMod(b, 'shooter-player');
       b.squad.noAI = false;
-    } else sh.game.shooterNet?.session?.send(0, { k: 'sh-free' });
+    } else if (notify) sh.game.shooterNet?.session?.send(0, { k: 'sh-free' });
     b.squad.selectable = undefined;
     b.holder.visible = !b.inside;
     sh.body = null;
@@ -461,6 +477,7 @@ export class Overlord {
       at = seat || b || sh.fellAt || null,
       yaw = sh.yaw;
     this.startBlend('out', 'Tactical view', 'Command your squads');
+    sh.waves.releaseCamera();
     const left = b ? this.release() : null;
     sh.state = 'command';
     this.pull = 0;
@@ -489,9 +506,9 @@ export class Overlord {
     if (left && g.ui?.select) g.ui.select([left]);
   }
 
-  takeOver(u) {
+  takeOver(u, fromMap = false) {
     const sh = this.sh;
-    if (!this.on || this.blend || !this.takeable(u)) return false;
+    if ((!this.on && !fromMap) || this.blend || !this.takeable(u)) return false;
     if (sh.netClient) {
       this.netTake(u);
       return true;
@@ -510,9 +527,11 @@ export class Overlord {
   possessFrom(body, ride, shown) {
     const sh = this.sh,
       g = sh.game;
-    this.startBlend('in', sh.nameOf(shown.type), 'Taking control');
+    if (this.on) {
+      this.startBlend('in', sh.nameOf(shown.type), 'Taking control');
+      this.leaveCommand();
+    }
     g.ui?.select?.([]);
-    this.leaveCommand();
     sh.role = this.roleFor(body);
     this.unhold(body.squad);
     if (ride) this.unhold(ride);
@@ -542,15 +561,13 @@ export class Overlord {
     this.possessFrom(body, ride, u);
   }
 
-  remoteTake(peer, id) {
+  remoteTake(peer, id, fromMap = false) {
     const sh = this.sh,
       N = sh.game.shooterNet;
-    if (!this.on || !N) return null;
+    if ((!this.on && !fromMap) || !N) return null;
     const u = N.byId.get(+id),
       side = sh.peerSide(peer);
     if (!this.takeable(u, side)) return null;
-    const had = sh.remotes.get(peer);
-    if (had && !had.dead) this.remoteFree(peer);
     let body = u,
       ride = null;
     if (u.squad.crew || u.thief) {
@@ -560,6 +577,7 @@ export class Overlord {
     }
     const q = body.squad,
       hero = heroic(body.type);
+    this.remoteFree(peer);
     this.unhold(q);
     if (ride) this.unhold(ride);
     q.noAI = true;

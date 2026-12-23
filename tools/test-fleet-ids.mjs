@@ -12,7 +12,7 @@ globalThis.fetch = async input => {
 const { loadGameData } = await import('../public/js/gamedata.js');
 await loadGameData();
 const { loadCampaignData, startingGalaxy, snapshotGalaxy, applyGalaxy, stampIds } = await import('../public/js/game/galaxy.js');
-const { runCommand, orders, recordRef, fromRecordRef, fleetRef } = await import('../public/js/game/galacticnet.js');
+const { galaxyHash, runCommand, orders, recordRef, fromRecordRef, fleetRef } = await import('../public/js/game/galacticnet.js');
 
 const data = await loadCampaignData();
 const campaign = data.campaigns.get('SANDBOX_EQUAL_FOOTING_EMPIRE');
@@ -71,13 +71,16 @@ assert.equal(landed[0].opts.raid, !!(await import('../public/js/game/raid.js')).
 const copy = { ...b.units[0] };
 g.planets[p].garrison.push(copy);
 const before = b.units[0].nid;
+g.recentAssignments = [];
 stampIds(g);
+assert.deepEqual(g.recentAssignments, [[copy.nid, g.time, p, copy.owner || g.planets[p].owner, copy.type.name]]);
 assert.equal(b.units[0].nid, before);
 assert.notEqual(copy.nid, before);
 g.planets[p].garrison.pop();
 
 // ids and the counter survive a save
 const snap = JSON.parse(JSON.stringify(snapshotGalaxy(g)));
+assert.equal(snap.recentAssignments, undefined);
 const h = startingGalaxy(data, campaign);
 applyGalaxy(h, snap);
 assert.deepEqual(
@@ -105,6 +108,30 @@ assert.deepEqual(
   x.fleets.flatMap(f => f.units.map(u => recordRef(x, u))),
   y.fleets.flatMap(f => f.units.map(u => recordRef(y, u)))
 );
+
+// A transient difference of four records must not offset every later fleet and ship.
+const temporary = fleet([{ type }, { type }, { type }]);
+x.fleets.push(temporary);
+stampIds(x, true);
+stampIds(y, true);
+x.fleets.pop();
+const later = [x, y].map(galaxy => {
+  const arrival = fleet([{ type }]);
+  galaxy.fleets.push(arrival);
+  stampIds(galaxy, true);
+  return [arrival.nid, arrival.units[0].nid];
+});
+assert.deepEqual(later[0], later[1], 'a previous tick cannot shift the next fleet or ship');
+assert(later[0][0] > temporary.units[2].nid, 'an order for a vanished unit cannot find its replacement');
+
+assert.equal(galaxyHash({ galaxy: x }), galaxyHash({ galaxy: y }));
+const arrival = y.fleets.at(-1);
+arrival.units[0].nid++;
+assert.notEqual(galaxyHash({ galaxy: x }), galaxyHash({ galaxy: y }), 'a live ship ID difference is visible even with equal counters');
+const massSpawn = fleet(Array.from({ length: 3000 }, () => ({ type })));
+x.fleets.push(massSpawn);
+stampIds(x, true);
+assert(x.nextId > massSpawn.units.at(-1).nid, 'a large scripted spawn can consume multiple ranges');
 
 // unstamped (single-player) records keep the positional refs
 const sp = startingGalaxy(data, campaign);

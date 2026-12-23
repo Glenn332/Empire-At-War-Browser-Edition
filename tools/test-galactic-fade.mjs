@@ -85,9 +85,13 @@ close(a.mesh.material.uniforms.opacity.value, 0.8);
 
 const opaque = fixture();
 const opaqueSource = new THREE.ShaderMaterial({ uniforms: { opacity: { value: 1 } }, depthWrite: true });
+const planetTexture = new THREE.Texture();
+planetTexture.clone = () => assert.fail('Fading a planet must not reload a discarded texture copy');
+opaqueSource.uniforms.planetTexture = { value: planetTexture };
 opaque.mesh.material = opaqueSource;
 opaque.mesh.onBeforeRender = () => {};
 const opaqueFade = new GalacticModelFade(opaque.inst, { bool: () => false });
+assert.equal(opaque.mesh.material.uniforms.planetTexture.value, planetTexture);
 camera.position.set(0, 0, 10);
 camera.near = 10;
 camera.updateMatrixWorld(true);

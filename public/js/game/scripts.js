@@ -1,8 +1,10 @@
-import { hintedObjects } from './tacticalobjects.js';
+import { applyEraGlobals, unitGlobal } from './battleera.js';
+import { isFighterFlight } from './sim.js';
+import { hintedObjects, shipPassengers } from './tacticalobjects.js';
 import { loadFengari, LuaVM, LuaRef, Multi, engineLacksMethod } from '../lua.js';
 import { db, typeHasProperty } from '../gamedata.js';
 import { tacticalCost } from './tacticalrules.js';
-import { fetchText, findFiles } from '../vfs.js';
+import { fetchText, simulationFiles } from '../vfs.js';
 import { useAbility, recharge } from './abilities.js';
 import { orderMove, orderAttack, orderGuard, orderStop } from './orders.js';
 import { loadSpaceBrain, SpaceMind, target as mindTarget } from './spacebrain.js';
@@ -34,6 +36,7 @@ const scriptMarkers = w => {
   const out = [];
   for (const list of w.mapObjects?.values() || []) for (const o of list) if (o?.mapMarker && !o.dead) out.push(o);
   for (const o of w.upgradeObjects || []) if (!o.dead) out.push(o);
+  for (const o of shipPassengers(w)) out.push(o);
   return out;
 };
 const body = e => (e && !e.isSquad && e.members ? e.members[0] : lead(e));
@@ -62,10 +65,14 @@ const hasProp = typeHasProperty;
 
 export class ScriptHost {
   static async create(game) {
-    const files = await findFiles('SCRIPTS\\\\.*\\.LUA$').catch(() => []);
+    const files = await simulationFiles('SCRIPTS\\\\.*\\.LUA$');
     if (!files.length) return null;
     const fengari = await loadFengari().catch(() => null);
-    return fengari ? new ScriptHost(game, fengari, files) : null;
+    if (!fengari) return null;
+    const host = new ScriptHost(game, fengari, files);
+    const mixed = game.setup?.sandbox || game.setup?.instant || game.setup?.restore?.battle?.entities?.some(unit => unit.unitEra != null);
+    host.eraGovernments = await applyEraGlobals(host.values, game.setup?.battleEra, files, mixed);
+    return host;
   }
 
   constructor(game, fengari, files) {
@@ -487,10 +494,7 @@ export class ScriptHost {
     p.battlePlayer = player;
     this.wrapped.set(player, this.player(p));
     const playerType = player.id >= 0 && this.story?.controlFor?.(p.factionName);
-    if (playerType) {
-      player.aiPlayerType = playerType;
-      this.game.addComputerPlayer?.(player);
-    }
+    if (playerType) this.story.switchControl(p.factionName, playerType);
     return player;
   }
   absent(kind) {
@@ -506,7 +510,30 @@ export class ScriptHost {
   wrap(x) {
     if (!x) return undefined;
     let w = this.wrapped.get(x);
-    if (!w) this.wrapped.set(x, (w = x.isPlayerObject ? this.playerWrap(x) : x.isTypeObject ? this.typeWrap(x) : this.unitWrap(x)));
+    if (!w)
+      this.wrapped.set(
+        x,
+        (w = x.isPlayerObject ? this.playerWrap(x) : x.isTypeObject ? this.typeWrap(x) : this.isSoldier(x) ? this.soldierWrap(x) : this.unitWrap(x))
+      );
+    return w;
+  }
+  // On land the original makes each soldier of a team an object of its own, with its own type, and the team its
+  // parent: a script finds R2 by DROID_R2D2 and takes the droid team with Get_Parent_Object(), and an area watch
+  // (Register_Prox) reports the soldiers in range, not the team. Here a team acts as one squad, so the soldier's
+  // object answers for itself (type, health, position, parent) and passes every order on to its team.
+  isSoldier(u) {
+    const q = this.land && u && !u.isSquad && u.squad;
+    return !!(q && q.members?.includes(u) && q.type !== u.type);
+  }
+  soldierWrap(u) {
+    const team = this.wrap(u.squad),
+      own = this.unitWrap(u),
+      w = Object.assign({}, team);
+    // Keep Get_Owner on the squad so individual proximity hits follow changes of side.
+    for (const name of ['Is_Valid', 'Get_Type', 'Get_Position', 'Get_Hull', 'Hull', 'Get_Health', 'Get_Bone_Position', 'Play_Animation'])
+      if (own[name]) w[name] = own[name];
+    w.Get_Parent_Object = () => team;
+    w.__soldier = u;
     return w;
   }
   player(p) {
@@ -547,8 +574,10 @@ export class ScriptHost {
   }
   at(v) {
     if (v && v.__force) return this.plans.at(v);
-    const e = this.of(v);
-    return e ? { x: e.x, y: e.y, z: e.z || 0 } : v && v.__pos ? v : null;
+    const e = v?.__soldier || this.of(v);
+    if (!e) return v && v.__pos ? v : null;
+    const center = this.land && e.box?.path && !e.ext ? e.box : e;
+    return { x: center.x, y: center.y, z: e.z ?? e.fighters?.[0]?.z ?? 0 };
   }
   pos(x, y, z = 0, name = 'Position') {
     return {
@@ -753,6 +782,12 @@ export class ScriptHost {
     // the hyperspace calls, Make_Invulnerable, Prevent_All_Fire and Set_Garrison_Spawn leave it alone: Humanity's
     // Retaliation's layer script turns each ship off and on again, which would make a Hangar ship mortal).
     const modeOwns = u => !!(w.starfighterMode && (u.sfSlot || u.sfStation));
+    // A squad Spawn_Unit just made may still be forming with no members yet; the engine spawns it whole, so a
+    // flag set right away has to wait for the members and then reach all of them.
+    const whenFormed = go => {
+      if (self.land && e.forming && !e.members?.length) (e.scriptQueue ||= []).push(go);
+      else return go();
+    };
     const place = (x, y, heading, z) => {
       const dx = x - e.x,
         dy = y - e.y;
@@ -779,16 +814,24 @@ export class ScriptHost {
       const u = lead(e);
       return u && u.abilities ? u.abilities.find(s => s.def.kind === String(name || '').toUpperCase()) : null;
     };
+    const healthFraction = () => {
+      const unit = lead(e);
+      if (!unit) return 0;
+      return unit.healthFrac ?? (unit.maxHealth > 0 ? Math.max(0, Math.min(1, unit.health / unit.maxHealth)) : 0);
+    };
     const obj = {
       __wrap: true,
       __entity: e,
       __name: e.type.name,
       Is_Valid: () => !gone(e) || self.dying === e,
-      Service_Wrapper: () => {},
+      Service_Wrapper: () => self.serviceProximity(e),
       Get_Owner: () => self.player(self.owner(e)),
       Get_Type: () => self.type(e.scriptType || e.type),
       Get_Game_Scoring_Type: () => self.type(e.type),
-      Get_Position: () => self.pos(e.x, e.y, e.z || 0),
+      Get_Position: () => {
+        const position = self.at(obj);
+        return self.pos(position.x, position.y, position.z);
+      },
       Get_Bone_Position: name => {
         const u = e.members?.[0] || lead(e) || e,
           inst = u && (u.inst || u.model),
@@ -831,14 +874,10 @@ export class ScriptHost {
         }
         return self.pos(m[12], m[13], m[14]);
       },
-      Get_Hull: () => {
-        const u = lead(e);
-        return u ? u.healthFrac : 0;
-      },
-      Get_Health: () => {
-        const u = lead(e);
-        return u ? u.healthFrac : 0;
-      },
+      Get_Hull: healthFraction,
+      Get_Health: healthFraction,
+      // Some damage handlers use Hull() for the same fraction as Get_Hull().
+      Hull: healthFraction,
       Get_Shield: () => {
         const u = lead(e);
         return u && u.maxShield > 0 ? u.shield / u.maxShield : 0;
@@ -1130,30 +1169,44 @@ export class ScriptHost {
         return !!(self.cmd.build && self.cmd.build(e, t, check === true));
       },
       Stop: () => self.cmd.stop([e]),
-      Hide: on => {
-        if (self.cmd.hide) return self.cmd.hide(e, on !== false);
-        for (const u of members()) if (!modeOwns(u)) u.scriptHidden = on !== false;
-      },
-      Make_Invulnerable: on => {
-        if (self.cmd.invulnerable) return self.cmd.invulnerable(e, on !== false);
-        for (const u of members()) if (!modeOwns(u)) u.invulnerable = on !== false;
-      },
-      Set_Cannot_Be_Killed: on => {
-        for (const u of members()) u.cannotDie = on !== false;
-      },
-      Prevent_All_Fire: on => {
-        for (const u of members()) if (!modeOwns(u)) u.holdFire = on !== false;
-      },
+      Hide: on =>
+        whenFormed(() => {
+          if (self.cmd.hide) return self.cmd.hide(e, on !== false);
+          for (const u of members()) if (!modeOwns(u)) u.scriptHidden = on !== false;
+        }),
+      Make_Invulnerable: on =>
+        whenFormed(() => {
+          if (self.cmd.invulnerable) return self.cmd.invulnerable(e, on !== false);
+          for (const u of members()) if (!modeOwns(u)) u.invulnerable = on !== false;
+        }),
+      Set_Cannot_Be_Killed: on =>
+        whenFormed(() => {
+          for (const u of members()) u.cannotDie = on !== false;
+        }),
+      Prevent_All_Fire: on =>
+        whenFormed(() => {
+          for (const u of members()) if (!modeOwns(u)) u.holdFire = on !== false;
+        }),
       Prevent_AI_Usage: on => {
         e.noAI = e.scriptNoAI = on !== false;
+        if (e.noAI) self.plans?.letGo(e);
       },
-      Suspend_Locomotor: on => {
-        for (const u of members()) u.suspended = on !== false;
+      Suspend_Locomotor: on =>
+        whenFormed(() => {
+          for (const u of members()) u.suspended = on !== false;
+        }),
+      Set_Garrison_Spawn: on =>
+        whenFormed(() => {
+          for (const u of members()) if (!modeOwns(u)) u.noGarrison = on === false;
+        }),
+      Is_Selectable: () => {
+        if (gone(e)) return null;
+        if (e.selectable !== undefined) return e.selectable;
+        const selectable = type => self.land
+          ? /\bSELECTABLE\b/i.test(type?.str?.('Behavior') + ' ' + type?.str?.('LandBehavior'))
+          : type?.behaviors?.().has('SELECTABLE');
+        return !!(selectable(e.type) || e.members?.some(member => !member.dead && selectable(member.type)));
       },
-      Set_Garrison_Spawn: on => {
-        for (const u of members()) if (!modeOwns(u)) u.noGarrison = on === false;
-      },
-      Is_Selectable: () => e.selectable !== false,
       Is_In_Nebula: () => members().some(u => u.inNebula),
       Is_In_Asteroid_Field: () => members().some(u => u.inAsteroids),
       Is_In_Ion_Storm: () => members().some(u => u.inIon),
@@ -1166,11 +1219,13 @@ export class ScriptHost {
         return e.forming && e.expected > n ? e.expected : n;
       },
       Override_Max_Speed: v => {
+        if (self.land && e.overrideTeamSpeed?.(+v)) return;
         for (const u of self.land && e.members?.length ? e.members : members()) {
           const k = 'maxSpeed' in u ? 'maxSpeed' : 'speed',
             b = k === 'maxSpeed' ? 'baseMaxSpeed' : 'baseSpeed';
           u[b] ??= u[k];
-          u[k] = +v > 0 ? +v * 30 * (self.land ? db.constants.num('Object_Max_Speed_Multiplier_Land', 1) : 1) : u[b];
+          const multiplier = db.constants.num(self.land ? 'Object_Max_Speed_Multiplier_Land' : 'Object_Max_Speed_Multiplier_Space', 1);
+          u[k] = +v > 0 ? +v * 30 * multiplier : u[b];
         }
       },
       Teleport: o => {
@@ -1234,11 +1289,7 @@ export class ScriptHost {
       },
       Cinematic_Hyperspace_In: frames => {
         if (members().some(modeOwns)) return;
-        w.startHyperspace(e);
-        for (const u of members()) {
-          u.scriptHidden = false;
-          if (u.hyper) u.hyper.f = Math.max(0, 25 - (+frames || 0));
-        }
+        if (!self.land && Number.isFinite(frames)) w.startHyperspace(e, frames);
       },
       Cancel_Hyperspace: () => {
         for (const u of members())
@@ -1268,6 +1319,7 @@ export class ScriptHost {
         e.selectable = on !== false;
       },
       Despawn: () => {
+        if (e.passenger) return e.despawn(w);
         for (const u of e.isSquad ? e.fighters.slice() : [e]) w.removeUnit(u);
         if (!e.isSquad) w.handOverStation?.(e);
         if (e.isSquad) {
@@ -1568,7 +1620,12 @@ export class ScriptHost {
     vm.global('Find_All_Objects_With_Hint', (...args) =>
       args.length === 1 && typeof args[0] === 'string' ? hintedObjects(this, null, args[0]).map(o => this.wrap(o)) : undefined
     );
-    const typeOf = n => (n && n.__type) || db.type(String(n || ''));
+    // a map prop or land sky gets its script object when a script first asks for its type
+    const typeOf = n => {
+      const t = (n && n.__type) || db.type(String(n || ''));
+      if (t) w.revealScriptObjects?.(t);
+      return t;
+    };
     const playerOf = n => this.present((n && n.__player) || null);
     const live = () => [...w.selectables()].filter(e => !gone(e));
     const objects = () => {
@@ -1677,18 +1734,28 @@ export class ScriptHost {
     vm.global('GlobalValue', {
       __wrap: true,
       __name: 'GlobalValue',
-      Get: k => this.values.get(String(k)),
+      Get: key => {
+        const unit = this.current?.e;
+        return unitGlobal(this.values, this.eraGovernments, unit?.unitEra ?? unit?.squad?.unitEra, String(key));
+      },
       Set: (k, v) => {
         this.values.set(String(k), v);
       }
     });
+    // The local player. In multiplayer every machine has to mean the same side: the one whose campaign story asked for
+    // the battle, else the first side people play.
+    const localPlayer = () => {
+      if (!this.game.setup?.net && !this.game.lockstepBattle) return this.game.human;
+      const asked = String(this.game.setup?.linkedTactical?.player || '').toUpperCase();
+      return (asked && w.players.find(p => p.human && p.factionName.toUpperCase() === asked)) || w.players.find(p => p.human) || this.game.human;
+    };
     const findPlayer = (this.findPlayer = name => {
       const n = String(name || '').toUpperCase();
-      if (n === 'LOCAL') return this.player(this.game.setup?.net ? w.players.find(p => p.human) || this.game.human : this.game.human);
+      if (n === 'LOCAL') return this.player(localPlayer());
       if (n === 'NEUTRAL') return this.player(w.neutral);
-      if (n === 'HOSTILE' && w.hostile) return this.player(w.hostile);
       return this.player(
-        w.players.find(p => p.factionName.toUpperCase() === n) ||
+        w.players.find(player => player.factionName.toUpperCase() === n) ||
+          (n === 'HOSTILE' && w.hostile) ||
           this.campaignPlayer(n) ||
           this.game.scriptPlayer?.(n) ||
           (n === 'HOSTILE' ? w.neutral : null)
@@ -1703,9 +1770,19 @@ export class ScriptHost {
       return typeof value === 'number' ? value : undefined;
     });
     vm.global('Find_Object_Type', n => this.type(typeOf(n)));
+    // On land each soldier of a squad is an object of its own type in the original: a script that looks for the
+    // soldier's type (Geonosis's GEONOSIAN, Fondor's CIVILIAN_INDEPENDENT_AI) gets one entry for each live soldier,
+    // so its counts and caps match. The entry is the soldier's object (soldierWrap), whose orders reach its squad.
+    const soldiersOfType = (e, t) => (this.land && e.members && !ofType(e, t) ? e.members.filter(u => !u.dead && u.type === t) : []);
     vm.global('Find_First_Object', n => {
       const t = typeOf(n);
-      return t ? this.wrap(objects().find(e => ofType(e, t))) : undefined;
+      if (!t) return undefined;
+      for (const e of objects()) {
+        if (ofType(e, t)) return this.wrap(e);
+        const soldier = soldiersOfType(e, t)[0];
+        if (soldier) return this.wrap(soldier);
+      }
+      return undefined;
     });
     vm.global('Find_All_Objects_Of_Type', (a, b) => {
       const p = playerOf(a),
@@ -1717,14 +1794,16 @@ export class ScriptHost {
           .filter(e => lead(e) && hasProp(e.scriptType || lead(e).type, a) && (!of || this.owner(e) === of))
           .map(e => this.wrap(e));
       }
+      if (t) {
+        const out = [];
+        for (const e of objects()) {
+          if (ofType(e, t)) out.push(this.wrap(e));
+          else for (const soldier of soldiersOfType(e, t)) out.push(this.wrap(soldier));
+        }
+        return out;
+      }
       return objects()
-        .filter(e =>
-          t
-            ? ofType(e, t)
-            : p
-              ? this.owner(e) === p && (!cat?.length || (lead(e) && cat.some(c => lead(e).type.categories().has(c))))
-              : false
-        )
+        .filter(e => (p ? this.owner(e) === p && (!cat?.length || (lead(e) && cat.some(c => lead(e).type.categories().has(c)))) : false))
         .map(e => this.wrap(e));
     });
     const lua = vm.lua;
@@ -1806,7 +1885,21 @@ export class ScriptHost {
         vm.push(undefined, L);
         return 1;
       }
-      return whenArt(L, t, () => this.wrap(w.spawn(t, p, at.x, at.y, 0, { hyperspace: true })));
+      if (this.game.reinforceAt) {
+        vm.push(this.game.reinforceAt(t, p, at, vm.get(5, L) !== false), L);
+        return 1;
+      }
+      // The engine hands back a blocking status, not the unit: IsFinished() turns true once the unit has come in
+      // (out of hyperspace, or formed up on land) and Result() is the table of what arrived. PGSpawnUnits'
+      // ReinforceList and BlockOnCommand wait on it, and only then run the mission's callback.
+      return whenArt(L, t, () => {
+        const e = w.spawn(t, p, at.x, at.y, 0, { hyperspace: true });
+        const arrived = () =>
+          !e ||
+          gone(e) ||
+          !(e.forming || e.arriving || (e.isSquad ? e.fighters : e.members || [e]).some(u => u && u.hyper && typeof u.hyper === 'object'));
+        return this.plans.block(arrived, () => (e && !gone(e) ? [this.wrap(e)] : undefined));
+      });
     };
     createObject.__raw = reinforceUnit.__raw = true;
     vm.global('Create_Generic_Object', createObject);
@@ -1817,6 +1910,11 @@ export class ScriptHost {
         p = this.inBattle(playerOf(vm.get(3, L)));
       const pool = p && (p.reinforcements || []),
         i = t && pool ? pool.findIndex(x => (x?.type || x) === t) : -1;
+      if (this.game.spawnFromPool) {
+        const made = t && at && p ? this.game.spawnFromPool(t, p, at) : null;
+        vm.push(made ? made.map(x => this.wrap(x)) : undefined, L);
+        return 1;
+      }
       if (!t || !at || !p || i < 0) {
         vm.push(undefined, L);
         return 1;
@@ -1835,8 +1933,30 @@ export class ScriptHost {
     };
     fromPool.__raw = true;
     vm.global('Spawn_From_Reinforcement_Pool', fromPool);
+    if (!this.land && this.game.setup?.sandbox) {
+      // Wait inside the launching script so a paused flight keeps its reserve and
+      // the caller still receives a real squadron when launches resume.
+      vm.global('__flightPaused', name => {
+        if (w.carrierFighters || !this.current?.e) return false;
+        const type = typeOf(name);
+        return !!type && isFighterFlight(type);
+      });
+      vm.exec(
+        `local function gateLaunch(spawn)
+          return function(unitType, ...)
+            while __flightPaused(unitType) and coroutine.isyieldable() do coroutine.yield() end
+            return spawn(unitType, ...)
+          end
+        end
+        Spawn_Unit = gateLaunch(Spawn_Unit)
+        Create_Generic_Object = gateLaunch(Create_Generic_Object)
+        Reinforce_Unit = gateLaunch(Reinforce_Unit)
+        Spawn_From_Reinforcement_Pool = gateLaunch(Spawn_From_Reinforcement_Pool)`,
+        'sandbox launches'
+      );
+    }
     vm.global('Do_End_Cinematic_Cleanup', () => {
-      const local = this.game.human || w.viewer;
+      const local = localPlayer() || w.viewer;
       for (const e of [...w.selectables()]) {
         const l = lead(e);
         if (gone(e) || !l || e.inEndCinematic || l.inEndCinematic || l.player === local || !(l.maxSpeed > 0 || l.speed > 0)) continue;
@@ -1860,8 +1980,7 @@ export class ScriptHost {
       }
       return best;
     };
-    // Same answer as the walk over world.selectables() above (squadrons first, then single units in
-    // world order, the first of equal distances kept), with the units found through the unit grid.
+    // Squadrons win ties. Scripts can also find UNIT_AI mission objects without SELECTABLE.
     const nearestInSpace = (from, pred) => {
       let best = null,
         bestDistance = 1e18;
@@ -1873,7 +1992,12 @@ export class ScriptHost {
           best = squad;
         }
       }
-      const unit = w.nearestUnit(from, u => !u.squad && u.selectable && !(u.isPad && u.padChild) && pred(u));
+      const unit = w.nearestUnit(from, candidate =>
+        !candidate.squad &&
+        !candidate.isPad &&
+        (candidate.selectable || (candidate.type.behaviors().has('UNIT_AI') && candidate.type.categories().size > 0)) &&
+        pred(candidate)
+      );
       return unit && dist(unit, from) < bestDistance ? unit : best;
     };
     const worth = u => {
@@ -1927,12 +2051,14 @@ export class ScriptHost {
       __name: 'FogOfWar',
       __missing: this.absent('FogOfWar'),
       Reveal_All: player => {
-        const p = playerOf(player);
-        if (!p) return undefined;
-        const r = { team: p.team, pl: p, x: 0, y: 0, r: 1e7, until: Infinity, by: this.current, env: this.current && this.current.env };
-        w.reveals.push(r);
-        w.applyReveal?.(r);
-        return this.revealWrap(r);
+        const target = playerOf(player);
+        if (!target || target.absent) return;
+        // A service can fill the same player fog buffer every tick.
+        if (w.reveals.some(reveal => reveal.playerOnly === target.id)) return;
+        w.reveals.push({
+          playerOnly: target.id, team: target.team, pl: target, x: 0, y: 0, r: 1e7,
+          until: Infinity, by: this.current, env: this.current?.env
+        });
       },
       Temporary_Reveal: (player, where, radius) => {
         const p = playerOf(player),
@@ -2100,9 +2226,10 @@ export class ScriptHost {
       if (l.length < 20000) l.push(String(text));
     });
     vm.global('Find_Nearest', (o, a, b, c) => {
-      const ent = this.of(o),
-        e = ent ? (gone(ent) ? null : ent) : this.at(o);
-      if (!e) throw new Error('Find_Nearest - parameter 1 is already dead; cannot extract a position from it.');
+      const entity = this.of(o);
+      // A force with no surviving members still has a search position at the origin.
+      const origin = entity ? (gone(entity) ? null : entity) : this.at(o) || (o?.__force && { x: 0, y: 0, z: 0 });
+      if (!origin) throw new Error('Find_Nearest - parameter 1 is already dead; cannot extract a position from it.');
       const name = typeof a === 'string' ? a.trim().toUpperCase() : '',
         names = name
           .split('|')
@@ -2119,7 +2246,7 @@ export class ScriptHost {
       };
       return this.wrap(
         nearest(
-          e,
+          origin,
           x =>
             (!name || kindOf(x)) &&
             !x.isPad &&
@@ -2316,7 +2443,8 @@ export class ScriptHost {
   }
 
   freeStore(player, name, units, ai = null) {
-    const had = this.instances.find(i => i.fs && i.player === player);
+    if (!this.land && ai && this.game.ais && !this.game.ais.includes(ai)) return;
+    const had = this.instances.find(instance => instance.fs && instance.player === player && instance.state !== 'over');
     if (!name || (had && !had.restored)) return;
     const inst = had || {
       global: true,
@@ -2396,8 +2524,11 @@ export class ScriptHost {
   attach() {
     const w = this.world;
     for (const e of [...w.units, ...(w.squads || []), ...scriptMarkers(w)]) {
-      if (e.scripted || e.dead) continue;
+      // A land company can appear in Spawn_Unit before its members determine each squad's Lua_Script.
+      if (e.scripted || e.dead || (this.land && e.forming)) continue;
       e.scripted = true;
+      // The flight of a standalone fighter already runs its script and owns its movement orders.
+      if (!this.land && e.isFighter && e.squad?.type === e.type) continue;
       const type = e.scriptType || e.type,
         name = type.str('Lua_Script');
       if (!name || this.inert.has(type)) continue;
@@ -2565,23 +2696,84 @@ export class ScriptHost {
   // fighters, not the squadrons: SLAVE_I.LUA ("Don't track sub-squadron individuals") and the FoC hero
   // scripts turn a fighter or bomber into its squadron with Get_Parent_Object(). Land still reports the
   // squads or companies of world.selectables(). In space the units come from the unit grid, in world order.
-  queueProximity(inst, prox) {
+  //
+  // The engine calls the callbacks there and then, inside the object's Service_Wrapper(): PGBASE's PumpEvents
+  // services every Register_Prox object (Process_Proximities) and the script's own Object before it marks the thread
+  // as pumping, and each callback is a protected call of its own, so its error ends that callback only.
+  //
+  // A callback that sleeps cannot yield out of that protected call in the engine. The stock scripts avoid it: the
+  // Sleeps of M04's Prox_StartDestroyers_B and M06's PROX_Dialog_Prison01_Frontdoor are commented out, and the other
+  // callbacks hand waits to Create_Thread or Register_Timer. Coruscant's Prox_AdeptsTaunts still sleeps until its
+  // chatter ends. Here such a callback goes on as a thread of the script, with its own ThreadValues, and its prox
+  // fires no more callbacks until it ends. Run from the GetEvent queue instead, it set the pumping thread's
+  // InPumpEvents and ended the mission's main thread.
+  serviceProximity(e) {
+    const inst = this.current;
+    if (!inst || !inst.prox?.length || gone(e)) return;
+    const running = inst.running;
+    try {
+      for (const prox of inst.prox.filter(p => p.of === e && !p.busy)) {
+        for (const o of this.proximityHits(prox)) {
+          if (gone(e) || !inst.prox.includes(prox) || prox.busy) break;
+          const t = this.vm.threadOf(prox.fn, inst.name + ' (proximity)');
+          if (!t) break;
+          t.id = ++inst.threadIds;
+          t.values = new Map();
+          inst.running = t;
+          const r = this.vm.resume(t, this.wrap(e), this.wrap(o));
+          if (r.done) {
+            if (r.error) this.errors.set(inst.name + ' (proximity)', r.error);
+            this.vm.free(t.ref);
+            continue;
+          }
+          prox.busy = t;
+          t.prox = prox;
+          inst.threads.push(t);
+        }
+      }
+    } finally {
+      inst.running = running;
+    }
+  }
+  // The engine's area watch asks the object grid for every object whose bounding box meets a box reaching the range
+  // out from the watched object on each axis, so a ship counts once its hull edge is that close, not its centre
+  // (Kessel's prisoner shuttles are rescued by the Sundered Heart coming alongside, 75 from the shuttle). On land
+  // the objects found are the soldiers themselves, each reported on its own.
+  proximityHits(prox) {
     const w = this.world,
-      centre = prox.of;
-    const take = o => {
-      if (o === centre || gone(o) || (prox.who && o.player !== prox.who) || dist(o, centre) > prox.range) return;
-      inst.events.push({ fn: prox.fn, params: [this.wrap(centre), this.wrap(o)] });
+      centre = prox.of,
+      r = prox.range;
+    const inBox = o => {
+      const hl = o.halfLen ?? o.radius ?? 0,
+        hw = o.halfWid ?? o.radius ?? 0,
+        c = Math.abs(Math.cos(o.heading || 0)),
+        s = Math.abs(Math.sin(o.heading || 0));
+      return Math.abs(o.x - centre.x) <= r + c * hl + s * hw && Math.abs(o.y - centre.y) <= r + s * hl + c * hw;
     };
+    const take = o => {
+      if (o === centre || gone(o) || (prox.who && o.player !== prox.who)) return;
+      if (this.land && o.members?.length && !o.mapMarker && o.members.some(u => this.isSoldier(u))) {
+        for (const member of o.members) {
+          if (member.dead || member === centre || !inBox(member)) continue;
+          // A solo unit running its own script is already represented by the team in Find_First_Object.
+          hits.push(o.members.length === 1 && o.scriptType === member.type ? o : member);
+        }
+        return;
+      }
+      if (inBox(o)) hits.push(o);
+    };
+    const hits = [];
     if (typeof w.near !== 'function' || !w.squads) {
       for (const o of w.selectables()) take(o);
-      return;
+      return hits;
     }
     const own = centre.isSquad ? centre.fighters : null;
-    for (const unit of w.near(centre, prox.range, (this.proximityNear ||= [])))
+    for (const unit of w.near(centre, r * Math.SQRT2 + 200, (this.proximityNear ||= [])))
       if (unit.dead) continue;
       else if (unit.squad) {
         if (!unit.squad.dead && !(own && own.includes(unit))) take(unit);
       } else if (unit.selectable && !(unit.isPad && unit.padChild)) take(unit);
+    return hits;
   }
 
   service(inst) {
@@ -2616,7 +2808,7 @@ export class ScriptHost {
         inst.next = clock + 0.1;
         return;
       }
-    } else for (const p of inst.prox) if (!gone(p.of)) this.queueProximity(inst, p);
+    }
     if (inst.poll && !inst.pollEachStep) inst.poll();
     this.current = inst;
     let r;
@@ -2624,7 +2816,10 @@ export class ScriptHost {
       if (inst.fs && w.time < inst.mainAt) r = { done: false };
       else {
         const waits = vm.requireWaits;
+        // a failing call in a story script (a mod's broken event handler) is skipped and the script goes on
+        if (inst.thread && inst.story) inst.thread.isolate = true;
         r = inst.thread ? vm.resume(inst.thread) : { done: false };
+        this.reportSkipped(inst, r.skipped);
         // The main thread stopped in a require whose file is still on its way: in the engine that code
         // runs at once, so try again next step instead of a whole service interval later.
         inst.loading = !r.done && vm.requireWaits !== waits;
@@ -2634,13 +2829,16 @@ export class ScriptHost {
         for (const t of inst.threads.slice()) {
           if (t.blocked && !t.blocked.ready) continue;
           inst.running = t;
+          if (inst.story) t.isolate = true;
           const tr = vm.resume(t, t.arg);
           inst.running = null;
+          this.reportSkipped(inst, tr.skipped);
           if (tr.error && tr.error.includes('@@need')) {
             r = { done: true, error: tr.error };
             break;
           }
           if (tr.done || tr.value === false) {
+            if (t.prox) t.prox.busy = null;
             if (tr.error && !inst.exit) this.errors.set(inst.plan ? inst.name : inst.name + ' (thread)', tr.error);
             vm.free(t.ref);
             inst.threads = inst.threads.filter(x => x !== t);
@@ -2672,6 +2870,22 @@ export class ScriptHost {
       inst.state = 'over';
     }
     if (inst.loading && inst.state === 'run') inst.next = clock;
+  }
+
+  // Each failed call once per script, so a handler that fails on every service doesn't flood the log.
+  reportSkipped(inst, skipped) {
+    if (!skipped) return;
+    const seen = (this.skippedSeen ||= new WeakMap()).get(inst) || new Set();
+    this.skippedSeen.set(inst, seen);
+    for (const s of skipped) {
+      const key = s.call + ' ' + s.error;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      this.errors.set(inst.name + ' (skipped ' + s.call + ')', s.text);
+      console.error(
+        'Story script ' + inst.name + ': the call into ' + s.call + ' from ' + s.from + ' failed and was skipped, the script goes on: ' + s.text
+      );
+    }
   }
 
   async prime() {
@@ -2766,7 +2980,9 @@ export class ScriptHost {
           if (inst.state === 'run' && inst.services < 2) left++;
         }
       }
-      if (!left || performance.now() - t0 > ms) break;
+      // A company can finish its opening steps while its vehicles are still loading.
+      // Their own scripts may deploy the infantry on the next pass.
+      if ((!left && !w.spawnsPending) || performance.now() - t0 > ms) break;
       await new Promise(r => setTimeout(r, 20));
     }
   }

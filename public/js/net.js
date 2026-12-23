@@ -1,3 +1,5 @@
+import { protectRoom } from './roompassword.js';
+import { RelayQueue } from './relayqueue.js';
 import { LOBBY } from './deploy.js';
 
 const STUN = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
@@ -7,6 +9,7 @@ const RETRY_DIRECT = [20000, 40000, 80000, 120000, 120000];
 const PING_EVERY = 25000;
 // (how long a joined page waits to hear its host after the lobby closed the room, before taking the host as gone)
 const ROOMLESS_QUIET = 8000;
+const RENEW_AFTER = 12 * 60 * 60 * 1000;
 const PART = 20000,
   MAX_PARTS = 4000,
   // (only the host sends big messages, such as a saved battle: anyone else's is a few pieces at most)
@@ -29,7 +32,7 @@ const ADMIT_WAIT = 120000,
 const LOCAL = /^(localhost|127\.0\.0\.1)$/;
 let linkLobby;
 // a ?lobby= link picks the lobby server: on a local page that's development, anywhere else the player is
-// asked once, since that server sees their name and password and can feed them any game
+// asked once, since that server sees their name and can feed them any game
 export function lobbyFromLink() {
   if (linkLobby !== undefined) return linkLobby;
   linkLobby = null;
@@ -44,7 +47,7 @@ export function lobbyFromLink() {
   let ok = false;
   try {
     ok = confirm(
-      `This link uses another lobby server:\n\n${u.host}\n\nIt will see your player name and any game password you type. Use it?`
+      `This link uses another lobby server:\n\n${u.host}\n\nIt will see your player name and can control which game you join. Use it?`
     );
   } catch {}
   return (linkLobby = ok ? url : null);
@@ -118,16 +121,18 @@ export const newGameId = () =>
 // The key that makes a game code this browser's: the lobby lets only the browser that first hosted a code host it again
 // (so an old invite link can't be taken over). Kept per code, newest 200.
 const OWNER_KEYS = 'swr.mpOwners';
-export function ownerKey(gameId) {
+export function ownerKey(gameId, service = LOBBY) {
+  // A custom server never gets the owner key of a game on another service.
+  const keyName = service === LOBBY ? gameId : JSON.stringify([service, gameId]);
   let keys = {};
   try {
     keys = JSON.parse(localStorage.getItem(OWNER_KEYS) || '{}') || {};
   } catch {}
-  let key = keys[gameId];
+  let key = keys[keyName];
   if (typeof key !== 'string') {
     key = Array.from(crypto.getRandomValues(new Uint8Array(24)), b => b.toString(16).padStart(2, '0')).join('');
-    delete keys[gameId];
-    keys[gameId] = key;
+    delete keys[keyName];
+    keys[keyName] = key;
     const codes = Object.keys(keys);
     for (const old of codes.slice(0, Math.max(0, codes.length - 200))) delete keys[old];
     try {
@@ -304,7 +309,7 @@ class Link {
     };
     dc.onmessage = e => {
       const m = parse(e.data);
-      if (m !== undefined) this.session.receive(this.peer, m);
+      if (m !== undefined) this.session.receive(this.peer, m, e.data.length);
     };
     dc.onclose = () => {
       if (this.dc !== dc || this.mode !== 'direct') return;
@@ -321,7 +326,7 @@ class Link {
     dc.onmessage = e => {
       if (e.data instanceof ArrayBuffer) return this.session.receiveBytes(this.peer, e.data);
       const m = parse(e.data);
-      if (m !== undefined) this.session.receive(this.peer, m);
+      if (m !== undefined) this.session.receive(this.peer, m, e.data.length);
     };
   }
 
@@ -372,24 +377,25 @@ class Link {
 
   send(msg) {
     if (this.mode === 'closed') return;
-    const s = JSON.stringify(msg);
-    if (s.length <= PART) {
-      this.sendText(s);
-      return;
-    }
-    const id = ++this.session.parts,
-      n = Math.ceil(s.length / PART);
-    for (let i = 0; i < n; i++) this.sendText(JSON.stringify({ _part: id, i, n, s: s.slice(i * PART, (i + 1) * PART) }));
+    this.sendEncoded(JSON.stringify(msg));
   }
 
-  sendText(s) {
-    if (this.mode === 'direct' && this.dc?.readyState === 'open')
+  sendEncoded(text) {
+    if (text.length <= PART) return this.sendText(text);
+    const id = ++this.session.parts;
+    const count = Math.ceil(text.length / PART);
+    for (let i = 0; i < count; i++) this.sendText(JSON.stringify({ _part: id, i, n: count, s: text.slice(i * PART, (i + 1) * PART) }));
+  }
+
+  sendText(text) {
+    if (this.mode === 'closed') return;
+    if (this.mode === 'direct' && this.dc?.readyState === 'open' && !this.session.transfers.has(this.peer))
       try {
-        this.dc.send(s);
+        this.dc.send(text);
       } catch (e) {
         console.warn('[net] send', e);
       }
-    else this.session.out({ t: 'to', to: this.peer, d: { m: s } });
+    else this.session.transfers.send(this.peer, text);
   }
 
   close() {
@@ -403,9 +409,37 @@ class Link {
 }
 
 export class NetSession extends Emitter {
+  #access = null;
+  #token = null;
+
+  async protect(gameId, password) {
+    if (password) this.#access = await protectRoom(gameId, password);
+  }
+
+  get locked() {
+    return !!this.#access;
+  }
+
+  passwordAccepted(peer, message) {
+    if (!this.#access || this.admitted.has(peer)) return true;
+    if ((this.tries.get(peer) || 0) >= PASSWORD_TRIES) return false;
+    if (this.#access.waiting(peer) && message.proof === undefined) {
+      this.#access.forget(peer);
+      this.askPassword(peer, true);
+      return false;
+    }
+    const result = this.#access.check(peer, message);
+    if (result.accepted) return true;
+    if (result.challenge) this.send(peer, { k: 'challenge', response: result.challenge });
+    else this.askPassword(peer, message.login !== undefined || message.proof !== undefined);
+    return false;
+  }
+
   constructor() {
     super();
     this.links = new Map();
+    this.transfers = new RelayQueue(this);
+    this.relayGroups = false;
     this.id = null;
     this.host = false;
     this.parts = 0;
@@ -419,7 +453,13 @@ export class NetSession extends Emitter {
   connect(gameId, { host, name, gated = false }) {
     this.host = !!host;
     this.gated = this.host && !!gated;
+    if (typeof gameId !== 'string' || !/^[A-Za-z0-9_-]{6,32}$/.test(gameId)) throw new Error('Invalid game code.');
     this.gameId = gameId;
+    this.service = lobbyUrl();
+    const endpoint = new URL(this.service);
+    if (endpoint.protocol !== 'https:' && !(endpoint.protocol === 'http:' && LOCAL.test(endpoint.hostname)))
+      throw new Error('Multiplayer requires a secure lobby connection.');
+    if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash) throw new Error('Invalid lobby address.');
     this.name = name || 'Player';
     this.outbox = [];
     this.onHide = () => this.close();
@@ -428,34 +468,47 @@ export class NetSession extends Emitter {
   }
 
   open(resolve = null, reject = null) {
-    const base = lobbyUrl().replace(/^http/, 'ws') + '/lobby/' + this.gameId + '?name=' + encodeURIComponent(this.name);
-    const url =
-      base +
-      (this.token
-        ? '&resume=' + this.id + '&token=' + encodeURIComponent(this.token)
-        : this.host
-          ? '&role=host&owner=' + ownerKey(this.gameId)
-          : '&role=join');
-    const ws = (this.ws = new WebSocket(url));
-    ws.onmessage = e => {
-      const msg = JSON.parse(e.data);
-      if (msg.t === 'welcome') {
+    const base = this.service.replace(/^http/, 'ws') + '/session/' + this.gameId + '?name=' + encodeURIComponent(this.name);
+    const role = this.#token ? '&resume=' + this.id : this.host ? '&role=host' : '&role=join';
+    const socket = (this.ws = new WebSocket(base + role));
+    this.connected = false;
+    socket.onopen = () => {
+      if (this.ws !== socket || this.closing) return;
+      if (this.#token) socket.send(JSON.stringify({ t: 'credentials', token: this.#token }));
+      else if (this.host) socket.send(JSON.stringify({ t: 'credentials', owner: ownerKey(this.gameId, this.service), gated: this.gated }));
+    };
+    socket.onmessage = event => {
+      if (this.ws !== socket || this.closing) return;
+      const msg = parse(event.data);
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.t === 'welcome' && !this.connected) {
         const first = this.id === null;
+        this.connected = true;
         this.id = msg.id;
-        this.token = msg.token;
+        this.relayGroups = this.host && msg.relayGroups === true;
+        this.#token = msg.token;
         this.retries = 0;
         this.ping?.stop();
-        this.ping = ticker(PING_EVERY, () => ws.readyState === 1 && ws.send('{"t":"ping"}'));
-        for (const m of this.outbox.splice(0)) ws.send(JSON.stringify(m));
+        this.renewAt = Date.now() + RENEW_AFTER;
+        this.ping = ticker(PING_EVERY, () => {
+          if (socket.readyState !== 1) return;
+          socket.send(Date.now() >= this.renewAt ? '{"t":"renew"}' : '{"t":"ping"}');
+        });
+        for (const message of this.outbox.splice(0)) socket.send(JSON.stringify(message));
+        this.transfers.flush();
         if (first) {
           if (!this.host) this.links.set(0, new Link(this, 0, false));
           this.emit('open', this.id);
           resolve?.(this.id);
         } else this.emit('back');
-      } else this.control(msg);
+      } else if (this.connected && msg.t === 'renewed') {
+        this.#token = msg.token;
+        this.renewAt = Date.now() + RENEW_AFTER;
+      } else if (this.connected) this.control(msg);
     };
-    ws.onclose = e => {
-      if (this.ws !== ws) return;
+    socket.onclose = e => {
+      if (this.ws !== socket) return;
+      this.connected = false;
       this.ping?.stop();
       this.ping = null;
       if (this.id === null) {
@@ -463,7 +516,12 @@ export class NetSession extends Emitter {
         return;
       }
       if (this.closing) return;
-      if (e.code === 4004 || e.code === 4000 || e.code === 4003) {
+      if (e.code === 4012) {
+        this.close();
+        this.emit('closed', 'Multiplayer relay capacity exceeded');
+        return;
+      }
+      if (e.code === 4004 || e.code === 4000 || e.code === 4003 || e.code === 4005) {
         this.roomGone();
         return;
       }
@@ -473,11 +531,11 @@ export class NetSession extends Emitter {
         if (!this.closing) this.open();
       }, wait);
     };
-    ws.onerror = () => {};
+    socket.onerror = () => {};
   }
 
   out(m) {
-    if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(m));
+    if (this.connected && this.ws?.readyState === 1) this.ws.send(JSON.stringify(m));
     else if (this.outbox) this.outbox.push(m);
   }
 
@@ -501,6 +559,7 @@ export class NetSession extends Emitter {
       return;
     }
     this.closing = true;
+    this.transfers.clear();
     this.emit('closed', 'host left');
   }
 
@@ -528,7 +587,7 @@ export class NetSession extends Emitter {
       } else if (d.relay) link.forceRelay();
       else if (typeof d.m === 'string') {
         const m = parse(d.m);
-        if (m !== undefined) this.receive(msg.from, m);
+        if (m !== undefined) this.receive(msg.from, m, d.m.length);
       }
     }
   }
@@ -540,7 +599,7 @@ export class NetSession extends Emitter {
     this.emit('bytes', from, buf);
   }
 
-  receive(from, msg) {
+  receive(from, msg, wireLength) {
     if (from === 0) this.heardHost = performance.now();
     if (this.gated && !this.admitted.has(from) && (!msg || msg._part !== undefined || msg.k !== 'hello')) return;
     if (msg && msg._part !== undefined) {
@@ -581,10 +640,11 @@ export class NetSession extends Emitter {
       got.at = now;
       if (++got.have < n) return;
       this.pieces.delete(key);
+      wireLength = got.size;
       msg = parse(got.s.join(''));
       if (msg === undefined) return;
     }
-    this.emit('message', from, msg);
+    this.emit('message', from, msg, wireLength);
   }
 
   lost(peer) {
@@ -593,9 +653,11 @@ export class NetSession extends Emitter {
     link.close();
     this.links.delete(peer);
     this.leftLobby.delete(peer);
-    for (const k of [...this.pieces.keys()]) if (k.startsWith(peer + ':')) this.pieces.delete(k);
+    this.transfers.remove(peer);
+    for (const key of this.pieces.keys()) if (key.startsWith(peer + ':')) this.pieces.delete(key);
     this.admitted.delete(peer);
     this.tries.delete(peer);
+    this.#access?.forget(peer);
     clearTimeout(this.waits.get(peer));
     this.waits.delete(peer);
     if (this.host) this.emit('leave', peer);
@@ -614,13 +676,29 @@ export class NetSession extends Emitter {
   sendBytes(peer, bytes, text) {
     this.links.get(peer)?.sendBytes(bytes, text);
   }
-  broadcast(msg, except = null) {
-    for (const [p, l] of this.links) if (p !== except && (!this.gated || this.admitted.has(p))) l.send(msg);
+  broadcast(message, except = null) {
+    // Only group live relay links. A queued transfer must finish before the next order for that peer.
+    const group = this.relayGroups && this.connected && this.ws?.readyState === 1;
+    let text, recipients;
+    for (const [peer, link] of this.links) {
+      if (peer === except || (this.gated && !this.admitted.has(peer)) || link.mode === 'closed') continue;
+      if (!group) {
+        link.send(message);
+        continue;
+      }
+      text ??= JSON.stringify(message);
+      if (text.length <= PART && link.mode === 'relay' && !this.transfers.has(peer)) {
+        (recipients ||= []).push(peer);
+      } else link.sendEncoded(text);
+    }
+    if (recipients) this.out({ t: 'to', to: recipients.length === 1 ? recipients[0] : recipients, d: { m: text } });
   }
 
   // the host let this peer in (right game, right password, a seat): from now on it hears and is heard
   admit(peer) {
     if (!this.links.has(peer)) return;
+    if (this.gated) this.out({ t: 'admit', id: peer });
+    this.#access?.forget(peer);
     this.admitted.add(peer);
     clearTimeout(this.waits.get(peer));
     this.waits.delete(peer);
@@ -628,9 +706,9 @@ export class NetSession extends Emitter {
   }
 
   askPassword(peer, wrong) {
-    const n = (this.tries.get(peer) || 0) + (wrong ? 1 : 0);
-    this.tries.set(peer, n);
-    if (n < PASSWORD_TRIES) return this.send(peer, { k: 'password', wrong });
+    const attempts = (this.tries.get(peer) || 0) + (wrong ? 1 : 0);
+    this.tries.set(peer, attempts);
+    if (attempts < PASSWORD_TRIES) return this.send(peer, { k: 'password', wrong });
     this.send(peer, { k: 'refuse', why: 'The password was wrong too many times.' });
     setTimeout(() => this.kick(peer), 300);
   }
@@ -641,7 +719,7 @@ export class NetSession extends Emitter {
   }
 
   setListing(meta) {
-    this.ws?.readyState === 1 && this.ws.send(JSON.stringify({ t: 'meta', meta }));
+    if (this.connected && this.ws?.readyState === 1) this.ws.send(JSON.stringify({ t: 'meta', meta }));
   }
 
   kick(peer) {
@@ -658,6 +736,8 @@ export class NetSession extends Emitter {
 
   close() {
     clearInterval(this.roomlessTimer);
+    this.#access = null;
+    this.#token = null;
     if (this.closing && !this.links.size) return;
     this.closing = true;
     this.ping?.stop();
@@ -665,6 +745,8 @@ export class NetSession extends Emitter {
     if (this.onHide) removeEventListener('pagehide', this.onHide);
     for (const l of this.links.values()) l.close();
     this.links.clear();
+    this.transfers.clear();
+    this.pieces.clear();
     for (const t of this.waits.values()) clearTimeout(t);
     this.waits.clear();
     try {

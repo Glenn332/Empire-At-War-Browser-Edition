@@ -18,13 +18,33 @@ const keyOf = path => String(path).replace(/[\\/]+/g, '\\').toUpperCase();
 
 const cache = new Map();
 
+// Files the page hands out itself, ahead of the mods and the game: a bonus mission's own plots and scripts. A worker
+// reads them through the page (see spacemirror's answerFile).
+const provided = new Map();
+const uncache = k => {
+  for (const c of [...cache.keys()]) if (keyOf(c.split('|')[0]) === k) cache.delete(c);
+};
+export function provideFile(path, text) {
+  const k = keyOf(path);
+  provided.set(k, new TextEncoder().encode(text).buffer);
+  uncache(k);
+}
+export function clearProvided() {
+  for (const k of provided.keys()) uncache(k);
+  provided.clear();
+}
+export const providedFile = k => provided.get(k);
+export const hasProvided = () => provided.size > 0;
+
 const there = r => r.ok && r.status !== 204;
 
 const base = () => globalThis.SWR_BASE || '';
 
-const GAME = expansion() ? '' : 'game=eaw';
+// The battle worker receives its edition after imports, before its first asset request.
+const pageEdition = typeof window !== 'undefined' ? expansion() : null;
+const gameQuery = (prefix = '') => (pageEdition ?? expansion()) ? '' : prefix + 'game=eaw';
 function url(path, language) {
-  const q = [language === undefined ? '' : 'language=' + language, GAME].filter(Boolean).join('&');
+  const q = [language === undefined ? '' : 'language=' + language, gameQuery()].filter(Boolean).join('&');
   return base() + 'asset/' + String(path).replace(/[\\/]+/g, '/').split('/').map(encodeURIComponent).join('/') + (q ? '?' + q : '');
 }
 
@@ -97,7 +117,10 @@ export function fetchBinary(path, { language, keep = true } = {}) {
   let p = cache.get(key);
   if (!p) {
     const own = () => fetchOff(url(path, language));
-    p = overlay.then(o => (o ? o.read(keyOf(path), language) : undefined)).then(b => (b !== undefined ? b : own()));
+    const mine = provided.get(keyOf(path));
+    p = mine
+      ? Promise.resolve(mine)
+      : overlay.then(o => (o ? o.read(keyOf(path), language) : undefined)).then(b => (b !== undefined ? b : own()));
     cache.set(key, p);
     open.add(path);
     p.finally(() => open.delete(path)).catch(() => {});
@@ -181,7 +204,7 @@ export async function modInfo(path) {
   const o = await overlay,
     mine = o ? await o.infoFor(keyOf(path)) : undefined;
   if (mine !== undefined) return mine;
-  const r = await fetch(base() + 'api/modinfo?key=' + encodeURIComponent(keyOf(path)) + (GAME ? '&' + GAME : '')).catch(() => null);
+  const r = await fetch(base() + 'api/modinfo?key=' + encodeURIComponent(keyOf(path)) + gameQuery('&')).catch(() => null);
   return r && there(r) ? r.json().catch(() => null) : null;
 }
 export const modRank = path => overlay.then(o => (o ? o.rank(keyOf(path)) : -1));
@@ -190,8 +213,15 @@ export const fromInstall = () => overlay.then(o => !!(o && o.whole));
 export async function findFiles(regex) {
   const o = await overlay;
   if (o && o.whole) return o.find(regex, []);
-  const list = await fetch(base() + 'api/find?q=' + encodeURIComponent(regex) + (GAME ? '&' + GAME : '')).then(r => r.json());
+  const list = await fetch(base() + 'api/find?q=' + encodeURIComponent(regex) + gameQuery('&')).then(r => r.json());
   return o ? o.find(regex, list) : list;
+}
+
+// AI goals and Lua plans run in discovery order. Only search the mounted Data tree:
+// a nested copy of a Scripts or XML folder must not change the simulation on one peer.
+export async function simulationFiles(pattern) {
+  const paths = await findFiles('^DATA\\\\' + pattern).catch(() => []);
+  return paths.sort();
 }
 
 export class ChunkReader {
@@ -243,4 +273,23 @@ export class ChunkReader {
     for (let i = 0; i < n; i++) o.push(this.dv.getFloat32(p + i * 4, true));
     return o;
   }
+}
+
+export async function answerWorkerFile(worker, request) {
+  let result;
+  try {
+    const overlay = await pageOverlay();
+    // files the page provides itself (a bonus mission's) go first; without a mod folder the thread reads the rest itself
+    const mine = request.op === 'read' || request.op === 'readGame' ? providedFile(request.args[0]) : undefined;
+    if (request.op === 'meta') result = overlay ? { names: overlay.names, whole: !!overlay.whole } : hasProvided() ? { names: [], whole: false } : null;
+    else if (mine) result = mine;
+    else if (overlay) result = await overlay[request.op](...request.args);
+    else if (request.op === 'rank') result = -1;
+    else if (request.op === 'find') result = request.args[1] || [];
+  } catch (error) {
+    console.warn('worker file', request.op, request.args && request.args[0], error);
+  }
+  if (result instanceof ArrayBuffer) result = result.slice(0);
+  else if (ArrayBuffer.isView(result)) result = result.slice().buffer;
+  worker.postMessage({ k: 'vfsr', id: request.id, result }, result instanceof ArrayBuffer ? [result] : []);
 }

@@ -330,9 +330,9 @@ const records = new Uint8Array(buf, 0, len);
     losingTeamBonus: 'a place-holder', checkOverrun: 'a place-holder', checkVictory: 'a place-holder',
     updateSquad: 'a place-holder', arrivalFire: 'a place-holder', updateUnit: 'a place-holder',
     fireAlt: "the host fires a pilot's", aiAltFire: "the host flies the AI's craft", checkPending: "the host's orders",
-    fireHardpoint: "only a craft no pilot flies fires its hardpoints this way (updateFighterHardpoints)",
+    fireHardpoint: "only a craft no pilot flies fires its hardpoints this way (sfFighterHardpoints)",
     dogfight: 'not with the flight AI on, as in every Starfighter battle',
-    firePlainFighter: 'only in a plain RTS battle, never a Starfighter one',
+    fireFighterWeapons: 'only in a plain RTS battle, never a Starfighter one',
     pilotHandoverDue: "the host's: its list is filled by kill, which the copy never runs",
     trackStep: "the host's: a tracking missile is sent as a homing shot, and the copy's have no `track`"
   };

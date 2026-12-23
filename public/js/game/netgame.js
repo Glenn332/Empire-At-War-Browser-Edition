@@ -1,4 +1,7 @@
+import { monitorConnection } from './connectionquality.js';
 import { db } from '../gamedata.js';
+import { validMatchSetup } from './matchdata.js';
+import { acceptsOrder } from './netorders.js';
 import { execute } from './commands.js';
 import { simRandomState, simRandomDraws } from './simrandom.js';
 import { unitHash, unitDetail, compareReports, galaxyDetail, compareGalaxyReports } from './desyncreport.js';
@@ -29,21 +32,72 @@ const MAX_CMD_CHARS = 32768,
   // a battle report lists every surviving unit and structure, so it may be much larger than an order
   MAX_RESULT_CHARS = 1 << 21;
 const REPORT_WAIT = 15000;
+// A battle waiting for a player who has not finished loading: after this long the host may go on without them (the
+// computer takes their side, as when a player leaves). Straight away when their battle could not start at all.
+export const LOAD_SKIP_MS = 60000;
+// how often a loading machine tells the others how far it got
+const BEACON_MS = 2000;
+// a waiting machine says it has heard nothing from a player after this long
+const LOAD_QUIET_MS = 10000;
 // A turn from the host is taken only in the shape the host sends: a turn number not run yet and not far ahead, and a
 // list of [player, order] pairs of sane length. Anything else is dropped (the game then waits for a real turn), so a
 // bad host can stall a game but not break a player's loop or fill their memory with turns.
 const TURNS_AHEAD = 1024,
   MAX_TURN_LIST = 8192;
-export function turnShape(m, now) {
+export function turnShape(m, now, lock = null) {
   if (!Number.isInteger(m.n) || m.n < now || m.n > now + TURNS_AHEAD) return false;
   const cmds = m.cmds;
   if (!Array.isArray(cmds) || cmds.length > MAX_TURN_LIST) return false;
-  for (const e of cmds)
-    if (!Array.isArray(e) || e.length !== 2 || !Number.isInteger(e[0]) || !e[1] || typeof e[1] !== 'object' || Array.isArray(e[1]) || typeof e[1].c !== 'string')
-      return false;
+  for (const entry of cmds) {
+    if (!Array.isArray(entry) || entry.length !== 2 || !Number.isInteger(entry[0])) return false;
+    const command = entry[1];
+    if (!command || typeof command !== 'object' || Array.isArray(command) || typeof command.c !== 'string') return false;
+    if (lock && !acceptsOrder(lock, entry[0], command)) return false;
+  }
   return true;
 }
-const TAGGED = new Set(['cmd', 'loaded', 'go', 'turn', 'ack', 'desync', 'resume']);
+const TAGGED = new Set(['cmd', 'loaded', 'go', 'turn', 'ack', 'desync', 'resume', 'leftout', 'spectatorDone']);
+// While a multiplayer battle loads, each machine tells the others which loading step it is on (a joiner the host, the
+// host everyone), until its battle begins. The host can then tell a player still loading from one that is gone or
+// whose battle failed to start, and the players can see what the host is doing.
+export function loadBeacon(net, stage = loadStage) {
+  if (!net?.session) return () => {};
+  const say = () => {
+    const now = stage() || {},
+      m = { k: 'loading', stage: String(now.stage || '').slice(0, 64) };
+    if (now.failed) m.failed = true;
+    try {
+      if (net.me === 0) net.session.broadcast(m);
+      else net.session.send(0, m);
+    } catch {}
+  };
+  say();
+  const timer = setInterval(say, BEACON_MS);
+  return () => clearInterval(timer);
+}
+// The loading screen's words for a lockstep's waitInfo().
+export function waitText(info) {
+  if (!info) return '';
+  if (info.leftOut)
+    return 'The host went on without you.' + (info.campaign ? ' You are back in the galaxy once the battle is over.' : '');
+  if (info.lost) return 'The connection to the host was lost.';
+  if (!info.pending.length) return '';
+  const one = e =>
+    e.failed
+      ? `${e.name} (the battle could not start on their machine)`
+      : e.quiet * 1000 >= LOAD_QUIET_MS
+        ? `${e.name} (no word for ${e.quiet} s)`
+        : `${e.name}${e.stage ? ` (${e.stage.toLowerCase()})` : ''}`;
+  let text = 'Waiting for ' + info.pending.map(one).join(', ');
+  const left = Math.ceil(LOAD_SKIP_MS / 1000) - info.waited;
+  if (info.host && !info.canSkip && info.waited >= 10 && left > 0) text += `. You can go on without them in ${left} s.`;
+  return text;
+}
+function loadStage() {
+  const g = globalThis;
+  return { stage: g.loadLog?.at?.(-1)?.[1] || '', failed: !!g.loadFailed };
+}
+
 // an order as a peer receives it: plain data made in this window
 export function wireCopy(cmd) {
   if (!cmd || typeof cmd !== 'object') return cmd;
@@ -114,12 +168,17 @@ export class Lockstep {
     this.peers = [...new Set([...this.playerOf.keys(), ...(net.spectators || [])])].filter(p => p !== 0);
     this.gone = new Set(net.gone || []);
     this.hostPlayer = this.playerOf.get(0) ?? -1;
+    this.playing = new Set(this.playerOf.values());
+    this.galactic = game.galactic === true || game.setup.mode === 'galactic';
+    this.cheatsEnabled = game.setup.cheats === true;
+    this.turnUsage = new Map();
     this.watchers = (net.spectators || []).filter(p => !this.playerOf.has(p));
     this.watcherNames = new Map(this.watchers.map((p, i) => [p, game.setup.spectatorNames?.[i] || 'Spectator']));
     this.myChat = this.chatId(this.me);
     this.resumed = -1;
     this.pausedAt = -1;
-    this.onMessage = this.session.on('message', (from, m) => this.receive(from, m));
+    this.pausePending = false;
+    this.onMessage = this.session.on('message', (from, message, wireLength) => this.receive(from, message, wireLength));
     this.offLeave = this.session.on('leave', peer => this.dropped(peer));
     this.offClosed = this.session.on('closed', why => {
       if (!this.game.over)
@@ -143,6 +202,19 @@ export class Lockstep {
         for (const p of this.peers) if (!this.gone.has(p)) this.session.send(p, { k: 'ping', t });
       } else this.session.send(0, { k: 'ping', t });
     }, 2000);
+    // what each machine last said while loading: { at, stage, failed }
+    this.heardAt = new Map();
+    if (!game.galactic) this.connectionNow();
+  }
+
+  // A battle starts on a connection that may already have changed: a player the host lost while this battle was still
+  // loading left before this lockstep was listening, and a joiner may already have lost the host.
+  connectionNow() {
+    const lobby = this.session.raw || this.session;
+    if (!(lobby?.links instanceof Map)) return;
+    if (this.host) {
+      for (const p of this.peers) if (!lobby.links.has(p)) this.dropped(p);
+    } else if (!lobby.links.has(0) || (lobby.closing && !lobby.roomless)) this.lost = true;
   }
 
   tx(peer, m) {
@@ -152,14 +224,22 @@ export class Lockstep {
     this.session.broadcast({ ...m, e: this.epoch });
   }
 
+  get authoritative() {
+    return !!(this.campaignStream || this.tacticalStream);
+  }
+
   close() {
     this.closed = true;
+    this.connection?.close();
+    this.tacticalStream?.close();
+    this.game.stopBeacon?.();
     clearTimeout(this.reportTimer);
     this.onMessage?.();
     this.offLeave?.();
     this.offClosed?.();
     clearInterval(this.pinger);
     clearInterval(this.loadedTimer);
+    clearInterval(this.waitTimer);
   }
 
   frame(owed, limit, extra, stepMs = 0) {
@@ -205,19 +285,24 @@ export class Lockstep {
   }
 
   ready() {
+    this.spaceUnavailable ||= !!this.game.orbitalRTS?.failed;
     return new Promise(done => {
       if (this.started) {
         done();
         return;
       }
       this.go = done;
+      this.waitSince = performance.now();
+      clearInterval(this.waitTimer);
+      this.waitTimer = setInterval(() => this.showWait(), 1000);
       if (this.host) {
         this.loaded.add(0);
         this.checkLoaded();
+        if (!this.started) this.showWait();
         return;
       }
       const say = () => {
-        if (!this.started) this.tx(0, { k: 'loaded' });
+        if (!this.started && !this.leftOut) this.tx(0, { k: 'loaded', spaceUnavailable: this.spaceUnavailable });
         else clearInterval(this.loadedTimer);
       };
       say();
@@ -227,34 +312,133 @@ export class Lockstep {
 
   checkLoaded() {
     if (this.started || !this.go || !this.peers.every(p => this.loaded.has(p) || this.gone.has(p))) return;
-    this.bc({ k: 'go' });
+    this.bc({ k: 'go', spaceUnavailable: this.spaceUnavailable });
     this.begin();
   }
   begin() {
     if (this.started) return;
     this.started = true;
+    if (!this.host && this.authoritative && typeof document !== 'undefined') this.connection = monitorConnection(this);
     clearInterval(this.loadedTimer);
+    clearInterval(this.waitTimer);
+    this.game.loadWait?.(null);
+    this.game.stopBeacon?.();
     this.go?.();
     if (this.host && this.net.speed && this.net.speed !== 1 && this.net.sessionSpeed === undefined) this.setSpeed(this.net.speed);
   }
 
-  // The host runs its own order from a JSON copy, exactly as its peers get it over the wire. That also keeps the order
-  // log from holding objects made in a battle window that has closed: any one of them keeps that whole window alive.
-  command(cmd) {
-    if (this.host) this.collected.push([this.hostPlayer, wireCopy(cmd)]);
-    else this.tx(0, { k: 'cmd', cmd });
+  // Who this machine is still waiting for before the battle can begin, and what each last said.
+  waitInfo() {
+    const now = performance.now(),
+      waited = now - (this.waitSince ?? now),
+      name = p =>
+        p === 0 && !this.host
+          ? this.player(this.hostPlayer)?.name || 'the host'
+          : this.watcherNames.get(p) || this.player(this.playerOf.get(p))?.name || 'a player';
+    const ids = this.host ? this.peers.filter(p => !this.loaded.has(p) && !this.gone.has(p)) : this.leftOut || this.lost ? [] : [0];
+    const pending = ids.map(p => {
+      const h = this.heardAt.get(p);
+      return { peer: p, name: name(p), stage: h?.stage || '', quiet: Math.round((h ? now - h.at : waited) / 1000), failed: !!h?.failed };
+    });
+    return {
+      host: this.host,
+      waited: Math.round(waited / 1000),
+      pending,
+      lost: !this.host && !!this.lost,
+      leftOut: !!this.leftOut,
+      campaign: !!this.game.setup?.campaign,
+      canSkip: this.host && !this.game.galactic && pending.length > 0 && (waited >= LOAD_SKIP_MS || pending.some(e => e.failed))
+    };
   }
 
-  receive(from, m) {
+  // the loading screen's line about who the battle waits for
+  showWait() {
+    if (this.started || this.closed) return;
+    const info = this.waitInfo();
+    this.game.loadWait?.(info, info.canSkip ? () => this.skipWaiting() : null);
+  }
+
+  // The host goes on without the players that have not loaded: each is let go as if they had left (the computer takes
+  // their side, or their partner plays it on), and told so.
+  skipWaiting() {
+    if (!this.host || this.started) return;
+    for (const { peer, name } of this.waitInfo().pending) {
+      this.tx(peer, { k: 'leftout' });
+      console.warn('[lockstep] going on without', name, 'who had not finished loading');
+      this.dropped(peer);
+    }
+  }
+
+  // The host runs its own order from a JSON copy, exactly as its peers get it over the wire. That also keeps the order
+  // log from holding objects made in a battle window that has closed: any one of them keeps that whole window alive.
+  command(command) {
+    if (this.tacticalStream?.view.order) command = this.tacticalStream.view.order(command);
+    if (!this.host) return this.tx(0, { k: 'cmd', cmd: command });
+    const copy = wireCopy(command);
+    if (acceptsOrder(this, this.hostPlayer, copy)) this.collected.push([this.hostPlayer, copy]);
+  }
+
+  collectOrder(player, command, wireLength) {
+    let usage = this.turnUsage.get(player);
+    if (usage?.count >= MAX_TURN_CMDS || !command || typeof command !== 'object') return;
+    const report = command.c === 'result';
+    if (report && (usage?.report || this.game.mpBattles?.current?.id !== command.id)) return;
+    // The decoded frame length already bounds its order. Only measure the exact order near a limit
+    // or when a local transport did not provide a frame length.
+    const limit = report ? MAX_RESULT_CHARS : MAX_CMD_CHARS;
+    // A normal frame adds only a small envelope. Avoid walking huge selections before the size check.
+    if (wireLength > limit * 2) return;
+    if (!acceptsOrder(this, player, command, true)) return;
+    let size = wireLength;
+    if (!Number.isSafeInteger(size) || size <= 0 || size > limit || (!report && (usage?.exact || (usage?.characters || 0) + size > MAX_TURN_CHARS))) {
+      try {
+        size = JSON.stringify(command).length;
+        if (!report && usage && !usage.exact && usage.characters + size > MAX_TURN_CHARS) {
+          usage.exact = true;
+          usage.characters = 0;
+          for (const [sender, order] of this.collected)
+            if (sender === player && order.c !== 'result') usage.characters += JSON.stringify(order).length;
+        }
+      } catch {
+        return;
+      }
+      if (size > limit) return;
+    }
+    if (!usage) this.turnUsage.set(player, (usage = { count: 0, characters: 0, report: false, exact: false }));
+    if (report) usage.report = true;
+    else {
+      if (usage.characters + size > MAX_TURN_CHARS) return;
+      usage.characters += size;
+    }
+    usage.count++;
+    this.collected.push([player, command]);
+  }
+
+  receive(from, m, wireLength) {
     if (!m || typeof m !== 'object' || typeof m.k !== 'string') return;
-    // the host hears only the players and spectators of this game
-    if (this.host && !this.peers.includes(from)) return;
+    if (this.host ? !this.peers.includes(from) : from !== 0) return;
+    if (!this.started) {
+      const h = this.heardAt.get(from) || { stage: '', failed: false };
+      h.at = performance.now();
+      if (m.k === 'loading') {
+        h.stage = typeof m.stage === 'string' ? m.stage.slice(0, 64) : '';
+        h.failed = m.failed === true;
+      }
+      this.heardAt.set(from, h);
+      if (m.k === 'loading') return;
+    } else if (m.k === 'loading') return;
+    if (this.connection) this.connection.heard(performance.now());
     if (m.k === 'ping') {
-      this.session.send(from, { k: 'pong', t: m.t });
+      if (this.host && m.probe === true && Number.isFinite(m.t)) {
+        const reply = { k: 'pong', probe: true, t: m.t };
+        if (this.session.sendFast) this.session.sendFast(from, reply);
+        else this.session.send(from, reply);
+      } else this.session.send(from, { k: 'pong', t: m.t });
       return;
     }
     if (m.k === 'pong') {
-      if (Number.isFinite(m.t)) this.stalls.ping(from, performance.now() - m.t);
+      if (m.probe === true) this.connection?.echo(m.t, performance.now());
+      else if (Number.isFinite(m.t)) this.stalls.ping(from, performance.now() - m.t);
       return;
     }
     if (m.k === 'stallq') {
@@ -279,54 +463,90 @@ export class Lockstep {
       return;
     }
     if (TAGGED.has(m.k) && (m.e | 0) !== this.epoch) return;
+    if (this.tacticalStream && m.k.startsWith('battle')) {
+      if (m.e === this.epoch && !this.gone.has(from)) this.tacticalStream.receive(from, m);
+      return;
+    }
+    if (this.campaignStream && m.k.startsWith('campaign')) {
+      if (m.e === this.epoch && !this.gone.has(from)) this.campaignStream.receive(from, m);
+      return;
+    }
     if (this.host) {
       const pid = this.playerOf.get(from);
-      if (m.k === 'cmd' && pid !== undefined && !this.gone.has(from) && m.cmd && typeof m.cmd.c === 'string') {
-        // a peer flooding orders could stall every machine: keep a turn's worth that a person could give, of a sane size
-        const size = JSON.stringify(m.cmd).length,
-          result = m.cmd.c === 'result',
-          used = (this.turnChars ||= new Map()).get(pid) || 0;
-        if (
-          this.collected.filter(([p]) => p === pid).length < MAX_TURN_CMDS &&
-          size <= (result ? MAX_RESULT_CHARS : MAX_CMD_CHARS) &&
-          (result || used + size <= MAX_TURN_CHARS)
-        ) {
-          if (!result) this.turnChars.set(pid, used + size);
-          this.collected.push([pid, m.cmd]);
-        }
+      if (m.k === 'spectatorDone') {
+        if (this.started && !this.galactic && this.game.setup.campaign && this.watchers.includes(from)) this.dropped(from);
+        return;
       }
-      else if (m.k === 'loaded') {
+      if (m.k === 'cmd') {
+        if (pid !== undefined && !this.gone.has(from)) this.collectOrder(pid, m.cmd, wireLength);
+      } else if (m.k === 'loaded') {
+        // a player the battle went on without stays out of it: it would start from a turn long gone
+        if (this.gone.has(from)) {
+          this.tx(from, { k: 'leftout' });
+          return;
+        }
         this.loaded.add(from);
-        if (this.started) this.tx(from, { k: 'go' });
-        else this.checkLoaded();
+        if (this.started) this.tx(from, { k: 'go', spaceUnavailable: this.spaceUnavailable });
+        else {
+          if (this.game.orbitalRTS && m.spaceUnavailable) this.spaceUnavailable = true;
+          this.checkLoaded();
+        }
       } else if (m.k === 'chat' && this.chatId(from) !== undefined && (this.chatGate ||= rateGate(CHAT_BURST, CHAT_RATE))(from))
         this.chat(this.chatId(from), m.text, !!m.team);
-      else if (m.k === 'ack') {
+      else if (m.k === 'ack' && !this.authoritative) {
         // only a turn the host has issued, never backwards; only players' hashes can call a desync
         if (!Number.isInteger(m.n) || m.n > this.issued || m.n < (this.ackOf.get(from) ?? -1)) return;
         this.ackOf.set(from, m.n);
-        if (m.h !== undefined && pid !== undefined) this.heardHash(from, m.n, m.h);
+        if (m.h !== undefined && pid !== undefined) this.heardHash(from, m.n, m.h, m.battle);
       }
     } else {
-      if (m.k === 'turn') {
-        if (from === 0 && this.turns.size < TURNS_AHEAD && turnShape(m, Math.floor(this.tick / TURN))) this.turns.set(m.n, m.cmds);
+      if (m.k === 'turn' && !this.authoritative) {
+        if (this.turns.size < TURNS_AHEAD && !this.turns.has(m.n) && turnShape(m, Math.floor(this.tick / TURN), this))
+          this.turns.set(m.n, m.cmds);
       }
-      else if (m.k === 'go') this.begin();
+      else if (m.k === 'go') {
+        this.spaceUnavailable = !!m.spaceUnavailable;
+        if (!this.leftOut) this.begin();
+      } else if (m.k === 'leftout') {
+        if (from !== 0 || this.started || this.leftOut) return;
+        this.leftOut = true;
+        clearInterval(this.loadedTimer);
+        this.game.stopBeacon?.();
+        this.showWait();
+      }
       else if (m.k === 'desync') this.desync(m.n, !!m.alone);
-      else if (m.k === 'resume') this.lift(m.n);
+      else if (m.k === 'resume' && !this.authoritative) this.lift(m.n);
       else if (m.k === 'chat') this.game.chatLine?.(this.speaker(m.from), m.text, m.team, m.from === this.myChat);
     }
   }
 
-  // A player's hash for turn n. One that disagrees with the host's is held until the other players' hashes for that
-  // turn are in: a single player can't call a desync for everyone on its own word
-  heardHash(peer, n, h) {
+  // Compare the battle at the check itself. The host can finish a battle between
+  // computing the hash and receiving the acknowledgments for that turn.
+  recordBattleWait(peer, turn, battle) {
+    if (!this.galactic || !Number.isSafeInteger(battle) || battle <= 0) return;
+    const check = this.unitLog.find(entry => entry.n === turn);
+    if (battle > (check?.completedBattles || 0)) return;
+    const votes = this.heard.get(turn);
+    (votes.staleBattles ||= new Map()).set(peer, battle);
+  }
+
+  repeatedBattleWait(turn, peer) {
+    const battle = this.heard.get(turn)?.staleBattles?.get(peer);
+    return !!battle && this.heard.get(turn - HASH_EVERY)?.staleBattles?.get(peer) === battle;
+  }
+
+  // Wait for other players to weigh in before deciding whether to reload the campaign.
+  heardHash(peer, n, h, battle) {
     const ours = this.hashes.get(n);
-    if (ours === undefined || this.desynced || this.doubted?.has(peer)) return;
+    if (ours === undefined || this.desynced || (!this.galactic && this.doubted?.has(peer))) return;
     const turn = (this.heard ||= new Map()).get(n) || { agree: new Set(), differ: new Set(), timer: 0 };
     this.heard.set(n, turn);
-    if (this.heard.size > 16) for (const [k, t] of this.heard) if (k < n - 16 * HASH_EVERY && !t.timer) this.heard.delete(k);
+    if (turn.done || turn.agree.has(peer) || turn.differ.has(peer)) return;
+    if (this.heard.size > 16)
+      for (const [check, votes] of this.heard)
+        if (check < n - 16 * HASH_EVERY && (!votes.timer || votes.done)) this.heard.delete(check);
     (h === ours ? turn.agree : turn.differ).add(peer);
+    if (h !== ours && Number.isInteger(h)) this.recordBattleWait(peer, n, battle);
     if (!turn.differ.size) return;
     const players = this.peers.filter(p => this.playerOf.has(p) && !this.gone.has(p));
     if (players.every(p => turn.agree.has(p) || turn.differ.has(p))) this.judge(n);
@@ -339,17 +559,30 @@ export class Lockstep {
     turn.done = true;
     clearTimeout(turn.timer);
     if (this.desynced || !turn.differ.size) return;
-    const counts = (this.game.setup.peerDesyncs ||= {}),
-      alone = [...turn.differ].filter(p => turn.agree.size > 0 || (counts[p] || 0) >= PEER_DESYNCS);
-    for (const p of alone) {
-      // another player agrees with the host, or this one has called too many already: it drifted on its own
-      if ((this.doubted ||= new Set()).has(p)) continue;
-      this.doubted.add(p);
-      this.tx(p, { k: 'desync', n, alone: 1 });
-      console.warn('[lockstep] player', p, 'disagrees with the others at turn', n);
+    // Different campaign players can fall behind at different battles. Keep comparing
+    // isolated players so two independent mismatches at the same check can trigger recovery.
+    const counts = (this.game.setup.peerDesyncs ||= {});
+    const eligible = new Set([...turn.differ].filter(peer => !this.gone.has(peer) && (counts[peer] || 0) < PEER_DESYNCS));
+    // A client still waiting in a completed battle cannot catch up by running more
+    // turns. Allow one such recovery per campaign, within the usual reload limits.
+    const stranded =
+      this.galactic &&
+      eligible.size === 1 &&
+      turn.agree.size > 0 &&
+      !this.game.setup.recoveredBattleWait &&
+      this.repeatedBattleWait(n, [...eligible][0]) &&
+      this.canResync();
+    if (stranded) this.game.setup.recoveredBattleWait = true;
+    const confirmed = this.galactic && (eligible.size >= 2 || stranded);
+    const alone = [...turn.differ].filter(peer => (!confirmed && turn.agree.size > 0) || !eligible.has(peer));
+    for (const peer of alone) {
+      if (this.gone.has(peer) || (this.doubted ||= new Set()).has(peer)) continue;
+      this.doubted.add(peer);
+      this.tx(peer, { k: 'desync', n, alone: 1 });
+      console.warn('[lockstep] player', peer, 'disagrees with the others at turn', n);
     }
     if (alone.length === turn.differ.size) return;
-    for (const p of turn.differ) counts[p] = (counts[p] || 0) + 1;
+    for (const peer of eligible) counts[peer] = (counts[peer] || 0) + 1;
     this.desynced = true;
     this.bc({ k: 'desync', n });
     this.desync(n);
@@ -372,7 +605,11 @@ export class Lockstep {
     if (this.game.paused) {
       this.bc({ k: 'resume', n: this.pausedAt });
       this.lift(this.pausedAt);
-    } else this.command({ c: 'pause' });
+    } else if (!this.pausePending) {
+      // Repeated presses before the scheduled turn must not pause the game again just after resume.
+      this.pausePending = true;
+      this.command({ c: 'pause' });
+    }
   }
   setSpeed(s) {
     if (!this.host && !this.game.anyoneSetsSpeed) {
@@ -383,7 +620,17 @@ export class Lockstep {
   }
   lift(n) {
     this.resumed = Math.max(this.resumed, n);
-    if (this.pausedAt <= this.resumed) this.game.paused = false;
+    if (this.game.userPaused && this.pausedAt <= this.resumed) this.applyPause(false);
+  }
+
+  applyPause(paused) {
+    this.pausePending = false;
+    this.game.paused = this.game.userPaused = paused;
+    this.game.networkPauseChanged?.(paused);
+    if (paused && !this.host) {
+      const name = this.net.hostName || this.watcherNames.get(0) || this.game.setup.players[this.hostPlayer]?.name;
+      this.game.message(name ? `The host (${name}) has paused the game.` : 'The host has paused the game.');
+    }
   }
 
   say(text, team) {
@@ -428,6 +675,7 @@ export class Lockstep {
   }
 
   waitingFor() {
+    if (this.authoritative) return [];
     if (!this.host) return [this.player(this.hostPlayer)?.name || 'the host'];
     const n = Math.floor(this.tick / TURN);
     return this.peers
@@ -437,7 +685,7 @@ export class Lockstep {
 
   // alone: only this player's battle drifted from the others'; nobody reloads for it
   desync(n, alone = false) {
-    if (alone) this.noResync = true;
+    this.isolated = alone;
     this.desynced = true;
     this.desyncAt ??= n;
     console.warn('[lockstep] desync at turn', n);
@@ -450,7 +698,7 @@ export class Lockstep {
     }
     const what = this.game.galactic ? 'galaxy' : 'battle';
     if (this.canResync()) {
-      this.game.message(`The ${what} has drifted apart between the players (turn ${n}). Everyone is put back on the host's battle…`, 'bad');
+      this.game.message(`The ${what} has drifted apart between the players (turn ${n}). Everyone will reload the host's ${what}…`, 'bad');
       if (this.host && !report) this.wantResync = true;
       return;
     }
@@ -477,9 +725,13 @@ export class Lockstep {
       saveP = M ? M.snapshotNow(g).catch(e => ({ failed: String(e.message || e) })) : null;
       if (g.galactic) {
         rec.galaxy = galaxyDetail(g);
+        rec.aiOrder = {
+          goals: [...(g.ai?.shared?.defs?.keys() || [])],
+          plans: [...(g.ai?.plans?.defs?.values() || [])].map(plan => plan.path)
+        };
         rec.rng = { draws: simRandomDraws(), state: simRandomState() };
         const k = this.unitLog.find(k => k.n === bad);
-        rec.record = k ? { ids: k.ids, hs: k.hs } : null;
+        rec.record = k ? { ids: k.ids, hs: k.hs, assignments: k.assignments } : null;
       } else if (g.mirror?.worker) diagP = g.mirror.diag(bad * TURN);
       else {
         rec.units = unitDetail(g.world);
@@ -504,13 +756,16 @@ export class Lockstep {
   async gotReport(from, packed, rec = null) {
     const R = this.reportFor;
     // only the peers this report asked, once each, before anything is unpacked
-    if (!R || (from !== 0 && (!R.peers.has(from) || R.got.has(from)))) return;
+    if (!R || R.done || (from !== 0 && (!R.peers.has(from) || R.requested?.has(from)))) return;
+    // Reserve this report before the first await so duplicate deliveries cannot unpack in parallel.
+    if (from !== 0) (R.requested ||= new Set()).add(from);
     try {
       if (!rec) rec = await (this.saveMod || (await import('./savegame.js'))).unpackSave(packed);
     } catch (e) {
       console.error('[lockstep] desync report from a player could not be read', e);
       return;
     }
+    if (this.reportFor !== R || R.done || !rec || rec.bad !== R.n || !Array.isArray(rec.orders)) return;
     if (from === 0) R.mine = rec;
     else if (R.peers.has(from)) R.got.set(from, rec);
     if (R.mine && [...R.peers].every(p => R.got.has(p) || this.gone.has(p))) this.finishReport();
@@ -548,7 +803,9 @@ export class Lockstep {
   }
 
   canResync() {
-    return !this.game.galactic && this.canRelaunch() && !this.noResync && (this.game.setup?.resyncs || 0) < MAX_RESYNCS;
+    // A campaign can queue recovery during combat. Only take the snapshot back on the map.
+    const available = this.galactic ? this.net.relaunch && !this.game.over : this.canRelaunch();
+    return !!available && !this.isolated && !this.noResync && (this.game.setup?.resyncs || 0) < MAX_RESYNCS;
   }
 
   // the game can be put back on a host snapshot: a skirmish battle that is still going, or a multiplayer galaxy
@@ -557,7 +814,8 @@ export class Lockstep {
     const g = this.game,
       s = g.setup || {};
     if (!this.net.relaunch || g.over) return false;
-    if (g.galactic) return !g.battle && !g.pendingBattle?.busy && !g.modeSuspended;
+    if (this.galactic)
+      return !g.noSave && !g.busy && !g.mpBattles?.current && !g.held && !g.story?.choices?.size && !g.ai?.goals?.selecting;
     return !!(g.world && !s.campaign && !s.linkedTactical);
   }
 
@@ -600,7 +858,7 @@ export class Lockstep {
   seatJoin(p, { peer, name }) {
     if (!p) return;
     const live = [...(p.peers || [p.peer])].filter(x => x !== undefined && x !== null && (x === 0 || (this.peers.includes(x) && !this.gone.has(x))));
-    if (p.human && live.length) p.peers = [...live, peer];
+    if (p.human && live.length) Object.assign(p, { peer: live[0], peers: [...live, peer] });
     else {
       Object.assign(p, { human: true, peer, name });
       delete p.peers;
@@ -628,20 +886,21 @@ export class Lockstep {
   }
 
   resyncFrom(from, m) {
-    if (this.host || from !== 0 || this.closed || !(m.to > this.epoch) || !this.net.relaunch || !m.save || !m.setup) return;
+    if (this.host || from !== 0 || this.closed || this.resyncing || m.to !== this.epoch + 1 || !this.net.relaunch || !m.save) return;
+    if (!validMatchSetup(m.setup, this.cheatsEnabled, this.game.setup, this.me)) return this.giveUp();
     this.resyncing = true;
     if (typeof m.report === 'string' && m.report) this.showReport(m.report);
     if (typeof m.join === 'string' && m.join) this.game.message(`${m.join.slice(0, 80)} joined the game. Loading the host's ${this.game.galactic ? 'galaxy' : 'battle'}…`);
-    else this.game.message("Loading the host's battle…", 'bad');
+    else this.game.message(this.galactic ? "Loading the host's galaxy…" : "Loading the host's battle…", 'bad');
     import('./savegame.js')
-      .then(({ unpackSave }) => unpackSave(m.save))
+      .then(({ unpackMatchSave }) => unpackMatchSave(m.save, m.setup))
       .then(
         snap => {
           if (!this.closed) this.relaunch(m.setup, snap, m.to);
         },
         e => {
           console.error('[lockstep] resync', e);
-          this.giveUp();
+          if (!this.closed) this.giveUp();
         }
       );
   }
@@ -650,7 +909,7 @@ export class Lockstep {
     this.resyncing = false;
     this.wantResync = false;
     this.noResync = true;
-    this.game.message('The battle could not be put back in agreement. It goes on, but no longer in agreement.', 'bad');
+    this.game.message(`The ${this.galactic ? 'galaxy' : 'battle'} could not be put back in agreement. It goes on, but no longer in agreement.`, 'bad');
   }
 
   relaunch(setup, snap, epoch) {
@@ -677,14 +936,14 @@ export class Lockstep {
   }
 
   step() {
-    if (!this.started) return false;
+    if (!this.started || (this.authoritative && !this.host)) return false;
     const n = Math.floor(this.tick / TURN);
     if (this.tick % TURN === 0 && !this.turnBegun) {
       if (this.resyncing) {
         this.blocked = 'putting the battle back in agreement';
         return false;
       }
-      if (this.wantResync && this.host) {
+      if (this.wantResync && this.host && (!this.galactic || this.canRelaunch())) {
         this.wantResync = false;
         this.resyncing = true;
         this.blocked = 'putting the battle back in agreement';
@@ -698,7 +957,7 @@ export class Lockstep {
         return false;
       }
       if (this.host) {
-        const late = this.peers.filter(p => !this.gone.has(p) && (this.ackOf.get(p) ?? -1) < n - MAX_AHEAD);
+        const late = this.authoritative ? [] : this.peers.filter(p => !this.gone.has(p) && (this.ackOf.get(p) ?? -1) < n - MAX_AHEAD);
         if (late.length) {
           this.blocked = 'waiting for ' + late.map(p => this.player(this.playerOf.get(p))?.name || 'a player').join(', ');
           return false;
@@ -706,9 +965,9 @@ export class Lockstep {
         while (this.issued < n + DELAY) {
           const t = ++this.issued,
             cmds = this.collected.splice(0);
-          this.turnChars?.clear();
+          this.turnUsage.clear();
           this.turns.set(t, cmds);
-          this.bc({ k: 'turn', n: t, cmds });
+          if (!this.authoritative) this.bc({ k: 'turn', n: t, cmds });
         }
       }
       const cmds = this.turns.get(n);
@@ -718,8 +977,13 @@ export class Lockstep {
       }
       this.turns.delete(n);
       this.turnBegun = true;
-      if (n % HASH_EVERY === 0) {
+      if (!this.tacticalStream && n % HASH_EVERY === 0) {
         const keep = { n, ids: [], hs: [] };
+        if (this.galactic) {
+          const battles = this.game.mpBattles;
+          keep.battle = battles?.current?.id || 0;
+          keep.completedBattles = keep.battle ? keep.battle - 1 : battles?.count || 0;
+        }
         const h = this.game.hashState ? this.game.hashState(keep) : stateHash(this.game.world, keep);
         if (!this.game.mirror) {
           this.unitLog.push(keep);
@@ -742,7 +1006,7 @@ export class Lockstep {
         if (cmd.c === 'pause') {
           if (pid === this.hostPlayer && n > this.resumed) {
             this.pausedAt = n;
-            this.game.paused = this.game.userPaused = true;
+            this.applyPause(true);
           }
           continue;
         }
@@ -761,12 +1025,19 @@ export class Lockstep {
         }
         let r;
         try {
+          if (!this.game.execute && cmd.c === 'tutorialInput') {
+            const story = this.game.tacticalStory;
+            if (story?.hearsOrdersOf(player)) story.command(this.game.world, cmd);
+            continue;
+          }
           r = this.game.execute ? this.game.execute(pid, cmd) : execute(this.game.world, player, cmd);
         } catch (e) {
           console.error('[lockstep] command', cmd, e);
           continue;
         }
-        if (pid === this.playerOf.get(this.me)) this.game.commandResult(cmd, r);
+        if (this.tacticalStream) this.tacticalStream.feedback(pid, cmd, r);
+        else if (pid === this.playerOf.get(this.me)) this.game.commandResult(cmd, r);
+        else this.campaignStream?.commandResult(pid, cmd, r);
       }
     }
     return true;
@@ -787,7 +1058,14 @@ export class Lockstep {
   }
 
   ackTurn(n) {
-    if (!this.host) this.tx(0, n % HASH_EVERY === 0 ? { k: 'ack', n, h: this.hashes.get(n) } : { k: 'ack', n });
+    if (this.host) return;
+    const acknowledgment = { k: 'ack', n };
+    if (n % HASH_EVERY === 0) {
+      acknowledgment.h = this.hashes.get(n);
+      const battle = this.galactic && this.unitLog.find(entry => entry.n === n)?.battle;
+      if (battle) acknowledgment.battle = battle;
+    }
+    this.tx(0, acknowledgment);
   }
 }
 

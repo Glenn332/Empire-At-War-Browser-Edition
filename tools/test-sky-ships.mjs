@@ -2,18 +2,19 @@
 // galactic conquest battle never has ships in its sky, and a multiplayer client flies the host's value.
 import assert from 'node:assert/strict';
 globalThis.window ??= globalThis;
+globalThis.addEventListener ??= () => {};
 globalThis.localStorage ??= { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 const { SKY, SKY_SHIPS, skyShipsPerType, skyScaled, noSkyShipsInConquest } = await import('../public/js/game/skywar.js');
-const { SPACE } = await import('../public/js/game/skybattle.js');
+const { skyLimits } = await import('../public/js/game/skysettings.js');
 
 const game = setup => ({ setup });
 
 // the standard sky is the old one: three squadrons, six dogfighters a side
 delete globalThis.shooterSkyShips;
 assert.equal(skyShipsPerType(game({})), SKY_SHIPS.standard);
-assert.equal(skyScaled(SPACE.spare.squadrons, SKY_SHIPS.standard), 3);
+assert.equal(skyScaled(skyLimits({}).skyFighters, SKY_SHIPS.standard), 3);
 assert.equal(skyScaled(SKY.perSide, SKY_SHIPS.standard), 6);
-assert.equal(Math.min(SPACE.fleet.capitals, SKY_SHIPS.standard), 1);
+assert.equal(Math.min(skyLimits({}).skyCapitals, SKY_SHIPS.standard), 1);
 
 // the setting, read live, clamped
 globalThis.shooterSkyShips = 0;
@@ -21,7 +22,7 @@ assert.equal(skyShipsPerType(game({})), 0);
 assert.equal(skyScaled(SKY.perSide, 0), 0);
 globalThis.shooterSkyShips = 8;
 assert.equal(skyShipsPerType(game({})), 8);
-assert.equal(skyScaled(SPACE.spare.squadrons, 8), 8);
+assert.equal(skyScaled(skyLimits({}).skyFighters, 8), 8);
 globalThis.shooterSkyShips = 99;
 assert.equal(skyShipsPerType(game({})), SKY_SHIPS.max);
 

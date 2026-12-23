@@ -4,6 +4,7 @@
 // battles add the player to the running battle, lockstep battles put everyone back on the host's battle with the
 // slot's player now played by the one who took it.
 
+import { helloRefusal } from './mathcheck.js';
 import { cleanName } from '../net.js';
 
 const LISTING_EVERY = 30000,
@@ -63,7 +64,6 @@ export class HotJoin {
     this.seats = hot.seats || [];
     this.version = hot.version;
     this.data = hot.data;
-    this.password = hot.password || '';
     this.meta = hot.meta || null;
     this.stagingState = { ...(hot.st || {}), hot: true };
     this.browsing = new Set();
@@ -115,8 +115,9 @@ export class HotJoin {
   hello(from, m) {
     if (this.browsing.has(from)) return this.showSlots(from);
     if (!this.open) return this.refuse(from, 'The battle is over.');
-    if (m.version !== this.version || m.data !== this.data) return this.refuse(from, "Your game version or game data differs from the host's.");
-    if (this.password && m.password !== this.password) return this.session.askPassword(from, m.password !== undefined);
+    const refusal = helloRefusal(m, this.data, this.version);
+    if (refusal) return this.refuse(from, refusal);
+    if (!this.session.passwordAccepted(from, m)) return;
     if (!this.seats.some(s => s.peer === null)) return this.refuse(from, 'The game is full.');
     this.browsing.add(from);
     this.names.set(from, cleanName(m.name));
@@ -215,11 +216,12 @@ export function connectDropIn(S, room, name, seat) {
   S.on('message', async (from, m) => {
     if (m?.k !== 'hello' || S.admitted.has(from)) return;
     const { dataFingerprint } = await import('./multiplayer.js');
-    if (m.data === dataFingerprint()) {
+    const refusal = helloRefusal(m, dataFingerprint());
+    if (!refusal) {
       S.admit(from);
       seat(from);
     } else {
-      S.send(from, { k: 'refuse', why: "Your game data differs from the host's." });
+      S.send(from, { k: 'refuse', why: refusal });
       setTimeout(() => S.kick(from), 300);
     }
   });

@@ -95,19 +95,22 @@ export class SpaceOverlord {
     this.command = g.command;
     g.command = cmd => {
       if (!this.on || this.ss.state !== 'command' || !cmd || !ORDERS.has(cmd.c)) return orig(cmd);
-      const list = this.ownOf(cmd),
-        d = this.ss.director;
-      for (const e of list) this.free(e);
-      d.bypass = true;
-      let r;
-      try {
-        r = orig(cmd);
-      } finally {
-        d.bypass = false;
-      }
-      for (const e of list) this.hold(e);
-      return r;
+      return this.issue(cmd, this.ownOf(cmd));
     };
+  }
+
+  issue(command, entities, submit = this.command || this.ss.game.command) {
+    const director = this.ss.director, game = this.ss.game;
+    for (const entity of entities) this.free(entity);
+    const previous = director.bypass;
+    director.bypass = true;
+    try {
+      const result = submit.call(game, command);
+      for (const entity of entities) this.hold(entity);
+      return result;
+    } finally {
+      director.bypass = previous;
+    }
   }
 
   ownOf(cmd) {
@@ -169,9 +172,8 @@ export class SpaceOverlord {
 
   // ---- what can be taken ----
 
-  takeable(e) {
-    const ss = this.ss,
-      me = ss.game.human;
+  takeable(e, me = this.ss.game.human) {
+    const ss = this.ss;
     if (!e || e.dead || e.hyper || e.player.team !== me.team || e.player.id < 0) return false;
     if (e.isSquad) {
       const f = e.fighters[0];
@@ -262,7 +264,7 @@ export class SpaceOverlord {
     this.pull = 0;
     ss.keys.clear();
     ss.mouse.l = ss.mouse.r = false;
-    if (document.pointerLockElement) document.exitPointerLock?.();
+    ss.unlockPointer();
     ss.card.classList.add('hidden');
     ss.resume.classList.add('hidden');
     document.body.classList.remove('ss-fly', 'space-shooter-on');
@@ -368,14 +370,14 @@ export class SpaceOverlord {
   // ---- every frame ----
 
   frame(real) {
-    if (!this.on) return;
+    if (!this.on && !this.held.size) return;
     if (this.pull > 0 && performance.now() - this.pullAt > OV.pullIdle * 1000) this.pull = Math.max(0, this.pull - real * OV.pullDecay);
     const w = this.ss.world;
     if (w.time - this.tickAt >= OV.tick) {
       this.tickAt = w.time;
       this.tickHeld();
     }
-    if (this.ss.state !== 'command') return;
+    if (!this.on || this.ss.state !== 'command') return;
     this.banners(!!this.ss.pad.active);
     const t = this.blend ? null : this.entityAt(this.mouse.x, this.mouse.y);
     this.hover = t;

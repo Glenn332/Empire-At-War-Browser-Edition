@@ -1,11 +1,12 @@
 import { edition, EDITIONS } from './edition.js';
+import { HOST_FOLDER } from './game/sfhost.js';
 
 let gathered = null;
 let current = null;
 
 async function mountedMods() {
   try {
-    const response = await fetch((globalThis.SWR_BASE || '') + 'api/mounted');
+    const response = await fetch((HOST_FOLDER || globalThis.SWR_BASE || '') + 'api/mounted');
     if (!response.ok) return [];
     const list = await response.json();
     return Array.isArray(list) ? list.map(mod => ({ ...mod, source: 'mounted' })) : [];

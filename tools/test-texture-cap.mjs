@@ -80,4 +80,45 @@ assert.deepEqual(capped(rgba, 1024), [687, 344, 687, 344], 'an unpacked picture 
   }
 }
 
-console.log('Texture cap keeps compressed top levels whole 4x4 blocks; WebGPU leaves out partial-block textures');
+{
+  // An uncompressed single-level texture over the device limit (a mod's 12800x12800 galaxy map
+  // under the default 8192) is scaled down at upload instead of failing to create.
+  const sizes = [],
+    written = [];
+  const r = Object.create(GPURenderer.prototype);
+  Object.assign(r, {
+    device: {
+      limits: { maxTextureDimension2D: 8 },
+      createTexture: d => {
+        sizes.push(d.size);
+        return { size: d.size, createView: () => ({ size: d.size }), destroy() {} };
+      },
+      queue: { writeTexture: (dst, data, layout, size) => written.push({ data, layout, size }) }
+    },
+    textures: new WeakMap(),
+    depthViews: new WeakMap(),
+    empty: { '2d': { empty: true } },
+    trash: []
+  });
+  const px = new Uint8Array(16 * 12 * 4);
+  for (let y = 0; y < 12; y++) for (let x = 0; x < 16; x++) px.set([x < 8 ? 200 : 0, 100, y, 255], (y * 16 + x) * 4);
+  const big = new THREE.DataTexture(px, 16, 12, THREE.RGBAFormat);
+  big.name = 'Galaxy_Done_Names.dds';
+  big.needsUpdate = true;
+  assert.deepEqual(r.texture(big).view.size, [8, 6, 1], 'a 16x12 picture under an 8 limit is made 8x6');
+  assert.deepEqual(sizes, [[8, 6, 1]]);
+  const top = written[0];
+  assert.deepEqual(top.size.slice(0, 2), [8, 6]);
+  assert.equal(top.layout.bytesPerRow, 32);
+  const at = (x, y) => Array.from(top.data.subarray((y * 8 + x) * 4, (y * 8 + x) * 4 + 4));
+  assert.deepEqual(at(0, 0), [200, 100, 1, 255], 'each pixel averages the 2x2 it covers');
+  assert.deepEqual(at(7, 5), [0, 100, 11, 255]);
+
+  const { shrinkPixels } = await import('../public/js/gpu/renderer.js');
+  const odd = shrinkPixels({ data: new Uint8Array((12800 / 100) * 4 * 3), width: 128, height: 3 }, 4, false, 4, 82);
+  assert.deepEqual([odd.width, odd.height], [82, 1], 'a non-integer ratio keeps the aspect and fits the limit');
+}
+
+console.log(
+  'Texture cap keeps compressed top levels whole 4x4 blocks; WebGPU leaves out partial-block textures and scales oversized uncompressed ones'
+);

@@ -155,6 +155,31 @@ const translated = corrected.style.translate;
 snapNativeText(el);
 frame();
 assert.equal(corrected.style.translate, translated, 'Overlapping dirty roots cannot snap a glyph twice');
+
+// A 2x parent maps this canvas to device pixels.
+const label = new Element();
+setComponentText(label, c, 'A', { scale: 2 });
+await settle(label);
+const glyph = label.children[0];
+glyph.style.width = glyph.width / 2 + 'px';
+glyph.style.height = glyph.height / 2 + 'px';
+let inDialog = true;
+glyph.closest = selector => (selector === '.dlg' && inDialog ? label : null);
+for (const [width, height] of [[1920, 1080], [1920, 1081], [1921, 1080], [1921, 1081]]) {
+  innerWidth = width;
+  innerHeight = height;
+  snapNativeText(label);
+  frame();
+  assert.equal(glyph.dataset.halfPixel, undefined, 'Dialog text stays sharp at ' + width + 'x' + height);
+}
+inDialog = false;
+snapNativeText(label);
+frame();
+assert.equal(glyph.dataset.halfPixel, '11', 'Other labels retain both half-pixel offsets');
+inDialog = true;
+snapNativeText(label);
+frame();
+assert.equal(glyph.dataset.halfPixel, undefined, 'A reused dialog label restores the original bitmap');
 console.log(
   'Native component weight, exact-width point fitting, floor6, effects, alignment, cache reuse, resize and stale async text passed'
 );

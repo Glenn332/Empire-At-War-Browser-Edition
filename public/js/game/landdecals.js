@@ -4,8 +4,7 @@ import { loadTexture } from '../dds.js';
 import { lighting } from '../model.js';
 import { heightAt, CELL } from './terrain.js';
 
-const MAX = 2400,
-  SHEET = 4;
+const MAX = 2400;
 const STRIPS = ['w_tank_track_01.tga', 'w_footprint00.tga', 'w_r2d2_tracks.tga', 'Trk_Dirt.tga', 'Trk_Grass.tga'];
 
 const VERT = `
@@ -42,6 +41,27 @@ const FRAG = `
     gl_FragColor = vec4(vec3(f * 0.5), 1.0);
   }`;
 
+// Premultiplied alpha lets additive marks keep all of the ground color below them.
+const COLOR_FRAGMENT = `
+  uniform sampler2D sheet;
+  uniform vec3 ambient, sunDir, sunColor, fillDir, fillColor, fillDir2, fillColor2;
+  varying vec2 vUv; varying vec3 vLook, vN;
+  void main() {
+    vec4 texel = texture2D(sheet, vUv);
+    float intensity = floor(clamp(vLook.x, 0.0, 1.0) * 255.0) / 255.0;
+    if (vLook.z > 0.5) {
+      gl_FragColor = vec4(texel.rgb * intensity, 0.0);
+      return;
+    }
+    if (vLook.y > 0.5) {
+      vec3 light = ambient + sunColor * max(0.0, dot(vN, sunDir))
+        + fillColor * max(0.0, dot(vN, fillDir)) + fillColor2 * max(0.0, dot(vN, fillDir2));
+      texel.rgb = min(vec3(1.0), texel.rgb * 2.0 * clamp(light, 0.0, 1.0));
+    }
+    float alpha = texel.a * intensity;
+    gl_FragColor = vec4(texel.rgb * alpha, alpha);
+  }`;
+
 export function groundKind(world, x, y) {
   const T = world.terrain,
     n = T.size,
@@ -61,27 +81,33 @@ export function groundKind(world, x, y) {
 
 const _v = new THREE.Vector3();
 
-export class Decals {
-  constructor(world, scene) {
+class DecalBatch {
+  constructor(world, scene, colored = false) {
     this.world = world;
     const geo = new THREE.PlaneGeometry(1, 1);
     this.uvRect = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 4), 4);
     this.look = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 3), 3);
     geo.setAttribute('uvRect', this.uvRect);
     geo.setAttribute('look', this.look);
-    const strips = Object.fromEntries(STRIPS.map((n, i) => ['strip' + i, { value: loadTexture(n) }]));
+    const uniforms = { sheet: { value: loadTexture('D_MASTER_DECAL.dds', { repeat: false }) }, sunDir: lighting.sunDir };
+    if (colored) {
+      for (const name of ['ambient', 'sunColor', 'fillDir', 'fillColor', 'fillDir2', 'fillColor2']) uniforms[name] = lighting[name];
+    } else {
+      STRIPS.forEach((name, index) => (uniforms['strip' + index] = { value: loadTexture(name) }));
+    }
     const mat = new THREE.ShaderMaterial({
       vertexShader: VERT,
-      fragmentShader: FRAG,
+      fragmentShader: colored ? COLOR_FRAGMENT : FRAG,
       transparent: true,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
-      blending: THREE.CustomBlending,
+      blending: colored ? THREE.NormalBlending : THREE.CustomBlending,
+      premultipliedAlpha: colored,
       blendSrc: THREE.DstColorFactor,
       blendDst: THREE.SrcColorFactor,
-      uniforms: { sheet: { value: loadTexture('D_MASTER_DECAL.dds', { repeat: false }) }, sunDir: lighting.sunDir, ...strips }
+      uniforms
     });
     this.mesh = new THREE.InstancedMesh(geo, mat, MAX);
     this.mesh.count = 0;
@@ -89,7 +115,6 @@ export class Decals {
     this.mesh.renderOrder = 1;
     scene.add(this.mesh);
     this.marks = [];
-    this.trails = [];
     this.next = 0;
     this.m = new THREE.Matrix4();
     this.q = new THREE.Quaternion();
@@ -98,17 +123,15 @@ export class Decals {
     this.s = new THREE.Vector3();
     this.p = new THREE.Vector3();
     this.Z = new THREE.Vector3(0, 0, 1);
-    this.stepAt = 0;
-    this.lastTime = world.time;
   }
 
-  put(x, y, w, h, angle, { uv, strength, bump, tex = 0 }, fade) {
+  put(x, y, w, h, angle, { uv, strength, bump, tex = 0, mode }, fade) {
     const i = this.next;
     this.next = (this.next + 1) % MAX;
     this.mesh.count = Math.max(this.mesh.count, i + 1);
     this.seat(i, x, y, w, h, angle);
     this.uvRect.setXYZW(i, uv[0], uv[1], uv[2], uv[3]);
-    this.look.setXYZ(i, strength, bump ? 1 : 0, tex);
+    this.look.setXYZ(i, strength, bump || mode === 'DIFFUSE_ALPHA' ? 1 : 0, mode === 'ADDITIVE' ? 1 : tex);
     this.marks[i] = { strength, ...fade, x, y, w, h, angle };
     this.mesh.instanceMatrix.needsUpdate = this.uvRect.needsUpdate = this.look.needsUpdate = true;
   }
@@ -148,27 +171,64 @@ export class Decals {
     if (faded) this.look.needsUpdate = true;
   }
 
+  fade(now) {
+    let dirty = false;
+    for (let i = 0; i < this.mesh.count; i++) {
+      const mark = this.marks[i];
+      if (!mark || mark.gone || (!mark.trail && !(mark.seconds > 0))) continue;
+      const progress = mark.trail
+        ? (mark.trail.odo - mark.at - mark.from) / Math.max(1, mark.to - mark.from)
+        : (now - mark.born) / mark.seconds;
+      const strength = progress >= 1 ? 0 : mark.strength * (1 - Math.max(0, progress));
+      if (Math.abs(strength - this.look.getX(i)) >= 1 / 255 || progress >= 1) {
+        this.look.setX(i, strength);
+        dirty = true;
+        if (progress >= 1) mark.gone = true;
+      }
+    }
+    if (dirty) this.look.needsUpdate = true;
+  }
+}
+
+export class Decals extends DecalBatch {
+  constructor(world, scene) {
+    super(world, scene);
+    this.scene = scene;
+    this.colors = null;
+    this.trails = [];
+    this.stepAt = 0;
+    this.lastTime = world.time;
+    this.sheetSize = Math.sqrt(Math.max(1, db.constants?.num('Master_Decal_Slot_Count', 16) ?? 16));
+  }
+
+  dug(x, y, radius) {
+    super.dug(x, y, radius);
+    this.colors?.dug(x, y, radius);
+  }
+
   stamp(name, x, y, heading = 0) {
-    const d = this.world.tables && this.world.tables.decals.get(String(name || '').toUpperCase());
-    if (!d || d.additive) return;
-    const [c, r] = d.slots[Math.floor(Math.random() * d.slots.length)],
-      k = 1 + (Math.random() * 2 - 1) * d.vary,
-      e = d.span / SHEET;
-    this.put(
+    const decal = this.world.tables?.decals.get(String(name || '').toUpperCase());
+    if (!decal) return;
+    const [column, row] = decal.slots[Math.floor(Math.random() * decal.slots.length)];
+    const scale = 1 + (Math.random() * 2 - 1) * decal.vary;
+    const span = decal.span / this.sheetSize;
+    const bump = /BUMP/.test(decal.mode);
+    const batch = bump ? this : (this.colors ??= new DecalBatch(this.world, this.scene, true));
+    batch.put(
       x,
       y,
-      d.w * k,
-      d.h * k,
-      d.spin ? Math.random() * Math.PI * 2 : heading - Math.PI / 2,
-      { uv: [c / SHEET, r / SHEET + e, e, -e], strength: d.strength, bump: d.bump },
-      { born: this.world.time, seconds: d.seconds, keeps: d.keeps }
+      decal.w * scale,
+      decal.h * scale,
+      decal.spin ? Math.random() * Math.PI * 2 : heading - Math.PI / 2,
+      { uv: [column / this.sheetSize, row / this.sheetSize + span, span, -span], strength: decal.strength, bump, mode: decal.mode },
+      { born: this.world.time, seconds: decal.seconds, keeps: decal.keeps }
     );
   }
 
-  surface(group, x, y, heading = 0) {
+  surface(group, x, y, heading = 0, kind = null) {
     const g = this.world.tables && this.world.tables.surface.get(String(group || '').toUpperCase());
     if (!g) return null;
-    const e = g.get(groundKind(this.world, x, y)) || g.get('default');
+    const e = g.get(kind ?? groundKind(this.world, x, y)) || g.get('default');
     if (e && e.decal) this.stamp(e.decal, x, y, heading);
     return e || null;
   }
@@ -178,19 +238,8 @@ export class Decals {
       dt = Math.max(0, now - this.lastTime);
     this.lastTime = now;
     for (const S of this.trails) S.odo += S.rate * dt;
-    let dirty = false;
-    for (let i = 0; i < this.mesh.count; i++) {
-      const m = this.marks[i];
-      if (!m || m.keeps || m.gone) continue;
-      const k = m.trail ? (m.trail.odo - m.at - m.from) / Math.max(1, m.to - m.from) : ((now - m.born) / Math.max(1, m.seconds)) * 2 - 1;
-      const a = k >= 1 ? 0 : m.strength * (1 - Math.max(0, k));
-      if (Math.abs(a - this.look.getX(i)) > 0.01 || k >= 1) {
-        this.look.setX(i, a);
-        dirty = true;
-        if (k >= 1) m.gone = true;
-      }
-    }
-    if (dirty) this.look.needsUpdate = true;
+    this.fade(now);
+    this.colors?.fade(now);
   }
 
   trail(units, look, audio, fx) {

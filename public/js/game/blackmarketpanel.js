@@ -69,7 +69,7 @@ export class MarketPanel extends NativePanel {
   }
 
   show({ actor, planet, rows, respawn }) {
-    this.game.story?.generic?.('open_black_market_menu');
+    if (!this.game.net) this.game.story?.generic?.('open_black_market_menu');
     if (this.open || !rows.length || this.game.battle || this.game.baseLayout?.open) return false;
     const faction = db.faction(planet.owner);
     if (!faction) return false;

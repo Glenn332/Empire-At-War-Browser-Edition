@@ -276,7 +276,7 @@ const SCOREBOARD_CSS = `
 }
 `;
 
-function ensureStyles() {
+export function ensureScoreboardStyles() {
   if (typeof document === 'undefined') return;
   if (!document.getElementById(STYLE_ID)) {
     const style = document.createElement('style');
@@ -305,7 +305,7 @@ function factionBadge(factionName, mine) {
 }
 
 // Pilot names come from other players in a multiplayer game: they are text, never markup.
-const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 // Each side's pilots in their own table, side by side, ranked within the side: a Fleet Battle has 16 a side.
 const SIDE_HEAD = `<thead><tr>
@@ -362,7 +362,7 @@ export function showLiveScoreboard(game) {
   const sf = game.world?.starfighterMode;
   if (!sf || typeof document === 'undefined') return;
   if (live) return;
-  ensureStyles();
+  ensureScoreboardStyles();
   const el = document.createElement('div');
   el.id = 'sbf-live-scoreboard';
   el.style.cssText =
@@ -512,7 +512,7 @@ export async function showStarfighterScoreboard(game, won) {
     } catch {}
   }
 
-  ensureStyles();
+  ensureScoreboardStyles();
 
   return new Promise(resolve => {
     const el = document.createElement('div');

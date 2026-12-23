@@ -550,7 +550,7 @@ export class Radar {
     g.globalAlpha = 1;
   }
 
-  draw(cv, ui, dt) {
+  draw(cv, ui, dt, preview = null) {
     const w = ui.world,
       player = ui.player,
       r = ui.r,
@@ -578,6 +578,11 @@ export class Radar {
     if (!S) return;
     g.fillStyle = css(S.base);
     g.fillRect(0, 0, W, H);
+    if (preview) {
+      g.globalAlpha = 0.75;
+      g.drawImage(preview, 0, 0, W, H);
+      g.globalAlpha = 1;
+    }
     const fog = r.fog;
     if (w.fog && fog && fog.mesh.visible) g.drawImage(this.fogCanvas(fog, S.fow), 0, 0, W, H);
     if (w.radarFields?.length) g.drawImage(this.fieldLayer(w, W, H, X, Y, sx, sy, S), 0, 0, W, H);

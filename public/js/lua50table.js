@@ -200,7 +200,15 @@ function sync(t) {
   m.order = null;
   if (m.bail) return m;
   for (const [k] of m.infos) if (!t.strong.has(k)) m.layout.set(k, m.infos.get(k), false);
-  for (let e = t.f; e; e = e.n) {
+  // an arg table first walked: its keys as Lua 5.0 set them, the arguments in order and then n
+  let entries = null;
+  if (t.__a50 && m.infos.size === 0) {
+    entries = [];
+    for (let e = t.f; e; e = e.n) entries.push(e);
+    const index = e => (e.key.ttisinteger() && e.key.value >= 1 ? e.key.value : Infinity);
+    entries.sort((a, b) => index(a) - index(b));
+  }
+  for (let j = 0, e = entries ? entries[0] : t.f; e; e = entries ? entries[++j] : e.n) {
     const k = mapKey(e.key);
     let info = m.infos.get(k);
     if (!info) {
@@ -254,6 +262,28 @@ function keyChanged(t, key, added) {
     for (const x of [...m.infos.keys()]) if (!t.strong.has(x) && !m.layout.holds(x)) m.infos.delete(x);
 }
 
+const OP_SETLIST = 43,
+  OP_VARARG = 45;
+// Where a vararg function builds its arg table: the constructor that ends in ... near its start (Lua 5.0 source has
+// no ... in an expression, so only the arg table lua.js and lua50.js add looks like this); -1 if none.
+function argPc(p) {
+  if (p.__arg50 === undefined) {
+    p.__arg50 = -1;
+    if (p.is_vararg)
+      for (let k = 1; k < 24 && k < p.code.length; k++)
+        if (p.code[k].opcode === OP_SETLIST) {
+          if (p.code[k - 1].opcode === OP_VARARG)
+            for (let j = k - 1; j >= 0; j--)
+              if (p.code[j].opcode === OP_NEWTABLE) {
+                p.__arg50 = j;
+                break;
+              }
+          break;
+        }
+  }
+  return p.__arg50;
+}
+
 let installed = null;
 
 export function installLua50Tables(ltable) {
@@ -266,6 +296,13 @@ export function installLua50Tables(ltable) {
       ci = L.ci,
       i = ci && ci.l_code && ci.l_code[ci.l_savedpc - 1];
     if (i && i.opcode === OP_NEWTABLE && (i.B || i.C)) t.__h50 = [fb50(fb53(i.B)), log2(fb53(i.C)) + 1];
+    // A vararg function's arg table: the { n = ..., ... } lua.js and lua50.js put at its start. Lua 5.0 makes it with luaH_new(0, 1) and sets the arguments in order, then n; the constructor sets them
+    // last to first, which would leave them in hash slots and walk them out of order (deepcore's serializer writes
+    // numbered entries in pairs order, so TR's six-argument REGISTER_DATE_TIMER came out shuffled).
+    if (i && i.opcode === OP_NEWTABLE && i.B === 0 && i.C === 1 && argPc(ci.func.value.p) === ci.l_savedpc - 1) {
+      t.__h50 = [0, 1];
+      t.__a50 = true;
+    }
     return t;
   };
   ltable.luaH_setfrom = function (L, t, key, value) {

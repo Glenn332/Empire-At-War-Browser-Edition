@@ -6,7 +6,9 @@
 import { db } from '../gamedata.js';
 import { NetSession, cleanName } from '../net.js';
 import { Unit, Squad } from './sim.js';
-import { SpaceRecorder, UNIT, SHOT as SHOT_ROW } from './spacerecord.js';
+import { BattlefrontStream } from './battlefrontstream.js';
+import { SpaceState, allowed as presentationEvent } from './spaceauthority.js';
+import { SpaceRecorder } from './spacerecord.js';
 import { plain, stepRecord } from './spacebattlehooks.js';
 import { SpaceMirror } from './spacemirror.js';
 import { SpaceShooter, VOLLEY, FOOT } from './spaceshooter.js';
@@ -18,7 +20,7 @@ import { HotJoin, battlefrontBinding, leaveWithBattle, connectDropIn } from './h
 const SS = SpaceShooter.prototype;
 
 // The battle steps 30 times a second; the host sends every second step. Client poses go 20 times a second.
-const NET = { every: 2, pose: 1 / 20, ready: 2, key: 30, hangar: 30, seat: 4 };
+const NET = { every: 2, pose: 1 / 20, ready: 2, hangar: 30, seat: 4 };
 const TICK = 1 / 30;
 // players on foot in a hangar: how often a page tells where it walks, how often the host passes it on (in battle
 // steps), and how quickly the others' walkers catch up with what they last heard
@@ -89,76 +91,8 @@ const footRow = (key, s, playerId, name = '') => {
   return [key, r(F.x), r(F.y), r(F.face), F.moving ? 1 : F.aiming ? 2 : 0, playerId, name];
 };
 
-const enc = a => {
-  const b = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
-  let s = '';
-  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
-  return btoa(s);
-};
-const dec = s => {
-  const bin = atob(s || ''),
-    b = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
-  return new Float32Array(b.buffer);
-};
 const leadOf = e => (e && e.isSquad ? e.fighters[0] : e);
 
-// A unit row packed for the network in 41 bytes instead of 64: places to a sixteenth of a unit, angles and shares
-// in 16 bits. The page unpacks it back into the record's row of floats.
-const ROW = 41,
-  ANG = 32767 / Math.PI,
-  bin = n => new DataView(new ArrayBuffer(n));
-const angOut = a => Math.round(Math.atan2(Math.sin(a), Math.cos(a)) * ANG);
-function packRow(D, o, U, u) {
-  D.setUint32(o, U[u]);
-  D.setUint8(o + 4, U[u + 1] & 255);
-  D.setInt32(o + 5, Math.round(U[u + 2] * 16));
-  D.setInt32(o + 9, Math.round(U[u + 3] * 16));
-  D.setInt32(o + 13, Math.round(U[u + 4] * 16));
-  D.setInt16(o + 17, angOut(U[u + 5]));
-  D.setInt16(o + 19, angOut(U[u + 6]));
-  D.setInt16(o + 21, angOut(U[u + 7]));
-  D.setUint16(o + 23, Math.round(Math.max(0, Math.min(2, U[u + 8])) * 32767));
-  D.setUint16(o + 25, Math.round(Math.max(0, Math.min(2, U[u + 9])) * 32767));
-  D.setUint16(o + 27, Math.round(Math.max(0, Math.min(8191, U[u + 10])) * 8));
-  D.setUint8(o + 29, Math.round(Math.max(0, Math.min(1, U[u + 11])) * 255));
-  D.setUint8(o + 30, Math.round(Math.max(0, Math.min(1, U[u + 12])) * 255));
-  D.setUint32(o + 31, U[u + 13] >>> 0);
-  D.setInt32(o + 35, U[u + 14]);
-  const aim = U[u + 15];
-  D.setInt16(o + 39, aim !== aim ? -32768 : angOut(aim));
-}
-function unpackRow(D, o, out) {
-  out[0] = D.getUint32(o);
-  out[1] = D.getUint8(o + 4);
-  out[2] = D.getInt32(o + 5) / 16;
-  out[3] = D.getInt32(o + 9) / 16;
-  out[4] = D.getInt32(o + 13) / 16;
-  out[5] = D.getInt16(o + 17) / ANG;
-  out[6] = D.getInt16(o + 19) / ANG;
-  out[7] = D.getInt16(o + 21) / ANG;
-  out[8] = D.getUint16(o + 23) / 32767;
-  out[9] = D.getUint16(o + 25) / 32767;
-  out[10] = D.getUint16(o + 27) / 8;
-  out[11] = D.getUint8(o + 29) / 255;
-  out[12] = D.getUint8(o + 30) / 255;
-  out[13] = D.getUint32(o + 31);
-  out[14] = D.getInt32(o + 35);
-  const aim = D.getInt16(o + 39);
-  out[15] = aim === -32768 ? NaN : aim / ANG;
-  return out;
-}
-const encBytes = u8 => {
-  let s = '';
-  for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
-  return btoa(s);
-};
-const decBytes = s => {
-  const bin = atob(s || ''),
-    b = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
-  return b;
-};
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 const spot = (x, y, z) => ({
   x,
@@ -287,7 +221,10 @@ class RemotePilot {
   hear(p, at) {
     const now = performance.now();
     if (Number.isFinite(at) && this.pose && at <= this.poseAt) return;
+    const requested = p;
     p = this.fence(p, now);
+    if (p[0] !== requested[0] || p[1] !== requested[1] || p[2] !== requested[2])
+      this.net.battle.correct(this.peer, this.me.id, [p[0] - requested[0], p[1] - requested[1], p[2] - requested[2]]);
     const gap = Number.isFinite(at) && this.pose ? (at - this.poseAt) / 1000 : 0;
     if (gap > 0 && gap < POSE.gap) {
       const q = this.pose,
@@ -423,6 +360,7 @@ export class SpaceNet {
     this.cfg = cfg;
     this.role = cfg.role;
     this.peers = new Set();
+    this.mapReadyAt = new Map();
     this.names = new Map();
     this.feet = new Map();
     this.crew = new HangarCrew(this.world);
@@ -430,18 +368,18 @@ export class SpaceNet {
     this.steps = 0;
     this.events = [];
     this.spawns = [];
-    this.full = false;
     this.poseAt = 0;
     this.own = null;
-    this.sentBytes = 0;
     this.looks = new Map();
     this.bolts = [];
     this.boltN = 0;
-    this.records = 0;
   }
 
   async start() {
     const S = (this.session = this.cfg.session || new NetSession());
+    const state = (this.battleState = new SpaceState([]));
+    state.apply = (snapshot, events) => this.receiveBattle(snapshot, events);
+    this.battle = new BattlefrontStream(this, state);
     if (this.role === 'host') {
       if (!this.cfg.session)
         await connectDropIn(S, this.cfg.room, this.cfg.name || 'Host', peer => {
@@ -449,14 +387,14 @@ export class SpaceNet {
           if (p && !p.peers?.includes(peer)) p.peers = [...(p.peers || []), peer];
         });
       this.hookHost();
-      S.on('message', (from, m) => this.hostMessage(from, m));
+      S.on('message', (from, message) => { if (!this.battle.receive(from, message)) this.hostMessage(from, message); });
       S.on('join', (p, name) => this.names.set(p, cleanName(name, 'Player ' + p)));
       S.on('leave', p => this.drop(p));
       if (this.cfg.hot) this.hot = HotJoin.for(this.game, S, this.cfg.hot, battlefrontBinding(this));
     } else {
       this.hookClient();
       if (this.game.setup.hotjoin) leaveWithBattle(this.game, S);
-      S.on('message', (from, m) => this.clientMessage(m));
+      S.on('message', (from, message) => { if (!this.battle.receive(from, message)) this.clientMessage(message); });
       S.on('closed', () => {
         const g = this.game;
         g.spaceShooter?.announce('The host left the game', 'bad');
@@ -546,6 +484,7 @@ export class SpaceNet {
         r = kill.call(w, u, a);
       if (was && u.dead) {
         if (P && P.me === u) {
+          this.mapReadyAt.set(P.peer, performance.now() + this.game.spaceShooter.respawnDelayMs);
           this.session.send(P.peer, { k: 'ss-died', by: a && a.id ? a.id : 0 });
           this.free(P.peer);
         }
@@ -570,7 +509,8 @@ export class SpaceNet {
       x: en.x,
       y: en.y,
       heading: en.heading || 0,
-      fighters: en.isSquad ? en.fighters.map(f => f.id) : null
+      fighters: en.isSquad ? en.fighters.map(f => f.id) : null,
+      flight: en.isSquad && this.world.conquestFleet ? { firstMember: en.fighters[0]?.member, flightSize: en.fighters.length } : undefined
     };
   }
 
@@ -620,6 +560,7 @@ export class SpaceNet {
     else if (m.k === 'ss-ready') {
       if (this.peers.has(from)) return;
       this.peers.add(from);
+      this.battle.connect(from);
       const r = this.roster();
       S.send(from, { k: 'ss-start', me: this.playerOf(from).id, time: w.time, ...r });
       this.resend();
@@ -841,6 +782,7 @@ export class SpaceNet {
 
   drop(peer) {
     this.peers.delete(peer);
+    this.mapReadyAt.delete(peer);
     this.feet.delete(peer);
     this.game.spaceShooter?.seats.free(peer);
     this.free(peer);
@@ -873,80 +815,7 @@ export class SpaceNet {
     w.launch(gun.proj, u, tgt, th, P[0], P[1], P[2], gun.types.has(m.d) ? m.d : gun.damageType, 0, opts);
   }
 
-  // Unit rows: every id in order, but only the rows that changed since they were last sent (stations, props and
-  // wrecks mostly stand still). A keyframe sends all of them.
-  packUnits(U, key) {
-    const last = (this.lastU ||= new Map()),
-      n = U.length / UNIT,
-      ids = new Float32Array(n),
-      all = bin(n * ROW),
-      bytes = new Uint8Array(all.buffer),
-      keep = [];
-    for (let i = 0, o = 0; i < n; i++, o += UNIT) {
-      const id = U[o];
-      ids[i] = id;
-      packRow(all, i * ROW, U, o);
-      // a squadron's place is its lead fighter's: the page takes it from there
-      if (U[o + 1] & 16) bytes.fill(0, i * ROW + 5, i * ROW + 23);
-      const row = bytes.subarray(i * ROW, (i + 1) * ROW),
-        prev = last.get(id);
-      let same = !key && !!prev;
-      if (same)
-        for (let k = 4; k < ROW; k++)
-          if (row[k] !== prev[k]) {
-            same = false;
-            break;
-          }
-      if (same) continue;
-      last.set(id, row.slice());
-      keep.push(i);
-    }
-    if (key) {
-      const live = new Set(ids);
-      for (const id of last.keys()) if (!live.has(id)) last.delete(id);
-    }
-    const out = new Uint8Array(keep.length * ROW);
-    keep.forEach((i, k) => out.set(bytes.subarray(i * ROW, (i + 1) * ROW), k * ROW));
-    // the list of ids goes again only when units came or went
-    const L = this.lastIds;
-    let same = !key && !!L && L.length === ids.length;
-    if (same)
-      for (let i = 0; i < ids.length; i++)
-        if (L[i] !== ids[i]) {
-          same = false;
-          break;
-        }
-    this.lastIds = ids;
-    return { ids: same ? null : ids, rows: out };
-  }
-
-  // Shot rows: a shot flying straight is sent when it is new; the page moves it on by its velocity. Homing shots,
-  // which turn, are sent every time.
-  packShots(S, key) {
-    const last = (this.lastS ||= new Map()),
-      n = S.length / SHOT_ROW,
-      ids = new Float32Array(n),
-      rows = [];
-    for (let i = 0, o = 0; i < n; i++, o += SHOT_ROW) {
-      const id = S[o];
-      ids[i] = id;
-      const prev = last.get(id);
-      if (!key && prev && prev[0] === S[o + 4] && prev[1] === S[o + 5] && prev[2] === S[o + 6] && prev[3] === S[o + 8]) continue;
-      last.set(id, [S[o + 4], S[o + 5], S[o + 6], S[o + 8]]);
-      rows.push(S.slice(o, o + SHOT_ROW));
-    }
-    if (key || last.size > n * 2 + 256) {
-      const live = new Set(ids);
-      for (const id of last.keys()) if (!live.has(id)) last.delete(id);
-    }
-    const out = new Float32Array(rows.length * SHOT_ROW);
-    rows.forEach((r, i) => out.set(r, i * SHOT_ROW));
-    return { ids, rows: out };
-  }
-
-  // A page that joins needs everything: clear what the recorder thinks the pages already have.
   resend() {
-    this.keyNext = true;
     const r = this.rec;
     if (!r) return;
     r.sent.clear();
@@ -955,7 +824,7 @@ export class SpaceNet {
     r.rosterSignature = '';
   }
 
-  // After each battle step (main.js frame); every NET.every steps the record goes out.
+  // Record both player-controlled craft and the fleet on the host clock.
   hostStep() {
     // a craft another player flew that died some way the kill hook did not see
     for (const [peer, R] of this.remote)
@@ -970,44 +839,19 @@ export class SpaceNet {
     }
     if (this.steps % CREW.relay === 0) this.sendCrew();
     this.crew.step(TICK);
-    if (!this.rec || ++this.steps % NET.every) return;
+    if (!this.rec || (++this.steps % NET.every && !this.game.over)) return;
     if (!this.peers.size) {
       this.events.length = 0;
       this.spawns.length = 0;
       return;
     }
     const { message } = stepRecord(this.world, this.rec, this.spawns, this.events);
-    const key = this.keyNext || ++this.records % NET.key === 0;
-    this.keyNext = false;
-    const U = this.packUnits(message.units, key),
-      S = this.packShots(message.shots, key);
-    // players, build queues and pads go again only when they changed; the page keeps the last ones
-    const sent = (this.sentLists ||= {});
-    for (const f of ['players', 'queues', 'pads']) {
-      const j = JSON.stringify(message[f] || []);
-      if (!key && sent[f] === j) message[f] = undefined;
-      else sent[f] = j;
-    }
-    const out = {
-      k: 'ss-step',
-      m: {
-        ...message,
-        key: key ? 1 : 0,
-        ui: U.ids ? enc(U.ids) : '',
-        units: encBytes(U.rows),
-        si: enc(S.ids),
-        shots: enc(S.rows),
-        points: enc(message.points),
-        abilities: enc(message.abilities)
-      }
-    };
+    this.battleState.update(message);
     if (this.game.over && !this.endSent) {
       this.endSent = true;
-      out.end = { winner: this.winner ? this.winner.id : -1 };
+      message.events.push(['net', 'end', [this.winner ? this.winner.id : -1]]);
     }
-    for (const p of this.peers) this.session.send(p, out);
-    // the size of a record now and then, for the network diagnostics (game.spaceNet.size)
-    if (this.steps % 60 === 0) this.size = JSON.stringify(out).length;
+    this.battle.publish(message.events);
   }
 
   // ---- client ----
@@ -1048,26 +892,10 @@ export class SpaceNet {
     const g = this.game,
       s = g.spaceShooter;
     if (m.k === 'ss-start') this.begin(m);
-    else if (m.k === 'ss-step') {
-      if (!this.started) return;
-      const r = m.m;
-      if (r.ui) this.ids = dec(r.ui);
-      const keep = (this.lists ||= { players: [], queues: [], pads: [] });
-      for (const f of ['players', 'queues', 'pads']) {
-        if (r[f] === undefined) r[f] = keep[f];
-        else keep[f] = r[f];
-      }
-      r.units = this.unpackUnits(this.ids || new Float32Array(0), decBytes(r.units), r.key);
-      r.shots = this.unpackShots(dec(r.si), dec(r.shots), r.key, r.time);
-      for (const f of r.fresh || []) if (!f.missile && !this.looks.has(f.def)) this.looks.set(f.def, f);
-      r.points = dec(r.points);
-      r.abilities = dec(r.abilities);
-      this.mirror.queue.push(r);
-      this.mirror.arrivedAt = performance.now();
-      if (m.end) this.ended = m.end;
-    } else if (m.k === 'ss-took') {
+    else if (m.k === 'ss-took') {
       if (!m.ok && s && this.own === m.id) {
         s.say('That craft is taken', '#ff6a5a', 1.6);
+        if (s.ent === this.ownEnt) s.leave();
         this.forget();
       }
     } else if (m.k === 'ss-hit' && s) {
@@ -1104,74 +932,29 @@ export class SpaceNet {
     }
   }
 
-  unpackUnits(ids, bytes, key) {
-    const cache = (this.cu ||= new Map()),
-      D = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    for (let o = 0; o + ROW <= bytes.length; o += ROW) {
-      const row = unpackRow(D, o, new Float32Array(UNIT));
-      cache.set(row[0], row);
-    }
-    const out = new Float32Array(ids.length * UNIT),
-      mir = this.mirror;
-    let n = 0;
-    for (const id of ids) {
-      const row = cache.get(id);
-      if (!row) continue;
-      const o = n * UNIT;
-      out.set(row, o);
-      // a squadron row comes without a place: its lead fighter's
-      if (row[1] & 16) {
-        const q = mir.byW.get(id),
-          f = q && q.fighters && q.fighters.find(x => !x.dead),
-          fr = f && cache.get(mir.toW.get(f));
-        if (fr) {
-          out[o + 2] = fr[2];
-          out[o + 3] = fr[3];
-          out[o + 4] = fr[4];
-          out[o + 5] = fr[5];
-        } else if (q) {
-          out[o + 2] = q.x;
-          out[o + 3] = q.y;
-          out[o + 5] = q.heading || 0;
-        }
-      }
-      n++;
-    }
-    if (key) {
-      const live = new Set(ids);
-      for (const id of cache.keys()) if (!live.has(id)) cache.delete(id);
-    }
-    return out.subarray(0, n * UNIT);
+  correctPosition(id, [x, y, z]) {
+    const unit = this.ownUnit;
+    if (!unit || unit.dead || this.hostId(unit) !== id) return;
+    this.unshowOwn();
+    this.ownSteps = null;
+    unit.x += x;
+    unit.y += y;
+    unit.z = (unit.z || 0) + z;
   }
 
-  unpackShots(ids, rows, key, time) {
-    const cache = (this.cs ||= new Map());
-    for (let o = 0; o < rows.length; o += SHOT_ROW) cache.set(rows[o], { row: rows.slice(o, o + SHOT_ROW), t: time });
-    const out = new Float32Array(ids.length * SHOT_ROW);
-    let n = 0;
-    for (const id of ids) {
-      const c = cache.get(id);
-      if (!c) continue;
-      const r = c.row,
-        dt = time - c.t;
-      if (dt > 0) {
-        r[1] += r[4] * dt;
-        r[2] += r[5] * dt;
-        r[3] += r[6] * dt;
-        r[7] += dt;
-        c.t = time;
-      }
-      out.set(r, n * SHOT_ROW);
-      n++;
-    }
-    if (key || cache.size > ids.length * 2 + 256) {
-      const live = new Set(ids);
-      for (const id of cache.keys()) if (!live.has(id)) cache.delete(id);
-    }
-    return out.subarray(0, n * SHOT_ROW);
+  receiveBattle(snapshot, events) {
+    if (!this.started) throw new Error('Waiting for space roster');
+    const fresh = snapshot.fresh.filter(shot => !this.mirror.shots.has(shot.id));
+    for (const shot of fresh) if (!shot.missile && !this.looks.has(shot.def)) this.looks.set(shot.def, shot);
+    const units = snapshot.units.map(value => value === null ? NaN : value);
+    const effects = events.filter(event => presentationEvent(event) ||
+      (event[0] === 'net' && ['split', 'end'].includes(event[1]) && Array.isArray(event[2])));
+    this.mirror.queue.push({ ...snapshot, units, fresh, events: effects });
+    this.mirror.arrivedAt = performance.now();
   }
 
   netEvent(name, a) {
+    if (name === 'end') { this.ended = { winner: a[0] }; return; }
     if (name !== 'split' || !Array.isArray(a)) return;
     const w = this.world,
       mir = this.mirror,
@@ -1240,7 +1023,7 @@ export class SpaceNet {
       ty = db.type(s.type),
       owner = w.players.find(p => p.id === s.player);
     if (!ty || !owner || mir.byW.has(s.wid)) return;
-    const en = w.spawn(ty, owner, s.x, s.y, s.heading);
+    const en = w.spawn(ty, owner, s.x, s.y, s.heading, s.flight);
     if (!en) return;
     mir.match(s.wid, en);
     if (en.isSquad && s.fighters) {
@@ -1514,7 +1297,7 @@ export class SpaceNet {
       this.poseAt = now;
       const m = s.me;
       const S = this.session;
-      (S.sendFast ? S.sendFast.bind(S) : S.send.bind(S))(0, { k: 'ss-pose', id: this.hostId(m), t: Math.round(now), p: [m.x, m.y, m.z || 0, m.heading, m.pitch || 0, m.roll || 0, m.speed || 0] });
+      (S.sendFast ? S.sendFast.bind(S) : S.send.bind(S))(0, { k: 'ss-pose', revision: this.battle.revision, id: this.hostId(m), t: Math.round(now), p: [m.x, m.y, m.z || 0, m.heading, m.pitch || 0, m.roll || 0, m.speed || 0] });
       const T = s.target && !s.target.dead ? this.hostId(s.target) || 0 : 0,
         key = T + ':' + (s.focus ? 1 : 0) + ':' + (s.fireAtWill ? 1 : 0);
       if (key !== this.aimKey) {
@@ -1613,6 +1396,7 @@ export class SpaceNet {
   }
 
   dispose() {
+    this.battle?.close();
     this.crew.dispose();
     clearInterval(this.readyTimer);
     this.unhookProto?.();

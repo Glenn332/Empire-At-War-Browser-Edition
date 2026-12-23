@@ -203,6 +203,27 @@ assert.equal(audio.playFor(human, 'Test_Unit_Move', cruiser), true, 'with Speake
 await settle();
 assert.equal(context.panners.length, speakersBefore, 'but flat as the original, without a panner');
 assert.equal(audio.following.size, followedBefore, 'and without following the ship');
+const flight = new Audio();
+flight.ctx = context;
+flight.master = audio.master;
+flight.buffer = audio.buffer;
+flight.space3D = audio.space3D;
+flight.listenFrom(camera, { x: 0, y: 0, z: 3000 });
+assert.equal(context.listener.positionZ.value, 3000);
+soundEvent('Test_Laser', { Samples: 'Laser.wav', Is_3D: 'Yes', Max_Instances: 1, Priority: 4, Volume_Saturation_Distance: 300 });
+soundEvent('Test_Battle', { Samples: 'Battle.wav', Is_3D: 'Yes', Max_Instances: 32, Priority: 2 });
+for (let i = 0; i < 32; i++) flight.playHigh('Test_Battle', 1, 0, 3000);
+await settle();
+assert.equal(flight.positional.size, 32);
+const started = context.started.length;
+flight.playPilotShot('Test_Laser', { x: 8, y: 0, z: 3002 });
+flight.playHigh('Test_Laser', 1, 0, 3000);
+await settle();
+assert.equal(context.started.length, started + 1, 'the pilot gets a voice in a busy battle');
+assert.equal(context.panners.at(-1).positionZ.value, 3002, 'the pilot shot keeps its muzzle height and survives competing fire');
+assert.equal(flight.positional.size, 32);
+flight.listenFrom(camera);
+assert.notEqual(context.listener.positionZ.value, 3000, 'leaving the craft restores the camera listener');
 console.log('audio follow ok');
 
 // In flight, sounds are heard at their own height, from the camera. High above the plane a pilot still hears their own
@@ -219,7 +240,7 @@ console.log('audio follow ok');
   const gunsBelow = () => {
     for (const x of [300, 600]) flight.play('Test_Blaster', x, 0, undefined, 0);
   };
-  flight.listenFrom(eye, true);
+  flight.listenFrom(eye, null, true);
   assert.equal(flight.ear.z, high.z + 20, 'in flight the ear is at the camera');
   gunsBelow();
   flight.play('Test_Blaster', high.x, high.y, undefined, high.z);
@@ -232,7 +253,7 @@ console.log('audio follow ok');
   await settle();
   const moving = context.panners.at(-1);
   high.z = 6500;
-  flight.listenFrom(eye, true);
+  flight.listenFrom(eye, null, true);
   assert.equal(moving.positionZ.value, 6500, 'and follows its craft up');
   // From above, a sound with no height of its own is heard on the plane; one given a height (upstream's playHigh) keeps it.
   flight.listenFrom(eye);

@@ -422,7 +422,7 @@ export class LandInstances {
     return false;
   }
 
-  collect(units, look, extras = [], eye = null, loose = []) {
+  collect(units, look, extras = [], eye = null, loose = [], cockpit = null) {
     const scene = this.scene,
       out = this.out,
       own = this.own,
@@ -457,7 +457,9 @@ export class LandInstances {
         own.push(h);
         continue;
       }
-      if (h.userData.ready === false) {
+      // The local fighter frames the view. Never defer it behind the normal
+      // texture upload or first appearance budget for distant units.
+      if (u !== cockpit && h.userData.ready === false) {
         h.visible = false;
         h.matrixWorldAutoUpdate = false;
         out.push(h);
@@ -472,13 +474,13 @@ export class LandInstances {
           continue;
         }
       }
-      if (look && ((u.x - look.x) ** 2 + (u.y - look.y) ** 2 > look.r * look.r || (look.see && !look.see(u, DRAW_MARGIN)))) {
+      if (u !== cockpit && look && ((u.x - look.x) ** 2 + (u.y - look.y) ** 2 > look.r * look.r || (look.see && !look.see(u, DRAW_MARGIN)))) {
         h.visible = false;
         h.matrixWorldAutoUpdate = false;
         out.push(h);
         continue;
       }
-      if (inst && !this.warm && (!inst.lazy || (inst.pc && !inst.pcParts)) && firsts++ >= FIRSTS) {
+      if (u !== cockpit && inst && !this.warm && (!inst.lazy || (inst.pc && !inst.pcParts)) && firsts++ >= FIRSTS) {
         h.visible = false;
         h.matrixWorldAutoUpdate = false;
         out.push(h);
@@ -495,6 +497,9 @@ export class LandInstances {
         inst.lazy = true;
         inst.dirty = true;
         const bones = new Set(inst.bones);
+        // Hardpoint models have their own skeletons under the attachment bones.
+        if (inst.attachedModels)
+          for (const model of inst.attachedModels) for (const bone of model.bones) bones.add(bone);
         inst.root.traverse(o => {
           if (o !== inst.root && !bones.has(o)) {
             o.updateMatrix();

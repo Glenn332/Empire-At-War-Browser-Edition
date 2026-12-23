@@ -262,6 +262,8 @@ export function opponentDifficulty(world) {
 export function difficultyOf(world, u) {
   const p = u?.player || (u && 'human' in u ? u : null);
   if (!p) return 'medium';
+  // (a craft flown at a skill of its own: Flight Academy's practice drones)
+  if (DIFFICULTY[u.sfSkill]) return u.sfSkill;
   if (p.human) return opponentDifficulty(world);
   return DIFFICULTY[p.difficulty] ? p.difficulty : 'medium';
 }

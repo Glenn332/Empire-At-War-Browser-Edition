@@ -2,6 +2,7 @@
 // steps.
 import './workeroverlay.js';
 import { db, loadGameData } from '../gamedata.js';
+import { useEdition } from '../edition.js';
 import { keepPositionsOnly } from '../alo.js';
 import { loadMap } from '../ted.js';
 import { BattleHost, buildBattle, loadFleetArt } from './sfbattlehost.js';
@@ -117,9 +118,11 @@ onmessage = e => {
   const m = e.data;
   if (m?.k === 'prep') {
     globalThis.SWR_BASE = m.base;
+    useEdition(m.edition);
     prepare(m);
   }
   if (m?.k !== 'run') return;
   globalThis.SWR_BASE = m.base;
+  useEdition(m.edition);
   run(m).catch(err => postMessage({ k: 'failed', why: String(err?.stack || err) }));
 };

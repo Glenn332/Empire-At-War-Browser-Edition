@@ -1,26 +1,21 @@
 import { diag } from '../diag.js';
 import { db } from '../gamedata.js';
-import { PathCore, MOVING, STILL, SCELL, loadPathWasm, searchBudget } from './pathcore.js';
+import { PathCore, MOVING, STILL, SCELL, loadPathWasm, searchBudget, speedTime } from './pathcore.js';
 import { unitHash } from './desyncreport.js';
 
 const LAYER_BITS = { CORVETTE: 1, FRIGATE: 2, CAPITAL: 4, SUPERCAPITAL: 8 };
 export const ASTEROID_LAYERS = new Set([2, 4, 8]);
 export const ALL_LAYERS = 15;
-export function layerMask(type) {
+export function layerMask(type, tag = 'Space_Layer', fallback = ALL_LAYERS) {
   let m = 0;
   for (const tok of type
-    .str('Space_Layer')
+    .str(tag)
     .toUpperCase()
     .split(/[|,\s]+/))
     m |= LAYER_BITS[tok] || 0;
-  return m || ALL_LAYERS;
+  return m || fallback;
 }
 
-const TAU = Math.PI * 2;
-const wrap = a => {
-  a %= TAU;
-  return a > Math.PI ? a - TAU : a < -Math.PI ? a + TAU : a;
-};
 const SEARCH_MS = 6;
 const STEP_MS = 4;
 const STEP_SEARCHES = 6;
@@ -29,6 +24,10 @@ const BATCH_DELAY = 20;
 const BATCH_MAX = 8;
 const RETRY = 2;
 const LATE_MS = 3000;
+// A ship can still have a flight ahead while turning on the spot.
+function hasCourse(unit) {
+  return unit.speed >= 2 || (unit.flightStop != null && unit.going && unit.route && unit.route.pts?.length !== 0);
+}
 // The battle thread has the page start its route threads (SWR_SPAWN_ROUTE). A worker started inside a worker does not
 // start in the desktop app's WebView2, and it fails only later, with an error event rather than an exception, so the
 // battle would plan every route inside its own step.
@@ -51,6 +50,7 @@ export class Pathfinder extends PathCore {
     super(
       world,
       {
+        idleSpeed: c.bool?.('ShouldUseSpaceIdleMovement') ? n('SpaceIdleMovementSpeed', 0) * 30 : 0,
         maxExp: n('SpacePathfindMaxExpansions', 3500),
         coef: n('CurrentPathCostCoefficientSpace', 0.66),
         minObs: n('MinObstacleCostSpace', 15),
@@ -67,7 +67,8 @@ export class Pathfinder extends PathCore {
         slowK: n('WaitOperatorSpeedCoefficient', 0.2),
         cutK: n('SpacePathFailureDistanceCutoffCoefficient', 0.25),
         offMap: n('OffMapCostPenalty', 20),
-        horizon: (n('SpaceObjectTrackingInterval', 90) / 30) * n('SpaceObjectTrackingTreeCount', 45),
+        trackingInterval: Math.max(1, n('SpaceObjectTrackingInterval', 90)) / 30,
+        horizon: Math.max(1, n('SpaceObjectTrackingInterval', 90)) / 30 * Math.max(1, n('SpaceObjectTrackingTreeCount', 45)),
         alignK: n('SpecialAlignedOperatorBonus', 0.6),
         matchFace: (n('MatchFacingDeltaSpace', 10) * Math.PI) / 180,
         pen180: n('FinalFacing180Penalty', 1.5)
@@ -75,6 +76,7 @@ export class Pathfinder extends PathCore {
       Math.max(10, n('DestinationSearchRadiusIncrementSpace', 50))
     );
     this.tracksAt = -1;
+    this.changedLayers = ALL_LAYERS;
     this.trackBy = new Map();
     this.version = 0;
     this.structs = -1;
@@ -232,6 +234,7 @@ export class Pathfinder extends PathCore {
         ts: r.ts,
         xs: r.xs,
         ys: r.ys,
+        directions: r.directions,
         minx: r.minx,
         maxx: r.maxx,
         miny: r.miny,
@@ -245,7 +248,9 @@ export class Pathfinder extends PathCore {
   ask(u, goal, face) {
     const t = this.world.time,
       a = this.asked.get(u.id);
-    if (a && a.gx === goal.x && a.gy === goal.y && a.face === face && (t - a.at < 2 || this.fixed)) return;
+    // Let a pending chase start. Replacing its request every time the target
+    // moves would invalidate every reply before it could be played.
+    if (a && a.order === u.order && (t - a.at < 2 || this.fixed)) return;
     if (this.fixed && this.batch.length >= BATCH_MAX) return;
     if (!this.fixed) this.sendWorld();
     const rid = ++this.rid;
@@ -262,7 +267,8 @@ export class Pathfinder extends PathCore {
         y: u.y,
         heading: u.heading,
         speed: u.speed,
-        maxSpeed: u.maxSpeed,
+        maxSpeed: u.cruise || u.maxSpeed,
+        deceleration: u.deceleration,
         turnRate: u.turnRate,
         accel: u.accel,
         radius: u.radius,
@@ -279,7 +285,7 @@ export class Pathfinder extends PathCore {
     if (!a || a.rid !== m.rid) return;
     this.asked.delete(m.id);
     const u = a.u;
-    if (u.dead) return;
+    if (u.dead || a.order !== u.order) return;
     const t = this.world.time;
     if (m.deferred) {
       if (u.route) u.route.check = u.route.again = t;
@@ -288,7 +294,7 @@ export class Pathfinder extends PathCore {
     const pts = m.pts,
       failed = !!pts && !pts.length;
     if (failed && this.holdOld(u, t)) return;
-    const r = (u.route = {
+    u.route = {
       gx: a.gx,
       gy: a.gy,
       face: a.face,
@@ -296,11 +302,10 @@ export class Pathfinder extends PathCore {
       order: a.order,
       pts,
       i: 0,
-      wp: { x: 0, y: 0, via: true, speed: undefined },
+      plannedAt: m.time ?? a.at,
       check: t + (failed ? RETRY : 1 + (u.id % 7) * 0.05),
       again: t + (failed ? RETRY : 0.5)
-    });
-    if (pts) while (r.i < pts.length - 1 && !pts[r.i].turn && pts[r.i].t <= t) r.i++;
+    };
   }
 
   sync() {
@@ -329,10 +334,10 @@ export class Pathfinder extends PathCore {
     for (const l of cells.values()) l.length = 0;
     let v = 0;
     for (const o of this.world.solid) {
-      if (o.dead || o.hyper || !(o.isStructure || o.speed < 2)) continue;
+      if (o.dead || o.hyper || (!o.isStructure && hasCourse(o))) continue;
       if (o.isStructure) v = (v * 31 + o.id + 1) | 0;
       const ext = this.ext(o),
-        off = o.isStructure ? (o.pathOff ??= this.offsetOf(o)) : null,
+        off = o.isStructure ? (o.pathOff ??= this.offsetOf(o)) : ext.offset,
         h = o.heading || 0,
         e = {
           o,
@@ -341,7 +346,7 @@ export class Pathfinder extends PathCore {
           dx: Math.cos(o.heading || 0),
           dy: Math.sin(o.heading || 0),
           ext,
-          layer: o.layer,
+          layer: ext.stationaryLayer || o.layer,
           structure: !!o.isStructure
         };
       still.push(e);
@@ -364,33 +369,59 @@ export class Pathfinder extends PathCore {
     }
   }
 
+  ext(unit) {
+    if (unit.pathExt) return unit.pathExt;
+    const footprint = super.ext(unit);
+    if (!unit.isStructure && unit.type.str) footprint.stationaryLayer = layerMask(unit.type, 'Stationary_Space_Layer', 0);
+    return footprint;
+  }
+
   offsetOf(o) {
     const v = o.type
       .str('Space_Obstacle_Offset')
       .split(/[\s,]+/)
       .map(Number)
       .filter(Number.isFinite);
-    const s = o.scale || o.type.num('Scale_Factor', 1) || 1;
-    return v.length >= 2 && (v[0] || v[1]) ? [v[0] * s, v[1] * s] : null;
+    return v.length >= 2 && (v[0] || v[1]) ? [v[0], v[1]] : null;
   }
 
   tracking() {
     const w = this.world;
-    if (w.time - this.tracksAt <= 0.33 && w.time >= this.tracksAt) return this.tracks;
+    if (!this.changedLayers && this.tracksAt === w.time) return this.tracks;
+    let rebuild = this.tracksAt < 0 || w.time < this.tracksAt ? ALL_LAYERS : this.changedLayers;
     this.tracksAt = w.time;
     const tracks = this.tracks,
       now = w.time,
       H = this.K.horizon;
     tracks.length = 0;
-    this.trackBy.clear();
+    // A changed course invalidates the tracking intervals on its layers.
+    // Other layers keep their boundaries until the first interval expires.
+    for (const [unit, track] of this.trackBy) {
+      if (unit.dead || unit.hyper || !hasCourse(unit)) {
+        this.trackBy.delete(unit);
+        rebuild |= track.layer;
+      }
+    }
+    this.changedLayers = 0;
     for (const o of w.solid) {
-      if (o.isStructure || o.dead || o.hyper || o.speed < 2) continue;
+      if (o.isStructure || o.dead || o.hyper || !hasCourse(o)) continue;
+      const previous = this.trackBy.get(o);
+      if (previous && !(rebuild & o.layer) && previous.flight && previous.flight === o.route?.flight &&
+          now - previous.ts[0] < this.K.trackingInterval) {
+        tracks.push(previous);
+        continue;
+      }
       const ts = [now],
         xs = [o.x],
         ys = [o.y],
         r = o.route,
         v = Math.max(o.speed, (o.maxSpeed || 40) * 0.5);
-      if (r && r.pts)
+      const predicting = w.predictShip && !o.direct && !o.pilot && o.accel > 0;
+      const flight = predicting && o.flightStop != null ? r?.flight : null;
+      const directions = flight ? [] : null;
+      if (predicting) {
+        w.predictShip(o, this.K.trackingInterval, H, ts, xs, ys, directions);
+      } else if (r && r.pts)
         for (let i = r.i; i < r.pts.length; i++) {
           const p = r.pts[i],
             t = Math.max(
@@ -423,6 +454,7 @@ export class Pathfinder extends PathCore {
         miny = Math.min(miny, ys[i]);
         maxy = Math.max(maxy, ys[i]);
       }
+      const padding = ext.r + (ext.offsetRadius || 0);
       const k = {
         o,
         ext,
@@ -430,10 +462,12 @@ export class Pathfinder extends PathCore {
         ts,
         xs,
         ys,
-        minx: minx - ext.r,
-        maxx: maxx + ext.r,
-        miny: miny - ext.r,
-        maxy: maxy + ext.r,
+        flight,
+        directions,
+        minx: minx - padding,
+        maxx: maxx + padding,
+        miny: miny - padding,
+        maxy: maxy + padding,
         hx: Math.cos(o.heading),
         hy: Math.sin(o.heading)
       };
@@ -455,15 +489,20 @@ export class Pathfinder extends PathCore {
       u.slotCheck = t + 1 + (u.id % 7) * 0.05;
       u.slotX = goal.x;
       u.slotY = goal.y;
-      const end = this.slot(u, goal.x, goal.y);
+      // Recheck stopped ships here. New plans already consider moving ships
+      // when choosing the destination, so keep that choice between plans.
+      const end = this.slot(u, goal.x, goal.y, false);
       if (end) end.via = false;
       u.slotAt = end;
     }
     const end = park ? u.slotAt : null;
     if (end) {
-      const wp = this.next(u, end, false, face, chaseDistance);
-      if (u.route) u.route.end = end;
-      return wp || end;
+      return this.next(u, end, false, face, chaseDistance);
+    }
+    if (r && r.order !== u.order && (r.gx !== goal.x || r.gy !== goal.y || r.face !== face)) r = u.route = null;
+    if (r?.paused) {
+      if (r.order !== u.order || !r.pts?.length || !this.stillGood(u, r, goal)) r = u.route = null;
+      else this.resume(u, r, t);
     }
     const replanDistance = Math.max(MOVING_GOAL_REPLAN, chaseDistance),
       moved = r && ((r.gx - goal.x) ** 2 + (r.gy - goal.y) ** 2 > replanDistance * replanDistance || r.face !== face);
@@ -501,7 +540,7 @@ export class Pathfinder extends PathCore {
               order: u.order,
               pts,
               i: 0,
-              wp: { x: 0, y: 0, via: true, speed: undefined }
+              plannedAt: t
             };
         }
         if (!held) {
@@ -511,70 +550,30 @@ export class Pathfinder extends PathCore {
         }
       }
     }
-    if (!r.pts) return null;
-    if (!r.pts.length) return this.stopAhead(u, r);
-    const near = Math.max(60, Math.min(u.radius * 0.7, 250));
-    const last = r.pts.length - 1;
-    for (;;) {
-      if (r.i >= last) break;
-      const p = r.pts[r.i];
-      const d2 = (u.x - p.x) ** 2 + (u.y - p.y) ** 2;
-      if (
-        p.turn || p.arc
-          ? Math.abs(wrap(u.heading - p.h)) < 0.09
-          : d2 < (p.close || near) ** 2 ||
-            (p.close && d2 < near * near && (p.x - u.x) * Math.cos(u.heading) + (p.y - u.y) * Math.sin(u.heading) < 0)
-      )
-        r.i++;
-      else break;
-    }
-    if (r.i >= last) {
-      const end = r.pts[last];
-      if (!end.partial) return null;
-      if ((u.x - end.x) ** 2 + (u.y - end.y) ** 2 > near * near) {
-        r.wp.x = end.x;
-        r.wp.y = end.y;
-        r.wp.speed = undefined;
-        return r.wp;
-      }
-      r.pts = [];
-      r.check = r.again = t + RETRY;
-      return this.stopAhead(u, r);
-    }
-    const p = r.pts[r.i];
-    if (p.turn || p.arc) {
-      this.ahead(u, p.h, r.wp);
-      r.wp.speed = p.turn ? 0 : p.speed;
-    } else {
-      r.wp.x = p.x;
-      r.wp.y = p.y;
-      r.wp.speed = p.speed;
-    }
-    return r.wp;
+    return r;
   }
 
-  stopAhead(u, r) {
-    this.ahead(u, u.heading, r.wp);
-    r.wp.speed = 0;
-    return r.wp;
+  resume(unit, route, now) {
+    const points = route.pts.slice(route.i);
+    const first = points[0];
+    const distance = Math.hypot(first.x - unit.x, first.y - unit.y);
+    const angle = first.h - unit.heading;
+    const duration = first.turn ? Math.abs(Math.atan2(Math.sin(angle), Math.cos(angle))) / unit.turnRate :
+      speedTime(unit.speed, first.speed, distance, unit.accel, unit.deceleration);
+    const shift = now + duration - first.t;
+    for (const point of points) point.t += shift;
+    first.turnStep = route.pts[0].turnStep;
+    route.pts = points;
+    route.i = 0;
+    route.plannedAt = now;
+    route.flight = null;
+    route.paused = false;
   }
 
-  // A point straight ahead along heading h that only gives the direction to steer: 1000 out, but never past the
-  // map edge, where the ship steering takes no waypoint (it would steer for the order goal instead, so a turn on
-  // the spot near the edge never came round and a held ship kept flying).
-  ahead(u, h, wp) {
-    const w = this.world,
-      c = Math.cos(h),
-      s = Math.sin(h);
-    let L = 1000;
-    if (c > 1e-9) L = Math.min(L, (w.max.x - u.x) / c);
-    else if (c < -1e-9) L = Math.min(L, (w.min.x - u.x) / c);
-    if (s > 1e-9) L = Math.min(L, (w.max.y - u.y) / s);
-    else if (s < -1e-9) L = Math.min(L, (w.min.y - u.y) / s);
-    L = Math.max(1, L * 0.999);
-    wp.x = Math.min(w.max.x, Math.max(w.min.x, u.x + c * L));
-    wp.y = Math.min(w.max.y, Math.max(w.min.y, u.y + s * L));
-    return wp;
+  finishPartial(route) {
+    route.pts = [];
+    route.flight = null;
+    route.check = route.again = this.world.time + RETRY;
   }
 
   holdOld(u, t) {
@@ -587,7 +586,7 @@ export class Pathfinder extends PathCore {
 
   stillGood(u, r, goal) {
     const q = this.ext(u),
-      v = Math.max(1, u.maxSpeed || 40);
+      v = Math.max(1, u.cruise || u.maxSpeed || 40);
     this.fieldsAvoidedOn(u, goal.x, goal.y);
     const here = this.sweep(u, q, u.x, u.y, u.x, u.y, 0, 0, true) & ~MOVING;
     if (!r.pts) return here || !(this.sweep(u, q, u.x, u.y, goal.x, goal.y, 0, Math.hypot(goal.x - u.x, goal.y - u.y) / v, true) & ~MOVING);

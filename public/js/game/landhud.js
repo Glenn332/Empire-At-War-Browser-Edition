@@ -240,7 +240,7 @@ export class LandUI {
         const s = siteFor(b, t);
         if (s) return w.startSite(s, t, this.me);
         const u = b.members[0];
-        return u ? w.buy(u, t, this.me) : 'Cannot be built there';
+        return u ? w.buy(u, t, this.me, true) : 'Cannot be built there';
       },
       queuesOf: b => {
         if (b.isPad) return b.buildQueues;
@@ -791,15 +791,14 @@ export class LandUI {
     return false;
   }
 
-  drawRadar() {
-    const cv = $('minimap');
+  drawRadar(cv = $('minimap'), overview) {
     // one canvas pixel to one device pixel, as the space radar does: a fixed-size canvas stretched to the radar box
     // comes out soft. Blips and lines keep the size they had on the 220 pixel canvas.
     const box = cv.getBoundingClientRect(),
       dpr = window.devicePixelRatio || 1,
       cw = Math.round(((box.width * cv.clientWidth) / (cv.offsetWidth || 1)) * dpr),
       ch = Math.round(((box.height * cv.clientHeight) / (cv.offsetHeight || 1)) * dpr);
-    if (cw > 0 && ch > 0 && (cv.width !== cw || cv.height !== ch)) {
+    if (!overview && cw > 0 && ch > 0 && (cv.width !== cw || cv.height !== ch)) {
       cv.width = cw;
       cv.height = ch;
     }
@@ -811,7 +810,7 @@ export class LandUI {
       me = this.me,
       game = this.game;
     this.ground ||= this.radarGround();
-    const R = (this.radar ||= new Radar()),
+    const R = overview || (this.radar ||= new Radar()),
       S = R.settings;
     const side = (game.terrain.size - 1) * CELL,
       lo = game.map.playMin,
@@ -844,8 +843,8 @@ export class LandUI {
       const c = tone(s);
       if (!t.icon) {
         g.fillStyle = c.rgb;
-        const b = Math.max(1, Math.round(t.blip * z));
-        g.fillRect(Math.round(X(x) - b / 2), Math.round(Y(y) - b / 2), b, b);
+        const size = overview ? Math.max(t.blip, W / 110) : Math.max(1, Math.round(t.blip * z));
+        g.fillRect(Math.round(X(x) - size / 2), Math.round(Y(y) - size / 2), size, size);
         return;
       }
       let img = c.icons.get(t.icon);

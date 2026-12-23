@@ -127,7 +127,10 @@ function getfenv() return _G end
 const RUN_LIMIT = 5e7,
   RUN_EVERY = 100e3,
   CIST_OAH = 1,
+  CIST_LUA = 2,
   CIST_YPCALL = 16,
+  // calls one resume may skip before the thread stops as it used to (the run limit stops an endless loop sooner)
+  SKIP_LIMIT = 100,
   TOO_LONG = 'script ran too long without yielding (a loop that never ends?)';
 
 export class LuaVM {
@@ -159,6 +162,9 @@ export class LuaVM {
     const L = (this.L = lauxlib.luaL_newstate());
     lualib.luaL_openlibs(L);
     this.str = s => fengari.to_luastring(String(s));
+    // threads resumed with isolate set (story scripts): an error no pcall catches skips one call instead of ending them
+    this.isolating = new WeakMap();
+    L.l_G.isolate = (Lx, status) => this.isolate(Lx, status);
     this.exec(COMPAT, 'compat');
     // the message handler for calls: a traceback built in JS runs no Lua, so the run limit can't stop it half way
     this.where = L2 => {
@@ -521,6 +527,8 @@ export class LuaVM {
     lua.lua_pushjsclosure(
       L,
       L2 => {
+        // the engine's pairs takes tables only: "bad argument #1 to 'pairs' (table expected, got nil)"
+        aux.luaL_checktype(L2, 1, lua.LUA_TTABLE);
         // A table laid out as Lua 5.0 lays it out walks in that order, array part first, like the engine's pairs.
         if (lua.lua_type(L2, 1) === lua.LUA_TTABLE && lua50Order(lua.lua_topointer(L2, 1))) {
           lua.lua_pushvalue(L2, up(2));
@@ -537,7 +545,6 @@ export class LuaVM {
           lua.lua_pushnil(L2);
           return 3;
         }
-        aux.luaL_checktype(L2, 1, lua.LUA_TTABLE);
         lua.lua_pushvalue(L2, 1);
         lua.lua_pushinteger(L2, count);
         lua.lua_pushinteger(L2, 0);
@@ -558,7 +565,10 @@ export class LuaVM {
 
   load(src, name, env, L = this.L) {
     const { lua, aux } = this;
-    const made = (this.compiled ||= new Map()).get(src);
+    // The stored chunk includes its name. Reusing it for an alias changes the source of every
+    // nested function and can make a genuine multiplayer save fail the local script check.
+    const cached = (this.compiled ||= new Map()).get(name);
+    const made = cached?.text === src && cached.chunk;
     this.chunkText.set('@' + name, src);
     if (made) {
       if (aux.luaL_loadbuffer(L, made, made.length, this.str('@' + name)) !== lua.LUA_OK) {
@@ -598,7 +608,7 @@ export class LuaVM {
           all.set(x, at);
           at += x.length;
         }
-        this.compiled.set(text, all);
+        this.compiled.set(name, { text, chunk: all });
       }
     } catch {}
     lua.lua_rawgeti(L, lua.LUA_REGISTRYINDEX, env);
@@ -654,7 +664,7 @@ export class LuaVM {
   }
 
   compile(src, name) {
-    if (this.compiled && this.compiled.has(src)) return;
+    if (this.compiled?.get(name)?.text === src) return;
     try {
       this.load(src, name, (this.spare ??= this.environment()));
       this.lua.lua_pop(this.L, 1);
@@ -702,9 +712,11 @@ export class LuaVM {
     const attempt = this.guard(L2 => {
       lua.lua_settop(L2, 1);
       const name = lua.lua_tojsstring(L2, 1) || '',
+        // ../ parts stay a path (require("../../CustomFactionName") reads a file in Data); the host resolves it.
+        relative = /(^|[\\/])\.\.[\\/]/.test(name),
         key = name
           .replace(/\.lua$/i, '')
-          .replace(/[\\.]/g, '/')
+          .replace(relative ? /\\/g : /[\\.]/g, '/')
           .toUpperCase();
       lua.lua_rawgeti(L2, lua.LUA_REGISTRYINDEX, loaded);
       lua.lua_getfield(L2, -1, this.str(key));
@@ -832,6 +844,18 @@ export class LuaVM {
     if (luaTrace.on) luaTrace.event(this, 'thread', name, []);
     return { co, ref, started: false, name };
   }
+  // A new thread that runs the function a LuaRef holds.
+  threadOf(fn, name = '') {
+    const { lua, aux, L } = this;
+    const co = lua.lua_newthread(L),
+      ref = aux.luaL_ref(L, lua.LUA_REGISTRYINDEX);
+    lua.lua_rawgeti(co, lua.LUA_REGISTRYINDEX, fn.ref);
+    if (lua.lua_type(co, -1) !== lua.LUA_TFUNCTION) {
+      aux.luaL_unref(L, lua.LUA_REGISTRYINDEX, ref);
+      return null;
+    }
+    return { co, ref, started: false, name };
+  }
   limitRun(Lx) {
     const { lua } = this;
     // only the outermost call from JS starts the count: a script calling back in through the game can't reset it
@@ -879,16 +903,24 @@ export class LuaVM {
         this.push(a, t.co);
         n++;
       }
-    const status = this.guarded(t.co, () => lua.lua_resume(t.co, L, n));
+    if (t.isolate) this.isolating.set(t.co, t);
+    let status;
+    try {
+      status = this.guarded(t.co, () => lua.lua_resume(t.co, L, n));
+    } finally {
+      this.isolating.delete(t.co);
+    }
     t.started = true;
+    const skipped = t.skipped;
+    t.skipped = t.skips = undefined;
     if (status === lua.LUA_YIELD) {
       const value = lua.lua_gettop(t.co) ? this.get(-1, t.co) : undefined;
       lua.lua_settop(t.co, 0);
-      return { done: false, value };
+      return { done: false, value, skipped };
     }
     if (status === lua.LUA_OK) {
       lua.lua_settop(t.co, 0);
-      return { done: true };
+      return { done: true, skipped };
     }
     let error = lua.lua_tojsstring(t.co, -1);
     try {
@@ -897,7 +929,55 @@ export class LuaVM {
       lua.lua_pop(L, 1);
     } catch {}
     if (luaTrace.on) luaTrace.error(this, t.name || 'a thread', error);
-    return { done: true, error };
+    return { done: true, error, skipped };
+  }
+  // An error that would end an isolating thread ends one call instead: the innermost call from one chunk into another
+  // (a framework calling a plugin's event handler) whose callers are all Lua functions, so the thread can run on from
+  // the caller as if that call returned nothing. A mod's broken handler then costs that handler only, not the whole
+  // script; a script that runs without errors runs exactly as before, and an error a pcall catches still goes there.
+  // Called by fengari with the thread's stack as the error left it; returns the frame to drop, or null.
+  isolate(Lx, status) {
+    const { lua, L } = this,
+      t = this.isolating.get(Lx);
+    if (!t || status !== lua.LUA_ERRRUN || this.tripped) return null;
+    const msg =
+      lua.lua_type(Lx, -1) === lua.LUA_TSTRING
+        ? lua.lua_tojsstring(Lx, -1)
+        : '(error object is a ' + this.F.to_jsstring(lua.lua_typename(Lx, lua.lua_type(Lx, -1))) + ')';
+    if (msg.includes('@@need') || msg.includes(TOO_LONG)) return null;
+    const isLua = ci => ci.callstatus & CIST_LUA,
+      proto = ci => ci.func.value.p,
+      source = ci => (proto(ci).source ? this.F.to_jsstring(proto(ci).source.getstr()) : ''),
+      chain = [];
+    for (let ci = Lx.ci; ci && ci !== Lx.base_ci; ci = ci.previous) chain.push(ci);
+    // every frame from the dropped call's caller out to the thread's start must be Lua: a JS frame can't run on
+    let k = chain.length;
+    while (k > 0 && isLua(chain[k - 1])) k--;
+    let drop = -1;
+    for (let i = k; i < chain.length - 1; i++)
+      if (source(chain[i]) !== source(chain[i + 1])) {
+        drop = i;
+        break;
+      }
+    if (drop < 0 || (t.skips = (t.skips || 0) + 1) > SKIP_LIMIT) return null;
+    let text = msg;
+    try {
+      this.aux.luaL_traceback(L, Lx, this.str(msg), 0);
+      text = lua.lua_tojsstring(L, -1);
+      lua.lua_pop(L, 1);
+    } catch {}
+    const b = chain[drop],
+      c = chain[drop + 1],
+      name = s => s.replace(/^[@=]/, ''),
+      line = proto(c).lineinfo?.[c.l_savedpc - 1];
+    (t.skipped ||= []).push({
+      error: msg,
+      text,
+      call: name(source(b)) + ':' + proto(b).linedefined,
+      from: name(source(c)) + (line ? ':' + line : ''),
+    });
+    if (luaTrace.on) luaTrace.error(this, (t.name || 'a thread') + ' (call skipped)', text);
+    return b;
   }
   // The current value of a script's mode variable, looked up by the names its modes go by: a string field of some
   // table whose sibling field is a table keyed by every name in `names` and by that string (a mode setting next to

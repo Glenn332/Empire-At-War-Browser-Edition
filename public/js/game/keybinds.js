@@ -67,11 +67,13 @@ export const ACTIONS = [
   { id: 'SHOOTER_OVERLORD', page: 5, extra: { col: 0, row: 15 }, label: 'Battlefront: Tactical View', keys: ['KeyL'] },
   { id: 'SHOOTER_RELOAD', page: 5, extra: { col: 1, row: 15 }, label: 'Battlefront: Reload', keys: ['KeyR'] },
   { id: 'SHOOTER_CONTROLS', page: 5, extra: { col: 1, row: 16 }, label: 'Battlefront: Show Controls', keys: ['KeyI'] },
+  { id: 'ORBITAL_MAP', page: 5, extra: { col: 1, row: 18 }, label: 'Planetary: Map', keys: ['KeyM'] },
+  { id: 'ORBITAL_SWITCH', page: 5, extra: { col: 0, row: 18 }, label: 'RTS: Switch Space / Land', keys: ['KeyO'] },
   // galactic map: step the selection through the player's own planets
   { id: 'NEXT_PLANET', page: 5, extra: { col: 0, row: 17 }, label: 'Next Own Planet', keys: ['Period'] },
   { id: 'PREV_PLANET', page: 5, extra: { col: 1, row: 17 }, label: 'Previous Own Planet', keys: ['Comma'] },
   // held while panning: the galaxy map and battle cameras scroll faster (Battlefront keeps Shift for sprinting)
-  { id: 'SCROLL_FAST', page: 5, extra: { col: 0, row: 18 }, label: 'Fast Camera Scroll (hold)', keys: ['ShiftLeft', 'ShiftRight'] },
+  { id: 'SCROLL_FAST', page: 5, extra: { col: 0, row: 19 }, label: 'Fast Camera Scroll (hold)', keys: ['ShiftLeft', 'ShiftRight'] },
   // Held while dragging the mouse: sideways turns the camera, up and down tilts it.
   { id: 'CAMERA_ORBIT', page: 5, extra: { col: 0, row: 16 }, label: 'Turn / Tilt Camera (drag)', keys: ['Ctrl+MouseMiddle'], mouse: true },
   // Flying a starfighter (the Starfighter modes and Space Battlefront): a page of their own, as they take the keys over
@@ -106,13 +108,20 @@ export const ACTIONS = [
 ];
 const byId = new Map(ACTIONS.map(a => [a.id, a]));
 
+// The flight keys have a store of their own: the Browser Edition's page can share the other one, and it drops the actions
+// it does not know when it saves.
+const FLIGHT_STORE = 'swr-sf-keys';
+const isFlight = id => id.startsWith('FLIGHT_');
+
 function load() {
   try {
     const v = JSON.parse(localStorage.getItem(STORE) || '{}');
     if (!v || typeof v !== 'object') return {};
     if (v.ABILITY && !v.ABILITY_1) v.ABILITY_1 = v.ABILITY;
     delete v.ABILITY;
-    return v;
+    const flight = JSON.parse(localStorage.getItem(FLIGHT_STORE) || 'null');
+    if (!flight || typeof flight !== 'object') return v;
+    return { ...Object.fromEntries(Object.entries(v).filter(([id]) => !isFlight(id))), ...flight };
   } catch {
     return {};
   }
@@ -132,13 +141,17 @@ export function defaultBindings() {
 }
 
 export function setBindings(map) {
-  custom = {};
+  // (an action this build does not know is the other page's: kept)
+  custom = Object.fromEntries(Object.entries(custom).filter(([id]) => !byId.has(id)));
   for (const a of ACTIONS) {
     const k = map[a.id] || a.keys;
     if (k.join() !== a.keys.join()) custom[a.id] = k.slice();
   }
   try {
-    if (Object.keys(custom).length) localStorage.setItem(STORE, JSON.stringify(custom));
+    const part = flight => Object.fromEntries(Object.entries(custom).filter(([id]) => isFlight(id) === flight));
+    localStorage.setItem(FLIGHT_STORE, JSON.stringify(part(true)));
+    const shared = part(false);
+    if (Object.keys(shared).length) localStorage.setItem(STORE, JSON.stringify(shared));
     else localStorage.removeItem(STORE);
   } catch {}
   for (const fn of listeners) fn();
@@ -338,8 +351,15 @@ export function keysText(id) {
   return k.length ? [...new Set(k.map(keyName))].join(' / ') : '-';
 }
 
-export function withKey(text, id) {
-  const k = keysOf(id);
+// The Planetary overview takes plain M. Shift still reaches the tactical Move command.
+export function tacticalKeys(id, setup) {
+  const keys = keysOf(id);
+  if (id !== 'MOVE' || !setup?.orbitalRTS || !keysOf('ORBITAL_MAP').includes('KeyM')) return keys;
+  return keys.map(key => key === 'KeyM' ? 'Shift+KeyM' : key);
+}
+
+export function withKey(text, id, setup) {
+  const k = tacticalKeys(id, setup);
   return k.length ? `${text} [${[...new Set(k.map(keyName))].join(' / ')}]` : text;
 }
 

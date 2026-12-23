@@ -345,6 +345,23 @@ const land = Object.assign(Object.create(LandGame.prototype), {
   over: false
 });
 const landStory = (land.tacticalStory = new TacticalStoryHost(land, null));
+if (mod < 0) {
+  const objective = new TacticalStoryHost(land, { land: true });
+  put('Fondor.xml', xml([event('ClearBase', 'STORY_CHECK_DESTROYED', ['Rebel', 'DESTROY_ALL'], 'SET_FLAG', ['Clear', '1'])]));
+  await objective.readPlot('Fondor.xml', '', 'Empire');
+  const defenders = ['Rebel_Anti_Vehicle_Turret', 'Rebel_Buildable_Bacta_Tank', 'Urban_Civ_A_Rebel', 'R_Ground_Barracks', 'Squad_Rebel_Trooper'];
+  land.world.units = defenders.map(name => ({ type: db.type(name), side: 1 }));
+  assert(land.world.units.every(unit => unit.type));
+  objective.pollDestroyed();
+  assert.notEqual(objective.flags.get('Clear'), 1);
+  land.world.units[4].dead = true;
+  objective.pollDestroyed();
+  assert.notEqual(objective.flags.get('Clear'), 1, 'The barracks still counts');
+  land.world.units[3].dead = true;
+  objective.pollDestroyed();
+  assert.equal(objective.flags.get('Clear'), 1, 'Turrets, bacta tanks and civilians cannot hold the objective open');
+  delete land.world.units;
+}
 put('Land.xml', xml([event('LandWon', 'STORY_VICTORY', ['Empire'], 'SET_FLAG', ['LandWin', '1'])]));
 await landStory.readPlot('Land.xml', '', 'Empire');
 landStory.disableDepth = 3;

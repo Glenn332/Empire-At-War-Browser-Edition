@@ -79,18 +79,16 @@ export class NeutralizeShell {
       const price = Math.trunc(row.cost + 0.5),
         ok = credits >= price;
       ui.icon(name, row.type.str('Icon_Name') || 'i_button_temporary.tga', ...(ok ? [1, 1, 1, 1] : [128 / 255, 128 / 255, 128 / 255, 1]));
-      ui.enable(name, ok);
+      // A story can disable picture slots while the shell loads. Affordability is local and
+      // must never overwrite that shared button state.
       this.handlers.set(name, () => {
+        if (!ok || ui.scriptDisabled(name)) return;
         const pick = this.rows?.[k];
         this.close();
         if (pick) this.choose(pick, name);
       });
     }
-    if (ui.comps.get('H_CLOSE'))
-      this.handlers.set('H_CLOSE', () => {
-        this.close();
-        this.cancel?.('H_CLOSE');
-      });
+    if (ui.comps.get('H_CLOSE')) this.handlers.set('H_CLOSE', () => this.dismiss());
     ui.handlers = this.handlers;
     const text = (comp, value, x, y) => {
       const c = ui.comps.get(comp);
@@ -124,7 +122,6 @@ export class NeutralizeShell {
     if (close) {
       ui.text('H_CLOSE', 'TEXT_BUTTON_CANCEL');
       ui.visibility('H_CLOSE', true);
-      ui.enable('H_CLOSE', true);
       close.b.style.transform = lift ? `translateY(${-lift}px)` : '';
       (shell.offsets ||= new Map()).set('H_CLOSE', [0, lift]);
     } else if (c && ui.comps.get('H_CLOSE')) text('H_CLOSE', db.t('TEXT_BUTTON_CANCEL'), c.x, c.y + lift);
@@ -144,6 +141,13 @@ export class NeutralizeShell {
       );
     snapNativeText(shell.root);
     return true;
+  }
+
+  dismiss() {
+    // A paused script needs the selected target, including any cancel option it supplies.
+    if (!this.opened || (this.game.net && this.game.held)) return;
+    this.close();
+    this.cancel?.('H_CLOSE');
   }
 
   close() {

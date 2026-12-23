@@ -1,3 +1,4 @@
+import { loadTerrainEffectiveness } from './landtables.js';
 import { typesPresent } from './evaluatetypelist.js';
 import { simRandom } from './simrandom.js';
 import { db, isCategoryList } from '../gamedata.js';
@@ -207,7 +208,6 @@ export class GalacticPlanning {
     this.typesByFaction = new Map();
     this.productionHooks = { pay: (q, n) => this.pay(q, n), complete: (q, u) => this.complete(q, u), failed: q => this.failed(q) };
     this.network = new GalacticNetwork(ai);
-    this.targets = new WeakMap();
     this.markups = new Map();
     if (this.host?.persist) installPlanPersistence(this);
   }
@@ -477,14 +477,8 @@ export class GalacticPlanning {
       this.queueJobs.set(q, job);
     }
   }
-  target(p) {
-    if (!p) return undefined;
-    let wrapper = this.targets.get(p);
-    if (!wrapper) {
-      wrapper = { ...this.host.planet(p), __name: 'AITarget ' + p.name, __aitarget: true, Get_Game_Object: () => this.host.planet(p) };
-      this.targets.set(p, wrapper);
-    }
-    return wrapper;
+  target(planet) {
+    return this.host.planningTarget(planet);
   }
   markup(inst, owner, targets, value, old) {
     const handle = old?.__markup || { owner, entries: [], value: 0, inst };
@@ -522,6 +516,7 @@ export class GalacticPlanning {
       const call = this.vm.call(defaults.env, 'Base_Definitions');
       if (!call.ok) throw new Error(call.error || 'Missing Base_Definitions');
       this.autoContrast = await nativeAutoContrast(this.readContrast(defaults.env));
+      this.terrainEffectiveness = await loadTerrainEffectiveness();
     } finally {
       this.vm.free(defaults.env);
     }
@@ -729,6 +724,17 @@ export class GalacticPlanning {
           (mode === 'FRIENDLY_IGNORE_THREAT' || !this.blockaded(controller.player.faction, p))) ||
         (mode === 'ENEMY_UNDEFENDED' && !this.blockaded(controller.player.faction, p)));
   }
+  // A new fleet goes at the end of the fleet list. Keep the same unit order as a full scan,
+  // including when a company embarks or a ship splits off and its first move fails.
+  indexFleet(fleet, appended = false) {
+    const planet = this.game.galaxy.planets[fleet.planet] || null;
+    for (const record of fleet.units) {
+      if (record.dead) continue;
+      if (appended) this.locations.delete(record);
+      this.locations.set(record, { record, type: record.carries || record.type, owner: fleet.owner, planet, fleet });
+    }
+    this.locationsByOwner = null;
+  }
   refreshLocations() {
     if (this.locationTime === this.game.galaxy.time) return;
     this.locationTime = this.game.galaxy.time;
@@ -737,16 +743,7 @@ export class GalacticPlanning {
     for (const p of g.planets)
       for (const record of p.garrison)
         if (!record.dead) this.locations.set(record, { record, type: record.type, owner: record.owner, planet: p, fleet: null });
-    for (const fleet of g.fleets)
-      for (const record of fleet.units)
-        if (!record.dead)
-          this.locations.set(record, {
-            record,
-            type: record.carries || record.type,
-            owner: fleet.owner,
-            planet: g.planets[fleet.planet] || null,
-            fleet
-          });
+    for (const fleet of g.fleets) this.indexFleet(fleet);
     this.standing = new Map();
     for (const p of g.planets)
       for (const record of [...p.groundStructures, ...p.orbitalStructures])
@@ -1073,7 +1070,16 @@ export class GalacticPlanning {
         if (!first.has(e.type)) first.set(e.type, simRandom());
         const l = open[Math.min(open.length - 1, Math.floor(first.get(e.type) * open.length))];
         if (e.magic) {
-          available.push({ e, l, score: (l.spec.percent ? 1 : 1 - l.n / l.spec.max) + simRandom(), selected: -1, weight: 0, T: null, factory: null, price: 0 });
+          available.push({
+            e,
+            l,
+            score: (l.spec.percent ? 1 : 1 - l.n / l.spec.max) + simRandom(),
+            selected: -1,
+            weight: 0,
+            T: null,
+            factory: null,
+            price: 0
+          });
           continue;
         }
         const factory = e.production ? this.factory(controller, e.type, forceStages.get(l.force.name), target, reach, cache, queues) : null,
@@ -1199,7 +1205,10 @@ export class GalacticPlanning {
   start(controller, goal, target, options = {}) {
     const names = this.byGoal.get(key(goal)) || [];
     if (!names.length) return null;
-    const selection = this.solve(controller, names[Math.min(names.length - 1, Math.floor(simRandom() * names.length))], target, { ...options, goal });
+    const selection = this.solve(controller, names[Math.min(names.length - 1, Math.floor(simRandom() * names.length))], target, {
+      ...options,
+      goal
+    });
     if (!selection) return null;
     for (const entries of selection.groups.values())
       for (const e of entries) if (!e.production && this.reservations.has(e.record)) return null;
@@ -1380,16 +1389,7 @@ export class GalacticPlanning {
     g.fleets = g.fleets.filter(f => f.units.length);
     const time = this.locationTime;
     this.ai.invalidate();
-    for (const fleet of fleets)
-      for (const record of fleet.units)
-        if (!record.dead)
-          this.locations.set(record, {
-            record,
-            type: record.carries || record.type,
-            owner: fleet.owner,
-            planet: g.planets[fleet.planet] || null,
-            fleet
-          });
+    for (const fleet of fleets) this.indexFleet(fleet);
     this.locationTime = time;
     this.locationsByOwner = null;
     return fleets;
@@ -1429,7 +1429,8 @@ export class GalacticPlanning {
         for (const p of g.planets)
           for (const u of [...p.garrison, ...p.groundStructures, ...p.orbitalStructures])
             if (u.owner === owner && same(u)) here.push([u, p]);
-        for (const f of g.fleets) if (f.owner === owner) for (const u of f.units) if (same(u)) here.push([u, f.leg ? null : g.planets[f.planet]]);
+        for (const f of g.fleets)
+          if (f.owner === owner) for (const u of f.units) if (same(u)) here.push([u, f.leg ? null : g.planets[f.planet]]);
         const old = here.find(([, p]) => named || p !== at);
         if (old) this.host.despawn(old[0]);
       }
@@ -1723,6 +1724,7 @@ export class GalacticPlanning {
       now = g.time;
     if (now - this.lastDispatch <= 1) return;
     this.lastDispatch = now;
+    this.recoverJobs();
     const pending = [...this.jobs].filter(j => !j.complete && j.entry.production && !j.queue && !j.record);
     for (const p of g.planets)
       for (const kind of ['space', 'ground']) {
@@ -1822,18 +1824,88 @@ export class GalacticPlanning {
     });
     this.trimHistory();
   }
-  failed(queue) {
-    const job = this.queueJobs.get(queue);
-    if (!job) return;
+  // Jobs that can no longer finish where they were planned. Produce_Force waits for every job of its force, and the
+  // build plans (Build_Space_Forces and the like) run one at a time, so one such job would stop that kind of building
+  // for good. A build that has not reached a production queue yet moves to another planet that can take it, or fails
+  // when its planet was lost or can no longer build it and none can; a unit the plan owns (staffed or
+  // built) that sits idle away from the stage gets its move order again, and fails when no route reaches the stage.
+  recoverJobs() {
+    const g = this.game.galaxy;
+    for (const job of [...this.jobs]) {
+      if (job.complete || job.orphan || job.inst.state !== 'run' || job.entry.magic) continue;
+      if (job.queue) continue;
+      if (job.entry.production && !job.record) this.recoverProduction(job);
+      else if (job.record && job.stage && !this.game.busy) this.recoverMove(job, g);
+    }
+  }
+  recoverProduction(job) {
+    const g = this.game.galaxy,
+      inst = job.inst,
+      controller = inst.ai,
+      owner = controller.player.faction,
+      p = job.entry.factory?.planet;
+    const lost = !p || key(p.owner) !== key(owner) || p.background || p.restricted || p.destroyed,
+      why = lost ? 'lost' : aiProductionBlock(g, p.index, owner, job.type);
+    // a full population or a reached build limit clears again; the job waits as before
+    if (!why || why === 'TEXT_PRODUCTION_POP_CAP_REACHED') return;
+    const reach = controller.brain?.defs?.get(key(inst.goal))?.reach || 'ENEMY_DESTINATION',
+      next = this.factory(controller, job.type, job.stage || null, inst.thing || null, reach, this.pool(controller));
+    if (next && next.planet !== p && !aiProductionBlock(g, next.planet.index, owner, job.type)) {
+      job.entry.factory = next;
+      if (D.on) this.dbg('build', inst, job.type.name + ' moves from ' + (p?.name || '?') + ' to ' + next.planet.name);
+      return;
+    }
+    if (D.on) this.dbg('build', inst, job.type.name + ' at ' + (p?.name || '?') + ' cannot be built: ' + why);
+    this.history.push({
+      time: g.time,
+      faction: owner,
+      goal: inst.goal,
+      script: inst.name,
+      type: job.type.name,
+      planet: p?.name,
+      status: 'failed'
+    });
+    this.trimHistory();
+    this.failJob(job);
+  }
+  recoverMove(job, g) {
+    const record = job.record,
+      inst = job.inst;
+    if (record.dead || this.reservations.get(record) !== inst) return this.failJob(job, false);
+    this.refreshLocations();
+    const at = this.where(record);
+    if (!at?.planet || at.structure || at.planet === job.stage) return;
+    const fleet = at.fleet;
+    if (fleet && (fleet.leg || fleet.path?.length || (fleet.dest >= 0 && fleet.dest !== fleet.planet))) return;
+    if (!job.force.units.includes(record)) job.force.units.push(record);
+    if (fleet || !orbitBlockaded(g, at.planet)) this.detach(job.force, job.stage, [record]);
+    const now = this.where(record)?.fleet,
+      moving = now && (now.leg || now.path?.length || now.dest === job.stage.index);
+    if (moving) {
+      job.noRoute = undefined;
+      return;
+    }
+    // a blocked first hop or a blockade can clear; give the route half a minute before the plan is told
+    job.noRoute ??= g.time;
+    if (g.time - job.noRoute < 30) return;
+    if (D.on) this.dbg('move', inst, 'no route from ' + at.planet.name + ' to stage at ' + job.stage.name);
+    this.failJob(job, false);
+  }
+  failJob(job, production = true) {
     job.failed = true;
     job.complete = true;
-    job.queue = null;
-    if (job.force) this.notify(job.force, 'Production_Failed', job.force.wrapper, this.host.type(job.type));
+    if (production && job.force) this.notify(job.force, 'Production_Failed', job.force.wrapper, this.host.type(job.type));
     if (job.inst.restored) {
       this.jobs.delete(job);
       if (![...this.jobs].some(j => j.inst === job.inst && !j.complete)) job.inst.ai.budget.release(job.inst.budget);
     }
     this.ai.invalidate();
+  }
+  failed(queue) {
+    const job = this.queueJobs.get(queue);
+    if (!job) return;
+    job.queue = null;
+    this.failJob(job);
   }
   notify(force, event, ...args) {
     const inst = force.inst;
@@ -2019,7 +2091,8 @@ export class GalacticPlanning {
   moveResources(inst, goal, amount) {
     if (!(Math.abs(amount) >= 0)) return false;
     const other = this.live.find(
-      x => x !== inst && x.ai === inst.ai && x.thing === inst.thing && String(x.goal || '').toUpperCase() === String(goal || '').toUpperCase()
+      x =>
+        x !== inst && x.ai === inst.ai && x.thing === inst.thing && String(x.goal || '').toUpperCase() === String(goal || '').toUpperCase()
     );
     const from = inst.budget,
       to = other?.budget;

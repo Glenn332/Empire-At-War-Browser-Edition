@@ -6,7 +6,7 @@
 // frame is drawn (sync) this page plays those ends with its own copy's methods (so their sparks, flashes and sounds are
 // its own) and puts the shots where the thread has them. A thread that has not answered in time is not waited for: that
 // step's shots are flown here, as they were before. ?nocopyworker keeps every shot on the page.
-import { pageOverlay } from '../vfs.js';
+import { answerWorkerFile } from '../vfs.js';
 import { battleSnapshot } from './spaceprobe.js';
 import { COPY, END } from './sfcopywire.js';
 import { shotPosed, shotMoved, shotShownAt } from './shots.js';
@@ -73,21 +73,7 @@ export class SfCopyLink {
     if (m.k === 'ready') this.ready = true;
     else if (m.k === 'log') console[m.level === 'warn' ? 'warn' : 'error']('[copy thread] ' + m.text);
     else if (m.k === 'failed') this.stop(m.why);
-    else if (m.k === 'vfs') this.answerFile(m);
-  }
-
-  async answerFile(m) {
-    let result;
-    try {
-      const o = await pageOverlay();
-      if (m.op === 'meta') result = o ? { names: o.names, whole: !!o.whole } : null;
-      else if (o) result = await o[m.op](...m.args);
-    } catch (e) {
-      console.warn('copy thread file', m.op, m.args?.[0], e);
-    }
-    if (result instanceof ArrayBuffer) result = result.slice(0);
-    else if (ArrayBuffer.isView(result)) result = result.slice().buffer;
-    this.worker?.postMessage({ k: 'vfsr', id: m.id, result }, result instanceof ArrayBuffer ? [result] : []);
+    else if (m.k === 'vfs') answerWorkerFile(this.worker, m);
   }
 
   post(m, transfer) {
@@ -304,7 +290,7 @@ export class SfCopyLink {
   // Whether a new shot is this page's to fly: one of its pilot's, a homing one, or one near the pilot (claim takes the
   // thread's shots that come near later).
   local(p) {
-    if (p.homing || p.remote || p.missile || p.wait > 0 || p.point || p.path) return true;
+    if (p.homing || p.remote || p.missile || p.fuse > 0 || p.point || p.path) return true;
     const id = this.world.possessedEntityId;
     if (p.from && id && p.from.id === id) return true;
     const at = this.near();

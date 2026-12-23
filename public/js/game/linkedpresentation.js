@@ -1,8 +1,9 @@
 import { db } from '../gamedata.js';
 export class LinkedPresentation {
-  constructor(options, height) {
-    this.alpha = options.faded ? 1 : 0;
-    this.bar = options.letterbox ? height : 0;
+  constructor(options, height, restoring = false) {
+    // Resumed scripts have already handled the mission opening.
+    this.alpha = !restoring && options.faded ? 1 : 0;
+    this.bar = !restoring && options.letterbox ? height : 0;
     this.height = height;
     this.fade = null;
     this.slide = null;
@@ -88,8 +89,9 @@ export function installLinkedPresentation(game, scripts) {
     });
     return;
   }
-  const fx = (game.linkedPresentation = new LinkedPresentation(options, db.constants.num('Camera_FX_Manager_Letterbox_Height', 0.085)));
-  if (options.letterbox) game.controlsLocked = true;
+  const restoring = !!game.setup.restore?.battle?.scripts;
+  const fx = (game.linkedPresentation = new LinkedPresentation(options, db.constants.num('Camera_FX_Manager_Letterbox_Height', 0.085), restoring));
+  if (options.letterbox && !restoring) game.controlsLocked = true;
   const mask = document.createElement('div');
   mask.style.cssText = 'position:fixed;inset:0;background:#000;pointer-events:none;z-index:8';
   document.body.appendChild(mask);

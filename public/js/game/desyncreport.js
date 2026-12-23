@@ -71,7 +71,13 @@ const typeName = u => u?.type?.name || null;
 export function galaxyDetail(game) {
   const g = game.galaxy,
     out = {};
-  out.time = { time: g.time, nextId: plainNum(g.nextId), random: [...simRandomState()] };
+  out.time = {
+    time: g.time,
+    nextId: plainNum(g.nextId),
+    random: [...simRandomState()],
+    scriptPauses: game.scriptPauses || 0,
+    choices: Array.from(game.story?.choices || [], ([id, choice]) => [id, choice.owner, choice.rows.map(row => [typeName(row), row.valid])])
+  };
   for (const pl of g.players)
     out[galaxyPart.player(pl)] = { credits: plainNum(pl.credits), tech: pl.tech, ai: pl.ai ?? null };
   for (const pl of g.planets)
@@ -267,6 +273,19 @@ export function compareGalaxyReports(mine, theirs, who) {
         (onlyB.length ? `; only on ${who}: ${onlyB.slice(0, 8).join(', ')}` : '')
     );
   } else L.push('parts at the check: no record (the check turn was too long ago)');
+  if (Array.isArray(k1?.assignments) && Array.isArray(k2?.assignments)) {
+    const difference = sameList(k1.assignments, k2.assignments, entry => entry[0]);
+    if (difference)
+      L.push(`First differing ID assignment [id, time, planet, owner, type]: ${show(difference.x)} / ${show(difference.y)}`);
+  }
+  // Show the first different definition even when fleet changes fill the report.
+  for (const kind of ['goals', 'plans']) {
+    const host = mine.aiOrder?.[kind], peer = theirs.aiOrder?.[kind];
+    if (!Array.isArray(host) || !Array.isArray(peer)) continue;
+    const difference = sameList(host, peer, () => 0);
+    if (difference)
+      L.push(`AI ${kind} first differ at entry ${difference.i + 1} (${host.length} / ${peer.length} total) ${show(difference.x)} / ${show(difference.y)}`);
+  }
   const g1 = mine.galaxy || {},
     g2 = theirs.galaxy || {};
   const out = [];
@@ -274,6 +293,8 @@ export function compareGalaxyReports(mine, theirs, who) {
   const keys = [...new Set([...apart, ...Object.keys(g1), ...Object.keys(g2)])];
   for (const k of keys) {
     if (out.length >= MAX) break;
+    // A temporary fleet from the check can be gone on both sides by the time the dump runs.
+    if (!(k in g1) && !(k in g2)) continue;
     if (!(k in g2)) out.push(`${k}: only on the host`);
     else if (!(k in g1)) out.push(`${k}: only on ${who}`);
     else diffTree(g1[k], g2[k], k, out, null);

@@ -631,6 +631,16 @@ export class TroopBay {
     return -Math.min(this.rampLen, x - L / 2) * Math.sin(this.rampDrop()) * this.rampK;
   }
 
+  // The passenger looks around relative to the cabin floor, including in a bank.
+  orientCamera(camera) {
+    const { yaw, pitch } = this.me,
+      horizontal = Math.cos(pitch),
+      orientation = this.group.quaternion;
+    camera.up.copy(UP).applyQuaternion(orientation);
+    const target = _a.set(Math.cos(yaw) * horizontal, Math.sin(yaw) * horizontal, Math.sin(pitch)).applyQuaternion(orientation).add(camera.position);
+    camera.lookAt(target);
+  }
+
   eyeWorld(out) {
     const me = this.me;
     return this.toWorld(me.x, me.y, this.floorAt(me.x) + BAY.eye * this.H, out);

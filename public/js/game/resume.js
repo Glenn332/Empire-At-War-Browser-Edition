@@ -1,7 +1,8 @@
 import { snapshot, snapshotNow, putSave, getSave, deleteSave } from './savegame.js';
+import { OWN_STORE } from './sfhost.js';
 
 const ID = 'resume',
-  MARK = 'swr-resume',
+  MARK = 'swr-resume' + OWN_STORE,
   KEEP = 24 * 3600e3;
 const setMark = v => {
   try {

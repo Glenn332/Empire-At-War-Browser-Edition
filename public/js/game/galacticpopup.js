@@ -9,10 +9,11 @@ export class GalacticNeutralizePopup {
     this.dialog = null;
   }
 
-  async open(rows, choose) {
+  async open(rows, choose, { cancel = null } = {}) {
     if (this.opened) return;
     const generation = ++this.generation;
     this.opened = true;
+    this.cancel = cancel;
     this.game.keys?.clear();
     this.game.drag = null;
     const dialog = await openDialog('IDD_NEUTRALIZE_HERO_DIALOG', { nativeFonts: true, nativeLists: true });
@@ -47,7 +48,7 @@ export class GalacticNeutralizePopup {
     );
     list?.select(0);
     dialog.on('IDC_NEUTRALIZE_HERO_BUTTON', () => commit(selected));
-    for (const id of ['IDC_NEUTRALIZE_HERO_CANCEL_BUTTON', 'IDC_DIALOG_CLOSE_BUTTON']) dialog.on(id, () => this.close());
+    for (const id of ['IDC_NEUTRALIZE_HERO_CANCEL_BUTTON', 'IDC_DIALOG_CLOSE_BUTTON']) dialog.on(id, () => this.dismiss());
     for (const id of ['IDC_NEUTRALIZE_HERO_BUTTON', 'IDC_NEUTRALIZE_HERO_CANCEL_BUTTON']) {
       const button = dialog.ctl(id);
       if (button) {
@@ -61,6 +62,12 @@ export class GalacticNeutralizePopup {
         });
       }
     }
+  }
+
+  dismiss() {
+    if (!this.opened || (this.game.net && this.game.held)) return;
+    this.close();
+    this.cancel?.();
   }
 
   close() {

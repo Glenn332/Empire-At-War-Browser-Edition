@@ -7,7 +7,7 @@ import { strategicStealth } from './galacticfog.js';
 import { setDiplomacy } from './galacticrelation.js';
 import { overrideState } from './abilityoverride.js';
 import { unlockBelowTech } from './galacticproduction.js';
-import { surfaceReachable } from './galacticpolitics.js';
+import { presenceController, stationaryFleetsByPlanet, surfaceReachable } from './galacticpolitics.js';
 import { unitNameFor, unitNamesState, restoreUnitNames } from './unitnames.js';
 
 let orbitListener = null;
@@ -239,6 +239,9 @@ export function startingGalaxy(data, campaign) {
   const startingForces = c.tuples('Starting_Forces').map(([f, pl, typeName], order) => ({ f, at: at(pl), typeName, order }));
   // Forces are placed planet by planet, but a script listing them (Find_All_Objects_Of_Type) sees them in the order
   // the campaign file gives them; `born` keeps that order.
+  // Keep the first non-ship faction as residual influence if no placed force controls the planet.
+  // Ships only count through orbital control, so stealthed setup markers leave empty worlds neutral.
+  const claimed = new Set();
   for (const [f, pl, typeName, order] of planets.flatMap((_, i) =>
     startingForces.filter(e => e.at === i).map(e => [e.f, i, e.typeName, e.order])
   )) {
@@ -247,7 +250,11 @@ export function startingGalaxy(data, campaign) {
       fac = db.faction(f);
     if (!p || !type || !fac) continue;
     p.forces.push({ faction: fac.name, type });
-    p.owner = fac.name;
+    const orbitOnly = ['starship', 'squadron'].includes(forceKind(type));
+    if (!claimed.has(pl) && !orbitOnly) {
+      claimed.add(pl);
+      p.owner = fac.name;
+    }
     const record = placeStartingForce(p, fac.name, type, fleets, 0);
     if (record) record.born = order;
   }
@@ -284,10 +291,8 @@ export function startingGalaxy(data, campaign) {
       links[i].push({ to: j, route, cost });
       links[j].push({ to: i, route, cost });
     }
-  for (const p of planets)
-    if (p.owner && db.faction(p.owner)?.bool('Benefits_From_Corruption') && (p.currentCorruption ?? -1) === -1) p.currentCorruption = 3;
   for (const p of players) unlockBelowTech(p);
-  return {
+  const galaxy = {
     campaign: c,
     planets,
     routes,
@@ -300,6 +305,15 @@ export function startingGalaxy(data, campaign) {
     time: 0,
     fiscal: null
   };
+  // Resolve control before scripts run. Correcting a mixed start later counts as a
+  // conquest and can end a campaign while the player is still choosing a faction.
+  const orbit = stationaryFleetsByPlanet(fleets);
+  for (const planet of planets) {
+    if (!planet.background) planet.owner = presenceController(galaxy, planet, orbit.get(planet.index)).owner;
+    if (planet.owner && db.faction(planet.owner)?.bool('Benefits_From_Corruption') && (planet.currentCorruption ?? -1) === -1)
+      planet.currentCorruption = 3;
+  }
+  return galaxy;
 }
 
 export function isHumanFaction(g, faction) {
@@ -320,21 +334,35 @@ const visibilitySnapshot = v => ({
 const visibilityState = v => ({ viewer: v.viewer, clock: v.clock || 0, planets: (v.planets || []).map(p => ({ ...p })) });
 
 // every fleet and unit record gets an id that multiplayer orders name, since array positions shift before an order runs;
-// called from the lockstep simulation only, so all peers hand out the same ids
-export function stampIds(g) {
+// the campaign host assigns them before publishing new objects
+// Give each shared tick its own range. A temporary fleet that vanishes before the next
+// tick must not shift all subsequent order targets. Larger spawns take more whole ranges.
+const IDS_PER_TICK = 1024;
+export function stampIds(g, endOfTick = false) {
   const seen = new Set();
   let next = Math.max(1, g.nextId || 1);
-  const stamp = x => {
-    if (!Number.isInteger(x.nid) || x.nid <= 0 || seen.has(x.nid)) x.nid = next++;
-    else if (x.nid >= next) next = x.nid + 1;
-    seen.add(x.nid);
+  const first = next;
+  const history = g.recentAssignments;
+  const stamp = (record, planet, owner) => {
+    if (!Number.isInteger(record.nid) || record.nid <= 0 || seen.has(record.nid)) {
+      record.nid = next++;
+      // A fleet may merge before the desync report arrives. Keep its identity without retaining any game objects.
+      if (history) {
+        const name = record.units ? 'fleet ' + (record.units[0]?.type?.name || '') : record.type?.name;
+        history.push([record.nid, g.time, planet, record.owner || owner, name]);
+      }
+    } else if (record.nid >= next) next = record.nid + 1;
+    seen.add(record.nid);
   };
-  for (const f of g.fleets) {
-    stamp(f);
-    for (const u of f.units) stamp(u);
+  for (const fleet of g.fleets) {
+    stamp(fleet, fleet.planet, fleet.owner);
+    for (const unit of fleet.units) stamp(unit, fleet.planet, fleet.owner);
   }
-  for (const p of g.planets) for (const l of [p.garrison, p.groundStructures, p.orbitalStructures]) for (const u of l) stamp(u);
-  g.nextId = next;
+  for (const planet of g.planets)
+    for (const records of [planet.garrison, planet.groundStructures, planet.orbitalStructures])
+      for (const unit of records) stamp(unit, planet.index, planet.owner);
+  if (history?.length > 128) history.splice(0, history.length - 128);
+  g.nextId = endOfTick ? first + Math.max(1, Math.ceil((next - first) / IDS_PER_TICK)) * IDS_PER_TICK : next;
 }
 
 // Every galactic object of a type with a name list gets its name once, the first step it exists, in the same order
@@ -347,7 +375,7 @@ export function nameGalacticUnits(g) {
   for (const p of g.planets) for (const l of [p.garrison, p.groundStructures, p.orbitalStructures]) for (const u of l) name(u);
 }
 
-export function snapshotGalaxy(g) {
+export function snapshotGalaxy(g, { projection = false } = {}) {
   const n = t => (t ? t.name : null),
     list = l =>
       l.map(x => [
@@ -375,23 +403,28 @@ export function snapshotGalaxy(g) {
     sabotageOff: !!g.sabotageOff,
     victoryMovies: !!g.victoryMovies,
     fiscal: g.fiscal ? { ...g.fiscal } : null,
-    ai: g.aiSnapshot?.() ?? g.aiSaved ?? null,
-    story: g.storySnapshot?.() ?? g.storySaved ?? null,
-    storyLua: g.storyLuaReady ?? g.storyLuaSnapshot?.() ?? g.storyLuaSaved ?? null,
-    scriptUI: g.scriptUISnapshot?.() ?? g.scriptUISaved ?? null,
-    screenText: g.screenTextSnapshot?.() ?? g.screenTextSaved ?? null,
-    hostState: g.hostSnapshot?.() ?? g.hostSaved ?? null,
-    storyFlags: g.storyFlagSnapshot?.() ?? g.storyFlagsSaved ?? null,
     retreatDisabled: retreatDisabledList(),
-    victory: g.victorySnapshot?.() ?? g.victorySaved ?? null,
-    log: g.log ? structuredClone(g.log) : null,
-    displayFilters: g.displayFilters || 0,
+    ...(projection ? {} : {
+      ai: g.aiSnapshot?.() ?? g.aiSaved ?? null,
+      story: g.storySnapshot?.() ?? g.storySaved ?? null,
+      storyLua: g.storyLuaReady ?? g.storyLuaSnapshot?.() ?? g.storyLuaSaved ?? null,
+      scriptUI: g.scriptUISnapshot?.() ?? g.scriptUISaved ?? null,
+      screenText: g.screenTextSnapshot?.() ?? g.screenTextSaved ?? null,
+      hostState: g.hostSnapshot?.() ?? g.hostSaved ?? null,
+      storyFlags: g.storyFlagSnapshot?.() ?? g.storyFlagsSaved ?? null,
+      victory: g.victorySnapshot?.() ?? g.victorySaved ?? null,
+      log: g.log ? structuredClone(g.log) : null,
+      displayFilters: g.displayFilters || 0,
+    }),
     autoReveal: g.autoReveal,
     ...(g.campaignAutoResolve !== undefined ? { campaignAutoResolve: g.campaignAutoResolve } : {}),
     ...(g.groundAutoResolve !== undefined ? { groundAutoResolve: !!g.groundAutoResolve } : {}),
+    ...(g.storyBonus ? { storyBonus: g.storyBonus } : {}),
     ...(g.randomEvents !== undefined ? { randomEvents: !!g.randomEvents } : {}),
+    ...(g.battleModes && Object.values(g.battleModes).some(Boolean) ? { battleModes: { ...g.battleModes } } : {}),
     ...(g.landPopCap ? { landPopCap: g.landPopCap } : {}),
     ...(g.spacePopCap ? { spacePopCap: g.spacePopCap } : {}),
+    ...(g.storyFogOff ? { storyFogOff: true } : {}),
     aiPathfinders: !!g.aiPathfinders,
     ...(g.diplomacy ? { diplomacy: { ...g.diplomacy } } : {}),
     visibility: g.visibility
@@ -432,6 +465,7 @@ export function snapshotGalaxy(g) {
       builtCounts: { ...p.builtCounts },
       blackMarket: (p.blackMarket || []).slice(),
       ...(p.abilityOverrides ? { abilityOverrides: { ...p.abilityOverrides } } : {}),
+      ...(p.reinforcementsDisabled ? { reinforcementsDisabled: true } : {}),
       ...(p.blackMarketTutorial ? { blackMarketTutorial: true } : {}),
       ...(p.sabotageTutorial ? { sabotageTutorial: true } : {}),
       corruptionMissions: (p.corruptionMissions || Array(8).fill(0)).slice()
@@ -567,9 +601,13 @@ export function applyGalaxy(g, s) {
   if (Object.hasOwn(s, 'autoReveal')) g.autoReveal = s.autoReveal;
   if (Object.hasOwn(s, 'campaignAutoResolve')) g.campaignAutoResolve = s.campaignAutoResolve;
   if (Object.hasOwn(s, 'groundAutoResolve')) g.groundAutoResolve = !!s.groundAutoResolve;
+  if (s.storyBonus) g.storyBonus = s.storyBonus;
   if (Object.hasOwn(s, 'randomEvents')) g.randomEvents = !!s.randomEvents;
+  g.battleModes = { ...s.battleModes };
   g.landPopCap = s.landPopCap | 0;
   g.spacePopCap = s.spacePopCap | 0;
+  if (s.storyFogOff) g.storyFogOff = true;
+  else delete g.storyFogOff;
   if (Object.hasOwn(s, 'aiPathfinders')) g.aiPathfinders = !!s.aiPathfinders;
   g.visibility = s.visibility ? visibilityState(s.visibility) : null;
   if (s.interfaceViews) g.interfaceViews = structuredClone(s.interfaceViews);
@@ -610,6 +648,8 @@ export function applyGalaxy(g, s) {
         overrideState.any = true;
       }
       else delete player.abilityOverrides;
+      if (saved.reinforcementsDisabled) player.reinforcementsDisabled = true;
+      else delete player.reinforcementsDisabled;
       player.corruptionMissions = (saved.corruptionMissions || Array(8).fill(0)).slice();
     }
   }

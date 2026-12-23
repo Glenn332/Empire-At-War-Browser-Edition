@@ -93,9 +93,9 @@ export function destroyBaseStory(host, planet) {
     if (factionFilter(host, e, e.params[2] || 'FILTER_ENEMY_ONLY', planet.owner)) host.fire(e);
   }
 }
-function counted(host, e, index, param) {
+export function counted(host, e, index, param) {
   e.remainingCounts ||= [];
-  if (e.remainingCounts[index] === undefined) e.remainingCounts[index] = Number(list(e.params[param])[index] || 1);
+  if (e.remainingCounts[index] === undefined) e.remainingCounts[index] = Number(String(e.params[param] || '').trim().split(/[\s,]+/)[index] || 1);
   if (--e.remainingCounts[index] <= 0) host.fire(e);
 }
 export function constructStory(host, type, owner, planet = null) {
@@ -111,7 +111,8 @@ export function constructStory(host, type, owner, planet = null) {
     if (!active(e)) continue;
     const planets = list(e.params[0]);
     if (!planets.length || !planets.includes(key(planet.type?.name || planet.name))) continue;
-    if (key(e.params[2]) !== kind) continue;
+    const domain = key(e.params[2] || 'EITHER');
+    if (domain !== 'EITHER' && (domain === 'SPACE') !== (kind === 'SPACE')) continue;
     if ((parseInt(e.params[1], 10) || 0) <= type.num('Base_Level', 0)) host.fire(e);
   }
 }
@@ -126,6 +127,27 @@ export function conquerStory(host, planet) {
       e.battleCount = (e.battleCount || 0) + 1;
       if (e.battleCount >= (parseInt(e.params[0], 10) || 0)) host.fire(e);
     }
+}
+// Any change of who holds a planet, by battle, politics or a story reward: (planets, unused, filter on the new owner).
+// An empty planet list takes every planet.
+export function politicalControlStory(host, planet) {
+  for (const e of host.eventTypes.get('STORY_POLITICAL_CONTROL') || []) {
+    if (!active(e)) continue;
+    const planets = list(e.params[0]);
+    if (planets.length && !planets.includes(key(planet.type?.name || planet.name))) continue;
+    if (factionFilter(host, e, e.params[2] || 'FILTER_FRIENDLY_ONLY', planet.owner)) host.fire(e);
+  }
+}
+// A hero taken out of play by another side (neutralized): (hero types, counts, filter on the side that took it).
+// The hero answers to its own type and to its team type.
+export function captureHeroStory(host, heroTypes, captor) {
+  const names = heroTypes.filter(Boolean).map(type => key(type.name));
+  for (const e of host.eventTypes.get('STORY_CAPTURE_HERO') || []) {
+    if (!active(e)) continue;
+    const wanted = list(e.params[0]),
+      index = wanted.findIndex(name => names.includes(name));
+    if (index >= 0 && factionFilter(host, e, e.params[2], captor)) counted(host, e, index, 1);
+  }
 }
 export function destroyStory(host, type, scoringType, planet) {
   for (const t of type === scoringType ? [type] : [type, scoringType])

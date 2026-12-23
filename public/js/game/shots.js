@@ -128,7 +128,7 @@ export class Shot {
     this.sz = made.sz;
     this.aim = made.aim;
     this.point = made.point;
-    this.wait = made.wait;
+    this.fuse = made.fuse;
     this.reach = made.reach;
     this.fall = made.fall;
     this.team = made.team;

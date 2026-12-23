@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { cinematicOffset, cinematicKeyPosition, TacticalCinematics } from '../public/js/game/tacticalcinematics.js';
+import { cinematicOffset, cinematicKeyPosition, TacticalCinematics, installTacticalCinematics } from '../public/js/game/tacticalcinematics.js';
+import { LuaVM, loadFengari } from '../public/js/lua.js';
 import { openGame } from './megfs.mjs';
 import { parseTacticalCameraData } from '../public/js/game/tacticalcameradata.js';
 import { fileURLToPath } from 'node:url';
@@ -35,7 +36,8 @@ const game = {
     tacticalCameraData: { near: 1, far: 60000, fadeBegin: 10000, fadeEnd: 11000 }
   },
   scripts = { at: o => o, of: o => o?.__entity || null };
-const cine = new TacticalCinematics(game, scripts);
+const vm = new LuaVM(await loadFengari(), {});
+const cine = installTacticalCinematics(game, { ...scripts, vm });
 cine.start(false);
 assert.equal(camera.near, 1);
 assert.equal(camera.far, 10000, 'Native initial projection lease');
@@ -51,6 +53,22 @@ cine.update(1.5);
 near(cine.evaluate('position').x, 100);
 cine.paint();
 near(camera.position.x, 100);
+cine.key('target', [{ x: 20, y: 0, z: 0 }, 0, 0, 0, 0, null, 0, 0]);
+const originalAngle = camera.fov;
+assert.equal(vm.run('Cinematic_Zoom(15, 0.75)', 'Rebel space zoom', vm.environment({})), null);
+cine.update(3.75);
+// The quarter point falls between frames 112 and 113 of the 450-frame zoom.
+near(cine.evaluate('position').x, 100 - 20 * 2 * (112 / 450) ** 2);
+cine.update(11.25);
+cine.paint();
+near(camera.position.x, 80);
+near(camera.position.z, 75);
+near(camera.fov, originalAngle);
+assert.equal(vm.run('Cinematic_Zoom(16, 1.4)', 'Rebel land zoom', vm.environment({})), null);
+cine.update(16);
+near(cine.evaluate('position').x, 104);
+near(cine.evaluate('position').z, 105);
+near(cine.evaluate('target').x, 20);
 assert.equal(camera.near, 1);
 assert.equal(camera.far, 60000);
 cine.stop();
@@ -68,6 +86,26 @@ camera.aspect = 2;
 cine.stop();
 assert.equal(camera.aspect, 2);
 assert.equal(camera.far, 40000);
+{
+  const { LandGame } = await import('../public/js/game/landgame.js');
+  const land = Object.assign(Object.create(LandGame.prototype), {
+    landBattle: true,
+    camera,
+    terrain: { size: 3, heights: new Float32Array(9).fill(15) },
+    view: { x: 0, y: 0, dist: 200, pitch: 0, yaw: -Math.PI / 2 },
+    cam: { maxDistance: 460 },
+    viewTilt: () => Math.PI / 4
+  });
+  const shot = new TacticalCinematics(land, scripts);
+  shot.start(false);
+  land.view.x = 50;
+  shot.transitionToTactical(1);
+  shot.update(1);
+  shot.paint();
+  near(camera.position.distanceTo(new THREE.Vector3(50, 0, 15)), 460);
+  shot.stop();
+  near(land.view.dist, 460);
+}
 const spaceCamera = new THREE.PerspectiveCamera(55, 1, 4, 9000),
   override = () => {};
 const space = {
@@ -83,6 +121,27 @@ assert.equal(spaceCamera.far, 90000);
 spaceCine.stop();
 assert.equal(spaceCamera.far, 9000);
 assert.equal(space.renderer.cameraOverride, override);
+{
+  const { CameraRig } = await import('../public/js/game/render.js');
+  const rig = space.renderer.rig = new CameraRig(spaceCamera);
+  rig.spec = { distMax: 1900, pitchZoomBegin: -1 };
+  rig.fovH = 55;
+  rig.apply(0);
+  spaceCine.start(false);
+  spaceCine.key('target', [{ x: 0, y: 0 }, 0, 0, 0, 0, null, 0, 0]);
+  rig.x = 900;
+  rig.y = -150;
+  spaceCine.transitionToTactical(2);
+  spaceCine.update(0.5);
+  near(spaceCine.evaluate('target').x, 150);
+  spaceCine.update(1.5);
+  spaceCine.paint();
+  const destination = spaceCamera.position.clone();
+  near(destination.distanceTo(new THREE.Vector3(900, -150, 0)), 1900);
+  spaceCine.stop();
+  rig.apply(0);
+  near(spaceCamera.position.distanceTo(destination), 0);
+}
 const bytes = archive.read(archive.resolve('Data/Art/Maps/EM02_An_Organized_Resistance.TED'));
 const map = parseTED(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
 assert.equal(map.environments[0].name, 'Afternoon_Sunset');
@@ -97,5 +156,9 @@ const { paintFog } = await import('../public/js/game/terrain.js'),
 paintFog(terrain, null, false);
 assert(terrain.fog.image.data.every(value => value === 255));
 assert(terrain.fogSeen.every(value => value === 0));
+paintFog(terrain, [], true, 6, 6);
+assert(terrain.fog.image.data.every(value => value === 0), 'Temporary reveal leaves unexplored ground dark');
 paintFog(terrain, null);
-assert(terrain.fogSeen.every(value => value === 1));
+assert(terrain.fogSeen.every(value => value === 255));
+paintFog(terrain, [], true, 6, 6);
+assert(terrain.fog.image.data.every(value => value === 150), 'Explored ground stays dimly visible when fog returns');

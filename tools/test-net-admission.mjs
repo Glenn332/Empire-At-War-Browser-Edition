@@ -72,6 +72,7 @@ assert.equal(
 s.broadcast({ k: 'state' });
 assert.deepEqual(got, { 1: [], 2: [] }, 'no broadcast reaches a peer not let in');
 s.admit(1);
+assert.deepEqual(sent.at(-1), { t: 'admit', id: 1 }, 'notify the room before starting the direct connection');
 await new Promise(r => setTimeout(r, 0));
 assert.equal(pcs.length, 1, 'once let in, the host offers a direct link');
 assert.deepEqual(sent.at(-1), { t: 'to', to: 1, d: { rtc: { sdp: { type: 'offer', sdp: 'host address' } } } });

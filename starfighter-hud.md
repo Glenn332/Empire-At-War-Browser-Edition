@@ -90,7 +90,7 @@ Use one word for each thing, everywhere.
 | ION SHOT, `ION` on the HUD | ion blast, ion burst | The alternate fire of a craft with ion cannons and no torpedoes or missiles. In a description, "an ion shot". |
 | blasters | lasers, cannons, guns | A craft's main guns, whatever they fire (a slugthrower too). How fast and how many differ by craft. |
 | torpedo | rocket, warhead, ordnance | A craft's anti-ship weapon: it tracks its target, flies slower than a missile and goes through shields. Bombers carry the most; some fighters carry a few. In every game, including what the mods' data calls a proton rocket (`Proj_Ship_Proton_Rocket`). |
-| missile | rocket | A concussion missile: dumbfire, and carried in numbers. |
+| missile | rocket | A concussion missile: it flies straight and fast, follows a craft or ship only while that is dead ahead, and is carried in numbers. |
 | bomb | mine, charge | A proton bomb, in the mods only: dropped by AI bombers at close range, not tracking. |
 | ship weapons | ship guns | What ships fire: turbolasers, ion cannons, flak, point defense. Not a craft's weapons. |
 

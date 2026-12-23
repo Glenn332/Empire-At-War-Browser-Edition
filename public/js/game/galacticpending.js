@@ -49,6 +49,13 @@ export class PendingBattle {
     return !!(this.request || this.resolution || this.deferred);
   }
 
+  // The same arrival can trigger a story mission and an ordinary battle.
+  replaceConflict(mission) {
+    const matches = battle => battle && !battle.linked && battle.p === mission.planet && battle.mode === mission.mode;
+    if (matches(this.deferred)) this.deferred = null;
+    if (matches(this.request)) this.close();
+  }
+
   disable(planet, on) {
     if (on) this.disabled.add(planet);
     else this.disabled.delete(planet);
@@ -87,7 +94,7 @@ export class PendingBattle {
       db.constants.bool('AlwaysBypassAutoResolve') ||
       this.restricted(request.p) ||
       this.forbidden(request) ||
-      this.tutorial() ||
+      this.tutorial(request) ||
       !!this.game.pendingLinkedTactical
     );
   }
@@ -96,8 +103,13 @@ export class PendingBattle {
   groundAuto(request) {
     return request.mode === 'land' && !!this.game.galaxy?.groundAutoResolve && !this.single(request);
   }
-  tutorial() {
-    return !!this.game.galaxy?.players?.find(p => key(p.faction) === key(this.game.me))?.tutorial;
+  tutorial(request) {
+    const players = this.game.galaxy?.players;
+    if (!this.game.net) return !!players?.find(player => key(player.faction) === key(this.game.me))?.tutorial;
+    // A spectator must make the same auto-resolve decision as both participants.
+    return !!players?.some(
+      player => player.tutorial && (key(player.faction) === key(request.attacker) || key(player.faction) === key(request.defender))
+    );
   }
 
   begin(request) {
@@ -293,6 +305,9 @@ export class PendingBattle {
     game.planetFlash?.(request.p, true);
     for (const n of SHELLS) ui.visibility(n, n === this.name);
     if (this.name === SHELLS[0]) {
+      // The stack canvases include the frame. The default buttons would add an empty hexagon over each portrait.
+      ui.visibility('graph_left', false);
+      ui.visibility('graph_right', false);
       ui.text('choice_button_left', 'TEXT_BUTTON_BEGIN');
       ui.text('choice_button_right', 'TEXT_BUTTON_RESOLVE_BATTLE');
       ui.visibility('choice_button_left', true);
@@ -408,6 +423,7 @@ export class PendingBattle {
       ]) {
         const slot = element(id, 'canvas');
         if (!slot) continue;
+        slot.el.style.zIndex = String(slot.comp?.num('Base_Layer', 0) ?? 0);
         const { units, count } = this.side(request, owner),
           space = request.mode !== 'land';
         const station = space && key(owner) === key(request.defender) && planet.station ? [{ type: planet.station }] : [];
@@ -472,6 +488,17 @@ export class PendingBattle {
       for (const p of game.galaxy.players) p.bounty = 0;
       const outcome = game.battles.resolveFor(request);
       if (!outcome) return this.fight(request);
+      if (!silent && game.campaignEvents) {
+        const { p, attacker, defender, mode } = request;
+        const planet = game.galaxy.planets[p];
+        const name = db.t(planet.type.str('Text_ID')) || planet.name;
+        for (const [index, faction] of [attacker, defender].entries()) {
+          if (!game.isHuman(faction)) continue;
+          const { mine, theirs } = this.losses(outcome, attacker, defender, faction);
+          const line = battleLine(faction, outcome.result.winner === index, mode === 'space', name, mine.length, theirs.length);
+          game.campaignEvents.add('summary', [line], { faction });
+        }
+      }
       this.present(request, outcome, silent).catch(error => console.error(error));
       game.ui?.refresh();
       game.overview?.refresh();

@@ -12,7 +12,7 @@ globalThis.fetch = async input => {
     bytes = key && archive.read(key);
   return new Response(bytes || null, { status: bytes ? 200 : 404 });
 };
-const { db, loadGameData } = await import('../public/js/gamedata.js');
+const { db, loadGameData, ObjType } = await import('../public/js/gamedata.js');
 await loadGameData();
 const { LandWorld, LandSquad, landUnit } = await import('../public/js/game/land.js');
 const { LandPaths } = await import('../public/js/game/landpath.js');
@@ -334,4 +334,37 @@ for (const clash of [false, true]) {
   assert(seen && seen.state === 1 && !attacks.length, 'a vehicle blocked by an enemy goes round with enemies passable before it attacks');
 }
 
+// The moving and stopped searches only see obstacles in the Land layer.
+// A team uses its own layer even when its individual soldiers have a different one.
+function stoppedContact(teamLayer, stationaryLayer, helperLayer) {
+  const world = makeWorld();
+  const helper = unitOf(world, CRAWLER, 0, 1000, 1000);
+  const soldier = unitOf(world, CRAWLER, 0, 1005, 1000);
+  const teamType = new ObjType('Team', 'TestTeam');
+  teamType.props.set('space_layer', [teamLayer]);
+  teamType.props.set('stationary_space_layer', [stationaryLayer]);
+  const helperType = new ObjType('GroundInfantry', 'Helper');
+  helperType.props.set('unitcollisionclass', ['Infantry']);
+  helperType.props.set('space_layer', [helperLayer]);
+  helper.type = helperType;
+  soldier.slot = true;
+  soldier.squad.box = { teamType, x: soldier.x, y: soldier.y, heading: 0, path: [], hl: 15, hs: 15, max: 30 };
+  for (let frame = 0; frame < 12; frame++) {
+    tickCollisions(world);
+    if (helper.path.length || soldier.squad.box.path.length) return true;
+  }
+  return false;
+}
+assert.equal(stoppedContact('Corvette', 'None', 'None'), false);
+assert.equal(stoppedContact('Land', 'Corvette', 'None'), false);
+assert.equal(stoppedContact('Corvette', 'Land', 'None'), true);
+assert.equal(stoppedContact('Corvette', 'None', 'Land'), true);
+
 console.log('ok land collisions');
+{
+  const world = makeWorld();
+  const pilots = Array.from({ length: 5 }, () => unitOf(world, 'Rebel_Pilot', 0, 1000, 1000));
+  for (const [index, pilot] of pilots.entries()) pilot.path = [{ x: 1400, y: 980 + index * 10 }];
+  tickCollisions(world);
+  for (const pilot of pilots) assert.ok(!pilot.ccPush, 'pilots sharing an entry marker can turn toward their destinations');
+}

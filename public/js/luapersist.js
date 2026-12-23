@@ -532,7 +532,14 @@ class Session {
         }
         this.trail.pop();
         const keepMeta = obj.metatable && !(bound && info && info.meta === obj.metatable);
-        return { k: 't', ...(bound ? { b: bound } : {}), m: keepMeta ? this.enc({ type: T.TABLE, value: obj.metatable }) : null, e };
+        return {
+          k: 't',
+          ...(bound ? { b: bound } : {}),
+          ...(obj.__h50 ? { hint: [...obj.__h50] } : {}),
+          ...(obj.__a50 ? { args: true } : {}),
+          m: keepMeta ? this.enc({ type: T.TABLE, value: obj.metatable }) : null,
+          e
+        };
       }
       case T.LCL: {
         this.trail.push('closure@' + obj.p.linedefined + ' ' + (obj.p.source ? latin1(obj.p.source.realstring) : ''));
@@ -612,7 +619,8 @@ class Session {
       len: L1.stack.length,
       stack,
       top: L1.top,
-      oldpc: Number.isNaN(L1.oldpc) ? null : L1.oldpc,
+      // Only a line hook reads the previous line position. Count hooks may leave it at any call site.
+      oldpc: (L1.hookmask & this.p.vm.lua.LUA_MASKLINE) && Number.isInteger(L1.oldpc) ? L1.oldpc : null,
       ncc: L1.nCcalls,
       hm: L1.hookmask,
       bhc: L1.basehookcount,
@@ -831,6 +839,17 @@ class Restored {
       L = p.L;
     switch (n.k) {
       case 't': {
+        // Constructor sizes affect pairs order, including the field order in scripted messages.
+        // Bound allocations from a shared save by the number of entries it actually supplied.
+        if (Array.isArray(n.hint)) {
+          const [arraySize, nodeBits] = n.hint;
+          const limit = Math.max(16, 4 * n.e.length);
+          if (Number.isInteger(arraySize) && arraySize >= 0 && arraySize <= limit &&
+              Number.isInteger(nodeBits) && nodeBits >= 0 && nodeBits <= 24 && 2 ** nodeBits <= limit) {
+            o.__h50 = [arraySize, nodeBits];
+            if (n.args === true) o.__a50 = true;
+          }
+        }
         if (n.m) o.metatable = this.value(n.m).value;
         else if (!n.b) o.metatable = null;
         const tv = new p.TValue(T.TABLE, o);

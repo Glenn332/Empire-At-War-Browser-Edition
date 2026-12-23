@@ -1,7 +1,8 @@
 import * as THREE from 'three';
+import { revealApplies } from './fogreveal.js';
 import { db } from '../gamedata.js';
 import { loadModel } from '../model.js';
-import { buildsFor, isUpgrade, landUnit, landHealth } from './land.js';
+import { isUpgrade, landUnit, landHealth, landModelName } from './land.js';
 import { FORCE, blast } from './landabilities.js';
 import { simRandom } from './simrandom.js';
 import { categoryOf } from './projflight.js';
@@ -660,7 +661,7 @@ export function equip(u) {
           links: new Map()
         }
       : null;
-  u.needsPower = /POWERED/i.test(t.str('Behavior') + ' ' + t.str('LandBehavior'));
+  u.needsPower = t.bool('Requires_Base_Power');
   u.power = abilityOf(t, 'Base_Power_Ability').length > 0;
   u.noReinforce = t.num('Reinforcement_Prevention_Radius', 0);
   u.noBomb = t.num('Bombing_Run_Prevention_Radius', 0);
@@ -758,11 +759,13 @@ export function bombRunCharge(world, side) {
   return (world.time - start) / (ready - start) || 1;
 }
 export const canBomb = (world, side) =>
+  !world.planetary?.cutOff(side) &&
   !world.sidePlayers?.[side]?.bombingRunOff &&
   (orbitRunReady(world, side) || !!bombTicket(world, side)) &&
   !world.bombing.some(b => b.side === side && !b.flown);
 
 export function bombingRun(world, side, x, y) {
+  if (world.planetary?.cutOff(side)) return 'Orbit lost. Bombing runs unavailable.';
   const orbit = orbitRunReady(world, side) ? bombRunOf(world, side) : null,
     ticket = orbit ? null : bombTicket(world, side);
   if (!orbit && !ticket) return 'No bombing run available';
@@ -812,7 +815,7 @@ export function bombingRun(world, side, x, y) {
     world.scene.add(holder);
     const craft = { off, holder, unit: null };
     run.craft.push(craft);
-    loadModel(type.str('Land_Model_Name'), { teamColor: world.colors[side] || null })
+    loadModel(landModelName(type, world.map), { teamColor: world.colors[side] || null })
       .then(inst => {
         holder.add(inst.root);
         const squad = world.squadOf(type, side, { native: true, bomber: true, busy: true });
@@ -858,7 +861,7 @@ export function bombingRun(world, side, x, y) {
           mod: { speed: 1, taken: 1, delay: 1, dealt: 1, energy: 1, energyInterval: 1 }
         }));
         squad.members.push(u);
-        world.units.push(u);
+        world.registerUnit(u);
       })
       .catch(() => {});
   }
@@ -943,6 +946,7 @@ export function enableBombard(world, side, on = true, ship = null) {
   r.readyAt = world.time + bombardInterval();
 }
 export const bombardEnabled = (world, side) => {
+  if (world.planetary?.cutOff(side)) return false;
   const p = world.sidePlayers?.[side],
     r = world.orbitals && world.orbitals[side];
   if (p && p.bombardmentRemoved !== undefined) return !p.bombardmentRemoved;
@@ -1003,7 +1007,7 @@ function revealedFor(world, side, x, y) {
   for (const p of world.points || [])
     if (p.side >= 0 && world.team[p.side] === T && near(p.x, p.y, (p.sight ??= p.type.num('Land_FOW_Reveal_Range', 250)))) return true;
   for (const p of world.pings || []) if (world.team[p.side] === T && near(p.x, p.y, p.r)) return true;
-  for (const r of world.reveals || []) if (r.until > world.time && r.team?.id === T && near(r.x, r.y, r.r)) return true;
+  for (const r of world.reveals || []) if (r.until > world.time && revealApplies(r, side, T) && near(r.x, r.y, r.r)) return true;
   return false;
 }
 
@@ -1133,22 +1137,32 @@ function bombardShot(world, run) {
     ax += Math.cos(a) * r;
     ay += Math.sin(a) * r;
   }
-  const floor = world.groundZ(ax, ay),
-    sx = ax + run.offX,
-    sy = ay + run.offY,
-    z0 = floor + run.height,
-    speed = Math.max(1, P.num('Max_Speed', 20)) * 30;
+  const floor = world.groundZ(ax, ay);
+  skyShot(world, P, run.side, ax + run.offX, ay + run.offY, floor + run.height, ax, ay, floor);
+}
+
+// A shot between the sky and the ground (an orbital bombardment's, a warship's in low orbit, a ground gun's at
+// that warship): projectile P flies from (sx, sy, sz) to (ax, ay, az) and goes off there. With `stop` it ends that
+// far along its way instead, going off in the air (a base shield took it); with `onEnd` that is called where it
+// ends instead of its blast.
+export function skyShot(world, P, side, sx, sy, sz, ax, ay, az, { stop = 0, reach: far = 0, onEnd = null } = {}) {
+  const speed = Math.max(1, P.num('Max_Speed', 20)) * 30;
   const dx = ax - sx,
     dy = ay - sy,
-    dz = floor - z0,
+    dz = az - sz,
     d = Math.hypot(dx, dy, dz) || 1,
     dmg = P.num('Projectile_Damage', 0);
   const w = { proj: P, speed, damage: dmg, damageType: P.str('Damage_Type'), muzzles: null };
-  const reach = P.num('Projectile_Max_Flight_Distance', 0) + Math.abs(dz);
+  const reach = stop > 0 ? stop : P.num('Projectile_Max_Flight_Distance', 0) + Math.max(Math.abs(dz), far);
+  if (stop > 0) {
+    ax = sx + (dx / d) * stop;
+    ay = sy + (dy / d) * stop;
+    az = sz + (dz / d) * stop;
+  }
   world.shots.push({
     x: sx,
     y: sy,
-    z: z0,
+    z: sz,
     vx: (dx / d) * speed,
     vy: (dy / d) * speed,
     vz: (dz / d) * speed,
@@ -1156,19 +1170,19 @@ function bombardShot(world, run) {
     left: reach,
     total: reach,
     arc: 0,
-    bz: z0,
+    bz: sz,
     w,
     ax,
     ay,
     damage: dmg,
     dud: true,
-    cat: categoryOf(P),
+    cat: stop > 0 ? undefined : categoryOf(P),
     sx,
     sy,
-    sz: z0,
+    sz,
     aimX: ax,
     aimY: ay,
-    aimZ: floor,
+    aimZ: az,
     flown: 0,
     reach,
     age: 0,
@@ -1178,9 +1192,16 @@ function bombardShot(world, run) {
     oy: 0,
     oz: 0,
     path: null,
-    from: { side: run.side, dead: true, x: sx, y: sy, type: P },
+    from: { side, dead: true, x: sx, y: sy, type: P },
     target: { dead: true, x: ax, y: ay, hitRadius: 0 },
-    onLand: s => blast(world, P, s.ax, s.ay, run.side)
+    onLand: onEnd
+      ? s => onEnd(s)
+      : stop > 0
+        ? () => {
+            const burst = P.str('Projectile_Lifetime_Detonation_Particle') || P.str('Projectile_Object_Detonation_Particle');
+            if (burst && world.onFx) world.onFx(burst, ax, ay, az);
+          }
+        : s => blast(world, P, s.ax, s.ay, side)
   });
 }
 
@@ -1624,7 +1645,6 @@ export async function addCapturable(world, pt, o) {
   };
   const u = await world.finishSite(site, pt.type, -1);
   if (!u) return null;
-  if (pt.holder) pt.holder.visible = false;
   u.relevant = false;
   u.capturable = pt;
   pt.bunker = u;
@@ -1659,8 +1679,15 @@ export function tickCapturables(world) {
     }
     u.builds =
       pt.side >= 0 && pt.side < world.factions.length
-        ? buildsFor(u.type, world.factions[pt.side], world.campaign).filter(t => t.has('Company_Units') || isUpgrade(t))
+        ? world.productionOptions(u.type, pt.side).filter(t => t.has('Company_Units') || isUpgrade(t))
         : [];
+  }
+}
+
+export function updateBasePower(world) {
+  for (const structure of world.units) {
+    if (!structure.structure || !structure.needsPower || structure.dead) continue;
+    structure.unpowered = !world.units.some(source => source.power && !source.dead && world.ally(source.side, structure.side));
   }
 }
 
@@ -1683,11 +1710,7 @@ export function tickBase(world, dt) {
   tickPresence(world);
   tickAmbient(world, step);
   tickQuakes(world, step);
-  for (const u of world.units) {
-    if (!u.structure || !u.needsPower || u.dead) continue;
-    const wants = world.sites.some(s => s.base && s.pad && world.ally(s.side, u.side) && /POWER_GENERATOR/i.test(s.pad.name));
-    u.unpowered = wants && !world.units.some(x => x.power && !x.dead && world.ally(x.side, u.side));
-  }
+  updateBasePower(world);
   for (const u of world.units) {
     const D = u.drain;
     if (!D || u.dead || u.side < 0 || u.unpowered) continue;

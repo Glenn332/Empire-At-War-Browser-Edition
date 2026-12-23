@@ -452,8 +452,11 @@ export class GoalSystem {
         if (keep.length >= cap) break;
         spent = this.exhausted(S, cat);
       }
+      // the weighted draw only takes goals the category's budget can pay for: a budgeted category with nothing left in
+      // it and no share this pass (Tactical_Targeted's is Game.ForceVisibility, 0 while no enemy is seen) starts nothing
+      const broke = share.has(cat) && this.exhausted(S, cat) && !(share.get(cat) > 0);
       while (keep.length < cap && pool.length) {
-        const live = pool.filter(c => c.d > 0 && allowed(c) && !likeIn(keep, c) && !likeIn(others(), c));
+        const live = pool.filter(c => (c.inst || !broke) && c.d > 0 && allowed(c) && !likeIn(keep, c) && !likeIn(others(), c));
         if (!live.length) break;
         const total = live.reduce((a, c) => a + c.d, 0);
         let r = simRandom() * total,
@@ -566,7 +569,7 @@ export class LandGoals extends GoalSystem {
       brain: g.brains[side],
       cmdr: sc.commanders[side],
       P: sc.host.plans,
-      ais: g.players.filter((p, i) => g.ai[i] && !p.human && i !== (g.me ?? 0)).length
+      ais: g.players.filter((p, i) => g.ai[i] && !g.ai[i].disabled && (!p.human || g.ai[i].playerType)).length
     };
   }
 
@@ -672,14 +675,14 @@ export class LandGoals extends GoalSystem {
     return out;
   }
 
-  thingOf(t) {
-    const sc = this.game.scripts;
-    if (!t) return null;
-    if (t.zone) return { x: t.x, y: t.y };
-    if (t.site) return sc.view.site(t.site);
-    if (t.point) return sc.thing(t.point);
-    if (t.unit) return sc.thing(t.unit);
-    return { x: t.x, y: t.y };
+  thingOf(target) {
+    if (!target) return null;
+    const scripts = this.game.scripts;
+    // A structure goal follows the building until it falls. A pad goal keeps the site.
+    if (target.unit) return scripts.thing(target.unit);
+    if (target.site) return scripts.view.site(target.site);
+    if (target.point) return scripts.thing(target.point);
+    return { x: target.x, y: target.y };
   }
 
   findable(side, bits) {

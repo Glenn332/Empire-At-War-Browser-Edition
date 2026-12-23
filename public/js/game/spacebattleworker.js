@@ -1,8 +1,11 @@
+import '../detmath.js';
 import './workeroverlay.js';
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { loadGameData, db } from '../gamedata.js';
+import { useEdition } from '../edition.js';
 import { setTacticalRules } from './tacticalrules.js';
-import { loadMap } from '../ted.js';
+import { loadSuperLaserAnimations } from './tacticalsuperweapon.js';
+import { applyMapAI, loadMap } from '../ted.js';
 import { World, Player, Team, Unit, Squad, modelsForType, resetEntityIds } from './sim.js';
 import { seedSim, simRandomState, simRandomDraws } from './simrandom.js';
 import { unitDetail } from './desyncreport.js';
@@ -120,6 +123,15 @@ function artLoader(world, fixed) {
   return artFor;
 }
 
+let battleData;
+function prepareData(message) {
+  if (!battleData) {
+    useEdition(message.edition);
+    battleData = loadGameData(() => {}, { language: message.language });
+  }
+  return battleData;
+}
+
 async function setUp(m, events) {
   const seed = fixedSeed(m);
   const fixed = seed !== null;
@@ -130,7 +142,7 @@ async function setUp(m, events) {
     ms[k] = Math.round(n - t);
     t = n;
   };
-  await loadGameData(() => {}, { language: m.language });
+  await prepareData(m);
   lap('data');
   const map = m.map
     ? { ...m.map, objects: m.map.objects.map(o => ({ ...o, type: db.type(o.type) })).filter(o => o.type) }
@@ -153,7 +165,7 @@ async function setUp(m, events) {
       const a = animName(n, kind);
       if (clips.has(a)) wanted.push(a);
     }
-  await Promise.all(wanted.map(a => loadALA(a)));
+  await Promise.all([loadSuperLaserAnimations(), ...wanted.map(name => loadALA(name))]);
   await loadPrioritySets().catch(() => null);
   lap('models');
 
@@ -162,6 +174,8 @@ async function setUp(m, events) {
     seedSim(seed);
   }
   const w = new World({
+    battleEra: m.setup?.battleEra,
+    carrierFighters: m.setup?.carrierFighters,
     scene: new THREE.Scene(),
     fx: events ? keeper('fx', events) : nothing,
     audio: events ? keeper('audio', events) : nothing,
@@ -191,6 +205,7 @@ async function setUp(m, events) {
         popCap: p.popCap,
         color: new THREE.Color(p.color),
         difficulty: p.difficulty,
+        faction: p.faction,
         name: p.name
       })
     );
@@ -221,6 +236,7 @@ async function setUp(m, events) {
     u.roll = x.roll;
     u.pitch = x.pitch;
     u.mapIndex = x.mapIndex;
+    applyMapAI(u, map.objects[x.mapIndex]);
     u.syncObj?.();
     w.mapObjects.set(x.mapIndex, [u]);
   }
@@ -260,6 +276,11 @@ onmessage = async e => {
   const m = e.data;
   if (m && m.k === 'vfsr') return;
   globalThis.SWR_BASE = m.base;
+  if (m.k === 'prepare') {
+    // The run request reports any load error through the normal startup path.
+    prepareData(m).catch(() => {});
+    return;
+  }
   try {
     if (m.k === 'run') {
       globalThis.SWR_NOJOBS = !!m.nojobs;
@@ -321,6 +342,8 @@ async function minds(w, m, map, events, thing, refs) {
     land: false,
     map,
     setup: m.setup,
+    // a multiplayer battle: every machine steps it alike, so scripts and story may not lean on this machine's player
+    lockstepBattle: !!m.net,
     human: w.viewer,
     ais: [],
     message: tell('message'),
@@ -538,7 +561,7 @@ async function run(m) {
         console.error('space worker: command', cmd, e);
         continue;
       }
-      if (r.why && player === w.viewer) postMessage({ k: 'result', cmd, why: r.why });
+      if (r.why && (m.net || player === w.viewer)) postMessage({ k: 'result', pid, cmd, why: r.why });
     }
     const simFrom = performance.now();
     guard(said, 'the battle step', () => {

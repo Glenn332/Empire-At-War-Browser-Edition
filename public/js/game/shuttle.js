@@ -2,12 +2,15 @@ import * as THREE from 'three';
 import { heightAt, CELL } from './terrain.js';
 import { TERRAIN } from './landtables.js';
 import { AnimState } from '../ala.js';
+import { APPROACH_SPEED, approachProgress } from './orbitdive.js';
 import { TroopBay, bayExit } from './troopbay.js';
 import { buildsFor, isHeroCompany } from './land.js';
 
 // A shuttle's flight from under its capital ship to where its landing clip begins: speed (units/s), shortest and
 // longest flight (s)
-const LAUNCH = { speed: 320, min: 4, max: 14 };
+const LAUNCH = { speed: APPROACH_SPEED, min: 4, max: 14 };
+// how often the host tells another player riding a wave through the space battle where its transport is (s)
+const DROP_NET = 0.1;
 const WAVE = { maxSpace: 1.4, edge: 250, every: 15, first: 3, cap: 8, gap: 3, unload: 0.6, ramp: 1.2, walk: 3.2, space: 110, rings: [1, 2, 3], detour: 1.8, slack: 60, linger: 2.5, out: 12 },
   ROOM = { send: 0.1, shake: 0.012, fov: 70 },
   _c = new THREE.Vector3(),
@@ -54,9 +57,26 @@ export class ShuttleWaves {
     return false;
   }
 
+  launchPending() {
+    for (const flight of this.flights.values()) {
+      if (flight.waitingForOrbit === undefined) continue;
+      const hold = Math.max(0, flight.waitingForOrbit - this.sh.world.time);
+      delete flight.waitingForOrbit;
+      this.fly(flight, hold);
+    }
+  }
+
+  cancelWaiting(side) {
+    for (const rider of this.queues[side]?.splice(0) || []) this.lose(rider);
+  }
+
   add(e) {
+    if (this.sh.world.planetary?.cutOff(e.side)) return this.lose(e);
     this.clock();
-    if (!e.car && e.who !== 'bot') return this.board(e);
+    if (!e.car && e.who !== 'bot') {
+      if (e.cls?.gid) e.releaseSlot = this.sh.reserveSpawn(e.side, e.cls.gid);
+      return this.board(e);
+    }
     if (!e.car) {
       const F = this.openFlight(e.side, null);
       if (F) {
@@ -146,6 +166,7 @@ export class ShuttleWaves {
     }
     this.shield();
     this.keepClear();
+    this.sendDrops();
     for (const F of this.flights.values()) {
       if (F.inside.size && now >= F.forceAt) for (const e of [...F.inside.keys()]) this.riderOut(F, e, null);
       if (F.gone || (F.t && (F.t.craft?.gone || F.t.craft?.dead) && !F.inside.size)) this.flights.delete(F.key);
@@ -246,6 +267,91 @@ export class ShuttleWaves {
       .sort((a, b) => (home ? Math.hypot(a.x - home.x, a.y - home.y) - Math.hypot(b.x - home.x, b.y - home.y) : 0));
   }
 
+  // The next zone for a side's own waves: in turn; over a full space battle, whose drops come down through
+  // enemy anti-air fire, the safest of them (see orbitdrops.js).
+  zoneFor(side, zones) {
+    this.turn = ((this.turn ?? -1) + 1) % zones.length;
+    const drops = this.hostDrops();
+    return (drops && drops.safestZone(side, zones, this.turn)) || zones[this.turn];
+  }
+
+  // A multiplayer Orbital Battlefront's host: every other player riding a wave still in the space battle hears
+  // where its transport is (its stage, the seconds to its launch, its way in out of hyperspace and its dive), to
+  // ride it there on their own page (see orbitride.js); and once it is out of it.
+  sendDrops() {
+    const N = this.sh.game.shooterNet,
+      drops = N && N.role === 'host' ? this.hostDrops() : null;
+    if (!drops) return;
+    const now = performance.now();
+    if (now < (this.dropAt || 0)) return;
+    this.dropAt = now + DROP_NET * 1000;
+    const sent = (this.dropPeers ||= new Map()),
+      live = new Set();
+    for (const D of drops.drops) {
+      const F = D.F,
+        peers = F.load.filter(e => e.who !== 'bot' && e.who !== 'me').map(e => e.who);
+      if (!peers.length || !F.away) continue;
+      live.add(F.key);
+      sent.set(F.key, peers);
+      const u = D.unit && !D.unit.dead ? D.unit : null,
+        // (the host's own screen hides only a transport the host rides in)
+        hid = u?.ridden,
+        at = F.away(),
+        h = u?.hyper;
+      if (u && !F.load.some(e => e.who === 'me')) u.ridden = hid;
+      const m = {
+        k: 'sh-drop',
+        key: F.key,
+        id: u ? u.id : 0,
+        st: D.stage,
+        at: [Math.round(at.x), Math.round(at.y), Math.round(at.z)],
+        l: at.launch,
+        H: Math.round((F.H || 12) * 100) / 100,
+        f: Math.round(F.face * 100) / 100,
+        hy: h ? [h.f, Math.round(h.h * 1000) / 1000, h.shown ? 1 : 0] : 0,
+        dv: u?.diving ? Math.round(u.diving.t * 100) / 100 : -1,
+        p: Math.round((u?.pitch || 0) * 1000) / 1000,
+        o: F.o ? [Math.round(F.o.x), Math.round(F.o.y)] : 0
+      };
+      for (const p of peers) N.session.send(p, m);
+    }
+    for (const [key, peers] of sent)
+      if (!live.has(key)) {
+        const F = this.flights.get(key);
+        for (const p of peers) N.session.send(p, { k: 'sh-drop', key, st: 'out', left: F && !F.gone ? 1 : 0 });
+        sent.delete(key);
+      }
+  }
+
+  // Another player's page: what the host said of the transport its wave is in (see sendDrops).
+  netDrop(m) {
+    const key = +m.key;
+    if (!Number.isFinite(key)) return;
+    const N = (this.netDrops ||= new Map()).get(key) || {};
+    N.m = m;
+    N.at = performance.now();
+    this.netDrops.set(key, N);
+  }
+
+  // Where the bay of the wave this page's player rides on another's battle is while it is still in space: as the host
+  // has it, then where it last was until the landing shuttle comes.
+  netAway(R) {
+    const N = !R.F && this.netDrops?.get(R.key);
+    if (!N) return null;
+    const m = N.m;
+    if (m.st !== 'out' && Array.isArray(m.at) && m.at.every(Number.isFinite)) N.last = { x: m.at[0], y: m.at[1], z: m.at[2], launch: +m.l || 0 };
+    if (Array.isArray(m.o) && m.o.every(Number.isFinite)) N.o = { x: m.o[0], y: m.o[1] };
+    return N.last ? { ...N.last, launch: m.st === 'out' ? 0 : N.last.launch } : null;
+  }
+
+  // The drops through a full space battle overhead (see orbitdrops.js), on the page that runs the battle (alone, or
+  // a multiplayer Orbital Battlefront's host), else null.
+  hostDrops() {
+    if (this.sh.link?.skirmish?.space) return null;
+    const N = this.sh.game.shooterNet;
+    return (!N || N.role === 'host') && !this.sh.netClient ? this.sh.sky?.space?.drops || null : null;
+  }
+
   near(list, p) {
     if (!p) return null;
     let best = null,
@@ -283,7 +389,7 @@ export class ShuttleWaves {
     let pick = null;
     for (const e of rest) {
       let z = e.who !== 'bot' && e.point ? this.near(zones, e.point) || e.point : null;
-      if (!z && zones.length) z = e.car ? zones[Math.floor(Math.random() * zones.length)] : (pick ||= zones[(this.turn = ((this.turn ?? -1) + 1) % zones.length)]);
+      if (!z && zones.length) z = e.car ? zones[Math.floor(Math.random() * zones.length)] : (pick ||= this.zoneFor(side, zones));
       if (!z) {
         this.direct(side, e);
         continue;
@@ -396,6 +502,7 @@ export class ShuttleWaves {
   }
 
   async direct(side, e) {
+    if (this.sh.world.planetary?.cutOff(side)) return this.lose(e);
     const sh = this.sh,
       w = sh.world,
       z = e.point || sh.home(side) || sh.hq(side);
@@ -406,12 +513,22 @@ export class ShuttleWaves {
     else this.lose(e);
   }
 
+  releaseSlot(passenger) {
+    passenger.releaseSlot?.();
+    passenger.releaseSlot = null;
+  }
+
   async make(side, e, o, h) {
+    this.releaseSlot(e);
     const sh = this.sh,
       w = sh.world;
     let q = null;
     try {
       if (e.who === 'bot') {
+        if (sh.conquest && !e.car && sh.popUsed(side) >= sh.fieldCap()) {
+          this.settle(e, null);
+          return null;
+        }
         const real = sh.isDummy(e.unit) ? sh.realTypes(e.unit) : null,
           t = real ? real[Math.floor(Math.random() * real.length)] : e.unit;
         q = sh.single(await sh.spawnKept(t.name, o.x, o.y, h, side));
@@ -433,21 +550,28 @@ export class ShuttleWaves {
     if (e.done) e.done(q);
   }
 
-  out(e, u) {
-    const sh = this.sh;
-    if (e.who === 'me') {
+  out(passenger, unit) {
+    const shooter = this.sh;
+    if (!passenger.released && passenger.who === 'me') {
       this.endRoom();
-      if (sh.state !== 'alive') sh.boarded(e, u);
-      // Already playing another body by the time this shuttle landed: this one joins the fight as a bot
-      // instead of standing at the landing zone with no orders.
-      else if (u && u !== sh.body && u.squad) {
-        u.squad.noAI = false;
-        u.squad.selectable = true;
-      }
-    } else if (e.who !== 'bot' && e.resolve) e.resolve(u);
+      if (shooter.state !== 'alive') return shooter.boarded(passenger, unit);
+    } else if (!passenger.released) {
+      if (passenger.who !== 'bot') passenger.resolve?.(unit);
+      return;
+    }
+    if (unit?.squad && unit !== shooter.body) {
+      unit.squad.noAI = false;
+      unit.squad.selectable = true;
+    }
   }
 
   lose(e) {
+    this.releaseSlot(e);
+    if (e.released) {
+      if (e.refund) this.sh.world.credits[e.side] += e.refund;
+      e.refund = 0;
+      return;
+    }
     if (e.who === 'bot') this.settle(e, null);
     else if (e.who === 'me') {
       this.endRoom();
@@ -456,6 +580,16 @@ export class ShuttleWaves {
   }
 
   fly(F, hold) {
+    if (this.sh.world.planetary?.surface || this.sh.world.planetary?.cutOff(F.side)) {
+      for (const rider of F.load) this.lose(rider);
+      F.gone = true;
+      return;
+    }
+    const link = this.sh.link;
+    if (link?.companies && !link.transfersReady && !link.gc.space && F.side === link.gc.attacker) {
+      F.waitingForOrbit = this.sh.world.time + hold;
+      return;
+    }
     const sh = this.sh,
       w = sh.world,
       N = sh.game.shooterNet,
@@ -484,7 +618,7 @@ export class ShuttleWaves {
             this.lose(e);
             continue;
           }
-          if (e.who === 'bot') {
+          if (e.who === 'bot' || e.released) {
             byUnit.set(u, e);
             bots.push(u);
           } else if (t) {
@@ -520,12 +654,43 @@ export class ShuttleWaves {
       opts.cargo(null);
       return;
     }
-    Promise.resolve(w.reinforce(side, comp, F.o.x, F.o.y, F.face, null, opts)).then(t => {
-      if (!t) return;
-      F.t = t;
-      t.shuttleKey = F.key;
-    });
-    if (N && N.peers?.size) N.events.push(['shut', F.key, side, comp, Math.round(F.o.x * 10) / 10, Math.round(F.o.y * 10) / 10, Math.round(F.face * 100) / 100, Math.round(hold * 10) / 10, Math.round((F.H || 12) * 100) / 100]);
+    // the landing shuttle comes down from `from` (where its transport left the space battle) when it has one; the
+    // other players' pages draw it as it comes, from there
+    const land = from => {
+      if (from) opts.hold = LAUNCH.min;
+      if (N && N.peers?.size)
+        N.events.push([
+          'shut',
+          F.key,
+          side,
+          comp,
+          Math.round(F.o.x * 10) / 10,
+          Math.round(F.o.y * 10) / 10,
+          Math.round(F.face * 100) / 100,
+          Math.round(opts.hold * 10) / 10,
+          Math.round((F.H || 12) * 100) / 100,
+          ...(from ? [Math.round(from.x), Math.round(from.y), Math.round(from.z)] : [])
+        ]);
+      Promise.resolve(w.reinforce(side, comp, F.o.x, F.o.y, F.face, null, opts)).then(t => {
+        if (!t) return;
+        F.t = t;
+        t.shuttleKey = F.key;
+        if (from) t.from = from;
+      });
+    };
+    // over a full space battle the wave flies through it first (see orbitdrops.js), and is lost if shot down there
+    // (in multiplayer the host flies it; another player riding it is told where it is, see sendDrops)
+    const drops = w.planetary && (w.planetary.space || side !== w.planetary.attacker) ? null : this.hostDrops();
+    const sent =
+      drops &&
+      drops.send(F, comp, hold, {
+        land,
+        lost: () => {
+          for (const e of F.load) this.lose(e);
+          F.gone = true;
+        }
+      });
+    if (!sent) land(null);
   }
 
   craftCompany(F) {
@@ -647,13 +812,40 @@ export class ShuttleWaves {
     this.sh.lock?.();
   }
 
-  endRoom() {
+  releasePassenger(key, player) {
+    const flight = this.flights.get(key);
+    const passenger = flight?.load.find(entry => entry.who === player);
+    if (!passenger || passenger.released) return;
+    passenger.released = true;
+    if (player === 'me') {
+      passenger.refund = this.sh.boardCost;
+      this.sh.boardCost = 0;
+    } else passenger.resolve(null);
+    // The ramp may already be open when the player switches views.
+    if (flight.inside.has(passenger)) this.riderOut(flight, passenger, null);
+  }
+
+  releaseCamera() {
+    if (!this.room) return;
+    const { key, F: flight } = this.room;
+    this.endRoom(false);
+    if (flight) this.releasePassenger(key, 'me');
+    else {
+      const network = this.sh.game.shooterNet;
+      network.wantYou = null;
+      network.session.send(0, { k: 'sh-free', shuttle: key });
+    }
+  }
+
+  endRoom(hideCraft = true) {
     const R = this.room;
     if (!R) return;
     this.room = null;
     this.rideKey = 0;
+    this.netDrops?.delete(R.key);
     const craft = R.F ? R.F.t : R.V;
-    if (craft && craft.holder) {
+    if (craft?.holder && !hideCraft) craft.holder.visible = true;
+    if (craft?.holder && hideCraft) {
       const at = R.bay ? R.bay.group.position : craft.holder.position;
       this.hideCraft = { craft, x: at.x, y: at.y, r: R.bay ? R.bay.L * 1.4 : 120, until: this.sh.world.time + 20 };
       craft.holder.visible = false;
@@ -707,25 +899,35 @@ export class ShuttleWaves {
       sh.boardFailed(true);
       return false;
     }
-    const craft = this.craftOf(R);
-    if (!craft) return true;
+    const craft = this.craftOf(R),
+      // a wave still in space (over an Orbital Battlefront, see orbitdrops.js): the bay rides where it is
+      // (on another player's page, as the host has it)
+      away = craft ? null : R.F ? (R.F.away ? R.F.away() : null) : this.netAway(R);
+    if (!craft && !away) return true;
     if (!R.bay) {
       const own = R.F ? R.F.load.find(e => e.who === 'me') : null,
-        cls = own?.unit || (sh.pick && sh.pick.unit);
-      R.bay = new TroopBay(w, R.F ? R.F.side : sh.me, R.F?.H || R.V?.H || this.heightOf(this.seatType(cls)));
-      R.K = this.landedOffset(craft);
-      R.face = R.F ? R.F.face : craft.heading;
+        cls = own?.unit || (sh.pick && sh.pick.unit),
+        heard = !R.F ? this.netDrops?.get(R.key)?.m : null;
+      R.bay = new TroopBay(w, R.F ? R.F.side : sh.me, R.F?.H || R.V?.H || +heard?.H || this.heightOf(this.seatType(cls)));
+      R.face = R.F ? R.F.face : craft ? craft.heading : Number.isFinite(+heard?.f) ? +heard.f : sh.yaw;
       sh.yaw = R.face + Math.PI;
       sh.pitch = -0.05;
     }
-    craft.holder.visible = false;
-    craft.holder.updateMatrixWorld(true);
-    const c = this.smooth(R, this.centroid(craft, _c)),
+    // the same bay (and the riders where they stand in it) from space to the landing shuttle: it only moves on
+    if (craft && R.K == null) {
+      R.K = this.landedOffset(craft);
+      R.tc = null;
+    }
+    if (craft) {
+      craft.holder.visible = false;
+      craft.holder.updateMatrixWorld(true);
+    }
+    const c = this.smooth(R, craft ? this.centroid(craft, _c) : _c.set(away.x, away.y, away.z)),
       bay = R.bay,
       ground = heightAt(w.terrain, c.x, c.y),
-      landed = R.F ? !!R.F.t && R.F.t.stage !== 'land' : craft.stage !== 'land',
+      landed = !!craft && (R.F ? !!R.F.t && R.F.t.stage !== 'land' : craft.stage !== 'land'),
       top = this.groundTop(c, R.face, bay),
-      floor = landed ? top : Math.max(top, c.z - R.K),
+      floor = landed ? top : craft ? Math.max(top, c.z - R.K) : Math.max(top, c.z),
       vz = landed ? 0 : R.tv.z;
     if (landed && R.F && R.F.t.roomX === undefined) {
       R.F.t.roomX = c.x;
@@ -756,30 +958,37 @@ export class ShuttleWaves {
     const eye = bay.eyeWorld(_p);
     if (shake) {
       const t = performance.now() / 1000,
-        a = shake * bay.H * 3;
+        a = shake * bay.H * (sh.link ? 0.35 : 3);
       eye.x += Math.sin(t * 21) * a;
       eye.y += Math.sin(t * 17 + 1.3) * a;
       eye.z += Math.sin(t * 25 + 2.1) * a;
     }
     cam.position.copy(eye);
-    cam.up.set(0, 0, 1);
-    const cp = Math.cos(sh.pitch);
-    cam.lookAt(eye.x + Math.cos(sh.yaw) * cp, eye.y + Math.sin(sh.yaw) * cp, eye.z + Math.sin(sh.pitch));
+    if (sh.link) bay.orientCamera(cam);
+    else {
+      cam.up.set(0, 0, 1);
+      const horizontal = Math.cos(sh.pitch);
+      cam.lookAt(eye.x + Math.cos(sh.yaw) * horizontal, eye.y + Math.sin(sh.yaw) * horizontal, eye.z + Math.sin(sh.pitch));
+    }
     sh.setFov(cam, ROOM.fov, 5);
     const v = sh.game.view;
     v.x = c.x;
     v.y = c.y;
     if (w.time >= (R.screenAt || 0)) {
       R.screenAt = w.time + 0.25;
-      const lz = R.F ? R.F.o : { x: craft.x, y: craft.y },
+      // (another player's page, its wave still in space: the landing zone as the host has it)
+      const lz = R.F ? R.F.o : craft ? { x: craft.x, y: craft.y } : this.netDrops?.get(R.key)?.o || c,
         n = R.F ? R.F.load.length : (R.V?.seats || []).length,
-        launch = this.netLaunch(R);
+        // A shuttle arriving from orbit is already descending during the landing clip countdown.
+        launch = away ? away.launch : craft?.from ? 0 : this.netLaunch(R);
       bay.screen(
         landed
           ? ['RAMP DOWN', 'GO GO GO', `TROOPS ${n}`]
           : launch > 0
             ? ['STANDBY', `LAUNCH IN ${launch}`, `TROOPS ${n} / ${WAVE.cap}`]
-            : ['DESCENT', `ALT ${Math.max(0, Math.round((floor - ground) / 4))}`, `LZ ${Math.round(Math.hypot(lz.x - c.x, lz.y - c.y) / 4)}`]
+            : away
+              ? ['IN ORBIT', 'RUNNING THE FLEET', `TROOPS ${n}`]
+              : ['DESCENT', `ALT ${Math.max(0, Math.round((floor - ground) / 4))}`, `LZ ${Math.round(Math.hypot(lz.x - c.x, lz.y - c.y) / 4)}`]
       );
     }
     this.sendPos(R);
@@ -862,8 +1071,10 @@ export class ShuttleWaves {
 
   syncSeats(R) {
     const bay = R.bay,
-      list = R.F ? R.F.load.map(e => [e.sid, this.seatName(e), e.who === 'bot' ? 0 : 1]) : R.V?.seats || [],
-      stood = R.F ? R.F.stood : (R.V.stood ||= new Set()),
+      // (a wave still in space on another player's page: as the host seated it)
+      V = R.V || this.visuals.get(R.key),
+      list = R.F ? R.F.load.map(e => [e.sid, this.seatName(e), e.who === 'bot' ? 0 : 1]) : V?.seats || [],
+      stood = R.F ? R.F.stood : V ? (V.stood ||= new Set()) : new Set(),
       want = new Set(),
       mine = R.F ? 'h' : this.rideId;
     for (const [sid, name, human] of list) {
@@ -872,7 +1083,7 @@ export class ShuttleWaves {
       if (!name) continue;
       if (human) {
         if (!bay.avatars.has(sid)) bay.avatar(sid, name);
-        const p = R.F ? R.F.pos.get(sid) : R.V?.pos?.get(sid);
+        const p = R.F ? R.F.pos.get(sid) : V?.pos?.get(sid);
         if (p) bay.moveAvatar(sid, p.x, p.y, p.h, p.m);
       } else if (!bay.sitters.has(sid) && !stood.has(sid) && !bay.left.has(sid)) bay.sit(sid, name, String(R.key));
     }
@@ -934,6 +1145,8 @@ export class ShuttleWaves {
       V = this.pending(key);
     if (V.ready || V.loading) return;
     Object.assign(V, { side, x, y, heading: face, hold: +hold || 0, stage: 'land', loading: true, ground: 0, H: +ev[8] || 12 });
+    // (one that left a transport in the space battle overhead comes down from there, see orbitdrops.js)
+    if ([ev[9], ev[10], ev[11]].every(Number.isFinite)) V.from = new THREE.Vector3(ev[9], ev[10], ev[11]);
     const L = await w.landingCraft(comp);
     if (!L || V.gone) {
       this.visuals.delete(key);
@@ -984,7 +1197,7 @@ export class ShuttleWaves {
     const W = new THREE.Vector3();
     if (!C.launch) {
       const sky = this.sh.sky,
-        from = sky && sky.caps.some(c => c.side === C.side) ? sky.launchPoint(C.side) : null;
+        from = C.from ? C.from.clone() : sky && sky.caps.some(c => c.side === C.side) ? sky.launchPoint(C.side) : null;
       if (!from || !(C.hold > 0)) {
         C.launch = null;
         return;
@@ -999,14 +1212,15 @@ export class ShuttleWaves {
         // the flight never climbs: a launch point below the clip's start keeps its height, and the difference is
         // carried into the clip and given up as the clip comes down
         keep = Math.max(-drop * 0.8, Math.min(0, off.z)),
-        dur = Math.max(LAUNCH.min, Math.min(LAUNCH.max, Math.hypot(off.x, off.y, off.z - keep) / LAUNCH.speed));
+        distance = Math.hypot(off.x, off.y, off.z - keep),
+        dur = Math.max(LAUNCH.min, Math.min(LAUNCH.max, distance / LAUNCH.speed));
       if (C.hold < dur) C.hold = dur;
-      C.launch = { base: C.holder.position.clone(), off, keep, dur, drop, cz0: this.centroid(C, W).z };
+      C.launch = { base: C.holder.position.clone(), off, keep, dur, distance, drop, cz0: this.centroid(C, W).z };
     }
     const L = C.launch;
     if (C.hold > 0) {
       const k = C.hold > L.dur ? 0 : 1 - C.hold / L.dur,
-        e = k * k * (3 - 2 * k);
+        e = C.from ? approachProgress(k, L.distance, L.dur) : k * k * (3 - 2 * k);
       C.holder.position.set(L.base.x + L.off.x * (1 - e), L.base.y + L.off.y * (1 - e), L.base.z + L.off.z + (L.keep - L.off.z) * e);
       C.holder.updateMatrixWorld(true);
       return;
