@@ -60,10 +60,16 @@ export class PageScripts {
 
   // Whether the script still runs afterwards.
   call(name, callback, ...values) {
+    this.ask(name, callback, ...values);
+    return this.has(name);
+  }
+
+  // What the callback returns.
+  ask(name, callback, ...values) {
     const env = this.running.get(name);
-    if (!env) return false;
-    const { error } = this.vm.call(env, callback, ...values);
+    if (!env) return undefined;
+    const { error, value } = this.vm.call(env, callback, ...values);
     if (error) this.stop(name, error);
-    return !error;
+    return value;
   }
 }

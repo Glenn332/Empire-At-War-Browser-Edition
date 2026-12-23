@@ -123,6 +123,7 @@ export const TAGS = [
       ['<Smallest_Map>', 'With `<Direct_Control>`: the shortest side a space map needs, such as `12000`. Smaller maps are not offered for the mode.'],
       ['<Cockpits>', 'With `<Direct_Control>` in space: the file with the cockpits players can fly from, from `Data/XML/Cockpits` and without `.xml`. See Cockpits.'],
       ['<Flight_HUD>', 'With `<Direct_Control>` in space: the script that draws your own HUD while a player flies a craft, from `Data/Scripts` and without `.lua`: `Flight_HUD/My_HUD`. See A HUD of your own.'],
+      ['<Deploy_Screen>', 'With `<Direct_Control>` in space: the script that draws your own screen where a player chooses a craft, from `Data/Scripts` and without `.lua`: `Deploy_Screen/My_Hangar`. See A deploy screen of your own.'],
       ['<Flight_Keys>', 'With `<Direct_Control>` in space: keys and controller buttons of your own for flying a craft. See Keys of your own.'],
       ['<Fronts>', '`Space Land` makes a battle on land and in space at the same time, like Planetary. The mode gets an entry among the battle types, and the script gets `Fronts`.'],
       ['<Tweaks_Page>', 'A page of settings in the Tweaks menu. A mode can have several.']
@@ -260,6 +261,15 @@ export const CALLBACKS = [
       ['Draw_Scene(Pen)', 'Draw over the opening, a scene (`HUD.Show_Scene`) or the end of the battle. `View.Get_Scene` tells which. Without this function a scene has black bars and its title.'],
       ['Draw_Arrival(Pen)', 'Draw over the ride through hyperspace, when the rule `Ride_Arrival` is on. `View.Get_Arrival` tells how far it is.'],
       ['Draw_Panels(Pen)', 'Draw the panels now. Runs 20 times a second onto a picture of its own that starts empty. All of them run on the computer of the pilot and have `Flight`, `View` and `Pen`, and nothing they can change the battle with. After an error the HUD of the game is back.']
+    ]
+  },
+  {
+    title: 'With Deploy_Screen',
+    rows: [
+      ['Draw_Deploy(Pen)', 'Draw the whole window, which starts empty. Runs up to 20 times a second while the screen is up, and right after the player did something.'],
+      ['On_Press(name)', 'The player clicked or tapped a place you marked with `Pen.Mark_Area`.'],
+      ['On_Key(code)', 'A key or a button of the controller, by the names Keys of your own uses. The left stick counts as `Pad_Up`, `Pad_Down`, `Pad_Left` and `Pad_Right`. Return true when you used it, or the game does what it always does with the key.'],
+      ['On_Wheel(steps)', 'The mouse wheel turned: 1 is down and -1 is up. All of these run on the computer of the player and have `Deploy_Screen` and nothing else of the battle. After an error the deploy screen of the game is back.']
     ]
   },
   {
@@ -501,25 +511,57 @@ export const OBJECTS = [
     }
   },
   {
+    name: 'Deploy_Screen',
+    needs: 'Deploy_Screen',
+    intro: 'What the player can choose from, for a deploy screen of your own. The battle decides what is offered and who gets it, so a screen can only ask.',
+    rows: [
+      ['Get_Craft()', 'What there is to choose from, as a list. See below.'],
+      ['Get_State()', 'A table with `Selected` (a number in that list, or nil), `Points` to spend, `Score`, `Kills`, `Assists`, `Deaths`, `Reinforcements`, `Side` (the name of the faction), `Is_Coming` (a craft is on its way), `Can_Retreat`, `Has_Pad`, `Time` in seconds, and `Pointer`, the marked place under the mouse.'],
+      ['Get_Value(name)', 'A value your battle script gave with `HUD.Set_Value`, or nil.'],
+      ['Select(number)', 'Chooses one of the list. Without a number nothing is chosen, as when the screen opens.'],
+      ['Launch()', 'Asks for what is chosen. Nothing happens when the player cannot have it now.'],
+      ['Open_Settings()', 'Opens the settings of Battlefront.'],
+      ['Retreat()', 'In Galactic Conquest: asks whether to retreat.']
+    ],
+    fields: {
+      title: 'What each of the list tells',
+      rows: [
+        ['Number, Type, Name, Role, Text, Section, Price', 'Its place in the list, and what `Deploy.Set_Craft` said about it.'],
+        ['Icon', 'The picture of its button, for `Pen.Draw_Icon`, or nil.'],
+        ['Is_Ready, Refusal, Wait', 'Whether the player can have it now. If not, why: `Points`, `Coming`, `Taken` or `Waiting`, with the seconds left.'],
+        ['Health', 'From 0 to 1, for a ship that is in the battle already.'],
+        ['Size, Speed, Hull, Shield', 'How many fly together, and the values of one of them.'],
+        ['Weapon', 'Its missiles: `Kind` (`Missile`, `Rocket` or `Bomb`) and `Most`, how many it carries. Otherwise nil.'],
+        ['Strong_Shot', '`Linked` or `Ion` when it has a charged shot in place of missiles.'],
+        ['Abilities', 'A list of tables with `Kind` and `Name`.']
+      ]
+    }
+  },
+  {
     name: 'Pen',
     needs: 'Cockpits',
-    intro: 'What a screen of a cockpit or a HUD of your own is drawn with. `Draw_Screen`, `Draw_HUD` and `Draw_Panels` get it. Places are in points from the top left corner. Colours are texts such as `"#ffb02e"` or `"rgba(255, 90, 40, 0.6)"`. The last picture of a cockpit screen stays until `Clear`.',
+    intro: 'What a screen of a cockpit, a HUD or a deploy screen of your own is drawn with. Their `Draw_` functions get it. Places are in points from the top left corner. Colours are texts such as `"#ffb02e"` or `"rgba(255, 90, 40, 0.6)"`. The last picture of a cockpit screen stays until `Clear`.',
     rows: [
       ['Get_Cockpit()', 'The name of the cockpit. Only for a screen.'],
       ['Get_Mesh()', 'The mesh the picture is on. Only for a screen.'],
+      ['Mark_Area(name, x, y, width, height)', 'A place that answers to the mouse, until the next drawing. One marked later lies on top. Only for a deploy screen.'],
       ['Get_Width()', 'The width of the picture.'],
       ['Get_Height()', 'The height of the picture.'],
       ['Clear(color)', 'Empties the picture, or fills it with a colour.'],
       ['Set_Color(color)', 'The colour of what follows.'],
+      ['Set_Shaded_Color(top, bottom, stops)', 'A colour for what follows that changes from one height to another, for texts too: `{ 0, "#fff5c8", 1, "#c4962c" }`.'],
       ['Set_Opacity(share)', 'From 0, unseen, to 1.'],
       ['Set_Line_Width(width)', 'The width of lines.'],
       ['Set_Dashes(on, off)', 'Dashed lines, by the length of the dashes and the gaps. Without numbers lines are whole again.'],
-      ['Set_Font(name)', '"Fixed" for letters of one width, or "Game" for the font of the command bar.'],
+      ['Set_Font(name, weight)', '"Fixed" for letters of one width, or "Game" for the font of the command bar. Letters are bold unless the weight is "Normal".'],
+      ['Set_Spacing(room)', 'Room between the letters of what follows.'],
       ['Save()', 'Keeps the colours, widths and place of the pen.'],
       ['Restore()', 'Goes back to the last `Save`.'],
       ['Move(x, y)', 'Moves the point everything is measured from.'],
       ['Turn(angle)', 'Turns what follows round that point, in radians.'],
       ['Stretch(across, down)', 'Makes what follows larger or smaller. With one number, the same both ways.'],
+      ['Clip_Box(x, y, width, height)', 'Hides what follows outside this box, until `Restore`.'],
+      ['Draw_Icon(name, x, y, width, height)', 'A picture of a button of the game, as large as fits in the box. Returns false when there is none of that name.'],
       ['Draw_Lines(x, y, x, y, ...)', 'A line from point to point. A table of numbers works too.'],
       ['Fill_Shape(x, y, x, y, ...)', 'The same, closed and filled.'],
       ['Fill_Shaded_Shape(stops, x, y, x, y, ...)', 'A filled shape that changes colour from top to bottom, with `stops` as in `Fill_Shaded_Box`.'],
@@ -743,7 +785,7 @@ export const OBJECTS = [
     rows: [
       ['Set_Label(name, text)', 'Changes a text of the screen.'],
       ['Set_Tips(list)', 'The tips shown while a player waits. `{points}` becomes the points for a hero.'],
-      ['Set_Craft(player, list)', 'Craft the player can choose, in place of those already in the battle. A row has `Type`, `Name`, `Role`, `Text`, `Section`, `Price` in points, `Most` in the battle at once, `Group` to share that number with other rows, and `Wait` in seconds after a loss. In multiplayer each player buys with their own points, and `Most` counts for the whole side.'],
+      ['Set_Craft(player, list)', 'Craft the player can choose, in place of those already in the battle. A row has `Type`, `Name`, `Role`, `Text`, `Section`, `Price` in points, `Most` in the battle at once, `Group` to share that number with other rows, `Wait` in seconds after a loss, and `Missiles`, how many a craft with missiles or bombs carries. In multiplayer each player buys with their own points, and `Most` counts for the whole side.'],
       ['Set_Sections(list)', 'The kinds of cards in their order, as `{ "Fighter", "Fighters" }` rows with a heading. A kind you leave out is not offered.'],
       ['Describe(kind, text)', 'What the screen says about a kind of card, or about the role of a soldier.']
     ]
@@ -1276,6 +1318,41 @@ function Draw_Panels(Pen)
 	local wave = View.Get_Value("Wave")
 	if wave then
 		Pen.Write("Wave " .. wave, 0, -16, 16)
+	end
+end`
+  },
+  'deploy-screen': {
+    title: 'Data/Scripts/Deploy_Screen/My_Hangar.lua',
+    code: `local ROW = 48
+
+function Draw_Deploy(Pen)
+	local state = Deploy_Screen.Get_State()
+	Pen.Set_Font("Game")
+	Pen.Clear("rgba(0, 0, 0, 0.7)")
+	Pen.Move(60, 60)
+	Pen.Set_Color("#ffb02e")
+	Pen.Write("Points: " .. state.Points, 0, 0, 20)
+	for number, craft in ipairs(Deploy_Screen.Get_Craft()) do
+		local y = number * ROW
+		Pen.Mark_Area("Craft_" .. number, 0, y, 360, ROW - 4)
+		Pen.Set_Color(number == state.Selected and "#6a5418" or "#1c190f")
+		Pen.Fill_Box(0, y, 360, ROW - 4)
+		if craft.Icon then
+			Pen.Draw_Icon(craft.Icon, 4, y + 4, 36, 36)
+		end
+		Pen.Set_Color(craft.Is_Ready and "#ffffff" or "#807860")
+		Pen.Write(craft.Name, 52, y + 28, 16, "left", 220)
+		Pen.Write(craft.Price, 348, y + 28, 16, "right")
+	end
+end
+
+-- The first click chooses a craft and the second launches it.
+function On_Press(name)
+	local _, _, number = string.find(name, "Craft_(%d+)")
+	if tonumber(number) == Deploy_Screen.Get_State().Selected then
+		Deploy_Screen.Launch()
+	else
+		Deploy_Screen.Select(tonumber(number))
 	end
 end`
   },

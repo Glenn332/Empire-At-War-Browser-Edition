@@ -1,7 +1,7 @@
 // Buying craft (craftoffers.js) for the players who joined a battle in space. The host counts what each of them earns
 // and spends, brings the craft in and hands it over; their pages show the offers, the points and what is in the battle,
 // and ask for a craft. A page never says how many points it has. A battle without offers sends nothing.
-import { CraftBuyer, rowOf } from './craftoffers.js';
+import { CraftBuyer, refusalOf, rowOf } from './craftoffers.js';
 
 const LOOK_EVERY = 6; // battle steps between looks at what changed
 const TELL_EVERY = 30; // and between messages when nothing did, for the place craft arrive at
@@ -160,13 +160,21 @@ export class CraftDesk {
     return Math.max(0, this.shooter.score.points - this.spent);
   }
 
-  refusal(offer) {
-    if (this.coming || this.ride !== null || this.asked !== this.answered) return 'On the way';
-    if (offer.price > this.points) return `${offer.price} points`;
+  get isComing() {
+    return this.coming || this.ride !== null || this.asked !== this.answered;
+  }
+
+  check(offer) {
+    if (this.isComing) return { why: 'Coming' };
+    if (offer.price > this.points) return { why: 'Points' };
     const ready = this.closed.get(offer.group) ?? 0;
-    if (ready < 0) return 'Already in the battle';
+    if (ready < 0) return { why: 'Taken' };
     const left = ready - this.shooter.world.time;
-    return left > 0 ? `Ready in ${Math.ceil(left)} s` : '';
+    return left > 0 ? { why: 'Waiting', left } : {};
+  }
+
+  refusal(offer) {
+    return refusalOf(this.check(offer), offer);
   }
 
   buy(offer) {

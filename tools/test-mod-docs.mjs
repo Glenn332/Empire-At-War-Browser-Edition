@@ -46,12 +46,14 @@ same(quoted(descriptions.intro).filter(name => name !== 'Types'), functionsOf(wr
 const { flightObject } = await import('../public/js/game/cockpitscreens.js');
 const { FlightHud, FLIGHT_PARTS } = await import('../public/js/game/flighthud.js');
 const { CockpitPen } = await import('../public/js/game/cockpitpen.js');
-const [flight, pen, view] = ['Flight', 'Pen', 'View'].map(name => docs.OBJECTS.find(object => object.name === name));
+const { DeployScreen } = await import('../public/js/game/deployscreen.js');
+const [flight, pen, view, deployScreen] = ['Flight', 'Pen', 'View', 'Deploy_Screen'].map(name => docs.OBJECTS.find(object => object.name === name));
 same(flight.rows.map(nameOf), functionsOf(flightObject({})), 'Flight');
-same(pen.rows.map(nameOf), ['Get_Cockpit', 'Get_Mesh', ...functionsOf(new CockpitPen({}, 1, 1).functions())], 'Pen');
+same(pen.rows.map(nameOf), ['Get_Cockpit', 'Get_Mesh', 'Mark_Area', ...functionsOf(new CockpitPen({}, 1, 1).functions())], 'Pen');
 same(view.rows.map(nameOf), functionsOf(new FlightHud({}, 'NONE', await loadFengari(), new Map()).view), 'View');
+same(deployScreen.rows.map(nameOf), functionsOf(DeployScreen.prototype.object.call({ shooter: {} })), 'Deploy_Screen');
 same(view.fields.rows.flatMap(([names]) => names.split(', ')), FLIGHT_PARTS, 'the parts of the HUD');
-for (const object of docs.OBJECTS.filter(object => ![galaxyObject, typesObject, deployment, descriptions, flight, pen, view].includes(object))) {
+for (const object of docs.OBJECTS.filter(object => ![galaxyObject, typesObject, deployment, descriptions, flight, pen, view, deployScreen].includes(object))) {
   const real = objectsWith(TAG_OF[object.needs])[object.name];
   assert(real, `${object.name} is there with ${object.needs || 'every mode'}`);
   assert(!object.needs || object.id || !objectsWith({})[object.name], `${object.name} needs ${object.needs}`);
@@ -81,7 +83,7 @@ for (const row of docs.PLANET_FUNCTIONS) assert(planetPart.includes(`${nameOf(ro
 const callers = ['modehost.js', 'battleeditor.js', 'groundcommand.js', 'spacefleet.js', 'galaxyscripts.js', 'galacticstory.js', 'galactic.js', 'deployment.js', 'descriptionhost.js'].map(source).join('\n');
 same(
   docs.CALLBACKS.flatMap(group => group.rows.map(nameOf)),
-  ['Definitions', 'Draw_Screen', ...found(source('flighthud.js'), /'(Draw_\w+)'/g), ...found(callers, /'(On_[A-Z]\w+)'/g)],
+  ['Definitions', 'Draw_Screen', ...found(source('flighthud.js') + source('deployscreen.js'), /'(Draw_\w+)'/g), ...found(source('deployscreen.js'), /'(On_[A-Z]\w+)'/g), ...found(callers, /'(On_[A-Z]\w+)'/g)],
   'the callbacks'
 );
 

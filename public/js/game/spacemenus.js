@@ -14,6 +14,8 @@ const OWN = '#7cc7ff',
 // buttons with a solid primary, toggle switches, filled sliders, slim stat bars and clean tables.
 export const MENU_CSS = `
 .ss-deploy { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; pointer-events: none; font: 600 12px ${FONT}; color: #eef3f8; background: radial-gradient(ellipse at center, rgba(2,4,8,.35), rgba(2,4,8,.7)); }
+.ss-replaced { background: none; } .ss-replaced > .ss-dep { display: none; }
+.ss-own { display: none; } .ss-replaced > .ss-own { display: block; position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: auto; }
 .ss-frame { pointer-events: auto; position: relative; display: flex; flex-direction: column; max-height: 94vh; padding: 20px 24px; box-sizing: border-box; color: #eef3f8; font-family: ${FONT}; background: linear-gradient(180deg, rgba(14,20,28,.94), rgba(6,10,16,.92)); border-top: 2px solid #eef3f8; box-shadow: 0 24px 60px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.06); scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.3) transparent; }
 .ss-frame.ss-dep { width: min(1180px, 96vw); }
 .ss-head { display: flex; align-items: baseline; justify-content: space-between; gap: 20px; padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid rgba(255,255,255,.1); }

@@ -3,8 +3,10 @@
 // always. In a multiplayer battle the host keeps the stock of every side and the account of every player, and the other
 // pages only show them and ask (craftsales.js).
 import { db } from '../gamedata.js';
+import { unitTypeOf } from './hangar.js';
 
 const ARRIVING_KEEP = 0.5;
+const MOST_MISSILES = 99;
 const seconds = value => Math.max(0, +value || 0);
 const alive = squad => !!squad && !squad.dead && (!squad.isSquad || squad.fighters.some(fighter => !fighter.dead));
 const leadOf = squad => (squad.isSquad ? squad.fighters[0] : squad);
@@ -21,15 +23,23 @@ function offerOf(row) {
     price: Math.max(0, Math.round(+row.Price) || 0),
     most: +row.Most > 0 ? Math.round(+row.Most) : Infinity,
     wait: seconds(row.Wait),
+    // how many it carries; 0 for as many as any craft with such weapons
+    missiles: Math.min(MOST_MISSILES, Math.max(0, Math.round(+row.Missiles) || 0)),
     group: String(row.Group || type.name)
   };
 }
 
+// How many missiles the pilot of this type of craft gets by what was offered; 0 when no offer says.
+export const missilesOffered = (offers, type) => offers?.find(({ type: offered }) => type === offered || type === unitTypeOf(offered))?.missiles || 0;
+
 // An offer as the row it was made from, for the page of another player.
 export const rowOf = offer => ({
   Type: offer.type.name, Name: offer.name, Role: offer.kind, Text: offer.text, Section: offer.section, Price: offer.price,
-  Most: offer.most < Infinity ? offer.most : 0, Wait: offer.wait, Group: offer.group
+  Most: offer.most < Infinity ? offer.most : 0, Wait: offer.wait, Group: offer.group, Missiles: offer.missiles
 });
+
+// Why a craft cannot be had now ('' when it can), as the deploy screen says it. left: seconds
+export const refusalOf = ({ why, left }, offer) => ({ Coming: 'On the way', Points: `${offer.price} points`, Taken: 'Already in the battle', Waiting: `Ready in ${Math.ceil(left)} s`, Unknown: 'Not offered' })[why] || '';
 
 // What one side can buy, and the bought craft it may have only so many of, whoever bought them.
 class SideStock {
@@ -52,11 +62,11 @@ class SideStock {
     return this.limited.filter(entry => entry.offer.group === offer.group).length >= offer.most;
   }
 
-  refusal(offer, now) {
+  check(offer, now) {
     this.settle(now);
-    if (this.full(offer)) return 'Already in the battle';
+    if (this.full(offer)) return { why: 'Taken' };
     const ready = this.readyAt.get(offer.group) || 0;
-    return ready > now ? `Ready in ${Math.ceil(ready - now)} s` : '';
+    return ready > now ? { why: 'Waiting', left: ready - now } : {};
   }
 }
 
@@ -80,11 +90,19 @@ export class CraftBuyer {
     return this.shooter.offers.byTeam.get(this.who.player()?.team);
   }
 
-  // Why this player cannot have this one now; an empty text when they can.
+  get isComing() {
+    return !!this.arriving;
+  }
+
+  // Why this player cannot have this one now: Coming, Points, Taken or Waiting; nothing when they can.
+  check(offer) {
+    if (this.isComing) return { why: 'Coming' };
+    if (offer.price > this.points) return { why: 'Points' };
+    return this.stock?.check(offer, this.shooter.world.time) ?? { why: 'Unknown' };
+  }
+
   refusal(offer) {
-    if (this.arriving) return 'On the way';
-    if (offer.price > this.points) return `${offer.price} points`;
-    return this.stock?.refusal(offer, this.shooter.world.time) ?? 'Not offered';
+    return refusalOf(this.check(offer), offer);
   }
 
   buy(offer) {
@@ -174,6 +192,10 @@ export class CraftOffers {
   // The points the player still has.
   get points() {
     return this.buyer.points;
+  }
+
+  check(offer) {
+    return this.buyer.check(offer);
   }
 
   refusal(offer) {

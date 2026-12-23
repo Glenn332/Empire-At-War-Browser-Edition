@@ -5,7 +5,7 @@ import { serveMods } from './front-rules.mjs';
 
 serveMods(new Map());
 const { db } = await import('../public/js/gamedata.js');
-const { CraftOffers } = await import('../public/js/game/craftoffers.js');
+const { refusalOf, CraftOffers } = await import('../public/js/game/craftoffers.js');
 const { CraftDesk, CraftSales } = await import('../public/js/game/craftsales.js');
 
 const types = new Map(['Dart', 'Ace'].map(name => [name, { name, str: () => '' }]));
@@ -106,7 +106,7 @@ step(6);
 assert.equal(bob.offers.buy(ace), true);
 assert.equal(bob.offers.points, 50);
 step(6);
-const refused = () => [cleo.offers.refusal(cleo.offers.mine[1]), host.offers.byTeam.get(teams[0]).refusal(host.offers.mine[1], world.time)];
+const refused = () => [cleo.offers.refusal(cleo.offers.mine[1]), refusalOf(host.offers.byTeam.get(teams[0]).check(host.offers.mine[1], world.time), host.offers.mine[1])];
 assert.deepEqual(refused(), ['Already in the battle', 'Already in the battle']);
 world.made.at(-1).dead = true;
 bob.offers.buyer.lost();

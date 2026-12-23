@@ -1,5 +1,5 @@
 import { NO_SCREENS } from './controlscreens.js';
-import { CraftOffers } from './craftoffers.js';
+import { CraftOffers, missilesOffered } from './craftoffers.js';
 import { controlRulesOf } from './controlrules.js';
 import * as THREE from 'three';
 import { BoardingParty } from './boardingparty.js';
@@ -503,6 +503,8 @@ const pretty = s =>
     .replace(/\b\w/g, c => c.toUpperCase());
 const isMissile = proj => /MISSILE|TORPEDO|ROCKET|BOMB/i.test(proj.str('Projectile_Category'));
 const isBomb = proj => /BOMB/i.test(proj.str('Projectile_Category'));
+// how many a craft carries
+const missilesOf = bombs => (bombs ? 6 : 4);
 const isHoming = proj => /MISSILE|TORPEDO/i.test(proj.str('Projectile_Category'));
 const heroOf = e => !!(e.type.bool('Is_Named_Hero') || (e.isSquad && e.fighters[0] && e.fighters[0].type.bool('Is_Named_Hero')));
 const leadOf = e => (e && e.isSquad ? e.fighters[0] : e);
@@ -581,7 +583,7 @@ const FLIGHT_COMMANDS = {
   Land: shooter => (shooter.landPad(shooter.me) ? shooter.land() : undefined)
 };
 
-export const FIGHTER = { LOCK, RAPID, ENERGY, CM, ASSIST, COL, CFG, sizeOf, intercept, isMissile, isHoming, isBomb };
+export const FIGHTER = { LOCK, RAPID, ENERGY, CM, ASSIST, COL, CFG, sizeOf, intercept, isMissile, isHoming, isBomb, missilesOf };
 
 export class SpaceShooter {
   constructor(game) {
@@ -724,6 +726,8 @@ export class SpaceShooter {
     this.cockpit = null;
     // the HUD of a mod's own, in a mode that has one (flighthud.js), and what was announced lately for it to show
     this.flightHud = null;
+    // the deploy screen of a mode's own (deployscreen.js)
+    this.deployScreen = null;
     this.news = [];
     // the keys of a mode's own (flightkeys.js), and what its rules can add to flying a craft
     this.flightKeys = null;
@@ -767,6 +771,7 @@ export class SpaceShooter {
     document.body.classList.add('space-shooter-on');
     this.loadCockpits().catch(error => console.warn(`Cockpits: ${error.message}`));
     this.loadFlightHud().catch(error => console.warn(`Flight HUD: ${error.message}`));
+    this.loadDeployScreen().catch(error => console.warn(`Deploy screen: ${error.message}`));
     modesWith('flightKeys', this.game.setup).then(([mode]) => { this.flightKeys = mode?.flightKeys || null; });
     this.startIntro();
   }
@@ -787,6 +792,17 @@ export class SpaceShooter {
     const { FlightHud } = await import('./flighthud.js'),
       hud = await FlightHud.create(this, mode);
     if (!this.disposed) this.flightHud = hud;
+  }
+
+  async loadDeployScreen() {
+    const mode = (await modesWith('deployScreen', this.game.setup))[0];
+    if (!mode) return;
+    const { DeployScreen } = await import('./deployscreen.js'),
+      screen = await DeployScreen.create(this, mode);
+    if (this.disposed) return screen?.dispose();
+    this.deployScreen = screen;
+    // nothing is chosen until the player does
+    this.pick = null;
   }
 
   get respawnDelayMs() {
@@ -987,6 +1003,11 @@ export class SpaceShooter {
     }
     if (this.state === 'deploy') {
       if (e.target === this.orbitLink?.backEl) return;
+      if (this.deployScreen?.listens && !this.typing(e) && this.deployScreen.key(e.code)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
       if (e.code === 'Enter' || e.code === 'NumpadEnter') {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -1862,6 +1883,7 @@ export class SpaceShooter {
     rig.dist = Math.max(rig.dist, 1400);
     rig.clamp?.();
     this.listSig = '';
+    if (this.deployScreen?.runs) this.pick = null;
     this.refreshList(true);
   }
 
@@ -1871,7 +1893,7 @@ export class SpaceShooter {
     this.listAt = now;
     const all = (this.cands = this.candidates().filter(craft => this.screens.offers(this.groupOf(craft)) && this.controlRules.allowsCraft(craft)));
     if (this.pick && !all.includes(this.pick)) this.pick = null;
-    if (!this.pick && all.length) {
+    if (!this.pick && all.length && !this.deployScreen?.runs) {
       const order = this.groups().map(g => g[0]);
       const best = [...all].sort((a, b) => {
         const ga = this.groupOf(a) === 'FIGHTER' ? 0 : 1,
@@ -3029,7 +3051,7 @@ export class SpaceShooter {
     }
     this.guns = [...groups.values()];
     for (const G of this.guns) G.every /= G.src.length;
-    this.ammoMax = this.gun2.length ? (this.gun2.some(g => g.bomb) ? 6 : 4) : 0;
+    this.ammoMax = this.gun2.length ? missilesOffered(this.offers.mine, u.type) || missilesOf(this.gun2.some(g => g.bomb)) : 0;
     this.ammo = this.ammoMax;
     this.ammoT = 0;
     let rate = 0;
@@ -3503,6 +3525,8 @@ export class SpaceShooter {
         if (down(BTN.A)) this.scenes.skip();
       } else if (this.state === 'over') {
         if (this.endEl && this.endEl.isConnected && down(BTN.A)) this.endEl.querySelector('button')?.click();
+      } else if (this.state === 'deploy' && this.deployScreen?.runs) {
+        this.deployScreen.padKeys(down, P.lx, P.ly);
       } else if (this.state === 'deploy') {
         if (down(BTN.UP) || down(BTN.DOWN)) {
           const L = this.cands;
@@ -4613,7 +4637,8 @@ export class SpaceShooter {
     if (this.state === 'deploy') {
       if (waiting) return;
       this.refreshList();
-      if (now - this.mapAt > 100) {
+      this.deployScreen?.draw();
+      if (now - this.mapAt > 100 && !this.deployScreen?.runs) {
         this.mapAt = now;
         drawMap(this);
       }
@@ -6490,6 +6515,7 @@ export class SpaceShooter {
     this.finish();
     this.disposed = true;
     this.cockpit?.dispose();
+    this.deployScreen?.dispose();
     this.calm(null);
     this.capitalBays.dispose();
     this.ov.dispose();

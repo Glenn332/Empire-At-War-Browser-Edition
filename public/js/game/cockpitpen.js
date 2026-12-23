@@ -2,6 +2,7 @@
 // one canvas. Colours are text such as
 // '#ffb02e' or 'rgba(255, 90, 40, 0.6)'; places are in the canvas's own points, from its top left corner until Move.
 import { fontFamily } from '../fonts.js';
+import { drawIcon, iconAtlas, iconCanvasRect } from '../icons.js';
 import { listed } from './typescripts.js';
 
 const MOST_NUMBERS = 4000;
@@ -26,6 +27,9 @@ export class CockpitPen {
     this.saved = 0;
     this.fonts = [];
     this.font = FONTS.FIXED;
+    this.weight = 'bold';
+    // the part of the canvas that can be drawn on, in its own points; null for all of it
+    this.clip = null;
   }
 
   // Every drawing starts from the same state, whatever the last one left behind.
@@ -38,7 +42,10 @@ export class CockpitPen {
     g.lineCap = g.lineJoin = 'round';
     g.setLineDash([]);
     g.strokeStyle = g.fillStyle = '#ffffff';
+    g.letterSpacing = '0px';
     this.font = FONTS.FIXED;
+    this.weight = 'bold';
+    this.clip = null;
   }
 
   end() {
@@ -49,7 +56,7 @@ export class CockpitPen {
     if (!this.saved) return;
     this.saved--;
     this.context.restore();
-    this.font = this.fonts.pop();
+    Object.assign(this, this.fonts.pop());
   }
 
   path(values) {
@@ -66,7 +73,21 @@ export class CockpitPen {
   }
 
   setText(height) {
-    this.context.font = `bold ${Math.min(400, size(height ?? 16))}px ${this.font}`;
+    this.context.font = `${this.weight} ${Math.min(400, size(height ?? 16))}px ${this.font}`;
+  }
+
+  // Where a box lies on the canvas, cut off at the part that can be drawn on; null when nothing of it is left.
+  boxOnScreen(x, y, width, height) {
+    const { a, b, c, d, e, f } = this.context.getTransform(),
+      [left, top, wide, high] = [x, y, width, height].map(num),
+      corners = [[left, top], [left + wide, top], [left, top + high], [left + wide, top + high]],
+      across = corners.map(([px, py]) => (a * px + c * py + e) / this.scale),
+      down = corners.map(([px, py]) => (b * px + d * py + f) / this.scale),
+      from = this.clip || { x: 0, y: 0, width: this.width, height: this.height },
+      box = { x: Math.max(from.x, Math.min(...across)), y: Math.max(from.y, Math.min(...down)) };
+    box.width = Math.min(from.x + from.width, Math.max(...across)) - box.x;
+    box.height = Math.min(from.y + from.height, Math.max(...down)) - box.y;
+    return box.width > 0 && box.height > 0 ? box : null;
   }
 
   fillWith(style, x, y, width, height) {
@@ -100,21 +121,46 @@ export class CockpitPen {
         g.lineWidth = Math.max(0.1, num(width));
       },
       Set_Dashes: (on, off) => g.setLineDash(on ? [size(on), size(off ?? on)] : []),
-      Set_Font: name => {
+      // what follows changes colour between two heights, with stops {0, '#fff5c8', 1, '#c4962c'}
+      Set_Shaded_Color: (top, bottom, stops) => {
+        g.strokeStyle = g.fillStyle = this.blend(g.createLinearGradient(0, num(top), 0, num(bottom)), stops);
+      },
+      Set_Spacing: room => {
+        g.letterSpacing = `${Math.min(100, Math.max(-100, num(room)))}px`;
+      },
+      Set_Font: (name, weight) => {
         const known = String(name).toUpperCase();
         if (!(known in FONTS)) throw new Error(`${name} is no font for a screen (Fixed, Game)`);
         this.font = FONTS[known] || fontFamily('EmpireAtWar-Medium');
+        this.weight = /^normal$/i.test(weight) ? 'normal' : 'bold';
       },
       Save: () => {
         if (this.saved >= MOST_SAVED) throw new Error('Save was called too often without Restore');
         this.saved++;
-        this.fonts.push(this.font);
+        this.fonts.push({ font: this.font, weight: this.weight, clip: this.clip });
         g.save();
       },
       Restore: () => this.restore(),
       Move: (x, y) => g.translate(num(x), num(y)),
       Turn: angle => g.rotate(num(angle)),
       Stretch: (across, down) => g.scale(num(across), num(down ?? across)),
+      // nothing of what follows shows outside this box, until Restore
+      Clip_Box: (x, y, width, height) => {
+        this.clip = this.boxOnScreen(x, y, width, height) || { x: 0, y: 0, width: 0, height: 0 };
+        g.beginPath();
+        g.rect(num(x), num(y), num(width), num(height));
+        g.clip();
+      },
+      // a picture of the command bar by its name, as large as fits in the box; false when there is none
+      Draw_Icon: (name, x, y, width, height) => {
+        const rect = iconCanvasRect(String(name ?? ''));
+        if (!rect) return false;
+        const fit = Math.min(size(width) / rect.w, size(height) / rect.h),
+          wide = rect.w * fit,
+          high = rect.h * fit;
+        drawIcon(g, iconAtlas(), rect.x, rect.y, rect.w, rect.h, num(x) + (num(width) - wide) / 2, num(y) + (num(height) - high) / 2, wide, high);
+        return true;
+      },
       Draw_Lines: (...points) => {
         this.path(points);
         g.stroke();

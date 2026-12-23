@@ -480,6 +480,7 @@
           <li><a href="#cockpits">Cockpits for craft</a></li>
           <li><a href="#flight-hud">A HUD of your own</a></li>
           <li><a href="#flight-keys">Keys of your own</a></li>
+          <li><a href="#deploy-screen">A deploy screen of your own</a></li>
           <li><a href="#examples">Downloads</a></li>
           <li><a href="#good-to-know">Good to know</a></li>
         </ul>
@@ -507,7 +508,8 @@
             <li>
               <b>Change the look.</b> Bring your own <a href="#fonts">fonts</a>, and give every faction a
               <a href="#command-bars">command bar of its own</a>. Craft in a mode of yours can have <a href="#cockpits">cockpits</a>
-              and a <a href="#flight-hud">HUD of your own</a>.
+              and a <a href="#flight-hud">HUD of your own</a>, and players can choose them on a
+              <a href="#deploy-screen">deploy screen of your own</a>.
             </li>
             <li><b>Add settings.</b> A mod can have its own pages in the Tweaks menu, and its script reads what the player chose.</li>
             <li><b>Show things on the screen.</b> Texts, bars, marks on the battlefield, panels, menus and buttons.</li>
@@ -749,6 +751,25 @@
             <code>Ability_3</code>, <code>Ability_4</code>, <code>S_Foils</code>, <code>Hero_Ability</code>, <code>Power_Engines</code>, 
             <code>Power_Weapons</code>, <code>Power_Shields</code>, <code>Power_Balance</code>, <code>Land</code>, 
             <code>Change_Craft</code></p>
+        </section>
+
+        <section id="deploy-screen">
+          <h2>A deploy screen of your own</h2>
+          <p>
+            A space mode with <code>&lt;Direct_Control&gt;</code> can also draw the screen where players choose a craft. Name a script in
+            your mode, <code>&lt;Deploy_Screen&gt;Deploy_Screen/My_Hangar&lt;/Deploy_Screen&gt;</code>. It takes the place of the whole screen of
+            the game:
+          </p>
+          <div data-snippet="deploy-screen"></div>
+          <p>
+            What can be chosen comes from your battle script, with <code>Deploy.Set_Craft</code>, and the battle still takes the points and
+            keeps the limits. Mark what can be clicked with <code>Pen.Mark_Area</code> each time you draw. Enter launches what is chosen, unless
+            your script has <code>On_Key</code> to handle keys and controllers itself. Esc still opens the menu.
+          </p>
+          <p>
+            The screen gives way to scenes and comes back after them. If your script has an error, the screen of the game comes back and the
+            error is in the console.
+          </p>
         </section>
 
         <section id="examples">

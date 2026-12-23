@@ -1003,7 +1003,7 @@ const GROUPS = [
       [
         'Ways of flying from mods',
         P,
-        'Our own extension. A space mode of a mod with Direct_Control can ask for guns that overheat, a charged shot for craft without missiles, wing orders with three formations and spacings, ships that repair and rearm the pilots near them, a ride through hyperspace, scenes with bars and a title, a longer ending, and keys and controller buttons of its own. It can take away the power split and countermeasures. Its HUD gets to know of ion hits, hard turns and new contacts. All of it is off until a mod asks, so Battlefront plays as before. The host decides damage, repairs and scenes in multiplayer.'
+        'Our own extension. A space mode of a mod with Direct_Control can ask for guns that overheat, a charged shot for craft without missiles, wing orders with three formations and spacings, ships that repair and rearm the pilots near them, a ride through hyperspace, scenes with bars and a title, a longer ending, a deploy screen drawn by its own Lua, a number of missiles for each craft, and keys and controller buttons of its own. It can take away the power split and countermeasures. Its HUD gets to know of ion hits, hard turns and new contacts. All of it is off until a mod asks, so Battlefront plays as before. The host decides damage, repairs and scenes in multiplayer.'
       ],
       [
         'Fleets brought in by a mode of a mod',
