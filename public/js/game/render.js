@@ -43,7 +43,7 @@ function canvasTexture(size, draw) {
   return t;
 }
 
-const glowTex = () =>
+export const glowTex = () =>
   canvasTexture(128, (g, s) => {
     const grd = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
     grd.addColorStop(0, 'rgba(255,255,255,1)');
@@ -54,7 +54,7 @@ const glowTex = () =>
     g.fillRect(0, 0, s, s);
   });
 
-const boltTex = () =>
+export const boltTex = () =>
   canvasTexture(64, (g, s) => {
     const img = g.createImageData(s, s);
     for (let y = 0; y < s; y++)
@@ -72,7 +72,7 @@ const boltTex = () =>
     g.putImageData(img, 0, 0);
   });
 
-class SpriteBatch {
+export class SpriteBatch {
   constructor(max, texture) {
     this.max = max;
     this.count = 0;
@@ -125,7 +125,7 @@ class SpriteBatch {
   }
 }
 
-class BoltBatch {
+export class BoltBatch {
   constructor(max, texture) {
     this.max = max;
     this.count = 0;
@@ -762,6 +762,8 @@ export class Renderer {
     this.shotFx = [];
     // the look a mode gives a battle up close (flighteffects.js); null in every other battle
     this.flightEffects = null;
+    // the battle in the distance of a mode's own (distantview.js)
+    this.distantBattle = null;
     // the ship a scene looks at: its engines glow as soon as it is out of hyperspace, before it has come to rest
     this.sceneShip = null;
     this.shotStamp = 0;
@@ -2317,6 +2319,7 @@ export class Renderer {
     if (pulls.length || this.tractor) (this.tractor ||= new TractorBeams(this.scene)).update(dt || 0, pulls, cam);
     if (superLasers.length || this.superLasers) (this.superLasers ||= new SuperLaserBeams(this.scene)).update(superLasers, cam);
     effects?.end();
+    if (world) this.distantBattle?.step(dt || 0);
     sp.end();
     bolts.end();
     pills.end();

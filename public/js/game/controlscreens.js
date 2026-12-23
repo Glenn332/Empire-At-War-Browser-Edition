@@ -40,6 +40,9 @@ export const SECTIONS = ['Soldier', 'Vehicle', 'Hangar', 'Hero', 'Fighter', 'Bom
 const TONES = { good: 'good', bad: 'bad', ace: 'ace' };
 const LONGEST = 200;
 const MOST = 64;
+// the looks of the shots in a battle in the distance (SHOT_STYLES in distantbattle.js)
+export const DISTANT_SHOTS = ['Lasers', 'Shells', 'Plasma'];
+const DISTANT_DEPTH = 8;
 
 const textOf = value => String(value ?? '').slice(0, LONGEST);
 const nameIn = (names, name, what) => {
@@ -57,6 +60,8 @@ export class ControlScreens {
     this.sections = null;
     this.kinds = {};
     this.hidden = new Set();
+    // the battle in the distance (distantview.js), or null
+    this.distant = null;
     // the texts, bars and marks of the script (modehud.js), for a player who joins later
     this.hud = [];
     // grows with every change, for the pages that draw this or send it on
@@ -118,7 +123,7 @@ export class ControlScreens {
   }
 
   netRows() {
-    return { L: this.labels, T: this.tips, S: this.sections, K: this.kinds, H: [...this.hidden] };
+    return { L: this.labels, T: this.tips, S: this.sections, K: this.kinds, H: [...this.hidden], D: this.distant };
   }
 
   takeNet(rows) {
@@ -129,6 +134,9 @@ export class ControlScreens {
     this.tips = listOf(rows.T).slice(0, MOST).map(textOf);
     this.sections = Array.isArray(rows.S) ? rows.S.filter(Array.isArray).slice(0, MOST).map(([section, heading]) => [textOf(section), textOf(heading)]) : null;
     this.hidden = new Set(listOf(rows.H).filter(part => PARTS.includes(part)));
+    // (kept as it is when nothing about it changed, so the page does not build it again)
+    const distant = distantOf(rows.D);
+    if (JSON.stringify(distant) !== JSON.stringify(this.distant)) this.distant = distant;
     this.version++;
   }
 }
@@ -175,6 +183,41 @@ export function sceneOf({ title, detail, length, at }) {
   return { title: textOf(title), detail: textOf(detail), length: Number.isFinite(length) ? length : 6, at: place };
 }
 
+// A battle in the distance as the pages take it: what a script or the host says, within limits.
+const amountOf = (value, usual, most) => (Number.isFinite(value) ? Math.min(most, Math.max(0, value)) : usual);
+export function distantOf(rows) {
+  if (!rows || typeof rows !== 'object') return null;
+  const sides = listOf(rows.sides).slice(0, 2).map(side => ({
+    player: Number.isInteger(side?.player) ? side.player : null,
+    ships: listOf(side?.ships).slice(0, MOST).map(ship => ({ type: textOf(ship?.type), often: amountOf(ship?.often, 1, 100) })),
+    color: Array.isArray(side?.color) && side.color.length === 3 && side.color.every(Number.isFinite) ? side.color : null,
+    shots: DISTANT_SHOTS.includes(side?.shots) ? side.shots : 'Lasers'
+  }));
+  if (sides.length < 2) return null;
+  return {
+    seed: Number.isFinite(rows.seed) ? rows.seed >>> 0 : 0,
+    ships: amountOf(rows.ships, 2200, 4000),
+    outerShips: amountOf(rows.outerShips, 1100, 4000),
+    craft: amountOf(rows.craft, 4200, 8000),
+    spread: Math.max(0.5, amountOf(rows.spread, 1, 4)),
+    sides
+  };
+}
+
+const colorOf = text => (/^#[0-9a-f]{6}$/i.test(text || '') ? [1, 3, 5].map(at => parseInt(text.slice(at, at + 2), 16) / 255) : null);
+// the same from the table of a script, where a ship is a name or { name, how often }
+function distantFrom(options) {
+  const sides = listOf(options?.Sides).map(side => ({
+    player: side?.Player?.__player?.id,
+    ships: listOf(side?.Ships).map(ship => (typeof ship === 'string' ? { type: ship } : { type: listOf(ship)[0], often: listOf(ship)[1] })),
+    color: colorOf(side?.Color),
+    shots: nameIn(DISTANT_SHOTS, side?.Shots ?? 'Lasers', 'kind of shots')
+  }));
+  if (sides.length !== 2) throw new Error('HUD.Show_Distant_Battle needs two Sides');
+  const seed = Number.isFinite(options.Seed) ? options.Seed : Math.random() * 4294967296;
+  return distantOf({ seed, ships: options.Ships, outerShips: options.Outer_Ships, craft: options.Craft, spread: options.Spread, sides });
+}
+
 // What the Lua object HUD can do besides its own texts and bars in such a battle.
 export function controlHudFunctions(scripts) {
   const screens = () => {
@@ -201,6 +244,22 @@ export function controlHudFunctions(scripts) {
         place = at && scripts.at?.(at);
       if (!spaceShooter || scripts.land) throw new Error('HUD.Show_Scene needs a battle in space with Direct_Control');
       spaceShooter.showSceneTo(player ? player.id : null, sceneOf({ title, detail: options?.Detail, length: options?.Length, at: Number.isInteger(unit) ? { unit } : place }));
+    },
+    // Two fleets that fight far outside the map, only to be seen.
+    Show_Distant_Battle: Object.assign(
+      options => {
+        if (!scripts.game.spaceShooter || scripts.land) throw new Error('HUD.Show_Distant_Battle needs a battle in space with Direct_Control');
+        screens().set('distant', distantFrom(options));
+      },
+      { __deepestTable: DISTANT_DEPTH }
+    ),
+    Hide_Distant_Battle: () => screens().set('distant', null),
+    // A line of the mode's <Voices>, for everyone or for a player's team.
+    Speak: (occasion, options) => {
+      const { spaceShooter } = scripts.game,
+        player = options?.Player?.__player;
+      if (!spaceShooter || scripts.land) throw new Error('HUD.Speak needs a battle in space with Direct_Control');
+      spaceShooter.speakTo(player ? player.id : null, textOf(occasion));
     }
   };
 }
@@ -235,6 +294,10 @@ export class ScreenSender {
     for (const peer of peers) this.send(peer, { k: 'mode-scene', p: player, s: scene });
   }
 
+  speak(peers, player, occasion) {
+    for (const peer of peers) this.send(peer, { k: 'mode-voice', p: player, w: occasion });
+  }
+
   announce(peers, player, text, tone, detail) {
     for (const peer of peers) this.send(peer, { k: 'mode-say', p: player, t: text, c: tone, d: detail });
   }
@@ -249,6 +312,10 @@ export function takeScreens(game, page, message) {
   }
   if (message.k === 'mode-scene') {
     if (message.s && typeof message.s === 'object') page?.showSceneTo?.(Number.isInteger(message.p) ? message.p : null, sceneOf(message.s));
+    return true;
+  }
+  if (message.k === 'mode-voice') {
+    page?.speakTo?.(Number.isInteger(message.p) ? message.p : null, textOf(message.w));
     return true;
   }
   if (message.k !== 'mode-say') return false;

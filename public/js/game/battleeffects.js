@@ -76,6 +76,29 @@ export function readBattleEffects(node) {
 // The first row whose words the name holds.
 export const rowFor = (rows, name) => rows.find(row => row.words.some(word => name.includes(word)));
 
+// What pilots and officers say, from <Voices>: rows for an occasion, the first that fits speaks. An occasion is one the
+// game knows (OCCASIONS) or a name of the battle script's own (HUD.Speak).
+export const OCCASIONS = ['Arrival', 'Lost', 'Kill', 'Tailed', 'Attack_Order', 'Cover_Order', 'Form_Up_Order', 'Free_Order'];
+const names = text => (text || '').split(/[\s,]+/).filter(Boolean);
+export function readVoices(node) {
+  if (!node) return null;
+  const officers = node.child('Officers');
+  return {
+    officers: words(officers?.attrs.Names),
+    officerLines: names(officers?.attrs.Lines),
+    speakers: new Map(node.all('Speaker').map(row => [(row.attrs.Craft || '').trim().toUpperCase(), (row.attrs.As || '').trim()])),
+    lines: node.all('Voice').map(row => ({
+      when: words(row.attrs.When),
+      lines: names(row.attrs.Lines),
+      officer: words(row.attrs.Officer),
+      not: words(row.attrs.Not),
+      volume: number(row, 'Volume', 100) / 100,
+      after: number(row, 'After', 0),
+      every: number(row, 'Every', 0)
+    }))
+  };
+}
+
 // Sounds of the mode's own for events the game or the mods beside it do not have, from <Stand_In_Sounds>.
 export const readStandIns = node =>
   (node?.all('Sound') || [])

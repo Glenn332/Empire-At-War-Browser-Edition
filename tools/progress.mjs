@@ -1011,6 +1011,11 @@ const GROUPS = [
         'Our own extension. A space mode of a mod with Direct_Control can bring particle files and pictures for explosions, heavy hits, shots, gun flashes, damaged craft, dust, ion hits, engines, missiles and jumps. A Lua script of its own can choose the music from the files of the game and its mods, and it can bring sounds for events that have none. All of it runs on the computer of each player and changes nothing in the battle. It is off until a mod asks, and the modules are not loaded before that. After an error in the script the music of the game is back.'
       ],
       [
+        'A battle in the distance and voices from mods',
+        P,
+        'Our own extension. The battle script of a space mode with Direct_Control can show two fleets that fight far outside the map with HUD.Show_Distant_Battle. Every ship is photographed once at the start and drawn as a flat picture, with engine light, shots, smoke and explosions. It takes about half a millisecond of a frame for 3300 ships, and players who join see the same battle. With Voices in its XML a mode says which recordings of the game its pilots and officers speak, and when. Both are off until a mod asks and nothing of them is loaded before that.'
+      ],
+      [
         'Fleets brought in by a mode of a mod',
         P,
         'Our own extension. A battle script can clear the map, bring in ships with their own strength, speed and place through the object Fleet, fly them on straight courses at any height, let them leave by hyperspace, keep weapons from destroying them, choose the craft of a side and where they arrive, and offer craft for points on the deploy screen. Without such a script a battle has its usual fleets. In multiplayer every player buys with the points they earned, which the host counts, and a limit counts for the whole side.'

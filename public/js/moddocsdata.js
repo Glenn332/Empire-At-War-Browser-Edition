@@ -127,6 +127,7 @@ export const TAGS = [
       ['<Battle_Effects>', 'With `<Direct_Control>` in space: explosions, shots, engine glow and other effects of your own. See Effects and music of your own.'],
       ['<Battle_Music>', 'With `<Direct_Control>` in space: the script that chooses the music, from `Data/Scripts` and without `.lua`: `Battle_Music/My_Music`. See Effects and music of your own.'],
       ['<Stand_In_Sounds>', 'With `<Direct_Control>` in space: sounds for events that the game or a mod beside yours does not have.'],
+      ['<Voices>', 'With `<Direct_Control>` in space: what pilots and officers say. See A battle in the distance and voices.'],
       ['<Flight_Keys>', 'With `<Direct_Control>` in space: keys and controller buttons of your own for flying a craft. See Keys of your own.'],
       ['<Fronts>', '`Space Land` makes a battle on land and in space at the same time, like Planetary. The mode gets an entry among the battle types, and the script gets `Fronts`.'],
       ['<Tweaks_Page>', 'A page of settings in the Tweaks menu. A mode can have several.']
@@ -153,6 +154,21 @@ export const TAGS = [
     name: 'Stand_In_Sounds',
     intro: 'Sounds for events nobody has given a sound. An event that has one keeps it.',
     rows: [['<Sound Event Files Volume Distance Most>', 'The name of the `Event`, its `Files` (one is picked each time), the `Volume` from 0 to 100, the `Distance` it is heard at in full, and the `Most` that play at once.']]
+  },
+  {
+    name: 'Voices',
+    intro: 'What pilots and officers say, in a mode with `<Direct_Control>` in space. It plays recordings that the game and its mods already have. For each occasion the rows are tried from the top, and the first with a sound that exists speaks.',
+    rows: [
+      ['<Voice When Lines>', 'The occasions of the row in `When`, and in `Lines` what to say, best first. A line is a tag in the XML of the craft or of the faction, such as `SFXEvent_Attack`, or the name of a sound. `*` in it stands for the officer: `*_Enemy_Fleet`.'],
+      ['When', '`Arrival`, `Lost`, `Kill`, `Tailed`, `Attack_Order`, `Cover_Order`, `Form_Up_Order` and `Free_Order` come from the game, about the craft of the player. Any other name is yours, for `HUD.Speak`.'],
+      ['Officer', 'Only for players with one of these officers.'],
+      ['Not', 'Words. A sound with one of them in its name is passed over.'],
+      ['Volume', 'From 0 to 100.'],
+      ['Every', 'The seconds before the row speaks again.'],
+      ['After', 'For `Tailed`: how many seconds an enemy must stay behind the craft.'],
+      ['<Officers Names Lines>', 'The names officers can have, such as `RHD EHD UHD`, and the tags of a faction whose sound begins with that name. When they do not tell, the officer is the value `Officer` that your battle script gives with `HUD.Set_Value`.'],
+      ['<Speaker Craft As>', 'A craft that borrows the lines of another.']
+    ]
   },
   {
     name: 'Flight_Keys',
@@ -846,7 +862,10 @@ export const OBJECTS = [
       ['Set_Label(name, text)', 'Changes a text of the HUD.'],
       ['Show_Part(part, on)', 'Shows or hides a part of the HUD.'],
       ['Announce(text, options)', 'A line in the middle of the screen. The options are `Player` (only that player\'s team), `Tone` ("Good", "Bad" or "Ace") and `Detail` (a second line).'],
-      ['Show_Scene(title, options)', 'A short scene in a battle in space, while the craft of the players cannot be hurt. The options are `Player` (only that player\'s team), `Detail` (a second line), `Length` in seconds, up to 20, and `At`, the ship or place to look at. Alone a player can skip it.']
+      ['Show_Scene(title, options)', 'A short scene in a battle in space, while the craft of the players cannot be hurt. The options are `Player` (only that player\'s team), `Detail` (a second line), `Length` in seconds, up to 20, and `At`, the ship or place to look at. Alone a player can skip it.'],
+      ['Show_Distant_Battle(options)', 'Two fleets that fight far outside the map in a battle in space, only to be seen. Everyone sees the same battle, also players who join later. `Sides` holds two tables with `Player`, `Ships` (names of types, or a name with how often it comes: `{ "Star_Destroyer", 4 }`), `Color` of the shots such as "#ff8c2e" and `Shots` ("Lasers", "Shells" or "Plasma"). The other options are `Ships` (2200), `Outer_Ships` farther out (1100), `Craft` (4200), `Spread`, which moves everything out by that factor, and `Seed`, a number that always gives the same battle.'],
+      ['Hide_Distant_Battle()', 'Takes it away.'],
+      ['Speak(occasion, options)', 'Lets the `<Voices>` of the mode say something for an occasion of your own. The option is `Player` (only that player\'s team).']
     ]
   },
   {
@@ -1382,6 +1401,28 @@ end`
 	</Engine_Glow>
 </Battle_Effects>
 <Battle_Music>Battle_Music/My_Music</Battle_Music>`
+  },
+  'distant-battle': {
+    title: 'Data/Scripts/Modes/My_Mode.lua',
+    code: `function On_Battle_Start()
+	HUD.Show_Distant_Battle({
+		Sides = {
+			{ Player = Find_Player("Empire"), Ships = { { "Star_Destroyer", 4 }, "Acclamator_Assault_Ship" } },
+			{ Player = Find_Player("Rebel"), Ships = { "Calamari_Cruiser", "Nebulon_B_Frigate" } }
+		}
+	})
+	HUD.Speak("Battle_Begins")
+end`
+  },
+  'voices': {
+    title: 'Data/XML/Modes/My_Mode.xml',
+    code: `<Voices>
+	<Officers Names="RHD EHD UHD" Lines="Reinforcements_Enroute_SFXEvent" />
+	<Voice When="Arrival" Lines="SFXEvent_Select" />
+	<Voice When="Lost" Lines="SFXEvent_Unit_Lost *_Unit_Destroyed" />
+	<Voice When="Tailed" Lines="GUI_Enemy_Fleet_Alarm" Volume="50" After="1.5" Every="15" />
+	<Voice When="Battle_Begins" Lines="*_Enemy_Fleet" />
+</Voices>`
   },
   'battle-music': {
     title: 'Data/Scripts/Battle_Music/My_Music.lua',

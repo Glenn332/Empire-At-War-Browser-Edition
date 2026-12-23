@@ -730,6 +730,10 @@ export class SpaceShooter {
     this.effects = null;
     this.music = null;
     this.removeStandIns = null;
+    this.voices = null;
+    // the battle in the distance as the script asked for it last (distantview.js)
+    this.distantRequest = null;
+    this.distantBattle = null;
     // the deploy screen of a mode's own (deployscreen.js)
     this.deployScreen = null;
     this.news = [];
@@ -779,6 +783,7 @@ export class SpaceShooter {
     this.loadEffects().catch(error => console.warn(`Battle effects: ${error.message}`));
     this.loadMusic().catch(error => console.warn(`Battle music: ${error.message}`));
     this.loadStandIns().catch(error => console.warn(`Stand-in sounds: ${error.message}`));
+    this.loadVoices().catch(error => console.warn(`Voices: ${error.message}`));
     modesWith('flightKeys', this.game.setup).then(([mode]) => { this.flightKeys = mode?.flightKeys || null; });
     this.startIntro();
   }
@@ -832,6 +837,35 @@ export class SpaceShooter {
     if (!sounds.length) return;
     const { addStandIns } = await import('./standinsounds.js');
     if (!this.disposed) this.removeStandIns = addStandIns(sounds);
+  }
+
+  async loadVoices() {
+    const mode = (await modesWith('voices', this.game.setup))[0];
+    if (!mode) return;
+    const { PilotVoices } = await import('./pilotvoices.js');
+    if (!this.disposed) this.voices = new PilotVoices(this, mode.voices);
+  }
+
+  // Builds the battle in the distance when the script asks for one, or for another.
+  followDistantBattle() {
+    const request = this.screens.distant;
+    if (request === this.distantRequest) return;
+    this.distantRequest = request;
+    this.dropDistantBattle();
+    if (request) this.buildDistantBattle(request).catch(error => console.warn(`Distant battle: ${error.message}`));
+  }
+
+  async buildDistantBattle(request) {
+    const [{ DistantBattle }, modes] = await Promise.all([import('./distantview.js'), modesWith('battleEffects', this.game.setup)]),
+      battle = await DistantBattle.create(this.r, this.world, this.game.scenery, request, modes[0]?.battleEffects.Shots?.colors);
+    if (this.disposed || request !== this.distantRequest) return battle.dispose();
+    this.r.distantBattle = this.distantBattle = battle;
+  }
+
+  dropDistantBattle() {
+    if (this.distantBattle && this.r.distantBattle === this.distantBattle) this.r.distantBattle = null;
+    this.distantBattle?.dispose();
+    this.distantBattle = null;
   }
 
   get respawnDelayMs() {
@@ -1885,6 +1919,12 @@ export class SpaceShooter {
     if (id === null || this.world.players.find(player => player.id === id)?.team === this.game.human?.team) this.announce(text, tone, detail, true);
   }
 
+  // A line of the mode's voices for everyone, or for the team of one player.
+  speakTo(id, occasion) {
+    this.net?.speak?.(id, occasion);
+    if (id === null || this.world.players.find(player => player.id === id)?.team === this.game.human?.team) this.voices?.say(occasion);
+  }
+
   // A scene of the script for everyone, or for the team of one player.
   showSceneTo(id, scene) {
     this.net?.showScene?.(id, scene);
@@ -2199,6 +2239,7 @@ export class SpaceShooter {
     this.me = u;
     this.sq = e.isSquad ? e : null;
     this.kind = u.isFighter ? 'fighter' : 'ship';
+    this.voices?.took();
     this.fromEuler(u.heading || 0, u.pitch || 0, u.roll || 0, this.q);
     this.qPrev.copy(this.q);
     this.qShow.copy(this.q);
@@ -2277,7 +2318,8 @@ export class SpaceShooter {
       this.helpUntil = performance.now() + 14000;
     } else if (this.help) this.renderHelp();
     const sel = u.type.str('SFXEvent_Select') || e.type.str('SFXEvent_Select');
-    if (sel) this.sound(sel);
+    // (with voices of the mode's own it speaks later, out of hyperspace)
+    if (sel && !this.voices?.isArriving) this.sound(sel);
     if (e.isSquad) this.director.wingmen(3);
   }
 
@@ -3411,6 +3453,7 @@ export class SpaceShooter {
     }
     this.wingOrders.give(order);
     this.wingChanged();
+    this.voices?.order(this.wingOrders.order);
     this.say(`Wingmen: ${ORDERS[this.wingOrders.order]}`, COL.own);
     this.sound('GUI_Button_Press_2_SFX');
   }
@@ -3797,6 +3840,7 @@ export class SpaceShooter {
     const me = this.me,
       w = this.world;
     if (u === me) {
+      this.voices?.lost();
       this.freeHome();
       this.score.deaths++;
       this.stats.streak = 0;
@@ -3843,6 +3887,7 @@ export class SpaceShooter {
         this.popups.push({ text: `+${pts}  ${u.name.toUpperCase()} DESTROYED`, at: performance.now() });
         this.feedAdd(`You destroyed ${u.name}`, COL.own);
         this.tone('kill');
+        this.voices?.say('Kill');
         this.rumble(0.2, 0.6, 140);
         this.marks.push({ at: performance.now(), kill: true });
         this.killMarks.push({ x: u.x, y: u.y, z: u.z || 0, at: performance.now() });
@@ -4653,6 +4698,7 @@ export class SpaceShooter {
       this.finish();
       return;
     }
+    this.followDistantBattle();
     if (this.state === 'intro') {
       this.introStep(real);
       return;
@@ -4660,6 +4706,7 @@ export class SpaceShooter {
     const waiting = this.scenes.step();
     this.watch();
     this.engineStep();
+    this.voices?.step();
     if (this.flying && !g.paused) this.stats.flyT += real;
     const now = performance.now();
     if (this.helpUntil && now > this.helpUntil && this.help) this.toggleHelp();
@@ -6548,6 +6595,7 @@ export class SpaceShooter {
     if (this.effects && this.r.flightEffects === this.effects) this.r.flightEffects = null;
     this.effects?.dispose();
     this.removeStandIns?.();
+    this.dropDistantBattle();
     this.calm(null);
     this.capitalBays.dispose();
     this.ov.dispose();

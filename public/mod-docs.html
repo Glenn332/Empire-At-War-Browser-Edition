@@ -482,6 +482,7 @@
           <li><a href="#flight-keys">Keys of your own</a></li>
           <li><a href="#deploy-screen">A deploy screen of your own</a></li>
           <li><a href="#effects-and-music">Effects and music of your own</a></li>
+          <li><a href="#distant-battle">A battle in the distance and voices</a></li>
           <li><a href="#examples">Downloads</a></li>
           <li><a href="#good-to-know">Good to know</a></li>
         </ul>
@@ -793,6 +794,23 @@
             To let the music follow the battle, give values to it from your battle script with <code>HUD.Set_Value</code>, such as which Hero
             has arrived, and read them with <code>Music.Get_Value</code>.
           </p>
+        </section>
+
+        <section id="distant-battle">
+          <h2>A battle in the distance and voices</h2>
+          <p>
+            A space mode with <code>&lt;Direct_Control&gt;</code> can put its battle in the middle of a much greater one: thousands of ships
+            that fight all around the map. Nobody can reach them and they change nothing. Your script only says which ships there are:
+          </p>
+          <div data-snippet="distant-battle"></div>
+          <p>
+            Each ship is photographed once when the battle begins, so many ships cost little. Give players a setting for it if you use a lot.
+          </p>
+          <p>
+            Pilots and officers can speak as well, with the recordings of the game and of the mods that are on. Say in the XML of your mode
+            what they say and when, and use <code>HUD.Speak</code> for occasions of your own:
+          </p>
+          <div data-snippet="voices"></div>
         </section>
 
         <section id="examples">
