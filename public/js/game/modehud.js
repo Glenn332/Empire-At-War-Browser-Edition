@@ -116,11 +116,12 @@ class ModeDisplay {
     return found && !found.dead && ui.sees(found) ? { x: found.x, y: found.y, z: found.z || 0 } : { x, y, z };
   }
 
-  // A flight HUD that draws these itself takes their place.
+  // A flight HUD that draws these itself takes their place, and a scene has the screen to itself.
   makeRoom() {
-    const hud = this.game.spaceShooter?.flightHud;
-    this.root.classList.toggle('no-texts', !!hud?.replaces('Mode_Texts'));
-    this.root.classList.toggle('no-markers', !!hud?.replaces('Mode_Markers'));
+    const { flightHud: hud, scenes } = this.game.spaceShooter || {},
+      away = part => !!scenes?.hasScreen || !!hud?.replaces(part);
+    this.root.classList.toggle('no-texts', away('Mode_Texts'));
+    this.root.classList.toggle('no-markers', away('Mode_Markers'));
   }
 
   frame() {

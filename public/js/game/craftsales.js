@@ -73,7 +73,7 @@ export class CraftSales {
     stock.settle(this.net.world.time);
     const closed = new Map([...stock.readyAt].filter(([, ready]) => ready > this.net.world.time));
     for (const { offer } of stock.limited) if (stock.full(offer)) closed.set(offer.group, -1);
-    const message = { k: 'ss-shop', e: earned, s: buyer.spent, n: asked, w: buyer.arriving ? 1 : 0, c: [...closed] },
+    const message = { k: 'ss-shop', e: earned, s: buyer.spent, n: asked, w: buyer.arriving ? 1 : 0, r: buyer.arriving?.id, c: [...closed] },
       now = JSON.stringify(message);
     if (!always && now === told) return;
     this.accounts.get(peer).told = now;
@@ -103,6 +103,12 @@ export class CraftSales {
     account.asked = Number.isInteger(n) ? n : 0;
     if (!(performance.now() < this.net.mapReadyAt.get(peer))) account.buyer.buy(offer);
     this.tellAccount(peer, true);
+  }
+
+  // During a scene the craft of the players cannot be hurt.
+  shelter(seconds) {
+    if (!this.open) return;
+    for (const [peer, { me, ent }] of this.net.remote) if (me && !me.dead) this.account(peer).buyer.protect(ent, this.net.world.time + seconds + 1);
   }
 
   fired(peer) {
@@ -142,6 +148,8 @@ export class CraftDesk {
     this.asked = 0;
     this.answered = 0;
     this.coming = false;
+    // the number of the craft on its way
+    this.next = null;
     // the craft that waits for its pilot
     this.ride = null;
     // until when the craft takes no damage, for the pilot's HUD; the host decides about the damage itself
@@ -175,13 +183,24 @@ export class CraftDesk {
     return true;
   }
 
-  takeAccount({ e, s, n, w, c, at }) {
+  takeAccount({ e, s, n, w, c, at, r }) {
     this.shooter.score.points = Math.max(0, +e || 0);
     this.spent = Math.max(0, +s || 0);
     this.answered = n;
     this.coming = !!w;
+    this.next = Number.isInteger(r) ? r : null;
     this.closed = new Map(Array.isArray(c) ? c.filter(Array.isArray).map(([group, ready]) => [String(group), +ready || 0]) : []);
     if (Array.isArray(at) && at.every(Number.isFinite)) this.place = { x: at[0], y: at[1] };
+  }
+
+  // The craft that is on its way, once this page shows it.
+  get arriving() {
+    return this.coming || this.ride !== null ? this.net.mirror.byW.get(this.ride ?? this.next) || null : null;
+  }
+
+  // (the host protects the craft itself)
+  protect(squad, until) {
+    this.safe = { until };
   }
 
   // Sits down in the craft once this page shows it out of hyperspace.

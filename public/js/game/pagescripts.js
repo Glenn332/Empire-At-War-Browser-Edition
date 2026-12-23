@@ -53,6 +53,11 @@ export class PageScripts {
     return this.running.has(name);
   }
 
+  defines(name, callback) {
+    const env = this.running.get(name);
+    return env !== undefined && this.vm.defines(env, callback);
+  }
+
   // Whether the script still runs afterwards.
   call(name, callback, ...values) {
     const env = this.running.get(name);

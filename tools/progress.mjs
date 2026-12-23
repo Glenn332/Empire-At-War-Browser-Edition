@@ -1001,6 +1001,11 @@ const GROUPS = [
         'Our own extension. A space mode of a mod with Direct_Control can name a script that draws its own HUD while a player flies a craft, in the cockpit and from behind. The HUD of the game makes room, apart from the parts the script keeps, and comes back if the script has an error. A battle script hands it texts and numbers with HUD.Set_Value, also to players who joined. Without such a mode nothing of it is loaded, so Battlefront keeps its HUD. In a cockpit without a HUD of its own, power, abilities and countermeasures are two small lines under the reticle.'
       ],
       [
+        'Ways of flying from mods',
+        P,
+        'Our own extension. A space mode of a mod with Direct_Control can ask for guns that overheat, a charged shot for craft without missiles, wing orders with three formations and spacings, ships that repair and rearm the pilots near them, a ride through hyperspace, scenes with bars and a title, a longer ending, and keys and controller buttons of its own. It can take away the power split and countermeasures. Its HUD gets to know of ion hits, hard turns and new contacts. All of it is off until a mod asks, so Battlefront plays as before. The host decides damage, repairs and scenes in multiplayer.'
+      ],
+      [
         'Fleets brought in by a mode of a mod',
         P,
         'Our own extension. A battle script can clear the map, bring in ships with their own strength, speed and place through the object Fleet, fly them on straight courses at any height, let them leave by hyperspace, keep weapons from destroying them, choose the craft of a side and where they arrive, and offer craft for points on the deploy screen. Without such a script a battle has its usual fleets. In multiplayer every player buys with the points they earned, which the host counts, and a limit counts for the whole side.'

@@ -46,6 +46,7 @@ export class ScriptDisplay {
     if (options.Size !== undefined) extra.size = between(asNumber(options.Size, 1), 0.5, 8);
     if (options.Width !== undefined) extra.width = between(asNumber(options.Width, 0.2), 0.01, 1);
     if (/^(left|center|right)$/i.test(options.Align || '')) extra.align = options.Align.toLowerCase();
+    if (options.Edge) extra.edge = true;
     const player = this.playerId(options.Player);
     if (player !== undefined) extra.player = player;
     return extra;

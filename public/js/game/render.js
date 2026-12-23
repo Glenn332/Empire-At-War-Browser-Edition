@@ -760,6 +760,8 @@ export class Renderer {
     this.kites = new LaserBatch(4000, true);
     this.shotModels = new ShotModels(this.scene);
     this.shotFx = [];
+    // the ship a scene looks at: its engines glow as soon as it is out of hyperspace, before it has come to rest
+    this.sceneShip = null;
     this.shotStamp = 0;
     this.scene.add(this.sprites.mesh, this.bolts.mesh, this.pills.mesh, this.kites.mesh);
     this.fxParticles = new ParticleManager(this.scene);
@@ -1651,7 +1653,7 @@ export class Renderer {
         f.vz = u.speed * sp;
         return (
           u.obj.visible &&
-          !u.hyper &&
+          (!u.hyper || (u === this.sceneShip && u.hyper.shown)) &&
           (!px.engine || u.engineAlive()) &&
           (!px.turbo || u.turboOn()) &&
           (!px.plain || !u.turboOn()) &&

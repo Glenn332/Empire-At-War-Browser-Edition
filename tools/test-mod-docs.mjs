@@ -87,8 +87,10 @@ same(
 
 // ---- the XML ----
 const parser = source('gamemodes.js');
+for (const tag of docs.TAGS) assert(tag.intro, `${tag.name} has an introduction`);
 const words = docs.TAGS.flatMap(tag => [tag.name, ...tag.rows.flatMap(([code]) => found(code.replace(/"[^"]*"/g, ''), /([A-Z][A-Za-z_]+)/g))]);
 const cockpits = source('cockpitfiles.js');
+const flightKeys = source('flightkeys.js');
 const ruleReaders = ['battlerules.js', 'shieldsides.js'].map(source).join('\n');
 const read = [
   ...[...ruleReaders.matchAll(/const (?:MAP_)?READERS = \{([^}]*)\}/g)].flatMap(([, readers]) => found(readers, /([A-Z]\w+):/g)),
@@ -99,6 +101,8 @@ const read = [
   ...found(parser, /attrs\.([A-Z]\w+)/g),
   ...found(parser, /(?:val|child|all)\('([A-Z]\w+)'/g),
   ...found(parser, /(?:numberOf|amount)\(\w+, '([A-Z]\w+)'/g),
+  ...found(flightKeys, /attrs\.([A-Z]\w+)/g),
+  ...found(flightKeys, /all\('([A-Z]\w+)'/g),
   ...found(cockpits, /attrs\.([A-Z]\w+)/g),
   ...found(cockpits, /(?:val|child|all)\('([A-Z]\w+)'/g),
   ...found(cockpits, /number\(\w+, '([A-Z]\w+)'/g)
@@ -162,6 +166,8 @@ same(
   'the files of the examples'
 );
 const html = readFileSync(here('../public/mod-docs.html'), 'utf8');
+const { FLIGHT_ACTIONS } = await import('../public/js/game/flightkeys.js');
+same(found(html.match(/<p data-actions>(.*?)<\/p>/s)[1], /<code>(\w+)</g), Object.keys(FLIGHT_ACTIONS), 'the actions of a craft');
 const shownFiles = found(html, /data-example="([^"]+)"/g);
 for (const file of exampleFiles) assert(shownFiles.includes(file) || (file.endsWith('/modinfo.json') && file !== 'kill_counter/modinfo.json'), 'the guide shows ' + file);
 for (const file of shownFiles) assert(exampleFiles.includes(file), file);

@@ -1212,7 +1212,7 @@ export class SpaceDirector {
       sh = this.s,
       playerLed = !!L.pilot;
     let T = null;
-    if (playerLed) T = sh.wingMode === 'attack' && sh.target && !sh.target.dead ? sh.target : null;
+    if (playerLed) T = sh.control.Wing_Orders ? sh.wingOrders.targetFor(1) : sh.wingMode === 'attack' && sh.target && !sh.target.dead ? sh.target : null;
     else if (L.order && L.order.kind === 'attack' && L.order.target && !L.order.target.dead) T = L.order.target;
     else if (L.mode === 'combat' && L.target && !L.target.dead) T = L.target;
     if (T && T.isFighter && T.squad) T = T.squad;

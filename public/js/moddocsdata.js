@@ -123,8 +123,19 @@ export const TAGS = [
       ['<Smallest_Map>', 'With `<Direct_Control>`: the shortest side a space map needs, such as `12000`. Smaller maps are not offered for the mode.'],
       ['<Cockpits>', 'With `<Direct_Control>` in space: the file with the cockpits players can fly from, from `Data/XML/Cockpits` and without `.xml`. See Cockpits.'],
       ['<Flight_HUD>', 'With `<Direct_Control>` in space: the script that draws your own HUD while a player flies a craft, from `Data/Scripts` and without `.lua`: `Flight_HUD/My_HUD`. See A HUD of your own.'],
+      ['<Flight_Keys>', 'With `<Direct_Control>` in space: keys and controller buttons of your own for flying a craft. See Keys of your own.'],
       ['<Fronts>', '`Space Land` makes a battle on land and in space at the same time, like Planetary. The mode gets an entry among the battle types, and the script gets `Fronts`.'],
       ['<Tweaks_Page>', 'A page of settings in the Tweaks menu. A mode can have several.']
+    ]
+  },
+  {
+    name: 'Flight_Keys',
+    intro: 'In a mode with `<Direct_Control>` in space: the keys and controller buttons for flying a craft, in the groups the list of controls shows. See Keys of your own.',
+    rows: [
+      ['<Group Name="...">', 'A column of the list of controls.'],
+      ['<Key Code="..." Action="...">', 'What a key or button does. Several codes with one action all do it; with as many actions each code gets its own. Leave `Code` out for a line that only tells players something, such as what the mouse does.'],
+      ['Label', 'What the list shows as the key. Without it the names of the keys.'],
+      ['Text', 'What the list says about it. Without it the usual words.']
     ]
   },
   {
@@ -246,7 +257,9 @@ export const CALLBACKS = [
     title: 'On a HUD of your own',
     rows: [
       ['Draw_HUD(Pen)', 'Draw what moves with the view now: the reticle and the marks. Runs every frame, so keep it short.'],
-      ['Draw_Panels(Pen)', 'Draw the panels now. Runs 20 times a second onto a picture of its own that starts empty. Both run on the computer of the pilot and have `Flight`, `View` and `Pen`, and nothing they can change the battle with. After an error the HUD of the game is back.']
+      ['Draw_Scene(Pen)', 'Draw over the opening, a scene (`HUD.Show_Scene`) or the end of the battle. `View.Get_Scene` tells which. Without this function a scene has black bars and its title.'],
+      ['Draw_Arrival(Pen)', 'Draw over the ride through hyperspace, when the rule `Ride_Arrival` is on. `View.Get_Arrival` tells how far it is.'],
+      ['Draw_Panels(Pen)', 'Draw the panels now. Runs 20 times a second onto a picture of its own that starts empty. All of them run on the computer of the pilot and have `Flight`, `View` and `Pen`, and nothing they can change the battle with. After an error the HUD of the game is back.']
     ]
   },
   {
@@ -426,14 +439,20 @@ export const OBJECTS = [
         ['Name', 'The name of the craft.'],
         ['Speed, Top_Speed, Throttle, Boost, Is_Boosting', 'Its speed, its speed at full throttle, and from 0 to 1 the throttle and what is left of the boost.'],
         ['Is_Drifting, Is_Inside, Is_Ionized', 'Whether it slides with its engines cut, whether the pilot looks from the cockpit, and whether ion shots hold it.'],
-        ['Countermeasures, Protected', 'Seconds until countermeasures are ready again, and until the protection of a craft that just arrived ends. 0 when there is nothing to wait for.'],
-        ['Power', 'How the power is split: `Engines`, `Weapons`, `Shields` (nil without shields) and `Most`, the most one of them can have.'],
+        ['Countermeasures, Protected', 'Seconds until countermeasures are ready again, and until the protection of a craft that just arrived ends. 0 when there is nothing to wait for. `Countermeasures` is nil when the rule turns them off.'],
+        ['Power', 'How the power is split: `Engines`, `Weapons`, `Shields` (nil without shields) and `Most`, the most one of them can have. Nil when the rule `Power_Split` is off.'],
         ['Kills, Assists, Deaths, Score, Points', 'What the pilot did in this battle, and the points left to buy craft with.'],
         ['Roll', 'How far it is rolled, in radians.'],
         ['Hull, Shield, Has_Shield', 'From 0 to 1.'],
         ['Gun_Charge, Can_Fire, Gun_Range', 'What is left in the guns from 0 to 1, whether that is enough for a shot, and how far they reach.'],
+        ['Gun_Heat', 'With the rule `Gun_Heat`: `Share`, how hot the guns are from 0 to 1, and `Is_Locked` while they have overheated. `Share` is then what is left of the wait. Otherwise nil.'],
+        ['Strong_Shot', 'The charged shot of a craft without missiles, with the rules `Linked_Shot` or `Ion_Shot`: `Kind` ("Linked" or "Ion"), `Charge` from 0 to 1, and `Wait` in seconds. Otherwise nil.'],
         ['Weapon', 'Its bombs or missiles, or nil: `Kind` ("Bomb", "Missile" or "Rocket"), `Needs_Lock`, `Left`, `Most`, `Range`, and `Lock` from 0 to 1.'],
         ['Wingmen, Wingmen_Attack', 'How many fly along, and whether they attack the target.'],
+        ['Wing', 'With the rule `Wing_Orders`: `Order` ("Attack", "Cover", "Form_Up" or "Free"), `Formation` ("Sword", "Daggers" or "Shield") and `Spacing` ("Close", "Regular" or "Loose"). Otherwise nil.'],
+        ['Is_Hero, Is_Repairing', 'Whether the craft is a hero, and whether a ship repairs it now (`Control.Set_Repairs`).'],
+        ['Strain', 'How long and hard the craft has been turning, from 0 to 1.'],
+        ['Ion', 'While an ion hit slows the craft: `Left` and `Most`, the seconds left and in all, and `Age`, the seconds since the hit. Otherwise nil.'],
         ['Abilities', 'By kind, whether each is on: `Abilities.SPOILER_LOCK`.'],
         ['Target', 'The target, or nil. It has `Name`, `Type`, `Cockpit`, `Is_Craft`, `Is_Enemy`, `Distance`, `Radius`, `Hull`, `Shield` and `Has_Shield`.'],
         ['Target.Place, Lead, Weapon_Lead', 'Where the target is from the eye, and where to aim the guns and the missiles to hit it. Each has `Ahead`, `Right` and `Up`.'],
@@ -450,7 +469,7 @@ export const OBJECTS = [
       ['Get_Units(range)', 'The ships and craft on the screen, up to 80 and the nearest first: `X`, `Y`, `Distance`, `Is_Enemy`, `Is_Craft`, `Is_Target`, and `Pilot`, the name of a player who flies it. Cloaked enemies are not in it.'],
       ['Get_Target()', 'Where the target is, or nil: a place with `Distance`, the places to aim at, `Lead` for the guns and `Weapon_Lead` for the missiles, each with `In_Reach`, and `Hardpoints`, a list of places with `Name`, `Hull` and `Is_Chosen`. Its name and health are in `Flight.Get_State().Target`.'],
       ['Get_Aim()', 'Where the guns point: `X` and `Y`. `Stick_X` and `Stick_Y` are how far the pilot steers, from -1 to 1, and `Has_Pad` is true with a controller.'],
-      ['Get_Markers()', 'The marks of your battle script (`HUD.Marker`): places with `Distance`, `Text` and `Color`.'],
+      ['Get_Markers()', 'The marks of your battle script (`HUD.Marker`): places with `Distance`, `Text`, `Color` and `Is_Edge`, which your script asked for to have an arrow at the edge of the screen.'],
       ['Get_Value(name)', 'A value your battle script gave with `HUD.Set_Value`, or nil.'],
       ['Get_Warnings()', 'A table with `Missile` and `Enemy_Behind` (places with `Distance`, or nil), `Is_Near_Edge`, and `Leaving`: outside the battlefield, a place that leads back, with the `Seconds` left.'],
       ['Get_Hurts()', 'The last hits on the craft: places they came from, with `Age` in seconds and `Is_Shield`.'],
@@ -458,10 +477,15 @@ export const OBJECTS = [
       ['Get_Results()', 'The points the pilot just got: `Text` and `Age`.'],
       ['Get_Feed()', 'The last losses of the battle: `Text`, `Color`, `Age` and `Is_Own`.'],
       ['Get_News()', 'The announcements: `Text`, `Detail`, `Tone`, `Age`, and `Is_Mode` when your battle script made it (`HUD.Announce`).'],
+      ['Get_Nose(distance)', 'The place so far ahead of the nose of the craft, such as where the shots of its guns meet.'],
+      ['Get_Contact(range, pause)', 'The enemy that came within range last, or nil: `Name`, `Distance`, `Is_Craft` and `Age`. Each squadron and ship comes once, with at least `pause` seconds between two.'],
+      ['Get_Scene()', 'The scene on the screen, or nil: `Kind` ("Opening", "Scene" or "Ending"), `Title`, `Detail`, `Age`, `Length`, `Can_Skip`, and `Is_Won` at the end.'],
+      ['Get_Arrival()', 'The ride through hyperspace, or nil: `Share` is 1 in the tunnel and goes to 0 as the craft leaves it. Also `Left` in seconds, `Name`, and `Time`, a clock for things that move.'],
+      ['Play_Sound(name)', 'Plays a sound of the game or your mod for this player alone.'],
       ['Get_Message()', 'The short message to the pilot, or nil: `Text`, `Color` and `Left`, the seconds it stays.'],
       ['Get_Abilities()', 'Up to four abilities of the craft: `Name`, `Kind`, `Key`, `Is_Active` and `Wait` in seconds.'],
-      ['Get_Controls()', 'The list of controls: `Is_Open` and `Rows`, each with `Key` and `Text`.'],
-      ['Get_Key(action)', 'The key a player has for an action of the key settings, such as `"DIRECT_VIEW"`, or nil. The keys for flying are in `Get_Controls`.'],
+      ['Get_Controls()', 'The list of controls: `Is_Open` and `Rows`, each with `Key`, `Text` and, with `<Flight_Keys>`, `Group`.'],
+      ['Get_Key(action)', 'The key a player has for an action, or nil: one of the key settings, such as `"DIRECT_VIEW"`, or one of `<Flight_Keys>`, such as `"Next_Hardpoint"`.'],
       ['Has_Instruments(x, y)', 'Whether the instruments of the cockpit are at this point of the screen.']
     ],
     fields: {
@@ -551,6 +575,7 @@ export const OBJECTS = [
         ['Size = 1.2', 'The size of the text, from 0.5 to 8.'],
         ['Width = 0.2', 'The width of a bar as a share of the screen.'],
         ['Align = "left"', '"left", "center" or "right": the side of the element that stands at `x`.'],
+        ['Edge = true', 'For a marker in a battle in space: a flight HUD of a mod can point to it from the edge of the screen (`Is_Edge` in `View.Get_Markers`).'],
         ['Player = player', 'Show it to this player only.']
       ]
     }
@@ -669,6 +694,7 @@ export const OBJECTS = [
       ['Set_Rule(name, value)', 'Changes a rule, at any time. A value outside the range is moved to its nearest end.'],
       ['Get_Points(kind)', 'The points for destroying a kind of unit, or for a capture.'],
       ['Set_Points(kind, points)', 'Changes those points, up to 10,000.'],
+      ['Set_Repairs(ship, values)', 'A ship that repairs and rearms the pilots of its team who come near. The values are `Range` from its hull, `Delay`, the seconds without a hit it takes, and what each second gives back: `Hull` and `Shield` as shares, and `Weapon` in missiles. `false` ends it.'],
       ['Allow(seat, on)', 'Whether people may take over such a unit or seat. The seats are listed under Rules of direct control.'],
       ['Get_Units(player)', 'The units people play now, of one player or of all.']
     ]
@@ -730,7 +756,8 @@ export const OBJECTS = [
     rows: [
       ['Set_Label(name, text)', 'Changes a text of the HUD.'],
       ['Show_Part(part, on)', 'Shows or hides a part of the HUD.'],
-      ['Announce(text, options)', 'A line in the middle of the screen. The options are `Player` (only that player\'s team), `Tone` ("Good", "Bad" or "Ace") and `Detail` (a second line).']
+      ['Announce(text, options)', 'A line in the middle of the screen. The options are `Player` (only that player\'s team), `Tone` ("Good", "Bad" or "Ace") and `Detail` (a second line).'],
+      ['Show_Scene(title, options)', 'A short scene in a battle in space, while the craft of the players cannot be hurt. The options are `Player` (only that player\'s team), `Detail` (a second line), `Length` in seconds, up to 20, and `At`, the ship or place to look at. Alone a player can skip it.']
     ]
   },
   {
@@ -931,7 +958,31 @@ export const RULE_GROUPS = [
       Countermeasure_Delay: 'Seconds between two countermeasures.',
       Volley_Delay: 'Seconds between two full volleys of a warship.',
       Leave_Area_Time: 'Seconds to turn back at the edge of the battle.',
-      Arrival_Protection: 'Seconds without damage after a craft from `Deploy.Set_Craft` arrives, or until its pilot fires.'
+      Arrival_Protection: 'Seconds without damage after a craft from `Deploy.Set_Craft` arrives, or until its pilot fires.',
+      Ride_Arrival: '1: a player rides along in the craft that arrives, through hyperspace. 0: the deploy screen stays until it is there.',
+      Wing_Orders: '1: wingmen take four orders and fly in formations. 0: they cover or attack, as in Battlefront.',
+      Power_Split: '0 takes away the power players split between engines, weapons and shields.',
+      Countermeasures: '0 takes countermeasures away.',
+      Turn_Strain: 'How much long hard turns shake the view.',
+      Ending_Time: 'Seconds between the end of a battle and its result.'
+    }
+  },
+  {
+    title: 'Guns of a craft',
+    rules: {
+      Gun_Heat: 'Seconds of firing until the guns overheat. Above 0, guns run hot; at 0 they use a charge that refills.',
+      Gun_Heat_Slow: 'The same for guns that fire slowly. 0: as `Gun_Heat`.',
+      Gun_Heat_Ion: 'The same for ion guns.',
+      Gun_Heat_Hero: 'The same for the craft of heroes.',
+      Gun_Cooling: 'Seconds hot guns take to cool down.',
+      Gun_Cooling_Delay: 'Seconds after a shot before they start to.',
+      Gun_Overheat: 'Seconds overheated guns stay silent.',
+      Linked_Shot: 'A strong shot of all guns for craft without missiles, held and let go: its damage in seconds of ordinary fire. 0: no such shot.',
+      Ion_Shot: 'The same for craft with ion guns.',
+      Linked_Shot_Heat: 'The share of overheating a linked shot adds.',
+      Shot_Delay: 'Seconds between two strong shots.',
+      Shot_Charge: 'Seconds to charge one in full.',
+      Shot_Least_Charge: 'The share of the damage it does when let go at once.'
     }
   },
   {
@@ -1183,6 +1234,23 @@ export const SNIPPETS = {
 		<Default>Yes</Default>
 	</Cockpit>
 </Cockpits>`
+  },
+  'flight-keys': {
+    title: 'In Data/XML/Modes/My_Mode.xml',
+    code: `<Flight_Keys>
+	<Group Name="Keyboard">
+		<Key Label="Mouse" Text="Pitch and yaw" />
+		<Key Code="KeyW KeyS" Action="Throttle_Up Throttle_Down" Text="Throttle" />
+		<Key Code="KeyA KeyD" Action="Roll_Left Roll_Right" Text="Roll" />
+		<Key Code="ShiftLeft" Action="Boost" Label="Shift" />
+		<Key Code="KeyE" Action="Nearest_Enemy" />
+		<Key Code="Digit1" Action="Wing_Attack" />
+	</Group>
+	<Group Name="Controller">
+		<Key Code="Pad_RT" Action="Fire" />
+		<Key Code="Pad_LB_A" Action="Throttle_Step" />
+	</Group>
+</Flight_Keys>`
   },
   'flight-hud': {
     title: 'Data/Scripts/Flight_HUD/My_HUD.lua',

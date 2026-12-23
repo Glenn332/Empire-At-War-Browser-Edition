@@ -169,6 +169,12 @@ export function deployObject(scripts) {
   };
 }
 
+// A scene as the pages take it: at is a unit's number or a place.
+export function sceneOf({ title, detail, length, at }) {
+  const place = at && Number.isInteger(at.unit) ? { unit: at.unit } : at && [at.x, at.y].every(Number.isFinite) ? { x: at.x, y: at.y, z: Number.isFinite(at.z) ? at.z : 0 } : null;
+  return { title: textOf(title), detail: textOf(detail), length: Number.isFinite(length) ? length : 6, at: place };
+}
+
 // What the Lua object HUD can do besides its own texts and bars in such a battle.
 export function controlHudFunctions(scripts) {
   const screens = () => {
@@ -185,6 +191,16 @@ export function controlHudFunctions(scripts) {
         page = scripts.land ? shooter : spaceShooter,
         player = options?.Player?.__player;
       page?.announceTo(player ? player.id : null, textOf(text), toneOf(options?.Tone), textOf(options?.Detail));
+    },
+    // A short scene in a battle in space: the camera goes to a unit or place while the pilots' craft fly on unharmed.
+    Show_Scene: (title, options) => {
+      const { spaceShooter } = scripts.game,
+        player = options?.Player?.__player,
+        at = options?.At,
+        unit = at?.__entity?.id,
+        place = at && scripts.at?.(at);
+      if (!spaceShooter || scripts.land) throw new Error('HUD.Show_Scene needs a battle in space with Direct_Control');
+      spaceShooter.showSceneTo(player ? player.id : null, sceneOf({ title, detail: options?.Detail, length: options?.Length, at: Number.isInteger(unit) ? { unit } : place }));
     }
   };
 }
@@ -215,6 +231,10 @@ export class ScreenSender {
     for (const peer of peers) this.send(peer, { k: 'mode-ui', ui: this.screens.netRows() });
   }
 
+  scene(peers, player, scene) {
+    for (const peer of peers) this.send(peer, { k: 'mode-scene', p: player, s: scene });
+  }
+
   announce(peers, player, text, tone, detail) {
     for (const peer of peers) this.send(peer, { k: 'mode-say', p: player, t: text, c: tone, d: detail });
   }
@@ -225,6 +245,10 @@ export function takeScreens(game, page, message) {
   if (message.k === 'mode-ui') {
     if (message.ui) game.world.controlScreens?.takeNet(message.ui);
     if (message.play) game.world.controlRules?.takeNet(message.play);
+    return true;
+  }
+  if (message.k === 'mode-scene') {
+    if (message.s && typeof message.s === 'object') page?.showSceneTo?.(Number.isInteger(message.p) ? message.p : null, sceneOf(message.s));
     return true;
   }
   if (message.k !== 'mode-say') return false;

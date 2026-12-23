@@ -9,7 +9,7 @@ import { BayFlight } from './bayflight.js';
 import { CapitalBays } from './capitalbay.js';
 import { lockMouse } from '../rawmouse.js';
 import { db } from '../gamedata.js';
-import { LOGIC_FPS } from './sim.js';
+import { LOGIC_FPS, shotDamage } from './sim.js';
 import { addStatus, refreshMods } from './abilities.js';
 import { fireSound } from './weaponswap.js';
 import { iconUrl } from '../icons.js';
@@ -26,6 +26,12 @@ import { pressed, keysOf, keyName, held } from './keybinds.js';
 import { onLastHardpoint } from './shipcourse.js';
 import { modesWith } from './gamemodes.js';
 import { battlefrontResolveAllowed, refusalText } from './battlefrontresolve.js';
+import { GunHeat } from './gunheat.js';
+import { AlternateFire, isIonGun } from './alternatefire.js';
+import { ORDERS, WingOrders } from './wingorders.js';
+import { RepairShips } from './repairships.js';
+import { FlightFeel } from './flightfeel.js';
+import { FlightScenes } from './flightscene.js';
 
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -549,6 +555,32 @@ const spotAt = (x, y, z) => ({
 
 // The fighter rules and look, for a craft flown on with them elsewhere (the Orbital Battlefront's fighter over the
 // battlefield, see orbitcockpit.js)
+// What the keys of a mode's own layout can do besides the battle's own keys (flightkeys.js).
+const HOLDS = () => {};
+const FLIGHT_COMMANDS = {
+  Fine_Throttle_Up: shooter => shooter.nudgeThrottle(0.05),
+  Fine_Throttle_Down: shooter => shooter.nudgeThrottle(-0.05),
+  Throttle_Step: shooter => shooter.nextThrottleStep(),
+  Yaw_Right: HOLDS,
+  Fire: HOLDS,
+  Second_Weapon: shooter => { shooter.mouse.rDown = true; },
+  Level: shooter => { shooter.levelling = true; },
+  Invert_Pitch: shooter => shooter.invertPitch(),
+  Nearest_Enemy: shooter => shooter.targetNearest(),
+  Look_Behind: shooter => { shooter.cam.ready = false; },
+  Change_View: shooter => (shooter.cockpit ? shooter.cockpit.toggle() : shooter.press('KeyB')),
+  Hide_HUD: () => document.body.classList.toggle('hud-hidden'),
+  Show_Controls: shooter => shooter.toggleHelp(),
+  Wing_Attack: shooter => shooter.orderWing('Attack'),
+  Wing_Cover: shooter => shooter.orderWing('Cover'),
+  Wing_Form_Up: shooter => shooter.orderWing('Form_Up'),
+  Wing_Formation: shooter => shooter.changeWing('nextFormation'),
+  Wing_Spacing: shooter => shooter.changeWing('nextSpacing'),
+  S_Foils: shooter => shooter.abilityOf(({ def }) => def.kind === 'SPOILER_LOCK'),
+  Hero_Ability: shooter => (heroOf(shooter.ent) ? shooter.abilityOf(({ def }) => def.kind !== 'SPOILER_LOCK') : undefined),
+  Land: shooter => (shooter.landPad(shooter.me) ? shooter.land() : undefined)
+};
+
 export const FIGHTER = { LOCK, RAPID, ENERGY, CM, ASSIST, COL, CFG, sizeOf, intercept, isMissile, isHoming, isBomb };
 
 export class SpaceShooter {
@@ -565,7 +597,7 @@ export class SpaceShooter {
     this.kind = null;
     this.keys = new Set();
     this.mouse = { dx: 0, dy: 0, l: false, r: false, rDown: false, m: false };
-    this.ctl = { pitch: 0, yaw: 0, roll: 0, fire: false, fire2: false, boost: false, drift: false };
+    this.ctl = { pitch: 0, yaw: 0, roll: 0, fire: false, fire2: false, second: false, boost: false, drift: false };
     this.drifting = false;
     this.bank = 0;
     this.pull = 0;
@@ -622,6 +654,7 @@ export class SpaceShooter {
       lookYaw: 0,
       lookPitch: 0,
       shake: 0,
+      behind: false,
       fov: 70,
       ready: false
     };
@@ -692,6 +725,15 @@ export class SpaceShooter {
     // the HUD of a mod's own, in a mode that has one (flighthud.js), and what was announced lately for it to show
     this.flightHud = null;
     this.news = [];
+    // the keys of a mode's own (flightkeys.js), and what its rules can add to flying a craft
+    this.flightKeys = null;
+    this.gunHeat = new GunHeat();
+    this.alternate = new AlternateFire(this);
+    this.wingOrders = new WingOrders(this);
+    this.repairShips = new RepairShips(this);
+    this.feel = new FlightFeel(this);
+    this.scenes = new FlightScenes(this);
+    this.levelling = false;
     this.hitFlash = null;
     this.hurtAt = -1e9;
     this.calmed = new Map();
@@ -725,6 +767,7 @@ export class SpaceShooter {
     document.body.classList.add('space-shooter-on');
     this.loadCockpits().catch(error => console.warn(`Cockpits: ${error.message}`));
     this.loadFlightHud().catch(error => console.warn(`Flight HUD: ${error.message}`));
+    modesWith('flightKeys', this.game.setup).then(([mode]) => { this.flightKeys = mode?.flightKeys || null; });
     this.startIntro();
   }
 
@@ -958,6 +1001,13 @@ export class SpaceShooter {
       }
       return;
     }
+    if (this.scenes.isOn) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (!e.repeat && /^(Space|Enter|NumpadEnter)$/.test(e.code)) this.scenes.skip();
+      return;
+    }
+    if (this.ownKey(e)) return;
     // This handler stops the key before the base UI sees it, so the HUD toggle has to happen here.
     if (pressed(e, 'TOGGLE_HUD') && /^(fly|dead|foot|gun)$/.test(this.state)) {
       e.preventDefault();
@@ -978,7 +1028,8 @@ export class SpaceShooter {
     e.stopImmediatePropagation();
     if (this.state !== 'fly' && this.state !== 'foot') return;
     const first = !this.keys.has(e.code);
-    this.keys.add(e.code);
+    // a key the mode's own layout leaves out does nothing
+    if (!this.layout) this.keys.add(e.code);
     if (!first || e.repeat) return;
     // I shows the controls card, as in land Battlefront.
     if (pressed(e, 'SHOOTER_CONTROLS')) return this.toggleHelp();
@@ -988,11 +1039,34 @@ export class SpaceShooter {
       return this.footPress(e.code);
     }
     if (this.ov.keyPress(e.code)) return;
+    if (this.layout && !/Enter$/.test(e.code)) return;
     this.press(e.code, e.shiftKey);
+  }
+
+  // The keys of the mode's own while a craft is flown.
+  get layout() {
+    return this.state === 'fly' && this.kind === 'fighter' ? this.flightKeys : null;
+  }
+
+  ownKey(e) {
+    const code = this.layout?.of(e.code);
+    if (!code) return false;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (!e.repeat) this.hold(code);
+    return true;
+  }
+
+  // A key or button of the layout goes down.
+  hold(code) {
+    if (this.keys.has(code)) return;
+    this.keys.add(code);
+    this.press(code, false);
   }
 
   keyUp(e) {
     this.keys.delete(e.code);
+    if (this.flightKeys) this.keys.delete(this.flightKeys.of(e.code));
     if (this.foot?.preparing && !held(this.keys, 'SHOOTER_GRENADE') && !this.pad.held[BTN.LB]) this.releaseThrow();
     if (this.flying && !this.typing(e) && e.code !== 'Escape') e.stopImmediatePropagation();
   }
@@ -1009,7 +1083,7 @@ export class SpaceShooter {
       return;
     }
     if (this.state === 'deploy') {
-      if (!this.inView(e) || e.button === 1) return;
+      if (!this.inView(e) || e.button === 1 || this.scenes.riding) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       if (e.button !== 0) return;
@@ -1031,6 +1105,7 @@ export class SpaceShooter {
       this.lockPointer();
       return;
     }
+    if (this.scenes.isOn) return this.scenes.skip();
     if (this.state === 'foot' || this.state === 'gun') {
       if (e.button === 0) this.mouse.l = true;
       else if (e.button === 2) this.mouse.r = true;
@@ -1049,14 +1124,19 @@ export class SpaceShooter {
       this.mouse.rDown = true;
     } else if (e.button === 1) {
       this.mouse.m = true;
-      this.targetAtReticle(false);
+      const own = this.layout?.of('Mouse_Middle');
+      if (own) this.hold(own);
+      else this.targetAtReticle(false);
     }
   }
 
   mouseUp(e) {
     if (e.button === 0) this.mouse.l = false;
     else if (e.button === 2) this.mouse.r = false;
-    else if (e.button === 1) this.mouse.m = false;
+    else if (e.button === 1) {
+      this.mouse.m = false;
+      if (this.flightKeys) this.keys.delete(this.flightKeys.of('Mouse_Middle'));
+    }
     if (this.flying && this.inView(e)) e.stopImmediatePropagation();
   }
 
@@ -1087,6 +1167,8 @@ export class SpaceShooter {
     if (!this.inView(e)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
+    const own = this.layout?.of(e.deltaY > 0 ? 'Wheel_Down' : 'Wheel_Up');
+    if (own) return this.press(own, false);
     const max = this.kind === 'ship' ? 4 : 2.6;
     if (this.state === 'fly' && this.ov.wheelFly(e, this.cam.dist >= max - 1e-6)) return;
     const k = Math.exp((e.deltaY > 0 ? 1 : -1) * 0.12);
@@ -1121,6 +1203,7 @@ export class SpaceShooter {
 
   press(code, shift) {
     const fighter = this.kind === 'fighter';
+    if (fighter && FLIGHT_COMMANDS[code]) return FLIGHT_COMMANDS[code](this);
     const k = code.replace(/^Key/, '').replace(/^Digit/, '');
     if (code === 'Enter' || code === 'NumpadEnter') return this.leave();
     if (code === 'ArrowLeft') return this.power(0, shift);
@@ -1439,6 +1522,8 @@ export class SpaceShooter {
       this.introLine = -1;
       this.r.cameraOverride = dt => this.introCamera(dt);
     }
+    // (a mod's HUD that draws scenes draws this one)
+    this.introEl.classList.toggle('hidden', !!this.flightHud?.drawsScenes);
     if (g.paused || (g.menus && g.menus.open)) {
       this.introAt += real * 1000;
       this.introUntil += real * 1000;
@@ -1471,6 +1556,13 @@ export class SpaceShooter {
       void sEl.offsetWidth;
       sEl.style.animation = '';
     }
+  }
+
+  // The opening for a HUD that draws scenes itself.
+  openingScene() {
+    if (this.state !== 'intro' || !this.introAt) return null;
+    const { ours, theirs } = this.sides();
+    return { kind: 'Opening', title: this.screens.label('Mode_Name') || this.mapName(), detail: `${ours.join(' + ')} \u00b7 ${theirs.join(' + ')}`, length: INTRO.ms / 1000, began: this.introAt / 1000 };
   }
 
   introCamera() {
@@ -1584,7 +1676,8 @@ export class SpaceShooter {
     for (const u of w.units) {
       if (u.dead || u.player.id < 0) continue;
       const mine = u.player.team === team;
-      if (u.isMobile && !u.hyper) {
+      // (those still in hyperspace count: they are no losses)
+      if (u.isMobile) {
         const v = WORTH[u.sizeClass] || 100;
         if (mine) ours += v;
         else theirs += v;
@@ -1701,7 +1794,8 @@ export class SpaceShooter {
   ended(won, next) {
     if (this.endEl) return;
     this.finish();
-    setTimeout(() => this.showEnd(won, next), 2600);
+    this.scenes.showEnding(won);
+    setTimeout(() => this.showEnd(won, next), this.control.Ending_Time * 1000);
   }
 
   showEnd(won, next) {
@@ -1739,6 +1833,14 @@ export class SpaceShooter {
   announceTo(id, text, tone, detail) {
     this.net?.announce?.(id, text, tone, detail);
     if (id === null || this.world.players.find(player => player.id === id)?.team === this.game.human?.team) this.announce(text, tone, detail, true);
+  }
+
+  // A scene of the script for everyone, or for the team of one player.
+  showSceneTo(id, scene) {
+    this.net?.showScene?.(id, scene);
+    if (id !== null && this.world.players.find(player => player.id === id)?.team !== this.game.human?.team) return;
+    if (this.flying && this.kind === 'fighter') this.offers.buyer.protect(this.ent, this.world.time + scene.length + 1);
+    this.scenes.show(scene);
   }
 
   openDeploy(keepPointer = false) {
@@ -2065,6 +2167,11 @@ export class SpaceShooter {
     this.lockT = 0;
     this.locked = false;
     this.wingMode = 'form';
+    this.gunHeat.cool();
+    this.alternate.reset();
+    this.wingOrders.reset();
+    this.feel.reset();
+    this.levelling = false;
     this.fireAtWill = true;
     this.focus = true;
     this.sys = u.maxShield > 0 ? 3 : 2;
@@ -2914,7 +3021,7 @@ export class SpaceShooter {
     for (const g of this.guns) {
       const key = g.proj.name + '|' + (g.damage || 0);
       const G = groups.get(key);
-      if (!G) groups.set(key, { ...g, src: [g], si: 0 });
+      if (!G) groups.set(key, { ...g, ion: isIonGun(g.proj), src: [g], si: 0 });
       else {
         G.src.push(g);
         G.every = Math.min(G.every, g.every);
@@ -2930,13 +3037,61 @@ export class SpaceShooter {
     this.shotCost = rate > 0 ? 1 / (rate * ENERGY.secs) : 0;
   }
 
+  // Whether the guns have the charge for a shot, or have not overheated.
+  get gunsReady() {
+    return this.control.Gun_Heat > 0 ? !this.gunHeat.isLocked(this.world.time) : this.energy >= this.shotCost;
+  }
+
+  // The charge or heat of the guns after a shot.
+  spendGuns(group) {
+    if (this.control.Gun_Heat > 0) {
+      this.heard(this.gunHeat.shot(this.control, this.world.time, { every: group.every, ion: group.ion, hero: heroOf(this.ent) }));
+      return;
+    }
+    this.energy -= this.shotCost;
+    this.energyWait = ENERGY.wait;
+  }
+
+  heatGuns(share) {
+    if (this.control.Gun_Heat > 0) this.heard(this.gunHeat.add(this.control, this.world.time, share));
+  }
+
+  heard(change) {
+    if (change) this.tone(change === 'ready' ? 'pip' : change === 'locked' ? 'annBad' : 'warn');
+  }
+
+  gunsStep(dt) {
+    if (this.control.Gun_Heat > 0) {
+      this.heard(this.gunHeat.step(this.control, this.world.time, dt));
+      // (the gauge of the game's own HUD shows what is left)
+      this.energy = this.gunHeat.isLocked(this.world.time) ? 0 : 1 - this.gunHeat.heat;
+      return;
+    }
+    this.energyWait -= dt;
+    if (this.energyWait <= 0) this.energy = Math.min(1, this.energy + ENERGY.fill * dt * (0.4 + 0.6 * this.kW));
+  }
+
+  // A ship that rearms gives back so many missiles.
+  rearm(amount) {
+    this.ammo = Math.min(this.ammoMax, this.ammo + amount);
+  }
+
+  canUse(hardpoint) {
+    return hardpoint.alive && modeAllows(hardpoint.modes, (this.ent || this.me).abilities);
+  }
+
+  // The damage a group of guns does in a second of ordinary fire.
+  damageRate(group) {
+    return shotDamage(group.proj, group.damage) / RAPID / group.every;
+  }
+
   power(i, all) {
     const n = this.sys,
       P = this.pow,
       total = n * 2,
       hi = n === 3 ? 4 : 3,
       lo = n === 3 ? 0 : 1;
-    if (!this.me) return;
+    if (!this.me || !this.control.Power_Split) return;
     if (i >= n) {
       this.tone('empty');
       return;
@@ -3152,7 +3307,79 @@ export class SpaceShooter {
     return h;
   }
 
+  nudgeThrottle(by) {
+    this.throttle = clamp(this.throttle + by, 0, 1);
+  }
+
+  nextThrottleStep() {
+    this.throttle = [0, 1 / 3, 2 / 3, 1].find(step => step > this.throttle + 0.02) ?? 0;
+    this.say(`Throttle ${Math.round(this.throttle * 100)}%`, COL.dim, 1);
+  }
+
+  invertPitch() {
+    CFG.invert = !CFG.invert;
+    saveCfg();
+    this.say(CFG.invert ? 'Pitch inverted' : 'Pitch not inverted', COL.dim, 1.2);
+  }
+
+  targetNearest() {
+    const { me } = this;
+    let nearest = null,
+      least = Infinity;
+    for (const unit of this.world.units) {
+      if (unit.dead || unit.hyper || unit.cloaked || unit.player.id < 0 || unit.player.team === me.player.team || !unit.targetableUnit || isDecor(unit)) continue;
+      const far = (unit.x - me.x) ** 2 + (unit.y - me.y) ** 2 + ((unit.z || 0) - me.z) ** 2;
+      if (far < least) [nearest, least] = [unit, far];
+    }
+    if (nearest) this.setTarget(nearest);
+    else this.tone('empty');
+  }
+
+  abilityOf(fits) {
+    const index = (this.ent.abilities || []).findIndex(fits);
+    if (index >= 0) this.ability(index);
+    else this.tone('empty');
+  }
+
+  sizeOf(unit) {
+    return sizeOf(unit);
+  }
+
+  hasWing() {
+    if (!this.director.playerFlight()?.members.length) this.director.wingmen(3);
+    return this.sq?.fighters.length > 1 || !!this.director.playerFlight()?.members.length;
+  }
+
+  // The orders of a mode with the rule Wing_Orders (wingorders.js); in others they stand for the two there are.
+  orderWing(order) {
+    if (!this.control.Wing_Orders) return (order === 'Attack') === (this.wingMode === 'attack') ? undefined : this.toggleWing();
+    if (!this.hasWing()) {
+      this.say('No wingmen', COL.dim, 1);
+      this.tone('empty');
+      return;
+    }
+    this.wingOrders.give(order);
+    this.wingChanged();
+    this.say(`Wingmen: ${ORDERS[this.wingOrders.order]}`, COL.own);
+    this.sound('GUI_Button_Press_2_SFX');
+  }
+
+  changeWing(change) {
+    if (!this.control.Wing_Orders) return;
+    this.wingOrders[change]();
+    this.wingChanged();
+    this.say(change === 'nextSpacing' ? `Wing spacing: ${this.wingOrders.spacing.toLowerCase()}` : `Wing formation: ${this.wingOrders.formation.toLowerCase()}`, COL.own);
+    this.sound('GUI_Dial_Switch_SFX');
+  }
+
+  // (a joined player's page tells the host as well, see spacenet.js)
+  wingChanged() {
+    const flight = this.director.playerFlight();
+    if (flight) this.director.sync(flight);
+  }
+
   toggleWing() {
+    if (this.control.Wing_Orders) return this.orderWing(this.wingOrders.order === 'Attack' ? 'Cover' : 'Attack');
     const F = this.director.playerFlight();
     if (!F || !F.members.length) this.director.wingmen(3);
     const G = this.director.playerFlight();
@@ -3174,6 +3401,7 @@ export class SpaceShooter {
 
   countermeasure() {
     const me = this.me;
+    if (!this.control.Countermeasures) return;
     if (!me || this.cm > 0) {
       this.tone('empty');
       return;
@@ -3271,6 +3499,8 @@ export class SpaceShooter {
     if (!menu) {
       if (this.state === 'intro') {
         if (this.introAt && (down(BTN.A) || down(BTN.MENU) || down(BTN.B))) this.endIntro();
+      } else if (this.scenes.isOn && this.state !== 'over') {
+        if (down(BTN.A)) this.scenes.skip();
       } else if (this.state === 'over') {
         if (this.endEl && this.endEl.isConnected && down(BTN.A)) this.endEl.querySelector('button')?.click();
       } else if (this.state === 'deploy') {
@@ -3309,6 +3539,12 @@ export class SpaceShooter {
     const P = this.pad,
       fighter = this.kind === 'fighter',
       view = P.held[BTN.VIEW];
+    if (this.layout?.hasPad) {
+      P.rt = P.focus = false;
+      this.layout.pad(P.held, P.was, code => this.hold(code), code => this.keys.delete(code));
+      if (down(BTN.MENU) && !this.layout.of('Pad_Menu')) this.leave();
+      return;
+    }
     if (down(BTN.VIEW)) P.combo = false;
     const dirs = [
       [BTN.LEFT, 'ArrowLeft', 0],
@@ -3430,6 +3666,7 @@ export class SpaceShooter {
 
   // The keys and buttons of what the player does now, as [key, what it does].
   controlRows() {
+    if (this.layout) return this.layout.rows.filter(row => row.action !== 'Hero_Ability' || heroOf(this.ent)).map(row => [row.key, row.action === 'Second_Weapon' ? this.secondWeaponText(row.text) : row.text, row.group]);
     const foot = this.state === 'foot',
       rows = foot ? (this.pad.active ? FOOT_PAD_HELP : FOOT_HELP) : (this.pad.active ? PAD_HELP : HELP)[this.kind || 'fighter'];
     return foot
@@ -3441,6 +3678,13 @@ export class SpaceShooter {
       : this.cockpit && this.kind === 'fighter'
         ? cockpitRows(rows, this.pad.active)
         : rows;
+  }
+
+  secondWeaponText(text) {
+    const { kind } = this.alternate;
+    if (kind) return `${kind} shot (hold, let go)`;
+    const [weapon] = this.gun2;
+    return weapon ? `Fire ${weapon.bomb ? 'bomb' : weapon.homing ? 'missile' : 'rocket'}` : text;
   }
 
   renderHelp() {
@@ -3614,6 +3858,7 @@ export class SpaceShooter {
     this.av.p += (c.pitch * pitchR - this.av.p) * ka;
     this.av.y += (c.yaw * yawR - this.av.y) * ka;
     this.av.r += (c.roll * rollR - this.av.r) * kr;
+    this.feel.turning = Math.min(1, Math.hypot(this.av.p / pitchR, this.av.y / yawR));
     _v.set(this.av.r * dt, -this.av.p * dt, -this.av.y * dt);
     const ang = _v.length();
     if (ang > 1e-7) {
@@ -3690,8 +3935,7 @@ export class SpaceShooter {
     this.warnings.edge = u.x - w.min.x < EDGE || w.max.x - u.x < EDGE || u.y - w.min.y < EDGE || w.max.y - u.y < EDGE || Math.abs(u.z) > ZLIM - 200;
     this.toEuler(u, this.q);
     u.syncObj();
-    this.energyWait -= dt;
-    if (this.energyWait <= 0) this.energy = Math.min(1, this.energy + ENERGY.fill * dt * (0.4 + 0.6 * this.kW));
+    this.gunsStep(dt);
     if (this.cm > 0) this.cm = Math.max(0, this.cm - dt);
     if (this.ammo < this.ammoMax) {
       const g = this.gun2[0],
@@ -3832,6 +4076,36 @@ export class SpaceShooter {
     return out;
   }
 
+  // One bolt of a gun, at what the pilot aims at. shot: its damage and factor, and for a strong shot its size.
+  fireGun(G, g, shot) {
+    const u = this.me,
+      w = this.world;
+    const P = this.muzzleOf(u, g, _v),
+      D = this.aimDistance(g);
+    _f.copy(X).applyQuaternion(this.q);
+    let spot = null;
+    const T = this.target;
+    if (CFG.assist && T && !T.dead && T.player.team !== u.player.team) {
+      const L = intercept(P.x, P.y, P.z, T, g.speed, _v2, T === this.tTrack.u ? this.tVel : null),
+        lx = L.x - u.x,
+        ly = L.y - u.y,
+        lz = L.z - u.z,
+        ld = Math.hypot(lx, ly, lz) || 1;
+      if (ld < g.range * 1.1 && (lx * _f.x + ly * _f.y + lz * _f.z) / ld > Math.cos(this.pad.active ? ASSIST * PADC.assist : ASSIST)) spot = spotAt(L.x, L.y, L.z);
+    }
+    spot ||= spotAt(u.x + _f.x * D, u.y + _f.y * D, u.z + _f.z * D);
+    const ok = w.launch(g.proj, u, spot, null, P.x, P.y, P.z, g.damageType, 0, { range: g.range, ...shot });
+    if (ok === false) return false;
+    this.stats.shots++;
+    if (g.sfx) w.audio.playPilotShot(g.sfx, P);
+    const col = (g.col ||= g.proj.vec('Projectile_Laser_Color', [255, 120, 90, 255])),
+      S = sizeOf(u);
+    if (!this.cockpit?.isInside)
+      this.r.spawnParticle?.(P.x, P.y, P.z, this.vel.x, this.vel.y, this.vel.z, S * 0.22, S * 0.35, 0.07, col[0] / 255, col[1] / 255, col[2] / 255, 1);
+    this.cam.shake = Math.max(this.cam.shake, 0.06);
+    return true;
+  }
+
   fighterGuns(u, dt) {
     const w = this.world,
       c = this.ctl;
@@ -3839,10 +4113,12 @@ export class SpaceShooter {
     for (const g of this.gun2) g.cd -= dt;
     if (u.holdFire) return;
     if (c.fire || c.fire2) this.offers?.fired();
+    this.alternate.step(dt, c.second);
+    if (this.alternate.kind) c.fire2 = false;
     if (c.fire && this.guns.length) {
       const ab = (this.ent || u).abilities;
       for (const G of this.guns) {
-        if (G.cd > 0) continue;
+        if (G.cd > 0 || this.alternate.leavesOut(G)) continue;
         let g = null;
         for (let k = 0; k < G.src.length; k++) {
           const c = G.src[(G.si + k) % G.src.length];
@@ -3853,7 +4129,7 @@ export class SpaceShooter {
           }
         }
         if (!g) continue;
-        if (this.energy < this.shotCost) {
+        if (!this.gunsReady) {
           if (!this.emptySaid) {
             this.emptySaid = true;
             this.tone('empty');
@@ -3863,32 +4139,8 @@ export class SpaceShooter {
         this.emptySaid = false;
         const every = G.every * u.mods.weaponDelay / (u.bonus.fireRate || 1);
         G.cd = G.cd < -every ? every : G.cd + every;
-        this.energy -= this.shotCost;
-        this.energyWait = ENERGY.wait;
-        const P = this.muzzleOf(u, g, _v),
-          D = this.aimDistance(g);
-        _f.copy(X).applyQuaternion(this.q);
-        let spot = null;
-        const T = this.target;
-        if (CFG.assist && T && !T.dead && T.player.team !== u.player.team) {
-          const L = intercept(P.x, P.y, P.z, T, g.speed, _v2, T === this.tTrack.u ? this.tVel : null),
-            lx = L.x - u.x,
-            ly = L.y - u.y,
-            lz = L.z - u.z,
-            ld = Math.hypot(lx, ly, lz) || 1;
-          if (ld < g.range * 1.1 && (lx * _f.x + ly * _f.y + lz * _f.z) / ld > Math.cos(this.pad.active ? ASSIST * PADC.assist : ASSIST)) spot = spotAt(L.x, L.y, L.z);
-        }
-        spot ||= spotAt(u.x + _f.x * D, u.y + _f.y * D, u.z + _f.z * D);
-        const ok = w.launch(g.proj, u, spot, null, P.x, P.y, P.z, g.damageType, 0, { range: g.range, damage: g.damage, mult: 1 / RAPID });
-        if (ok !== false) {
-          this.stats.shots++;
-          if (g.sfx) w.audio.playPilotShot(g.sfx, P);
-          const col = (g.col ||= g.proj.vec('Projectile_Laser_Color', [255, 120, 90, 255])),
-            S = sizeOf(u);
-          if (!this.cockpit?.isInside)
-            this.r.spawnParticle?.(P.x, P.y, P.z, this.vel.x, this.vel.y, this.vel.z, S * 0.22, S * 0.35, 0.07, col[0] / 255, col[1] / 255, col[2] / 255, 1);
-          this.cam.shake = Math.max(this.cam.shake, 0.06);
-        }
+        this.spendGuns(G);
+        this.fireGun(G, g, { damage: g.damage, mult: 1 / RAPID });
       }
     }
     if (c.fire2) {
@@ -3930,6 +4182,11 @@ export class SpaceShooter {
   wing(u, lead, top, low, slot = -1) {
     const out = this.wingOut,
       T = this.target && !this.target.dead ? this.target : null;
+    if (this.control.Wing_Orders) {
+      const mates = Math.max(0, (this.sq?.fighters.length || 1) - 1),
+        joined = this.director.playerFlight()?.members.length || 0;
+      return this.wingOrders.steer(u, lead, top, low, slot >= 0 ? mates + slot : Math.max(0, (u.member || 1) - 1), mates + joined, out);
+    }
     if (this.wingMode === 'attack' && T) {
       out.x = T.x;
       out.y = T.y;
@@ -4336,6 +4593,7 @@ export class SpaceShooter {
     if (!g.over && !g.endScreen && !g.paused) {
       this.director.step(real);
       this.offers.step();
+      this.repairShips.step();
     }
     if (this.settling?.size && !g.paused) this.settle(real);
     if (g.over || g.endScreen) {
@@ -4346,12 +4604,14 @@ export class SpaceShooter {
       this.introStep(real);
       return;
     }
+    const waiting = this.scenes.step();
     this.watch();
     this.engineStep();
     if (this.flying && !g.paused) this.stats.flyT += real;
     const now = performance.now();
     if (this.helpUntil && now > this.helpUntil && this.help) this.toggleHelp();
     if (this.state === 'deploy') {
+      if (waiting) return;
       this.refreshList();
       if (now - this.mapAt > 100) {
         this.mapAt = now;
@@ -4388,7 +4648,8 @@ export class SpaceShooter {
     if (u.dead) return;
     const paused = !!g.paused || !!(g.menus && g.menus.open);
     const c = this.ctl;
-    if (this.kind === 'fighter') {
+    if (this.scenes.isOn) this.letGoOfStick();
+    else if (this.kind === 'fighter') {
       const free = this.keys.has('KeyC');
       const dx = this.mouse.dx,
         dy = this.mouse.dy * (CFG.invert ? -1 : 1);
@@ -4418,7 +4679,7 @@ export class SpaceShooter {
       const dz = v => (Math.abs(v) < STICK.dead ? 0 : (v - Math.sign(v) * STICK.dead) / (1 - STICK.dead));
       const shape = v => Math.sign(v) * Math.pow(Math.abs(v), 1.25);
       const kAD = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0),
-        kQE = (this.keys.has('KeyE') ? 0.5 : 0) - (this.keys.has('KeyQ') ? 0.5 : 0),
+        kQE = (this.keys.has('KeyE') || this.keys.has('Yaw_Right') ? 0.5 : 0) - (this.keys.has('KeyQ') ? 0.5 : 0),
         sx = shape(dz(this.stick.x));
       c.pitch = -shape(dz(this.stick.y));
       if (CFG.mouseRoll) {
@@ -4428,7 +4689,8 @@ export class SpaceShooter {
         c.yaw = clamp(sx + kQE, -1, 1);
         c.roll = kAD;
       }
-      const ph = P.active ? P.held : [];
+      this.level(kAD || (P.active && P.lx));
+      const ph = P.active && !this.flightKeys?.hasPad ? P.held : [];
       if (P.active && P.lx) {
         if (CFG.mouseRoll) c.yaw = clamp(c.yaw + P.lx, -1, 1);
         else c.roll = clamp(c.roll + P.lx, -1, 1);
@@ -4441,7 +4703,8 @@ export class SpaceShooter {
       }
       // (noBoost: boosting held off from outside, e.g. the Orbital Battlefront's cloud on the way down)
       c.boost = !this.noBoost && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || !!ph[BTN.A]);
-      c.fire = (this.mouse.l && this.locks) || (P.active && P.rt);
+      c.fire = (this.mouse.l && this.locks) || (P.active && P.rt) || this.keys.has('Fire');
+      c.second = (this.mouse.r && this.locks) || !!ph[BTN.LT] || this.keys.has('Second_Weapon');
       if (this.mouse.rDown) {
         this.mouse.rDown = false;
         c.fire2 = true;
@@ -4504,8 +4767,26 @@ export class SpaceShooter {
       this.keepFast();
     }
     this.track(real);
+    this.feel.step(real);
     this.bounds(u, now);
     this.followShip(u);
+  }
+
+  // A scene has the screen: the craft flies on by itself.
+  letGoOfStick() {
+    const { ctl, mouse, stick } = this;
+    ctl.pitch = ctl.yaw = ctl.roll = 0;
+    ctl.fire = ctl.fire2 = ctl.second = ctl.boost = ctl.drift = false;
+    mouse.dx = mouse.dy = stick.x = stick.y = 0;
+    mouse.rDown = false;
+  }
+
+  // Rolls the craft level until it is, or until the pilot rolls it.
+  level(rolling) {
+    if (!this.levelling) return;
+    const { roll = 0 } = this.me;
+    if (rolling || (Math.abs(roll) < 0.02 && Math.abs(this.av.r) < 0.06)) this.levelling = false;
+    else this.ctl.roll = clamp(roll * 1.8, -1, 1);
   }
 
   // The RTS camera rig, which the sound listener hears from, stays on the craft or ship the player is in.
@@ -4778,6 +5059,7 @@ export class SpaceShooter {
   }
 
   finish() {
+    if (this.state === 'over') return;
     this.release();
     this.stopEngine();
     this.state = 'over';
@@ -4824,6 +5106,12 @@ export class SpaceShooter {
         _q.multiply(_q2);
         _q2.setFromAxisAngle(Y, -this.cam.lookPitch);
         _q.multiply(_q2);
+      }
+      const behind = this.keys.has('Look_Behind');
+      if (behind) _q.multiply(_q2.setFromAxisAngle(Z, Math.PI));
+      if (behind !== this.cam.behind) {
+        this.cam.behind = behind;
+        this.cam.ready = false;
       }
       if (!this.cam.ready) {
         this.cam.q.copy(_q);
@@ -4917,7 +5205,11 @@ export class SpaceShooter {
     if (this.flightHud) this.showCard();
     // (a land battle's rider passing through in a drop ship, see orbitride.js: its own screen, nothing drawn over it)
     if (this.passenger) return true;
-    if (this.state === 'intro') return !!this.introAt;
+    if (this.scenes.draw(g, this.r.width, this.r.height)) return true;
+    if (this.state === 'intro') {
+      if (this.introAt && this.flightHud?.drawsScenes) this.flightHud.drawScene(g, this.r.width, this.r.height);
+      return !!this.introAt;
+    }
     if (this.state === 'foot') {
       this.drawCrewNames(g);
       this.scaled(g, this.r.width, this.r.height, (w, h) => this.drawFoot(g, w, h));

@@ -479,6 +479,7 @@
           <li><a href="#command-bars">A command bar per faction</a></li>
           <li><a href="#cockpits">Cockpits for craft</a></li>
           <li><a href="#flight-hud">A HUD of your own</a></li>
+          <li><a href="#flight-keys">Keys of your own</a></li>
           <li><a href="#examples">Downloads</a></li>
           <li><a href="#good-to-know">Good to know</a></li>
         </ul>
@@ -714,8 +715,40 @@
           </p>
           <p>
             The HUD is for craft, in the cockpit and from behind. Ships with a captain, people on foot and the screen where a player chooses a
-            craft keep the HUD of the game. If your script has an error, the HUD of the game comes back and the error is in the console.
+            craft keep the HUD of the game. <code>Draw_Scene</code> and <code>Draw_Arrival</code> add the opening, scenes, the end and the ride through
+            hyperspace. If your script has an error, the HUD of the game comes back and the error is in the console.
           </p>
+        </section>
+
+        <section id="flight-keys">
+          <h2>Keys of your own</h2>
+          <p>
+            A space mode with <code>&lt;Direct_Control&gt;</code> can also have its own keys for flying a craft. They take the place of all
+            the keys of Battlefront while a player flies, and the list of controls shows your groups. Enter still changes the craft and Esc
+            still opens the menu.
+          </p>
+          <div data-snippet="flight-keys"></div>
+          <p>
+            A code is the name browsers give a key, such as <code>KeyW</code>, <code>Digit1</code>, <code>ShiftLeft</code> or
+            <code>Space</code>. The mouse has <code>Mouse_Middle</code>, <code>Wheel_Up</code> and <code>Wheel_Down</code>; its left button
+            always fires and its right one uses the second weapon. The buttons of a controller are <code>Pad_A</code>, <code>Pad_B</code>,
+            <code>Pad_X</code>, <code>Pad_Y</code>, <code>Pad_LB</code>, <code>Pad_RB</code>, <code>Pad_LT</code>, <code>Pad_RT</code>,
+            <code>Pad_L3</code>, <code>Pad_R3</code>, <code>Pad_Up</code>, <code>Pad_Down</code>, <code>Pad_Left</code>,
+            <code>Pad_Right</code>, <code>Pad_View</code> and <code>Pad_Menu</code>, and with LB held <code>Pad_LB_A</code> and so on.
+            Without any <code>Pad_</code> code a controller keeps the buttons of Battlefront.
+          </p>
+          <p>The actions:</p>
+          <p data-actions><code>Throttle_Up</code>, <code>Throttle_Down</code>, <code>Fine_Throttle_Up</code>, <code>Fine_Throttle_Down</code>, 
+            <code>Throttle_Step</code>, <code>Roll_Left</code>, <code>Roll_Right</code>, <code>Yaw_Left</code>, <code>Yaw_Right</code>, 
+            <code>Level</code>, <code>Invert_Pitch</code>, <code>Boost</code>, <code>Drift</code>, <code>Fire</code>, 
+            <code>Second_Weapon</code>, <code>Countermeasures</code>, <code>Target_Ahead</code>, <code>Next_Enemy</code>, 
+            <code>Nearest_Enemy</code>, <code>Target_Attacker</code>, <code>Next_Hardpoint</code>, <code>Focus</code>, 
+            <code>Look_Around</code>, <code>Look_Behind</code>, <code>Change_View</code>, <code>Hide_HUD</code>, <code>Show_Controls</code>, 
+            <code>Wing_Switch</code>, <code>Wing_Attack</code>, <code>Wing_Cover</code>, <code>Wing_Form_Up</code>, 
+            <code>Wing_Formation</code>, <code>Wing_Spacing</code>, <code>Ability_1</code>, <code>Ability_2</code>, 
+            <code>Ability_3</code>, <code>Ability_4</code>, <code>S_Foils</code>, <code>Hero_Ability</code>, <code>Power_Engines</code>, 
+            <code>Power_Weapons</code>, <code>Power_Shields</code>, <code>Power_Balance</code>, <code>Land</code>, 
+            <code>Change_Craft</code></p>
         </section>
 
         <section id="examples">

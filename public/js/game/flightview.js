@@ -5,12 +5,15 @@ import * as THREE from 'three';
 import { unitById } from './battleids.js';
 import { keyName, keysOf } from './keybinds.js';
 import { FIGHTER } from './spaceshooter.js';
+import { standardKeyOf } from './flightkeys.js';
 import { isDecor } from './spacefleet.js';
 
 const { intercept } = FIGHTER;
 const MOST_UNITS = 80;
 const FARTHEST = 20000;
 const EDGE = 0.02; // of the screen's width: nearer to the edge than this counts as off the screen
+const LOOK_EVERY = 250; // milliseconds between looks for new contacts
+const SOUND_EVERY = 60;
 const WAY_BACK = 800; // how far inside the battle's edge the way back leads
 const _point = new THREE.Vector3(),
   _muzzle = new THREE.Vector3(),
@@ -23,6 +26,8 @@ const pretty = name => String(name || '').replace(/_/g, ' ').toLowerCase().repla
 export class FlightSight {
   constructor(shooter) {
     this.shooter = shooter;
+    this.contacts = null;
+    this.soundAt = -Infinity;
   }
 
   // Where a place of the battle is on the screen.
@@ -108,6 +113,32 @@ export class FlightSight {
     return list;
   }
 
+  // The point so far ahead of the nose, where shots pass.
+  nose(distance) {
+    const { me, qShow } = this.shooter;
+    _aim.set(1, 0, 0).applyQuaternion(qShow);
+    return this.screenOf(me.x + _aim.x * distance, me.y + _aim.y * distance, me.z + _aim.z * distance);
+  }
+
+  // The enemy that came within range last, one at a time with a pause between them.
+  contact(range, pause) {
+    const { me, world } = this.shooter,
+      now = performance.now();
+    if (this.contacts?.me !== me) this.contacts = { me, known: new WeakSet(), last: null, at: -Infinity, looked: -Infinity };
+    const { contacts } = this;
+    if (now - contacts.at >= pause * 1000 && now - contacts.looked >= LOOK_EVERY) {
+      contacts.looked = now;
+      const fresh = world.units.find(unit => unit.player.team !== me.player.team && !contacts.known.has(unit.squad || unit) && this.seen(unit) && this.distance(unit) <= range);
+      if (fresh) {
+        contacts.known.add(fresh.squad || fresh);
+        contacts.last = fresh;
+        contacts.at = now;
+      }
+    }
+    if (!contacts.last) return undefined;
+    return { Name: (contacts.last.squad || contacts.last).name, Is_Craft: !!contacts.last.isFighter, Distance: this.distance(contacts.last), Age: age(contacts.at) };
+  }
+
   target() {
     const { target, gun2, guns } = this.shooter;
     if (!target || target.dead) return undefined;
@@ -125,7 +156,7 @@ export class FlightSight {
     const { modeDisplay } = this.shooter.game;
     return (modeDisplay?.markers || []).map(marker => {
       const place = modeDisplay.placeOf(marker);
-      return { ...this.screenOf(place.x, place.y, place.z), Distance: this.distance(place), Text: marker.text, Color: marker.color };
+      return { ...this.screenOf(place.x, place.y, place.z), Distance: this.distance(place), Text: marker.text, Color: marker.color, Is_Edge: !!marker.edge };
     });
   }
 
@@ -184,12 +215,20 @@ export class FlightSight {
   }
 
   controls() {
-    return { Is_Open: this.shooter.help, Rows: this.shooter.controlRows().map(([Key, Text]) => ({ Key, Text })) };
+    return { Is_Open: this.shooter.help, Rows: this.shooter.controlRows().map(([Key, Text, Group]) => ({ Key, Text, Group })) };
   }
 
+  // The key of one of the key settings, or of something a pilot can do.
   key(action) {
-    const [first] = keysOf(String(action).toUpperCase()) || [];
-    return first ? keyName(first) : undefined;
+    const { flightKeys } = this.shooter,
+      [first] = keysOf(String(action).toUpperCase());
+    return flightKeys?.keyOf(action) || (first ? keyName(first) : standardKeyOf(action));
+  }
+
+  playSound(name) {
+    if (performance.now() < this.soundAt + SOUND_EVERY) return;
+    this.soundAt = performance.now();
+    this.shooter.sound(String(name || ''));
   }
 
   functions() {
@@ -198,6 +237,11 @@ export class FlightSight {
     return {
       Get_Units: range => this.units(reach(range)),
       Get_Target: () => this.target(),
+      Get_Nose: distance => this.nose(reach(distance)),
+      Get_Contact: (range, pause) => this.contact(reach(range), Math.min(60, Math.max(0.5, +pause || 4.5))),
+      Get_Scene: () => shooter.scenes.state(),
+      Get_Arrival: () => shooter.scenes.arrival(),
+      Play_Sound: name => this.playSound(name),
       Get_Aim: () => ({ X: shooter.aimScreen?.x, Y: shooter.aimScreen?.y, Stick_X: shooter.stick.x, Stick_Y: shooter.stick.y, Has_Pad: shooter.pad.active }),
       Get_Markers: () => this.markers(),
       Get_Value: name => shooter.game.modeDisplay?.values.get(String(name)),

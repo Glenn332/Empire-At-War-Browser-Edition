@@ -1,6 +1,7 @@
 // The HUD of a mod's own while a player flies a craft, for a mode with <Flight_HUD>: a Lua script that draws on every
 // player's own page. Draw_HUD(Pen) runs every frame, for what moves with the view. Draw_Panels(Pen) runs a few times a
-// second onto a picture of its own, for what costs more to draw and changes less. The game's HUD makes room, but for the
+// second onto a picture of its own, for what costs more to draw and changes less. Draw_Scene(Pen) draws over the opening,
+// scenes and the ending, Draw_Arrival(Pen) over the ride through hyperspace. The game's HUD makes room, but for the
 // parts the script keeps (View.Keep_Part), and is back if the script has an error.
 import { CockpitPen } from './cockpitpen.js';
 import { flightObject } from './cockpitscreens.js';
@@ -71,9 +72,29 @@ export class FlightHud {
     return this.isShown && !this.kept.has(part);
   }
 
-  draw(g, width, height) {
+  // Whether the script draws the opening, scenes and the ending itself.
+  get drawsScenes() {
+    return this.runs && this.scripts.defines(this.script, 'Draw_Scene');
+  }
+
+  drawScene(g, width, height) {
+    this.fitTo(g, width, height);
+    this.run('Draw_Scene', this.pen);
+  }
+
+  drawArrival(g, width, height) {
+    if (!this.runs) return;
+    this.fitTo(g, width, height);
+    this.run('Draw_Arrival', this.pen);
+  }
+
+  fitTo(g, width, height) {
     const scale = g.getTransform().a || 1;
     if (this.pen?.context !== g || this.pen.width !== width || this.pen.height !== height || this.pen.scale !== scale) this.fit(g, width, height, scale);
+  }
+
+  draw(g, width, height) {
+    this.fitTo(g, width, height);
     this.drawPanels(performance.now());
     if (!this.runs) return;
     g.save();

@@ -553,7 +553,7 @@ function weaponShotOptions(weapon, muzzle) {
   return { rocketMuzzle: muzzle, range: weapon.proj.num('Projectile_Max_Flight_Distance', weapon.range), damage: weapon.damage };
 }
 
-function shotDamage(proj, override) {
+export function shotDamage(proj, override) {
   const d = override > 0 ? override : proj.num('Projectile_Damage', 5);
   if (d !== 0) return d;
   const blast = proj.num('Projectile_Blast_Area_Damage', 0);
@@ -6353,8 +6353,8 @@ export class World {
       homing,
       turn: proj.num('Max_Rate_Of_Turn', 0) * LOGIC_FPS * DEG,
       scan: proj.num('Projectile_Max_Scan_Range', 0),
-      width: proj.num('Projectile_Width', customRender ? 1 : 3),
-      length: proj.num('Projectile_Length', customRender ? 4 : 10),
+      width: proj.num('Projectile_Width', customRender ? 1 : 3) * (opts?.size || 1),
+      length: proj.num('Projectile_Length', customRender ? 4 : 10) * (opts?.size || 1),
       fx: projectileEffects(proj),
       r: col[0] / 255,
       g: col[1] / 255,

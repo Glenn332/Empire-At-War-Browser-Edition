@@ -9,14 +9,16 @@ import { controlRulesOf } from './controlrules.js';
 import { BoardingNet } from './boardingnet.js';
 import { db } from '../gamedata.js';
 import { NetSession, cleanName } from '../net.js';
-import { Unit, Squad } from './sim.js';
+import { Unit, Squad, shotDamage } from './sim.js';
 import { BattlefrontStream } from './battlefrontstream.js';
 import { SpaceState, allowed as presentationEvent } from './spaceauthority.js';
 import { SpaceRecorder } from './spacerecord.js';
 import { plain, stepRecord } from './spacebattlehooks.js';
 import { SpaceMirror } from './spacemirror.js';
-import { SpaceShooter, VOLLEY, FOOT } from './spaceshooter.js';
+import { SpaceShooter, FIGHTER, VOLLEY, FOOT } from './spaceshooter.js';
 import { refusalText } from './battlefrontresolve.js';
+import { WingOrders } from './wingorders.js';
+import { AlternateBudget } from './alternatefire.js';
 import { CraftDesk, CraftSales } from './craftsales.js';
 import { refreshMods } from './abilities.js';
 import { Hangar, Walker, crewOf } from './hangar.js';
@@ -143,6 +145,13 @@ function launchRules(u) {
   return rules;
 }
 
+// The damage a craft's guns do in a second, without its missiles and bombs.
+function gunRate(rules) {
+  let rate = 0;
+  for (const gun of rules.values()) if (!FIGHTER.isHoming(gun.proj) && !FIGHTER.isBomb(gun.proj)) rate += shotDamage(gun.proj, gun.damage) * gun.rate;
+  return rate;
+}
+
 // A token bucket per projectile and one for all of a player's shots, in battle seconds.
 function spendShot(R, name, gun, now) {
   const buckets = (R.shots ||= new Map()),
@@ -213,6 +222,8 @@ class RemotePilot {
     this.sys = this.me.maxShield > 0 ? 3 : 2;
     this.pow = this.sys === 3 ? [2, 2, 2] : [2, 2];
     this.status = null;
+    this.wingOrders = new WingOrders(this);
+    this.strongShots = new AlternateBudget();
   }
 
   get control() {
@@ -315,6 +326,10 @@ class RemotePilot {
 
   // Wingmen keep station behind and beside the player's craft, and join the player's target.
   wing(u, lead, top, low, slot = -1) {
+    if (controlRulesOf(this.world).values.Wing_Orders) {
+      const mates = Math.max(0, (this.ent?.isSquad ? this.ent.fighters.length : 1) - 1);
+      return this.wingOrders.steer(u, lead, top, low, slot >= 0 ? mates + slot : Math.max(0, (u.member || 1) - 1), Math.max(mates, 1), this.out);
+    }
     const o = this.out,
       i = slot >= 0 ? slot : Math.max(0, (u.member || 1) - 1),
       side = i % 2 ? -1 : 1,
@@ -438,6 +453,12 @@ export class SpaceNet {
   }
 
   // ---- host ----
+
+  showScene(player, scene) {
+    if (this.role !== 'host') return;
+    this.screens?.scene(this.peers, player, scene);
+    this.sales.shelter(scene.length);
+  }
 
   announce(player, text, tone, detail) {
     if (this.role === 'host') this.screens?.announce(this.peers, player, text, tone, detail);
@@ -646,6 +667,7 @@ export class SpaceNet {
       R.pow = m.p.map(v => Math.max(0, Math.min(4, +v || 0)));
       R.applyPower();
     } else if (m.a === 'cm') R.countermeasure();
+    else if (m.a === 'wing') R.wingOrders.take(m.w);
     else if (m.a === 'ab' && typeof m.kind === 'string') {
       const at = T || (Array.isArray(m.p) ? { x: +m.p[0], y: +m.p[1] } : undefined);
       w.useAbility(R.ent, m.kind, !!m.on, at);
@@ -829,8 +851,10 @@ export class SpaceNet {
       w = this.world,
       u = R && R.me;
     if (!u || u.dead || u.id !== m.u || this.boarding.members.has(peer) || typeof m.p !== 'string') return;
-    const gun = launchRules(u).get(m.p);
-    if (!gun || !spendShot(R, m.p, gun, w.time)) return;
+    const guns = launchRules(u),
+      gun = guns.get(m.p),
+      strong = Number.isFinite(m.o?.strong);
+    if (!gun || !(strong || spendShot(R, m.p, gun, w.time))) return;
     let tgt = null;
     if (m.t) tgt = this.find(m.t);
     else if (Array.isArray(m.s) && m.s.length === 3 && m.s.every(Number.isFinite)) tgt = spot(m.s[0], m.s[1], m.s[2]);
@@ -845,6 +869,11 @@ export class SpaceNet {
       opts = { range: Math.min(gun.range * 1.2, Number.isFinite(o.range) && o.range > 0 ? o.range : gun.range) };
     if (Number.isFinite(gun.damage)) opts.damage = Math.min(gun.damage, Number.isFinite(o.damage) && o.damage >= 0 ? o.damage : gun.damage);
     if (Number.isFinite(o.mult) && o.mult > 0) opts.mult = Math.min(1, o.mult);
+    if (strong) {
+      opts.damage = R.strongShots.take(controlRulesOf(w).values, w.time, gunRate(guns), +o.damage);
+      if (!opts.damage) return;
+      opts.size = Math.min(2, Math.max(1, o.strong));
+    }
     this.sales.fired(peer);
     w.launch(gun.proj, u, tgt, th, P[0], P[1], P[2], gun.types.has(m.d) ? m.d : gun.damageType, 0, opts);
   }
@@ -1139,6 +1168,7 @@ export class SpaceNet {
       SS.countermeasure.call(s);
       if (s.cm > was) send('cm');
     };
+    s.wingChanged = () => send('wing', { w: s.wingOrders.rows() });
     s.applyPower = () => {
       SS.applyPower.call(s);
       send('pow', { p: s.pow.slice() });
@@ -1184,6 +1214,7 @@ export class SpaceNet {
     this.session.send(0, { k: 'ss-take', id });
     const s = this.game.spaceShooter;
     if (s && s.pow) this.session.send(0, { k: 'ss-do', a: 'pow', p: s.pow.slice() });
+    if (s?.control.Wing_Orders) s.wingChanged();
   }
 
   forget() {
@@ -1225,7 +1256,7 @@ export class SpaceNet {
       h: hi,
       at: [x, y, z],
       d: damageType,
-      o: opts ? { range: opts.range, damage: opts.damage, mult: opts.mult } : undefined
+      o: opts ? { range: opts.range, damage: opts.damage, mult: opts.mult, strong: opts.alternate ? opts.size : undefined } : undefined
     });
     return true;
   }
@@ -1253,8 +1284,8 @@ export class SpaceNet {
       vy: dy * v,
       vz: dz * v,
       speed: v,
-      width: look.width,
-      length: look.length,
+      width: look.width * (opts?.size || 1),
+      length: look.length * (opts?.size || 1),
       r: look.r,
       g: look.g,
       b: look.b,

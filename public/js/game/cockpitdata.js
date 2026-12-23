@@ -70,7 +70,14 @@ function weaponState({ gun2, ammo, ammoMax, lockT, locked }) {
   };
 }
 
-const powerState = ({ pow, sys }) => ({ Engines: pow[0], Weapons: pow[1], Shields: sys === 3 ? pow[2] : undefined, Most: sys === 3 ? 4 : 3 });
+const powerState = ({ pow, sys, control }) => control.Power_Split &&  ({ Engines: pow[0], Weapons: pow[1], Shields: sys === 3 ? pow[2] : undefined, Most: sys === 3 ? 4 : 3 });
+
+// The heat of the guns in a mode where they run hot; Share is what is left of the wait while they are locked.
+const heatState = ({ control, gunHeat, world }) =>
+  control.Gun_Heat > 0 ? { Share: gunHeat.share(control, world.time), Is_Locked: gunHeat.isLocked(world.time) } : undefined;
+
+// The strong shot of a craft without missiles.
+const strongShotState = ({ alternate }) => (alternate.kind ? { Kind: alternate.kind, Charge: alternate.share, Wait: alternate.wait } : undefined);
 
 export function flightState(shooter, book) {
   const { me, ent, target, sq, score, offers, world } = shooter,
@@ -88,9 +95,9 @@ export function flightState(shooter, book) {
     Is_Inside: !!shooter.cockpit?.isInside,
     Is_Ionized: me.ionUntil > world.time,
     // seconds until countermeasures are ready again, and until the protection of a new craft ends
-    Countermeasures: Math.max(0, shooter.cm || 0),
+    Countermeasures: shooter.control.Countermeasures ? Math.max(0, shooter.cm || 0) : undefined,
     Protected: Math.max(0, (offers?.buyer.safe?.until || 0) - world.time),
-    Power: powerState(shooter),
+    Power: powerState(shooter) || undefined,
     Kills: score.kills,
     Assists: score.assists,
     Deaths: score.deaths,
@@ -101,11 +108,18 @@ export function flightState(shooter, book) {
     Shield: share(me.shield, me.maxShield),
     Has_Shield: me.maxShield > 0,
     Gun_Charge: share(shooter.energy, 1),
-    Can_Fire: shooter.energy >= shooter.shotCost,
+    Can_Fire: shooter.gunsReady,
+    Gun_Heat: heatState(shooter),
+    Strong_Shot: strongShotState(shooter),
     Gun_Range: shooter.guns[0]?.range || 0,
     Weapon: weaponState(shooter),
     Wingmen: Math.max(0, (sq?.fighters.length || 1) - 1),
-    Wingmen_Attack: shooter.wingMode === 'attack',
+    Wingmen_Attack: shooter.control.Wing_Orders ? shooter.wingOrders.order === 'Attack' : shooter.wingMode === 'attack',
+    Wing: shooter.control.Wing_Orders ? { Order: shooter.wingOrders.order, Formation: shooter.wingOrders.formation, Spacing: shooter.wingOrders.spacing } : undefined,
+    Is_Hero: !!me.type.bool('Is_Named_Hero') || !!ent.type.bool('Is_Named_Hero'),
+    Is_Repairing: !!shooter.repairShips.mine,
+    Strain: shooter.feel.strain,
+    Ion: shooter.feel.ion(),
     Abilities: Object.fromEntries((ent.abilities || []).map(ability => [ability.def.kind, !!ability.active])),
     Target: target && !target.dead ? targetState(shooter, book) : undefined
   };

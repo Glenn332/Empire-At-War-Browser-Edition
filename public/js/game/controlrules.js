@@ -41,6 +41,32 @@ export const RULES = {
   Leave_Area_Time: [10, 1, 600],
   // seconds without damage after a bought craft arrives, or until it fires
   Arrival_Protection: [0, 0, 60],
+  // guns that run hot (gunheat.js): seconds of firing until the quickest guns overheat, and until slow guns, ion guns
+  // and those of heroes do (0: as the others); 0 leaves the guns on a charge that refills
+  Gun_Heat: [0, 0, 60],
+  Gun_Heat_Slow: [0, 0, 60],
+  Gun_Heat_Ion: [0, 0, 60],
+  Gun_Heat_Hero: [0, 0, 60],
+  Gun_Cooling: [1.5, 0.1, 60],
+  Gun_Cooling_Delay: [0.35, 0, 10],
+  Gun_Overheat: [2, 0, 60],
+  // one strong shot of all guns for craft without missiles (alternatefire.js), in seconds of ordinary fire; 0: none
+  Linked_Shot: [0, 0, 20],
+  Ion_Shot: [0, 0, 20],
+  Linked_Shot_Heat: [0.35, 0, 1],
+  Shot_Delay: [5, 0.5, 600],
+  Shot_Charge: [1.2, 0, 10],
+  Shot_Least_Charge: [0.35, 0, 1],
+  // switches: orders and formations for wingmen (wingorders.js), power to split, countermeasures, and riding along in a
+  // craft that arrives from hyperspace (flightscene.js)
+  Wing_Orders: [0, 0, 1],
+  Power_Split: [1, 0, 1],
+  Countermeasures: [1, 0, 1],
+  Ride_Arrival: [0, 0, 1],
+  // how much long hard turns shake the view
+  Turn_Strain: [0, 0, 3],
+  // seconds between the end of the battle and the screen with its result
+  Ending_Time: [2.6, 0, 20],
   // the hangar of a station: seconds between launches and before the first, and the pads left for people
   Launch_Delay: [15, 1, 600],
   First_Launch: [3, 0, 600],
@@ -63,6 +89,10 @@ export const POINTS = {
 // to fire from, and craft and warships in space. Ship_Hangar is landing inside a ship and Boarding going further in.
 export const SEATS = ['Take_Over', 'Vehicle', 'Gunner', 'Building', 'Fighter', 'Warship', 'Ship_Hangar', 'Boarding'];
 export const MOST_POINTS = 10000;
+// What a ship that repairs does (repairships.js), as [when the script leaves it out, least, most]: how near its hull a
+// craft has to be, how long without a hit, and the shares of hull and shield and the missiles it gets back each second.
+export const REPAIRS = { Range: [300, 0, 20000], Delay: [5, 0, 600], Hull: [0.1, 0, 10], Shield: [0.1, 0, 10], Weapon: [0, 0, 100] };
+const MOST_REPAIR_SHIPS = 64;
 
 const DEFAULTS = Object.fromEntries(Object.entries(RULES).map(([name, [value]]) => [name, value]));
 
@@ -77,11 +107,15 @@ const numberFor = (name, value) => {
   return value;
 };
 
+const repairsFrom = values => Object.fromEntries(Object.entries(REPAIRS).map(([name, [standard, least, most]]) => [name, Number.isFinite(values?.[name]) ? within(values[name], least, most) : standard]));
+
 export class ControlRules {
   constructor() {
     this.values = DEFAULTS;
     this.points = POINTS;
     this.closed = new Set();
+    // the ships that repair craft near them, by their number in the battle
+    this.repairs = new Map();
     // grows with every change, for the host's page that sends it on
     this.version = 0;
   }
@@ -113,6 +147,16 @@ export class ControlRules {
     return this.points[name.charAt(0) + name.slice(1).toLowerCase()] ?? this.points.Fighter;
   }
 
+  // values: null when the ship no longer repairs
+  setRepairs(id, values) {
+    const repairs = new Map(this.repairs);
+    if (values) repairs.set(id, repairsFrom(values));
+    else repairs.delete(id);
+    if (repairs.size > MOST_REPAIR_SHIPS) throw new Error(`No more than ${MOST_REPAIR_SHIPS} ships can repair`);
+    this.repairs = repairs;
+    this.version++;
+  }
+
   allows(seat) {
     return !this.closed.has(seat);
   }
@@ -140,7 +184,7 @@ export class ControlRules {
   }
 
   netRows() {
-    return { V: this.values, P: this.points, X: [...this.closed] };
+    return { V: this.values, P: this.points, X: [...this.closed], R: [...this.repairs] };
   }
 
   takeNet(rows) {
@@ -150,6 +194,7 @@ export class ControlRules {
     this.values = numbers(DEFAULTS, rows.V, name => RULES[name].slice(1));
     this.points = numbers(POINTS, rows.P, () => [0, MOST_POINTS]);
     this.closed = new Set(Array.isArray(rows.X) ? rows.X.filter(seat => SEATS.includes(seat)) : []);
+    this.repairs = new Map((Array.isArray(rows.R) ? rows.R : []).filter(row => Array.isArray(row) && Number.isInteger(row[0])).slice(0, MOST_REPAIR_SHIPS).map(([id, values]) => [id, repairsFrom(values)]));
     this.version++;
   }
 }
@@ -187,6 +232,12 @@ export function controlObject(scripts) {
     Set_Points: (kind, points) => rules().setPoints(kind, points),
     // whether people may take over such a seat or unit
     Allow: (seat, on) => rules().allow(seat, on !== false),
+    // a ship that repairs and rearms the pilots near it: { Range, Delay, Hull, Shield, Weapon }, or false to stop
+    Set_Repairs: (ship, values) => {
+      const number = ship?.__entity?.id;
+      if (!Number.isInteger(number)) throw new Error('Control.Set_Repairs needs a ship of this battle');
+      rules().setRepairs(number, values === false ? null : values && typeof values === 'object' ? values : {});
+    },
     // the units people play now, of one player or of all
     Get_Units: player =>
       played(scripts)

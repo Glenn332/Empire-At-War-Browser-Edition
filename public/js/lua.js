@@ -788,6 +788,15 @@ export class LuaVM {
     }
     return null;
   }
+  // Whether a script has a function of this name.
+  defines(env, name) {
+    const { lua, L } = this;
+    lua.lua_rawgeti(L, lua.LUA_REGISTRYINDEX, env);
+    lua.lua_getfield(L, -1, this.str(name));
+    const found = lua.lua_type(L, -1) === lua.LUA_TFUNCTION;
+    lua.lua_pop(L, 2);
+    return found;
+  }
   call(env, name, ...args) {
     const { lua, L } = this;
     lua.lua_rawgeti(L, lua.LUA_REGISTRYINDEX, env);

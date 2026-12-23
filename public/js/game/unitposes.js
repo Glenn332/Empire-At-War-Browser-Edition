@@ -75,6 +75,8 @@ export class UnitPoses {
       const values = this.values,
         roll = unit.roll || 0;
       if (first) {
+        // its model may still stand where it was made: a unit that never moves is put in its place once (see present)
+        unit.wasShown = true;
         values[row + PREVIOUS] = unit.x;
         values[row + PREVIOUS + 1] = unit.y;
         values[row + PREVIOUS + 2] = unit.z;
