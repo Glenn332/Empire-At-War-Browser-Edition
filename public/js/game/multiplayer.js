@@ -2443,7 +2443,9 @@ async function openStaging(args) {
     const fighters = players.filter(s => !watchers.includes(s));
     // A starfighter battle starts at once, the host alone if need be: pilots join it from the game list while it is
     // fought (sfnet.js), and a side nobody is on yet has an AI commander.
-    if (starfighter()) for (const t of [0, 1]) if (!fighters.some(s => s.team === t)) fighters.push({ kind: 'medium', team: t });
+    if (starfighter()) {
+      for (const t of [0, 1]) if (!fighters.some(s => s.team === t)) fighters.push({ kind: 'medium', team: t });
+    }
     // hot join: a team the host gave only open slots is played by the computer until players take them
     else if (hotjoinOn())
       for (const s of slots)
