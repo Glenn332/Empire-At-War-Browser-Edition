@@ -760,6 +760,8 @@ export class Renderer {
     this.kites = new LaserBatch(4000, true);
     this.shotModels = new ShotModels(this.scene);
     this.shotFx = [];
+    // the look a mode gives a battle up close (flighteffects.js); null in every other battle
+    this.flightEffects = null;
     // the ship a scene looks at: its engines glow as soon as it is out of hyperspace, before it has come to rest
     this.sceneShip = null;
     this.shotStamp = 0;
@@ -852,6 +854,7 @@ export class Renderer {
   darken(u) {
     if (u.darkHooked) return;
     u.darkHooked = true;
+    const lit = () => !!this.flightEffects?.lights(u);
     const dark = new THREE.Vector4(0, 0, 0, 0);
     u.obj.traverse(o => {
       const m = o.material;
@@ -860,7 +863,7 @@ export class Renderer {
         after = o.onAfterRender;
       o.onBeforeRender = function (...a) {
         before.apply(this, a);
-        if (u.hyper) {
+        if (u.hyper && !lit()) {
           dark.w = Math.max(0, Math.min(1, u.hyper.dark ?? 1));
           this.material.uniforms.tint.value = dark;
           this.material.uniformsNeedUpdate = true;
@@ -1677,8 +1680,9 @@ export class Renderer {
       list.push({ x, y, z, r: Math.max(SPACE_BOLT.blastMin, size * SPACE_BOLT.blastScale), until: performance.now() + SPACE_BOLT.blastTime * 1000 });
       if (list.length > 12) list.shift();
     }
-    if (file && this.fxParticles.state(file) === 'ready') {
-      this.fxParticles.burst(file, x, y, z);
+    const made = !!file && this.fxParticles.state(file) === 'ready';
+    if (made || this.flightEffects?.explosion(x, y, z, size, big)) {
+      if (made) this.fxParticles.burst(file, x, y, z);
       this.spawnParticle(x, y, z, 0, 0, 0, size * 1.2, size * 1.5, 0.22, 1, 0.9, 0.7, 1.1);
       if (big)
         this.rig.shake = Math.min(40, this.rig.shake + size * 0.05 * Math.min(1, 2500 / (Math.hypot(x - this.rig.x, y - this.rig.y) + 1)));
@@ -1792,8 +1796,10 @@ export class Renderer {
     });
   }
 
-  hit(x, y, z, size, file = '', minimumDetail = -1) {
+  // shotName: the kind of shot, for a mode that shows where heavy ones land
+  hit(x, y, z, size, file = '', minimumDetail = -1, shotName = '') {
     if (x === undefined || gfx.particle <= minimumDetail) return;
+    if (this.flightEffects?.strike(x, y, z, shotName, false)) return;
     if (file && this.fxParticles.systems.length < 450 && this.fxParticles.state(file) === 'ready') {
       this.fxParticles.burst(file, x, y, z);
       return;
@@ -1805,8 +1811,9 @@ export class Renderer {
     }
   }
 
-  shieldHit(x, y, z, target, file = '', minimumDetail = -1) {
+  shieldHit(x, y, z, target, file = '', minimumDetail = -1, shotName = '') {
     if (x === undefined || gfx.particle <= minimumDetail) return;
+    if (this.flightEffects?.strike(x, y, z, shotName, true)) return;
     if (file && this.fxParticles.systems.length < 450 && this.fxParticles.state(file) === 'ready') {
       this.fxParticles.burst(file, x, y, z);
       return;
@@ -2021,7 +2028,10 @@ export class Renderer {
       pu.zScale.value = C.num('Laser_Beam_Z_Scale_Factor', 8);
       ku.zScale.value = C.num('Laser_Kite_Z_Scale_Factor', 1.2);
     }
+    const effects = world ? this.flightEffects : null;
+    effects?.begin(world, dt);
     const laser = (p, inv) => {
+      if (effects?.shot(p, inv)) return;
       const L = LaserBatch.lookOf(p.def);
       (L.kite ? kites : pills).add(p.x, p.y, p.z, p.vx * inv, p.vy * inv, p.vz * inv, p.length, p.width, L);
     };
@@ -2108,13 +2118,20 @@ export class Renderer {
         if (!(P._cr ??= P.num('Projectile_Custom_Render', 0)) && !(P._sm ??= P.str('Space_Model_Name'))) continue;
         const inv = p.speed > 0 ? 1 / p.speed : 0;
         const look = this.shotModels.lookOf(p.def);
+        effects?.gunFlash(p, inv, sp, lit);
+        if (look && effects?.isThin(p, look)) {
+          p.fxs = NO_FX;
+          effects.shot(p, inv, true);
+          continue;
+        }
+        const hidden = !!effects && p.missile && effects.missile(p, sp, look);
         if (look) {
           if (p.fxs === null) {
             startShotIdle(p, p.def, look);
             p.fxs = look.proxies.length ? this.startShotFx(p, look) : NO_FX;
           }
           const parts = this.shotModels.partsAt(look, p);
-          if (parts.length) this.shotModels.add(parts, p.def._shotModel.scale, p.x, p.y, p.z, p.vx * inv, p.vy * inv, p.vz * inv);
+          if (parts.length && !hidden) this.shotModels.add(parts, p.def._shotModel.scale, p.x, p.y, p.z, p.vx * inv, p.vy * inv, p.vz * inv);
         } else if (p.missile && p.def.num('Projectile_Custom_Render', 0) > 0) {
           laser(p, inv);
         } else if (p.missile) {
@@ -2201,7 +2218,8 @@ export class Renderer {
           const on = !!u.abilities?.some(s => s.active && s.def.kind === 'DEFEND');
           if (u.shieldMesh.visible !== on) u.shieldMesh.visible = on;
         }
-        if (u.hyper) this.darken(u);
+        if (u.hyper && !effects?.lights(u)) this.darken(u);
+        effects?.unit(u, sp, bolts);
         if (u.engineMeshes.length) {
           const on = !u.hyper && (u.retreatFlight || u.speed > u.maxSpeed * 0.08) && u.engineAlive();
           for (const m of u.engineMeshes) if (m.visible !== on) m.visible = on;
@@ -2298,6 +2316,7 @@ export class Renderer {
     else clearBolts();
     if (pulls.length || this.tractor) (this.tractor ||= new TractorBeams(this.scene)).update(dt || 0, pulls, cam);
     if (superLasers.length || this.superLasers) (this.superLasers ||= new SuperLaserBeams(this.scene)).update(superLasers, cam);
+    effects?.end();
     sp.end();
     bolts.end();
     pills.end();

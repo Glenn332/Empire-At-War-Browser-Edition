@@ -124,10 +124,35 @@ export const TAGS = [
       ['<Cockpits>', 'With `<Direct_Control>` in space: the file with the cockpits players can fly from, from `Data/XML/Cockpits` and without `.xml`. See Cockpits.'],
       ['<Flight_HUD>', 'With `<Direct_Control>` in space: the script that draws your own HUD while a player flies a craft, from `Data/Scripts` and without `.lua`: `Flight_HUD/My_HUD`. See A HUD of your own.'],
       ['<Deploy_Screen>', 'With `<Direct_Control>` in space: the script that draws your own screen where a player chooses a craft, from `Data/Scripts` and without `.lua`: `Deploy_Screen/My_Hangar`. See A deploy screen of your own.'],
+      ['<Battle_Effects>', 'With `<Direct_Control>` in space: explosions, shots, engine glow and other effects of your own. See Effects and music of your own.'],
+      ['<Battle_Music>', 'With `<Direct_Control>` in space: the script that chooses the music, from `Data/Scripts` and without `.lua`: `Battle_Music/My_Music`. See Effects and music of your own.'],
+      ['<Stand_In_Sounds>', 'With `<Direct_Control>` in space: sounds for events that the game or a mod beside yours does not have.'],
       ['<Flight_Keys>', 'With `<Direct_Control>` in space: keys and controller buttons of your own for flying a craft. See Keys of your own.'],
       ['<Fronts>', '`Space Land` makes a battle on land and in space at the same time, like Planetary. The mode gets an entry among the battle types, and the script gets `Fronts`.'],
       ['<Tweaks_Page>', 'A page of settings in the Tweaks menu. A mode can have several.']
     ]
+  },
+  {
+    name: 'Battle_Effects',
+    intro: 'What battles look like up close, in a mode with `<Direct_Control>` in space. Each part is off until you add it. Files are particle files (`.alo`) and textures of your mod, and colours are three numbers from 0 to 1. Lists of words, such as `Shots` and `Types`, are compared with the XML name of the projectile or craft: the first row with a word that is part of the name counts.',
+    rows: [
+      ['Picture', 'The texture shots and streaks are drawn with: four fields, two by two, with the glow of a laser shot, its core, the glow of an ion shot and its core. Shots fly to the top right in it.'],
+      ['<Explosions Small Large Huge Huge_From>', 'For ships and craft whose own data has no explosion, made for a size of 100: `Small`, `Large` for ships, and `Huge` for ships from the size `Huge_From`.'],
+      ['<Strikes Hull Shield>, <Strike Shots Size>', 'Where heavy shots land: the particle files `Hull` and `Shield`. Each `<Strike>` in it names `Shots` and their `Size`. The other shots keep the look of the game.'],
+      ['<Shots Thin_Models>, <Shot Shots Color>', 'The shape of laser and ion shots. `Thin_Models` draws shots whose model is thinner than that as light as well. Each `<Shot>` in it gives `Shots` a `Color`.'],
+      ['<Gun_Flash Size>', 'A flash at the guns of craft, by `Size`.'],
+      ['<Damaged_Craft Smoke Smoke_Below Fire Fire_Below>', 'Trails of damaged craft: the particle file `Smoke` below the hull `Smoke_Below` (0.5 is half), and `Fire` below `Fire_Below`. Made for a craft of size 10.'],
+      ['<Dust Amount>', 'Dust that flies past the pilot, up to an `Amount` of 1000.'],
+      ['<Ion_Lightning>', 'Lightning over what an ion shot has stopped.'],
+      ['<Engine_Glow Size Color>, <Craft Types Color Engines>', 'Light at the engines of the pilot\'s craft, with a flare on boost, by `Size` and `Color`. Each `<Craft>` in it gives `Types` a `Color` or `Engines`: places as `forward left up` with commas between them, such as `"-3 0.5 0"`, for models that do not mark their engines. A place on the left also counts on the right.'],
+      ['<Missile_Glow Size Color Torpedo_Color Hide_Models>', 'Light and a trail on the missiles of craft, by `Size`, `Color` and `Torpedo_Color`. The models of those named in `Hide_Models` are not drawn.'],
+      ['<Hyperspace_Streaks Color>', 'Ships become lines of light as they jump, in `Color`.']
+    ]
+  },
+  {
+    name: 'Stand_In_Sounds',
+    intro: 'Sounds for events nobody has given a sound. An event that has one keeps it.',
+    rows: [['<Sound Event Files Volume Distance Most>', 'The name of the `Event`, its `Files` (one is picked each time), the `Volume` from 0 to 100, the `Distance` it is heard at in full, and the `Most` that play at once.']]
   },
   {
     name: 'Flight_Keys',
@@ -270,6 +295,13 @@ export const CALLBACKS = [
       ['On_Press(name)', 'The player clicked or tapped a place you marked with `Pen.Mark_Area`.'],
       ['On_Key(code)', 'A key or a button of the controller, by the names Keys of your own uses. The left stick counts as `Pad_Up`, `Pad_Down`, `Pad_Left` and `Pad_Right`. Return true when you used it, or the game does what it always does with the key.'],
       ['On_Wheel(steps)', 'The mouse wheel turned: 1 is down and -1 is up. All of these run on the computer of the player and have `Deploy_Screen` and nothing else of the battle. After an error the deploy screen of the game is back.']
+    ]
+  },
+  {
+    title: 'With Battle_Music',
+    rows: [
+      ['Update_Music()', 'Twice a second, on the computer of each player. Decide here what plays. The script has `Music` and nothing else of the battle. After an error the music of the game is back.'],
+      ['On_Resume()', 'The music was stopped by a pause or a movie. Play something again here.']
     ]
   },
   {
@@ -536,6 +568,21 @@ export const OBJECTS = [
         ['Abilities', 'A list of tables with `Kind` and `Name`.']
       ]
     }
+  },
+  {
+    name: 'Music',
+    needs: 'Battle_Music',
+    intro: 'The music each player hears, for a script of `<Battle_Music>`. It plays the files of the game and of the mods that are on.',
+    rows: [
+      ['Play(files, options)', 'Plays a list of files one after another, over and over. `Once = true` plays only the first of them that is there, one time. `Fade` is the seconds in which it comes up. Files nobody has are left out. Returns false when none is there.'],
+      ['Stop()', 'Silence.'],
+      ['Is_Playing()', 'Whether something plays.'],
+      ['Get_Files(faction, kind)', 'The files a faction has for space battles in its XML: `"Battle"`, `"Ambient"`, `"Win"` or `"Lose"`.'],
+      ['Get_State()', 'A table with `Time`, `Faction` of the player, `Is_Choosing` (on the deploy screen), `Is_Flying`, `Fought` (seconds since the side of the player last fought, or nil) and `Is_Over`.'],
+      ['Get_Value(name)', 'A value your battle script gave with `HUD.Set_Value`, or nil.'],
+      ['Remember(name, text)', 'Keeps a text for the battles that follow, until the browser tab is closed.'],
+      ['Recall(name)', 'What was kept, or nil.']
+    ]
   },
   {
     name: 'Pen',
@@ -1319,6 +1366,38 @@ function Draw_Panels(Pen)
 	if wave then
 		Pen.Write("Wave " .. wave, 0, -16, 16)
 	end
+end`
+  },
+  'battle-effects': {
+    title: 'Data/XML/Modes/My_Mode.xml',
+    code: `<Battle_Effects Picture="My_Shots.tga">
+	<Explosions Small="P_My_Blast" Large="P_My_Blast_Large" />
+	<Shots>
+		<Shot Shots="GREEN" Color="0.25 1 0.3" />
+	</Shots>
+	<Damaged_Craft Smoke="P_My_Smoke" Smoke_Below="0.5" />
+	<Engine_Glow Color="0.6 0.9 1">
+		<Craft Types="X-WING" Color="1 0.56 0.62" />
+		<Craft Types="TIE_FIGHTER" Engines="-3 0.5 0" />
+	</Engine_Glow>
+</Battle_Effects>
+<Battle_Music>Battle_Music/My_Music</Battle_Music>`
+  },
+  'battle-music': {
+    title: 'Data/Scripts/Battle_Music/My_Music.lua',
+    code: `local part
+
+function Update_Music()
+	local state = Music.Get_State()
+	local wanted = state.Is_Choosing and "Ambient" or "Battle"
+	if wanted ~= part then
+		part = wanted
+		Music.Play(Music.Get_Files(state.Faction, wanted), { Fade = 2 })
+	end
+end
+
+function On_Resume()
+	part = nil
 end`
   },
   'deploy-screen': {

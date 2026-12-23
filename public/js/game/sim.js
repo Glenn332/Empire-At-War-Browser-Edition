@@ -6972,11 +6972,11 @@ export class World {
     const effects = shot.fx;
     if (this.viewerSees(target)) {
       if (absorbed) {
-        if (effects.shield) this.fx.shieldHit(x, y, z, target, effects.shield, effects.shieldDetail);
+        if (effects.shield) this.fx.shieldHit(x, y, z, target, effects.shield, effects.shieldDetail, shot.def.name);
       } else {
         const armored = reduced && effects.armored;
         const file = armored || effects.hit;
-        if (file) this.fx.hit(x, y, z, Math.min(40, 6 + shot.damage * (armor ?? 1) * 0.5), file, armored ? effects.armoredDetail : effects.hitDetail);
+        if (file) this.fx.hit(x, y, z, Math.min(40, 6 + shot.damage * (armor ?? 1) * 0.5), file, armored ? effects.armoredDetail : effects.hitDetail, shot.def.name);
       }
       const extra = absorbed
         ? (target.type._shieldHits ??= target.type.list('Shield_Hit_Particles').map(particleFile))

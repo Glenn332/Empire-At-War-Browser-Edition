@@ -1,0 +1,89 @@
+// What a mode's battles look like up close, from <Battle_Effects> in its XML: which of the mod's particle files and
+// pictures take the place of the plain ones, and what is drawn besides. flighteffects.js draws them. Everything is off
+// until the mode asks for it.
+const words = text => (text || '').toUpperCase().split(/[\s,|]+/).filter(Boolean);
+const number = (node, name, fallback, least = 0) => {
+  const value = parseFloat(node.attrs[name]);
+  return Number.isFinite(value) ? Math.max(least, value) : fallback;
+};
+const file = (node, name) => (node.attrs[name] || '').trim();
+
+function color(node, name, fallback) {
+  const parts = (node.attrs[name] || '').trim().split(/[\s,]+/).map(parseFloat);
+  return parts.length === 3 && parts.every(Number.isFinite) ? parts : fallback;
+}
+
+// "-6.5 1 0, -3 0 0": the engines on the left and in the middle, each on the left with its match on the right.
+const places = text =>
+  (text || '')
+    .split(',')
+    .map(place => place.trim().split(/\s+/).map(Number))
+    .filter(place => place.length === 3 && place.every(Number.isFinite))
+    .flatMap(([x, y, z]) => (y ? [{ x, y, z }, { x, y: -y, z }] : [{ x, y, z }]));
+
+const READERS = {
+  // for ships and craft whose own data has no explosion
+  Explosions: node => ({
+    small: file(node, 'Small'),
+    large: file(node, 'Large') || file(node, 'Small'),
+    huge: file(node, 'Huge') || file(node, 'Large') || file(node, 'Small'),
+    hugeFrom: number(node, 'Huge_From', Infinity)
+  }),
+  // where heavy shots land
+  Strikes: node => ({
+    hull: file(node, 'Hull'),
+    shield: file(node, 'Shield'),
+    shots: node.all('Strike').map(row => ({ words: words(row.attrs.Shots), size: number(row, 'Size', 1, 0.1) }))
+  }),
+  Shots: node => ({
+    thinModels: number(node, 'Thin_Models', 0),
+    colors: node.all('Shot').map(row => ({ words: words(row.attrs.Shots), color: color(row, 'Color', null) })).filter(row => row.color)
+  }),
+  Gun_Flash: node => ({ size: number(node, 'Size', 3) }),
+  Damaged_Craft: node => ({
+    smoke: file(node, 'Smoke'),
+    smokeBelow: number(node, 'Smoke_Below', 0.5),
+    fire: file(node, 'Fire'),
+    fireBelow: number(node, 'Fire_Below', 0.25)
+  }),
+  Dust: node => ({ amount: Math.min(1000, number(node, 'Amount', 300)) }),
+  Ion_Lightning: () => ({}),
+  Engine_Glow: node => ({
+    size: number(node, 'Size', 1),
+    color: color(node, 'Color', [0.65, 0.9, 1]),
+    craft: node.all('Craft').map(row => ({ words: words(row.attrs.Types), color: color(row, 'Color', null), engines: places(row.attrs.Engines) }))
+  }),
+  Missile_Glow: node => ({
+    size: number(node, 'Size', 21),
+    missile: color(node, 'Color', [1, 0.7, 0.35]),
+    torpedo: color(node, 'Torpedo_Color', [0.45, 0.65, 1]),
+    hidden: words(node.attrs.Hide_Models)
+  }),
+  Hyperspace_Streaks: node => ({ color: color(node, 'Color', [0.42, 0.5, 0.66]) })
+};
+export const EFFECT_KINDS = Object.keys(READERS);
+
+export function readBattleEffects(node) {
+  if (!node) return null;
+  const effects = { picture: file(node, 'Picture') };
+  for (const kind of EFFECT_KINDS) {
+    const child = node.child(kind);
+    if (child) effects[kind] = READERS[kind](child);
+  }
+  return effects;
+}
+
+// The first row whose words the name holds.
+export const rowFor = (rows, name) => rows.find(row => row.words.some(word => name.includes(word)));
+
+// Sounds of the mode's own for events the game or the mods beside it do not have, from <Stand_In_Sounds>.
+export const readStandIns = node =>
+  (node?.all('Sound') || [])
+    .map(row => ({
+      event: (row.attrs.Event || '').trim().toUpperCase(),
+      files: (row.attrs.Files || '').trim(),
+      volume: number(row, 'Volume', 80),
+      distance: number(row, 'Distance', 400),
+      most: number(row, 'Most', 3, 1)
+    }))
+    .filter(sound => sound.event && sound.files);

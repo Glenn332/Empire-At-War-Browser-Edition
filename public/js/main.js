@@ -2037,7 +2037,7 @@ class Game {
       notice = tacticalAnnouncement(this.world, human, winner);
     if (!suppress && notice.sound) audio.play(human.faction.str(notice.sound));
     const ev = db.music.get(human.faction.str(notice.music).toUpperCase());
-    if (ev) audio.setPlaylist(ev.list('Files'), true, true);
+    if (ev && !this.spaceShooter?.music?.runs) audio.setPlaylist(ev.list('Files'), true, true);
     if (!suppress && notice.text) this.superweaponHUD?.victory(notice.text, notice.ally);
   }
 
@@ -2062,7 +2062,7 @@ class Game {
 
   resumeModeMusic() {
     const m = this.music;
-    if (!m) return;
+    if (!m || this.spaceShooter?.music?.resume()) return;
     const mode = m.mode || 'ambient';
     m.mode = '';
     this.setMusic(mode);
@@ -2077,6 +2077,7 @@ class Game {
   }
 
   updateMusic() {
+    if (this.spaceShooter?.music?.step(performance.now())) return;
     const m = this.music,
       w = this.world;
     if (!m || this.over || this.victoryNotified || this.setup.attract || w.tacticalSuperweapons?.disableDepth) return;

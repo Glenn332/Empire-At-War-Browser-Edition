@@ -481,6 +481,7 @@
           <li><a href="#flight-hud">A HUD of your own</a></li>
           <li><a href="#flight-keys">Keys of your own</a></li>
           <li><a href="#deploy-screen">A deploy screen of your own</a></li>
+          <li><a href="#effects-and-music">Effects and music of your own</a></li>
           <li><a href="#examples">Downloads</a></li>
           <li><a href="#good-to-know">Good to know</a></li>
         </ul>
@@ -769,6 +770,28 @@
           <p>
             The screen gives way to scenes and comes back after them. If your script has an error, the screen of the game comes back and the
             error is in the console.
+          </p>
+        </section>
+
+        <section id="effects-and-music">
+          <h2>Effects and music of your own</h2>
+          <p>
+            A space mode with <code>&lt;Direct_Control&gt;</code> can change how battles look and sound for its pilots. The rest of the game
+            keeps its own look and music. Add the parts you want to the XML of your mode:
+          </p>
+          <div data-snippet="battle-effects"></div>
+          <p>
+            The effects are particle files and textures in the <code>Data/Art</code> folder of your mod. They are only drawn, so they never
+            change who hits what, and each player's computer draws its own. A part you leave out stays as it is in the game.
+          </p>
+          <p>
+            The music is chosen by a script. It can play every music file of the game and of the mods that are on, and files in the
+            <code>Data/Audio/Music</code> folder of your own mod:
+          </p>
+          <div data-snippet="battle-music"></div>
+          <p>
+            To let the music follow the battle, give values to it from your battle script with <code>HUD.Set_Value</code>, such as which Hero
+            has arrived, and read them with <code>Music.Get_Value</code>.
           </p>
         </section>
 

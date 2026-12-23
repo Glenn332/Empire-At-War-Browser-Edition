@@ -726,6 +726,10 @@ export class SpaceShooter {
     this.cockpit = null;
     // the HUD of a mod's own, in a mode that has one (flighthud.js), and what was announced lately for it to show
     this.flightHud = null;
+    // the look, the music and the sounds of a mode's own (flighteffects.js, battlemusic.js, standinsounds.js)
+    this.effects = null;
+    this.music = null;
+    this.removeStandIns = null;
     // the deploy screen of a mode's own (deployscreen.js)
     this.deployScreen = null;
     this.news = [];
@@ -772,6 +776,9 @@ export class SpaceShooter {
     this.loadCockpits().catch(error => console.warn(`Cockpits: ${error.message}`));
     this.loadFlightHud().catch(error => console.warn(`Flight HUD: ${error.message}`));
     this.loadDeployScreen().catch(error => console.warn(`Deploy screen: ${error.message}`));
+    this.loadEffects().catch(error => console.warn(`Battle effects: ${error.message}`));
+    this.loadMusic().catch(error => console.warn(`Battle music: ${error.message}`));
+    this.loadStandIns().catch(error => console.warn(`Stand-in sounds: ${error.message}`));
     modesWith('flightKeys', this.game.setup).then(([mode]) => { this.flightKeys = mode?.flightKeys || null; });
     this.startIntro();
   }
@@ -803,6 +810,28 @@ export class SpaceShooter {
     this.deployScreen = screen;
     // nothing is chosen until the player does
     this.pick = null;
+  }
+
+  async loadEffects() {
+    const mode = (await modesWith('battleEffects', this.game.setup))[0];
+    if (!mode) return;
+    const { FlightEffects } = await import('./flighteffects.js');
+    if (!this.disposed) this.r.flightEffects = this.effects = new FlightEffects(this.r, mode.battleEffects, this);
+  }
+
+  async loadMusic() {
+    const mode = (await modesWith('battleMusic', this.game.setup))[0];
+    if (!mode) return;
+    const { BattleMusic } = await import('./battlemusic.js'),
+      music = await BattleMusic.create(this.game, this, mode);
+    if (!this.disposed) this.music = music;
+  }
+
+  async loadStandIns() {
+    const sounds = (await modesWith('standIns', this.game.setup)).flatMap(mode => mode.standIns);
+    if (!sounds.length) return;
+    const { addStandIns } = await import('./standinsounds.js');
+    if (!this.disposed) this.removeStandIns = addStandIns(sounds);
   }
 
   get respawnDelayMs() {
@@ -6516,6 +6545,9 @@ export class SpaceShooter {
     this.disposed = true;
     this.cockpit?.dispose();
     this.deployScreen?.dispose();
+    if (this.effects && this.r.flightEffects === this.effects) this.r.flightEffects = null;
+    this.effects?.dispose();
+    this.removeStandIns?.();
     this.calm(null);
     this.capitalBays.dispose();
     this.ov.dispose();

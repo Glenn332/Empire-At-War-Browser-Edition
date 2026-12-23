@@ -712,15 +712,15 @@ export class Audio {
     return this.play(name, x, y);
   }
 
-  // xfade (seconds): the old track fades out and the new one fades in over that time.
-  setPlaylist(files, fade = false, once = false, xfade = 0) {
+  // xfade (seconds): the old track fades out and the new one fades in over that time. first: the track to begin with.
+  setPlaylist(files, fade = false, once = false, xfade = 0, first = Math.floor(Math.random() * Math.max(1, files.length))) {
     this.musicMode = -1;
     this.musicEvent = null;
     this.musicGain = 1;
     this.fadeIn = this.fadeOut = Math.max(0, xfade);
     this.playlist = files.slice();
     this.once = once;
-    this.playIndex = Math.floor(Math.random() * Math.max(1, files.length));
+    this.playIndex = first;
     this.nextTrack(fade);
   }
 

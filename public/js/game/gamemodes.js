@@ -5,6 +5,7 @@ import { fetchText, shippedWith, simulationFiles } from '../vfs.js';
 import { embeddedOn } from '../embedded.js';
 import { parseXML } from '../xml.js';
 import { readFlightKeys } from './flightkeys.js';
+import { readBattleEffects, readStandIns } from './battleeffects.js';
 import { combinedRules, readBattleRules, readMapRules } from './battlerules.js';
 
 const STORE = 'swr-mode-settings';
@@ -124,6 +125,12 @@ export function readGameModes(text) {
       deployScreen: node.val('Deploy_Screen').trim(),
       // the keys of its own for its pilots (flightkeys.js)
       flightKeys: readFlightKeys(node.child('Flight_Keys')),
+      // how shots, blasts, engines and jumps look up close (flighteffects.js)
+      battleEffects: readBattleEffects(node.child('Battle_Effects')),
+      // the script that chooses the music (battlemusic.js)
+      battleMusic: node.val('Battle_Music').trim(),
+      // sounds for events the game or the mods beside it do not have (standinsounds.js)
+      standIns: readStandIns(node.child('Stand_In_Sounds')),
       // the shortest side a space map needs for it; smaller ones are not offered
       smallestMap: parseFloat(node.val('Smallest_Map')) || 0,
       // changes units, teams and the map while the battle runs, so the battle runs on the page (see battleeditor.js)
@@ -237,8 +244,8 @@ export const DEFAULT_CONTROL = 'BATTLEFRONT';
 export const withFrontRules = setup => withRules(setup, 'fronts', setup.frontRules || DEFAULT_FRONTS);
 export const withControlRules = setup => withRules(setup, 'control', setup.controlRules || DEFAULT_CONTROL);
 
-// The modes of a battle in space with something of their own for its pilots: `cockpits`, `flightHud`, `deployScreen` or
-// `flightKeys`.
+// The modes of a battle in space with something of their own for its pilots: `cockpits`, `flightHud`, `deployScreen`,
+// `flightKeys`, `battleEffects` or `battleMusic`.
 export async function modesWith(part, setup) {
   const chosen = new Set((await withControlRules(setup || {})).map(entry => entry.id));
   return (await gameModes()).filter(mode => mode.control && mode[part] && chosen.has(mode.id));

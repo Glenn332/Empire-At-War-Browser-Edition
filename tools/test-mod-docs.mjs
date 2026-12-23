@@ -53,7 +53,10 @@ same(pen.rows.map(nameOf), ['Get_Cockpit', 'Get_Mesh', 'Mark_Area', ...functions
 same(view.rows.map(nameOf), functionsOf(new FlightHud({}, 'NONE', await loadFengari(), new Map()).view), 'View');
 same(deployScreen.rows.map(nameOf), functionsOf(DeployScreen.prototype.object.call({ shooter: {} })), 'Deploy_Screen');
 same(view.fields.rows.flatMap(([names]) => names.split(', ')), FLIGHT_PARTS, 'the parts of the HUD');
-for (const object of docs.OBJECTS.filter(object => ![galaxyObject, typesObject, deployment, descriptions, flight, pen, view, deployScreen].includes(object))) {
+const { BattleMusic } = await import('../public/js/game/battlemusic.js');
+const music = docs.OBJECTS.find(object => object.name === 'Music');
+same(music.rows.map(nameOf), functionsOf(BattleMusic.prototype.object.call({})), 'Music');
+for (const object of docs.OBJECTS.filter(object => ![music, galaxyObject, typesObject, deployment, descriptions, flight, pen, view, deployScreen].includes(object))) {
   const real = objectsWith(TAG_OF[object.needs])[object.name];
   assert(real, `${object.name} is there with ${object.needs || 'every mode'}`);
   assert(!object.needs || object.id || !objectsWith({})[object.name], `${object.name} needs ${object.needs}`);
@@ -83,7 +86,7 @@ for (const row of docs.PLANET_FUNCTIONS) assert(planetPart.includes(`${nameOf(ro
 const callers = ['modehost.js', 'battleeditor.js', 'groundcommand.js', 'spacefleet.js', 'galaxyscripts.js', 'galacticstory.js', 'galactic.js', 'deployment.js', 'descriptionhost.js'].map(source).join('\n');
 same(
   docs.CALLBACKS.flatMap(group => group.rows.map(nameOf)),
-  ['Definitions', 'Draw_Screen', ...found(source('flighthud.js') + source('deployscreen.js'), /'(Draw_\w+)'/g), ...found(source('deployscreen.js'), /'(On_[A-Z]\w+)'/g), ...found(callers, /'(On_[A-Z]\w+)'/g)],
+  ['Definitions', 'Draw_Screen', ...found(source('battlemusic.js'), /call\('(\w+)'/g), ...found(source('flighthud.js') + source('deployscreen.js'), /'(Draw_\w+)'/g), ...found(source('deployscreen.js'), /'(On_[A-Z]\w+)'/g), ...found(callers, /'(On_[A-Z]\w+)'/g)],
   'the callbacks'
 );
 
@@ -93,6 +96,7 @@ for (const tag of docs.TAGS) assert(tag.intro, `${tag.name} has an introduction`
 const words = docs.TAGS.flatMap(tag => [tag.name, ...tag.rows.flatMap(([code]) => found(code.replace(/"[^"]*"/g, ''), /([A-Z][A-Za-z_]+)/g))]);
 const cockpits = source('cockpitfiles.js');
 const flightKeys = source('flightkeys.js');
+const effects = source('battleeffects.js');
 const ruleReaders = ['battlerules.js', 'shieldsides.js'].map(source).join('\n');
 const read = [
   ...[...ruleReaders.matchAll(/const (?:MAP_)?READERS = \{([^}]*)\}/g)].flatMap(([, readers]) => found(readers, /([A-Z]\w+):/g)),
@@ -105,6 +109,10 @@ const read = [
   ...found(parser, /(?:numberOf|amount)\(\w+, '([A-Z]\w+)'/g),
   ...found(flightKeys, /attrs\.([A-Z]\w+)/g),
   ...found(flightKeys, /all\('([A-Z]\w+)'/g),
+  ...found(effects, /^  ([A-Z]\w+): (?:node|\(\)) =>/gm),
+  ...found(effects, /attrs\.([A-Z]\w+)/g),
+  ...found(effects, /(?:child|all)\('([A-Z]\w+)'/g),
+  ...found(effects, /(?:number|file|color)\(\w+, '([A-Z]\w+)'/g),
   ...found(cockpits, /attrs\.([A-Z]\w+)/g),
   ...found(cockpits, /(?:val|child|all)\('([A-Z]\w+)'/g),
   ...found(cockpits, /number\(\w+, '([A-Z]\w+)'/g)

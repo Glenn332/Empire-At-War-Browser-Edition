@@ -1006,6 +1006,11 @@ const GROUPS = [
         'Our own extension. A space mode of a mod with Direct_Control can ask for guns that overheat, a charged shot for craft without missiles, wing orders with three formations and spacings, ships that repair and rearm the pilots near them, a ride through hyperspace, scenes with bars and a title, a longer ending, a deploy screen drawn by its own Lua, a number of missiles for each craft, and keys and controller buttons of its own. It can take away the power split and countermeasures. Its HUD gets to know of ion hits, hard turns and new contacts. All of it is off until a mod asks, so Battlefront plays as before. The host decides damage, repairs and scenes in multiplayer.'
       ],
       [
+        'Effects and music from mods',
+        P,
+        'Our own extension. A space mode of a mod with Direct_Control can bring particle files and pictures for explosions, heavy hits, shots, gun flashes, damaged craft, dust, ion hits, engines, missiles and jumps. A Lua script of its own can choose the music from the files of the game and its mods, and it can bring sounds for events that have none. All of it runs on the computer of each player and changes nothing in the battle. It is off until a mod asks, and the modules are not loaded before that. After an error in the script the music of the game is back.'
+      ],
+      [
         'Fleets brought in by a mode of a mod',
         P,
         'Our own extension. A battle script can clear the map, bring in ships with their own strength, speed and place through the object Fleet, fly them on straight courses at any height, let them leave by hyperspace, keep weapons from destroying them, choose the craft of a side and where they arrive, and offer craft for points on the deploy screen. Without such a script a battle has its usual fleets. In multiplayer every player buys with the points they earned, which the host counts, and a limit counts for the whole side.'
