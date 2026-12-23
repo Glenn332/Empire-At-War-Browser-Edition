@@ -1139,6 +1139,7 @@ export class Unit {
     this.scriptNoAI = undefined;
     this.scriptSelectable = undefined;
     this.noGarrison = undefined;
+    this.scriptOrders = false; // brought in by a mode's script, which alone gives it orders (fleetscript.js)
     this.suspended = undefined;
     this.course = null;
     this.restricted = null;

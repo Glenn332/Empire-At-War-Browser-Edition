@@ -541,6 +541,20 @@ export const OBJECTS = [
     ]
   },
   {
+    name: 'Fleet',
+    needs: 'Direct_Control',
+    intro: 'Space battles whose ships the script brings in by itself. Without a call to it a battle has its usual fleets.',
+    rows: [
+      ['Get_Area()', 'The edges of the battle as `Left`, `Right`, `Bottom` and `Top`.'],
+      ['Clear_Map()', 'Removes everything the map and the sides placed, except nebulas, ion storms and asteroid fields. Nobody loses by it. Call it in `On_Battle_Start`.'],
+      ['Prepare(types)', 'Loads unit types ahead, so the first one does not arrive late.'],
+      ['Bring_In(type, player, position, options)', 'Brings in a ship or squadron and returns it. Options: `Facing` in degrees, `Health`, `Shield`, `Speed` and `Turning` (shares of its own), `Height`, `Invulnerable`, `Targetable`, `Launches` for its own squadrons, and `Jump = false` to skip hyperspace. A ship takes orders from the script alone.'],
+      ['Set_Craft(player, types)', 'The squadrons the player\'s side is sent, in place of those of its fleet.'],
+      ['Set_Arrival(player, position, facing, spread)', 'Where those squadrons come in, and how far apart.'],
+      ['Get_Size(type)', 'How many craft a squadron type has.']
+    ]
+  },
+  {
     name: 'Hangars',
     needs: 'Direct_Control',
     intro: 'The hangar of a station in a space battle.',
@@ -566,6 +580,7 @@ export const OBJECTS = [
     rows: [
       ['Set_Label(name, text)', 'Changes a text of the screen.'],
       ['Set_Tips(list)', 'The tips shown while a player waits. `{points}` becomes the points for a hero.'],
+      ['Set_Craft(player, list)', 'Craft the player can choose, in place of those already in the battle. A row has `Type`, `Name`, `Role`, `Text`, `Section`, `Price` in points, `Most` in the battle at once, `Group` to share that number with other rows, and `Wait` in seconds after a loss.'],
       ['Set_Sections(list)', 'The kinds of cards in their order, as `{ "Fighter", "Fighters" }` rows with a heading. A kind you leave out is not offered.'],
       ['Describe(kind, text)', 'What the screen says about a kind of card, or about the role of a soldier.']
     ]
@@ -772,12 +787,14 @@ export const RULE_GROUPS = [
       Fighter_Damage_Taken: 'The share of the damage a fighter flown by a person takes.',
       Ship_Damage_Taken: 'The same for a warship.',
       Dogfight_Damage_Taken: 'How much more a fighter takes from another fighter.',
+      Computer_Dogfight_Damage: 'The share of their usual damage computer pilots do to the craft of other computer pilots. Lower makes dogfights last longer.',
       Boost_Speed: 'Speed while boosting, times the normal speed.',
       Boost_Drain: 'The share of the boost used each second.',
       Boost_Refill: 'The share that comes back each second.',
       Countermeasure_Delay: 'Seconds between two countermeasures.',
       Volley_Delay: 'Seconds between two full volleys of a warship.',
-      Leave_Area_Time: 'Seconds to turn back at the edge of the battle.'
+      Leave_Area_Time: 'Seconds to turn back at the edge of the battle.',
+      Arrival_Protection: 'Seconds without damage after a craft from `Deploy.Set_Craft` arrives, or until its pilot fires.'
     }
   },
   {

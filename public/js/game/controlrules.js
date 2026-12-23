@@ -31,12 +31,16 @@ export const RULES = {
   Fighter_Damage_Taken: [0.45, 0, 20],
   Ship_Damage_Taken: [0.7, 0, 20],
   Dogfight_Damage_Taken: [2, 0, 20],
+  // the share of their usual damage computer pilots do to each other's craft
+  Computer_Dogfight_Damage: [1, 0, 20],
   Boost_Speed: [1.75, 1, 3],
   Boost_Drain: [0.34, 0, 10],
   Boost_Refill: [0.13, 0, 10],
   Countermeasure_Delay: [16, 0, 600],
   Volley_Delay: [22, 2, 600],
   Leave_Area_Time: [10, 1, 600],
+  // seconds without damage after a bought craft arrives, or until it fires
+  Arrival_Protection: [0, 0, 60],
   // the hangar of a station: seconds between launches and before the first, and the pads left for people
   Launch_Delay: [15, 1, 600],
   First_Launch: [3, 0, 600],
@@ -126,6 +130,7 @@ export class ControlRules {
   // Whether a person may fly this squadron, warship, gunner seat or the next craft of a hangar.
   allowsCraft(craft) {
     if (craft.isSeat) return this.allows('Gunner');
+    if (craft.isOffer) return true;
     return this.allows(craft.isHangar || craft.isSquad || craft.isFighter ? 'Fighter' : 'Warship');
   }
 

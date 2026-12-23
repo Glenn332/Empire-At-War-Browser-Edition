@@ -155,6 +155,14 @@ export function deployObject(scripts) {
         const [section, heading] = listOf(row);
         return [nameIn(SECTIONS, section, 'section'), textOf(heading)];
       })),
+    // the craft a player's team can buy with points and fly in, as rows with Type, Name, Role, Text, Section, Price, and
+    // for the ones it may only have a few of, Most, Group and Wait (craftoffers.js)
+    Set_Craft: (player, rows) => {
+      const { spaceShooter } = scripts.game;
+      if (!spaceShooter) throw new Error('Deploy.Set_Craft needs a battle in space with Direct_Control');
+      if (!player?.__player) throw new Error('Deploy.Set_Craft needs a player of this battle');
+      spaceShooter.offers.set(player.__player.team, listOf(rows).slice(0, MOST));
+    },
     // what the screen says about a card, by the role of a soldier or by its kind
     Describe: (kind, text) => screens().set('kinds', { ...screens().kinds, [String(kind).toLowerCase()]: textOf(text) }),
     __missing: scripts.absent('Deploy')

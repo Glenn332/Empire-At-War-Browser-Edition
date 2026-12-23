@@ -1,0 +1,107 @@
+// The Lua object Fleet and the craft a script offers on the deploy screen: a mode that clears the map, brings its own
+// ships in, says which craft fly and where they arrive, and lets the player buy a craft with points.
+import assert from 'node:assert/strict';
+import { serveMods } from './front-rules.mjs';
+
+serveMods(new Map([
+  ['DATA\\XML\\MODES\\DUEL.XML', '<Game_Modes><Game_Mode Name="Duel"><Lua_Script>Modes/Duel</Lua_Script><Direct_Control>Yes</Direct_Control></Game_Mode></Game_Modes>'],
+  ['DATA\\SCRIPTS\\MODES\\DUEL.LUA', `
+function On_Battle_Start()
+  local one = Battle.Get_Players()[1]
+  Fleet.Clear_Map()
+  Fleet.Set_Craft(one, { "Dart" })
+  Fleet.Set_Arrival(one, Create_Position(-500, 0, 0), 90, 0)
+  Fleet.Bring_In("Cutter", one, Create_Position(100, 50, 0), { Facing = 180, Health = 900, Shield = 300, Speed = 0.5, Turning = 0.5, Height = 40, Launches = false, Targetable = false })
+  Deploy.Set_Craft(one, { { Type = "Dart", Name = "Dart", Role = "Fighter", Price = 100, Section = "Fighter", Most = 1, Wait = 60 }, { Type = "Unknown" } })
+end`]
+]));
+const { db } = await import('../public/js/gamedata.js');
+const { ScriptHost } = await import('../public/js/game/scripts.js');
+const { ModeHost } = await import('../public/js/game/modehost.js');
+const { ForceRules } = await import('../public/js/game/forcerules.js');
+const { ControlScreens } = await import('../public/js/game/controlscreens.js');
+const { ControlRules } = await import('../public/js/game/controlrules.js');
+const { SpaceDirector } = await import('../public/js/game/spacefleet.js');
+const { CraftOffers } = await import('../public/js/game/craftoffers.js');
+
+const typeNamed = (name, scenery = '') => ({ name, bool: tag => tag === scenery, str: () => '', num: (tag, usual) => usual, list: () => [], sub: () => [], has: () => false, behaviors: () => new Set(), categories: () => new Set() });
+const types = new Map(['Dart', 'Cutter'].map(name => [name, typeNamed(name)]));
+db.type = name => types.get(name);
+
+const teams = [0, 1].map(id => ({ id, players: [], defeated: false, station: {} }));
+const players = teams.map((team, id) => ({ id, team, factionName: 'SIDE' + id, faction: { name: 'SIDE' + id }, upgrades: new Set() }));
+const removed = [];
+const makeUnit = (type, player, x, y, heading) => ({
+  type, player, x, y, z: 0, heading, id: 9, isMobile: true, hardpoints: [], maxHealth: 100, health: 100, maxShield: 50, shield: 50, maxSpeed: 10, accel: 4, turnRate: 2, sizeClass: 'FRIGATE',
+  rescaleHealth(factor) { this.maxHealth *= factor; }, syncObj() {}
+});
+const station = makeUnit(typeNamed('Station'), players[0], 0, 0, 0),
+  nebula = makeUnit(typeNamed('Cloud', 'Is_Nebula'), players[0], 0, 0, 0);
+const world = {
+  time: 0, units: [station, nebula], squads: [], players, teams, viewer: players[0], reveals: [], projectiles: [], min: { x: -1000, y: -1000 }, max: { x: 1000, y: 1000 }, jumps: [],
+  onEvent() {}, recountPop() {}, forceRules: new ForceRules(), controlScreens: new ControlScreens(), controlRules: new ControlRules(),
+  removeUnit(unit) { unit.dead = true; removed.push(unit.type.name); },
+  spawn(type, player, x, y, heading, options) {
+    const unit = makeUnit(type, player, x, y, heading);
+    if (options?.hyperspace) this.startHyperspace(unit);
+    this.units.push(unit);
+    return unit;
+  },
+  startHyperspace(unit) { unit.hyper = {}; this.jumps.push(unit); }
+};
+const director = Object.assign(Object.create(SpaceDirector.prototype), { w: world, granted: new Map(), started: new Map(), ordered: new Map(), arrivals: new Map(), sides: null });
+const spaceShooter = { director, world, state: 'deploy', score: { points: 0 }, control: { Arrival_Protection: 4 }, taken: [], take(craft) { this.taken.push(craft); this.state = 'fly'; } };
+const game = { land: false, world, map: {}, setup: {}, human: players[0], ais: [], spaceShooter };
+spaceShooter.game = game;
+const offers = (spaceShooter.offers = new CraftOffers(spaceShooter));
+const host = await ScriptHost.create(game);
+host.modes = await ModeHost.create(host, { modes: [{ id: 'DUEL' }] });
+host.modes.open();
+assert.equal(host.errors.size, 0, [...host.errors].join('\n'));
+
+// the map is empty but for its scenery, and nobody lost the battle by it
+assert.deepEqual(removed, ['Station']);
+assert(!nebula.dead && teams.every(team => !team.defeated && team.station === null));
+
+// a ship as strong, slow and high as the script says
+const cutter = world.units.at(-1);
+assert.deepEqual([cutter.x, cutter.y, cutter.z, cutter.maxHealth, cutter.health, cutter.maxShield, cutter.maxSpeed, cutter.turnRate], [100, 50, 40, 900, 900, 300, 5, 1]);
+assert(Math.abs(cutter.heading - Math.PI) < 1e-9 && cutter.hyper && cutter.noAI && cutter.scriptOrders && cutter.noGarrison && cutter.targetableUnit === false);
+
+// the craft and the place a side was given; the other side keeps the usual ones
+const [mine, other] = teams.map(team => ({ team, own: [], players: [] }));
+assert.deepEqual(director.craftTypes(mine).map(type => type.name), ['Dart']);
+assert.deepEqual(director.craftTypes(other), []);
+const place = director.arrivalOf(teams[0]);
+assert(Math.abs(place.x + 500) < 1e-9 && Math.abs(place.h - Math.PI / 2) < 1e-9);
+assert.equal(director.arrivalOf(teams[1]), null);
+
+// a craft is bought with points, flown when it has arrived, and safe until the pilot fires
+assert.equal(offers.mine.length, 1);
+const [dart] = offers.mine;
+assert.equal(offers.buy(dart), false);
+spaceShooter.score.points = 150;
+assert.equal(offers.buy(dart), true);
+assert.equal(offers.points, 50);
+offers.step();
+assert.equal(spaceShooter.taken.length, 0);
+const craft = world.units.at(-1);
+craft.hyper = null;
+offers.step();
+assert.deepEqual(spaceShooter.taken, [craft]);
+assert(craft.invulnerable);
+offers.fired();
+offers.step();
+assert(!craft.invulnerable);
+
+// a limited one waits after its loss
+spaceShooter.score.points = 1000;
+assert.equal(offers.refusal(dart), 'Already in the battle');
+craft.dead = true;
+assert.equal(offers.refusal(dart), 'Ready in 60 s');
+world.time = 61;
+assert.equal(offers.refusal(dart), '');
+
+// a battle without offers has none
+assert.equal(new CraftOffers(spaceShooter).mine, null);
+console.log('fleet script ok');

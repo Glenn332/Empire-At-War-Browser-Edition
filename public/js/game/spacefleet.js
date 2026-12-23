@@ -231,6 +231,9 @@ export class SpaceDirector {
     // what the mode's script gives each team before the sides are known (reinforcements.js)
     this.granted = new Map();
     this.started = new Map();
+    // which craft a team flies and where they arrive, when the script says (fleetscript.js)
+    this.ordered = new Map();
+    this.arrivals = new Map();
     this.sides = null;
     this.paced = new WeakSet();
     this.baseTurn = new WeakMap();
@@ -328,6 +331,29 @@ export class SpaceDirector {
     if (side) side.tickets = this.granted.get(team);
   }
 
+  orderCraft(team, types) {
+    this.ordered.set(team, types);
+    const side = this.sides?.get(team);
+    if (side) {
+      side.craft = this.craftTypes(side);
+      this.mix(side);
+      this.stockFrom(side);
+    }
+  }
+
+  orderArrival(team, place) {
+    this.arrivals.set(team, place);
+  }
+
+  // A place for a craft to come out of hyperspace.
+  arrivalOf(team) {
+    const place = this.arrivals.get(team);
+    if (!place) return this.sides?.has(team) ? this.entry(this.sides.get(team)) : null;
+    const { min, max } = this.w,
+      aside = (Math.random() - 0.5) * place.spread;
+    return { x: clamp(place.x - Math.sin(place.h) * aside, min.x + 200, max.x - 200), y: clamp(place.y + Math.cos(place.h) * aside, min.y + 200, max.y - 200), h: place.h };
+  }
+
   // Craft or a warship came in for a side: the script decides what that costs. Until a side has filled its ranks once
   // its craft are no replacements.
   reportReinforced(S, sizeClass, count) {
@@ -373,6 +399,7 @@ export class SpaceDirector {
   // A type whose prerequisites are missing or whose tech is not reached yet stays out until the station gets there.
   // Mods often have a garrison squadron and a buildable squadron of the same craft; that craft counts once.
   craftTypes(S) {
+    if (this.ordered.has(S.team)) return this.ordered.get(S.team).filter(t => this.allows(S, t));
     const w = this.w,
       out = S.own.slice(),
       seen = new Set(out.map(unitTypeOf));
@@ -796,7 +823,7 @@ export class SpaceDirector {
       if (S.field >= cap || (S.full && S.tickets <= 0) || !S.types.length) continue;
       const type = S.types[S.next++ % S.types.length],
         player = S.players.includes(human) ? human : S.players.find(p => !p.dead && p.id >= 0) || S.players[0],
-        src = this.source(S);
+        src = this.arrivals.has(S.team) ? null : this.source(S);
       let q = null;
       if (src) {
         let bay = null;
@@ -815,7 +842,7 @@ export class SpaceDirector {
           q.setOrder({ kind: 'move', x: clamp(p.x + Math.cos(h) * out, w.min.x, w.max.x), y: clamp(p.y + Math.sin(h) * out, w.min.y, w.max.y) });
         }
       } else {
-        const at = this.entry(S);
+        const at = this.arrivalOf(S.team);
         if (at) q = w.spawn(type, player, at.x, at.y, at.h, { hyperspace: true });
       }
       if (q) {
@@ -978,7 +1005,7 @@ export class SpaceDirector {
       if (o.dead || o.hyper || o.player.id < 0 || o.player.team === team || !o.targetableUnit || isDecor(o)) continue;
       this.told.targets.set(o.id, o);
       const Kind = o.isFighter ? 'Fighter' : o.isPad ? 'Pad' : o.isMobile ? 'Warship' : o.isStation ? 'Station' : 'Structure';
-      out.push({ Id: o.id, X: o.x, Y: o.y, Kind, Armed: !!o.hasWeapons, Type: this.game.scripts?.type(o.type) });
+      out.push({ Id: o.id, X: o.x, Y: o.y, Kind, Armed: !!o.hasWeapons, Bomber: !!o.squad?.isBomber, Type: this.game.scripts?.type(o.type) });
     }
     return out;
   }
@@ -1225,6 +1252,7 @@ export class SpaceDirector {
       !u.dead &&
       !u.hyper &&
       !u.suspended &&
+      !u.scriptOrders &&
       u.isMobile &&
       !u.isFighter &&
       !u.squad &&

@@ -1,4 +1,5 @@
 import { NO_SCREENS } from './controlscreens.js';
+import { CraftOffers } from './craftoffers.js';
 import { controlRulesOf } from './controlrules.js';
 import * as THREE from 'three';
 import { BoardingParty } from './boardingparty.js';
@@ -677,6 +678,7 @@ export class SpaceShooter {
     this.waitWave = null;
     this.home = null;
     this.hangarPick = null;
+    this.offers = new CraftOffers(this);
     this.tVel = new THREE.Vector3();
     this.tTrack = { u: null, x: 0, y: 0, z: 0 };
     this.pip = { x: 0, y: 0, ok: false, at: 0 };
@@ -744,7 +746,7 @@ export class SpaceShooter {
       const flip = from.mods.diminish !== false;
       if (flip) from.mods.diminish = false;
       try {
-        return dmg.call(w, t, amount * (t === this.me || (t.pilot && t.pilot.isRemote) ? this.control.Dogfight_Damage_Taken : DOGFIGHT), o);
+        return dmg.call(w, t, amount * (t === this.me || (t.pilot && t.pilot.isRemote) ? this.control.Dogfight_Damage_Taken : from === this.me || from.pilot ? DOGFIGHT : DOGFIGHT * this.control.Computer_Dogfight_Damage), o);
       } finally {
         if (flip) from.mods.diminish = true;
       }
@@ -1223,6 +1225,7 @@ export class SpaceShooter {
       TC = this.typeCount;
     TC.clear();
     if (!me) return out;
+    if (this.offers.mine) return this.offers.mine.slice();
     // In multiplayer every person on a side picks from the same craft: the director spawns them for one of them.
     const N = this.net,
       ours = p => p === me || !!(N && p && p.team === me.team && N.personPlayer(p)),
@@ -1303,6 +1306,7 @@ export class SpaceShooter {
   groupOf(e) {
     if (e.isSeat) return 'GUNNER';
     if (e.isHangar) return 'HANGAR';
+    if (e.isOffer) return e.section;
     if (heroOf(e)) return 'HERO';
     const c = e.sizeClass || leadOf(e).sizeClass;
     return c === 'STRUCTURE' ? 'CAPITAL' : c;
@@ -1752,10 +1756,10 @@ export class SpaceShooter {
     const ui = this.game.ui;
     if (ui && e) {
       try {
-        ui.select(e.isHangar ? [] : [e.isSeat ? e.ship : e]);
+        ui.select(e.isHangar || e.isOffer ? [] : [e.isSeat ? e.ship : e]);
       } catch {}
     }
-    if (move && e) {
+    if (move && e && !e.isOffer) {
       const L = leadOf(e),
         rig = this.r.rig;
       if (L) {
@@ -1782,6 +1786,11 @@ export class SpaceShooter {
       return;
     }
     if (e.isSeat) return this.takeSeat(e.ship, e.key);
+    if (e.isOffer) {
+      if (this.offers.buy(e)) this.say('Jumping in', COL.hud, 1.5);
+      else this.tone('empty');
+      return;
+    }
     this.take(e);
   }
 
@@ -3766,6 +3775,7 @@ export class SpaceShooter {
     for (const g of this.guns) g.cd -= dt;
     for (const g of this.gun2) g.cd -= dt;
     if (u.holdFire) return;
+    if (c.fire || c.fire2) this.offers?.fired();
     if (c.fire && this.guns.length) {
       const ab = (this.ent || u).abilities;
       for (const G of this.guns) {
@@ -4259,7 +4269,10 @@ export class SpaceShooter {
     this.ov.frame(real);
     if (this.state === 'over') return;
     this.capitalBays.update();
-    if (!g.over && !g.endScreen && !g.paused) this.director.step(real);
+    if (!g.over && !g.endScreen && !g.paused) {
+      this.director.step(real);
+      this.offers.step();
+    }
     if (this.settling?.size && !g.paused) this.settle(real);
     if (g.over || g.endScreen) {
       this.finish();
@@ -4280,7 +4293,7 @@ export class SpaceShooter {
         this.mapAt = now;
         drawMap(this);
       }
-      if (this.pick) {
+      if (this.pick && !this.pick.isOffer) {
         const L = leadOf(this.pick),
           rig = this.r.rig;
         if (L && !L.dead) {
