@@ -159,7 +159,7 @@ world.time = 1;
 world.solid = [unit];
 planner.sync();
 assert.equal(planner.still.length, 0, 'a ship turning to depart has a future course');
-planner.asked.set(unit.id, { rid: 7, u: unit, gx: 800, gy: 0, order: unit.order, at: 0, ver: planner.version });
+planner.asked.set(unit.id, { rid: 7, u: unit, gx: 800, gy: 0, order: unit.order, at: 0, ver: planner.version, from: { x: -510, y: 0, heading: Math.PI / 2, time: 0 } });
 planner.answer({ id: unit.id, rid: 7, pts: [
   { x: -510, y: 0, turn: true, t: 0.5, h: 0, speed: 0 },
   { x: 300, y: 0, t: 12.5, h: 0, speed: 80 },

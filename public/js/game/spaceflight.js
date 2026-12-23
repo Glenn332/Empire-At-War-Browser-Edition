@@ -27,6 +27,33 @@ function speedChange(start, end, acceleration, deceleration, alignment) {
   };
 }
 
+// When a route comes later than the moment it was planned for, the ship has flown on, and its first points can lie beside or
+// behind it. The bends before the first straight leg move along with the ship, and that
+// leg makes up the difference. Null when the route is too short for that.
+export function continueFrom(points, asked, unit) {
+  const x = unit.x - asked.x, y = unit.y - asked.y;
+  const flown = Math.hypot(x, y);
+  if (flown < 0.01) return points;
+  const turned = wrap(unit.heading - asked.heading);
+  const cos = Math.cos(turned), sin = Math.sin(turned);
+  const lengths = points.map((point, i) => Math.hypot(point.x - (points[i - 1] || asked).x, point.y - (points[i - 1] || asked).y));
+  const straight = (point, i) => Math.abs(wrap(point.h - (points[i - 1]?.h ?? asked.heading))) < 0.01;
+  const longEnough = (point, i) => !point.turn && lengths[i] > 2 * flown;
+  let leg = points.findIndex((point, i) => longEnough(point, i) && straight(point, i));
+  if (leg < 0) leg = points.findIndex(longEnough);
+  if (leg < 0) return null;
+  const moved = points.slice(0, leg).map(point => {
+    const aheadX = point.x - asked.x, aheadY = point.y - asked.y;
+    return { ...point, x: unit.x + aheadX * cos - aheadY * sin, y: unit.y + aheadX * sin + aheadY * cos, h: point.h + turned };
+  });
+  const from = moved[leg - 1] || unit, end = points[leg];
+  const duration = end.t - (points[leg - 1]?.t ?? asked.time);
+  const later = duration * (Math.hypot(end.x - from.x, end.y - from.y) / lengths[leg] - 1);
+  const result = [...moved, ...points.slice(leg).map(point => ({ ...point, t: point.t + later }))];
+  result[0].turnStep = points[0].turnStep;
+  return result;
+}
+
 export function startFlight(unit, route, now, settings) {
   const first = { x: unit.x, y: unit.y, h: unit.heading, speed: unit.speed, t: 0 };
   const keys = [first];
@@ -115,6 +142,17 @@ export function playFlight(flight, now, unit) {
   unit.heading = end.heading;
   unit.speed = frame === flight.finish ? end.speed : 0;
   return false;
+}
+
+// Where the ship will be when a route that begins some frames from now takes over: the pose of the frame before.
+export function poseAhead(flight, now, frames, unit) {
+  const current = Math.round(now * framesPerSecond) - flight.start;
+  const ahead = Math.min(frames, flight.finish - current);
+  if (ahead < 1) return null;
+  const pose = { x: unit.x, y: unit.y, heading: unit.heading, speed: unit.speed };
+  sample(flight.keys, 0, current + ahead - 1, pose);
+  pose.time = now + ahead / framesPerSecond;
+  return pose;
 }
 
 export function flightPosition(flight, time) {

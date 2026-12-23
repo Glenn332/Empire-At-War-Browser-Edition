@@ -5494,13 +5494,17 @@ export class World {
       if (moving || dist2(u, goal) > stopAt * stopAt) {
         const route = this.paths.next(u, goal, stopAt < 60 && moving, face, chaseDistance);
         if (route && route.pts?.length !== 0) return this.advanceRoute(u, route, moving, dt);
-      } else u.route = null;
+        hold ||= !route && !!this.paths.waiting?.(u);
+      } else {
+        u.route = null;
+        this.paths.forget?.(u.id);
+      }
     } else {
       // Attack-move holds its course during combat. Recheck the remaining
       // legs when the fight ends, without playing through the paused time.
       if (ord.kind === 'attackmove' && u.route?.order === ord && maxSpeed > 0) u.route.paused = true;
       else u.route = null;
-      this.paths.asked?.delete(u.id);
+      this.paths.forget?.(u.id);
     }
     if (!goal && faceOnly && u.sizeClass !== 'STRUCTURE') {
       if (u.tip === undefined) {
