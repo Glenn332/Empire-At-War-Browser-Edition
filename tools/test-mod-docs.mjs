@@ -97,6 +97,7 @@ const words = docs.TAGS.flatMap(tag => [tag.name, ...tag.rows.flatMap(([code]) =
 const cockpits = source('cockpitfiles.js');
 const flightKeys = source('flightkeys.js');
 const effects = source('battleeffects.js');
+const trueSizes = source('truesizes.js');
 const ruleReaders = ['battlerules.js', 'shieldsides.js'].map(source).join('\n');
 const read = [
   ...[...ruleReaders.matchAll(/const (?:MAP_)?READERS = \{([^}]*)\}/g)].flatMap(([, readers]) => found(readers, /([A-Z]\w+):/g)),
@@ -115,7 +116,11 @@ const read = [
   ...found(effects, /(?:number|file|color)\(\w+, '([A-Z]\w+)'/g),
   ...found(cockpits, /attrs\.([A-Z]\w+)/g),
   ...found(cockpits, /(?:val|child|all)\('([A-Z]\w+)'/g),
-  ...found(cockpits, /number\(\w+, '([A-Z]\w+)'/g)
+  ...found(cockpits, /number\(\w+, '([A-Z]\w+)'/g),
+  ...found(trueSizes, /attrs\.([A-Z]\w+)/g),
+  ...found(trueSizes, /(?:child|all)\('([A-Z]\w+)'/g),
+  ...found(trueSizes, /number\(\w+, '([A-Z]\w+)'/g),
+  ...found(trueSizes.match(/const REACHES = \{([^}]*)\}/)[1], /([A-Z]\w+):/g)
 ].filter(name => !['Game_Modes', 'Mod_Scripts'].includes(name));
 same(words, read, 'the XML tags and attributes');
 const settings = docs.TAGS.find(tag => tag.name === 'Setting').rows;

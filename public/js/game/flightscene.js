@@ -4,6 +4,8 @@
 import * as THREE from 'three';
 import { unitById } from './battleids.js';
 import { HYPER, LOGIC_FPS } from './sim.js';
+import { cameraAt, craftOf, Follower, halfOf, isHidden, lensFor, planShot, planWide } from './sceneshots.js';
+import { lighting } from '../model.js';
 
 export const LONGEST_SCENE = 20;
 const BARS = 0.11; // of the height
@@ -12,6 +14,12 @@ const TUNNEL_END = 0.65; // the share of a ride from which it leaves the tunnel
 const LEAVES = 0.72; // and the seconds that takes
 const FOV = 50;
 const RIDE_FOV = 68;
+const USUAL_PLACE = 800; // the size of what stands at a place, without one
+const USUAL_SHOT = 5; // seconds of a shot without a length
+const LARGEST_SHIPS = 10; // the ones shown behind the deploy screen
+const JOLT = 0.012, // radians, for a ship lost close by
+  JOLT_FADES = 2.2,
+  JOLT_PACE = 31;
 const _spot = new THREE.Vector3();
 const seconds = () => performance.now() / 1000;
 const ease = share => share * share * (3 - 2 * share);
@@ -23,6 +31,14 @@ export class FlightScenes {
     this.scene = null;
     this.riding = null;
     this.look = null;
+    // the shot the camera is in now: { plan, ship, beyond, began, until }
+    this.shot = null;
+    this.next = 0;
+    this.jolt = null;
+    // the camera behind the deploy screen of a mod, while it shows
+    this.backdropCamera = () => this.backdrop && this.shotCamera(this.backdrop);
+    this.backdrop = null;
+    this.side = 0;
   }
 
   get isOn() {
@@ -35,21 +51,26 @@ export class FlightScenes {
   }
 
   // A scene of the script. at: a unit's number or a place; nothing leaves the camera at the player's own fleet.
-  show({ title, detail, length, at }) {
+  // With shots it cuts from one to the next. isWon makes it the ending of a battle that is still on.
+  show({ title, detail, length, at, size = null, shots = [], isWon = null, shakes = false, stays = false }) {
     if (!/^(fly|deploy|dead)$/.test(this.shooter.state)) return;
-    this.scene = { kind: 'Scene', title, detail, length: Math.min(LONGEST_SCENE, Math.max(1, length || 6)), began: seconds(), at: at || null };
+    const long = Math.min(LONGEST_SCENE, Math.max(1, length || 6));
+    this.scene = { kind: isWon === null ? 'Scene' : 'Ending', isWon: isWon ?? undefined, title, detail, length: long, began: seconds(), at: at || null, size, shots, shakes, stays, byScript: true };
     this.enter();
   }
 
   // After the battle: the camera stays with a ship of the side that won.
   showEnding(won) {
-    if (!this.shooter.flightHud?.drawsScenes) return;
+    if (!this.shooter.flightHud?.drawsScenes || !this.shooter.control.Ending_Time) return;
     this.scene = { kind: 'Ending', title: won ? 'Victory' : 'Defeat', detail: '', isWon: won, length: this.shooter.control.Ending_Time, began: seconds(), at: null, subject: this.shooter.biggest(won) };
     this.enter();
   }
 
   enter() {
     this.look = { angle: Math.random() * Math.PI * 2, last: null };
+    this.shot = this.backdrop = this.jolt = null;
+    this.next = 0;
+    document.body.classList.add('ss-scene');
     this.hold();
   }
 
@@ -63,11 +84,156 @@ export class FlightScenes {
   // Every frame of the battle; true while the deploy screen has to wait.
   step() {
     const { scene } = this;
-    if (scene && scene.kind !== 'Ending' && seconds() - scene.began >= scene.length) this.end();
+    if (scene && (scene.kind !== 'Ending' || scene.byScript) && seconds() - scene.began >= scene.length) this.end();
     if (!this.scene) this.stepRide();
-    if (!this.scene && !this.riding) return false;
+    if (!this.scene && !this.riding) {
+      this.stepBackdrop();
+      return false;
+    }
+    this.stepShots();
     this.hold();
     return true;
+  }
+
+  // The next shot of the scene once its turn has come.
+  stepShots() {
+    const { scene, shot } = this;
+    if (!scene?.shots?.[this.next] || (shot && seconds() < shot.until)) return;
+    this.cutTo(scene.shots[this.next++]);
+  }
+
+  // A cut. Without a place for the camera the scene turns round the first of the ships instead.
+  cutTo(shot) {
+    const { scene } = this;
+    if (!scene || !shot) return;
+    if (shot.title !== null) scene.title = shot.title;
+    if (shot.detail !== null) scene.detail = shot.detail;
+    const units = shot.craft ? [this.craft(shot.craft)].filter(Boolean) : this.unitsOf(shot.units),
+      left = scene.length - (seconds() - scene.began),
+      length = shot.length || Math.min(USUAL_SHOT, left);
+    if (!units.length) {
+      if (this.shot) this.shot.until = seconds();
+      return;
+    }
+    const plan = this.plan(units, this.unitsOf(shot.beyond), shot, length);
+    scene.subject = units[0];
+    this.look.last = null;
+    this.shot = this.begin(plan, length);
+  }
+
+  unitsOf(ids) {
+    return ids.map(id => unitById(this.shooter.game, id)).filter(unit => unit && !unit.dead);
+  }
+
+  craft(side) {
+    const { world, game } = this.shooter;
+    return craftOf(world, unit => (unit.player.team === game.human?.team) === (side === 'Own'));
+  }
+
+  viewsOf(names) {
+    const known = this.shooter.screens.views;
+    return names.filter(name => known[name]).map(name => [name, known[name]]);
+  }
+
+  plan(units, beyond, { all, views }, length) {
+    const { world, r } = this.shooter,
+      options = { length, aspect: r.width / Math.max(1, r.height), sun: lighting.sunDir.value, avoid: this.shot?.plan?.name };
+    return all && units.length > 1 ? planWide(world, units, options) : planShot(world, units, beyond, this.viewsOf(views), options);
+  }
+
+  begin(plan, length) {
+    const { shooter } = this,
+      now = seconds();
+    if (plan) shooter.setNear(Math.min(12, Math.max(1, plan.size * 0.03)));
+    return {
+      plan, began: now, last: now, until: now + length,
+      ship: plan?.unit ? new Follower(plan.unit) : null,
+      beyond: plan?.beyond ? new Follower(plan.beyond) : null,
+      isComing: !!plan?.unit && isHidden(plan.unit)
+    };
+  }
+
+  // The camera of a planned shot.
+  shotCamera(shot) {
+    const { r } = this.shooter,
+      { plan, ship, beyond } = shot,
+      now = seconds(),
+      passed = Math.min(0.1, now - shot.last);
+    shot.last = now;
+    r.sceneShip = plan.unit || null;
+    if (shot.isComing && !isHidden(plan.unit)) {
+      shot.isComing = false;
+      this.feel(plan.unit);
+    }
+    const { eye, look, lens } = cameraAt(plan, now - shot.began, ship ? ship.step(passed) : plan.middle, beyond?.step(passed));
+    r.camera.position.set(...eye);
+    this.aim(...look, lensFor(lens, r.width / Math.max(1, r.height)));
+    this.shake(now);
+  }
+
+  // A large ship that comes in or is lost near the camera of a scene that shakes.
+  feel(unit) {
+    if (!this.scene?.shakes || unit.isFighter || unit.isSquad) return;
+    const { position } = this.shooter.r.camera,
+      half = halfOf(unit),
+      away = Math.hypot(unit.x - position.x, unit.y - position.y, (unit.z || 0) - position.z);
+    this.jolt = { at: seconds(), strength: JOLT * Math.min(1, (half * 3) / Math.max(1, away)) };
+  }
+
+  shake(now) {
+    if (!this.jolt) return;
+    const since = now - this.jolt.at,
+      strength = this.jolt.strength * Math.exp(-since * JOLT_FADES);
+    if (strength < 0.0002) {
+      this.jolt = null;
+      return;
+    }
+    const { camera } = this.shooter.r;
+    camera.rotateX(Math.sin(since * JOLT_PACE) * strength);
+    camera.rotateY(Math.sin(since * JOLT_PACE * 0.77 + 1.4) * strength);
+  }
+
+  // Behind the deploy screen of a mod: the large ships of either side in turn (HUD.Set_Backdrop).
+  stepBackdrop() {
+    const { shooter } = this,
+      { backdrop } = shooter.screens;
+    if (!backdrop || !shooter.deployScreen?.isShown) {
+      this.leaveBackdrop();
+      return;
+    }
+    if (!this.backdrop || seconds() >= this.backdrop.until || this.backdrop.plan.unit.dead) {
+      const plan = this.plan(this.largeShips(), [], backdrop, backdrop.length);
+      if (plan) this.backdrop = this.begin(plan, backdrop.length);
+      else if (this.backdrop) this.backdrop.until = seconds() + 1;
+    }
+    if (this.backdrop) shooter.r.cameraOverride = this.backdropCamera;
+  }
+
+  leaveBackdrop() {
+    const { shooter } = this;
+    if (!this.backdrop) return;
+    this.backdrop = null;
+    shooter.r.sceneShip = null;
+    if (shooter.r.cameraOverride !== this.backdropCamera) return;
+    shooter.r.cameraOverride = null;
+    this.usualLens();
+  }
+
+  // Some of the largest ships of one side in any order; the other side has the next turn.
+  largeShips() {
+    const { world, game } = this.shooter,
+      ownTurn = this.side++ % 2 === 0,
+      ships = world.units.filter(unit => !unit.dead && !unit.isFighter && !unit.isPad && unit.hitA > 0 && !isHidden(unit) && unit.player?.id >= 0),
+      side = ships.filter(unit => (unit.player.team === game.human?.team) === ownTurn).sort((one, other) => halfOf(other) - halfOf(one)).slice(0, LARGEST_SHIPS);
+    return side.map(unit => ({ unit, turn: Math.random() })).sort((one, other) => one.turn - other.turn).slice(0, 3).map(row => row.unit);
+  }
+
+  usualLens() {
+    const { shooter } = this,
+      { camera } = shooter.r;
+    shooter.setNear(shooter.camNear);
+    camera.fov = shooter.camFov;
+    camera.updateProjectionMatrix();
   }
 
   stepRide() {
@@ -82,7 +248,9 @@ export class FlightScenes {
   }
 
   end() {
-    this.scene = null;
+    if (this.shot?.plan && this.shooter.state === 'fly') this.shooter.setNear(this.shooter.flightNear);
+    this.scene = this.shot = null;
+    document.body.classList.remove('ss-scene');
     this.shooter.r.sceneShip = null;
     this.giveBack();
   }
@@ -96,13 +264,14 @@ export class FlightScenes {
     else if (state === 'dead') r.cameraOverride = dt => shooter.deadCamera(dt);
     else {
       r.cameraOverride = null;
+      this.usualLens();
       if (state === 'deploy') shooter.deploy.classList.remove('hidden');
     }
   }
 
   // Alone a player can end a scene early.
   get canSkip() {
-    return this.scene?.kind === 'Scene' && !this.shooter.net;
+    return this.scene?.kind === 'Scene' && !this.scene.stays && !this.shooter.net;
   }
 
   skip() {
@@ -114,11 +283,15 @@ export class FlightScenes {
       unit = scene.subject || (Number.isInteger(scene.at?.unit) ? unitById(shooter.game, scene.at.unit) : scene.at ? null : shooter.biggest(true));
     shooter.r.sceneShip = unit;
     if (unit && !unit.dead) return { x: unit.x, y: unit.y, z: unit.z || 0, size: Math.max(120, unit.hitRadius || 0) };
-    return this.look.last || (scene.at && { x: scene.at.x, y: scene.at.y, z: scene.at.z || 0, size: 400 });
+    return this.look.last || (scene.at && { x: scene.at.x, y: scene.at.y, z: scene.at.z || 0, size: (scene.size || USUAL_PLACE) / 2 });
   }
 
-  // A slow turn round the subject.
+  // The shot of the scene, or a slow turn round its subject.
   sceneCamera() {
+    if (this.shot?.plan) {
+      this.shotCamera(this.shot);
+      return;
+    }
     const { camera } = this.shooter.r,
       { scene, look } = this,
       at = this.subject();

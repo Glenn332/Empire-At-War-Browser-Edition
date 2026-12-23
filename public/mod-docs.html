@@ -483,6 +483,8 @@
           <li><a href="#deploy-screen">A deploy screen of your own</a></li>
           <li><a href="#effects-and-music">Effects and music of your own</a></li>
           <li><a href="#distant-battle">A battle in the distance and voices</a></li>
+          <li><a href="#true-sizes">Ships at their true size</a></li>
+          <li><a href="#moving-scenes">Moving scenes</a></li>
           <li><a href="#examples">Downloads</a></li>
           <li><a href="#good-to-know">Good to know</a></li>
         </ul>
@@ -811,6 +813,43 @@
             what they say and when, and use <code>HUD.Speak</code> for occasions of your own:
           </p>
           <div data-snippet="voices"></div>
+        </section>
+
+        <section id="true-sizes">
+          <h2>Ships at their true size</h2>
+          <p>
+            Ships of the game are drawn much smaller than they are, next to their craft. A space mode with
+            <code>&lt;Direct_Control&gt;</code> can draw everything at one scale. Name a file with
+            <code>&lt;True_Sizes&gt;My_Sizes&lt;/True_Sizes&gt;</code> in the XML of your mode, and say in it how long things are:
+          </p>
+          <div data-snippet="true-sizes"></div>
+          <p>
+            Ships need more room then. <code>Fleet.Get_Hull_Size</code> tells your script how large each is, and the rule
+            <code>Flight_Height</code> lets pilots fly higher. Everyone in a multiplayer battle gets the same sizes.
+          </p>
+        </section>
+
+        <section id="moving-scenes">
+          <h2>Moving scenes</h2>
+          <p>
+            A scene of a space mode with <code>&lt;Direct_Control&gt;</code> can be made of shots, each with a camera that moves. First you
+            name the camera places, then you say which ship or craft each shot is about:
+          </p>
+          <div data-snippet="moving-scene"></div>
+          <p>
+            Places count in halves of the ship's length, so a view fits every ship: <code>Ahead</code> of its middle, <code>Beside</code> its
+            hull or <code>Across</code> from its middle line, and <code>Above</code> or <code>Below</code> its hull or <code>Up</code> from
+            its middle. The camera goes <code>From</code> one place <code>To</code> the other and looks at <code>Look</code>, then
+            <code>Look_To</code>. <code>Lens</code> is how wide it sees in degrees, at the start and the end. With <code>Follows</code> it
+            stays with the ship, and without it the ship passes. <code>Beyond</code> in a view says how far it looks toward the ship
+            <code>Beyond</code> of the shot, from 0 to 1.
+          </p>
+          <p>
+            A shot has <code>At</code>, a ship or a list with the best first, or <code>Craft</code>, "Own" or "Enemy", for a craft of that
+            side. <code>All</code> shows every ship of the list at once. <code>Views</code> are the names to choose from,
+            <code>Length</code> the seconds, and <code>Title</code> and <code>Detail</code> change the text. The camera keeps out of hulls and
+            skips a ship that is gone.
+          </p>
         </section>
 
         <section id="examples">

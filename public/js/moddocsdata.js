@@ -128,6 +128,7 @@ export const TAGS = [
       ['<Battle_Music>', 'With `<Direct_Control>` in space: the script that chooses the music, from `Data/Scripts` and without `.lua`: `Battle_Music/My_Music`. See Effects and music of your own.'],
       ['<Stand_In_Sounds>', 'With `<Direct_Control>` in space: sounds for events that the game or a mod beside yours does not have.'],
       ['<Voices>', 'With `<Direct_Control>` in space: what pilots and officers say. See A battle in the distance and voices.'],
+      ['<True_Sizes>', 'With `<Direct_Control>` in space: the file with the real lengths of ships and craft, from `Data/XML/Sizes` and without `.xml`. See Ships at their true size.'],
       ['<Flight_Keys>', 'With `<Direct_Control>` in space: keys and controller buttons of your own for flying a craft. See Keys of your own.'],
       ['<Fronts>', '`Space Land` makes a battle on land and in space at the same time, like Planetary. The mode gets an entry among the battle types, and the script gets `Fronts`.'],
       ['<Tweaks_Page>', 'A page of settings in the Tweaks menu. A mode can have several.']
@@ -168,6 +169,20 @@ export const TAGS = [
       ['After', 'For `Tailed`: how many seconds an enemy must stay behind the craft.'],
       ['<Officers Names Lines>', 'The names officers can have, such as `RHD EHD UHD`, and the tags of a faction whose sound begins with that name. When they do not tell, the officer is the value `Officer` that your battle script gives with `HUD.Set_Value`.'],
       ['<Speaker Craft As>', 'A craft that borrows the lines of another.']
+    ]
+  },
+  {
+    name: 'True_Sizes',
+    intro: 'The file that `<True_Sizes>` names: how long ships and craft are in metres, so that all of them are drawn, hit and flown around at one scale. Strength, speed and range stay as they are.',
+    rows: [
+      ['Units_Per_Metre', 'How many units of the map a metre is.'],
+      ['Full_Size_Map', 'On a map with a shorter side than this, ships shrink with it. Craft do not.'],
+      ['Other_Ships', 'What a ship without a length here is of its usual size, such as `2.5`. Stations keep theirs.'],
+      ['<Ship Length Types>', 'The `Length` of these ship types in metres.'],
+      ['<Craft Length Models>', 'The `Length`, `Width` or `Height` in metres of craft with one of these models, without `.alo`. Every craft and Hero with that model gets it.'],
+      ['<Craft_Hits Least Most>', 'The ball round a craft that shots have to touch, never smaller nor larger than this.'],
+      ['<Ship_Shots>, <Shot Shots Size>', 'The shots of a ship grow as it does, times the `Size` of the first row with a word of `Shots` in their name. Without this they keep their size.'],
+      ['<Game Marker Model_Metres>', 'What counts for one game or mod alone. `Marker` is a type only that one has. Ships and craft without a length are `Model_Metres` times their model and `Scale_Factor`, and `<Ship>` rows inside come before the others.']
     ]
   },
   {
@@ -812,13 +827,14 @@ export const OBJECTS = [
       ['Get_Area()', 'The edges of the battle as `Left`, `Right`, `Bottom` and `Top`.'],
       ['Clear_Map()', 'Removes everything the map and the sides placed, except nebulas, ion storms and asteroid fields. Nobody loses by it. Call it in `On_Battle_Start`.'],
       ['Prepare(types)', 'Loads unit types ahead, so the first one does not arrive late.'],
-      ['Bring_In(type, player, position, options)', 'Brings in a ship or squadron and returns it. Options: `Facing` in degrees, `Health`, `Shield`, `Speed` and `Turning` (shares of its own), `Height`, `Invulnerable`, `Targetable`, `Least_Hull` (the share of its hull weapons cannot take), `Damage_To_Ships` and `Damage_To_Craft` (shares of its usual damage), `Launches` for its own squadrons, and `Jump = false` to skip hyperspace. A ship takes orders from the script alone.'],
+      ['Bring_In(type, player, position, options)', 'Brings in a ship or squadron and returns it. Options: `Facing` in degrees, `Health`, `Shield`, `Speed` and `Turning` (shares of its own), `Height`, `Invulnerable`, `Targetable`, `Least_Hull` (the share of its hull weapons cannot take), `Damage_To_Ships` and `Damage_To_Craft` (shares of its usual damage), `Reach` (how far its guns shoot, up to 30000, with `Reach_Guns`, words in the names of the shots it counts for), `Launches` for its own squadrons, and `Jump = false` to skip hyperspace. A ship takes orders from the script alone.'],
       ['Set_Craft(player, types)', 'The squadrons the player\'s side is sent, in place of those of its fleet.'],
       ['Set_Arrival(player, position, facing, spread, height)', 'Where those squadrons come in, how far apart, and how high. Without a height they come in at their usual one.'],
       ['Fly(ship, position, height, speed)', 'Flies a ship it brought in straight to a place, and up or down to a height on the way. The ship steers around nothing, keeps firing, and stops there. Without a speed it goes as fast as it can.'],
       ['Jump_Out(ship)', 'The ship gathers speed and leaves by hyperspace. That is no loss for its side.'],
       ['Get_Speed(ship)', 'How fast a ship it brought in can go.'],
-      ['Get_Hull_Size(type)', 'The `Length`, `Width` and `Height` of a ship type, or nil until its model is loaded.'],
+      ['Get_Hull_Size(type)', 'The `Length`, `Width` and `Height` of a ship type and how high its `Middle` is, or nil until its model is loaded.'],
+      ['Get_Scenery()', 'What stands about the battlefield, as a list of boxes with `X`, `Y`, `Z` (the middle), `Length`, `Width`, `Height` and `Kind` ("Scenery" or "Asteroids"), for a script that lays courses round it.'],
       ['Get_Size(type)', 'How many craft a squadron type has.']
     ]
   },
@@ -862,7 +878,10 @@ export const OBJECTS = [
       ['Set_Label(name, text)', 'Changes a text of the HUD.'],
       ['Show_Part(part, on)', 'Shows or hides a part of the HUD.'],
       ['Announce(text, options)', 'A line in the middle of the screen. The options are `Player` (only that player\'s team), `Tone` ("Good", "Bad" or "Ace") and `Detail` (a second line).'],
-      ['Show_Scene(title, options)', 'A short scene in a battle in space, while the craft of the players cannot be hurt. The options are `Player` (only that player\'s team), `Detail` (a second line), `Length` in seconds, up to 20, and `At`, the ship or place to look at. Alone a player can skip it.'],
+      ['Show_Scene(title, options)', 'A short scene in a battle in space, while the craft of the players cannot be hurt. The options are `Player` (only that player\'s team), `Detail` (a second line), `Length` in seconds, up to 20, and `At`, the ship or place to look at. Alone a player can skip it, unless `Can_Skip` is false. `Shots` is a list of shots with a moving camera, see Moving scenes. `Shake` lets explosions and jumps near the camera shake it, `Size` is the length of something at the place `At` that is gone, and `Is_Won` makes it the end of the battle, won or lost.'],
+      ['Set_View(name, places)', 'Gives camera places a name for `Views` in a shot. The game tries all of them, on both sides of the ship, and takes the one that shows it best.'],
+      ['Cut_To(shot, options)', 'Goes to another shot in the scene that runs. The option is `Player` (only that player\'s team).'],
+      ['Set_Backdrop(views, options)', 'Shows the battle behind your `<Deploy_Screen>`, through these views of the largest ships. The option is `Length`, the seconds of each shot. An empty list takes it away.'],
       ['Show_Distant_Battle(options)', 'Two fleets that fight far outside the map in a battle in space, only to be seen. Everyone sees the same battle, also players who join later. `Sides` holds two tables with `Player`, `Ships` (names of types, or a name with how often it comes: `{ "Star_Destroyer", 4 }`), `Color` of the shots such as "#ff8c2e" and `Shots` ("Lasers", "Shells" or "Plasma"). The other options are `Ships` (2200), `Outer_Ships` farther out (1100), `Craft` (4200), `Spread`, which moves everything out by that factor, and `Seed`, a number that always gives the same battle.'],
       ['Hide_Distant_Battle()', 'Takes it away.'],
       ['Speak(occasion, options)', 'Lets the `<Voices>` of the mode say something for an occasion of your own. The option is `Player` (only that player\'s team).']
@@ -1066,6 +1085,7 @@ export const RULE_GROUPS = [
       Countermeasure_Delay: 'Seconds between two countermeasures.',
       Volley_Delay: 'Seconds between two full volleys of a warship.',
       Leave_Area_Time: 'Seconds to turn back at the edge of the battle.',
+      Flight_Height: 'How far above and below the middle of the battle pilots can fly.',
       Arrival_Protection: 'Seconds without damage after a craft from `Deploy.Set_Craft` arrives, or until its pilot fires.',
       Ride_Arrival: '1: a player rides along in the craft that arrives, through hyperspace. 0: the deploy screen stays until it is there.',
       Wing_Orders: '1: wingmen take four orders and fly in formations. 0: they cover or attack, as in Battlefront.',
@@ -1412,6 +1432,33 @@ end`
 		}
 	})
 	HUD.Speak("Battle_Begins")
+end`
+  },
+  'true-sizes': {
+    title: 'Data/XML/Sizes/My_Sizes.xml',
+    code: `<True_Sizes Units_Per_Metre="1.5" Full_Size_Map="9000" Other_Ships="2">
+	<Ship Length="1600" Types="Star_Destroyer" />
+	<Ship Length="300" Types="Nebulon_B_Frigate" />
+	<Craft Length="12.5" Models="rebel_x_wing" />
+	<Craft_Hits Least="14" Most="26" />
+	<Ship_Shots>
+		<Shot Shots="TURBOLASER" Size="1" />
+	</Ship_Shots>
+</True_Sizes>`
+  },
+  'moving-scene': {
+    title: 'Data/Scripts/Modes/My_Mode.lua',
+    code: `function On_Battle_Start()
+	HUD.Set_View("Along_The_Hull", { {
+		From = { Ahead = -1, Beside = 0.4, Up = 0.2 }, To = { Ahead = 0.5, Beside = 0.5, Up = 0.2 },
+		Look = { Ahead = 0.3 }, Look_To = { Ahead = 1 }, Lens = { 48, 42 }, Follows = true
+	} })
+	HUD.Set_View("Beside", { { From = { Ahead = 3, Across = 3, Up = 1 }, Look = { Ahead = 0 }, Follows = true } })
+	local ship = Fleet.Bring_In("Star_Destroyer", Find_Player("Empire"), Create_Position(0, 0, 0))
+	HUD.Show_Scene("The fleet is here", { At = ship, Length = 7, Shake = true, Shots = {
+		{ At = ship, Views = { "Along_The_Hull" }, Length = 4 },
+		{ Craft = "Own", Views = { "Beside" }, Length = 3 }
+	} })
 end`
   },
   'voices': {

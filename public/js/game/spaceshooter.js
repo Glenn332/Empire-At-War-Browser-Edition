@@ -127,7 +127,6 @@ const PAD_HELP = {
   ]
 };
 const STEP_NAMES = ['REVERSE', 'ALL STOP', '1/4', '1/2', '3/4', 'FULL'];
-const ZLIM = 3200;
 const EDGE = 700;
 const CALM = { turn: 0.7, every: 3.2, side: 0.5 };
 // What a ship counts for in the battle reports: the strength of a fleet and its biggest ship.
@@ -295,7 +294,7 @@ function keyTip(g, key, text, x, y, { size = 12, align = 'center', color = COL.t
 const CSS = `
 .space-shooter-on #hud > *:not(#messages):not(#bench):not(.mode-hud), .space-shooter-on #buildTag, .space-shooter-on .objective-panel { display: none !important; }
 .ss-fly #view canvas { cursor: none; }
-.hud-hidden .ss-card, .hud-hidden .ss-ann { display: none !important; }
+.hud-hidden .ss-card, .hud-hidden .ss-ann, .ss-scene .ss-ann, .ss-scene #messages { display: none !important; }
 .ss-fly #messages { top: auto; bottom: 190px; }
 .ss-deploy.hidden, .ss-card.hidden, .ss-resume.hidden { display: none; }
 .ss-card { position: fixed; right: 28px; top: 120px; width: 360px; max-height: calc(100vh - 150px); overflow: hidden; box-sizing: border-box; z-index: 61; padding: 12px 18px; font: 500 11px ${FONT}; color: #eef3f8; background: linear-gradient(270deg, rgba(6,10,16,.82), rgba(6,10,16,.7)); border-top: 2px solid #eef3f8; pointer-events: none; }
@@ -879,7 +878,7 @@ export class SpaceShooter {
   // how far up and down a flown craft may go from the battle's plane (z), and how near the battle's edges it is
   // told to turn back (edge)
   get flightLimits() {
-    return { z: ZLIM, edge: EDGE };
+    return { z: this.control.Flight_Height, edge: EDGE };
   }
 
   hook() {
@@ -1931,6 +1930,17 @@ export class SpaceShooter {
     if (id !== null && this.world.players.find(player => player.id === id)?.team !== this.game.human?.team) return;
     if (this.flying && this.kind === 'fighter') this.offers.buyer.protect(this.ent, this.world.time + scene.length + 1);
     this.scenes.show(scene);
+  }
+
+  // The scene of everyone, or of the team of one player, goes on with another shot.
+  cutSceneTo(id, shot) {
+    this.net?.cutScene?.(id, shot);
+    if (id === null || this.world.players.find(player => player.id === id)?.team === this.game.human?.team) this.scenes.cutTo(shot);
+  }
+
+  // How near the camera draws in the craft or ship that is flown.
+  get flightNear() {
+    return this.kind === 'fighter' ? this.fighterNear() : clamp(sizeOf(this.me) * 0.03, 1, 12);
   }
 
   openDeploy(keepPointer = false) {
@@ -3839,6 +3849,7 @@ export class SpaceShooter {
   died(u) {
     const me = this.me,
       w = this.world;
+    this.scenes.feel(u);
     if (u === me) {
       this.voices?.lost();
       this.freeHome();
@@ -3965,7 +3976,8 @@ export class SpaceShooter {
     }
     if (!this.bayFlight.carrier && !this.bayFlight.approach) this.sticky(u, dt);
     _f.copy(X).applyQuaternion(this.q);
-    if (Math.abs(u.z + _f.z * 50) > ZLIM && Math.sign(_f.z) === Math.sign(u.z)) {
+    const { z: highest } = this.flightLimits;
+    if (Math.abs(u.z + _f.z * 50) > highest && Math.sign(_f.z) === Math.sign(u.z)) {
       _v.copy(Y).applyQuaternion(this.q);
       _q.setFromAxisAngle(_v, Math.sign(_f.z) * pitchR * 0.6 * dt);
       this.q.premultiply(_q).normalize();
@@ -4029,8 +4041,8 @@ export class SpaceShooter {
     } else this.bayFlight.finish(this.vel);
     u.x = clamp(nx, w.min.x, w.max.x);
     u.y = clamp(ny, w.min.y, w.max.y);
-    u.z = clamp(nz, -ZLIM, ZLIM);
-    this.warnings.edge = u.x - w.min.x < EDGE || w.max.x - u.x < EDGE || u.y - w.min.y < EDGE || w.max.y - u.y < EDGE || Math.abs(u.z) > ZLIM - 200;
+    u.z = clamp(nz, -highest, highest);
+    this.warnings.edge = u.x - w.min.x < EDGE || w.max.x - u.x < EDGE || u.y - w.min.y < EDGE || w.max.y - u.y < EDGE || Math.abs(u.z) > highest - 200;
     this.toEuler(u, this.q);
     u.syncObj();
     this.gunsStep(dt);
@@ -6613,7 +6625,7 @@ export class SpaceShooter {
     this.endEl?.remove();
     this.style.remove();
     if (this.arcView) this.arcView.update([]);
-    document.body.classList.remove('space-shooter-on', 'ss-fly');
+    document.body.classList.remove('space-shooter-on', 'ss-fly', 'ss-scene');
   }
 }
 

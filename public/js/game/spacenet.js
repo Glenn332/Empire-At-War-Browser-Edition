@@ -460,6 +460,10 @@ export class SpaceNet {
     this.sales.shelter(scene.length);
   }
 
+  cutScene(player, shot) {
+    if (this.role === 'host') this.screens?.cut(this.peers, player, shot);
+  }
+
   speak(player, occasion) {
     if (this.role === 'host') this.screens?.speak(this.peers, player, occasion);
   }

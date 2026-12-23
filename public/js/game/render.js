@@ -1433,7 +1433,7 @@ export class Renderer {
     u.syncObj();
     holder.position.copy(u.obj.position);
     holder.quaternion.copy(u.obj.quaternion);
-    holder.scale.setScalar(type === u.type ? u.scale : type.num('Scale_Factor', u.scale));
+    holder.scale.setScalar(type === u.type ? u.scale : u.world?.trueSizes?.scaleOf(type) || type.num('Scale_Factor', u.scale));
     holder.add(inst.root);
     for (const [name, mesh] of inst.meshByName) if (/BLAST/.test(name)) mesh.visible = true;
     this.scene.add(holder);
@@ -1799,9 +1799,10 @@ export class Renderer {
   }
 
   // shotName: the kind of shot, for a mode that shows where heavy ones land
-  hit(x, y, z, size, file = '', minimumDetail = -1, shotName = '') {
+  // and growth how much larger than usual the ship that fired it is (truesizes.js)
+  hit(x, y, z, size, file = '', minimumDetail = -1, shotName = '', growth = 1) {
     if (x === undefined || gfx.particle <= minimumDetail) return;
-    if (this.flightEffects?.strike(x, y, z, shotName, false)) return;
+    if (this.flightEffects?.strike(x, y, z, shotName, false, growth)) return;
     if (file && this.fxParticles.systems.length < 450 && this.fxParticles.state(file) === 'ready') {
       this.fxParticles.burst(file, x, y, z);
       return;
@@ -1813,9 +1814,9 @@ export class Renderer {
     }
   }
 
-  shieldHit(x, y, z, target, file = '', minimumDetail = -1, shotName = '') {
+  shieldHit(x, y, z, target, file = '', minimumDetail = -1, shotName = '', growth = 1) {
     if (x === undefined || gfx.particle <= minimumDetail) return;
-    if (this.flightEffects?.strike(x, y, z, shotName, true)) return;
+    if (this.flightEffects?.strike(x, y, z, shotName, true, growth)) return;
     if (file && this.fxParticles.systems.length < 450 && this.fxParticles.state(file) === 'ready') {
       this.fxParticles.burst(file, x, y, z);
       return;

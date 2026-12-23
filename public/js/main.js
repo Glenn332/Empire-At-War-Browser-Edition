@@ -68,7 +68,7 @@ import { ControlScreens } from './game/controlscreens.js';
 import { ControlRules } from './game/controlrules.js';
 import { nameRanks, reinforcementArrived } from './game/shiprecords.js';
 import { nameArrival, noteArrival } from './game/reservechoice.js';
-import { addModScripts, gameModes, modeSetup, withControlRules } from './game/gamemodes.js';
+import { addModScripts, gameModes, modeSetup, modesWith, withControlRules } from './game/gamemodes.js';
 import { BattleEditor, editsBattle } from './game/battleeditor.js';
 import { isDynamic, dynamicMaps, warmDynamicMaps, dynamicMapStation } from './game/dynamicmap.js';
 import { showSummary } from './game/summary.js';
@@ -318,6 +318,7 @@ const WARM_BATCH = 48;
 class Game {
   constructor(setup) {
     this.setup = setup;
+    this.goalLine = null;
     if (setup.orbitalSpace && setup.orbitalRTS && setup.net) this.planetaryHost = window.parent.game;
     this.audio = audio;
     this.paused = false;
@@ -515,6 +516,7 @@ class Game {
       world.controlScreens = new ControlScreens();
       world.controlRules = new ControlRules();
     }
+    if (spaceShooter) await this.useTrueSizes(world);
     // in multiplayer the host's Fighter size counts for everyone: hits are worked out on the host
     if (spaceShooter) world.craftScale = Math.max(1, Math.min(4, +(this.setup.craftScale ?? spaceCfg.size) || 1));
     world.colorize = colorizes(this.setup);
@@ -832,7 +834,7 @@ class Game {
         this.message(`${loaded.missing.length} saved item(s) no longer exist in the game data and were left out`, 'bad');
     } else if (this.setup.attract) this.startAttract();
     else if (this.observer) this.message(`${db.t(map.textId) || map.planet} — you are spectating this battle`, 'good');
-    else if (this.world.skirmish) this.message(`${db.t(map.textId) || map.planet} — destroy the enemy space station`);
+    else if (this.world.skirmish) this.goalLine = this.message(`${db.t(map.textId) || map.planet} — destroy the enemy space station`);
     else if (this.instant) {
       this.message(`${db.t(map.textId) || map.planet} — the last fleet standing wins`);
       this.instant.intro();
@@ -853,6 +855,7 @@ class Game {
       if (this.netClient) {
         this.mirror = this.spaceNet.mirror;
         this.spaceNet.attach(this.spaceShooter);
+        if (!this.world.units.some(unit => unit.isStation && !unit.dead)) this.goalLine?.remove();
       }
     }
     this.last = performance.now();
@@ -965,6 +968,14 @@ class Game {
     document.body.classList.add('attract');
     w.fog = false;
     this.cine.start();
+  }
+
+  // The sizes of the mode's own, before anything of the battle is made. Every page of a multiplayer battle reads them.
+  async useTrueSizes(world) {
+    const [mode] = await modesWith('trueSizes', this.setup);
+    if (!mode) return;
+    const { loadTrueSizes } = await import('./game/truesizes.js');
+    world.trueSizes = await loadTrueSizes(mode, world);
   }
 
   async warmUp(names) {
@@ -2051,13 +2062,14 @@ class Game {
     d.className = cls;
     if (color) d.style.color = color;
     const box = $('messages');
-    if (box.lastChild && box.lastChild.textContent === text) return;
+    if (box.lastChild && box.lastChild.textContent === text) return box.lastChild;
     const wrap = document.createElement('p');
     wrap.style.margin = '0';
     wrap.appendChild(d);
     box.appendChild(wrap);
     while (box.childElementCount > 5) box.firstChild.remove();
     setTimeout(() => wrap.remove(), life);
+    return wrap;
   }
 
   resumeModeMusic() {

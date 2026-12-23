@@ -124,10 +124,10 @@ export class FlightEffects {
     return this.play(name, x, y, z || 0, size / EFFECT_SIZE);
   }
 
-  strike(x, y, z, shotName, absorbed) {
+  strike(x, y, z, shotName, absorbed, growth = 1) {
     const strikes = this.effects.Strikes,
       row = strikes && shotName && rowFor(strikes.shots, shotName.toUpperCase());
-    return !!row && this.play(absorbed ? strikes.shield : strikes.hull, x, y, z || 0, row.size);
+    return !!row && this.play(absorbed ? strikes.shield : strikes.hull, x, y, z || 0, row.size * growth);
   }
 
   // ---- shots ----

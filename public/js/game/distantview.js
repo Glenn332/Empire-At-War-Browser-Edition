@@ -8,6 +8,7 @@ import { DistantLights, DistantView, SHOT_STYLES, planDistantBattle } from './di
 import { DistantShips } from './distantships.js';
 import { boltTint } from './extrafx.js';
 import { BoltBatch, SpriteBatch, boltTex, glowTex } from './render.js';
+import { scaleIn } from './sim.js';
 import { unitTeamColor } from './teamcolor.js';
 
 const MOST_GLOWS = 12000;
@@ -102,7 +103,7 @@ function kindsOf(world, types, player) {
     const data = getModelData(type.str('Space_Model_Name'));
     if (!data) continue;
     const { box } = buildModel(data, { headless: true }),
-      scale = type.num('Scale_Factor', 1),
+      scale = scaleIn(world, type),
       color = player ? unitTeamColor(world.colorize !== false, type, player.factionName, player.color) : null;
     kinds.push({ type, data, box, scale, color, often, length: (box.max.y - box.min.y) * scale });
   }

@@ -2,14 +2,18 @@
 // are in the battle: it clears the map, brings ships in at places, says which craft each side flies and where they
 // arrive, and what a player can buy on the deploy screen (craftoffers.js). A battle whose script calls none of this is
 // fought as always.
+import { Box3, Vector3 } from '../../vendor/three/build/three.module.js';
 import { db } from '../gamedata.js';
 import { buildModel, getModelData } from '../model.js';
 import { asNumber } from './scriptdisplay.js';
 import { jumpOut, setCourse } from './shipcourse.js';
+import { scaleIn } from './sim.js';
 
 const MOST_STRENGTH = 1000000;
 const SCENERY = ['Is_Nebula', 'Is_Ion_Storm', 'Is_Asteroid_Field'];
 const DEGREES = Math.PI / 180;
+const SMALLEST_SCENERY = 100;
+const LONGEST_REACH = 30000;
 
 const listOf = table => (Array.isArray(table) ? table : table && typeof table === 'object' ? Object.values(table) : []);
 const share = value => Math.min(4, Math.max(0, asNumber(value, 1)));
@@ -42,17 +46,48 @@ function setHandling(ship, speed, turning) {
   ship.turnRate *= share(turning);
 }
 
-// The length, width and height of a type's hull, once its model is loaded.
-const hulls = new WeakMap();
-function hullOf(type) {
-  if (hulls.has(type)) return hulls.get(type);
+// Lets the guns of a ship reach at least so far. Guns are words from the names of their shots; without any all do.
+function setReach(ship, reach, guns) {
+  const words = String(guns ?? '').toUpperCase().split(/[\s,|]+/).filter(Boolean),
+    farther = weapon => {
+      const shot = weapon.proj?.name.toUpperCase() || '';
+      if (!words.length || words.some(word => shot.includes(word))) weapon.range = Math.max(weapon.range || 0, reach);
+    };
+  for (const hardpoint of ship.hardpoints) if (hardpoint.isWeapon) farther(hardpoint);
+  for (const weapon of ship.weapons || []) if (weapon) farther(weapon);
+  for (const range of ['attackRange', 'maxRange', 'engageRange']) ship[range] = Math.max(ship[range] || 0, reach);
+}
+
+// The planets, wrecks and rocks about the map as upright boxes, and its asteroid fields. A box all round the middle of
+// the battle, as a sky has, is none.
+function sceneryOf(world, scenery) {
+  const boxes = [],
+    box = new Box3(),
+    middle = new Vector3((world.min.x + world.max.x) / 2, (world.min.y + world.max.y) / 2, 0);
+  const add = (center, size, kind) => {
+    if (Math.max(size.x, size.y, size.z) >= SMALLEST_SCENERY) boxes.push({ X: center.x, Y: center.y, Z: center.z, Length: size.x, Width: size.y, Height: size.z, Kind: kind });
+  };
+  for (const { group, inst } of scenery || []) {
+    if (!inst || inst.box.isEmpty()) continue;
+    group.updateMatrixWorld(true);
+    box.copy(inst.box).applyMatrix4(inst.root.matrixWorld);
+    if (!box.containsPoint(middle)) add(box.getCenter(new Vector3()), box.getSize(new Vector3()), 'Scenery');
+  }
+  for (const field of world.units) {
+    if (field.dead || !field.type.bool('Is_Asteroid_Field') || !field.hitA) continue;
+    const wide = Math.max(field.hitA, field.hitB) * 2;
+    add({ x: field.x, y: field.y, z: field.z + field.hitZ }, { x: wide, y: wide, z: field.hitC * 2 }, 'Asteroids');
+  }
+  return boxes;
+}
+
+// The length, width and height of a type's hull and how high its middle is, once its model is loaded.
+function hullOf(type, world) {
   const data = getModelData(type.str('Space_Model_Name'));
   if (!data) return undefined;
   const { min, max } = buildModel(data, { headless: true }).box,
-    scale = type.num('Scale_Factor', 1),
-    hull = { Length: (max.y - min.y) * scale, Width: (max.x - min.x) * scale, Height: (max.z - min.z) * scale };
-  hulls.set(type, hull);
-  return hull;
+    scale = scaleIn(world, type);
+  return { Length: (max.y - min.y) * scale, Width: (max.x - min.x) * scale, Height: (max.z - min.z) * scale, Middle: ((max.z + min.z) / 2) * scale };
 }
 
 const harmShare = value => Math.min(100, Math.max(0, asNumber(value, 1)));
@@ -64,7 +99,8 @@ function setHarm(unit, given) {
 }
 
 export function fleetObject(scripts) {
-  const { world } = scripts;
+  const { world } = scripts,
+    hulls = new Map();
   const playerOf = player => {
     if (!player?.__player) throw new Error('Fleet needs a player of this battle');
     return player.__player;
@@ -94,9 +130,12 @@ export function fleetObject(scripts) {
       const { min, max } = world;
       return { Left: min.x, Right: max.x, Bottom: min.y, Top: max.y };
     },
+    // what stands about the battlefield, for a script that lays courses round it
+    Get_Scenery: () => sceneryOf(world, scripts.game.scenery),
     Clear_Map: () => {
       directed();
       clearMap(world);
+      scripts.game.goalLine?.remove(); // there is no station left to destroy
     },
     // starts loading the models of these types, so that they are there when the ships come
     Prepare: types => {
@@ -119,6 +158,7 @@ export function fleetObject(scripts) {
         setHandling(unit, given.Speed, given.Turning);
         unit.z += asNumber(given.Height);
         unit.leastHull = Math.min(1, Math.max(0, asNumber(given.Least_Hull)));
+        if (given.Reach !== undefined) setReach(unit, Math.min(LONGEST_REACH, Math.max(0, asNumber(given.Reach))), given.Reach_Guns);
         if (given.Invulnerable === true) unit.invulnerable = true;
         if (given.Targetable === false) unit.targetableUnit = false;
         if (given.Launches === false) unit.noGarrison = true;
@@ -142,7 +182,8 @@ export function fleetObject(scripts) {
     Get_Speed: ship => shipOf(ship).maxSpeed,
     Get_Hull_Size: type => {
       const wanted = typeOf(type);
-      return wanted && hullOf(wanted);
+      if (wanted && !hulls.get(wanted)) hulls.set(wanted, hullOf(wanted, world));
+      return wanted && hulls.get(wanted);
     },
     // the craft that fill a team's ranks, in this order; the hangar of a station gets the same ones
     Set_Craft: (player, types) => directed().orderCraft(playerOf(player).team, known(types)),

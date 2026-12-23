@@ -180,6 +180,8 @@ export function craftScaleFor(world, type) {
   const c = sizeClass(type);
   return c === 'FIGHTER' || c === 'BOMBER' ? k : 1;
 }
+// The scale a type is drawn at in this battle: its true size where the mode has those (truesizes.js).
+export const scaleIn = (world, type) => world?.trueSizes?.scaleOf(type) || type.num('Scale_Factor', 1) * craftScaleFor(world, type);
 
 export function sizeClass(type) {
   const cats = type.categories();
@@ -891,7 +893,7 @@ export class Unit {
     this.rangedTargetZ = type.num('Ranged_Target_Z_Adjust', 0);
     this.targetableUnit = !this.isPad && type.bool('Collidable_By_Projectile_Living', !this.isPad) && type.bool('Is_Valid_Target', true);
     this.sizeClass = sizeClass(type);
-    this.scale = type.num('Scale_Factor', 1) * craftScaleFor(world, type);
+    this.scale = scaleIn(world, type);
     this.armor = type.str('Armor_Type', 'Armor_Default');
     this.shieldArmor = type.str('Shield_Armor_Type', 'Shield_Default');
     const M = spaceSpeedFactor();
@@ -1324,11 +1326,14 @@ export class Unit {
     });
     placeAddedBones(this.model, t);
     this.obj.add(this.model.root);
+    if (w.trueSizes) this.scale = scaleIn(w, t);
+    const growth = w.trueSizes && !this.isFighter ? w.trueSizes.growthOf(t) : 1;
     const r = this.model.radius * this.scale;
     this.fxReach = Math.max(this.fxReach, this.model.drawRadius * this.scale);
     this.revealSize = r;
     this.height = (this.model.box.max.z - this.model.box.min.z) * this.scale;
     this.radius = t.num('Custom_Soft_Footprint_Radius', 0) || t.num('Custom_Footprint_Radius', 0) || Math.max(8, r * 0.7);
+    if (growth !== 1) this.radius = Math.max(this.radius * growth, r * 0.7);
     this.hitRadius = Math.max(10, r * 0.55);
     if (!this.isFighter) {
       const b = this.model.box,
@@ -1354,6 +1359,7 @@ export class Unit {
       const m = t.num('Collision_Box_Modifier', 1),
         b = this.model.box;
       this.collBall = m > 1 ? Math.max(b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z) * 0.5 * this.scale * m : 0;
+      if (this.isFighter && w.trueSizes) this.collBall = w.trueSizes.craftBall(b, this.scale) || this.collBall;
     }
     this.visualRadius = Math.max(10, r);
     if (this.isMobile && !this.isFighter) {
@@ -1501,6 +1507,7 @@ export class Unit {
     this.sizeRings();
     this.selectScale = this.type.num('Select_Box_Scale', this.visualRadius * 2);
     this.sortModelMeshes();
+    this.obj.scale.setScalar(this.scale);
     this.obj.updateMatrix();
     for (const hp of this.hardpoints) {
       hp.fireLocal = [];
@@ -2463,6 +2470,8 @@ export class World {
     this.map = map;
     this.battleEra = battleEra(era);
     this.carrierFighters = carrierFighters !== false;
+    // how large ships and craft are in a mode with sizes of its own (truesizes.js)
+    this.trueSizes = null;
     // what mods change about how battles work (battlerules.js)
     this.battleRules = battleRules;
     // the id of the ship a player picked, while their reinforcement comes in
@@ -6230,7 +6239,7 @@ export class World {
     else if (cone) options.hp = hardpoint;
     if (hardpoint.appearanceDelay) options.delayedHardpoint = hardpoint;
     if (!this.launch(hardpoint.proj, unit, target, targetPart, x, y, z, hardpoint.damageType, hardpoint.inaccuracy, options)) return false;
-    if (!hardpoint.appearanceDelay && this.audible(x, y, unit.player)) this.audio.playFrom(unit, weaponFireSound(unit.type, hardpoint), x, y);
+    if (!hardpoint.appearanceDelay && this.audible(x, y, unit.player)) this.audio.playFrom(unit, weaponFireSound(unit.type, hardpoint), x, y, this.trueSizes?.hearing(unit));
     return true;
   }
 
@@ -6310,6 +6319,7 @@ export class World {
     const col = proj.vec('Projectile_Laser_Color', [255, 255, 255, 255]);
     const customRender = (proj._cr ??= proj.num('Projectile_Custom_Render', 0));
     const homing = cat === CAT.MISSILE;
+    const drawnSize = (opts?.size || 1) * (this.trueSizes ? this.trueSizes.shotSize(shooter, proj) : 1);
     const reach = ((opts && opts.range) || proj.num('Projectile_Max_Flight_Distance', 2000)) + (target.hitRadius || 0) + Math.abs(tp.z - z);
     const mult = shooter.bonus.damage * shooter.mods.damageDealt * (opts && opts.mult ? opts.mult : 1);
     const projectile = {
@@ -6353,8 +6363,8 @@ export class World {
       homing,
       turn: proj.num('Max_Rate_Of_Turn', 0) * LOGIC_FPS * DEG,
       scan: proj.num('Projectile_Max_Scan_Range', 0),
-      width: proj.num('Projectile_Width', customRender ? 1 : 3) * (opts?.size || 1),
-      length: proj.num('Projectile_Length', customRender ? 4 : 10) * (opts?.size || 1),
+      width: proj.num('Projectile_Width', customRender ? 1 : 3) * drawnSize,
+      length: proj.num('Projectile_Length', customRender ? 4 : 10) * drawnSize,
       fx: projectileEffects(proj),
       r: col[0] / 255,
       g: col[1] / 255,
@@ -6394,7 +6404,7 @@ export class World {
       const { x, y } = projectile;
       const unit = hardpoint.unit;
       this.showProjectile(projectile);
-      if (this.audible(x, y, unit.player)) this.audio.playFrom(unit, weaponFireSound(unit.type, hardpoint), x, y);
+      if (this.audible(x, y, unit.player)) this.audio.playFrom(unit, weaponFireSound(unit.type, hardpoint), x, y, this.trueSizes?.hearing(unit));
     }
     this.pendingShots.length = remaining;
   }
@@ -6969,14 +6979,15 @@ export class World {
   projectileImpact(shot, target, armor, x, y, z) {
     const absorbed = armor === null;
     const reduced = !absorbed && armor <= ARMOR_REDUCED_HIT;
-    const effects = shot.fx;
+    const effects = shot.fx,
+      growth = this.trueSizes && shot.from ? this.trueSizes.hearing(shot.from) : 1;
     if (this.viewerSees(target)) {
       if (absorbed) {
-        if (effects.shield) this.fx.shieldHit(x, y, z, target, effects.shield, effects.shieldDetail, shot.def.name);
+        if (effects.shield) this.fx.shieldHit(x, y, z, target, effects.shield, effects.shieldDetail, shot.def.name, growth);
       } else {
         const armored = reduced && effects.armored;
         const file = armored || effects.hit;
-        if (file) this.fx.hit(x, y, z, Math.min(40, 6 + shot.damage * (armor ?? 1) * 0.5), file, armored ? effects.armoredDetail : effects.hitDetail, shot.def.name);
+        if (file) this.fx.hit(x, y, z, Math.min(40, 6 + shot.damage * (armor ?? 1) * 0.5), file, armored ? effects.armoredDetail : effects.hitDetail, shot.def.name, growth);
       }
       const extra = absorbed
         ? (target.type._shieldHits ??= target.type.list('Shield_Hit_Particles').map(particleFile))

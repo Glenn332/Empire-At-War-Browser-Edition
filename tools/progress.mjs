@@ -1016,6 +1016,11 @@ const GROUPS = [
         'Our own extension. The battle script of a space mode with Direct_Control can show two fleets that fight far outside the map with HUD.Show_Distant_Battle. Every ship is photographed once at the start and drawn as a flat picture, with engine light, shots, smoke and explosions. It takes about half a millisecond of a frame for 3300 ships, and players who join see the same battle. With Voices in its XML a mode says which recordings of the game its pilots and officers speak, and when. Both are off until a mod asks and nothing of them is loaded before that.'
       ],
       [
+        'True ship sizes and moving scenes from mods',
+        P,
+        'Our own extension. A space mode of a mod with Direct_Control can name a file with the lengths of ships and craft in metres; all of them are then drawn, hit, heard and flown around at one scale, the same for every player. Its script can make scenes of shots with a moving camera, cut between them, end a battle with a scene of its own and show the battle behind its deploy screen. The game picks the camera place that shows the ship best and keeps it out of hulls. Without such a mod every ship and scene is as before'
+      ],
+      [
         'Fleets brought in by a mode of a mod',
         P,
         'Our own extension. A battle script can clear the map, bring in ships with their own strength, speed and place through the object Fleet, fly them on straight courses at any height, let them leave by hyperspace, keep weapons from destroying them, choose the craft of a side and where they arrive, and offer craft for points on the deploy screen. Without such a script a battle has its usual fleets. In multiplayer every player buys with the points they earned, which the host counts, and a limit counts for the whole side.'

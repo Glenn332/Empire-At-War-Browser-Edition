@@ -39,6 +39,8 @@ export const RULES = {
   Countermeasure_Delay: [16, 0, 600],
   Volley_Delay: [22, 2, 600],
   Leave_Area_Time: [10, 1, 600],
+  // how far above and below the middle of the battle pilots can fly
+  Flight_Height: [3200, 500, 20000],
   // seconds without damage after a bought craft arrives, or until it fires
   Arrival_Protection: [0, 0, 60],
   // guns that run hot (gunheat.js): seconds of firing until the quickest guns overheat, and until slow guns, ion guns

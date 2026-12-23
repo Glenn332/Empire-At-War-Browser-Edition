@@ -4,6 +4,7 @@
 // multiplayer battle runs the script; the other pages get the same rows over the network.
 
 import { NO_CONTROL } from './controlrules.js';
+import { backdropOf, CRAFT, shotOf, shotsOf, viewOf, viewsOf } from './sceneshots.js';
 
 // Every label and what it says when no script sets it. A value in braces is filled in by the battle.
 export const DEPLOY_LABELS = {
@@ -43,6 +44,7 @@ const MOST = 64;
 // the looks of the shots in a battle in the distance (SHOT_STYLES in distantbattle.js)
 export const DISTANT_SHOTS = ['Lasers', 'Shells', 'Plasma'];
 const DISTANT_DEPTH = 8;
+const SHOTS_DEPTH = 8;
 
 const textOf = value => String(value ?? '').slice(0, LONGEST);
 const nameIn = (names, name, what) => {
@@ -62,6 +64,9 @@ export class ControlScreens {
     this.hidden = new Set();
     // the battle in the distance (distantview.js), or null
     this.distant = null;
+    // the camera places of the script by name, and those behind the deploy screen, or null (sceneshots.js)
+    this.views = {};
+    this.backdrop = null;
     // the texts, bars and marks of the script (modehud.js), for a player who joins later
     this.hud = [];
     // grows with every change, for the pages that draw this or send it on
@@ -123,7 +128,7 @@ export class ControlScreens {
   }
 
   netRows() {
-    return { L: this.labels, T: this.tips, S: this.sections, K: this.kinds, H: [...this.hidden], D: this.distant };
+    return { L: this.labels, T: this.tips, S: this.sections, K: this.kinds, H: [...this.hidden], D: this.distant, V: this.views, B: this.backdrop };
   }
 
   takeNet(rows) {
@@ -137,6 +142,8 @@ export class ControlScreens {
     // (kept as it is when nothing about it changed, so the page does not build it again)
     const distant = distantOf(rows.D);
     if (JSON.stringify(distant) !== JSON.stringify(this.distant)) this.distant = distant;
+    this.views = viewsOf(rows.V);
+    this.backdrop = backdropOf(rows.B);
     this.version++;
   }
 }
@@ -177,11 +184,36 @@ export function deployObject(scripts) {
   };
 }
 
-// A scene as the pages take it: at is a unit's number or a place.
-export function sceneOf({ title, detail, length, at }) {
+// A scene as the pages take it: at is a unit's number or a place, shots are the views of it in turn (sceneshots.js).
+// size is how large what stands there is.
+export function sceneOf({ title, detail, length, at, size, shots, isWon, shakes, stays }) {
   const place = at && Number.isInteger(at.unit) ? { unit: at.unit } : at && [at.x, at.y].every(Number.isFinite) ? { x: at.x, y: at.y, z: Number.isFinite(at.z) ? at.z : 0 } : null;
-  return { title: textOf(title), detail: textOf(detail), length: Number.isFinite(length) ? length : 6, at: place };
+  return {
+    title: textOf(title),
+    detail: textOf(detail),
+    length: Number.isFinite(length) ? length : 6,
+    at: place,
+    size: Number.isFinite(size) ? Math.min(20000, Math.max(20, size)) : null,
+    shots: shotsOf(shots),
+    isWon: typeof isWon === 'boolean' ? isWon : null,
+    shakes: shakes === true,
+    stays: stays === true
+  };
 }
+
+// A shot from the table of a script: At is a ship, or some of them with the best first.
+const shipsIn = value => (value?.__entity ? [value] : listOf(value)).map(ship => ship?.__entity?.id).filter(Number.isInteger);
+const shotFrom = row =>
+  shotOf({
+    units: shipsIn(row?.At),
+    all: row?.All === true,
+    craft: row?.Craft === undefined ? null : nameIn(CRAFT, row.Craft, 'side'),
+    beyond: shipsIn(row?.Beyond),
+    views: typeof row?.Views === 'string' ? [row.Views] : row?.Views,
+    length: row?.Length,
+    title: row?.Title,
+    detail: row?.Detail
+  });
 
 // A battle in the distance as the pages take it: what a script or the host says, within limits.
 const amountOf = (value, usual, most) => (Number.isFinite(value) ? Math.min(most, Math.max(0, value)) : usual);
@@ -225,6 +257,12 @@ export function controlHudFunctions(scripts) {
     if (!found) throw new Error('This function of HUD needs a battle with Direct_Control');
     return found;
   };
+  const flownBattle = name => {
+    const { spaceShooter } = scripts.game;
+    if (!spaceShooter || scripts.land) throw new Error(`HUD.${name} needs a battle in space with Direct_Control`);
+    return spaceShooter;
+  };
+  const teamOf = options => options?.Player?.__player?.id ?? null;
   return {
     Set_Label: (name, text) => screens().setLabel(HUD_LABELS, name, text),
     Show_Part: (part, on) => screens().show(part, on !== false),
@@ -236,14 +274,43 @@ export function controlHudFunctions(scripts) {
       page?.announceTo(player ? player.id : null, textOf(text), toneOf(options?.Tone), textOf(options?.Detail));
     },
     // A short scene in a battle in space: the camera goes to a unit or place while the pilots' craft fly on unharmed.
-    Show_Scene: (title, options) => {
-      const { spaceShooter } = scripts.game,
-        player = options?.Player?.__player,
-        at = options?.At,
-        unit = at?.__entity?.id,
-        place = at && scripts.at?.(at);
-      if (!spaceShooter || scripts.land) throw new Error('HUD.Show_Scene needs a battle in space with Direct_Control');
-      spaceShooter.showSceneTo(player ? player.id : null, sceneOf({ title, detail: options?.Detail, length: options?.Length, at: Number.isInteger(unit) ? { unit } : place }));
+    // Shots cut from one ship to another; without any the camera turns slowly round At.
+    Show_Scene: Object.assign(
+      (title, options) => {
+        const at = options?.At,
+          unit = at?.__entity?.id,
+          place = at && scripts.at?.(at);
+        flownBattle('Show_Scene').showSceneTo(
+          teamOf(options),
+          sceneOf({
+            title,
+            detail: options?.Detail,
+            length: options?.Length,
+            at: Number.isInteger(unit) ? { unit } : place,
+            size: options?.Size,
+            shots: listOf(options?.Shots).map(shotFrom),
+            isWon: options?.Is_Won,
+            shakes: options?.Shake,
+            stays: options?.Can_Skip === false
+          })
+        );
+      },
+      { __deepestTable: SHOTS_DEPTH }
+    ),
+    // The scene that is shown now goes on with this shot.
+    Cut_To: Object.assign((shot, options) => flownBattle('Cut_To').cutSceneTo(teamOf(options), shotFrom(shot)), { __deepestTable: SHOTS_DEPTH }),
+    // Names some places round a ship for the camera of a shot.
+    Set_View: Object.assign(
+      (name, places) => {
+        flownBattle('Set_View');
+        screens().set('views', viewsOf({ ...screens().views, [textOf(name)]: viewOf(places) }));
+      },
+      { __deepestTable: SHOTS_DEPTH }
+    ),
+    // What is seen behind the mode's own deploy screen: the large ships of the battle in turn, from these views.
+    Set_Backdrop: (views, options) => {
+      flownBattle('Set_Backdrop');
+      screens().set('backdrop', views ? backdropOf({ views: typeof views === 'string' ? [views] : views, length: options?.Length }) : null);
     },
     // Two fleets that fight far outside the map, only to be seen.
     Show_Distant_Battle: Object.assign(
@@ -294,6 +361,10 @@ export class ScreenSender {
     for (const peer of peers) this.send(peer, { k: 'mode-scene', p: player, s: scene });
   }
 
+  cut(peers, player, shot) {
+    for (const peer of peers) this.send(peer, { k: 'mode-scene', p: player, c: shot });
+  }
+
   speak(peers, player, occasion) {
     for (const peer of peers) this.send(peer, { k: 'mode-voice', p: player, w: occasion });
   }
@@ -311,7 +382,9 @@ export function takeScreens(game, page, message) {
     return true;
   }
   if (message.k === 'mode-scene') {
-    if (message.s && typeof message.s === 'object') page?.showSceneTo?.(Number.isInteger(message.p) ? message.p : null, sceneOf(message.s));
+    const player = Number.isInteger(message.p) ? message.p : null;
+    if (message.s && typeof message.s === 'object') page?.showSceneTo?.(player, sceneOf(message.s));
+    if (message.c && typeof message.c === 'object') page?.cutSceneTo?.(player, shotOf(message.c));
     return true;
   }
   if (message.k === 'mode-voice') {

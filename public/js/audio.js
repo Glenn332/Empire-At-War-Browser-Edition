@@ -156,9 +156,9 @@ export class Audio {
     }
   }
 
-  playFrom(unit, name, x, y) {
+  playFrom(unit, name, x, y, reach) {
     this.followNext = unit || null;
-    return this.play(name, x, y);
+    return this.play(name, x, y, activeLanguage, reach > 1 ? { reach } : undefined);
   }
 
   playVoice(unit, name) {
