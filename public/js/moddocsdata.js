@@ -129,6 +129,7 @@ export const TAGS = [
       ['<Stand_In_Sounds>', 'With `<Direct_Control>` in space: sounds for events that the game or a mod beside yours does not have.'],
       ['<Voices>', 'With `<Direct_Control>` in space: what pilots and officers say. See A battle in the distance and voices.'],
       ['<True_Sizes>', 'With `<Direct_Control>` in space: the file with the real lengths of ships and craft, from `Data/XML/Sizes` and without `.xml`. See Ships at their true size.'],
+      ['<Computer_Pilots>', 'With `<Direct_Control>` in space: the file that says how well computer pilots fly, from `Data/XML/Pilots` and without `.xml`. See Computer pilots.'],
       ['<Flight_Keys>', 'With `<Direct_Control>` in space: keys and controller buttons of your own for flying a craft. See Keys of your own.'],
       ['<Fronts>', '`Space Land` makes a battle on land and in space at the same time, like Planetary. The mode gets an entry among the battle types, and the script gets `Fronts`.'],
       ['<Tweaks_Page>', 'A page of settings in the Tweaks menu. A mode can have several.']
@@ -183,6 +184,31 @@ export const TAGS = [
       ['<Craft_Hits Least Most>', 'The ball round a craft that shots have to touch, never smaller nor larger than this.'],
       ['<Ship_Shots>, <Shot Shots Size>', 'The shots of a ship grow as it does, times the `Size` of the first row with a word of `Shots` in their name. Without this they keep their size.'],
       ['<Game Marker Model_Metres>', 'What counts for one game or mod alone. `Marker` is a type only that one has. Ships and craft without a length are `Model_Metres` times their model and `Scale_Factor`, and `<Ship>` rows inside come before the others.']
+    ]
+  },
+  {
+    name: 'Computer_Pilots',
+    intro: 'The file that `<Computer_Pilots>` names: levels of computer pilots who turn onto their target, dodge, break off after a pass, help each other and fall back when badly hurt. Your script gives each side a level with `Control.Set_Pilots`. Times are in seconds, distances in units of the map and shares and chances are of 1. A value that is left out is an average one.',
+    rows: [
+      ['<Level Name="Hard" Like="Normal">', 'A level. With `Like` it starts from an earlier one and holds only what differs.'],
+      ['<Reaction>', 'How long an enemy can be behind it before it notices.'],
+      ['<Turn>', 'The share of its turn rate it uses in a fight.'],
+      ['<Aim_Delay>, <Telegraph>', 'The time between two looks at where its target will be, and how long it aims before it fires.'],
+      ['<Sights>', 'It fires at what is within this many degrees of its nose.'],
+      ['<Fire_Delay>, <Shot_Spread>', 'Factors for the pause between its shots and for how wide they go at a person.'],
+      ['<Evade_Pause>, <Jink_Time>', 'The time between two evasions, and between the turns within one. With a `Jink_Time` of 0 it makes a single turn.'],
+      ['<Brake>, <Surge>', 'The shares of its speed it brakes to and speeds up to. Above 0.75 it never brakes to let a pursuer fly past.'],
+      ['<Break_Away>', 'A factor for how long it flies on after a pass.'],
+      ['<Judgement>, <Adapt_Time>', 'How much it picks an evasion that suits both craft, and how soon it tries another when one fails.'],
+      ['<Missile_Sight>, <Missile_Dodge>', 'How far off it sees a missile, and the chance that it breaks away.'],
+      ['<Help_Reaction>', 'How long until it turns on whoever attacks its wingman.'],
+      ['<Teamwork>, <Drag>', 'The chances that it comes at a shared target from the side, and that it leads a pursuer past the guns of a friend.'],
+      ['<Hunt_Strays>', 'How much it prefers enemies who are alone or damaged.'],
+      ['<Retreat_Odds>', 'Badly hurt, it falls back when it is outnumbered this many times.'],
+      ['<Boost>', 'The chance that it boosts when that helps.'],
+      ['<Most_On_Person>, <Most_On_Person_With_Friends>', 'How many go after one person at once, without and with other people on the side of that person.'],
+      ['<Person_Speed>, <Person_Turn>, <Person_Break_Away>', 'Its speed, turning and `Break_Away` against a person, as shares of the usual ones.'],
+      ['<Chase_Gap>, <Chase_Turn>, <Chase_Time>', 'How it lets a person chase it: how far ahead it stays, how hard it turns meanwhile, and for how long.']
     ]
   },
   {
@@ -801,7 +827,7 @@ export const OBJECTS = [
         ['battle', 'Also `Vehicles`, `Tickets_Left` (a share of 1), `Incoming` (soldiers arriving within five seconds), `Supplied` and `Last_Stand`.'],
         ['flights', '`Id`, `X`, `Y`, `Size`, `Bombers`, `Fighting`, `Chasing`, `Calm` (seconds without a fight) and `Since_Order`.'],
         ['groups', '`Id`, `X`, `Y`, `Fighting`, `Calm`, `Since_Order` and `Ships`. Each ship has `Id`, `X`, `Y`, `Type` and `Target_Distance`.'],
-        ['targets', '`Id`, `X`, `Y`, `Kind` ("Fighter", "Warship", "Station", "Structure" or "Pad"), `Armed` and `Type`.']
+        ['targets', '`Id`, `X`, `Y`, `Kind` ("Fighter", "Warship", "Station", "Structure" or "Pad"), `Armed` and `Type`. In space also `Bomber` and `Person`, for a craft a person flies.']
       ]
     }
   },
@@ -815,6 +841,7 @@ export const OBJECTS = [
       ['Get_Points(kind)', 'The points for destroying a kind of unit, or for a capture.'],
       ['Set_Points(kind, points)', 'Changes those points, up to 10,000.'],
       ['Set_Repairs(ship, values)', 'A ship that repairs and rearms the pilots of its team who come near. The values are `Range` from its hull, `Delay`, the seconds without a hit it takes, and what each second gives back: `Hull` and `Shield` as shares, and `Weapon` in missiles. `false` ends it.'],
+      ['Set_Pilots(player, level)', 'How well the computer pilots of a side fly: the name of a level of your `<Computer_Pilots>`. Without a call they fly as in Battlefront.'],
       ['Allow(seat, on)', 'Whether people may take over such a unit or seat. The seats are listed under Rules of direct control.'],
       ['Get_Units(player)', 'The units people play now, of one player or of all.']
     ]
@@ -1079,6 +1106,11 @@ export const RULE_GROUPS = [
       Ship_Damage_Taken: 'The same for a warship.',
       Dogfight_Damage_Taken: 'How much more a fighter takes from another fighter.',
       Computer_Dogfight_Damage: 'The share of their usual damage computer pilots do to the craft of other computer pilots. Lower makes dogfights last longer.',
+      Least_Hull_Hit: 'The least a blaster of one craft takes from another whose shields are down, as a share of its full hull. 0 is off.',
+      Least_Hull_Hit_Bomber: 'The same for bombers. At 0 they take what fighters do.',
+      Crash_Speed: 'Crashes hurt by their speed, and destroy a craft at this many times its top speed. The kill goes to whoever hit it last. At 0 a crash alone does little.',
+      Crash_Fatal: 'From this many times its top speed a crash always destroys a craft. 0 is off.',
+      Hit_Sounds: '0: pilots hear nothing when their shots hit or destroy something.',
       Boost_Speed: 'Speed while boosting, times the normal speed.',
       Boost_Drain: 'The share of the boost used each second.',
       Boost_Refill: 'The share that comes back each second.',
@@ -1445,6 +1477,30 @@ end`
 		<Shot Shots="TURBOLASER" Size="1" />
 	</Ship_Shots>
 </True_Sizes>`
+  },
+  'computer-pilots': {
+    title: 'Data/XML/Pilots/My_Pilots.xml',
+    code: `<Computer_Pilots>
+	<Level Name="Rookie">
+		<Reaction>2.4</Reaction>
+		<Turn>0.7</Turn>
+		<Sights>6</Sights>
+		<Most_On_Person>1</Most_On_Person>
+	</Level>
+	<Level Name="Ace" Like="Rookie">
+		<Reaction>0.4</Reaction>
+		<Turn>1</Turn>
+		<Teamwork>0.8</Teamwork>
+		<Most_On_Person>3</Most_On_Person>
+	</Level>
+</Computer_Pilots>`
+  },
+  'pilot-levels': {
+    title: 'Data/Scripts/Modes/My_Mode.lua',
+    code: `function On_Battle_Start()
+	Control.Set_Pilots(Find_Player("Empire"), "Ace")
+	Control.Set_Pilots(Find_Player("Rebel"), "Rookie")
+end`
   },
   'moving-scene': {
     title: 'Data/Scripts/Modes/My_Mode.lua',

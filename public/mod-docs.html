@@ -484,6 +484,7 @@
           <li><a href="#effects-and-music">Effects and music of your own</a></li>
           <li><a href="#distant-battle">A battle in the distance and voices</a></li>
           <li><a href="#true-sizes">Ships at their true size</a></li>
+          <li><a href="#computer-pilots">Computer pilots</a></li>
           <li><a href="#moving-scenes">Moving scenes</a></li>
           <li><a href="#examples">Downloads</a></li>
           <li><a href="#good-to-know">Good to know</a></li>
@@ -826,6 +827,21 @@
           <p>
             Ships need more room then. <code>Fleet.Get_Hull_Size</code> tells your script how large each is, and the rule
             <code>Flight_Height</code> lets pilots fly higher. Everyone in a multiplayer battle gets the same sizes.
+          </p>
+        </section>
+
+        <section id="computer-pilots">
+          <h2>Computer pilots</h2>
+          <p>
+            In a space mode with <code>&lt;Direct_Control&gt;</code> you decide how well computer pilots fly. Name a file with
+            <code>&lt;Computer_Pilots&gt;My_Pilots&lt;/Computer_Pilots&gt;</code> in the XML of your mode, and describe the levels in it:
+          </p>
+          <div data-snippet="computer-pilots"></div>
+          <p>Then give each side a level. Pilots follow your orders as before, and fly the fights by themselves:</p>
+          <div data-snippet="pilot-levels"></div>
+          <p>
+            For fights that end sooner, look at the rules <code>Least_Hull_Hit</code>, <code>Crash_Speed</code> and
+            <code>Crash_Fatal</code>.
           </p>
         </section>
 

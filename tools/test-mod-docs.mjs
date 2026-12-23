@@ -98,6 +98,7 @@ const cockpits = source('cockpitfiles.js');
 const flightKeys = source('flightkeys.js');
 const effects = source('battleeffects.js');
 const trueSizes = source('truesizes.js');
+const pilotLevels = source('pilotlevels.js');
 const ruleReaders = ['battlerules.js', 'shieldsides.js'].map(source).join('\n');
 const read = [
   ...[...ruleReaders.matchAll(/const (?:MAP_)?READERS = \{([^}]*)\}/g)].flatMap(([, readers]) => found(readers, /([A-Z]\w+):/g)),
@@ -117,6 +118,9 @@ const read = [
   ...found(cockpits, /attrs\.([A-Z]\w+)/g),
   ...found(cockpits, /(?:val|child|all)\('([A-Z]\w+)'/g),
   ...found(cockpits, /number\(\w+, '([A-Z]\w+)'/g),
+  ...found(pilotLevels, /^  ([A-Z]\w+): \[/gm),
+  ...found(pilotLevels, /attrs\.([A-Z]\w+)/g),
+  ...found(pilotLevels, /(?:child|all)\('([A-Z]\w+)'/g),
   ...found(trueSizes, /attrs\.([A-Z]\w+)/g),
   ...found(trueSizes, /(?:child|all)\('([A-Z]\w+)'/g),
   ...found(trueSizes, /number\(\w+, '([A-Z]\w+)'/g),
