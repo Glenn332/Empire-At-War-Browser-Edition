@@ -9,7 +9,8 @@
 
 import { db } from '../gamedata.js';
 import { fleetForFaction, sfIdentity } from './sffactions.js';
-import { DS_VARIANTS, sfModeKey } from './sfmodes.js';
+import { DS_VARIANTS, dsTargets, findRaidMaps, raidMapsKnown, sfModeKey } from './sfmodes.js';
+import { layRaid } from './sflandraid.js';
 import { academyPart } from './sfacademyparts.js';
 import { DS_ESCORTS, DS_TRANSPORTS } from './sfdeepstrike.js';
 
@@ -81,6 +82,16 @@ export const BRIEFINGS = {
     'Our convoy is {near}, and {enemy} squadrons have found it. Protect the transports until they can jump. If one escapes, we win.',
     '{An enemy} strike force is attacking our convoy {near}. Intercept its bombers, and get at least one transport to the jump point.',
     'Our {six} transports {near} have only {two} escorts, and {enemy} bombers are coming for them. Stay close and shoot the bombers down.'
+  ],
+  'deep_strike:ground:attack': [
+    'We have found {an enemy} base {on}. Destroy its anti-aircraft guns, then its shield generators. Do not fly into the shield over the command center: it destroys any craft that touches it.',
+    '{Enemy} reinforcements are on their way to a base {on}. Destroy its command center before they arrive. Nothing gets through its shield, so its shield generators have to go first.',
+    'We are raiding {an enemy} base {on}. Protect our bombers on their runs, because they do most of the damage. Keep clear of the shield over the command center until it is down.'
+  ],
+  'deep_strike:ground:defend': [
+    '{Enemy} squadrons are attacking our base {on}. Nothing can hurt the command center while our shield generators stand. Protect them, and do not fly into the shield.',
+    '{An enemy} strike force has come for our base {on}. Intercept its bombers, and keep the command center standing until our reinforcements arrive.',
+    'Our base {on} is under attack from {enemy} bombers. The attackers have limited tickets. Shoot them down until they run out or help arrives.'
   ]
 };
 
@@ -91,19 +102,27 @@ const article = s => (/^[aeiou]/i.test(s) ? 'an ' : 'a ') + s;
 
 // Deep Strike's target is picked before the battle loads, so the loading screen can name it. Every page of a lockstep
 // battle picks the same one, from the battle's seed. A page that joins a host's battle gets the host's.
-export function chooseVariant(setup) {
+// `map` is the battle's map, loaded: a raid on a ground base lays its ground under it (sflandraid.js layRaid), which takes a
+// while, so what this returns is waited for.
+export async function chooseVariant(setup, map = null) {
   if (sfModeKey(setup.starfighterMode) !== 'deep_strike') return;
   const o = setup.sfOptions || {};
-  let variant = DS_VARIANTS[o.variant] ? o.variant : null;
+  const raids = raidMapsKnown() || (await findRaidMaps());
+  const targets = dsTargets(map);
+  let variant = targets.length === 1 ? targets[0] : DS_VARIANTS[o.variant] && (o.variant !== 'ground' || raids.length) ? o.variant : null;
   // (a page in a host's battle rolls what the host does from its seed, and leaves it to the host when there is none)
   if (!variant && setup.sfNet?.role === 'client' && !Number.isFinite(setup.seed)) return;
   if (!variant) {
-    const all = Object.keys(DS_VARIANTS);
+    const all = targets;
     const roll = Number.isFinite(setup.seed) ? (Math.imul(setup.seed, 2654435761) >>> 0) / 4294967296 : Math.random();
     variant = all[Math.min(all.length - 1, Math.floor(roll * all.length))];
   }
   // (a side with no starbase or transport fields its flagship, as the battle itself would: setupDeepStrike)
   const defender = setup.teamFactions?.[o.attackerTeam === 1 ? 0 : 1];
+  if (variant === 'ground') {
+    setup.sfOptions = { ...o, variant };
+    return map ? layRaid(map, setup, raids) : undefined;
+  }
   if (variant !== 'capital' && defender) {
     const ship = fleetForFaction(defender).ships[variant]?.[0];
     if (!db.type(Array.isArray(ship) ? ship[0] : ship)) variant = 'capital';
@@ -137,6 +156,7 @@ export function fillBriefing(text, setup, place) {
     // (both sides can be the same faction)
     enemy: ids[0] === ids[1] ? 'rival ' + theirs : theirs,
     near: place ? 'near ' + place.replace(/^The /, 'the ') : 'in deep space',
+    on: place ? 'on ' + place.replace(/^The /, 'the ') : 'on the planet below',
     six: count(DS_TRANSPORTS),
     two: count(DS_ESCORTS)
   };
@@ -159,7 +179,7 @@ export function sfBriefing(setup, place = '', mapName = '', random = Math.random
   // (Flight Academy's part has its own name, and one line on what it teaches)
   const part = mode === 'flight_academy' && setup.sfOptions?.academy && academyPart(setup.sfOptions.academy);
   if (part && part.id !== 'basic') return { title: `${MODE_NAMES[mode]}: ${part.label}`, text: part.about };
-  const title = MODE_NAMES[mode] + (part ? `: ${part.label}` : '') + (variant ? `: ${variant}` : '') + (where && mode !== 'flight_academy' ? ` at ${where}` : '');
+  const title = MODE_NAMES[mode] + (part ? `: ${part.label}` : '') + (variant ? `: ${variant}` : '') + (where && mode !== 'flight_academy' ? ` ${setup.sfOptions?.variant === 'ground' ? 'on' : 'at'} ${where}` : '');
   const key = briefingKey(setup),
     texts = BRIEFINGS[key],
     at = 'swr.sfbriefing.' + key;

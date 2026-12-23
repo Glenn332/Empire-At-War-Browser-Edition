@@ -4,6 +4,8 @@
 
 import { crash } from './sfcrash.js';
 import { floorAt } from './sffloor.js';
+import { contact, landContact, landCrash } from './sflandhit.js';
+import { peelOff, roomBeside } from './sflandraid.js';
 import { cruiseSpeed, stepCruise } from './sfcruise.js';
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { useAbility } from './abilities.js';
@@ -39,6 +41,7 @@ const _bfTgtQ = new THREE.Quaternion();
 const _bfFwd = new THREE.Vector3();
 const _bfTan = new THREE.Vector3();
 const _bfGo = new THREE.Vector3();
+const _room = { x: 0, y: 0, z: 0 };
 
 // The weight of a pilot's craft in the Starfighter modes, for a craft of middling mass (an X-wing). A heavier one takes
 // longer over all of it, a lighter one less (craftMass).
@@ -142,7 +145,7 @@ export function stepBattlefrontFlight(world, u, dt, ctx) {
     // Starfighter modes the sweet spot is the craft's speed, not its throttle: sfTurnAtSpeed.)
     const sweet = 1.2 - 0.3 * Math.min(1, Math.abs(tNorm - 0.58) / 0.42);
     const boostTurnScale = (st.boostBlend || 0) > 0.05 ? 1 - 0.18 * st.boostBlend : 1;
-    const agil = world.starfighterMode ? sfTurnAtSpeed((u.speed || 0) / Math.max(1, maxPace), minFrac) : sweet * boostTurnScale;
+    const agil = world.starfighterMode ? sfTurnAtSpeed((u.speed || 0) / Math.max(1, maxPace), minFrac) * (u.mods?.turn ?? 1) : sweet * boostTurnScale;
     const dampK = Math.min(1, dt / phys.rotDamp);
     const rollDampK = Math.min(1, dt / phys.rollDamp);
     const targetYawVel = -clamp(D.turn, -1, 1) * phys.yawRate * agil;
@@ -242,8 +245,10 @@ export function stepBattlefrontFlight(world, u, dt, ctx) {
     const OOB_ARRIVAL = 12;
     // Seconds a craft may stay outside the battlefield before it is lost.
     const OOB_TIME = 15;
-    const nx = clamp(u.x + _bfGo.x * spd * dt, world.min.x - OOB_MARGIN, world.max.x + OOB_MARGIN);
-    const ny = clamp(u.y + _bfGo.y * spd * dt, world.min.y - OOB_MARGIN, world.max.y + OOB_MARGIN);
+    // (over a land map there is no wall at all: the ground goes on further than the countdown lasts)
+    const margin = world.sfLand ? Infinity : OOB_MARGIN;
+    const nx = clamp(u.x + _bfGo.x * spd * dt, world.min.x - margin, world.max.x + margin);
+    const ny = clamp(u.y + _bfGo.y * spd * dt, world.min.y - margin, world.max.y + margin);
     // A craft arriving (in hyperspace, then until it first reaches the battlefield, for at most OOB_ARRIVAL s after it
     // drops out) is not counted as leaving it.
     if (u.hyper) {
@@ -482,7 +487,7 @@ export function stepBattlefrontFlight(world, u, dt, ctx) {
       world._bfObs = world.units.concat(scenery);
     }
     for (const obs of scenery ? world._bfObs : world.units) {
-      if (obs.dead || obs === u || obs.isFighter) continue;
+      if (obs.dead || obs === u || obs.isFighter || obs.sfGround) continue;
       if (obs.type && (obs.type.bool('Is_Nebula') || obs.type.bool('Is_Ion_Storm'))) continue;
       const isAstField = obs.type && obs.type.bool('Is_Asteroid_Field');
       const reach = Math.max(obs.hitRadius || 0, obs.collR || 0, obs.visualRadius || 0, obs.hitA || 0, obs.hitB || 0) + noseFwd + 40;
@@ -500,6 +505,22 @@ export function stepBattlefrontFlight(world, u, dt, ctx) {
           collideSphere(obs.x, obs.y, obs.z || 0, obs.hitRadius * 0.58);
         }
       }
+    }
+
+    // (a land map's ground, and all that stands on it: sflandhit.js)
+    const onLand = !!world.sfLand && landContact(world, u, u.x, u.y, u.z || 0, nx2, ny2, nz, h, p, r);
+    if (onLand) {
+      nx2 = contact.x;
+      ny2 = contact.y;
+      nz = contact.z;
+      into = Math.max(into, contact.into);
+      if (contact.into >= maxImpactDot) {
+        maxImpactDot = contact.into;
+        collNx = contact.nx;
+        collNy = contact.ny;
+        collNz = contact.nz;
+      }
+      collided = true;
     }
 
     let hOut = h,
@@ -554,7 +575,7 @@ export function stepBattlefrontFlight(world, u, dt, ctx) {
         }
       }
       // (a pilot on another page says when they crash: the host's copy of their craft only follows)
-      if (world.starfighterMode && !world.flownElsewhere?.(u)) crash(world, u, spd * into);
+      if (world.starfighterMode && !world.flownElsewhere?.(u)) (onLand ? landCrash : crash)(world, u, spd * into);
       if (world.time - (st.lastScrapeAt || -10) > 0.55 && spd > 65 && maxImpactDot >= 0.28) {
         st.lastScrapeAt = world.time;
         if (!world.starfighterMode) {
@@ -635,7 +656,9 @@ export function stepBattlefrontFlight(world, u, dt, ctx) {
       ownTop = wingFlight ? top * wingFlight.pace : top,
       ownLow = wingFlight ? ownTop * wingFlight.floor : low;
     const wingTop = wingSFoilsClosed ? ownTop * closedFoilScale(u) : ownTop;
-    if ((isSfFreePilot || D.wingmanMode !== 3) && wingTgt && !wingSFoilsClosed) {
+    // (just flown in beside its pilot, over land)
+    const peel = world.sfLand ? peelOff(world, u) : null;
+    if ((isSfFreePilot || D.wingmanMode !== 3) && wingTgt && !wingSFoilsClosed && !peel?.keep) {
       const wfg = evaluateFotGFlightAI(world, u, dt, {
         squad: s,
         lead,
@@ -659,15 +682,19 @@ export function stepBattlefrontFlight(world, u, dt, ctx) {
         fireAt = wfg.fireAt;
         loopAllowed = wfg.loopAllowed;
         modeTag = wfg.modeTag;
+        if (peel) {
+          k *= peel.ease;
+          loopAllowed = false;
+        }
       }
     } else {
       const spacingScales = [0.45, 1.6, 3.2];
       const formIdx = (D.wingmanFormation ?? 1) % 3;
       const sc = spacingScales[D.wingmanSpacing ?? 1] ?? 1.6;
       const sqCount = s ? s.fighters.length : 2;
-      const targetOff = formationOffset(Math.max(1, idx), sqCount, formIdx, sc);
+      const targetOff = peel?.keep ? peel.place : formationOffset(Math.max(1, idx), sqCount, formIdx, sc);
       const off = (st.formOff ||= { x: targetOff.x, y: targetOff.y, z: targetOff.z });
-      const morph = Math.min(1, dt * 2.5);
+      const morph = Math.min(1, dt * (peel ? 0.6 : 2.5));
       off.x += (targetOff.x - off.x) * morph;
       off.y += (targetOff.y - off.y) * morph;
       off.z += (targetOff.z - off.z) * morph;
@@ -680,7 +707,7 @@ export function stepBattlefrontFlight(world, u, dt, ctx) {
       const lr = clamp((lead.roll || 0) * 0.45, -0.55, 0.55);
       const cr = Math.cos(lr),
         sr = Math.sin(lr);
-      const weaveAmp = formIdx === 0 || formIdx === 2 ? 0 : sc > 1.0 ? 28 * sc : 6;
+      const weaveAmp = peel || formIdx === 0 || formIdx === 2 ? 0 : sc > 1.0 ? 28 * sc : 6;
       const weaveLat = Math.sin(world.time * 0.75 + u.id * 1.9) * weaveAmp;
       const weaveZ = Math.cos(world.time * 0.6 + u.id * 2.3) * (weaveAmp * 0.5);
       const ry = (off.y + weaveLat) * cr - (off.z + weaveZ) * sr;
@@ -713,6 +740,15 @@ export function stepBattlefrontFlight(world, u, dt, ctx) {
       loopAllowed = false;
       fireAt = null;
       modeTag = 'form';
+    }
+    if (world.sfLand) {
+      _room.x = gx;
+      _room.y = gy;
+      _room.z = gz;
+      roomBeside(u, lead, _room);
+      gx = _room.x;
+      gy = _room.y;
+      gz = _room.z;
     }
   }
 

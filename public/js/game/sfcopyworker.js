@@ -15,6 +15,8 @@ import { Player, Team, World, modelsForType } from './sim.js';
 import { loadArt } from './sfbattlehost.js';
 import { StarfighterMode, fleetForFaction } from './sfmode.js';
 import { sfModeKey } from './sfmodes.js';
+import { wantsLand } from './sfland.js';
+import { layRaid, tendBase } from './sflandraid.js';
 import { fleetTypes } from './sffactions.js';
 import { SfNet } from './sfnet.js';
 import { warmSolids } from './collmesh.js';
@@ -124,6 +126,8 @@ async function run(m) {
   const map = m.map
     ? { ...m.map, objects: m.map.objects.map(o => ({ ...o, type: db.type(o.type) })).filter(o => o.type) }
     : await loadMap(m.mapFile);
+  // (a raid on a ground base: the same ground, for its shots to stop at)
+  if (wantsLand(m.setup)) await layRaid(map, m.setup);
   const game = await buildCopy(m, map),
     w = game.world;
   let clock = null,
@@ -136,6 +140,7 @@ async function run(m) {
     if (clock === null) return;
     this.clock = clock;
     this.pose();
+    tendBase(w);
   };
   // (the pilot's craft is flown on the page: it is put where the page has it)
   w.updateUnit = () => {};

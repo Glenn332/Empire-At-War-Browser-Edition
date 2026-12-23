@@ -417,6 +417,12 @@ export class ChaseView {
               bestFrac = Math.min(bestFrac, Math.max(Math.min(0.95, (this.size * 1.15) / rayLen), t - pad));
             }
           }
+          // (over a land map, out of its buildings and hills too, with a little room to either side)
+          if (world.sfLand)
+            for (const o of [0, -7, 7]) {
+              const t = world.sfLand.hit(p.x, p.y, p.z, _eye.x - sy * o, _eye.y + cy * o, _eye.z);
+              if (t >= 0) bestFrac = Math.min(bestFrac, Math.max(Math.min(0.95, (this.size * 1.15) / rayLen), t - Math.min(0.45, 5.5 / rayLen)));
+            }
         }
         const curFrac = this.camClipFrac ?? 1.0;
         this.camClipFrac = bestFrac < curFrac ? bestFrac : curFrac + (bestFrac - curFrac) * Math.min(1, 1 - Math.exp(-7 * dtReal));

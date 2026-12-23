@@ -227,7 +227,8 @@ export function flyDash(B, u, fg, T, dt) {
     ),
     dt,
     3.2,
-    true
+    true,
+    u.pressHome ? dashTo : null
   );
 }
 

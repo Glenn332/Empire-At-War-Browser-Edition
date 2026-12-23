@@ -45,6 +45,7 @@ export class SfNet {
     this.flagShare = -1; // (the share of the ships whose marks were last looked over: hostStep)
     this.modeSent = new Map();
     this.flagSent = new Map();
+    this.heroSent = new Map();
     this.hpSent = new Map();
     this.turretSent = new Map();
     // (the ships whose turrets the page turns: sfnetclient.js turrets)

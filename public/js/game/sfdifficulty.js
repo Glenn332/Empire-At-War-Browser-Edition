@@ -39,6 +39,8 @@ export const DIFFICULTY = {
     missileEvadeTurn: 0.72,
     clearSixRange: 450,
     // Thinking (the starfighter modes)
+    lowClear: 70, // units it keeps from all that is round it when it flies low over a land map, after a target or away from a pursuer
+    cover: 0.2, // 0..1: how often it thinks of cover there when it is chased
     judgement: 0.2, // 0..1: how far its choice of defence follows the two craft (speed, turning, role, damage), not habit
     adaptTime: 4.5, // seconds a defence may go on failing (still tailed, still hit, the range not opening) before it tries another
     mateReaction: 1.3, // seconds after its wingman comes under attack before it turns on the attacker
@@ -79,8 +81,8 @@ export const DIFFICULTY = {
     // How far it misjudges where its gun target will be: up to this share of the lead, at anyone but a human pilot
     // (scatterVsPlayer is theirs).
     leadError: 1.4,
-    leadFrac: 0.45, // share of the target's motion its shots lead, against a human pilot
-    scatterVsPlayer: 2.0, // spread of fighter shots at a human pilot
+    leadFrac: 0.6, // share of the target's motion its shots lead, against a human pilot
+    scatterVsPlayer: 1.4, // spread of fighter shots at a human pilot
     flakVsPlayer: 1.3, // spread of capital ship and turret shots at a human pilot
     torpFighterChance: 0, // chance a non-bomber spends a torpedo on a fighter it has lined up
     torpBomberFighterChance: 0.12,
@@ -120,6 +122,8 @@ export const DIFFICULTY = {
     missileEvadeChance: 0.62,
     missileEvadeTurn: 1.15,
     clearSixRange: 760,
+    lowClear: 45,
+    cover: 0.5,
     judgement: 0.6,
     adaptTime: 2.2,
     mateReaction: 0.9,
@@ -168,7 +172,7 @@ export const DIFFICULTY = {
     missileMinGap: 5.5,
     playerMissileTaken: 1, // (player protection is Easy's alone: 2026-11-30)
     playerHullTaken: 1,
-    playerRegen: 1.2,
+    playerRegen: 1,
     commandEvery: 4,
     reinforce: 1,
     huntStrays: 0.5,
@@ -195,6 +199,8 @@ export const DIFFICULTY = {
     missileEvadeChance: 0.94,
     missileEvadeTurn: 1.48,
     clearSixRange: 1050,
+    lowClear: 28,
+    cover: 0.9,
     judgement: 1,
     adaptTime: 1.1,
     mateReaction: 0.4,
@@ -256,7 +262,9 @@ DIFFICULTY.hardcore = {
   missileReactDist: 1000,
   missileEvadeChance: 1,
   missileEvadeTurn: 1.6,
-  commandEvery: 1.5
+  commandEvery: 1.5,
+  lowClear: 24,
+  cover: 1
 };
 
 const ORDER = { easy: 0, medium: 1, hard: 2, hardcore: 3 };

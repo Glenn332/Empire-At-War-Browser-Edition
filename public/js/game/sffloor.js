@@ -4,7 +4,12 @@
 // (sfflight.js).
 export const FLOOR_CLEAR = 150;
 
+// The lowest a craft may be put, or an AI craft aim to fly, at (x, y): over a land map, clear of all the ground near it.
+export const safeFloorAt = (world, x, y) => (world?.sfLand ? world.sfLand.floorAt(x, y) : floorAt(world, x, y));
+
 export function floorAt(world, x, y) {
+  // (a land map's ground pushes nothing up: it is crashed into, sflandhit.js)
+  if (world?.sfLand) return -Infinity;
   const floors = world?.starfighterMode?.mapFloors?.();
   if (!floors?.length) return -Infinity;
   let h = -Infinity;

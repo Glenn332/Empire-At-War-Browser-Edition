@@ -8,7 +8,7 @@ import { simRandom } from './simrandom.js';
 import { sfShipScale } from './sfshipscale.js';
 import { limitShipHandling, noReinforcements, normalizeCapitalStats, pickShip } from './sfstats.js';
 import { matchShip } from './sfshipguns.js';
-import { floorAt } from './sffloor.js';
+import { floorAt, safeFloorAt } from './sffloor.js';
 import { setZLeash, Z_LEASH_MAX } from './sfdogfightai.js';
 import { setPlayerZLeash } from './sfflight.js';
 
@@ -238,7 +238,7 @@ export const fleetMethods = {
       bs = -1;
     for (let k = 0; k < tries; k++) {
       const p = place(k);
-      const fl = floorAt(this.world, p.x, p.y);
+      const fl = safeFloorAt(this.world, p.x, p.y);
       if (Number.isFinite(fl)) p.z = Math.max(p.z || 0, fl);
       const s = this.launchSafety(st, p);
       if (s >= 1) {
@@ -331,6 +331,7 @@ export const fleetMethods = {
   // Outside a Fleet Battle: behind the side's launch point (see launchLine) in one of eight places taken in turn, or
   // when enemies are near there, further along the side's edge of the battle, at other heights.
   stagePoint(st) {
+    if (this.world.sfLand) return this.landLaunch(st);
     const w = this.world,
       dir = st.index === 0 ? 1 : -1,
       first = st.launchSeq++,
@@ -353,6 +354,7 @@ export const fleetMethods = {
   // Where an AI squadron jumps in, outside a Fleet Battle: ahead of its side's line on a wide flank, so dogfights
   // spread across the battlefield, or when enemies are near there, further back toward its own launch point.
   wavePoint(st) {
+    if (this.world.sfLand) return this.landLaunch(st);
     const dir = st.index === 0 ? 1 : -1,
       w = this.world;
     // Ahead of the Flagship's bow when that is further forward than the frigate line, so no squadron jumps in inside it.
@@ -644,6 +646,8 @@ export const fleetMethods = {
       if (!now) at += 0.07 + simRandom() * 0.2;
     }
     if (e.isSquad) e.hyper += at;
+    // (over a planet they fly in: sflandraid.js)
+    if (w.sfLand) this.flyInstead(e, now);
   },
 
   // A point on the map, `pad` inside its edges.

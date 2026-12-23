@@ -174,7 +174,7 @@ export async function openLobby({
   });
   sfFit.preload([...official.space, ...customMaps.space, ...dynamic]);
   const orbital = () => st.kind === 'orbitalRTS' || (st.kind === 'battlefront' && st.variant === 'orbital');
-  const mapsOf = () => (isSfMode(st.mode) ? sfFit(st.mode, listFor(st.custom, 'space')) : listFor(st.custom, mapKind(st.mode)));
+  const mapsOf = () => (isSfMode(st.mode) ? sfFit(st.mode, listFor(st.custom, 'space'), st.dsVariant) : listFor(st.custom, mapKind(st.mode)));
   const lastKey = () => (st.custom ? 'custom ' : '') + mapKind(st.mode);
   if (
     allowed(saved.mode) &&
@@ -538,7 +538,11 @@ export async function openLobby({
       slots: slots.map(({ kind, team, color, auto }) => ({ kind, team, color, auto }))
     }, only);
   dlg.on('IDC_SELECT_OPTIONS', async () => {
-    if (await advancedOptions(st)) remember();
+    if (await advancedOptions(st)) {
+      remember();
+      // (a Deep Strike's target may have maps of its own)
+      if (isSfMode(st.mode)) fillMaps();
+    }
   });
   dlg.on('IDC_CANCEL_BUTTON', () => {
     remember();

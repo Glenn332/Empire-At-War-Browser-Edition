@@ -53,7 +53,7 @@ one twice running.
 - Write normal sentences: who is there, what to do, and how it is won or lost.
 - Name a side only as an adjective before a noun: `{An enemy} convoy` becomes "An Imperial convoy" or "A Rebel convoy".
   Each new faction needs an entry in `SF_ADJECTIVES`.
-- Use `{near}` for the place. It becomes "near Kuat", or "in deep space" on a map with no planet.
+- Use `{near}` for the place (`{on}` for a ground base: "on Dantooine"). It becomes "near Kuat", or "in deep space" on a map with no planet.
 
 ## Flight Academy cards
 

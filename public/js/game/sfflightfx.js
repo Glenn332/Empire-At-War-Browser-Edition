@@ -122,8 +122,13 @@ for (let i = 0, s = 20261; i < dust.length; i++) {
   dust[i] = s / 2147483647;
 }
 
+const SPACE_DUST = [0.78, 0.84, 0.95],
+  LAND_DUST = 55; // (how high above a planet's ground there is any)
 // `cam` is where the view is, `u` the pilot's craft (its way and speed stretch them) and `k` how strongly they show.
 export function drawDust(sprites, cam, u, k) {
+  // (over a planet, a little of its ground's dust, only near the ground: sfland.js)
+  const land = u.world?.sfLand,
+    [r, g, b] = land ? land.dust : SPACE_DUST;
   const B = DUST.box,
     half = B / 2,
     cp = Math.cos(u.pitch || 0),
@@ -144,10 +149,12 @@ export function drawDust(sprites, cam, u, k) {
       x = cam.x + ox,
       y = cam.y + oy,
       z = cam.z + oz,
+      low = land ? 1 - (z - land.surfaceAt(x, y)) / LAND_DUST : 1,
       links = 1 + Math.min(4, Math.floor(long / size / 1.2));
+    if (low <= 0) continue;
     for (let q = 0; q < links; q++) {
       const f = links > 1 ? q / (links - 1) : 0;
-      sprites.add(x - dx * f, y - dy * f, z - dz * f, size, 0.78, 0.84, 0.95, a * (1 - 0.6 * f));
+      sprites.add(x - dx * f, y - dy * f, z - dz * f, size, r, g, b, a * (1 - 0.6 * f) * (land ? Math.min(1, low) * 0.5 : 1));
     }
   }
 }

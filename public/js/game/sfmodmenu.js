@@ -60,7 +60,7 @@ export const KEY_PAGE = hostMenu() ? FLIGHT_PAGE : 0;
 export const keyDefaults = () => Object.fromEntries(KEY_ACTIONS.map(a => [a.id, a.keys.slice()]));
 
 // The Tweaks pages. In a mod folder: the settings our modes read.
-const TWEAKS = ['IDC_TWEAK_PARTICLE_COUNT', 'IDC_TWEAK_DISCORD', 'IDC_TWEAK_SF_MOUSE', 'IDC_TWEAK_SF_PAD', 'IDC_TWEAK_SF_CENTRE'];
+const TWEAKS = ['PARTICLE_COUNT', 'DISCORD', 'SF_MOUSE', 'SF_PAD', 'SF_CENTRE', 'SF_MINIMAP', 'SF_HIT_SOUND', 'SF_WATER'].map(id => 'IDC_TWEAK_' + id);
 export function modTweaks(pages) {
   if (!hostMenu()) return pages;
   return pages

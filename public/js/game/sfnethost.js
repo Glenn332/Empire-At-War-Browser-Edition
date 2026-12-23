@@ -639,7 +639,9 @@ export const hostMethods = {
         h = [],
         ht = [];
       for (const [id, e] of this.known) {
-        if (id % shares !== share || e.dead || e.fighters) continue;
+        // (a Hero's ability is told at the next snapshot, not up to half a second on: some must be answered at once)
+        if (e.dead || e.fighters || (id % shares !== share && (e.sfHeroOn === undefined || this.heroSent.get(id) === e.sfHeroOn))) continue;
+        if (e.sfHeroOn !== undefined) this.heroSent.set(id, e.sfHeroOn);
         // (a ship's first look goes over all its fields, to warn of a mark on no list: sfnetwire.js)
         if (!this.flagSent.has(id)) unitFlags(e);
         const flags = {},
@@ -664,7 +666,7 @@ export const hostMethods = {
         }
       }
       if (!share)
-        for (const id of this.flagSent.keys()) if (!this.known.has(id)) this.flagSent.delete(id), this.hpSent.delete(id), this.turretSent.delete(id);
+        for (const id of this.flagSent.keys()) if (!this.known.has(id)) this.flagSent.delete(id), this.heroSent.delete(id), this.hpSent.delete(id), this.turretSent.delete(id);
       if (f.length) msg.f = f;
       if (h.length) msg.h = h;
       if (ht.length) msg.ht = ht;

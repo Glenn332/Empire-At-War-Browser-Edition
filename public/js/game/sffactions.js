@@ -25,8 +25,9 @@
 // Fighters: every offered faction flies 2 multirole, 2 interceptor, 2 bomber (a torpedo-carrying heavy fighter
 // counts) and 2 hero craft. The Hangar offers 4 free (2 multirole, 1 interceptor, 1 bomber), 2 Elite (1 interceptor,
 // 1 bomber) and 2 Heroes; each roster entry says which it is (`kind`).
-// `evenCraft` (optional, 0 to 1): a row whose AI squadrons are bigger than its enemy's flies fewer of them in a Fleet
-// Battle, that share of the way to as many AI craft as the enemy (sfmode.js aiSquadsWanted).
+// `evenCraft` (optional, 0 to 1): a row whose AI squadrons are bigger than its enemy's flies fewer of them: in
+// a Fleet Battle that share of the way to as many AI craft as the enemy, in a Deep Strike all the way (sfmode.js
+// aiSquadsWanted).
 
 import { db } from '../gamedata.js';
 import { contentNow } from '../content.js';
@@ -993,7 +994,7 @@ export const SF_FACTIONS = {
         roles: { raider: 'Skirmish_Marauder_Cruiser', line: 'Skirmish_Munifex' },
         aiFighters: ['Vulture_Squadron_Buildable', 'TriFighter_Squadron_Buildable', 'Belbullab22_Squadron_Buildable'],
         aiBombers: ['Hyena_Squadron_Buildable', 'Belbullab24_Squadron_Buildable'],
-        // (its droid squadrons are bigger than the Republic's: half way to as many AI craft in a Fleet Battle)
+        // (its droid squadrons are bigger than the Republic's: half way to as many AI craft in a Fleet Battle, and all the way in a Deep Strike)
         evenCraft: 0.5,
         roster: [
           { key: 'Vulture_Squadron_Buildable', kind: 'multirole', name: 'Vulture Droid', role: 'Fighter', desc: 'Seven-droid swarm with light blasters and a linked shot.', bp: 0 },

@@ -1,8 +1,9 @@
 // The pilot's own settings for the Starfighter modes that are not controls, kept in this browser (Tweaks: sftweaks.js).
 // `minimap`: the battle's map in the corner while flying, 1 or 0. `hitSound`: how loud the tick of a hit on an enemy
-// and the thump of a kill are, 0 (off) to 1. Hardcore has neither (sfhardcore.js).
-export const SF_PREFS = { minimap: 1, hitSound: 0.5 };
-const KEY = { minimap: 'sbf.minimap', hitSound: 'sbf.hitSound' };
+// and the thump of a kill are, 0 (off) to 1. Hardcore has neither (sfhardcore.js). `water`: what the water of a battle over
+// land mirrors is drawn at full size every frame, craft too, 1; or at half size every other frame, 0 (sflandwater.js).
+export const SF_PREFS = { minimap: 1, hitSound: 0.5, water: 1 };
+const KEY = { minimap: 'sbf.minimap', hitSound: 'sbf.hitSound', water: 'sbf.water' };
 const within = v => Math.max(0, Math.min(1, v));
 
 try {

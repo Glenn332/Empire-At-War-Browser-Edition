@@ -14,6 +14,8 @@ export const CAT = {
 };
 
 export const categoryOf = P => (P._cat ??= CAT[P.str('Projectile_Category').trim().toUpperCase()] ?? 0);
+// An ion shot (its category is a laser's).
+export const isIonShot = P => P.bool('Projectile_Disables_Engines_When_Power_Drained') || /(^|_)ION/i.test(P.name);
 
 export const aimsOff = cat => cat < 8 && ((0xd9 >> cat) & 1) === 1;
 

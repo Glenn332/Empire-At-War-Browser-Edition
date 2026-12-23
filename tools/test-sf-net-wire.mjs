@@ -103,14 +103,14 @@ console.warn = (...a) => warned.push(a.join(' '));
   const elsewhere = {
     hardpoint: ['sfObjective', 'sfObjectiveRank', 'sfBlocked', 'sfBlockedUntil', 'sfHullAim'],
     player: ['sfCommander'],
-    world: ['sfCover', 'sfCoverAt', 'sfCoverGrid', 'sfFriendHitters', 'sfModeAside', 'sfScenery', 'sfFarBolts'],
+    world: ['sfCover', 'sfCoverAt', 'sfCoverGrid', 'sfFriendHitters', 'sfModeAside', 'sfScenery', 'sfFarBolts', 'sfLand', 'sfAhead'],
     page: [
       'sfCutscene', 'sfDeathCam', 'sfWatch', 'sfLateFor', 'sfEndCutscene', 'sfHyperExitUntil', 'sfMusic', 'sfNeedChaseEnter', 'sfNet',
       'sfNotices', 'sfWasHyper', 'sfSlipped', 'sfArrival', 'sfClockCalled', 'sfTailedAt', 'sfMix', 'sfThread', 'sfCopy', 'sfCockpitWarm',
       'sfFlownIn'
     ],
     setup: ['sfNetPlayers', 'sfOptions'],
-    render: ['sfBackdropOf', 'sfBackdrop', 'sfBackdropArt', 'sfBackdropBlasts', 'sfBackdropBall', 'sfBackdropLink', 'sfBackdropAt', 'sfScarFires', 'sfFx']
+    render: ['sfBackdropOf', 'sfBackdrop', 'sfBackdropArt', 'sfBackdropBlasts', 'sfBackdropBall', 'sfBackdropLink', 'sfBackdropAt', 'sfScarFires', 'sfFx', 'sfLandView', 'sfKick']
   };
   const known = new Set([...Object.keys(SHIP_MARKS), ...Object.values(elsewhere).flat()]),
     set = new Map(),

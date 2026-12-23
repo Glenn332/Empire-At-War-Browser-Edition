@@ -10,6 +10,8 @@ export const SHIP_MARKS = {
   sfCruiser: [SENT, "one of the cruisers screening a Deep Strike target, or one of a convoy's escorts"],
   sfTransport: [SENT, "one of a Deep Strike convoy's transports"],
   sfRear: [SENT, 'a transport at the back of its convoy (open to attack a phase before the others)'],
+  sfGround: [SENT, "a building of a ground raid's base, by the stage of the raid it is the target of (sflandraid.js)"],
+  sfGunAt: [SENT, 'the id of the craft one of its anti-aircraft guns follows with its barrels, or 0 (sflandguns.js)'],
   sfRoamer: [SENT, 'a Fleet Battle corvette that roams the battle, not a lane ship'],
   sfReinforcement: [SENT, "a warship that jumps in for the defenders' win in a Starbase Deep Strike's ending"],
   sfSetPiece: [SENT, 'a Fleet Battle lane ship: weapons fire cannot destroy it, only a scene or the ending'],
@@ -26,6 +28,7 @@ export const SHIP_MARKS = {
   sfIonSafe: [SENT],
   sfStormed: [SENT, "an ion storm has a craft's shields knocked out: they take no hits, and the dials show none (its shield keeps its value)"],
   sfSelfHealed: [SENT, 'how much hull a Hero has healed on itself (at most half its hull)'],
+  sfHeroOn: [SENT, "a Hero's abilities that are on, or were just let go: each its kind, look, when it began and ends, whom it is on and where it was let go (sfheroabilities.js, drawn by sfherofx.js)"],
   sfFlier: [SENT, "the name of the person flying it (its teammates' HUDs show it above the craft)"],
   sfRepairing: [SENT, "a pilot's craft out of combat by its side's Hangar ship (Flash Action), being repaired and re-armed (the HUD says so)"],
   // Scenes and endings.

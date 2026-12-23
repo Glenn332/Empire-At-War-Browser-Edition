@@ -7,6 +7,7 @@ import { displayName, seconds } from './sfnotices.js';
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { leadShown, playerLeadPoint, playerMissileLeadPoint, showsMissileLead } from './sfdogfightai.js';
 import { drawIonView, shieldsJammed } from './sfion.js';
+import { drawHeroThreat } from './sfherohud.js';
 import { drawFit, drawRow, fitText } from './hudtext.js';
 import { drawTopBar, topBarKey } from './sftopbar.js';
 import { keysText } from './keybinds.js';
@@ -15,6 +16,7 @@ import { CINE_SHOTS } from './sfcinecams.js';
 import { HARDCORE } from './sfhardcore.js';
 import { MISSILE_LEAD } from './sfcockpitscopes.js';
 import { drawHealthTicks, drawTailMark } from './sfreticle.js';
+import { reachOf } from './sflandraid.js';
 import { AT_SLACK, shownAt } from './unitposes.js';
 import { panelAt } from './sfpanels.js';
 
@@ -40,10 +42,15 @@ function projectPoint(camera, x, y, z, w, h) {
   };
 }
 
+// How far something `half` across reaches on the screen, `d` away: no less than a marker's own size, and no more than a
+// third of the view.
+const markSize = (camera, half, d, h, u) => Math.max(22 * u, Math.min(h * 0.32, half ? ((half / Math.max(d, half)) * camera.projectionMatrix.elements[5] * h) / 2 : 0));
+
 // A marker that has to be found (sf.objectives `big`): four corner brackets round the spot, its name and distance above.
-function drawBigMark(ctx, p, obj, d, u) {
-  const r = 22 * u,
-    k = 9 * u;
+// Round something large (`half` across), so that its words are clear of it.
+function drawBigMark(ctx, p, obj, d, u, r = 22 * u) {
+  const k = 9 * u,
+    top = Math.max(p.y - r, 110 * u); // (its words clear of the top bar)
   ctx.save();
   ctx.lineWidth = 2.2 * u;
   ctx.shadowColor = 'rgba(0,0,0,.8)';
@@ -57,8 +64,16 @@ function drawBigMark(ctx, p, obj, d, u) {
   ctx.stroke();
   ctx.font = `bold ${Math.round(12 * u)}px ${FONT_MONO}`;
   ctx.textAlign = 'center';
-  ctx.fillText(obj.label, p.x, p.y - r - 18 * u);
-  ctx.fillText(`${d}m`, p.x, p.y - r - 5 * u);
+  // (`plate`: over a planet's bright ground and sky, its text is on a dark plate)
+  if (obj.plate) {
+    const w = ctx.measureText(obj.label).width + 10 * u;
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = 'rgba(8, 7, 6, 0.62)';
+    ctx.fillRect(p.x - w / 2, top - 29 * u, w, 28 * u);
+    ctx.fillStyle = obj.color || '#ffd87a';
+  }
+  ctx.fillText(obj.label, p.x, top - 18 * u);
+  ctx.fillText(`${d}m`, p.x, top - 5 * u);
   ctx.restore();
 }
 
@@ -672,6 +687,7 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
     }
     if (fighter && world?.starfighterMode && !inHyperspace)
       drawIonView(ctx, fighter, { width, height, scale: uiScale, cockpit: cockpitBlend, label: !hideHud, font: FONT_UI });
+    if (state.heroThreat && !inHyperspace) drawHeroThreat(ctx, state.heroThreat, { width, height, scale: uiScale, now: world.time, label: !hideHud, high: !!state.incomingMissile && (!!state.zEdge || (state.oobTimer || 0) > 0), font: FONT_UI });
     if (!hideHud && camera && this.damageHits.length) {
       this.damageHits = this.damageHits.filter(h => h.until > nowDmg);
       const rIn = 48 * uiScale;
@@ -1219,7 +1235,7 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
             ctx.strokeStyle = obj.color || '#ffd87a';
             ctx.fillStyle = obj.color || '#ffd87a';
             if (obj.big) {
-              drawBigMark(ctx, p, obj, d, uiScale);
+              drawBigMark(ctx, p, obj, d, uiScale, markSize(camera, obj.half, d, height, uiScale));
               continue;
             }
             ctx.lineWidth = 1.4;
@@ -1475,11 +1491,13 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
         const who = target.sfFlier && target.player?.team !== fighter?.player?.team ? `${String(target.sfFlier).slice(0, NAME_MOST)} · ` : '';
         const label = `${who}${displayName(target.type)}  ${dist}m`;
         ctx.font = `bold ${Math.round(11 * uiScale)}px ${FONT_MONO}`;
-        const lw = ctx.measureText(label).width;
+        const lw = ctx.measureText(label).width,
+          // (beside a ground target, not over it)
+          side = target.sfGround ? markSize(camera, reachOf(target), dist, height, uiScale) : box;
         ctx.fillStyle = 'rgba(6, 14, 24, 0.72)';
-        ctx.fillRect(tp.x + box + 6, tp.y - 14, lw + 10, 17);
+        ctx.fillRect(tp.x + side + 6, tp.y - 14, lw + 10, 17);
         ctx.fillStyle = '#ffbfa8';
-        ctx.fillText(label, tp.x + box + 11, tp.y - 2);
+        ctx.fillText(label, tp.x + side + 11, tp.y - 2);
 
         // Hardpoint sub-targeting affordance badge on capital ships & stations (suppressed on sfNoHp set-pieces)
         const subHps = !target.isFighter && !target.sfNoHp && target.hardpoints?.length

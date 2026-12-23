@@ -11,7 +11,7 @@ import { PlayerFlightInput } from './sfplayerflight.js';
 import { gunsLocked } from './sfheat.js';
 import { CHARGE_TIME, sfAltFire } from './sfaltfire.js';
 import { starfighterCapabilities } from './sfdefs.js';
-import { SF_HERO_RULES, heroAbilityView, heroAbilityBlock } from './sfheroabilities.js';
+import { heroAbilityView, heroAbilityBlock } from './sfheroabilities.js';
 import { FlightFeel } from './sfflightfeel.js';
 import { playerZLeash } from './sfflight.js';
 import { floorAt } from './sffloor.js';
@@ -338,7 +338,7 @@ export const uiMethods = ({ rideFrac }) => ({
   onBattlefrontHit(d) {
     if (!this.ctl?.battlefront) return;
     this.battlefrontHud?.noteHit(d);
-    if (this.world?.starfighterMode && !hardcoreOn(this.world)) (this.hitSound ||= new HitSound(this.game.audio)).play(d?.kill ? 'kill' : d?.shield ? 'shield' : 'hull');
+    if (this.world?.starfighterMode && !hardcoreOn(this.world)) (this.hitSound ||= new HitSound(this.game.audio)).play(d?.kill ? 'kill' : d?.torpedo ? 'torpedo' : d?.shield ? 'shield' : 'hull');
   },
 
   onBattlefrontDamaged(d) {
@@ -871,7 +871,7 @@ export const uiMethods = ({ rideFrac }) => ({
       }
     } else if (lead && lead.hyper) {
       const isCockpit = (this.flightInput?.cameraMode || 'chase') === 'cockpit';
-      this.sfWasHyper = true;
+      this.sfWasHyper = !lead.hyper.fly;
       // (through a slipspace portal: the view is out of it before the craft is at its place)
       const slipped = slipOut(lead);
       if (slipped && !this.sfSlipped && this.r.chase) this.r.chase.hyperShake = 0.48;
@@ -1147,7 +1147,7 @@ export const uiMethods = ({ rideFrac }) => ({
     // (a new craft starts with nothing on)
     if (this.heroModsLead !== lead) {
       this.heroModsLead = lead;
-      this.heroTurboOn = this.heroRapidOn = false;
+      this.heroTurboOn = false;
     }
     const copy = !!(this.world.netCopy || this.game.sfNet?.role === 'client' || this.game.sfThread);
     let list;
@@ -1157,18 +1157,10 @@ export const uiMethods = ({ rideFrac }) => ({
       const gone = Math.max(0, this.world.time - note.at);
       list = note.list.map(([k, label, on, wait, whole]) => [k, label, on > 0 ? Math.max(0, on - gone) : 0, on > 0 ? 0 : Math.max(0, wait - gone), whole]);
     } else list = heroAbilityView(lead);
-    const turbo = list.some(a => a[0] === 'TURBO' && a[2] > 0),
-      rapid = list.some(a => a[0] === 'POWER_TO_WEAPONS' && a[2] > 0);
+    const turbo = list.some(a => a[0] === 'TURBO' && a[2] > 0);
     // (SLAM fills the afterburner as it starts)
     if (turbo && !this.heroTurboOn && this.flightInput) this.flightInput.afterburner = 1;
-    // (a page that flies a copy of its craft fires its guns and sets its pace itself: Rapid Fire and SLAM there too)
-    if (copy && lead.mods) {
-      const R = SF_HERO_RULES;
-      if (rapid !== !!this.heroRapidOn) lead.mods.gunRate = rapid ? R.POWER_TO_WEAPONS.gunRate : 1;
-      if (turbo !== !!this.heroTurboOn) lead.mods.speed = turbo ? lead.mods.speed * R.TURBO.speed : lead.mods.speed / R.TURBO.speed;
-    }
     this.heroTurboOn = turbo;
-    this.heroRapidOn = rapid;
     // (and, for one aimed at a target, why it cannot go off at the pilot's locked target now)
     const D = this.ctl,
       at = D?.target && D.target !== D.spot ? D.target : null;
@@ -1180,6 +1172,7 @@ export const uiMethods = ({ rideFrac }) => ({
   canLockTarget(u, lead) {
     if (!u || u.dead || u.sfInvincible || u.sfSetPiece || !u.player || u.player.id < 0 || u.player.team === lead.player.team || !this.world.viewerSees(u)) return false;
     if ((u.spawnProtectUntil || 0) > this.world.time || slipHides(u, u.x, u.y)) return false;
+    if (u.isFighter && this.world.jammed(u)) return false; // (a Hero's jamming or flares)
     if (u.isPad && !(u.maxHealth > 0)) return false;
     return !(u.type && (u.type.bool('Is_Nebula') || u.type.bool('Is_Ion_Storm')));
   },

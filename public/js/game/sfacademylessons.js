@@ -349,31 +349,39 @@ const SEC = n => `${Math.round(n)} SECONDS`;
 // What each kind of Hero ability does, for the pilot who has it and for one who meets it (sfheroabilities.js
 // SF_HERO_RULES). `d`: the ability as its game defines it, held to those rules; `n`: its name.
 const ABILITY = {
-  INVULNERABILITY: { mine: d => `SHOTS DO NOT HURT YOU FOR ${SEC(d.duration)}`, foe: (n, d) => `STOP FIRING WHEN IT USES ${n} · IT LASTS ${SEC(d.duration)}` },
-  POWER_TO_WEAPONS: { mine: d => `YOUR BLASTERS FIRE FASTER FOR ${SEC(d.duration)}`, foe: (n, d) => `STAY BEHIND IT · ${n} SPEEDS UP ITS BLASTERS FOR ${SEC(d.duration)}` },
-  TURBO: { mine: d => `YOU FLY FASTER FOR ${SEC(d.duration)}`, foe: (n, d) => `BOOST TO KEEP UP · ${n} LASTS ${SEC(d.duration)}` },
-  STEALTH: { mine: () => 'YOU ARE HIDDEN UNTIL YOU FIRE', foe: n => `WATCH FOR ITS SHOTS · ${n} HIDES IT UNTIL IT FIRES` },
-  HARMONIC_BOMB: { mine: () => 'IT DAMAGES EVERY ENEMY NEAR YOU', foe: n => `KEEP YOUR DISTANCE · ITS ${n} HITS CRAFT CLOSE BEHIND` },
-  SENSOR_JAMMING: { mine: d => `NOTHING CAN LOCK ON TO YOU FOR ${SEC(d.duration)}`, foe: n => `USE YOUR BLASTERS · ${n} BREAKS TORPEDO LOCKS` },
-  CORRUPT_SYSTEMS: { mine: () => "IT DRAINS YOUR TARGET'S SHIELDS", foe: n => `BREAK AWAY WHEN IT USES ${n} · IT DRAINS YOUR SHIELDS` },
-  LUCKY_SHOT: { mine: () => `IT HITS LIKE ${SF_CRIT_TORPEDOES} TORPEDOES`, foe: n => `KEEP TURNING · ${n} HITS LIKE ${SF_CRIT_TORPEDOES} TORPEDOES` }
+  INVULNERABILITY: { mine: d => `SHOTS DO NOT HURT YOU FOR ${SEC(d.duration)}`, foe: (n, d) => `BREAK OFF WHEN IT USES ${n} · IT LASTS ${SEC(d.duration)}` },
+  POWER_TO_WEAPONS: { mine: d => `YOUR BLASTERS FIRE FASTER FOR ${SEC(d.duration)}`, foe: n => `STAY OUT OF ITS SIGHTS · ${n} OVERHEATS ITS BLASTERS SOONER` },
+  TURBO: { mine: d => `YOU FLY FASTER FOR ${SEC(d.duration)}`, foe: n => `CUT INSIDE ITS TURN · ${n} MAKES IT NO MORE AGILE` },
+  STEALTH: { mine: () => 'YOU ARE HIDDEN UNTIL YOU FIRE', foe: n => `WATCH FOR A GLINT · ${n} ENDS WHEN IT FIRES` },
+  HARMONIC_BOMB: { mine: () => 'IT DAMAGES EVERY ENEMY NEAR IT', foe: n => `TURN AWAY WHEN IT DROPS A ${n}` },
+  SENSOR_JAMMING: { mine: d => `NOTHING CAN LOCK ON TO YOU FOR ${SEC(d.duration)}`, foe: n => `USE YOUR BLASTERS · ${n} STOPS LOCKS` },
+  CORRUPT_SYSTEMS: { mine: () => 'KEEP YOUR TARGET AHEAD TO DRAIN ITS SHIELDS', foe: n => `GET BEHIND IT · ${n} ONLY WORKS ON WHAT IS AHEAD` },
+  LUCKY_SHOT: { mine: () => `IT HITS LIKE ${SF_CRIT_TORPEDOES} TORPEDOES`, foe: n => `TURN HARD · ${n} HITS LIKE ${SF_CRIT_TORPEDOES} TORPEDOES` },
+  SF_CLUSTER: { mine: () => 'IT FIRES MISSILES AT EVERY ENEMY CRAFT AHEAD', foe: n => `TURN HARD OR FLY BEHIND A ROCK · IT FIRES ${n}` },
+  SF_TRACTOR: { mine: () => 'KEEP YOUR TARGET AHEAD TO SLOW IT', foe: n => `GET BEHIND IT · THE ${n} ONLY HOLDS WHAT IS AHEAD` },
+  SF_FOCUS: { mine: () => 'YOUR SQUADRON FIRES ON YOUR TARGET', foe: n => `TURN HARD WHEN YOU ARE MARKED · IT USES ${n}` },
+  SF_EVADE: { mine: d => `YOU TURN FASTER FOR ${SEC(d.duration)}`, foe: n => `BOOST CLEAR · ${n} MAKES IT NO FASTER` },
+  SF_SHIELD: { mine: d => `YOUR SHIELDS KEEP FILLING FOR ${SEC(d.duration)}`, foe: n => `USE TORPEDOES · THEY GO THROUGH ITS ${n}` },
+  SF_BUZZ: { mine: () => 'THEY CUT THE HULL OF YOUR TARGET', foe: n => `BOOST TO THROW OFF ITS ${n}` },
+  SF_CLOUD: { mine: () => 'IT HURTS ENEMY CRAFT THAT FOLLOW YOU THROUGH IT', foe: n => `FLY ROUND ITS ${n}` }
 };
 const abilityName = st => String(st.def.label || st.def.kind).toUpperCase();
 
 // A lesson on the pilot's Hero's `n`th ability (they are used in the order the key tries them). One that is aimed gets a
 // drone to aim it at.
+const onDrone = st => st.def.target === 'unit' || st.def.kind === 'SF_CLUSTER';
 const abilityLesson = n => ({
   id: 'ability' + (n + 1),
   title: c => `USE ${abilityName(heroAbilities(c.lead)[n])}`,
   text: c => {
     const st = heroAbilities(c.lead)[n];
-    return `${st.def.target === 'unit' ? 'TARGET THE DRONE, GET CLOSE AND PRESS' : 'PRESS'} {FLIGHT_HERO_ABILITY} · ${ABILITY[st.def.kind].mine(st.def)}`;
+    return `${st.def.target === 'unit' ? 'TARGET THE DRONE, GET CLOSE AND PRESS' : onDrone(st) ? 'FACE THE DRONE, GET CLOSE AND PRESS' : 'PRESS'} {FLIGHT_HERO_ABILITY} · ${ABILITY[st.def.kind].mine(st.def)}`;
   },
   uses: ['FLIGHT_HERO_ABILITY'],
   needs: c => !!heroAbilities(c.lead)[n],
   start: c => {
     const st = heroAbilities(c.lead)[n];
-    if (st.def.target === 'unit') c.mode.academySpawnDrone();
+    if (onDrone(st)) c.mode.academySpawnDrone();
   },
   // (ready until it is used: the key may have been pressed before its lesson)
   done: (c, s) => {
@@ -383,7 +391,7 @@ const abilityLesson = n => ({
       s.ready = true;
       if (!st.active) st.cooldown = 0;
     }
-    if (st.def.target === 'unit' && !c.mode.academyDrone) c.mode.academySpawnDrone();
+    if (onDrone(st) && !c.mode.academyDrone) c.mode.academySpawnDrone();
     return st.active || st.cooldown > 0;
   }
 });

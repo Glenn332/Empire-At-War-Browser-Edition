@@ -20,6 +20,7 @@ import { fleetMethods, sfFleetSpan, DS_LAUNCH_FIGHTER_GAP, LAUNCH_FIGHTER_GAP } 
 // How far above and below the battle's middle craft may fly in Flash Action, Deep Strike and the other modes, at least.
 const SF_ZROOM = 1600;
 import { aiMethods } from './sfai.js';
+import { FLY_IN, RAID, landRaidMethods, tendBase } from './sflandraid.js';
 import { deepStrikeMethods, DS_STRIKE_EVERY, DS_STRIKE_HOLD, DS_STRIKE_TIME } from './sfdeepstrike.js';
 import { bf2Methods, BF2_TICKETS, OPENING_AFTER } from './sffleetbattle.js';
 import { academyMethods } from './sfacademy.js';
@@ -118,8 +119,8 @@ const OPENING_HANGARS = [0.2, 0.7],
 //   strikeVsShips    how much harder a strike's bombers hit ships (0: not this way; Deep Strike's do set shares instead)
 //   shipVsShip       ships' fire on each other (so fighters and bombers decide the battle)
 //   setPieceVsFighter a set piece's fire on fighters
-//   shipRepair       whether ships with a repair field mend each other (in Deep Strike a tender would undo a third to
-//                    two thirds of the attackers' work)
+//   shipRepair       whether ships mend each other or themselves (in Deep Strike a tender would undo a third to two
+//                    thirds of the attackers' work, and Humanity's Retaliation's UNSC Starbase all of it)
 //   spreadFire       whether set pieces keep their big guns for ships, and spread them over several
 //   blockedLooksAgain whether a ship's gun with a hull in its way looks for another target at once
 //   shipLaserSize    how big ships' laser bolts are drawn (smaller where the crossfire is dense)
@@ -298,6 +299,7 @@ export const MODE_RULES = {
     hitScale: (m, target, from, amount, opts) => m.deepStrikeHitScale(target, from, amount, opts),
     launchPoint: (m, st) => m.stagePoint(st),
     wavePoint: (m, st) => m.wavePoint(st),
+    strikePoint: (m, st) => (m.world.sfLand ? m.landLaunch(st, RAID.strikeFrom) : m.strikePoint(st)),
     heroMoment: (m, st) => m.deepStrikeHeroMoment(st),
     ending: (m, E, out, winSt, loseSt) => m.strikeEnding(E, out, winSt, loseSt)
   },
@@ -347,6 +349,8 @@ export class StarfighterMode {
     this.world = world;
     // (the modes' craft fly with the flight AI, which a plain RTS battle has off: sim.js World)
     world.fotgAI = true;
+    // (fought over a land map's ground: sfland.js)
+    world.sfLand = world.map?.sfLand || null;
     this.kind = sfModeKey(kind) || 'bf2_fleet_battle';
     this.options = options || {};
     // (Deep Strike on a large map is fought in the middle of it: its edges are the battle's, here and on joined pages)
@@ -402,7 +406,7 @@ export class StarfighterMode {
     // Room to fight above and below the battle's middle (a Fleet Battle works out its own from its stacked ships): the
     // leashes are never narrower than SF_ZROOM, and widen further for any ship that reaches beyond (widenZLeash).
     if (this.kind !== 'bf2_fleet_battle') {
-      this.zLeashHalf = SF_ZROOM;
+      this.zLeashHalf = w.sfLand ? w.sfLand.ceiling : SF_ZROOM;
       this.applyZLeash();
     }
 
@@ -605,7 +609,7 @@ export class StarfighterMode {
     // A pilot's jump waits out the opening, so they come in as it ends.
     const hold = Math.max(0, (this.openingUntil || 0) - OPENING_RIDE - this.world.time);
     // Spawn protection: the whole jump plus 4.5s of flight after it (firing ends it early, see sim.js).
-    const protectUntil = this.world.time + hold + HYPER.frames / LOGIC_FPS + SPAWN_PROTECT_AFTER_JUMP;
+    const protectUntil = this.world.time + hold + (this.world.sfLand ? FLY_IN : HYPER.frames / LOGIC_FPS) + SPAWN_PROTECT_AFTER_JUMP;
     // (Some squadrons stack their craft one above another: they keep their heights round their leader's.)
     const crew = sq.isSquad ? sq.fighters : [sq],
       z0 = crew[0].slot?.z || 0;
@@ -833,7 +837,7 @@ export class StarfighterMode {
       if (atkPlayer) this.awardBP(atkPlayer, 250, 'TRANSPORT DESTROYED');
       this.noteKill(u, atkPlayer, 0);
     } else if (u.sfRole === 'frigate') {
-      if (atkPlayer) this.awardBP(atkPlayer, 250, 'FRIGATE DESTROYED');
+      if (atkPlayer) this.awardBP(atkPlayer, 250, u.sfCruiser ? 'CRUISER DESTROYED' : 'FRIGATE DESTROYED');
       this.noteKill(u, atkPlayer, 0);
       this.shiftMorale(atkSt.index, 18);
       this.checkFleetBattleTierAdvance(vicSt, atkSt);
@@ -942,13 +946,14 @@ export class StarfighterMode {
     return [st.hangarShip, st.flagship].find(u => u && !u.dead) || st.stageAnchor;
   }
 
-  // How many AI squadrons side `st` flies with `humans` pilots of its own: one for each seat they leave, except that in
-  // Fleet Battle a side whose faction row asks for it (`evenCraft`, sffactions.js) and whose AI squadrons are bigger
-  // than the other's flies fewer of them, that share of the way to as many craft as the other (squadron sizes stay as
-  // each game has them).
+  // How many AI squadrons side `st` flies with `humans` pilots of its own: one for each seat they leave, except that a
+  // side whose faction row asks for it (`evenCraft`, sffactions.js) and whose AI squadrons are bigger than the other's
+  // flies fewer of them: that share of the way to as many craft as the other in a Fleet Battle, all the way in a Deep
+  // Strike (squadron sizes stay as each game has them).
   aiSquadsWanted(st, humans) {
     const want = Math.max(0, sfSquadsPerSide(this.kind, this.options) - humans);
-    if (this.kind !== 'bf2_fleet_battle' || !(st.fleet?.evenCraft > 0)) return want;
+    const even = this.kind === 'deep_strike' ? +(st.fleet?.evenCraft > 0) : this.kind === 'bf2_fleet_battle' ? st.fleet?.evenCraft : 0;
+    if (!(even > 0)) return want;
     if (st.evenShare === undefined) {
       const size = side => {
         const list = side?.fleet?.aiFighters || [];
@@ -964,7 +969,7 @@ export class StarfighterMode {
       };
       const mine = size(st),
         theirs = size(this.otherTeam(st));
-      st.evenShare = mine > theirs ? 1 - st.fleet.evenCraft * (1 - theirs / mine) : 1;
+      st.evenShare = mine > theirs ? 1 - even * (1 - theirs / mine) : 1;
     }
     return Math.round(want * st.evenShare);
   }
@@ -1156,6 +1161,7 @@ export class StarfighterMode {
 
   update(dt) {
     if (!this.started) return;
+    if (this.world.sfLand) tendBase(this.world);
     if (this.world.winner) return this.updateEnding(dt);
     // 10s Pre-Match Hangar Lobby countdown before battle goes live (or early launch in SP)
     if (!this.matchLive) {
@@ -1310,8 +1316,9 @@ export class StarfighterMode {
     // While a Deep Strike's key systems are the objective they are marked, and the target they are on is not.
     const systems = this.kind === 'deep_strike' && this.dsPhase === 2 ? (this.deepStrikeSides().def?.target?.sfSystems || []).filter(h => h.alive) : [];
     const mark = (u, label, color) => objectives.push({ x: u.x, y: u.y, z: u.z || 0, label, color });
-    const convoy = this.variant === 'convoy';
-    if (convoy && mySt) {
+    const convoy = this.variant === 'convoy' || this.variant === 'ground';
+    if (this.variant === 'ground' && mySt) objectives.push(...this.groundMarks(!!enSt?.target));
+    else if (convoy && mySt) {
       // The ships this phase is about, the convoy itself while they are its escorts, and where it is going.
       const foe = !!enSt?.target;
       for (const u of this.deepStrikeShips()) if (arrived(u)) mark(u, foe ? (u.sfTransport ? 'TRANSPORT' : 'ESCORT') : 'PROTECT', foe ? '#ff5a36' : '#7dff9c');
@@ -1452,4 +1459,4 @@ export class StarfighterMode {
   }
 }
 
-Object.assign(StarfighterMode.prototype, fleetMethods, aiMethods, deepStrikeMethods, bf2Methods, endingMethods, academyMethods, wreckMethods, pushMethods, corvetteMethods);
+Object.assign(StarfighterMode.prototype, fleetMethods, aiMethods, deepStrikeMethods, bf2Methods, endingMethods, academyMethods, wreckMethods, pushMethods, corvetteMethods, landRaidMethods);

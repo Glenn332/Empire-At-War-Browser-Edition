@@ -299,7 +299,7 @@ Optional fields of a row, for Fleet Battle:
 | `heavy` | The ships of the heavy lanes, where they differ from `cruiser`. Each must also be in a slot. |
 | `dreadnought` | Battlecruisers and dreadnoughts, between the capitals and the command ships |
 | `dreadnoughts: [fewest, most]` | How many of them take capitals' places. The default is `[1, 1]`. |
-| `evenCraft` | 0 to 1. Flies fewer AI squadrons for a row whose squadrons are bigger than its enemy's. FotR's Confederacy has 0.5. |
+| `evenCraft` | 0 to 1. Flies fewer AI squadrons for a row whose squadrons are bigger than its enemy's: that share of the way to equal craft in a Fleet Battle, all the way in a Deep Strike. FotR's Confederacy has 0.5. |
 | `backdropFame: { ship: n }` | How often a ship shows in the background battle |
 
 - **Entries** look like `'Type'`, `['Type', 2]` (twice as likely) or `['Type', 1, 1]` (at most one a side in a Fleet
@@ -792,25 +792,40 @@ Starfighter modes run most of the strategy game's abilities. These are the speci
 | `SENSOR_JAMMING` | Protects the jammer's own team in range from locks and homing, if it has an `Effective_Radius` |
 | `LASER_DEFENSE` | Can't shoot down a craft's torpedoes or missiles fired at a ship. It can stop ships' ordnance fired at craft. |
 | Hero self-heal | At most 50% of the craft's hull over its life. Recognised by a heal that names only the craft's own type. |
-| Ship repair | Off in Deep Strike and Flight Academy for heals that leave out craft (`shipRepair`) |
+| Ship repair | Off in Deep Strike and Flight Academy for heals that leave out craft, and for a ship that mends itself (`shipRepair`) |
 | Hero combat bonuses | Help only the hero's own squadron |
 | Absorb Blaster, Redirect Blaster | Do nothing in space |
 | `REPLENISH_WINGMEN` | On. Wingmen come back while the leader lives. |
 | Fleet Battle set pieces | Active and passive `TRACTOR_BEAM`, `ENERGY_WEAPON`, `LEECH_SHIELDS`, `SUPER_LASER` and `LASER_DEFENSE` are removed. |
 
-**Hero abilities** are set off with the Hero Ability key, and only the squadron's leader has them. `SF_HERO_RULES` in
-`sfheroabilities.js` limits each kind for every mod:
+**Hero abilities** are set off with the Hero Ability key, and only the squadron's leader has them. Every Hero has at
+least one:
+
+- **`sfherokits.js`** lists what each Hero has, by game and roster key. A kind written by name alone is the mod's own and
+  keeps the mod's name, sound and effect. One of ours is `{ k, label }`. A Hero that is not listed keeps the kinds
+  below that its mod gives it, or gets Rapid Fire.
+- **`SF_HERO_RULES`** in `sfheroabilities.js` limits each kind for every mod, and says what it does.
+- **`sfherofx.js`** draws each kind and `sfherosound.js` makes the sounds, on every page. The battle writes what is on in
+  the Hero's `sfHeroOn` mark. It draws nothing itself, as it usually runs on a thread with no renderer or sound.
 
 | Kind | Limit | Kind | Limit |
 |---|---|---|---|
-| `INVULNERABILITY` | 4 s, every 90 s | `HARMONIC_BOMB` | 150 damage within 400 |
-| `POWER_TO_WEAPONS` | 8 s, 1.6 times the fire rate | `SENSOR_JAMMING` | At most 15 s |
-| `TURBO` | 5 s, 1.5 times the speed | `CORRUPT_SYSTEMS` | At most 8 s, range 1,500 |
-| `STEALTH` | At most 20 s, ends on firing | `LUCKY_SHOT` | Range 1,500 |
+| `INVULNERABILITY` | 4 s, every 90 s | `SF_CLUSTER` (Cluster Missiles) | 8 missiles, 14 damage each, 4 at one craft |
+| `POWER_TO_WEAPONS` | 8 s, 1.6 times the fire rate | `SF_TRACTOR` (Tractor Beam) | 3.5 s, every 75 s; only what is ahead, within 1,200 |
+| `TURBO` | 5 s, 1.5 times the speed | `SF_FOCUS` (Concentrate Fire) | 6 shots, 18 damage each |
+| `STEALTH` | At most 20 s, ends on firing | `SF_EVADE` (Evasive Maneuvers) | 6 s, 1.6 times the turn |
+| `HARMONIC_BOMB` | 150 damage within 400 | `SF_SHIELD` (Boost Shield Power) | 6 s, every 75 s, 12% of shields a second |
+| `SENSOR_JAMMING` | At most 15 s | `SF_BUZZ` (Buzz Droids) | 8 s, every 75 s, 6 damage a second |
+| `CORRUPT_SYSTEMS` | At most 8 s; only what is ahead, within 1,200 | `SF_CLOUD` (Particle Cloud) | Hangs 9 s, 60 damage to one craft |
+| `LUCKY_SHOT` | Range 1,500, half a second of aim | | |
 
-All but the first return after 60 s or the mod's own time, whichever is longer. A Hero whose abilities are of other
-kinds has no key ability, so pick heroes that have one where you can. A script that sets off an ability doesn't run in
-tests.
+The rest return after 60 s or the mod's own time, whichever is longer.
+
+- **Pick what the craft carries**, or what the mod already gives the Hero. Use the game's or mod's name for it.
+- **Give the target a way out** by flying, and say it in `WAY_OUT` in `sfherohud.js` if the ability takes hold of one
+  craft.
+- **A side's two Heroes** need different abilities.
+- A script that sets off an ability doesn't run in tests.
 
 For each craft, ship and station the audit lists:
 
@@ -879,7 +894,7 @@ both sides.
 |---|---|
 | Flash Action | Long side at most 20,200 units |
 | Fleet Battle | Short side at least 12,000 |
-| Deep Strike | Short side at least 8,000. Larger maps use the middle 12,200 by 12,200 (`sfModeArea()`). |
+| Deep Strike | Short side at least 8,000. Larger maps use the middle 12,200 by 12,200 (`sfModeArea()`). A Ground Base raid has its own maps (`LAND_MAPS`). |
 
 TR's and FotR's maps are 15,200 to 22,400 wide. Check that each mode has maps to offer, and play the smallest, a usual
 one and the largest. Look for ships, transports and craft that start inside an asteroid field, a huge rock or a dock.
@@ -922,6 +937,7 @@ Watch a full Fleet Battle on each side, long enough to see ships lost from every
 | Flagship (`capital`) | Two cruisers, a moving target on a clear course, key systems, then the hull |
 | Starbase (`station`) | Two cruisers, a real-size station, key systems, then the hull |
 | Convoy (`convoy`) | Two escorts, three rear transports, then three front ones, on a clear course |
+| Ground Base (`ground`) | Four anti-aircraft guns, two shield generators, then the command center, on a planet |
 
 Test every offered faction as the defender with each target, and every ship in the slot's list. A `cruiser` slot with
 nothing usable means a raid with no cruisers. A `convoy` slot whose first ship doesn't exist means the flagship is
@@ -931,10 +947,69 @@ raided instead.
 
 - Neither side has a Hangar ship, and craft can't repair or re-arm.
 - The attackers' bombers come only as strikes: the first after 30 s, then every 80 s. A commander can hold one back
-  for 12 s. What is left of a strike jumps out after 68 s.
+  for 12 s. What is left of a strike jumps out after 68 s. Against a Flagship or Starbase it jumps in within 6,600
+  units of its target (`DS_STRIKE_FROM`), so a slow bomber can still use its torpedoes.
+- The first two phases have 300 s each, the last 360 s. A missed phase costs 15 tickets and gives 210 s more.
 - The target's hull can't go below a floor until the last phase, so a raid can't be won early. Losing hardpoints
   doesn't destroy it. In the last phase it is hit as one hull.
 - If the raid fails, the raiders jump out, then the convoy. If the last clock runs out, the target escapes.
+
+### Ground Base
+
+This raid is fought over one of the game's land maps (`LAND_MAPS` in `sfland.js`), drawn larger. The base belongs to the
+side that defends it. `BUILT` in `sflandbase.js` lists, for each faction's identity, the land models of its gun,
+generator, command center and side buildings, and the game's building with that model is used. A faction with no row
+gets the buildings named the way the base game names them (`..._Anti_Aircraft_Turret`, `Power_Generator`,
+`..._Command_Center`) with the faction in their `Affiliation`. A game that lacks any of the three isn't offered the raid
+(`raidReady()`), nor is one that has none of the maps in `LAND_MAPS`. That list has every game's maps, and each game
+offers those it has.
+
+- **Give each new faction a row in `BUILT`.** Several of a mod's building types often share one model, so go by the
+  model, not the type's name. Where a side has no gun of its own that turns, use the nearest thing it has.
+- **Mods with their own land maps need some added to `LAND_MAPS`.** Pick maps about 5,000 units or more from the middle
+  to each edge once drawn larger, with hills to fly low over, open ground for the base, and few towers more than 240
+  units tall. AI craft fly over anything lower and round the rest. Play each map you add and watch for craft that hit it.
+
+- **Check every faction as the defender.** Look at which gun, generator and command center it has.
+- **The gun must move.** Its type needs a `Turret_Bone_Name` and `Barrel_Bone_Name` its model really has, with the muzzle
+  bones on the barrel. A gun without them never fires. Watch one follow a craft that circles it, and one that flies low.
+- **The guns and generators are made larger** when the game's own are small targets (`wide` in `RAID.stages`,
+  `sflandraid.js`).
+- **The shield over the command center** is as large as the building needs, up to `RAID.dome.most` (a larger building is
+  drawn smaller to fit), and uses the textures of the mod's own base
+  shield. Nothing gets through it until both generators are gone, and any craft that touches it is destroyed.
+- **The raid's numbers** (hulls, tickets, gun damage) are in `RAID`. They are shared by every mod, but for the attackers'
+  tickets: `RAID.attackers` can give each pair of factions its own, so each attacker wins about half its raids. Its keys
+  are the factions' identities (`REBELLION`, `CIS`), and `any` is for the pairs without a number. Give every measured raid its own seed: a
+  seed that favours one side does so on every map. Count from the tickets a raid starts with, not the 20 it earns.
+- **If an attacker's fair number of tickets is far from the others', change its buildings.** `RAID.tough` makes them
+  tougher or weaker for a pair of factions. Raids get much longer with it: at 1.8 the base game's Rebels rarely win. A
+  raid should start with more tickets than a missed stage costs (15), and most should end within about 12 minutes.
+- **Ground pictures without smaller copies are filled in.** Remake keeps many at 2048 only, and the land game's ground draws
+  those as plain grey. `sflandtex.js` makes the copies when the map loads.
+- **An anti-aircraft gun is as dangerous in every mod.** Its shots fly at one speed (`GUN.speed`) and do the same damage,
+  whatever the mod's own bolts do. Craft are still hit more often in some mods. Set the mod's `RAID.flak` so that a
+  fighter lasts 45 to 65 seconds within one gun's reach, as in the base game.
+- **Very large maps are drawn smaller.** Land is spread to twice its size, but never past `LAND.widest`, or raids take
+  too long to fly and more craft hit the ground. Remake's maps are the only ones this changes.
+- **Pieces of streams and small falls are left out** when they are only a sheet of moving water (`isSheet()`,
+  `sflandthings.js`): spread out, they would lie about as white ribbons.
+- **The ground is smoothed before it is used** (`sflandshape.js`): nothing is steeper than `SHAPE.steep`, thin fins and
+  small islands go, and shores get a beach and shallows. What is drawn and what craft hit are the same ground.
+- **Everything is set down on that ground** (`sflandseat.js`): low things lean with the slope, tall ones are let down
+  until nothing hangs, the ground is levelled under buildings, and what can't fit is left out.
+  `test-sf-ground-raid.mjs` has the limits. Trees and buildings in a mod's own `W_Props...` types count too.
+- **Skies with a black haze are skipped** if the map has others: it stands as a dark band under a bright sky.
+- **The land past the map's edges** is made by `sflandbeyond.js` from what the map has: its ground textures, trees, rocks
+  and ruins, and lakes and rivers only if it has water. Look at a new map from high up and out over each edge.
+- **A ground battle is shown below** (`sflandfight.js`): two firefights, a few burning wrecks and a walker outside the
+  edge. It uses the ground vehicles in the two factions' own companies, and is only drawn: nothing in it can be hit, and
+  the battle doesn't know of it. A side with no fitting vehicles gets no fight. When a faction has two or fewer that fit
+  by the base game's rule, a wider one also takes guns on hardpoints and shots that are models, as most mods have.
+  `?nofight` leaves it all out.
+- **City maps** need a row in `CITIES` (`sflandcity.js`), which carries their streets on past the edge.
+
+`?sfmode=deep&dsvariant=ground&dsmap=DANTOOINE` starts one, and `test-sf-ground-raid.mjs` checks the base game's.
 
 ### Cruisers and key systems
 
@@ -960,7 +1035,8 @@ value.
 
 | `DS_MOD` field | What it sets | Without a row |
 |---|---|---|
-| `tickets`, `stationTickets`, `convoyTickets` | The attackers' tickets against each target | 56, 48 for a Starbase |
+| `tickets`, `stationTickets`, `convoyTickets` | The attackers' tickets against each target | 56, 58 for a Starbase |
+| `attackers` (optional) | Any of the tickets, `intercept`, `strike`, `stationGuns` or `flagshipGuns` (`gunsScale` against a Starbase or a Flagship) for one attacking faction, by its identity (`EMPIRE: { stationTickets: 68 }`). A faction or field left out uses the row's. Use `stationGuns` when one side's Starbase has far more guns than the other's: GCW's and AotR's Empire Starbases shot down over 100 craft a raid, the Rebels' under 10. Use `flagshipGuns` the same way: the base game's Empire Flagship shot down under one craft a raid, so its guns do three times as much to Rebel raiders (0.9). `strike` here changes only the shares it names, for a faction whose bombers mostly get shot down on the way (the Remake's Rebels against a Flagship). | `DS_ATTACKERS` |
 | `gunsScale` | Damage of the target's and cruisers' guns to craft | 0.3 (`DS_GUNS_SCALE`) |
 | `escortGuns` | The same for a convoy's escorts | 0.2 |
 | `intercept` | How much harder defenders hit a convoy strike's bombers | 1.77 |
@@ -982,8 +1058,11 @@ Other shared values, for judging a result:
 | Craft on transports | 90% from a bomber, 60% from others |
 | Ship guns on craft, by range | Full to 900 units, down to 15% at 2,000 |
 
-**Aim for each side to win about half the raids** on each target, over 30 or more AI raids with sides swapped (the
-maintainers have a probe for this, see [section 15](#15-tests)). Small changes to transports swing a convoy. Then fly
+**Aim for each faction to win about half the raids it attacks in**, on each target: 40 to 60% over 30 or more AI raids
+a faction (the maintainers have a probe for this, see [section 15](#15-tests)). An average of 50% can hide one faction
+winning nearly all of its raids and the other none. Look for the cause before changing tickets: strikes that don't
+reach the target, bombers shot down on the way, or bigger squadrons on one side. More tickets can't win a raid that
+runs out of time. Small changes to transports swing a convoy. Then fly
 each target as attacker and defender, to a win and a loss, with a phase failed and retried.
 `?sfmode=deep&dsvariant=station&dsrole=defend` picks the target and side.
 
@@ -1044,7 +1123,8 @@ The tests run without the mod's scripts, so also fly each part in the browser:
 ### Hardcore
 
 Hardcore works in every mod. About four blaster hits on a bare hull destroy a fighter, and five a bomber (`HARDCORE`
-in `sfhardcore.js`). `boostClassOf()` decides which is a bomber. Fly one battle with each faction and count.
+in `sfhardcore.js`). `boostClassOf()` decides which is a bomber. Any craft's shields are down after five (`shieldHits`; at
+0 they take the damage they do on any difficulty). Fly one battle with each faction and count.
 
 ### Music and voices
 
@@ -1159,7 +1239,7 @@ node tools/test-flight-academy-games.mjs "$ID"
 SWR_MOD="$SWR_WORKSHOP/$ID" node tools/test-starfighter-arrivals.mjs
 
 # Shared rules (most use the base game)
-for t in sf-factions starfighter-mode deep-strike sf-laser-defense sf-keys sf-hardcore sf-net-wire sf-net \
+for t in sf-factions starfighter-mode deep-strike sf-ground-raid sf-laser-defense sf-keys sf-hardcore sf-net-wire sf-net \
          academy-parts sf-sound sf-bolts sf-backdrop sf-damage sf-fx sf-pilotai-core sf-thread module-graph sf-mod-build; do
   node tools/test-$t.mjs || echo "FAILED: $t"
 done

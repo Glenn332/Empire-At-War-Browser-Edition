@@ -72,6 +72,7 @@ export class Body {
     this.strafe = 0; // how near it passes a ship, and how near it follows a craft (0: the usual)
     this.follow = 0;
     this.torpsReady = false; // it has torpedoes to drop on this run
+    this.pressHome = false; // it flies right up to the ship it was sent at from the first, not only once on its run
     this.boostBlend = 0; // how much its boost shows (0 to 1). The AI moves it on
     this.sector = null; // its wingman pair's own Sector, if it has one
 
@@ -193,6 +194,11 @@ export class Shot {
 //   partPlace(part, out)      where one is; false when that is not known
 //   solidAhead(u, probe)      how far along the probe's rays (0 to 1) solid scenery is, and which way it faces (n)
 //   floorAt(x, y)             the lowest a craft may fly there
+//   floorAhead(u, x, y)       the same on its way from where it is to there (-Infinity: nothing but floorAt says)
+//   takeCover(u, by, fg, o)   turns the course o toward cover from `by`, where there is any (none of this and the next two:
+//                             craft always keep to floorAt)
+//   isLow(u)                  whether it is below floorAt
+//   clearLow(u, o)            whether it can take course o below floorAt
 //   cruiseSpeed(u, top)       the fastest it can cruise (0: it cannot)
 //   cruise(u, dt, top, ready, load, boosting, firing)   one step of its cruising: the speed that gives it, or 0
 //   note(what, u, a, b)       something for a log
@@ -313,6 +319,10 @@ export function pilotOf(B, u) {
     evadePhase: 0,
     evadePhaseTimer: 0,
     evadeThreat: null,
+    coverAt: 0, // until when it goes by its last thought of cover (decide.js hugGround)...
+    covers: false, // ...which was to look for some
+    coverLook: 0,
+    coverTo: null,
     runPhase: 'approach',
     runTimer: 0,
     lastHealth: u.health,

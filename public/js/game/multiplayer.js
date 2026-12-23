@@ -2008,7 +2008,7 @@ async function openStaging(args) {
     let custom = false;
     const pool = () => (custom ? customMaps : { space: maps, land: landMaps });
     // Each starfighter mode lists only the maps it fits; once the sizes are in, the host moves off a map that does not.
-    const sfFit = sfMapFilter(() => {
+    const refit = () => {
       if (!dlg.el.isConnected || !starfighter()) return;
       const list = rows();
       if (host && list.length && !list.some(r => r.key === st.mapFile)) {
@@ -2018,7 +2018,8 @@ async function openStaging(args) {
         publish();
       }
       fill();
-    });
+    };
+    const sfFit = sfMapFilter(refit);
     if (starfighter()) sfFit.preload([...maps, ...customMaps.space, ...dynamicMaps()]);
     // The mod's own multiplayer campaigns come first in their own order (Sort_Order), tagged as official; the
     // single-player conquests offered with them (or instead of them) follow by name, untagged, since they play in
@@ -2038,7 +2039,7 @@ async function openStaging(args) {
             : st.type === 'space'
               ? [...(custom ? [] : dynamicMaps().map(row)), ...P.space.map(row).sort(byName)]
               : starfighter()
-                ? sfFit(st.type, [...(custom ? [] : dynamicMaps()), ...[...P.space].sort((a, b) => mapName(a).localeCompare(mapName(b)))]).map(row)
+                ? sfFit(st.type, [...(custom ? [] : dynamicMaps()), ...[...P.space].sort((a, b) => mapName(a).localeCompare(mapName(b)))], st.dsVariant).map(row)
                 : [...P.space.map(row).sort(byName), ...P.land.map(row).sort(byName)];
     };
     let filling = false;
@@ -2068,7 +2069,7 @@ async function openStaging(args) {
       dlg.ctl('IDC_STAGING_MAP_LIST')?.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
     };
     fill();
-    fillMaps = fill;
+    fillMaps = starfighter() ? refit : fill;
     const showCustom = on => {
       if (custom === on || campaign()) return;
       custom = on;
@@ -2345,6 +2346,8 @@ async function openStaging(args) {
     if (!host) return;
     if (campaign()) await campaignOptions(st, campaignOf(st.mapFile)?.campaign);
     else await advancedOptions(st, { multiplayer: true });
+    // (a Deep Strike's target may have maps of its own)
+    if (starfighter()) fillMaps();
     unready();
     publish();
   });

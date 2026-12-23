@@ -35,6 +35,11 @@ export const worldMethods = ({ PROBE_CELL, NO_OBSTACLES, UNIT_CELL, UNIT_PAD, cl
   startHyperOut(u) {
     if (u.dead || u.hyper || u.isSquad) return;
     u.hyper = { f: HYPER.frames, tx: u.x, ty: u.y, h: u.heading, shown: true, out: true };
+    // (over a planet it flies away: sflandraid.js)
+    if (this.sfLand) {
+      Object.assign(u.hyper, { fly: u.speed || 120, climb: u.pitch || 0, dark: 0 });
+      return;
+    }
     // (the sound comes with the leap, seconds from now: hyperSound. A slipspace passage opens now, and is heard now)
     if (slipOf(u)) this.hyperSound(u);
   },
@@ -246,10 +251,11 @@ export const worldMethods = ({ PROBE_CELL, NO_OBSTACLES, UNIT_CELL, UNIT_PAD, cl
     if (add > 0) this.showHealFeedback(u, h.ownerLook);
   },
 
-  // Where ships do not mend each other (sfmode.js MODE_RULES shipRepair): a heal that reaches others and is
-  // not for craft. Repair of craft stays.
-  sfNoRepair(h) {
-    return !!this.starfighterMode && !this.starfighterMode.rules.shipRepair && h.range > 0 && !h.cats.some(c => c === 'FIGHTER' || c === 'BOMBER');
+  // Where ships are not mended (sfmode.js MODE_RULES shipRepair): a heal of ship `u`'s that reaches others and is not for
+  // craft, or that mends itself. Repair of craft stays.
+  sfNoRepair(h, u) {
+    if (!this.starfighterMode || this.starfighterMode.rules.shipRepair) return false;
+    return h.range > 0 ? !h.cats.some(c => c === 'FIGHTER' || c === 'BOMBER') : !u.isFighter;
   },
 
   // Where a shot from (x, y, z) at a ship hit as one hull (sfNoHp) is aimed: somewhere along it (hullAim), where the shot
@@ -301,6 +307,13 @@ export const worldMethods = ({ PROBE_CELL, NO_OBSTACLES, UNIT_CELL, UNIT_PAD, cl
   // without looking at them)
   sfSightBlocked(u, T, x, y, z) {
     if (!T || u.isFighter) return false;
+    // (a hill between them; from just off the gun to just short of the target)
+    const land = this.sfLand;
+    if (land) {
+      const tz = (T.z || 0) + (T.isFighter ? 0 : (T.hitZ || 0)),
+        at = k => [x + (T.x - x) * k, y + (T.y - y) * k, z + (tz - z) * k];
+      if (land.hit(...at(0.04), ...at(0.95)) >= 0) return true;
+    }
     const ships = this.starfighterMode.flightObstacles?.();
     if (!ships || !ships.length) return false;
     const S = this._sight && this._sight.list === ships && this._sight.at === this.time ? this._sight : this.sightPlaces(ships),

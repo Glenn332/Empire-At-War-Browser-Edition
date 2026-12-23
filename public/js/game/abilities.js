@@ -327,6 +327,7 @@ export function refreshMods(u) {
   m.damageTaken = 1;
   m.damageDealt = 1;
   m.gunRate = 1;
+  m.turn = 1;
   m.diminish = true;
   for (const st of u.abilities) {
     if (!st.active) continue;
@@ -342,6 +343,7 @@ export function refreshMods(u) {
     m.damageTaken *= g.get('TAKE_DAMAGE_MULTIPLIER') ?? 1;
     // (a Hero's Rapid Fire in the Starfighter modes, whose guns keep their own pace there: sfheroabilities.js)
     m.gunRate *= g.get('SF_GUN_RATE') ?? 1;
+    m.turn *= g.get('SF_TURN') ?? 1;
     if (st.def.immobile) m.speed = 0;
     if (st.def.kind === 'BLAST' && st.data && st.data.fired) m.damageDealt *= st.def.spec ? st.def.spec.num('Damage_Multiplier', 5) : 5;
   }
@@ -351,6 +353,7 @@ export function refreshMods(u) {
     m.damageDealt *= s.damageDealt ?? 1;
     m.weaponDelay *= s.weaponDelay ?? 1;
     m.shieldRegen *= s.shieldRegen ?? 1;
+    m.turn *= s.turn ?? 1;
   }
   u.cloaked = u.abilities.some(st => st.active && st.def.kind === 'STEALTH');
 }
@@ -402,7 +405,7 @@ export const SF_CRIT_TORPEDOES = 2;
 const sfCritical = def => def.kind === 'LUCKY_SHOT' && /_Critical_Strike$/i.test(def.node?.val?.('GUI_Activated_Ability_Name')?.trim() || '');
 // (a Hero's Lucky Shot is one too: sfheroabilities.js)
 function sfOff(world, def) {
-  return !!world.starfighterMode && SF_OFF_ABILITIES.has(def.kind) && !sfCritical(def) && !def.sfCrit;
+  return !!world.starfighterMode && SF_OFF_ABILITIES.has(def.kind) && !sfCritical(def) && !def.sfHero;
 }
 
 export function useAbility(world, e, kind, on = true, target = null, approach = false) {
@@ -502,6 +505,13 @@ function start(world, u, st, target) {
     if (c) stop(world, u, c);
   }
 
+  // (a Hero's in the Starfighter modes does what its own rule says: sfheroabilities.js)
+  if (def.sfStart) {
+    refreshMods(u);
+    def.sfStart(world, u, st, target);
+    return;
+  }
+
   if (kind === 'SWAP_WEAPONS') swapWeapon(u);
   switch (kind) {
     case 'CLUSTER_BOMB': {
@@ -548,8 +558,7 @@ function start(world, u, st, target) {
       addStatus(world, target, {
         kind: 'CORRUPT',
         source: u,
-        // (a Hero's in the Starfighter modes, no longer than its rule: sfheroabilities.js)
-        dur: Math.min(def.spec.num('Duration_In_Seconds', 12), def.sfHero?.dur ?? Infinity),
+        dur: def.spec.num('Duration_In_Seconds', 12),
         shieldDps: def.spec.num('Shield_Drain_Per_Second', 60),
         damageDealt: 0.6
       });
@@ -588,7 +597,7 @@ function start(world, u, st, target) {
       if (u.squad && u.squad.fighters[0] !== u) break;
       const proj = db.type(def.node.val('Projectile_Types_Override'));
       // (a Critical Strike in the Starfighter modes: as hard as SF_CRIT_TORPEDOES proton torpedoes)
-      const torp = world.starfighterMode && (sfCritical(def) || def.sfCrit) ? db.type('Proj_Ship_Proton_Torpedo') : null,
+      const torp = world.starfighterMode && sfCritical(def) ? db.type('Proj_Ship_Proton_Torpedo') : null,
         own = proj?.num('Projectile_Damage', 0) || 0,
         mult = torp && own > 0 ? (SF_CRIT_TORPEDOES * torp.num('Projectile_Damage', 72)) / own : def.mods.get('CAUSE_DAMAGE_MULTIPLIER') ?? 1;
       if (proj) world.launch(proj, u, target, null, u.x, u.y, u.z, proj.str('Damage_Type'), new Map(), { mult });
@@ -615,14 +624,11 @@ function start(world, u, st, target) {
       const proj = def.blast;
       if (!proj || (u.squad && u.squad.fighters[0] !== u)) break;
       const bomb = kind === 'HARMONIC_BOMB',
-        secs = def.sfFuse ?? def.node.num('Bomb_Countdown_Seconds', bomb ? 1.5 : 0),
+        secs = def.node.num('Bomb_Countdown_Seconds', bomb ? 1.5 : 0),
         { x, y, z } = u,
-        // (a Hero's Seismic Charge in the Starfighter modes hits as its rule says: sfheroabilities.js)
-        sfBlast = def.sfBlast && world.starfighterMode ? () => def.sfBlast(world, u, x, y, z) : null,
-        go = sfBlast || (() => world.detonate(proj, u.player, x, y, z, 1));
+        go = () => world.detonate(proj, u.player, x, y, z, 1);
       if (
         bomb &&
-        !sfBlast &&
         secs > 0 &&
         proj.behaviors().has('BOMB') &&
         proj.str('Projectile_Category').toUpperCase() === 'STATIC_BOMB' &&
@@ -656,6 +662,7 @@ function stop(world, u, st) {
   recharge(u, st);
   if (def.kind === 'INTERDICT') world.onEvent('interdict', { unit: u, on: false });
   if (def.kind === 'SWAP_WEAPONS') swapWeapon(u);
+  def.sfStop?.(world, u, st);
   if (def.kind === 'TRACTOR_BEAM' && st.data && st.data.target && !st.data.target.dead) {
     const t = st.data.target;
     t.statuses = t.statuses.filter(s => !(s.kind === 'TRACTOR' && s.source === u));
@@ -712,6 +719,10 @@ export function tickAbilities(world, u, dt) {
     const def = st.def,
       d = st.data || (st.data = {});
     d.t = (d.t || 0) + dt;
+    if (def.sfTick) {
+      def.sfTick(world, u, st, dt);
+      if (!st.active) continue;
+    }
     const tgt = d.target && d.target.type ? d.target : null;
     switch (def.kind) {
       case 'BARRAGE': {

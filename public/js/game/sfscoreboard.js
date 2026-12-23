@@ -1,7 +1,7 @@
 // The scoreboard after a Starfighter battle, and the vote on the next map. Styled after the game's own dialogs.
 
 import { activePad } from './padcursor.js';
-import { DS_VARIANTS, SF_MODES, sfModeFitsMap, sfModeFog, sfModeKey } from './sfmodes.js';
+import { DS_VARIANTS, SF_MODES, dsTargets, findRaidMaps, isRaidMap, sfModeFitsMap, sfModeFog, sfModeKey } from './sfmodes.js';
 import { skirmishMaps, mapPlaySize, mapTitle, loadMapPreview } from '../ted.js';
 import { stageStart, toMainMenu } from './transit.js';
 import { sfNetLink } from './sfnet.js';
@@ -410,11 +410,11 @@ export function hideLiveScoreboard() {
 }
 
 
-// A Deep Strike target for the next battle: any of them but the one just fought over.
 // What a ballot card is called: its mode, and a Deep Strike's target.
 export const cardLabel = c => (SF_MODES[c.mode]?.title || 'STARFIGHTER') + (c.mode === 'deep_strike' && DS_VARIANTS[c.variant] ? ` · ${DS_VARIANTS[c.variant].toUpperCase()}` : '');
 
-async function pickNextBallot(currentMap, currentMode, currentVariant = null) {
+// The cards to vote on for the next battle. In Deep Strike each has its own target, the one just fought last of all.
+export async function pickNextBallot(currentMap, currentMode, currentVariant = null) {
   let list = [];
   try {
     const found = await skirmishMaps();
@@ -445,14 +445,18 @@ async function pickNextBallot(currentMap, currentMode, currentVariant = null) {
   const maps = pool.filter(fits);
   const cards = [];
   while (cards.length < 3 && maps.length) cards.push({ mode, mapFile: maps.splice(Math.floor(Math.random() * maps.length), 1)[0] });
-  if (cards.length < 3 && currentMap && !cards.some(c => c.mapFile === currentMap)) cards.push({ mode, mapFile: currentMap });
+  if (cards.length < 3 && currentMap && !isRaidMap(currentMap) && !cards.some(c => c.mapFile === currentMap)) cards.push({ mode, mapFile: currentMap });
   // A Deep Strike card names its target: a different one on each card where it can, and not the one just fought first.
   const used = new Set(currentVariant ? [currentVariant] : []);
+  const raids = mode === 'deep_strike' ? await findRaidMaps() : [],
+    ground = raids.length > 1 ? raids.filter(m => m !== String(currentMap || '').toUpperCase()) : raids;
   for (const card of mode === 'deep_strike' ? cards : []) {
-    const keys = Object.keys(DS_VARIANTS),
+    const keys = ground.length ? Object.keys(DS_VARIANTS) : dsTargets(),
       fresh = keys.filter(k => !used.has(k)),
       from = fresh.length ? fresh : keys;
     card.variant = from[Math.floor(Math.random() * from.length)];
+    // (a ground base has maps of its own: not the one just played, where there is another)
+    if (card.variant === 'ground') card.mapFile = ground[Math.floor(Math.random() * ground.length)];
     used.add(card.variant);
   }
   return cards;
@@ -473,7 +477,7 @@ export function buildNextSetup(baseSetup, card, swapSides, gonePeers) {
   delete next.sfNetPlayers;
   next.fog = sfModeFog(next.starfighterMode); // only Deep Strike is fought under fog
   // Deep Strike keeps who attacks, and takes the card's target (rolled when it has none).
-  const { variant: _last, ...options } = baseSetup.sfOptions || {};
+  const { variant: _last, landMap: _ground, landSeed: _place, ...options } = baseSetup.sfOptions || {};
   if (next.starfighterMode === 'deep_strike' && DS_VARIANTS[card.variant]) options.variant = card.variant;
   next.sfOptions = options;
   // A side swap moves the players, not the factions: each plays the other faction next (and in Deep Strike the

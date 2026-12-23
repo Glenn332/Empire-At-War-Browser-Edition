@@ -234,7 +234,7 @@ export class FighterMoves {
         ease = sf && u.hyperEnd !== undefined ? arriveEase(w.time - u.hyperEnd) : 1;
       // (and, dealing with a human pilot, at its difficulty's humanTurn share, climbing and diving too, and gaining speed
       // at its humanAccel share: sfdifficulty.js)
-      fi[row + F.TURN_RATE] = sf ? sf.yawRate * sfTurnAtSpeed((u.speed || 0) / Math.max(1, u.maxSpeed * sf.pace), sf.floor) * (u.fstate?.fotg?.turnScale ?? 1) * ease : u.turnRate;
+      fi[row + F.TURN_RATE] = sf ? sf.yawRate * sfTurnAtSpeed((u.speed || 0) / Math.max(1, u.maxSpeed * sf.pace), sf.floor) * (u.fstate?.fotg?.turnScale ?? 1) * u.mods.turn * ease : u.turnRate;
       fi[row + F.ACCEL] = u.accel === undefined ? NaN : u.accel;
       fi[row + F.LIFT] = fly.lift * (w.liftScale || 1) * ease * (sf ? u.fstate?.fotg?.turnScale ?? 1 : 1);
       fi[row + F.ROLL_RATE] = fly.roll * (w.rollScale || 1);

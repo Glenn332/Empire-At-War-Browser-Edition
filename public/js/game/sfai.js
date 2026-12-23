@@ -2,6 +2,7 @@
 // the timed Bomber Strike events, and the orders that spread AI squadrons across the battle.
 // Methods of StarfighterMode (mixed in by sfmode.js); `this` is the mode.
 
+import { RAID } from './sflandraid.js';
 import { db } from '../gamedata.js';
 import { simRandom } from './simrandom.js';
 import { skillOf } from './sfdifficulty.js';
@@ -107,7 +108,8 @@ export const aiMethods = {
       }
       // (a Fleet Battle squadron has its sector before it comes, and comes in at that height)
       const sector = this.kind === 'bf2_fleet_battle' && !bomber ? this.freeSector(st, this.fleetSectors().length) : undefined;
-      const at = this.rules.wavePoint(this, st, near, sector === undefined ? null : this.sectorPoints[sector].z);
+      const strikeAt = bomber && this.rules.strikePoint?.(this, st);
+      const at = strikeAt || this.rules.wavePoint(this, st, near, sector === undefined ? null : this.sectorPoints[sector].z);
       const sq = this.world.spawn(t, pilot, at.x, at.y, at.heading);
       if (!sq) continue;
       normalizeSquadStats(sq, !!heroEntry);
@@ -160,7 +162,7 @@ export const aiMethods = {
       kind: 'bomber_raid',
       attackerTeamId: atkSt.team.id,
       units,
-      expiresAt: this.time + this.rules.strikeTime
+      expiresAt: this.time + (this.world.sfLand ? RAID.strikeTime : this.rules.strikeTime)
     };
     // Both commanders answer it at once (see directAiWaves).
     for (const st of this.teamState.values()) st.cmdNext = 0;
@@ -214,7 +216,7 @@ export const aiMethods = {
     const strike = this.story?.kind === 'strike' ? this.story.victim : null;
     if (strike && !strike.dead && strike.player?.team === enemy.team) return strike;
     // A convoy: whichever ships the phase is about.
-    if (this.variant === 'convoy' && !enemy.attacking) return this.deepStrikeShips()[0] || null;
+    if ((this.variant === 'convoy' || this.variant === 'ground') && !enemy.attacking) return this.deepStrikeShips()[0] || null;
     return (
       enemy.escorts.find(e => e && !e.dead) ||
       (enemy.raider && !enemy.raider.dead ? enemy.raider : null) ||

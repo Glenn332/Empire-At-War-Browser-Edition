@@ -18,6 +18,7 @@
 // an odd one out joins a pair. Nothing a craft does in a fight is copied by the rest of its squadron: those with
 // nothing to fight fly on behind the first craft that is also travelling, never behind one that is fighting.
 import { SHIP_ROLE } from './roles.js';
+import { between, detUnitRand } from './geometry.js';
 import { pilotOf } from './situation.js';
 import { chasedBy } from './awareness.js';
 import { avoidScenery, clearArrivals, governSpeed } from './steering.js';
@@ -77,13 +78,39 @@ function decide(B, u, fg, dt, T) {
   B.host.look(u, T);
   const o = choose(B, u, fg, dt, T);
   if (o && B.starfighter) {
+    const low = B.host.takeCover ? hugGround(B, u, fg, o) : false;
     clearArrivals(B, u, o, T.top);
     avoidScenery(B, u, fg, o);
     // (above a planet or moon below the battle, where it is going and where it is)
-    if (Number.isFinite(o.gz)) o.gz = Math.max(o.gz, B.host.floorAt(o.gx, o.gy), B.host.floorAt(u.x, u.y));
+    if (Number.isFinite(o.gz) && !(low && B.host.clearLow(u, o))) o.gz = Math.max(o.gz, B.host.floorAt(o.gx, o.gy), B.host.floorAt(u.x, u.y), B.host.floorAhead?.(u, o.gx, o.gy) ?? -Infinity);
   }
   const foe = foeOf(fg);
   return governSpeed(B, u, fg, skillFor(B, u, foe), o, T.top, dt, foe);
+}
+
+// Over a land map, whether craft u is to fly lower than craft keep to by themselves: after a target that does, or to get
+// away from a pursuer among what stands and rises there. Every difficulty does both. A better pilot thinks of cover more
+// often (`cover`) and flies closer to what is round it (`lowClear`).
+const HIDE_TIME = 9, // how long it keeps low, while the pursuer is still there...
+  HIDE_REST = 5, // ...and how long after that, or after it did not think of it, before it thinks of it again
+  HIDE_FROM = 1300, // from a pursuer no further off than this...
+  HIDE_NEAR = 400; // ...and round a corner only from one further off than this: a nearer one sees round it
+function hugGround(B, u, fg, o) {
+  const by = fg.evadeTimer > 0 && fg.evadeThreat ? fg.evadeThreat : fg.chaser || fg.sixThreat,
+    now = B.time,
+    busy = fg.evadeTimer > 0 && (fg.evadeMode === 'missile' || fg.evadeMode === 'brake_trap');
+  const off = by && !by.dead ? between(u, by) : Infinity;
+  if (off < HIDE_FROM && !busy && (u.role.role !== SHIP_ROLE.BOMBER || fg.evadeTimer > 0)) {
+    // (only from down there: over the roofs and hilltops it is hit before it gets behind one)
+    if (!(fg.coverAt > now) && B.host.isLow(u)) {
+      fg.covers = detUnitRand(u, now, 91) < (u.skill.cover || 0);
+      fg.coverAt = now + (fg.covers ? HIDE_TIME + HIDE_REST : HIDE_REST);
+      fg.coverTo = null;
+    }
+    // (its breaks and turns are as ever, but down among it all; round a corner, where one hides it)
+    if (fg.covers && fg.coverAt - now > HIDE_REST && B.host.isLow(u)) return (off > HIDE_NEAR && B.host.takeCover(u, by, fg, o)) || true;
+  }
+  return !!fg.foe && !fg.foe.dead && !(fg.evadeTimer > 0) && !(fg.extendTimer > 0) && B.host.isLow(fg.foe);
 }
 
 // The difficulty craft u flies at: against a person's craft its row for that, which gives runs and breaks that are easy to

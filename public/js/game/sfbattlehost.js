@@ -14,6 +14,8 @@ import { placeSpecialWeapons, specialWeaponSource } from './superweapon.js';
 import { loadPrioritySets } from './priorities.js';
 import { ScriptHost } from './scripts.js';
 import { StarfighterMode, fleetForFaction } from './sfmode.js';
+import { wantsLand } from './sfland.js';
+import { layRaid } from './sflandraid.js';
 import { sfModeKey } from './sfmodes.js';
 import { fleetTypes } from './sffactions.js';
 import { SfNet } from './sfnet.js';
@@ -61,6 +63,8 @@ export async function loadFleetArt(setup) {
 export async function buildBattle(m, map, { warmLater = false } = {}) {
   await loadArt([...m.mapObjects.map(x => x.type), ...(m.scenery || []).map(x => x.type), ...fleetsOf(m.setup)].map(n => db.type(n)));
   await loadPrioritySets().catch(() => null);
+  // (a raid on a ground base: this thread lays the same ground the page has)
+  if (wantsLand(m.setup)) await layRaid(map, m.setup);
   if (Number.isFinite(m.seed)) seedSim(m.seed);
 
   const w = new World({ scene: new THREE.Scene(), fx: nothing, audio: nothing, map });

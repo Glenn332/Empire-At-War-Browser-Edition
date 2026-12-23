@@ -1,7 +1,7 @@
 import { battleEra, spaceLoadout } from './battleera.js';
 import { revealApplies } from './fogreveal.js';
 import { ScanAhead, scanRange } from './scanjobs.js';
-import { hardcoreOn, hardcoreHull } from './sfhardcore.js';
+import { hardcoreOn, hardcoreHull, hardcoreShield } from './sfhardcore.js';
 const SEARCH = typeof location === 'undefined' ? null : new URLSearchParams(location.search);
 // A starfighter battle's copy on a joined page (sfnet.js) leaves out the work of the step whose results it never uses
 // (see where LIGHT_COPY is read). ?nolightcopy does it all; ?lightcheck does it all and counts every result of it that
@@ -11,6 +11,7 @@ const LIGHT_CHECK = !!SEARCH?.has('lightcheck');
 export const lightCheck = { steps: 0, used: 0 };
 import { isGun } from './sfheat.js';
 import { floorAt } from './sffloor.js';
+import { flyStep } from './sflandraid.js';
 import { crashAI } from './sfcrash.js';
 import { ALT_FIRE } from './sfaltfire.js';
 import { topUpSpaceCredits, battlePopulationLifted, liftSpacePopulationCaps } from './cheats.js';
@@ -59,6 +60,7 @@ import { collisionOf, extentBoxOf, meshHit, solidOf } from './collmesh.js';
 import {
   CAT,
   categoryOf,
+  isIonShot,
   aimsOff,
   intercept,
   inaccuracy as offAim,
@@ -83,7 +85,7 @@ import { slipHides, slipHidesPart, slipLeft, slipLevel, slipOf, slipRate, slipSo
 import { normalizeLaunched } from './sfstats.js';
 import { sfCraftBall, sfCraftScale, sfCraftSize, sfShipGrowth, sfShipScale, sfWeaponVfx } from './sfshipscale.js';
 import { powerOn } from './battlepowers.js';
-import { heroAiAbilities, heroAbilities, isHeroCraft } from './sfheroabilities.js';
+import { heroAiAbilities, heroAbilities, isHeroCraft, SF_HERO_RULES } from './sfheroabilities.js';
 import { worldMethods } from './sfworld.js';
 export const spacePop = t =>
   t.has('Space_Override_Population_Value') ? t.num('Space_Override_Population_Value', 0) : t.num('Population_Value', 0);
@@ -1119,6 +1121,7 @@ export class Unit {
       damageTaken: 1,
       damageDealt: 1,
       gunRate: 1,
+      turn: 1,
       diminish: true
     };
     this.revealRange = type.num('Space_FOW_Reveal_Range', 600);
@@ -3905,7 +3908,8 @@ export class World {
       quiet = false,
       from = null,
       proj = null,
-      script = false
+      script = false,
+      sfStrike = false
     } = {}
   ) {
     // A script's Take_Damage is plain damage, and the engine lets plain damage through Make_Invulnerable.
@@ -3981,7 +3985,8 @@ export class World {
     } else if (shields && target.shield > 0 && target.maxShield > 0) {
       const k = (this.starfighterMode && pilotArmor(target, from, proj, damageType, true)) ?? db.damageMod(damageType, target.shieldArmor),
         d = amount * k,
-        took = Math.min(d, target.shield);
+        hit = proj && this.starfighterMode && hardcoreOn(this) ? hardcoreShield(target, from, categoryOf(proj) === CAT.LASER && !isIonShot(proj), d) : d,
+        took = Math.min(hit, target.shield);
       target.shield -= took;
       if (target.shield <= 0) {
         target.shield = 0;
@@ -4005,13 +4010,15 @@ export class World {
       amount = (d - took) / k;
     }
     // (in a Starfighter mode only an ion shot drains a starfighter's power: Humanity's Retaliation's Covenant plasma
-    // cannons also do energy damage, and a craft's power would soak it up before its hull)
+    // cannons also do energy damage, and a craft's power would soak it up before its hull. The same for a Deep Strike
+    // strike's torpedo, `sfStrike`: a ship's power would soak up the whole strike.)
     if (
       proj &&
       target.energy &&
       target.energy.value > 0 &&
+      !sfStrike &&
       proj.bool('Projectile_Does_Energy_Damage') &&
-      !(this.starfighterMode && this.sfFighter(target) && !proj.bool('Projectile_Disables_Engines_When_Power_Drained') && !/(^|_)ION/i.test(proj.name))
+      !(this.starfighterMode && this.sfFighter(target) && !isIonShot(proj))
     ) {
       const k = db.damageMod(damageType, target.shieldArmor) || 1,
         d = amount * k,
@@ -4745,6 +4752,8 @@ export class World {
     const h = u.hyper;
     // A mission can bring one ship in while the arriving fleet waits for Resume_Hyperspace_In.
     if ((this.holdHyperspace && !h.resumes) || (h.holdUntil && this.time < h.holdUntil)) return;
+    // (over a land map a starfighter flies in and away: sflandraid.js)
+    if (h.fly) return flyStep(this, u, dt);
     if (h.out) {
       // A jump out (startHyperOut): the arrival played backwards, the ship gathering speed along its heading until it
       // streaks away, then gone from the battle without being destroyed.
@@ -4867,7 +4876,7 @@ export class World {
     if (u.heals && u.player.id >= 0 && !u.construction)
       for (const h of u.heals)
         if (this.sfSelfHeal(u, h)) !this.netCopy && this.updateSelfHeal(u, dt, h);
-        else if (!this.sfNoRepair(h)) this.updateHeal(u, dt, h);
+        else if (!this.sfNoRepair(h, u)) this.updateHeal(u, dt, h);
     if (u.income && u.player.id >= 0 && !(u.income.skirmish && this.campaign)) {
       const inc = u.income;
       let v = inc.value,
@@ -5447,7 +5456,7 @@ export class World {
     const units = this.units;
     const all = this.teams.reduce((m, t) => m | t.bit, 0);
     if (!this.fog) {
-      for (const u of units) if (!u.dead) u.seenBy = all;
+      for (const u of units) if (!u.dead) u.seenBy = this.sfHidden(u) ? u.player.team.bit : all;
       return;
     }
     const C = VIS_CELL,
@@ -5725,7 +5734,16 @@ export class World {
     return this.time - g.at[cy * g.w + cx] >= this.fowRegrow;
   }
 
+  // Whether `u` is a craft hidden by a Hero's ability in the Starfighter modes, with no enemy close enough to make it out
+  // (most of these battles have no fog to hide it in).
+  sfHidden(u) {
+    if (!u.cloaked || !this.starfighterMode || !u.isFighter) return false;
+    const r = SF_HERO_RULES.STEALTH.near;
+    return !this.units.some(o => !o.dead && o.player.id >= 0 && o.player.team !== u.player.team && (o.x - u.x) ** 2 + (o.y - u.y) ** 2 + ((o.z || 0) - (u.z || 0)) ** 2 < (r + (o.hitRadius || 0)) ** 2);
+  }
+
   viewerSees(e) {
+    if (e.cloaked && !this.fog && this.viewer && this.starfighterMode && !(e.seenBy & this.viewer.bit)) return false;
     return !this.fog || !this.viewer || this.reveal || this.canSee(this.viewer, e);
   }
 
@@ -7005,8 +7023,9 @@ export class World {
         : target.sfNoHp && target.hitA > 0
           ? this.hullAimAt(shooter, opts && opts.hp, target, x, y, z, opts && opts.gun)
           : { x: target.x, y: target.y, z: rangedTargetHeight(target) };
+    // (a Hero's ability fires its own, `salvo`, past both of these limits: sfheroabilities.js)
     // Difficulty-scaled missile/torpedo lock budget vs possessed player so incoming locks stay intense, never constant spam.
-    if (cat === CAT.MISSILE && target && this.isPossessed(target) && !this.isPossessed(shooter)) {
+    if (cat === CAT.MISSILE && target && this.isPossessed(target) && !this.isPossessed(shooter) && !opts?.salvo) {
       const sk = skillOf(this, shooter);
       const maxActive = sk.missileMaxActive;
       const minGap = sk.missileMinGap;
@@ -7020,7 +7039,7 @@ export class World {
       target._lastMissileAt = this.time;
     }
     // Cap AI-to-AI fighter torpedo/missile overkill: never send 4 torpedoes after one enemy starfighter.
-    if (this.starfighterMode && cat === CAT.MISSILE && target?.isFighter && !this.isPossessed(shooter) && !this.isPossessed(target)) {
+    if (this.starfighterMode && cat === CAT.MISSILE && !opts?.salvo && target?.isFighter && !this.isPossessed(shooter) && !this.isPossessed(target)) {
       if (this.time - (target._lastAiMissileAt ?? -99) < 2.8) return false;
       const sTeam = shooter.player?.team;
       for (const p of this.projectiles) {
@@ -7181,7 +7200,7 @@ export class World {
     // A fleet ship's shots are drawn to its size and its gun's class in a starfighter battle (sfshipscale.js); in Fleet
     // Battle a capital ship's laser bolts are drawn 15% smaller, so dense crossfire stays readable.
     const alt = (opts && opts.alt) || null;
-    const vfx = this.starfighterMode ? sfWeaponVfx(shooter, proj) * boltSize(shooter, proj) * (alt ? 1 + (ALT_FIRE[alt].size - 1) * (opts.altShare ?? 1) : 1) : 1,
+    const vfx = this.starfighterMode ? sfWeaponVfx(shooter, proj) * boltSize(shooter, proj) * (alt ? 1 + (ALT_FIRE[alt].size - 1) * (opts.altShare ?? 1) : 1) * (opts?.vfx ?? 1) : 1,
       trim = this.starfighterMode && !shooter.isFighter && cat === CAT.LASER ? this.starfighterMode.rules.shipLaserSize : 1;
     const projectile = {
       id: 0,
@@ -8076,7 +8095,12 @@ export class World {
     });
     this.projectileImpact(p, hit, armor, hx, hy, hz);
     if (p.from && !wasDead && this.isPossessed(p.from))
-      this.pilotNote(p.from, 'sbfHit', { kill: !!hit.dead, shield: shdBefore > 0 && (hit.shield || 0) < shdBefore, name: hit.type?.name || '' });
+      this.pilotNote(p.from, 'sbfHit', {
+        kill: !!hit.dead,
+        shield: shdBefore > 0 && (hit.shield || 0) < shdBefore,
+        torpedo: !!(p.homing || p.track) || /TORPEDO|MISSILE|ROCKET|BOMB/i.test(p.def?.name || ''),
+        name: hit.type?.name || ''
+      });
     // Audible impact, directional damage alert, & low-health warning when the possessed player takes damage.
     if (!wasDead && this.isPossessed(hit)) {
       const shieldHit = shdBefore > 0 && (hit.shield || 0) < shdBefore;

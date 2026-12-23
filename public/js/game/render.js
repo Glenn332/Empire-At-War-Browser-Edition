@@ -16,29 +16,6 @@ const RENDER_THREAD = typeof location !== 'undefined' && new URLSearchParams(loc
 // near plane no closer than WORLD_NEAR: one as near as the cockpit's leaves the depth buffer too coarse far off, and
 // the surfaces of ships and planets flicker through each other.
 const COCKPIT_LAYER = 3;
-// A Seismic Charge's ring (seismicRing): how long it takes to spread, and how far past the charge's reach it goes.
-const SEISMIC_RING = { secs: 1.6, reach: 1.15 };
-let seismicTex = null,
-  seismicPlane = null;
-// The ring's look: a thin bright blue-white edge with a faint haze inside it, on a square drawn flat.
-function seismicTexture() {
-  if (seismicTex) return seismicTex;
-  const c = document.createElement('canvas');
-  c.width = c.height = 512;
-  const g = c.getContext('2d'),
-    grad = g.createRadialGradient(256, 256, 0, 256, 256, 256);
-  grad.addColorStop(0, 'rgba(110,160,255,0)');
-  grad.addColorStop(0.55, 'rgba(110,160,255,0.05)');
-  grad.addColorStop(0.86, 'rgba(140,195,255,0.25)');
-  grad.addColorStop(0.94, 'rgba(235,248,255,1)');
-  grad.addColorStop(0.97, 'rgba(150,205,255,0.45)');
-  grad.addColorStop(1, 'rgba(110,160,255,0)');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 512, 512);
-  seismicTex = new THREE.CanvasTexture(c);
-  seismicTex.colorSpace = THREE.NoColorSpace;
-  return seismicTex;
-}
 // The view angle (degrees) the cockpit is drawn at in the Starfighter modes, whatever the world's is.
 const PIT_FOV = 49;
 const WORLD_NEAR = 1.5;
@@ -56,6 +33,7 @@ import { fogOpacity } from './fogfade.js';
 import { Instances, mulInto } from './instances.js';
 import { fitShadowToView } from './shadowfit.js';
 import { ShotModels, shotEffectFrame, startShotIdle } from './shotmodels.js';
+import { drawHeroFx } from './sfherofx.js';
 import { FAR_BOLT_STRIDE } from './sffarbolts.js';
 import { farGeometry } from './farmesh.js';
 import { LaserBatch } from './laser.js';
@@ -867,7 +845,8 @@ const sceneryPhase = i => ((i * 0.618034) % 1) * SCENERY_ANIM_STEP;
 // A scripted shot can show a ship through fog without granting sight to any player.
 export function spaceModelVisible(unit, viewer, scriptedCamera, fullSight = false) {
   if (unit.scriptHidden || unit.ridden) return false;
-  if (!viewer) return true;
+  // (a ground raid's buildings stand on ground that is always in view: sflandraid.js)
+  if (!viewer || unit.sfGround) return true;
   if (scriptedCamera) return !unit.cloaked || unit.player.team === viewer.team;
   return (fullSight && !unit.cloaked) || !!(unit.seenBy & viewer.bit);
 }
@@ -1053,7 +1032,7 @@ export class Renderer {
     });
   }
 
-  updateHaze(u, dt, modelOpacity = 1) {
+  updateHaze(u, dt, modelOpacity = 1, inside = !!u.inNebula) {
     let h = u.haze;
     if (!h) {
       const c = db.constants.list('Nebula_Effect_Color').map(Number);
@@ -1065,7 +1044,7 @@ export class Renderer {
         inside: false
       };
     }
-    if ((u.inNebula && !h.inside) || (modelOpacity < 1 && !u.fogFading)) {
+    if ((inside && !h.inside) || (modelOpacity < 1 && !u.fogFading)) {
       u.obj.traverse(o => {
         const m = o.material;
         if (!o.isMesh || !m || !m.uniforms || !m.uniforms.tint || o.userData.hazed) return;
@@ -1089,8 +1068,8 @@ export class Renderer {
       });
     }
     u.fogFading = modelOpacity < 1;
-    h.inside = !!u.inNebula;
-    const target = u.inNebula ? 1 : 0,
+    h.inside = inside;
+    const target = inside ? 1 : 0,
       omega = 2 / 0.5,
       x = omega * dt;
     const k = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x),
@@ -1098,7 +1077,7 @@ export class Renderer {
       tmp = (h.vel + omega * d) * dt;
     h.vel = (h.vel - omega * tmp) * k;
     h.v = target + (d + tmp) * k;
-    if (!u.inNebula && h.v < 0.004) {
+    if (!inside && h.v < 0.004) {
       h.v = 0;
       h.vel = 0;
     }
@@ -1847,11 +1826,14 @@ export class Renderer {
       scale = shot.def._shotModel.scale * grown;
     const handles = [];
     const craft = !shot.missile && shot.from?.isFighter && shot.from.world?.starfighterMode;
+    // (a Hero's Lucky Shot has a flare made for the RTS's view: beside a pilot it would fill the screen)
+    const lucky = shot.from?.isFighter && shot.from.world?.starfighterMode && /LUCKY/i.test(shot.def.name),
+      eye = lucky && this.camera.position;
     for (const proxy of look.proxies) {
       if (craft && SHIP_FLASH.test(proxy.name)) continue;
       const pose = frame => {
         const shown = shotEffectFrame(frame, shot, proxy, look, scale);
-        frame.scale *= grown;
+        frame.scale *= grown * (lucky ? Math.min(1, Math.max(0.05, eye.distanceTo(_boltAt.set(shot.x, shot.y, shot.z)) / 600)) : 1);
         return shown;
       };
       const handle = this.fxParticles.spawn(proxy.name, pose, { basis: proxy.basis });
@@ -2091,35 +2073,6 @@ export class Renderer {
       return;
     }
     this.spawnParticle(x, y, z + 4, 0, 0, 0, 10, 40, 0.2, 0.35, 0.6, 1, target.shieldMesh ? 0.5 : 0.9);
-  }
-
-  // A Seismic Charge going off: a flat ring spreading out over the battle's plane to a little past its reach.
-  seismicRing(x, y, z, radius) {
-    if (x === undefined || typeof document === 'undefined') return;
-    const mat = new THREE.MeshBasicMaterial({ map: seismicTexture(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-    const mesh = new THREE.Mesh((seismicPlane ||= new THREE.PlaneGeometry(2, 2)), mat);
-    mesh.position.set(x, y, z || 0);
-    mesh.frustumCulled = false;
-    this.scene.add(mesh);
-    (this.seismicRings ||= []).push({ mesh, radius, age: 0 });
-  }
-
-  stepSeismicRings(dt) {
-    const list = this.seismicRings;
-    if (!list?.length) return;
-    for (let i = list.length - 1; i >= 0; i--) {
-      const ring = list[i];
-      ring.age += dt;
-      const k = ring.age / SEISMIC_RING.secs;
-      if (k >= 1) {
-        this.scene.remove(ring.mesh);
-        ring.mesh.material.dispose();
-        list.splice(i, 1);
-        continue;
-      }
-      ring.mesh.scale.setScalar(Math.max(1, ring.radius * SEISMIC_RING.reach * (1 - (1 - k) ** 3)));
-      ring.mesh.material.opacity = k < 0.45 ? 1 : 1 - (k - 0.45) / 0.55;
-    }
   }
 
   flash(x, y, z, size, color) {
@@ -2665,7 +2618,9 @@ export class Renderer {
         if (u.obj.visible !== seen) u.obj.visible = seen;
         if (!seen) continue;
         // No nebula haze in the starfighter modes: up close, and at any height over a nebula, it made ships see-through.
-        if (!world.starfighterMode && (u.inNebula || u.haze || opacity < 1)) this.updateHaze(u, dt, opacity);
+        if (!world.starfighterMode) {
+          if (u.inNebula || u.haze || opacity < 1) this.updateHaze(u, dt, opacity);
+        } else if (u.cloaked || u.fogFading) this.updateHaze(u, dt, u.cloaked ? 0.28 : 1, false); // (a Hero hidden: its own side sees through it)
         if (u.modeProxies)
           for (const px of u.modeProxies)
             if (!px.on && u.modeOn(px.mode)) {
@@ -2726,7 +2681,7 @@ export class Renderer {
         }
         const isPlayerFighter = u.id === world.possessedEntityId;
         const isBoostingWingman = !isPlayerFighter && u.isFighter && (u.fstate?.boostBlend || 0) > 0.05;
-        if (u.isMobile && !u.hyper && (isPlayerFighter || isBoostingWingman) && u.obj?.visible && u.engineAlive()) {
+        if (u.isMobile && (!u.hyper || u.hyper.fly) && (isPlayerFighter || isBoostingWingman) && u.obj?.visible && u.engineAlive()) {
           // Subtle, accurate 3D pitch+roll+S-Foil-synced engine plumes & toned-down afterburner flares.
           const bk = isPlayerFighter ? this.chase?.boosting || 0 : u.fstate?.boostBlend || 0;
           const thr = Math.max(0.18, Math.min(1.4, (u.speed || 0) / Math.max(1, u.maxSpeed || 1)));
@@ -2878,6 +2833,7 @@ export class Renderer {
     else clearBolts();
     if (pulls.length || this.tractor) (this.tractor ||= new TractorBeams(this.scene)).update(dt || 0, pulls, cam);
     if (superLasers.length || this.superLasers) (this.superLasers ||= new SuperLaserBeams(this.scene)).update(superLasers, cam);
+    if (this.sfFx) drawHeroFx(this, world, cpos);
     sp.end();
     if (this.sfFx) this.drawSfFx(world, dt, cpos);
     this.ownSprites.end();
@@ -2887,7 +2843,6 @@ export class Renderer {
     this.shotModels.end();
     diag.lap('scene update');
     this.fxParticles.update(dt, this.camera);
-    this.stepSeismicRings(dt || 0);
     diag.lap('particles');
 
     if (world) this.updateFog(world, dt || 0.016);
@@ -3188,6 +3143,7 @@ export class Renderer {
 
 // Whether a craft belongs to the squadron the viewer is flying.
 const isOwnJump = (u, world) => {
+  if (u.hyper?.fly) return true;
   const pid = world.possessedEntityId;
   return pid != null && (u.id === pid || !!u.squad?.fighters.some(f => f.id === pid));
 };

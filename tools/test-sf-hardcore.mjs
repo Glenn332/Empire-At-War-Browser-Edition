@@ -2,7 +2,7 @@
 // its name in the AI lists.
 import assert from 'node:assert/strict';
 import { DIFFICULTY, opponentDifficulty } from '../public/js/game/sfdifficulty.js';
-import { HARDCORE, hardcoreOn, hardcoreHull } from '../public/js/game/sfhardcore.js';
+import { HARDCORE, hardcoreOn, hardcoreHull, hardcoreShield } from '../public/js/game/sfhardcore.js';
 import { crashShare, crashTakes } from '../public/js/game/sfcrash.js';
 
 const human = { human: true };
@@ -39,6 +39,26 @@ assert.equal(hardcoreHull(fighter, fighter, true, 60), 60, 'a harder hit does wh
 assert.equal(hardcoreHull(fighter, fighter, false, 5), 5, 'torpedoes and missiles as on any difficulty');
 assert.equal(hardcoreHull(fighter, ship, true, 5), 5, 'ship guns as on any difficulty');
 assert.equal(hardcoreHull(ship, fighter, true, 5), 5, 'a ship takes what it takes');
+
+// A blaster hit on shields: with shieldHits at 0, what it does on any difficulty. With a number, any craft's are down after
+// that many, a bomber's and a heavily shielded craft's too.
+const shieldHits = HARDCORE.shieldHits;
+HARDCORE.shieldHits = 0;
+assert.equal(hardcoreShield({ ...fighter, maxShield: 35 }, fighter, true, 5), 5, 'no rule for shields');
+HARDCORE.shieldHits = 3;
+for (const c of [fighter, bomber]) for (const maxShield of [20, 35, 400]) {
+  const t = { ...c, maxShield, shield: maxShield };
+  let n = 0;
+  for (; t.shield > 0; n++) t.shield -= hardcoreShield(t, fighter, true, 1);
+  assert.equal(n, HARDCORE.shieldHits, `${maxShield} of shields`);
+  assert.equal(hardcoreShield(t, fighter, true, maxShield), maxShield, 'a harder hit does what it does');
+  assert.equal(hardcoreShield(t, fighter, false, 1), 1, 'ion, torpedoes and missiles as on any difficulty');
+  assert.equal(hardcoreShield(t, ship, true, 1), 1, 'ship guns as on any difficulty');
+}
+assert.equal(hardcoreShield({ ...fighter, maxShield: 35 }, fighter, true, 0), 0, 'a shot that does nothing to shields still does nothing');
+assert.equal(hardcoreShield({ ...fighter, maxShield: 0 }, fighter, true, 1), 1, 'no shields, no change');
+assert.equal(hardcoreShield({ isFighter: false, maxShield: 1000 }, fighter, true, 5), 5, "a ship's shields as on any difficulty");
+HARDCORE.shieldHits = shieldHits;
 
 // Crashes: a scrape still only hurts; a crash flown in at crashKill of the deadly speed destroys the craft.
 const on = world('flash_action', 'hardcore'),

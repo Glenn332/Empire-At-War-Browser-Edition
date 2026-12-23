@@ -35,6 +35,18 @@ export function solidOf(model) {
   );
 }
 
+const landCaches = [];
+
+// The same for a land map's buildings, trees and rocks (sflandthings.js): the undamaged model as it stands. (A building
+// called a shield generator is no shield.) `alt` is one of its damaged models instead (0 for the undamaged).
+export function landSolidOf(model, alt = 0) {
+  return meshSet(model, (landCaches[alt] ||= new WeakMap()), mesh => {
+    const name = mesh.name || '',
+      of = /_ALT(\d)/i.exec(name);
+    return !mesh.hidden && !/shadow|_shd_|girder|(^|[\s_-])(lights?|blast|stealth|flash)($|[\s_-\d])/i.test(name) && (!of || +of[1] === alt);
+  });
+}
+
 // Makes the solid and collision shapes of `models` now (each is made once, on its first use otherwise).
 export function warmSolids(models) {
   for (const m of models)

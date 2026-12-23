@@ -187,7 +187,11 @@ export const gunMethods = ({ leadOf }) => ({
                   ? simRandom() < sk.torpBomberFighterChance
                   : fighterChance >= 1 || (fighterChance > 0 && simRandom() < fighterChance);
             const near = this.starfighterMode && tgt.isFighter && !isMissileShip ? TORPEDO_MIN_RANGE : 220;
-            if (canFireAtFighter && d > near && d < 1650 && this.inCone(u, tgt.x, tgt.y, tgt.z || 0, 0.26, 0.26, 1650 * 1650)) {
+            // (a Deep Strike strike against a hull so big that its bombers turn away from it before its middle is in range:
+            // they fire from that much further out, as far as its hull box's corners)
+            const past = u.sfLoad !== undefined && !tgt.isFighter ? Math.max(0, Math.max(tgt.hitRadius || 0, Math.hypot(tgt.hitA || 0, tgt.hitB || 0)) + 525 - 1650) : 0,
+              far = 1650 + past;
+            if (canFireAtFighter && d > near && d < far && this.inCone(u, tgt.x, tgt.y, tgt.z || 0, 0.26, 0.26, far * far)) {
               const matchedHp = torpHp && (isMissileShip ? /MISSILE/i.test(torpHp.proj.name) : /TORPEDO/i.test(torpHp.proj.name)) ? torpHp : null;
               const torpProj = isMissileShip
                 ? matchedHp?.proj || stockOrdnance('missile', torpHp?.proj)
@@ -204,8 +208,8 @@ export const gunMethods = ({ leadOf }) => ({
                 const atFighter = this.starfighterMode && isMissileShip ? MISSILE_FIGHTER_DAMAGE : sk.torpFighterDamage;
                 const dmg = tgt.isFighter ? atFighter : phys.torpCapDmg || 125;
                 const aiOpts = isMissileShip
-                  ? { range: 2100, damage: dmg, dumbfire: true, minSpeed: 460 }
-                  : { range: 2100, damage: dmg };
+                  ? { range: 2100 + past, damage: dmg, dumbfire: true, minSpeed: 460 }
+                  : { range: 2100 + past, damage: dmg };
                 if (this.launch(torpProj, u, tgt, hp, tx, ty, tz, torpProj.str('Damage_Type'), null, aiOpts)) {
                   const baseReload = (phys.torpReload || 8.0) * (remakeTorp && tgt.isFighter ? 1.8 : 1.0);
                   const diffCd = sk.torpCooldownScale;

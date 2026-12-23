@@ -383,7 +383,7 @@ class Game {
     audio.useAudioMode('Space');
     this.map = map;
     Game.loading = this;
-    if (this.setup.starfighterMode) chooseVariant(this.setup);
+    if (this.setup.starfighterMode) await chooseVariant(this.setup, map);
     await this.showLoading(map);
     const spaceShooter = spaceShooterWanted(this.setup);
     const networkBattle = !!this.setup.net && !this.setup.orbitalSpace && !spaceShooter;

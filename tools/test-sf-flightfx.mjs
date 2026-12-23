@@ -74,26 +74,45 @@ assert.equal(shown({ ...craft, shield: 30 }, 100), true, 'a hit brings them up')
 assert.equal(shown({ ...craft, shield: 30 }, 5000), false, 'and they go');
 assert.equal(shown({ ...craft, shield: 30, health: 40 }, 90000), true, 'they stay up on a hurt hull');
 
-let played = 0;
+// The pilot's own hits by ear.
+const made = [];
 const param = { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} },
-  node = () => ({ frequency: param, gain: param, connect() {}, start: () => played++, stop() {} }),
-  hits = new HitSound({ sfxVolume: 1, ctx: { state: 'running', currentTime: 0, createOscillator: node, createGain: node } });
-hits.play('hull', 1000);
-hits.play('hull', 1050);
-assert.equal(played, 1, 'at most eight ticks a second');
-hits.play('kill', 1060);
-assert.equal(played, 2, 'a kill is always heard');
-SF_PREFS.hitSound = 0;
-hits.play('kill', 9000);
-assert.equal(played, 2, 'off is silent');
-// They go through the game's own volume, not straight to the speakers.
-SF_PREFS.hitSound = 0.5;
-const into = [],
+  source = wave => ({ connect() {}, set type(w) {
+    this.wave = w;
+  }, wave, start(t) {
+    made.push([this.wave, t]);
+  }, stop() {}, frequency: param }),
+  loud = [],
+  into = [],
   master = {};
-new HitSound({
-  sfxVolume: 1,
-  master,
-  ctx: { state: 'running', currentTime: 0, destination: {}, createOscillator: node, createGain: () => ({ ...node(), connect: to => into.push(to) }) }
-}).play('hull', 20000);
-assert.deepEqual([into.length, into[0] === master], [1, true]);
+const ac = {
+  state: 'running',
+  currentTime: 0,
+  sampleRate: 8000,
+  destination: {},
+  createOscillator: () => source('sine'),
+  createBufferSource: () => source('noise'),
+  createBiquadFilter: () => ({ Q: {}, frequency: param, connect() {} }),
+  createBuffer: (c, n) => ({ getChannelData: () => new Float32Array(n) }),
+  createGain: () => ({ gain: { ...param, linearRampToValueAtTime: v => loud.push(v) }, connect: to => into.push(to) })
+};
+SF_PREFS.hitSound = 0.5;
+const hits = new HitSound({ sfxVolume: 1, master, ctx: ac }),
+  cue = (kind, now) => {
+    made.length = loud.length = 0;
+    return hits.play(kind, now) ? made.map(m => m[0]).join() + '|' + Math.max(...loud).toFixed(3) : '';
+  };
+const kinds = ['shield', 'hull', 'torpedo', 'kill'].map((k, i) => cue(k, 1000 + i * 1000));
+assert(kinds.every(Boolean) && new Set(kinds).size === 4, `shield, hull, torpedo and kill each sound their own: ${kinds}`);
+assert(cue('hull', 6000) && !cue('hull', 6050), 'at most eight ticks a second');
+assert(cue('kill', 6060) && cue('torpedo', 6070), 'a kill and a torpedo are always heard');
+const level = c => +c.split('|')[1],
+  first = level(cue('hull', 9000));
+let low = first;
+for (let i = 1; i < 30; i++) low = level(cue('hull', 9000 + i * 130));
+assert(low < first * 0.7 && low > first * 0.5, `a long run of hits gets softer, never silent: ${first} to ${low}`);
+assert.equal(level(cue('hull', 20000)), first, 'and is back at full after a rest');
+assert(into.every(to => to === master), 'it goes through the game\'s own volume, not straight to the speakers');
+SF_PREFS.hitSound = 0;
+assert.equal(cue('kill', 30000), '', 'off is silent');
 console.log('ok');

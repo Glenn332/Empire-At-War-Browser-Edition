@@ -254,6 +254,11 @@ export const chaseMethods = ({ LOOK, FEEL, WEIGHTY, FRAME, _box, _fwd, _up, _rig
   },
 
   updateSpeedStreaks(cam, scene, dtReal) {
+    // (none in the air of a planet: sflandview.js)
+    if (this.overLand) {
+      if (this.speedLines) this.speedLines.visible = false;
+      return;
+    }
     if (!scene) return;
     if (!this.speedLines) this.initSpeedStreaks(scene);
     const group = this.speedLines;

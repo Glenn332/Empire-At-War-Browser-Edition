@@ -30,7 +30,7 @@ const SMOKE_PX = 2.5; // and one smaller than this without smoke
 // One fire at (x, y, z) on ship u, `size` across; `p` (0 to 1) is its own, `px` its size on screen. (m0, m1, m2) is the way
 // the hull faces there in the model's space, either way out. A scorch lies on the hull under it; tongues leap from it one
 // after another, each torn off as the next comes; its smoke rolls out and astern in a long plume.
-function flame(u, x, y, z, size, p, now, px, fx, e, m0, m1, m2) {
+export function flame(u, x, y, z, size, p, now, px, fx, e, m0, m1, m2) {
   if (u.hyper && slipHides(u, x, y, size * 1.2)) return; // (behind its slipspace portal, or would reach through it)
   let nx = e[0] * m0 + e[4] * m1 + e[8] * m2,
     ny = e[1] * m0 + e[5] * m1 + e[9] * m2,

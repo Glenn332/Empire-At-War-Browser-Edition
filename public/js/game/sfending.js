@@ -230,7 +230,9 @@ export const endingMethods = {
       out.loseText = convoy ? 'OUR CONVOY WAS DESTROYED' : 'TARGET LOST';
       const t = loseSt.target;
       if (!t) return;
-      out.shots.push({ at: 0, unit: t, radius: sizeOf(t), side: 0.65 }, { at: 5, unit: t, radius: sizeOf(t) * 1.2, side: -0.4 });
+      // (a building is smaller than a warship, and its explosion larger than it)
+      const r = sizeOf(t) * (this.variant === 'ground' ? 2.4 : 1);
+      out.shots.push({ at: 0, unit: t, radius: r, side: 0.65 }, { at: 5, unit: t, radius: r * 1.2, side: -0.4 });
       if (!t.dead) E.cues.push({ at: 0.3, unit: t, burn: STRIKE_TIME - 4 });
       return;
     }

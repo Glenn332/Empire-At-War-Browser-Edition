@@ -89,6 +89,8 @@ export function loadMapHeader(name) {
   return mapHeaders.get(key);
 }
 const listed = new Map();
+// A map the game's own lists leave out, under a name of its own.
+export const listMap = (name, header) => listed.set(name.toUpperCase(), header);
 let dynamic = null;
 export const registerDynamicMaps = api => {
   dynamic = api;

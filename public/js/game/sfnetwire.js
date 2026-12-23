@@ -406,9 +406,9 @@ export const SENT = {
     'teamState', 'teams', 'ticketDebt', 'tickets', 'time', 'variant', 'victoryNearFired', 'zLeashHalf'
   ]),
   side: new Set([
-    'aiBombers', 'aiFighters', 'aiHeroCooldown', 'aiPilots', 'aiWaveSeq', 'anchor', 'attacking', 'capitals',
+    'aiBombers', 'aiFighters', 'aiHeroCooldown', 'aiPilots', 'aiWaveSeq', 'anchor', 'attacking', 'base', 'capitals',
     'cmdNext', 'cmdStage', 'corvetteRespawnTimer', 'escorts', 'flagEscortRespawns', 'flagship', 'fleet', 'frigates',
-    'hangarShip', 'heightSeq', 'heroActives', 'heroCooldown', 'index', 'launchSeq', 'midAnchor', 'owner', 'raider',
+    'ground', 'hangarShip', 'heightSeq', 'heroActives', 'heroCooldown', 'index', 'launchSeq', 'midAnchor', 'owner', 'raider',
     'roamerTimer', 'roamers', 'score', 'sectorSeq', 'stageAnchor', 'strikeHeld', 'target',
     'team', 'ticketDebt', 'tickets', 'tier', 'transports', 'waveZSeq'
   ]),

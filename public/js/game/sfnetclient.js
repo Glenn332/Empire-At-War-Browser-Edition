@@ -8,7 +8,7 @@ import { Player, HYPER, LOGIC_FPS, directState, projectileEffects } from './sim.
 import { slipRate } from './sfslip.js';
 import { guideOrdnance } from './sfordnance.js';
 import { crash } from './sfcrash.js';
-import { showSeismic } from './sfheroabilities.js';
+import { heroSync, showSeismic } from './sfheroabilities.js';
 import { fireSound, weaponFireSound } from './weaponswap.js';
 import { sfGunPitch, sfGunReach, sfGunSound, sfOrdnanceSound, sfShipSound } from './sfvoice.js';
 import { normalizeFighterStats, normalizeLaunched, rosterForFaction } from './sfstats.js';
@@ -32,7 +32,7 @@ const CREATE_AT_ONCE = 24,
 export const COPY_RUNS = new Set([
   // the step itself, and who is where
   'updateBegin', 'updateSome', 'updateEnd', 'updateHyper', 'hyperSound', 'leaveMap', 'removeUnit', 'dogRemove', 'dogGrid',
-  'moveFighters', 'updateVisibility', 'markViewCells', 'viewGrid', 'viewFogged', 'viewerSees',
+  'moveFighters', 'updateVisibility', 'markViewCells', 'viewGrid', 'viewFogged', 'viewerSees', 'sfHidden',
   'audible', 'canSee', 'isPossessed', 'setPossessed', 'decayAttackers', 'nextAttackerDecay', 'tickBonuses',
   // the pilot's craft: how it flies and what it fires
   'updateFighter', 'flight', 'pursuit', 'matchSpeed', 'sideCruise', 'sideError', 'marketOf', 'sfFighter',
@@ -958,6 +958,8 @@ export const clientMethods = {
     if (Math.abs(est - this.clock) > SNAP.drift) this.clock = est;
     else this.clock += (est - this.clock) * Math.min(1, dt * 2);
     this.pose();
+    this.world.sfAhead = this.clock - this.world.time;
+    heroSync(this.world);
     for (const u of this.turning) {
       if (u.dead || !this.byId.has(u.id)) this.turning.delete(u);
       else if (u.hasTurretHardpoints) u.turnTurretHardpoints(dt);
