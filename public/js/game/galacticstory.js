@@ -30,6 +30,7 @@ import {
   conquerStory,
   politicalControlStory,
   captureHeroStory,
+  constructStory,
   scoringCall
 } from './galacticbattleevents.js';
 import { strategicPower } from './galacticforces.js';
@@ -1651,8 +1652,9 @@ export class GalacticStoryHost extends StoryPlots {
       );
     for (let i = firstNewFleet; i < fleets.length; i++)
       this.game.fleetView?.(fleets[i])?.catch?.(error => this.errors.set('Spawn_Unit model', error.message));
-    if (record) return this.object(record, planet, owner.__faction).__object;
-    return undefined;
+    const spawned = record && this.object(record, planet, owner.__faction).__object;
+    if (record || forceKind(t) === 'station') constructStory(this, t, owner.__faction, planet);
+    return spawned;
   }
   spawnReward(p, owner) {
     const g = this.game.galaxy,
@@ -1723,6 +1725,7 @@ export class GalacticStoryHost extends StoryPlots {
     this.objectCache = null;
     this.reasonCache.clear();
     this.game.ai?.dropMinds?.();
+    for (let i = 0; i < made; i++) constructStory(this, type, owner, at);
     return made > 0;
   }
   createGeneric(type, where, owner) {

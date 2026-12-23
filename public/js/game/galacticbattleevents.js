@@ -98,6 +98,9 @@ export function counted(host, e, index, param) {
   if (e.remainingCounts[index] === undefined) e.remainingCounts[index] = Number(String(e.params[param] || '').trim().split(/[\s,]+/)[index] || 1);
   if (--e.remainingCounts[index] <= 0) host.fire(e);
 }
+// Whatever is placed at a planet counts as constructed there, as in the original game: finished production, but also
+// what a script spawns, a story reward gives or a respawning hero brings. Mods build an upgrade item whose script
+// swaps in the real structure, and their missions wait for that structure.
 export function constructStory(host, type, owner, planet = null) {
   for (const e of host.eventTypes.get('STORY_CONSTRUCT') || []) {
     if (!active(e)) continue;

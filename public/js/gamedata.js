@@ -315,6 +315,10 @@ export const db = {
   }
 };
 
+// An empty tag in an object type sets nothing, as in the original game: an earlier value of the same tag, or the one
+// from Variant_Of_Existing_Type, stays. A value of TBD counts as empty.
+const setsNothing = text => text === '' || text === 'TBD';
+
 function readObjects(root, into, pendingVariants) {
   for (const top of root.children) {
     for (const node of top.children) {
@@ -338,9 +342,11 @@ function readObjects(root, into, pendingVariants) {
             values.push(inner.text.trim());
           }
         } else {
+          const text = c.text.trim();
+          if (into === db.types && setsNothing(text)) continue;
           let arr = t.props.get(key);
           if (!arr) t.props.set(key, (arr = []));
-          arr.push(c.text.trim());
+          arr.push(text);
         }
       }
       into.set(name.toUpperCase(), t);

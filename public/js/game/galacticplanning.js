@@ -17,6 +17,7 @@ import {
   groundLevel
 } from './galacticproduction.js';
 import { adjustCredits } from './galacticeconomy.js';
+import { constructStory } from './galacticbattleevents.js';
 import { orderMove, blocks, LOGIC_FPS } from './fleets.js';
 import { isRaidForce } from './raid.js';
 import { statusOf, reachList } from './airoute.js';
@@ -1416,7 +1417,8 @@ export class GalacticPlanning {
   magicSpawn(force, at) {
     const g = this.game.galaxy,
       owner = force.inst.ai.player.faction,
-      game = this.game;
+      game = this.game,
+      placed = [];
     for (const job of force.jobs) {
       if (!job.entry.magic || job.complete) continue;
       job.complete = true;
@@ -1448,12 +1450,14 @@ export class GalacticPlanning {
         force.had = true;
         this.host.object(record, at, owner);
       }
+      placed.push(job.type);
     }
     if (force.jobs.some(j => j.entry.magic)) {
       game.mergeFleets?.();
       this.ai.invalidate();
       this.refreshLocations();
     }
+    for (const type of placed) constructStory(this.host, type, owner, at);
   }
   where(record) {
     return this.locations.get(record) || this.standing?.get(record);

@@ -2,6 +2,7 @@ import { db } from '../gamedata.js';
 import { simRandom } from './simrandom.js';
 import { placeStartingForce } from './galaxy.js';
 import { ownedTypes } from './galacticproduction.js';
+import { constructStory } from './galacticbattleevents.js';
 const key = x => String(x || '').toUpperCase();
 const member = t => db.type(t.list('Company_Units')[0] || t.list('Squadron_Units')[0]) || t;
 export function scheduleHeroRespawn(game, record, p, owner, killer, time = 0, ability = false) {
@@ -83,6 +84,7 @@ export function stepHeroRespawns(game) {
         game.ai?.freeStores?.get(key(entry.owner))?.add(record);
         game.story && (game.story.objectCache = null);
         game.ai?.invalidate();
+        if (game.story) constructStory(game.story, type, entry.owner, q);
         spawned = true;
         break;
       }
