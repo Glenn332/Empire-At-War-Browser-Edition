@@ -46,6 +46,9 @@ export class SpaceMirror {
     this.toW = new WeakMap();
     this.shots = new Map();
     this.queue = [];
+    // where the movement of the last record shown began, and how far apart records have been coming
+    this.from = 0;
+    this.spacing = 0;
     this.ready = false;
     this.lastAt = 0;
     this.stats = { records: 0, applyMs: 0, events: 0, failed: 0, stepMs: 0 };
@@ -334,8 +337,10 @@ export class SpaceMirror {
       now = performance.now(),
       // records come once a step from the battle thread; a network host sends one every few steps (spacenet.js)
       TICK = this.tick || BASE_TICK,
-      LAG = 1.5 * TICK,
-      LAG_MAX = 6 * TICK;
+      // a network host's records may lie further apart than it means to send them, so the drawing waits longer for them
+      spacing = this.tick ? Math.max(TICK, this.spacing) : TICK,
+      LAG = 1.5 * spacing,
+      LAG_MAX = 6 * spacing;
     if (!Q.length && this.shown === undefined) return;
     // real is capped for the simulation; drawing follows the wall clock so slow frames do not fall behind
     const gap = this.playedAt === undefined ? 0 : now - this.playedAt,
@@ -365,13 +370,16 @@ export class SpaceMirror {
       idle = !held && Q.length && now - (this.arrivedAt || now) > Math.max(500, (4000 * TICK) / Math.max(pace, 0.01));
     if (idle) this.clock = newest;
     else if (lag > LAG_MAX) this.clock = newest - LAG;
-    else this.clock += dt * pace * (1 + Math.max(-0.5, Math.min(0.5, (lag - LAG) / (4 * TICK))));
+    else this.clock += dt * pace * (1 + Math.max(-0.5, Math.min(0.5, (lag - LAG) / (4 * spacing))));
     if (this.clock > newest) this.clock = newest;
-    if (Q.length && Q[0].time - TICK <= this.clock + 1e-6) {
+    const due = () => Q.length && this.startOf(Q[0], TICK) <= this.clock + 1e-6;
+    if (due()) {
       const t = performance.now();
       let n = 0;
-      while (Q.length && Q[0].time - TICK <= this.clock + 1e-6) {
+      while (due()) {
         const m = Q.shift();
+        this.from = this.startOf(m, TICK);
+        this.spacing += (Math.min(m.time - this.from, 6 * TICK) - this.spacing) * 0.2;
         g.settle();
         this.apply(m);
         g.remember();
@@ -399,7 +407,13 @@ export class SpaceMirror {
         );
       }
     } else this.silent = false;
-    g.present(this.shown === undefined ? 0 : Math.max(0, Math.min(1, (this.clock - this.shown + TICK) / TICK)));
+    g.present(this.shown === undefined ? 0 : Math.max(0, Math.min(1, (this.clock - this.from) / Math.max(1e-6, this.shown - this.from))));
+  }
+
+  // The time a record's movement starts at. A record of a network host covers all the time since the one before it,
+  // however many steps that was; the battle thread sends one for every step.
+  startOf(record, tick) {
+    return this.tick && this.shown !== undefined ? Math.min(this.shown, record.time) : record.time - tick;
   }
 
   lockFrame(real) {
