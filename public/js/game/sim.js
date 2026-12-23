@@ -45,6 +45,7 @@ import {
   inRange
 } from './abilities.js';
 import { simRandom } from './simrandom.js';
+import { recordBuiltUpgrade } from './planetabilities.js';
 import { deathBlast, projectileDamageDelay } from './deathprojectiles.js';
 import { diminishedHit, normalDamage } from './diminishing.js';
 import { tacticalCost, padCost, buildListTag, runsAutomatically, HEAL_DEFAULT_STYLE } from './tacticalrules.js';
@@ -3207,6 +3208,7 @@ export class World {
     if (isUpgradeType(type)) {
       this.applyUpgrade(p, type, builder);
       this.upgradeObject(p, type, builder);
+      recordBuiltUpgrade(this, type, p.factionName, 'space');
       this.onEvent('upgrade', { player: p, type });
       return;
     }

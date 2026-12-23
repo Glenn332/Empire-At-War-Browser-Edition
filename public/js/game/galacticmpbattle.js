@@ -178,7 +178,9 @@ export function checkedResult(galaxy, b, r, part = null) {
     out.upgradesBuilt = r.upgradesBuilt
       .flatMap(u => {
         const owner = sideOf(u?.owner);
-        return owner && typeof u.type === 'string' && db.type(u.type) ? [{ type: u.type, owner }] : [];
+        return owner && typeof u.type === 'string' && db.type(u.type)
+          ? [{ type: u.type, owner, ...(u.mode === 'space' || u.mode === 'land' ? { mode: u.mode } : {}) }]
+          : [];
       })
       .slice(0, 64);
   return out;

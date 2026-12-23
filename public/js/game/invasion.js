@@ -7,6 +7,7 @@ import { orderMove } from './fleets.js';
 import { unitNameField } from './unitnames.js';
 import { hidden, allied, hostileTo } from './galacticrelation.js';
 import { battleGid } from './battleunits.js';
+import { dropForeignUpgrades } from './planetabilities.js';
 
 export const carriedCompany = u => u.carries || (forceKind(u.type) === 'company' ? u.type : null);
 export const companyTransport = type => type && db.type(type.list('Company_Transport_Unit')[0]);
@@ -263,4 +264,5 @@ export function applyInvasionResult(g, r, gids = null) {
       return type ? [{ ...u, type, position: u.position.slice() }] : [];
     });
   pl.tacticalStructures = (pl.tacticalStructures || []).filter(u => u.owner === pl.owner);
+  dropForeignUpgrades(pl);
 }

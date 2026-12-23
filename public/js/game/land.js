@@ -14,6 +14,7 @@ import { findFiles } from '../vfs.js';
 import { heightAt, CELL, paveTerrain } from './terrain.js';
 import { TERRAIN } from './landtables.js';
 import { surfaceAt, surfaceStatus, surfaceLight, surfaceEffect, NO_SURFACE, SURFACE_KEY } from './landsurface.js';
+import { recordBuiltUpgrade } from './planetabilities.js';
 import { CombatMods, MOD, combatBonus, LAND, bonusSourceDefs, bonusTypeFits, bonusOwnerFits } from './combatmods.js';
 import { powerOn } from './battlepowers.js';
 import { animKinds } from './animkinds.js';
@@ -4276,8 +4277,7 @@ export class LandWorld {
         list.shift();
         if (isUpgrade(q.type)) {
           this.grant(side, q.type);
-          if (this.campaign && q.type.behaviors().has('DUMMY_UPGRADE'))
-            (this.builtUpgrades ||= []).push({ type: q.type.name, owner: this.factions[side] });
+          recordBuiltUpgrade(this, q.type, this.factions[side], 'land');
         } else {
           if (!this.onCompanyTrained?.(side, q.type)) this.ready[side].push(q.type);
         }

@@ -297,6 +297,7 @@ export function campaignOutcome(game, team, type) {
     sides: game.setup.teamFactions.slice(),
     victoryType: type,
     globalValues: plainGlobalValues(game.scripts?.values),
+    ...(game.world.builtUpgrades?.length ? { upgradesBuilt: game.world.builtUpgrades.slice() } : {}),
     ...(game.world.powerOverrides ? { powers: game.world.powerOverrides } : {}),
     ...(game.tacticalStory?.galaxyRewards?.length ? { galaxyRewards: game.tacticalStory.galaxyRewards.slice() } : {})
   };

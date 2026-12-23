@@ -7,7 +7,7 @@ import { HYPER, LOGIC_FPS, spaceHullHealth, spaceVictoryRelevant } from './sim.j
 import { MOD } from './combatmods.js';
 import { simRandom } from './simrandom.js';
 import { takeUnitName } from './unitnames.js';
-import { giveFreeUpgrades } from './planetabilities.js';
+import { giveBattleUpgrades } from './planetabilities.js';
 import { rosterUnitIds } from './battleunits.js';
 import { keptShips, startWith, usesRecords } from './shiprecords.js';
 import { chosenToBegin, standAt } from './fleetplacing.js';
@@ -619,8 +619,9 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
   if (cb.upgrades && w.applyUpgrade)
     for (const p of w.players)
       if (p.id >= 0)
-        giveFreeUpgrades(
-          cb.upgrades[p.factionName]?.space,
+        giveBattleUpgrades(
+          cb.upgrades,
+          'space',
           p.factionName,
           t => p.upgrades.has(t.name.toUpperCase()),
           t => raisesStation(t) || w.applyUpgrade(p, t)

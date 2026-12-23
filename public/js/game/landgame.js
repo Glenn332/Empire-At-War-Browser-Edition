@@ -163,7 +163,7 @@ import { basisOf } from '../particlesim.js';
 import { LandInstances, viewTest, shaderScene } from './landinstances.js';
 import { MirrorRenderer, mirrorSupported } from '../mirror.js';
 import { loadBlackMarket } from './blackmarket.js';
-import { giveFreeUpgrades } from './planetabilities.js';
+import { giveBattleUpgrades } from './planetabilities.js';
 import { stageStart } from './transit.js';
 import { stepDualFlash, tutorialFx, tacticalTutorialInput } from './tutorialrewards.js';
 import { lightningState, stepLightning } from './weatherlightning.js';
@@ -1302,8 +1302,9 @@ export class LandGame {
     for (const [name, f] of Object.entries(setup.campaign?.spawn || {})) activateSpawners(world, name, f);
     if (setup.campaign)
       this.factions.forEach((f, i) =>
-        giveFreeUpgrades(
-          setup.campaign.upgrades?.[f]?.land,
+        giveBattleUpgrades(
+          setup.campaign.upgrades,
+          'land',
           f,
           t => world.owned[i].has(t.name),
           t => world.grant(i, t)
@@ -1840,6 +1841,7 @@ export class LandGame {
           upgrades: q.upgrades.map(x => [x.type.name, r1(x.left)])
         })),
         owned: w.owned.map(s => [...s]),
+        ...(w.builtUpgrades?.length ? { builtUpgrades: w.builtUpgrades.map(u => ({ ...u })) } : {}),
         bombard: (w.orbitals || []).map(r =>
           r ? { present: r.present, readyAt: r1(r.readyAt), countdownStart: r1(r.countdownStart), ship: r.ship ? r.ship.name : '' } : null
         ),
@@ -2138,6 +2140,7 @@ export class LandGame {
     (b.owned || []).forEach((l, i) => {
       if (w.owned[i]) for (const n of l) w.owned[i].add(n);
     });
+    w.builtUpgrades = (b.builtUpgrades || []).map(u => ({ ...u }));
     w.ready = (b.ready || []).map(l => l.map(n => db.type(n)).filter(Boolean));
     while (w.ready.length < this.factions.length) w.ready.push([]);
     const reorder = (side, name, left) => {
