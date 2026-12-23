@@ -8,6 +8,9 @@ import { db } from '../gamedata.js';
 import { hullOf, lostHardpoints, rankAt, strengthOf } from './shiprecords.js';
 import { takeUnitName } from './unitnames.js';
 
+// The rules of the battle on this page. A player who joined simulates nothing and only has the host's to read.
+const rulesOf = game => game.setup?.battleRules || game.setup?.hostRules;
+
 const nameOf = type => db.t(type.str('Text_ID')) || type.name;
 const percent = share => Math.round(share * 100) + '%';
 
@@ -74,7 +77,7 @@ function openReserve(ui, type, ships, rules, { clientX, clientY }, full) {
 // The right click of one entry of the reinforcement menu.
 export function offerReserve(ui, entry, type, full) {
   const { game } = ui,
-    rules = game.setup?.battleRules;
+    rules = rulesOf(game);
   if (!rules?.chooseReinforcements || !game.campaignBook || type.list('Squadron_Units').length) return;
   entry.oncontextmenu = event => {
     event.preventDefault();
@@ -90,7 +93,7 @@ export function noteArrival(game, gid, arrived) {
     record = book?.waiting.find(waiting => waiting.gid === gid);
   if (!record) return;
   record.arrived = arrived;
-  nameArrival(game.setup.battleRules, book.called.get(record.team)?.findLast(unit => unit.type === record.type), record);
+  nameArrival(rulesOf(game), book.called.get(record.team)?.findLast(unit => unit.type === record.type), record);
 }
 
 export function nameArrival(rules, unit, record) {

@@ -11,22 +11,30 @@ const wire = message => JSON.parse(JSON.stringify(message));
 const settle = () => new Promise(done => setTimeout(done, 130));
 
 // A page with the parts that draw replaced by lists.
-function pageOf(me) {
-  const page = { galactic: true, me, hud: [], screens: new Map(), lines: [], clicked: [], ...modePage };
+function pageOf(me, localPid) {
+  const page = { galactic: true, me, localPid, hud: [], screens: new Map(), lines: [], clicked: [], ...modePage };
   page.modeDisplay = { show: elements => (page.hud = elements) };
-  page.modeScreens = { show: (mode, id, data) => (data ? page.screens.set(id.split('\n')[0], { mode, id, ...data }) : page.screens.delete(id.split('\n')[0])) };
+  page.modeScreens = {
+    show(mode, id, data) {
+      const [name] = id.split('\n');
+      if (data) page.screens.set(name, { mode, id, ...data });
+      else if (page.screens.get(name)?.id === id) page.screens.delete(name);
+    }
+  };
   page.showModeLine = (text, good) => page.lines.push([text, good]);
   page.runModeInput = (...click) => page.clicked.push(click);
   return page;
 }
 
+// the host and the second guest play the Empire together
 const seats = { 1: 'REBEL', 2: 'EMPIRE' },
-  host = pageOf('Empire'),
+  host = pageOf('Empire', 0),
   guests = { 1: pageOf('Rebel'), 2: pageOf('Empire'), 3: pageOf('') };
 let sent = 0;
 shareOf(host).connect({
   host: true,
   seat: peer => seats[peer],
+  person: peer => +peer,
   send: (peer, message) => {
     sent++;
     assert(shareOf(guests[peer]).receive(0, wire(message)));
@@ -79,11 +87,12 @@ assert.equal(texts(guests[3])[0], 'Step 49');
 const button = guests[1].screens.get('Ask').children[0],
   choice = guests[2].screens.get('Ask').children[0];
 guests[1].modeInput('SCRIPT-X', button.click, [7, false]);
-assert.deepEqual(host.clicked, [['SCRIPT-X', button.click, [7, false], 'REBEL']]);
+assert.deepEqual(host.clicked, [['SCRIPT-X', button.click, [7, false], 'REBEL', 1]]);
 guests[2].modeInput('SCRIPT-X', choice.change, ['b']);
 assert.equal(host.clicked.at(-1)[3], 'EMPIRE');
+assert.equal(host.clicked.at(-1)[4], 2);
 host.modeInput('SCRIPT-X', choice.change, ['a']);
-assert.equal(host.clicked.at(-1)[3], 'EMPIRE');
+assert.deepEqual(host.clicked.at(-1).slice(3), ['EMPIRE', 0]);
 // and what a page could not have sent is ignored
 const accepted = host.clicked.length;
 guests[2].modeInput('SCRIPT-X', button.click, [7]);
@@ -201,6 +210,26 @@ assert.deepEqual([guests[1].screens.size, guests[2].screens.size, texts(guests[1
 Screen.Hide('Ask');
 await flush();
 assert.deepEqual([guests[2].screens.size, host.screens.size], [0, 0]);
+
+// two people who play one side can each have a window of their own
+Screen.Show('Mine', { Player: players.EMPIRE, Person: 0, Title: 'First' });
+Screen.Show('Mine', { Player: players.EMPIRE, Person: 2, Title: 'Second', 1: { Type: 'Button', Text: 'Go', Value: 1, On_Click: fn() } });
+await flush();
+const titleOf = page => page.screens.get('Mine')?.title;
+assert.deepEqual([host, guests[1], guests[2], guests[3]].map(titleOf), ['First', undefined, 'Second', undefined]);
+const ownClick = guests[2].screens.get('Mine').children[0].click,
+  clicksBefore = host.clicked.length;
+await new Promise(resolve => setTimeout(resolve, 500));
+guests[1].modeInput('SCRIPT-X', ownClick, [1]);
+assert.equal(host.clicked.length, clicksBefore, 'a window of someone else cannot be used');
+guests[2].modeInput('SCRIPT-X', ownClick, [1]);
+assert.equal(host.clicked.length, clicksBefore + 1);
+Screen.Hide('Mine', players.EMPIRE, 2);
+await flush();
+assert.deepEqual([titleOf(host), titleOf(guests[2])], ['First', undefined]);
+Screen.Hide('Mine', players.EMPIRE);
+await flush();
+assert.equal(titleOf(host), undefined);
 
 // lines
 host.modeMessage('All');

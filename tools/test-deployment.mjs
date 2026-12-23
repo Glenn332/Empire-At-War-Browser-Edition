@@ -57,7 +57,8 @@ const { GalacticStoryHost } = await import('../public/js/game/galacticstory.js')
 const { readModScripts } = await import('../public/js/game/gamemodes.js');
 const { acceptsOrder } = await import('../public/js/game/netorders.js');
 const { chosenToBegin, makeRoom, touching } = await import('../public/js/game/fleetplacing.js');
-const { describeShip, shipsInReserve } = await import('../public/js/game/reservechoice.js');
+const { allowed } = await import('../public/js/game/spaceauthority.js');
+const { describeShip, noteArrival, offerReserve, shipsInReserve } = await import('../public/js/game/reservechoice.js');
 const { reinforcementArrived } = await import('../public/js/game/shiprecords.js');
 const { gatheringPlaces, placeCampaignBattle } = await import('../public/js/game/campaignbattle.js');
 
@@ -220,6 +221,17 @@ assert.ok(!usual.book.entity.has(last), 'the last ship waits by itself');
   assert.equal(reinforcementArrived(world, book, unit, 0), weakest);
   assert.ok(weakest.arrived);
   assert.deepEqual(shipsInReserve(book, 0, destroyer), [waiting[0]]);
+  // a player who joined has no rules of their own in the battle: the host's come with the setup
+  const entry = {},
+    joiner = { setup: { hostRules: rules }, campaignBook: { waiting: [{ ...weakest, unitName: 'Avenger', arrived: 0 }], called: new Map([[0, [{ type: destroyer, unitName: '' }]]]) } };
+  offerReserve({ game: joiner }, entry, destroyer, false);
+  assert.equal(typeof entry.oncontextmenu, 'function', 'someone who joined can choose too');
+  noteArrival(joiner, weakest.gid, 1);
+  assert.deepEqual(shipsInReserve(joiner.campaignBook, 0, destroyer), []);
+  assert.equal(joiner.campaignBook.called.get(0)[0].unitName, 'Avenger');
+  assert.ok(allowed(['game', 'shipArrived', [weakest.gid, 1]]), 'the host tells which ship came');
+  offerReserve({ game: { setup: {}, campaignBook: joiner.campaignBook } }, (entry.plain = {}), destroyer, false);
+  assert.ok(!entry.plain.oncontextmenu, 'without such a mod there is nothing to choose');
   const lock = { playing: new Set([1]), game: {} },
     order = ship => acceptsOrder(lock, 1, { c: 'reinforce', type: destroyer.name, x: 0, y: 0, ship });
   assert.ok(order(undefined) && order('0:1'));

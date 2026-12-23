@@ -224,6 +224,8 @@ export class Lockstep {
     share.connect({
       host: this.host,
       seat: peer => this.seatOf(peer),
+      // on the galaxy map the people who play one faction together are told apart
+      person: peer => (this.galactic ? this.playerOf.get(peer) : undefined),
       send: (peer, message) => {
         if (!this.closed && !this.gone.has(peer)) this.tx(peer, { ...message, front });
       }

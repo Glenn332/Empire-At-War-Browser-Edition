@@ -41,7 +41,8 @@ export class GalaxyScripts {
       at: where => this.place(where),
       playerId: player => (player?.__faction ? key(player.__faction) : undefined),
       absent: kind => host.absent(kind),
-      user: () => this.user
+      user: () => this.user,
+      person: () => this.person
     });
     this.types = typesObject(host);
     this.holding = new Set();
@@ -49,6 +50,7 @@ export class GalaxyScripts {
     this.preparing = null;
     // the player whose click a script answers
     this.user = undefined;
+    this.person = undefined;
   }
 
   async add(mode, saved) {
@@ -201,15 +203,16 @@ export class GalaxyScripts {
   }
 
   // A player used an element of a script's screen. A number the script has since replaced means nothing any more.
-  input(id, number, values, faction) {
+  input(id, number, values, faction, person) {
     const inst = this.running.find(candidate => candidate.mode.id === id),
       callback = inst?.screens.function(number);
     if (!callback) return;
     this.user = faction ? this.host.player(faction) : undefined;
+    this.person = person;
     try {
       this.enter(inst, 'a function', vm => vm.callRef(callback, ...values));
     } finally {
-      this.user = undefined;
+      this.user = this.person = undefined;
     }
     this.flush();
   }

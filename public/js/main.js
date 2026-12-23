@@ -66,7 +66,7 @@ import { emptyBattleSetup, openModeSetup } from './game/modesetup.js';
 import { ForceRules } from './game/forcerules.js';
 import { ControlScreens } from './game/controlscreens.js';
 import { ControlRules } from './game/controlrules.js';
-import { reinforcementArrived } from './game/shiprecords.js';
+import { nameRanks, reinforcementArrived } from './game/shiprecords.js';
 import { nameArrival, noteArrival } from './game/reservechoice.js';
 import { addModScripts, gameModes, modeSetup, withControlRules } from './game/gamemodes.js';
 import { BattleEditor, editsBattle } from './game/battleeditor.js';
@@ -630,6 +630,7 @@ class Game {
       this.campaignBook = placeCampaignBattle(world, map, teams, cbk);
       // After placement a joining page takes its flights directly from the host.
       if (this.netClient) world.conquestFleet = null;
+      if (!this.setup.battleRules && this.setup.hostRules?.ranks) nameRanks(this.campaignBook, cbk, this.setup.hostRules.ranks);
       giveEntryMarkersToAttacker(world, cbk);
       world.overrunSides = [teams[cbk.attacker.team], teams[cbk.defender.team]];
       this.retreat = this.spaceRetreat(cbk);

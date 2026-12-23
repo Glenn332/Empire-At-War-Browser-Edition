@@ -1,5 +1,5 @@
 // What the mods that are on change about how battles work, from <Battle_Rules> in Data/XML/ModScripts. The rules are plain
-// data: they go with the battle's setup to the battle thread and to the other players. A battle without them is the
+// data: they go with the battle's setup to the battle thread, and with a conquest to the other players. A battle without them is the
 // original's.
 import { shieldSideRules } from './shieldsides.js';
 

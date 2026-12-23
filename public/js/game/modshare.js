@@ -27,7 +27,7 @@ export class ModShare {
   }
 
   // link: host (whether this machine runs the scripts), seat(peer) the player a peer plays, or undefined for someone who
-  // only watches, and send(peer, message).
+  // only watches, person(peer) which of the people it is where several play one side, and send(peer, message).
   connect(link) {
     this.link = link;
   }
@@ -56,9 +56,9 @@ export class ModShare {
     this.changed();
   }
 
-  showScreen(mode, id, data, player) {
+  showScreen(mode, id, data, player, person) {
     const key = mode + ':' + id;
-    if (data) this.screens.set(key, { mode, id, data, player, text: JSON.stringify(data), inputs: inputsOf(data) });
+    if (data) this.screens.set(key, { mode, id, data, player, person, text: JSON.stringify(data), inputs: inputsOf(data) });
     else this.screens.delete(key);
     this.changed();
   }
@@ -86,6 +86,7 @@ export class ModShare {
 
   bringUpToDate(peer) {
     const seat = this.link.seat(peer),
+      sees = screen => meant(screen.player, seat) && meant(screen.person, this.link.person?.(peer)),
       sent = this.peers.get(peer),
       hud = [],
       hudGone = [],
@@ -100,13 +101,14 @@ export class ModShare {
         sent.hud.delete(key);
         hudGone.push(key);
       }
-    for (const [key, { mode, id, data, player, text }] of this.screens) {
-      if (!meant(player, seat) || sent.screens.get(key)?.text === text) continue;
+    for (const [key, screen] of this.screens) {
+      const { mode, id, data, text } = screen;
+      if (!sees(screen) || sent.screens.get(key)?.text === text) continue;
       sent.screens.set(key, { mode, id, text });
       screens.push([mode, id, packScreen(data)]);
     }
     for (const [key, { mode, id }] of [...sent.screens])
-      if (!this.screens.has(key) || !meant(this.screens.get(key).player, seat)) {
+      if (!this.screens.has(key) || !sees(this.screens.get(key))) {
         sent.screens.delete(key);
         screens.push([mode, id, null]);
       }
@@ -114,11 +116,12 @@ export class ModShare {
   }
 
   clicked(peer, { mode, n, values }) {
-    const seat = this.link.seat(peer);
+    const seat = this.link.seat(peer),
+      person = this.link.person?.(peer);
     if (seat === undefined || !this.peers.has(peer) || !Number.isSafeInteger(n) || !this.clicks(peer)) return;
     for (const screen of this.screens.values()) {
-      if (screen.mode !== mode || !screen.inputs.has(n) || !meant(screen.player, seat)) continue;
-      if (acceptedInput(screen.inputs.get(n), values)) this.game.runModeInput(mode, n, values, seat);
+      if (screen.mode !== mode || !screen.inputs.has(n) || !meant(screen.player, seat) || !meant(screen.person, person)) continue;
+      if (acceptedInput(screen.inputs.get(n), values)) this.game.runModeInput(mode, n, values, seat, person);
       return;
     }
   }
@@ -160,15 +163,16 @@ export class ModShare {
 export const shareOf = game => (game.modShare ||= new ModShare(game));
 
 // What every kind of game does with what its scripts show: this page takes its part, the other players theirs. The game
-// brings runModeInput(mode, number, values, player) and showModeLine(text, good).
+// brings runModeInput(mode, number, values, player, person) and showModeLine(text, good).
+const personAt = game => (game.galactic ? game.localPid : undefined);
 export const modePage = {
   modeHud(elements) {
     showModeHud(this, elements);
     shareOf(this).showHud(elements);
   },
-  modeScreen(mode, id, data, player) {
-    if (meant(player, viewerOf(this))) showModeScreen(this, mode, id, data);
-    shareOf(this).showScreen(mode, id, data, player);
+  modeScreen(mode, id, data, player, person) {
+    if (meant(player, viewerOf(this)) && meant(person, personAt(this))) showModeScreen(this, mode, id, data);
+    shareOf(this).showScreen(mode, id, data, player, person);
   },
   modeMessage(text, player, good) {
     if (meant(player, viewerOf(this))) this.showModeLine(text, good);
@@ -178,6 +182,6 @@ export const modePage = {
   modeInput(mode, number, values) {
     const share = shareOf(this);
     if (share.guest) share.link.send(0, { k: 'modClick', mode, n: number, values });
-    else this.runModeInput(mode, number, values, viewerOf(this));
+    else this.runModeInput(mode, number, values, viewerOf(this), personAt(this));
   }
 };

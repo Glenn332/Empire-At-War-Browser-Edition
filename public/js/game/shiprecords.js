@@ -75,6 +75,20 @@ export function setRank(world, unit, rank) {
   unit.applyBonuses();
 }
 
+function nameRank(unit, record, { levels }) {
+  const rank = rankAt(levels, record.kept?.experience);
+  if (rank > 0 && unit.unitName) unit.unitName += ` (${levels[rank].name})`;
+}
+
+// On the page of a player who joined, where the host's battle is only shown: the ships that begin on the field are
+// called by their rank too.
+export function nameRanks(book, { attacker, defender }, ranks) {
+  for (const record of [...attacker.units, ...defender.units]) {
+    const unit = book.entity.get(record.gid);
+    if (isShipOnField(unit)) nameRank(unit, record, ranks);
+  }
+}
+
 // The ship of a galaxy fleet comes onto the field.
 export function startWith(world, unit, record) {
   const rules = world.battleRules;
@@ -82,10 +96,8 @@ export function startWith(world, unit, record) {
   if (rules.ranks) {
     unit.earned = 0;
     const rank = rankAt(rules.ranks.levels, record.kept?.experience);
-    if (rank > 0) {
-      setRank(world, unit, rank);
-      if (unit.unitName) unit.unitName += ` (${rules.ranks.levels[rank].name})`;
-    }
+    if (rank > 0) setRank(world, unit, rank);
+    nameRank(unit, record, rules.ranks);
   }
   if (rules.lastingDamage && record.kept && (record.kept.hull !== undefined || record.kept.points)) damageAsBefore(world, unit, record.kept);
 }

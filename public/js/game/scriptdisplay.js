@@ -9,17 +9,20 @@ const MOST_PARTS = 40;
 const FOR_PLAYER = '\n';
 export const asNumber = (value, fallback = 0) => (Number.isFinite(+value) ? +value : fallback);
 const rounded = value => Math.round(value * 1000) / 1000;
+const personOf = value => (Number.isInteger(value) ? value : undefined);
 const between = (value, low, high) => Math.min(high, Math.max(low, value));
 
 export class ScriptDisplay {
   // at(where) finds the place of a marker, playerId(player) the player an element is for, and absent(kind) answers for
   // functions that do not exist.
-  // user() is the player whose click a function of a screen answers.
-  constructor({ at, playerId, absent, user }) {
+  // user() is the player whose click a function of a screen answers, and person() which of the people who play that side
+  // together it was, a number, or undefined where a side has no more than one.
+  constructor({ at, playerId, absent, user, person = () => undefined }) {
     this.at = at;
     this.playerId = playerId;
     this.absent = absent;
     this.user = user;
+    this.person = person;
     this.hudChanged = false;
     this.screensChanged = new Map();
   }
@@ -83,33 +86,35 @@ export class ScriptDisplay {
       Show: Object.assign(
         (id, table) => {
           if (!table || typeof table !== 'object') throw new Error('Screen.Show needs a name and a table');
-          this.showScreen(inst, String(id), table, this.playerId(table.Player));
+          this.showScreen(inst, String(id), table, this.playerId(table.Player), personOf(table.Person));
         },
         { __deepestTable: SCREEN_DEPTH }
       ),
-      // for everyone it is shown to, or only for one player
-      Hide: (id, player) => this.hideScreens(inst, String(id), this.playerId(player)),
+      // for everyone it is shown to, or only for one player or person
+      Hide: (id, player, person) => this.hideScreens(inst, String(id), this.playerId(player), personOf(person)),
       Get_Player: () => this.user(),
+      Get_Person: () => this.person(),
       __missing: this.absent('Screen')
     };
   }
 
-  // Each player can have a screen of the same name with something else in it.
-  showScreen(inst, id, table, player) {
-    const own = player === undefined ? id : id + FOR_PLAYER + player;
-    this.screenChanged(inst, own, inst.screens.read(own, table), player);
+  // Each player, and each person, can have a screen of the same name with something else in it.
+  showScreen(inst, id, table, player, person) {
+    const own = [id, player, person].filter(part => part !== undefined).join(FOR_PLAYER);
+    this.screenChanged(inst, own, inst.screens.read(own, table), player, person);
   }
 
-  hideScreens(inst, id, player) {
-    const hidden = player === undefined ? inst.screens.names().filter(own => own === id || own.startsWith(id + FOR_PLAYER)) : [id + FOR_PLAYER + player];
+  hideScreens(inst, id, player, person) {
+    const from = [id, player, person].filter(part => part !== undefined).join(FOR_PLAYER),
+      hidden = inst.screens.names().filter(own => own === from || own.startsWith(from + FOR_PLAYER));
     for (const own of hidden) {
       inst.screens.drop(own);
       this.screenChanged(inst, own, null);
     }
   }
 
-  screenChanged(inst, id, data, player) {
-    this.screensChanged.set(inst.mode.id + ':' + id, { mode: inst.mode.id, id, data, player });
+  screenChanged(inst, id, data, player, person) {
+    this.screensChanged.set(inst.mode.id + ':' + id, { mode: inst.mode.id, id, data, player, person });
   }
 
   // Two scripts may use the same id, so each element carries the script it belongs to.
@@ -138,6 +143,6 @@ export class ScriptDisplay {
     if (!this.screensChanged.size) return;
     const changed = [...this.screensChanged.values()];
     this.screensChanged.clear();
-    for (const { mode, id, data, player } of changed) game.modeScreen?.(mode, id, data, player);
+    for (const { mode, id, data, player, person } of changed) game.modeScreen?.(mode, id, data, player, person);
   }
 }

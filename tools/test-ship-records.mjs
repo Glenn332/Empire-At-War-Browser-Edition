@@ -192,6 +192,18 @@ const data = await loadCampaignData(),
   assert.ok(book.waiting.find(record => record.gid === lost[0]).arrived === 2, 'and the one lost is the one that came second');
 }
 
+// ---- on the page of a player who joined, the ships are called by rank too ----
+{
+  const ship = unitName => ({ hardpoints: [], unitName, shipRank: 0 }),
+    veteran = ship('Avenger'),
+    recruit = ship('Devastator'),
+    unnamed = ship(null),
+    book = { entity: new Map([['0:0', veteran], ['0:1', recruit], ['1:0', unnamed]]) };
+  R.nameRanks(book, { attacker: { units: [{ gid: '0:0', kept: { experience: 120 } }, { gid: '0:1' }, { gid: '0:2', kept: { experience: 120 } }] }, defender: { units: [{ gid: '1:0', kept: { experience: 120 } }] } }, rules.ranks);
+  assert.deepEqual([veteran.unitName, recruit.unitName, unnamed.unitName], ['Avenger (Veteran)', 'Devastator', null]);
+  assert.equal(veteran.shipRank, 0, 'what a rank does is for the host');
+}
+
 // ---- auto-resolve ----
 {
   const whole = { type: destroyer },

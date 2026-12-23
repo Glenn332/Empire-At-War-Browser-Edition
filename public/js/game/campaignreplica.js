@@ -174,7 +174,7 @@ export class CampaignAuthority {
       galaxy, tick: lock.tick, speed: game.speed, paused: game.paused, battle: this.battle,
       vote: copy(voteState(game.pendingBattle?.request)), scriptPauses: game.scriptPauses || 0,
       controlsLocked: !!game.controlsLocked, planetSelectionLocked: !!game.planetSelectionLocked,
-      scrollLocked: !!game.scrollLocked, fleetCombine: game.fleetCombine !== false,
+      scrollLocked: !!game.scrollLocked, fleetCombine: game.fleetCombine !== false, shipRules: game.shipRules || null,
       players: game.setup.players.map(player => ({ faction: player.faction, left: !!player.left }))
     };
     const difference = sharedChanges();
@@ -239,7 +239,7 @@ export class CampaignReplica {
     lock.tick = state.tick;
     game.speed = state.speed;
     if (game.paused !== state.paused) lock.applyPause(state.paused);
-    for (const field of ['scriptPauses', 'controlsLocked', 'planetSelectionLocked', 'scrollLocked', 'fleetCombine']) game[field] = state[field];
+    for (const field of ['scriptPauses', 'controlsLocked', 'planetSelectionLocked', 'scrollLocked', 'fleetCombine', 'shipRules']) game[field] = state[field];
     state.players.forEach((player, index) => Object.assign(game.setup.players[index], player));
     game.localFaction = game.me = db.faction(game.setup.players[game.localPid]?.faction)?.name || game.me;
     if (state.galaxy !== previous?.common.galaxy) reconcileGalaxy(game, state.galaxy);

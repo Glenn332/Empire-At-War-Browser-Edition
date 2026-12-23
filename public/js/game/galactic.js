@@ -351,8 +351,9 @@ export class GalacticGame {
         ) || camp;
     }
     if (!camp) throw new Error('this game data has no campaign');
-    // what mods change about space battles that also counts on the map (battlerules.js)
-    this.shipRules = await battleRulesFor('space');
+    // what mods change about space battles that also counts on the map (battlerules.js). In multiplayer the host's rules
+    // count for everyone: a guest gets them with the galaxy (campaignreplica.js).
+    this.shipRules = this.setup.net && this.setup.net.me !== 0 ? null : await battleRulesFor('space');
     useMadeTypes(this.setup.restore?.madeTypes);
     const g = (this.galaxy = startingGalaxy(data, camp));
     if (this.setup.restore) applyGalaxy(g, this.setup.restore);
@@ -1090,8 +1091,8 @@ export class GalacticGame {
     else console.info('[galaxy]', text);
   }
   // What a galaxy script does with a click on its screen (galaxyscripts.js). The rest is in modshare.js.
-  runModeInput(mode, number, values, faction) {
-    this.story?.mods?.input(mode, number, values, faction);
+  runModeInput(mode, number, values, faction, person) {
+    this.story?.mods?.input(mode, number, values, faction, person);
   }
   showModeLine(text, good) {
     this.message(text, good === undefined ? undefined : { color: good ? GOOD_NEWS : BAD_NEWS });

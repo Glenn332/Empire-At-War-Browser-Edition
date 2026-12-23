@@ -272,6 +272,7 @@ export class MpBattles {
     b.humans = humans;
     if (b.linked) this.linkedSetup(b);
     else b.setup = b.mode === 'land' && !b.orbital ? game.landBattleSetup() : game.battleSetup();
+    if (game.shipRules) b.setup.hostRules = game.shipRules;
     // (an Orbital Battlefront: the land battle's setup, carrying its space battle's, see galactic.js)
     const space = b.setup.campaign?.orbital?.space || null;
     if (game.setup.cheats === true) for (const s of [b.setup, space]) if (s) s.cheats = true;

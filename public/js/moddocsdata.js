@@ -451,8 +451,9 @@ export const OBJECTS = [
     intro: 'Panels, menus and buttons, described with tables. Show the same screen again to change it: the game only redraws what is different. The elements are listed under Screens.',
     rows: [
       ['Show(name, table)', 'Shows a screen, or changes it. With `Player` in the table only that player sees it.'],
-      ['Hide(name, player)', 'Takes it away, for one player or for everyone who has it.'],
-      ['Get_Player()', 'In a function a screen calls: the player who used it.']
+      ['Hide(name, player, person)', 'Takes it away, for everyone who has it, or only for one player or one person.'],
+      ['Get_Player()', 'In a function a screen calls: the player who used it.'],
+      ['Get_Person()', 'In a function a screen of the galaxy map calls: a number for the person who used it. Several people can play one faction together. Give the number to a screen as Person to show it to that person alone.']
     ]
   },
   {
@@ -857,6 +858,7 @@ export const FRAME_WORDS = {
 export const SCREEN_FIELDS = [
   ['Frame', 'One of the frames above. `Pane` when left out.'],
   ['Player', 'The player the screen is for. Everyone sees it when left out. Players can each have a screen of the same name.'],
+  ['Person', 'On the galaxy map, with Player: the number of the one person the screen is for, from Screen.Get_Person(). People who play a faction together all see its screens when left out.'],
   ['Title', 'The title of a pane or window.'],
   ['Note', 'A text beside the title.'],
   ['Header', 'A list of elements in the title bar, for example the tabs. A window has them in the middle.'],

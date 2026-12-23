@@ -12,7 +12,7 @@ const effects = new Set([
   ...('message unitNamed setEnvironmentIndex startCinematicRetreat retreatCameraStart retreatCameraFrame retreatCameraEnd retreatLine ' +
     'superweaponCamera showScreenText playScriptMovie stopScriptMovie toggleStorySummary storyCameraAxis cinematicCall ' +
     'tacticalReplacement superweaponHUDReset superweaponMusic superweaponTargetGone campaignWinner campaignFinished ' +
-    'storyState storyGoalOpened storyGoalsChanged superweaponState retreatActive').split(' ').map(name => 'game.' + name)
+    'storyState storyGoalOpened storyGoalsChanged superweaponState retreatActive shipArrived').split(' ').map(name => 'game.' + name)
 ]);
 export const allowed = event => Array.isArray(event) && Array.isArray(event[2]) && effects.has(event[0] + '.' + event[1]);
 

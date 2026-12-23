@@ -380,7 +380,8 @@ input[type='range'] {
   top: max(42px, 5.5vh, var(--portrait-bottom, 0px));
   /* Leave the scaled production sidebar clear. */
   right: min(6vh, 4.5vw);
-  z-index: 110;
+  /* over the HUD, under the windows of mods and dialogs */
+  z-index: 39;
   pointer-events: none;
   text-align: right;
   font-size: clamp(13px, 1.65vh, 20px);
