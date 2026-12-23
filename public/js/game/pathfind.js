@@ -1,6 +1,7 @@
 import { diag } from '../diag.js';
 import { db } from '../gamedata.js';
 import { PathCore, MOVING, STILL, SCELL, loadPathWasm, searchBudget, speedTime } from './pathcore.js';
+import { continueFrom, poseAhead } from './spaceflight.js';
 import { unitHash } from './desyncreport.js';
 
 const LAYER_BITS = { CORVETTE: 1, FRIGATE: 2, CAPITAL: 4, SUPERCAPITAL: 8 };
@@ -23,6 +24,8 @@ const MOVING_GOAL_REPLAN = 150;
 const BATCH_DELAY = 20;
 const BATCH_MAX = 8;
 const RETRY = 2;
+const MOST_LEAD = 30;
+const LONGEST_WAIT = 1;
 const LATE_MS = 3000;
 // A ship can still have a flight ahead while turning on the spot.
 function hasCourse(unit) {
@@ -93,6 +96,9 @@ export class Pathfinder extends PathCore {
           return w;
         });
     this.asked = new Map();
+    // Answers whose moment has not come yet, and how many frames ahead the next routes are planned (see ask).
+    this.coming = new Map();
+    this.lead = 2;
     this.rid = 0;
     if ((typeof Worker !== 'undefined' || typeof globalThis.SWR_SPAWN_ROUTE === 'function') && !(typeof location !== 'undefined' && /[?&]pathsync\b/.test(location.search))) {
       try {
@@ -116,6 +122,7 @@ export class Pathfinder extends PathCore {
   async deterministic() {
     this.fixed = true;
     this.asked.clear();
+    this.coming.clear();
     this.searchMs = Infinity;
     this.stepNo = 0;
     this.bid = 0;
@@ -245,6 +252,8 @@ export class Pathfinder extends PathCore {
     };
   }
 
+  // The answer comes some frames later. A ship under way keeps flying its present course until then, or straight on when it
+  // has none (see waiting), so its new route is planned from the place where it takes over.
   ask(u, goal, face) {
     const t = this.world.time,
       a = this.asked.get(u.id);
@@ -253,8 +262,17 @@ export class Pathfinder extends PathCore {
     if (a && a.order === u.order && (t - a.at < 2 || this.fixed)) return;
     if (this.fixed && this.batch.length >= BATCH_MAX) return;
     if (!this.fixed) this.sendWorld();
-    const rid = ++this.rid;
-    this.asked.set(u.id, { rid, u, gx: goal.x, gy: goal.y, face, ver: this.version, order: u.order, at: t });
+    const rid = ++this.rid,
+      course = u.route?.order === u.order && !u.route.paused && u.route.flight,
+      ahead = u.route || !(u.speed > 0) ? 0 : this.lead / 30,
+      from = (course && poseAhead(course, t, this.lead, u)) || {
+        x: u.x + Math.cos(u.heading) * u.speed * ahead,
+        y: u.y + Math.sin(u.heading) * u.speed * ahead,
+        heading: u.heading,
+        speed: u.speed,
+        time: t + ahead
+      };
+    this.asked.set(u.id, { rid, u, gx: goal.x, gy: goal.y, face, ver: this.version, order: u.order, at: t, from });
     (this.fixed ? m => this.batch.push(m) : m => this.worker.postMessage(m))({
       kind: 'find',
       rid,
@@ -263,10 +281,11 @@ export class Pathfinder extends PathCore {
       face,
       ship: {
         id: u.id,
-        x: u.x,
-        y: u.y,
-        heading: u.heading,
-        speed: u.speed,
+        x: from.x,
+        y: from.y,
+        heading: from.heading,
+        speed: from.speed,
+        time: from.time,
         maxSpeed: u.cruise || u.maxSpeed,
         deceleration: u.deceleration,
         turnRate: u.turnRate,
@@ -287,13 +306,46 @@ export class Pathfinder extends PathCore {
     const u = a.u;
     if (u.dead || a.order !== u.order) return;
     const t = this.world.time;
+    this.lead = Math.min(MOST_LEAD, Math.max(this.lead - 1, Math.round((t - a.at) * 30) + 1));
     if (m.deferred) {
       if (u.route) u.route.check = u.route.again = t;
       return;
     }
-    const pts = m.pts,
-      failed = !!pts && !pts.length;
-    if (failed && this.holdOld(u, t)) return;
+    if ((m.time ?? a.at) > t + 1e-6) this.coming.set(u.id, { a, m, instead: u.route });
+    else this.takeRoute(a, m);
+  }
+
+  // True while the ship keeps flying as it does until its next route begins. When that moment is there it gets the route.
+  untilNext(u, t) {
+    const next = this.coming.get(u.id);
+    if (!next) return false;
+    const wanted = next.a.order === u.order && next.instead === u.route,
+      due = next.m.time <= t + 1e-6;
+    if (wanted && !due) return true;
+    this.coming.delete(u.id);
+    if (wanted) this.takeRoute(next.a, next.m);
+    return false;
+  }
+
+  // The ship has arrived or stopped: what it asked for is no longer wanted.
+  forget(id) {
+    this.asked.delete(id);
+    this.coming.delete(id);
+  }
+
+  // A ship without a route whose answer is under way holds its course and speed for that moment.
+  waiting(u) {
+    const { order, at } = this.asked.get(u.id) || this.coming.get(u.id)?.a || {};
+    return order === u.order && this.world.time - at < LONGEST_WAIT;
+  }
+
+  takeRoute(a, m) {
+    const u = a.u,
+      t = this.world.time;
+    const failed = !!m.pts && !m.pts.length,
+      late = m.pts && !failed ? continueFrom(m.pts, { ...a.from, time: m.time ?? a.at }, u) : m.pts;
+    if ((failed || (m.pts && !late)) && this.holdOld(u, t)) return;
+    const pts = late || m.pts;
     u.route = {
       gx: a.gx,
       gy: a.gy,
@@ -499,6 +551,8 @@ export class Pathfinder extends PathCore {
     if (end) {
       return this.next(u, end, false, face, chaseDistance);
     }
+    if (this.untilNext(u, t)) return u.route;
+    r = u.route;
     if (r && r.order !== u.order && (r.gx !== goal.x || r.gy !== goal.y || r.face !== face)) r = u.route = null;
     if (r?.paused) {
       if (r.order !== u.order || !r.pts?.length || !this.stillGood(u, r, goal)) r = u.route = null;

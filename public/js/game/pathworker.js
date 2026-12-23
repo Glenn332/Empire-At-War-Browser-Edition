@@ -50,6 +50,20 @@ function world(m) {
   });
 }
 
+// The route begins at the time the ship is at that place, which can be a little after the snapshot of the world.
+function route(ship, { gx, gy, face }) {
+  const now = core.world.time,
+    time = (core.world.time = ship.time ?? now);
+  let pts = null;
+  try {
+    pts = core.find(ship, gx, gy, face);
+  } catch {
+    pts = null;
+  }
+  core.world.time = now;
+  return { pts, time };
+}
+
 function run() {
   scheduled = false;
   for (const [id, m] of waiting) {
@@ -58,13 +72,7 @@ function run() {
       s = m.ship;
     Object.assign(u, s);
     u.pathExt = s.ext;
-    let pts = null;
-    try {
-      pts = core.find(u, m.gx, m.gy, m.face);
-    } catch (e) {
-      pts = null;
-    }
-    send({ rid: m.rid, id, pts, time: core.world.time });
+    send({ rid: m.rid, id, ...route(u, m) });
     if (waiting.size) {
       scheduled = true;
       setTimeout(run, 0);
@@ -88,14 +96,8 @@ function batch(m) {
     const u = stub(f.ship.id);
     Object.assign(u, f.ship);
     u.pathExt = f.ship.ext;
-    let pts = null;
-    try {
-      pts = core.find(u, f.gx, f.gy, f.face);
-    } catch (e) {
-      pts = null;
-    }
+    answers.push({ rid: f.rid, id: f.ship.id, ...route(u, f) });
     left -= core.statesUsed;
-    answers.push({ rid: f.rid, id: f.ship.id, pts, time: core.world.time });
   }
   core.expBudget = Infinity;
   send({ kind: 'batch', bid: m.bid, answers });
