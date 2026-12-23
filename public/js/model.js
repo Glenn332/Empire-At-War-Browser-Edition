@@ -1131,11 +1131,14 @@ function makeGeometry(model, g) {
   if (!alike) geometryByContent.set(shape, (alike = []));
   for (const c of alike)
     if (sameVertices(c.verts, verts) && sameBytes(c.idx, idx)) {
+      // the copy's arrays go too: nothing writes to them once the geometry is built, so it can read the first one's
+      g.vertices = c.verts;
+      g.indices = c.indices;
       perModel.set(g, c.geo);
       return c.geo;
     }
   geo = buildGeometry(model, g);
-  alike.push({ verts, idx, geo });
+  alike.push({ verts, indices: g.indices, idx, geo });
   perModel.set(g, geo);
   return geo;
 }
@@ -1572,7 +1575,7 @@ export function buildModel(model, { teamColor = null, showHidden = false, alt = 
   shareRestPose(model, inst.bones, sharedRest);
 
   const chainOf = name => (/_LOD\d$/i.test(name) ? name.replace(/_LOD\d?/gi, '').toUpperCase() : null);
-  const tris = mesh => mesh.subs.reduce((n, sub) => n + (sub.geometry.indices ? sub.geometry.indices.length : 0), 0);
+  const tris = mesh => mesh.subs.reduce((n, sub) => n + (sub.geometry.indexCount ?? sub.geometry.indices?.length ?? 0), 0);
   const lodBest = new Map();
   for (const mesh of model.meshes) {
     const chain = chainOf(mesh.name);
