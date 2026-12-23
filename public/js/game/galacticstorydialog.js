@@ -1,3 +1,4 @@
+import { scriptWholeNumber } from './scriptnumber.js';
 import { db } from '../gamedata.js';
 import { fetchText, fetchBinary } from '../vfs.js';
 import { BinkPlayer } from '../bink.js';
@@ -139,6 +140,7 @@ export function storyDialogEntry(entry) {
     const position = token.match(/^%(\d+)\$/),
       value = params[position ? +position[1] - 1 : index++];
     if (value === undefined) return token;
+    if (typeof value === 'number') return String(scriptWholeNumber(value));
     return /[diu]$/.test(token)
       ? String(Math.trunc(Number(value) || 0))
       : /[fg]$/.test(token)

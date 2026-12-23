@@ -1,3 +1,4 @@
+import { scriptWholeNumber } from './scriptnumber.js';
 import { STORY_PARAM } from './storyenums.js';
 import { parseXML } from '../xml.js';
 import { EngineHash, crc32 } from './enginehash.js';
@@ -23,7 +24,9 @@ const parameterText = v =>
         ? v.__object.type.name
         : v?.__faction
           ? v.__faction
-          : String(v ?? '');
+          : typeof v === 'number'
+            ? String(scriptWholeNumber(v))
+            : String(v ?? '');
 // Event parameter lists are separated by commas or spaces, as the original reads them
 // (Underworld_ActII_M06_Start names its two heroes with a space between them).
 const split = s =>
