@@ -3188,7 +3188,9 @@ export class LandGame {
     });
     const send = (x, y, mode = '', twice = false) => {
       if (this.controlsLocked) return;
-      issue(this.unitAt(x, y), this.groundAt(x, y), mode, twice);
+      // attack-move, guard and waypoint orders go to the ground there, not to a held squad beside it
+      const held = !mode || mode === 'attack' ? ui.heldAt(x, y) : null;
+      issue(this.unitAt(x, y) || held, this.groundAt(x, y), mode, twice);
     };
     const rightTwice = new DoubleClick();
     const midTwice = new DoubleClick();
@@ -3384,7 +3386,7 @@ export class LandGame {
       } else if (e.button === 0 && ui.armed === 'orbital') {
         ui.orbitalAt(this.groundAt(cx, cy));
       } else if (e.button === 0 && ui.aiming) {
-        ui.aimAt(this.unitAt(cx, cy), this.groundAt(cx, cy));
+        ui.aimAt(this.unitAt(cx, cy) || ui.heldAt(cx, cy), this.groundAt(cx, cy));
       } else if (e.button === 0 && ui.armed === 'waypoint') {
         send(cx, cy, ui.armed);
         this.hudTimer = 0;
@@ -3392,7 +3394,7 @@ export class LandGame {
         if (ui.armed !== 'guard') ui.armed = null;
         this.hudTimer = 0;
       } else if (e.button === 0) {
-        let u = this.unitAt(cx, cy);
+        let u = this.unitAt(cx, cy) || ui.heldAt(cx, cy);
         const g = this.groundAt(cx, cy),
           built = u && u.padSite && u.padSite.mdu === u ? u.padSite.structure : null;
         if (built && !built.dead) u = built;
@@ -3432,7 +3434,7 @@ export class LandGame {
           for (const p of A.pts) (this.pings ||= []).push({ x: p.x, y: p.y, t: 0, color: e.ctrlKey ? '#ffb347' : '#6be675' });
           this.audio.playVoice(A.squads[0].members[0], A.squads[0].members[0]?.type.str('SFXEvent_Move'));
         } else {
-          const on = this.unitAt(cx, cy),
+          const on = this.unitAt(cx, cy) || ui.heldAt(cx, cy),
             g = this.groundAt(cx, cy);
           if (on && ui.canLeave(on)) {
             if (w.canExit(on)) ui.leave(on);
@@ -3515,19 +3517,47 @@ export class LandGame {
     return d / half;
   }
 
-  // Whether the screen point is still on a member of this squad: its hero icon, or the member itself.
-  squadUnder(squad, sx, sy) {
+  // The screen rectangle of a unit's model box, or null when part of it is behind the camera.
+  screenBox(u) {
+    const p = this.proj || (this.proj = new THREE.Vector3()),
+      b = u.inst.box,
+      m = u.holder.matrixWorld;
+    let x0 = Infinity,
+      x1 = -Infinity,
+      y0 = Infinity,
+      y1 = -Infinity;
+    for (let i = 0; i < 8; i++) {
+      p.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z)
+        .applyMatrix4(m)
+        .project(this.camera);
+      if (p.z >= 1) return null;
+      const x = ((p.x + 1) / 2) * innerWidth,
+        y = ((1 - p.y) / 2) * innerHeight;
+      x0 = Math.min(x0, x);
+      x1 = Math.max(x1, x);
+      y0 = Math.min(y0, y);
+      y1 = Math.max(y1, y);
+    }
+    return { x0, x1, y0, y1 };
+  }
+
+  // Whether the screen point is still on a member of this squad: its hero icon, or the member itself. `loose`
+  // widens the test a little, for keeping a hover that idle and walking animation moves in and out of the pick.
+  squadUnder(squad, sx, sy, loose = false) {
     if (!squad || squad.dead) return false;
     for (const h of this.iconHits || []) if (h.u?.squad === squad && Math.abs(sx - h.x) <= h.r && Math.abs(sy - h.y) <= h.r) return true;
-    for (const u of squad.members || [])
-      if (!u.dead && u.seen !== false && !u.inside && !u.structure && this.standHit(u, sx, sy) < 1) return true;
+    for (const u of squad.members || []) {
+      if (u.dead || u.seen === false || u.inside || u.structure) continue;
+      if (this.standHit(u, sx, sy) < (loose ? 1.5 : 1)) return true;
+      const r = loose && u.inView && u.holder && u.inst?.box && !u.inst.box.isEmpty() ? this.screenBox(u) : null;
+      if (r && sx >= r.x0 && sx <= r.x1 && sy >= r.y0 && sy <= r.y1) return true;
+    }
     return false;
   }
 
   unitAt(sx, sy) {
     for (const h of this.iconHits || []) if (Math.abs(sx - h.x) <= h.r && Math.abs(sy - h.y) <= h.r) return h.u;
-    const p = this.proj || (this.proj = new THREE.Vector3()),
-      W = innerWidth,
+    const W = innerWidth,
       H = innerHeight;
     let best = null,
       bd = 1;
@@ -3546,29 +3576,9 @@ export class LandGame {
     for (const u of this.world.units) {
       if (u.untargetable && u.squad.selectable === false) continue;
       if (u.seen === false || u.inside || u.dead || u.structure || !u.inView || !u.inst || !u.inst.box || u.inst.box.isEmpty()) continue;
-      const b = u.inst.box,
-        m = u.holder.matrixWorld;
-      let x0 = Infinity,
-        x1 = -Infinity,
-        y0 = Infinity,
-        y1 = -Infinity,
-        behind = false;
-      for (let i = 0; i < 8; i++) {
-        p.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z)
-          .applyMatrix4(m)
-          .project(this.camera);
-        if (p.z >= 1) {
-          behind = true;
-          break;
-        }
-        const x = ((p.x + 1) / 2) * W,
-          y = ((1 - p.y) / 2) * H;
-        x0 = Math.min(x0, x);
-        x1 = Math.max(x1, x);
-        y0 = Math.min(y0, y);
-        y1 = Math.max(y1, y);
-      }
-      if (behind) continue;
+      const r = this.screenBox(u);
+      if (!r) continue;
+      const { x0, x1, y0, y1 } = r;
       const gx = (x1 - x0) * 0.08,
         gy = (y1 - y0) * 0.08;
       if (sx < x0 + gx || sx > x1 - gx || sy < y0 + gy || sy > y1 - gy) continue;
@@ -5549,7 +5559,8 @@ export class LandGame {
         h = ui.updateHover(picked),
         k = this.keys,
         sel = ui.selection.filter(s => !s.dead && !s.isPad && s.side === this.me),
-        hu = h && !ui.armed && !ui.placing ? picked : null;
+        // the hovered squad's member, not this frame's pick: a held hover keeps its garrison pointer
+        hu = h && !ui.armed && !ui.placing ? ui.hoverMember : null;
       (this.pointers ||= new Pointers(this.renderer.domElement)).set(
         tacticalPointer({
           land: true,
