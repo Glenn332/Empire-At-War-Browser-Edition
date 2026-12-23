@@ -703,7 +703,8 @@
             </li>
             <li>
               <b>Multiplayer.</b> The host's computer runs the scripts of the host's mods, with the host's settings. The other players do not need
-              a mod that only has scripts, and theirs do not run. HUD elements, screens and messages reach everyone. To give one player something
+              a mod that only has scripts, and theirs do not run. A <code>&lt;Description_Script&gt;</code> is the exception: every player reads the
+              descriptions of their own mods. HUD elements, screens and messages reach everyone. To give one player something
               of their own, name them: <code>Player = player</code> in the options of a HUD element or the table of a screen. In a function that a screen
               calls, <code>Screen.Get_Player()</code> tells who clicked. Both examples above work this way. A player who only watches sees what is
               for everyone and cannot click.

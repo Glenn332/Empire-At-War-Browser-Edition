@@ -131,6 +131,8 @@ export function readModScripts(text) {
     ...readScripted(node, SCRIPT_ID + node.attrs.Name.toUpperCase()),
     // the script for the galaxy map (galaxyscripts.js)
     galaxy: scriptPath(node.val('Galaxy_Script')),
+    // the script that writes descriptions of units (descriptions.js)
+    description: scriptPath(node.val('Description_Script')),
     // what the mod changes about how battles work
     rules: readBattleRules(node.child('Battle_Rules')),
     // and about the galaxy map
@@ -253,6 +255,9 @@ export async function addModScripts(setup, battle) {
 
 // The mod scripts for the galaxy map.
 export const galaxyScripts = async () => (await modScripts()).filter(entry => entry.galaxy && switchedOn(entry));
+
+// The mod scripts that write descriptions of units: each player has those of their own mods.
+export const descriptionScripts = async () => (await modScripts()).filter(entry => entry.description && switchedOn(entry));
 
 // The names of the mods whose scripts run by themselves in a multiplayer game: battles alone, or a conquest with its map.
 export const runningMods = async conquest => (await modScripts()).filter(entry => (entry.script || (conquest && entry.galaxy)) && switchedOn(entry)).map(entry => entry.name);

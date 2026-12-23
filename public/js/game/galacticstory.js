@@ -49,6 +49,7 @@ import { planetCreditValue, planetMaxStarbase, planetMaxGroundSlots, planetRevea
 import { generatedPlotSave, restoreGeneratedPlot } from './randomstory.js';
 import { changeGalacticOwner, shipOwner } from './galacticowner.js';
 import { GalaxyScripts } from './galaxyscripts.js';
+import { typeFacts } from './typescripts.js';
 
 const SIDE_LIVE = new Set([
   'Find_Player',
@@ -1159,14 +1160,7 @@ export class GalacticStoryHost extends StoryPlots {
         __wrap: true,
         __type: t,
         __name: t.name,
-        Is_Valid: () => true,
-        Get_Name: () => key(t.name),
-        Get_Combat_Rating: () => strategicPower(t),
-        Get_Score_Cost_Credits: () => t.num('Score_Cost_Credits'),
-        Get_Build_Cost: () => t.num('Build_Cost_Credits'),
-        Get_Tech_Level: () => t.num('Tech_Level', 0),
-        Is_Hero: () => t.bool('Is_Named_Hero') || t.bool('Is_Generic_Hero'),
-        Get_Base_Level: () => t.num('Base_Level', 0),
+        ...typeFacts(t),
         Is_Build_Locked: player => {
           const p = this.game.galaxy.players.find(x => key(x.faction) === key(player?.__faction));
           if (!p) return false;

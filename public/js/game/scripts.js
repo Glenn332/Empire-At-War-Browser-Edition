@@ -5,6 +5,7 @@ import { loadFengari, LuaVM, LuaRef, Multi, engineLacksMethod } from '../lua.js'
 import { db, typeHasProperty } from '../gamedata.js';
 import { tacticalCost } from './tacticalrules.js';
 import { fetchText, simulationFiles } from '../vfs.js';
+import { requiredBy, scriptIndex } from './scriptfiles.js';
 import { useAbility, recharge } from './abilities.js';
 import { orderMove, orderAttack, orderGuard, orderStop } from './orders.js';
 import { loadSpaceBrain, SpaceMind, target as mindTarget } from './spacebrain.js';
@@ -80,18 +81,7 @@ export class ScriptHost {
   constructor(game, fengari, files) {
     this.game = game;
     this.world = game.world;
-    this.index = new Map();
-    const lib = k => (/\\LIBRARY\\/.test(k) ? 0 : 1);
-    for (const k of files.slice().sort((a, b) => lib(a) - lib(b))) {
-      const parts = k
-        .replace(/^.*?\\SCRIPTS\\/, '')
-        .replace(/\.LUA$/, '')
-        .split('\\');
-      for (let i = 0; i < parts.length; i++) {
-        const key = parts.slice(i).join('/');
-        if (!this.index.has(key)) this.index.set(key, k);
-      }
-    }
+    this.index = scriptIndex(files);
     this.sources = new Map();
     this.fetching = 0;
     this.missing = new Map();
@@ -316,13 +306,7 @@ export class ScriptHost {
         this.sources.set(key, text ?? null);
         this.pending.delete(key);
         this.fetching--;
-        for (const m of (text || '').matchAll(/require\s*\(?\s*["']([^"']+)["']/g)) {
-          const k = m[1]
-            .replace(/\.lua$/i, '')
-            .replace(/[\\.]/g, '/')
-            .toUpperCase();
-          if (this.index.has(k)) this.fetch(k, this.index.get(k));
-        }
+        for (const k of requiredBy(text)) if (this.index.has(k)) this.fetch(k, this.index.get(k));
       });
   }
 

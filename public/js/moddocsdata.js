@@ -34,6 +34,7 @@ export const TAGS = [
       ['<Text>', 'The name players read. Without it the `Name` is shown with spaces.'],
       ['<Lua_Script>', 'The script for battles, from `Data/Scripts` and without `.lua`: `Mods/Kill_Counter`. An entry without scripts only adds Tweaks pages.'],
       ['<Galaxy_Script>', 'The script for the galaxy map, written the same way: `Mods/Spoils_Of_War`.'],
+      ['<Description_Script>', 'A script that writes the descriptions of units on their cards, in battles and on the galaxy map: `Mods/Ship_Numbers`. See Descriptions.'],
       ['<Battles>', '`Space`, `Land` or `Space Land`: the battles `<Lua_Script>` runs in. Both when left out.'],
       ['<Battle_Rules>', 'Changes how battles work, without a script. See below.'],
       ['<Map_Rules>', 'Changes the galaxy map, without a script. See below.'],
@@ -207,6 +208,13 @@ export const CALLBACKS = [
     ]
   },
   {
+    title: 'In a description script',
+    rows: [
+      ['On_Describe_Type(type, tech)', 'The card of a type is about to open. Return a list of lines to show in place of its description, or nil to keep it. `tech` is the tech level of the player who reads it. The name, class, cost, abilities and the good and weak against icons stay.'],
+      ['On_Describe_Units(units)', 'The mouse is on a unit in the overview of a planet. Return a list of lines to show above its description. `units` has that unit first and then the others of its type in the same fleet or on the same planet. Each has `Type`, `Name` (nil without one), `Hull` (0 to 1) and `Lost_Hardpoints`. With `<Ship_Ranks>` a ship also has `Experience`, `Rank` (0 is the first), `Rank_Name` and `Next_Rank`, the experience it needs for the next one. Asked again while the mouse stays there, so the lines follow what happens.']
+    ]
+  },
+  {
     title: 'With Fronts',
     rows: [['On_Front_Decided(front, winner)', 'One front has a winner. `front` is "Land" or "Space". Say here what it means for the other front.']]
   },
@@ -326,6 +334,8 @@ export const OBJECTS = [
       ['Has_Behavior(type, name)', 'Whether it has a behavior.'],
       ['Is_Of_Faction(type, player)', 'Whether the player\'s faction is in its `<Affiliation>`.'],
       ['Get_Hardpoints(type)', 'Its hardpoints as a list.'],
+      ['Get_Element(type)', 'The name of its element in the XML, such as "SpaceUnit" or "StarBase".'],
+      ['Get_Space_Health(type)', 'Its hull in a space battle, with what `GameConstants.xml` changes about it.'],
       ['Get_Abilities(type)', 'The abilities a player can switch on: a list of tables with `Id`, `Kind`, `Effect` (the same for abilities that do the same), `Has_Details`, `Name`, `Description`, `Recharge` and `Duration` in seconds, and `From_Black_Market`.'],
       ['Is_Locked(type, player)', 'Whether a script or missing research keeps the type from the player now.'],
       ['Is_Known(type, player)', 'Whether it is of the player\'s faction, at its tech level and not locked.'],
@@ -355,6 +365,16 @@ export const OBJECTS = [
         ['Abilities = { "STAR_DESTROYER:TRACTOR_BEAM" }', 'The abilities it has instead of those of its base, by their `Id`. Leave it out to keep them.']
       ]
     }
+  },
+  {
+    name: 'Descriptions',
+    needs: 'Description_Script',
+    intro:
+      'What a description script has besides `Types`. There `Types` only has the functions that read a type: `Find`, `Find_Hardpoint`, `Get_Text`, `Get_Number`, `Get_Flag`, `Get_List`, `Get_Rows`, `Get_Display_Name`, `Is_Category`, `Has_Behavior`, `Get_Damage_Share`, `Get_Hardpoints`, `Get_Element` and `Get_Space_Health`. The script runs on every player\'s own computer, only for what that player reads, so it cannot change the game or share values with your other scripts.',
+    rows: [
+      ['Get_Name()', 'The name of your mod script.'],
+      ['Get_Setting(name)', 'The value of one of your settings, as this player has it now.']
+    ]
   },
   {
     name: 'Battle',

@@ -3,6 +3,8 @@
 import { db } from '../gamedata.js';
 import { abilityDetails, abilityKind, activatedAbilities, baseOf, isMade, isRetired, madeVersion, makeType, removeType, retireType, typeInUse } from './madetypes.js';
 import { abilityText } from './abilitytext.js';
+import { strategicPower } from './galacticforces.js';
+import { spaceHullHealth } from './sim.js';
 import { availableUnits, productionContext, productionCost, productionTime, structureRequirements } from './galacticproduction.js';
 
 const key = name => String(name ?? '').trim().toUpperCase();
@@ -11,7 +13,7 @@ const holds = (list, name) => (list || []).some(entry => key(entry) === name);
 const affiliated = (type, faction) => type.list('Affiliation').some(name => key(name) === key(faction));
 
 // The list part and the named part of a table that came from Lua.
-const listed = table =>
+export const listed = table =>
   !table || typeof table !== 'object'
     ? []
     : Array.isArray(table)
@@ -89,6 +91,44 @@ const obtainable = (faction, type) =>
     })
   );
 
+// What every script can ask of a type by itself.
+export const typeFacts = type => ({
+  Is_Valid: () => true,
+  Get_Name: () => key(type.name),
+  Get_Combat_Rating: () => strategicPower(type),
+  Get_Score_Cost_Credits: () => type.num('Score_Cost_Credits'),
+  Get_Build_Cost: () => type.num('Build_Cost_Credits'),
+  Get_Tech_Level: () => type.num('Tech_Level', 0),
+  Is_Hero: () => type.bool('Is_Named_Hero') || type.bool('Is_Generic_Hero'),
+  Get_Base_Level: () => type.num('Base_Level', 0)
+});
+
+const typeOf = value => value?.__type;
+
+// The functions of Types that only read, for scripts on the map and for those that write descriptions (descriptions.js).
+export const typeReader = wrapType => {
+  const wrap = type => (type ? wrapType(type) : undefined);
+  return {
+    Find: name => wrap(db.type(String(name ?? ''))),
+    Find_Hardpoint: name => wrap(db.hardpoint(String(name ?? ''))),
+    Get_Text: (type, tag) => typeOf(type)?.str(String(tag)) ?? '',
+    Get_Number: (type, tag, usual) => typeOf(type)?.num(String(tag), Number.isFinite(usual) ? usual : 0) ?? 0,
+    Get_Flag: (type, tag) => !!typeOf(type)?.bool(String(tag)),
+    Get_List: (type, tag) => typeOf(type)?.list(String(tag)) ?? [],
+    Get_Rows: (type, tag) => typeOf(type)?.tuples(String(tag)) ?? [],
+    Get_Display_Name: type => (typeOf(type) ? db.t(typeOf(type).str('Text_ID') || typeOf(type).str('Tooltip_Text')) || typeOf(type).name : undefined),
+    Is_Category: (type, category) => !!typeOf(type)?.categories().has(key(category)),
+    // how much of a kind of damage gets through a kind of armor or shield: 1 is all of it
+    Get_Damage_Share: (damage, armor) => db.damageMod(String(damage), String(armor)),
+    Has_Behavior: (type, behavior) => !!typeOf(type)?.list('Behavior').some(entry => key(entry) === key(behavior)),
+    Get_Hardpoints: type => (typeOf(type)?.list('HardPoints') ?? []).map(name => wrap(db.hardpoint(name))).filter(Boolean),
+    // the name of its element in the XML, such as SpaceUnit or StarBase
+    Get_Element: type => typeOf(type)?.tag ?? '',
+    // its hull in a space battle, with what the game's constants change about it
+    Get_Space_Health: type => (typeOf(type) ? spaceHullHealth(typeOf(type), 0) : 0)
+  };
+};
+
 export function typesObject(host) {
   const { game } = host;
   let refused;
@@ -103,8 +143,7 @@ export function typesObject(host) {
     if (!byTag.has(tag)) byTag.set(tag, [...db.types.values()].filter(type => type.has(tag) && !/^(no|false|0)$/i.test(type.str(tag))));
     return byTag.get(tag);
   };
-  const typeOf = value => value?.__type,
-    playerOf = value => value?.__faction && game.galaxy.players.find(player => key(player.faction) === key(value.__faction)),
+  const playerOf = value => value?.__faction && game.galaxy.players.find(player => key(player.faction) === key(value.__faction)),
     wrap = type => (type ? host.type(type) : undefined);
   // the price or time of a type at a planet, with what that planet and player change about it
   const quote = (value, planet, count) => {
@@ -115,8 +154,7 @@ export function typesObject(host) {
   return {
     __wrap: true,
     __name: 'Types',
-    Find: name => wrap(db.type(String(name ?? ''))),
-    Find_Hardpoint: name => wrap(db.hardpoint(String(name ?? ''))),
+    ...typeReader(wrap),
     // all types with a tag set to Yes, or with something in it; only those of a player's faction when one is given
     Find_All: (tag, player) =>
       withTag(String(tag))
@@ -124,18 +162,7 @@ export function typesObject(host) {
         .map(wrap),
     // what the player's planets can build now: "Ground" or "Space"
     Find_Buildable: (player, kind) => (playerOf(player) ? buildable(game.galaxy, playerOf(player), key(kind) === 'GROUND' ? 'ground' : 'space').map(wrap) : []),
-    Get_Text: (type, tag) => typeOf(type)?.str(String(tag)) ?? '',
-    Get_Number: (type, tag, usual) => typeOf(type)?.num(String(tag), Number.isFinite(usual) ? usual : 0) ?? 0,
-    Get_Flag: (type, tag) => !!typeOf(type)?.bool(String(tag)),
-    Get_List: (type, tag) => typeOf(type)?.list(String(tag)) ?? [],
-    Get_Rows: (type, tag) => typeOf(type)?.tuples(String(tag)) ?? [],
-    Get_Display_Name: type => (typeOf(type) ? db.t(typeOf(type).str('Text_ID') || typeOf(type).str('Tooltip_Text')) || typeOf(type).name : undefined),
-    Is_Category: (type, category) => !!typeOf(type)?.categories().has(key(category)),
-    // how much of a kind of damage gets through a kind of armor or shield: 1 is all of it
-    Get_Damage_Share: (damage, armor) => db.damageMod(String(damage), String(armor)),
-    Has_Behavior: (type, behavior) => !!typeOf(type)?.list('Behavior').some(entry => key(entry) === key(behavior)),
     Is_Of_Faction: (type, player) => !!typeOf(type) && !!player?.__faction && affiliated(typeOf(type), player.__faction),
-    Get_Hardpoints: type => (typeOf(type)?.list('HardPoints') ?? []).map(name => wrap(db.hardpoint(name))).filter(Boolean),
     // what a unit can switch on; Effect is the same for abilities that do the same
     Get_Abilities: value => {
       const type = typeOf(value);

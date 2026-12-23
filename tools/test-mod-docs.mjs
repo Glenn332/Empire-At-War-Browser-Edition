@@ -37,14 +37,20 @@ const typesObject = docs.OBJECTS.find(object => object.name === 'Types');
 same(typesObject.rows.map(nameOf), functionsOf(galaxy.types), 'Types');
 const deployment = docs.OBJECTS.find(object => object.name === 'Deployment');
 same(deployment.rows.map(nameOf), functionsOf(deploymentObject(galaxy, inst)), 'Deployment');
-for (const object of docs.OBJECTS.filter(object => ![galaxyObject, typesObject, deployment].includes(object))) {
+const { Descriptions } = await import('../public/js/game/descriptionhost.js');
+const { loadFengari } = await import('../public/js/lua.js');
+const written = new Descriptions([], await loadFengari(), new Map()),
+  descriptions = docs.OBJECTS.find(object => object.name === 'Descriptions');
+same(descriptions.rows.map(nameOf), functionsOf(written.object(inst.mode)), 'Descriptions');
+same(quoted(descriptions.intro).filter(name => name !== 'Types'), functionsOf(written.types), 'the Types of a description script');
+for (const object of docs.OBJECTS.filter(object => ![galaxyObject, typesObject, deployment, descriptions].includes(object))) {
   const real = objectsWith(TAG_OF[object.needs])[object.name];
   assert(real, `${object.name} is there with ${object.needs || 'every mode'}`);
   assert(!object.needs || object.id || !objectsWith({})[object.name], `${object.name} needs ${object.needs}`);
   for (const row of object.rows) assert.equal(typeof real[nameOf(row)], 'function', `${object.name}.${nameOf(row)} exists`);
   documented.set(object.name, [...(documented.get(object.name) || []), ...object.rows.map(nameOf)]);
 }
-const everywhere = [...documented, ['Galaxy', galaxyObject.rows.map(nameOf)], ['Types', typesObject.rows.map(nameOf)], ['Deployment', deployment.rows.map(nameOf)]];
+const everywhere = [...documented, ['Galaxy', galaxyObject.rows.map(nameOf)], ['Types', typesObject.rows.map(nameOf)], ['Deployment', deployment.rows.map(nameOf)], ['Descriptions', descriptions.rows.map(nameOf)]];
 const everything = objectsWith({ control: true, fronts: true, edits: true });
 same(documented.keys(), Object.keys(everything), 'the Lua objects');
 for (const [name, functions] of documented) {
@@ -64,7 +70,7 @@ const planetPart = story.slice(story.indexOf('  planet(p) {'), story.indexOf('  
 for (const row of docs.PLANET_FUNCTIONS) assert(planetPart.includes(`${nameOf(row)}: `), 'planet.' + nameOf(row));
 
 // ---- what the game calls ----
-const callers = ['modehost.js', 'battleeditor.js', 'groundcommand.js', 'spacefleet.js', 'galaxyscripts.js', 'galacticstory.js', 'galactic.js', 'deployment.js'].map(source).join('\n');
+const callers = ['modehost.js', 'battleeditor.js', 'groundcommand.js', 'spacefleet.js', 'galaxyscripts.js', 'galacticstory.js', 'galactic.js', 'deployment.js', 'descriptionhost.js'].map(source).join('\n');
 same(
   docs.CALLBACKS.flatMap(group => group.rows.map(nameOf)),
   ['Definitions', ...found(callers, /'(On_[A-Z]\w+)'/g)],

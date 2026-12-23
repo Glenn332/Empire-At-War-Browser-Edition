@@ -44,6 +44,7 @@ import { GalacticNet, orders, runCommand, galaxyHash, recordRef, fromRecordRef }
 import { MpBattles } from './galacticmpbattle.js';
 import { seedSim, simSeed, simRandomState, setSimRandomState } from './simrandom.js';
 import { startUnitNames, unitNameField } from './unitnames.js';
+import { describeUnits } from './descriptions.js';
 import { battleRulesFor } from './gamemodes.js';
 import { TerritoryBorders } from './territoryborders.js';
 import { joinCaptured } from './capturedships.js';
@@ -2427,8 +2428,9 @@ export class GalacticGame {
     const view = this.overviewTip,
       shown = view?.slot.record;
     if (shown && !view.slot.el.hidden && this.overview && !this.overview.root.hidden) {
-      const type = shown.carries || shown.type;
-      tips.hover({ id: 'overview:' + view.slot.name, key: 'overview:' + type.name, show: () => encyclopedia.showType(type, false) });
+      const type = shown.carries || shown.type,
+        about = describeUnits(this.galaxy, shown, this.shipRules?.ranks?.levels);
+      tips.hover({ id: 'overview:' + view.slot.name, key: ['overview:' + type.name, ...about].join('\n'), show: () => encyclopedia.showType(type, false, undefined, about) });
       return;
     }
     const idle = this.mouse.in !== false && !this.dragFleet && this.dragGround === undefined,
