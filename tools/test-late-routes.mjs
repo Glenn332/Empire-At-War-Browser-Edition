@@ -34,11 +34,9 @@ function slowThread(world, planner, clock, late) {
   };
 }
 
-// Chases a ship that keeps moving, with a new order now and then. Returns the sharpest turn in one frame, as a multiple of
-// what the ship can do, and how often it went backwards.
-async function chase(kind, late, course) {
-  const { speed, turnRate, accel, radius, distance, stopAt } = kind,
-    world = Object.assign(Object.create(World.prototype), {
+// A ship under way, whose route answers come that many frames later.
+async function shipUnderWay({ speed, turnRate, accel, radius }, late, course) {
+  const world = Object.assign(Object.create(World.prototype), {
       time: 0, min: { x: -9000, y: -9000 }, max: { x: 9000, y: 9000 }, fields: [], solid: [], hazardous: () => false
     }),
     planner = (world.paths = new Pathfinder(world)),
@@ -47,8 +45,16 @@ async function chase(kind, late, course) {
   const deliver = slowThread(world, planner, clock, late),
     ship = {
       id: 1, x: 0, y: 0, speed, cruise: speed, maxSpeed: speed, heading: course, turnRate, accel, deceleration: accel * 1.5, radius,
-      layer: 4, order: { kind: 'attack' }, bonus: {}, type: { num: (name, fallback) => fallback }, sizeClass: 'CAPITAL', syncObj() {}, pathExt: { ax: radius, sd: radius / 2, r: radius * 1.1, softRadius: radius }
-    },
+      layer: 4, order: { kind: 'attack' }, bonus: {}, type: { num: (name, fallback) => fallback }, sizeClass: 'CAPITAL', syncObj() {}, setOrder(order) { this.order = order; }, pathExt: { ax: radius, sd: radius / 2, r: radius * 1.1, softRadius: radius }
+    };
+  return { world, planner, clock, deliver, ship };
+}
+
+// Chases a ship that keeps moving, with a new order now and then. Returns the sharpest turn in one frame, as a multiple of
+// what the ship can do, and how often it went backwards.
+async function chase(kind, late, course) {
+  const { speed, turnRate, distance, stopAt } = kind,
+    { world, planner, clock, deliver, ship } = await shipUnderWay(kind, late, course),
     target = { x: distance * Math.cos(course * 2.3), y: distance * Math.sin(course * 2.3) };
   let sharpest = 0,
     backwards = 0,
@@ -84,6 +90,34 @@ for (const [name, kind] of Object.entries(SHIPS))
         what = `${name}, answers ${late} frames late, course ${course}`;
       assert.ok(sharpest < 3, `${what}: turned ${sharpest.toFixed(1)} times as fast as it can`);
       assert.equal(backwards, 0, `${what}: flew backwards`);
+    }
+
+// A ship under way is ordered to a place with a facing, again and again. Its answers can be so late that it has slowed down
+// or stopped by then. Returns the longest way flown in one frame, as a multiple of what the ship can do.
+async function redirect(kind, late, course) {
+  const { world, planner, clock, deliver, ship } = await shipUnderWay(kind, late, 0),
+    { speed, distance } = kind;
+  let fastest = 0;
+  for (; clock.frame < 1500; clock.frame++) {
+    world.time += FRAME;
+    if (clock.frame % 300 === 0) {
+      const direction = course + clock.frame / 200;
+      ship.order = { kind: 'move', x: ship.x + distance * Math.cos(direction), y: ship.y + distance * Math.sin(direction), face: direction + course };
+    }
+    deliver();
+    planner.sync();
+    const { x, y } = ship;
+    world.flyShip(ship, FRAME, ship.order.kind === 'move' ? ship.order : null, 5, null, false, 0);
+    fastest = Math.max(fastest, Math.hypot(ship.x - x, ship.y - y) / (speed * FRAME));
+  }
+  return fastest;
+}
+
+for (const [name, kind] of Object.entries(SHIPS))
+  for (const late of [1, 12, 36, 50])
+    for (let course = 0; course < 4; course++) {
+      const fastest = await redirect(kind, late, course);
+      assert.ok(fastest < 2, `${name}, sent elsewhere, answers ${late} frames late, course ${course}: flew ${fastest.toFixed(1)} times as fast as it can`);
     }
 
 // An answer later than planned for: what the ship has already flown takes no time, and a route too short for that is refused.

@@ -1,3 +1,5 @@
+import { speedTime } from './pathcore.js';
+
 // Route times are in seconds. Frame zero is the first update of this course.
 const framesPerSecond = 30;
 const minimumSpeed = 0.0001 * framesPerSecond;
@@ -52,6 +54,26 @@ export function continueFrom(points, asked, unit) {
   const result = [...moved, ...points.slice(leg).map(point => ({ ...point, t: point.t + later }))];
   result[0].turnStep = points[0].turnStep;
   return result;
+}
+
+// The ship can have slowed down or stopped while it waited for its route. It first gets up to speed again, and everything
+// after that comes as much later as this takes.
+export function regainSpeed(points, asked, unit) {
+  const first = points[0];
+  if (first.turn || asked.speed - unit.speed < minimumSpeed) return points;
+  const { accel, deceleration } = unit;
+  const cruise = Math.max(unit.speed, Math.min(asked.speed, unit.cruise || unit.maxSpeed));
+  const endSpeed = first.speed || cruise;
+  const x = first.x - unit.x, y = first.y - unit.y;
+  const distance = Math.hypot(x, y);
+  const gaining = (cruise ** 2 - unit.speed ** 2) / (2 * accel);
+  const delayed = arrival => points.map(point => ({ ...point, t: point.t + arrival - first.t }));
+  if (gaining < 0.01 || gaining >= distance) return delayed(asked.time + speedTime(unit.speed, endSpeed, distance, accel, deceleration));
+  const upToSpeed = {
+    x: unit.x + (x * gaining) / distance, y: unit.y + (y * gaining) / distance, h: unit.heading,
+    speed: cruise, t: asked.time + (cruise - unit.speed) / accel, turn: false, turnStep: first.turnStep
+  };
+  return [upToSpeed, ...delayed(upToSpeed.t + speedTime(cruise, endSpeed, distance - gaining, accel, deceleration))];
 }
 
 export function startFlight(unit, route, now, settings) {

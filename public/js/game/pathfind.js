@@ -1,7 +1,7 @@
 import { diag } from '../diag.js';
 import { db } from '../gamedata.js';
 import { PathCore, MOVING, STILL, SCELL, loadPathWasm, searchBudget, speedTime } from './pathcore.js';
-import { continueFrom, poseAhead } from './spaceflight.js';
+import { continueFrom, poseAhead, regainSpeed } from './spaceflight.js';
 import { unitHash } from './desyncreport.js';
 
 const LAYER_BITS = { CORVETTE: 1, FRIGATE: 2, CAPITAL: 4, SUPERCAPITAL: 8 };
@@ -343,9 +343,11 @@ export class Pathfinder extends PathCore {
     const u = a.u,
       t = this.world.time;
     const failed = !!m.pts && !m.pts.length,
-      late = m.pts && !failed ? continueFrom(m.pts, { ...a.from, time: m.time ?? a.at }, u) : m.pts;
+      planned = { ...a.from, time: m.time ?? a.at },
+      late = m.pts && !failed ? continueFrom(m.pts, planned, u) : m.pts;
     if ((failed || (m.pts && !late)) && this.holdOld(u, t)) return;
-    const pts = late || m.pts;
+    let pts = late || m.pts;
+    if (pts?.length) pts = regainSpeed(pts, planned, u);
     u.route = {
       gx: a.gx,
       gy: a.gy,
