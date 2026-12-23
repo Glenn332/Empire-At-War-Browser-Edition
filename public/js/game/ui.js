@@ -346,6 +346,8 @@ export class UI {
     if (this.r) this.r.cameraOverride = null;
     this.battlefrontHud?.destroy?.();
     this.battlefrontHud = null;
+    this.flightFeel?.stop();
+    this.flightFeel = null;
     // (nothing of this battle's screen carries into the next: its cutscene look, a held scoreboard, a hidden HUD)
     setAdditiveOverlayBias(false);
     if (typeof document !== 'undefined') document.body.classList.remove('sbf-flight', 'sbf-hud-hidden', 'sbf-cinematic');
@@ -1674,8 +1676,11 @@ export class UI {
           const beepGap = incomingMissile.dist < 380 ? 680 : 1200;
           if (nowMs - (this.lastMissileBeepAt || 0) > beepGap) {
             this.lastMissileBeepAt = nowMs;
-            const ctx = this.game.audio?.ctx;
-            if (ctx && ctx.state === 'running') {
+            const audio = this.game.audio,
+              ctx = audio?.ctx,
+              // (as loud as the sound effects are set, through the game's own volume)
+              loud = 0.038 * ((audio?.sfxVolume ?? 0.7) / 0.7);
+            if (ctx && ctx.state === 'running' && loud > 0.0001) {
               try {
                 const t0 = ctx.currentTime;
                 const osc = ctx.createOscillator();
@@ -1684,10 +1689,10 @@ export class UI {
                 osc.frequency.setValueAtTime(incomingMissile.dist < 380 ? 880 : 720, t0);
                 osc.frequency.exponentialRampToValueAtTime(incomingMissile.dist < 380 ? 660 : 540, t0 + 0.09);
                 gain.gain.setValueAtTime(0.0001, t0);
-                gain.gain.linearRampToValueAtTime(0.038, t0 + 0.012);
+                gain.gain.linearRampToValueAtTime(loud, t0 + 0.012);
                 gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.11);
                 osc.connect(gain);
-                gain.connect(ctx.destination);
+                gain.connect(audio.master || ctx.destination);
                 osc.start(t0);
                 osc.stop(t0 + 0.12);
               } catch {}
@@ -1771,6 +1776,7 @@ export class UI {
         heroAbility: this.world?.starfighterMode ? this.heroAbilityShown() : null,
         accelNorm: this.r.chase?.accelNorm || 0,
         cockpitBlend: this.r.chase?.cockpitBlend || 0,
+        cockpitView: this.r.chase?.cockpit,
         hullBlend: this.r.chase?.hullBlend || 0,
         strain: this.world?.starfighterMode ? this.r.chase?.strain || 0 : 0,
         cruise: this.world?.starfighterMode ? this.r.chase?.cruise || 0 : 0,

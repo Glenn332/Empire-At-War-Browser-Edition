@@ -2,128 +2,163 @@
 // darkened arrival). Drawing only: the simulation moves the ship (updateHyper in sim.js) and decides when it shows and
 // when it is gone, and everything here is worked out from that, so a joined page (sfnet.js) draws the same jump.
 //
-// Arriving, the ship comes out of a lance of light, its hull drawn long and glowing as it brakes, with a flash and a
-// ring at its bow, and a wake of light along the way it came that drifts and fades behind it. Departing, its engines
-// build to a flare, its hull glows, and at the jump it is drawn long and leaps away, leaving a flash and a streak.
-// All of it scales with the ship: a fighter's jump is quick and light, a capital ship's slow and heavy, and a command
-// ship's (an Executor is some 32,000 units long) takes longest of all. Sizes on screen are kept to a few pixels at
-// least however far off the camera is, and the flash is kept to a small part of the view, off the hull's middle, so it
-// never hides the ship.
+// As in the films, what is seen is the ship itself, moving far too fast: smeared along its way into lines of its own
+// lit hull and its engines, and sharp again as it slows. There is no flash. Arriving, its light comes first, for the
+// last moments before the hull shows, then the ship at full speed, and it all but stops within a few frames and settles.
+// Departing, its engines burn up white, and it is gone in a few frames, a point of engine light ahead that goes out.
+// Thin blue threads hang along the way it went and fade.
 //
-// Lights and pieces of light are drawn with the sprite and beam batches render.js already has (their WGSL twins are in
-// public/js/gpu), and the hull's glow is the per-instance tint (instances.js), so nothing here needs a shader of its own.
+// One set of rules by the ship's length (jumpOf) covers a fighter and an Executor, some 32,000 units long. The jump
+// moves every ship the same 4,400 units while it is seen (HYPER.far), 200 lengths for a fighter and a seventh of one for
+// an Executor, so a large ship is drawn further back along its way than it is, and closes that up as it brakes. It is
+// drawn where it is within a second, and it can be hit where it is throughout.
+//
+// All the lines are one draw (sfhyperstreaks.js), a few for a ship that is small on screen.
 
 // (a source whose ships jump another way: sfslipspace.js)
+import { HYPER } from './sim.js';
 import { slipOf } from './sfslip.js';
 import { beginSlip, drawSlip, endSlip } from './sfslipspace.js';
+import { PLACES, Streaks, enginePlaces, hullPlaces } from './sfhyperstreaks.js';
+import { lighting } from '../model.js';
 
-// Frame of the jump (30 a second) at which a ship is first shown (HYPER.show in sim.js).
-const SHOW = 35;
+// Frame of the jump (30 a second) at which a ship is first shown.
+const SHOW = HYPER.show;
+// How far the simulation still moves a ship once it shows.
+const SEEN = HYPER.far - HYPER.gone[SHOW];
 // Pixels at the camera's distance: one is about this many units per unit of distance (42 degree view, ~1000 px high).
 const PX = 0.00075;
-// The flash's core is kept below this share of the distance to it (about a sixth of the view's height).
-const FLASH_MAX = 0.06;
-// Light pieces left behind (wakes, flashes and streaks of ships gone): a pool, reused.
-const MAX_BITS = 1600;
+// The part of a frame the picture is smeared over, and a speed (units a frame) that is plain flight and not smeared.
+const SHUTTER = 0.8,
+  FLIGHT = 10;
+// How many frames before the hull shows its light does.
+const LEAD = 5;
+// Things left behind (threads, engine lights of ships gone): a pool, reused.
+const MAX_BITS = 400;
 
 const clamp01 = x => (x < 0 ? 0 : x > 1 ? 1 : x);
-const lerp = (a, b, k) => a + (b - a) * k;
 
-// How heavy a ship's jump is, 0 for a fighter to 1 for a command ship, by its length.
-export function hyperWeight(u) {
-  const half = Math.max(4, u.hitA || u.visualRadius || 20);
-  return clamp01((Math.log10(half) - 1.2) / 3);
+// A ship's jump by its length alone (units, and frames of the jump, 30 a second).
+//   way    how far it is seen to come: fewer lengths the longer the ship, 60 for a fighter, 18 for a Star Destroyer
+//   extra  how much of that the drawing adds to what the simulation moves it
+//   brake  how long it takes to stop, or to go: a third of a second for a fighter, a second for an Executor
+//   life   how long its threads last, in seconds
+const CRAFT = 22;
+export function jumpOf(length) {
+  const len = Math.max(6, length),
+    k = len / CRAFT,
+    way = Math.min(200000, len * 60 * k ** -0.25);
+  return { len, way, extra: Math.max(0, way - SEEN), brake: 10 * k ** 0.15, life: 0.7 * k ** 0.2 };
 }
 
-// What a ship's jump looks like, by its weight (frames of the jump, 30 a second).
-function lookOf(u) {
-  const w = hyperWeight(u),
-    L = Math.max(3, u.hitA || (u.visualRadius || 20) * 0.8),
-    W = Math.max(2, u.hitB || L * 0.35);
-  return {
-    w,
-    L,
-    W,
-    // arriving: how long the hull takes to come back to its length, and how long it is drawn at first (times its own)
-    brake: 10 + 35 * w,
-    stretch: 5 - 3.8 * w,
-    flash: 8 + 24 * w,
-    trail: 18 + 30 * w,
-    glow: 30 + 60 * w,
-    // departing: how long before the leap the hull is drawn long, and how long at the last
-    leap: 10 + 12 * w,
-    reach: 7 - 4 * w,
-    // wake pieces and how long they last (seconds)
-    motes: Math.round(8 + 16 * w),
-    life: lerp(0.9, 3.6, w)
-  };
+// The simulation's speed (units a frame) at frame f, and the frame a ship is drawn at.
+function paceAt(f) {
+  const i = Math.max(0, Math.min(HYPER.frames - 1, Math.floor(f)));
+  return HYPER.gone[i + 1] - HYPER.gone[i];
+}
+// (a ship is drawn part way between two steps, but its frame counts whole ones: taken from where it is drawn instead)
+function frameOf(u, h) {
+  const at = Math.hypot(u.x - h.tx, u.y - h.ty),
+    gone = HYPER.far - at,
+    lo = Math.max(0, h.out ? h.f : h.f - 1.5),
+    hi = Math.min(HYPER.frames, h.out ? h.f + 1.5 : h.f);
+  let i = Math.floor(lo);
+  while (i < hi && HYPER.gone[i + 1] < gone) i++;
+  const step = HYPER.gone[i + 1] - HYPER.gone[i];
+  return Math.max(lo, Math.min(hi, step > 0 ? i + (gone - HYPER.gone[i]) / step : h.f));
 }
 
-const looks = new WeakMap();
-const look = u => {
-  let k = looks.get(u);
-  if (!k) looks.set(u, (k = lookOf(u)));
-  return k;
-};
+// How far (units) a ship is drawn from where it is `t` frames from the moment it shows (or, departing, from the moment
+// it is gone), and how fast it is drawn moving there (units a frame). Arriving, it comes in at close to its full speed
+// and stops dead over the last of STOP of its brake, all but the last SETTLE of the way, which it eases through.
+// Before it shows (t below 0) it is on its way at its full speed. Departing, it gathers speed all the way.
+const STOP = 0.42,
+  SETTLE = 0.035;
+export function drawnAt(J, t, out = false) {
+  const { extra, brake } = J;
+  if (out) {
+    const e = 1 - clamp01(t / brake);
+    return { off: extra * e ** 4.5, speed: paceAt(SHOW + Math.max(0, t)) + ((extra * 4.5) / brake) * e ** 3.5 };
+  }
+  const m = STOP * brake,
+    a = extra * (1 - SETTLE),
+    s = extra * SETTLE,
+    e = 1 - clamp01(t / m),
+    q = 1 - clamp01(t / brake),
+    v = ((a * 1.45) / m) * e ** 0.45 + ((s * 3) / brake) * q * q;
+  return { off: a * e ** 1.45 + s * q ** 3 + (t < 0 ? -t * v : 0), speed: paceAt(SHOW + t) + v };
+}
 
-// The pool of light pieces: kind 0 a wake mote, 1 a flash with its ring, 2 a streak left behind.
+const jumps = new WeakMap();
+function jumpFor(u, h, cam) {
+  let J = jumps.get(h);
+  if (J) return J;
+  const L = Math.max(3, u.hitA || (u.visualRadius || 20) * 0.95),
+    W = Math.max(2, u.hitB || L * 0.6),
+    H = Math.max(1, u.hitC || L * 0.25);
+  J = Object.assign(jumpOf(L * 2), { L, W, H, id: u.id || 0, fx: Math.cos(h.h), fy: Math.sin(h.h), left: false, x: u.x, y: u.y, z: u.z || 0, speed: 0 });
+  // (a camera standing in its way beyond what the simulation moves it: the ship is not drawn through it)
+  const dx = cam.x - h.tx,
+    dy = cam.y - h.ty,
+    on = (dx * J.fx + dy * J.fy) * (h.out ? 1 : -1);
+  if (on > 0 && Math.abs(dy * J.fx - dx * J.fy) < W * 1.15 && Math.abs(cam.z - J.z) < H * 1.5) J.extra = Math.min(J.extra, Math.max(0, on - (h.out ? HYPER.far : SEEN) - L * 1.4));
+  jumps.set(h, J);
+  return J;
+}
+const hullOf = (J, u) => (J.hull ||= hullPlaces(u, J.L, J.W, J.H));
+const enginesOf = (J, u) => (J.engines ||= enginePlaces(u, J.L, J.W));
+
+// The pool: `gone` false for threads along a ship's way, true for a ship that has just gone.
 const bits = [];
 let used = 0,
   poolWorld = null,
-  clock = 0;
-const started = new WeakSet(),
-  leapt = new WeakSet();
+  streaks = null;
 
 function bit() {
   if (used >= MAX_BITS) return null;
   let b = bits[used];
-  if (!b) bits.push((b = { kind: 0, x: 0, y: 0, z: 0, x1: 0, y1: 0, fx: 0, fy: 0, vx: 0, vy: 0, size: 0, w: 0, age: 0, life: 1, a: 1, u: null }));
+  if (!b) bits.push((b = { gone: false, J: null, u: null, out: false, x: 0, y: 0, z: 0, x1: 0, y1: 0, age: 0, life: 1 }));
   used++;
-  b.u = null;
   b.age = 0;
+  b.u = null;
   return b;
 }
 
-// A small, steady hash of a ship and a number, 0..1, so the wake is laid out the same on every page.
-const hash = (id, k) => {
-  const s = Math.sin(id * 12.9898 + k * 78.233) * 43758.5453;
-  return s - Math.floor(s);
-};
-
-// Once a frame, before the ships: moves on the light pieces (`dt` in seconds, 0 when the game is paused).
+// Once a frame, before the ships: moves on what is left behind (`dt` in seconds, 0 when the game is paused).
 export function beginHyperFx(world, dt) {
   if (world !== poolWorld) {
     // a new battle: nothing of the last one is drawn
     poolWorld = world;
     used = 0;
-    for (const b of bits) b.u = null;
+    for (const b of bits) b.u = b.J = null;
   }
-  clock += dt;
+  streaks?.begin();
   beginSlip(world, dt);
+  // (a swap keeps every pooled piece; those added on the way are looked at in the same pass)
   let n = 0;
   for (let i = 0; i < used; i++) {
-    const b = bits[i];
-    b.age += dt;
-    if (b.age >= b.life) {
-      b.u = null;
-      continue;
-    }
-    if (b.kind === 0) {
-      const drag = Math.exp(-dt * 1.2);
-      b.x += b.vx * dt;
-      b.y += b.vy * dt;
-      b.vx *= drag;
-      b.vy *= drag;
-    } else if (b.kind === 2 && b.u) {
-      // the streak of a ship still leaping runs out to it
+    const b = bits[i],
+      J = b.J;
+    if (b.u) {
+      // threads run out to the ship: an arriving one until it has slowed, a departing one until it is gone
       const u = b.u;
-      if (u.dead || !u.hyper) b.u = null;
-      else {
-        // (to its stern, which the stretch holds where it is)
-        b.x1 = u.x - Math.cos(u.hyper.h) * b.size;
-        b.y1 = u.y - Math.sin(u.hyper.h) * b.size;
-        b.age = 0;
+      if (u.hyper && !u.dead && (b.out || J.speed > FLIGHT * 2)) {
+        b.x1 = J.x - J.fx * J.L * 0.8;
+        b.y1 = J.y - J.fy * J.L * 0.8;
+      } else {
+        // (a ship that left has no jump any more; one shot down in its jump still has it)
+        if (b.out && !u.hyper) {
+          b.x1 = J.x;
+          b.y1 = J.y;
+          const g = bit();
+          if (g) Object.assign(g, { gone: true, J, x: J.x, y: J.y, z: J.z, life: 0.3 + J.life * 0.25 });
+        }
+        b.u = null;
       }
+    } else b.age += dt;
+    if (b.age >= b.life) {
+      b.J = null;
+      continue;
     }
     if (i !== n) {
       bits[i] = bits[n];
@@ -136,52 +171,56 @@ export function beginHyperFx(world, dt) {
 
 const dist = (cam, x, y, z) => Math.max(1, Math.hypot(cam.x - x, cam.y - y, cam.z - z));
 
-// A flash with a ring round the way the ship goes: at (x, y, z), `e` 0..1 through it, for a ship whose look is `k`.
-function drawFlash(sp, lit, cam, x, y, z, fx, fy, k, e, power) {
-  const d = dist(cam, x, y, z),
-    px = d * PX,
-    fade = (1 - e) ** 2 * power;
-  if (fade <= 0.004) return;
-  // The core: bright and brief, never more than a small part of the view.
-  const core = Math.min(d * FLASH_MAX, Math.max(px * 4, k.W * lerp(1.6, 0.9, k.w)) * (0.55 + 1.2 * (1 - e)));
-  sp.add(x, y, z, core, 0.82, 0.92, 1, 0.95 * fade);
-  sp.add(x, y, z, core * 2.4, 0.3, 0.5, 1, 0.35 * fade);
-  // The ring: thrown out across the way the ship goes, round its bow.
-  const ringE = clamp01(e * 0.8),
-    rr = Math.max(px * 6, lerp(k.W * 0.6, k.W * 1.6 + px * 12, Math.sqrt(ringE))),
-    n = k.w > 0.25 ? 18 : 10,
-    piece = Math.max(px * 1.6, rr * (k.w > 0.25 ? 0.16 : 0.24)),
-    ra = 0.55 * (1 - ringE) ** 1.5 * power;
-  if (ra > 0.01)
-    for (let i = 0; i < n; i++) {
-      const a = (i / n) * Math.PI * 2,
-        c = Math.cos(a) * rr,
-        s = Math.sin(a) * rr;
-      sp.add(x - fy * c, y + fx * c, z + s, piece, 0.45, 0.7, 1, ra);
+// The hull smeared: `n` lines, each through a place on it, `long` units long and centred on it, `k` times its length.
+const SKY = [0.42, 0.5, 0.66];
+function smearHull(J, hull, x, y, z, long, k, a, cam) {
+  const px = J.len / (dist(cam, x, y, z) * PX),
+    n = Math.max(6, Math.min(PLACES, Math.round(px / 5))),
+    sun = lighting?.sunDir?.value,
+    P = hull.at,
+    s = hull.scale,
+    { fx, fy } = J,
+    size = Math.max(0.15, ((J.W + J.H) * 0.62) / Math.sqrt(n)),
+    vx = fx * long,
+    vy = fy * long;
+  for (let i = 0; i < n; i++) {
+    const q = i * 6,
+      lx = P[q] * s * k,
+      ly = P[q + 1] * s,
+      nx = fx * P[q + 3] - fy * P[q + 4],
+      ny = fy * P[q + 3] + fx * P[q + 4],
+      day = sun ? Math.max(0, nx * sun.x + ny * sun.y + P[q + 5] * sun.z) : 0.5,
+      // (plating is not even: some places catch the light)
+      c = (0.2 + 0.8 * day) * (0.65 + 0.6 * ((i * 0.7548776662) % 1));
+    streaks.add(x + fx * lx - fy * ly - vx / 2, y + fy * lx + fx * ly - vy / 2, z + P[q + 2] * s, vx, vy, 0, size, SKY[0] + 0.5 * c, SKY[1] + 0.46 * c, SKY[2] + 0.38 * c, a * (0.35 + 0.65 * c), 0.85);
+  }
+}
+
+// Its engines, each a line `long` units back from it, and a white heart (`burn` 0 to 1).
+function smearEngines(J, E, sp, x, y, z, long, k, a, burn, cam) {
+  const { fx, fy } = J,
+    px = dist(cam, x, y, z) * PX,
+    [r, g, b] = E.tint;
+  for (const p of E.list) {
+    const ex = x + fx * p.x * k - fy * p.y,
+      ey = y + fy * p.x * k + fx * p.y,
+      ez = z + p.z;
+    if (long > 0) {
+      streaks.add(ex - fx * long, ey - fy * long, ez, fx * long, fy * long, 0, E.size, r, g, b, 0.8 * a, 0, 0.5);
+      streaks.add(ex - fx * long, ey - fy * long, ez, fx * long, fy * long, 0, E.size * 0.4, 1, 1, 1, 0.7 * a, 0, 0.5);
     }
-  // It lights the hulls round it, its own most of all.
-  if (lit) lit.add(x, y, z, Math.max(400, k.L * 2.4), 0.55, 0.75, 1, 2.6 * fade);
+    if (burn > 0) {
+      sp.add(ex, ey, ez, Math.max(px * 2, E.size * (1.1 + 0.9 * burn)), r * 0.7 + 0.3, g * 0.7 + 0.3, b * 0.7 + 0.3, 0.8 * burn);
+      sp.add(ex, ey, ez, Math.max(px, E.size * 0.8), 1, 1, 1, burn);
+    }
+  }
 }
 
-// A beam of light along a way, from (x0, y0) to (x1, y1) at height z.
-function drawStreak(bolts, cam, x0, y0, x1, y1, z, k, a) {
-  if (a <= 0.004) return;
-  const d = dist(cam, x1, y1, z),
-    px = d * PX,
-    wide = Math.max(k.W * 0.4, px * 2.2);
-  // (one shorter than it is wide would be drawn as a blot across the way)
-  if (Math.hypot(x1 - x0, y1 - y0) < wide) return;
-  bolts.add(x0, y0, z, x1, y1, z, wide * 2.2, 0.12 * a, 0.26 * a, 0.6 * a);
-  bolts.add(x0, y0, z, x1, y1, z, Math.max(px * 0.9, wide * 0.5), 0.45 * a, 0.58 * a, 0.75 * a);
-}
-
-// Draws the hull long along its way (`k` times its length), the end `anchor` held where it is: +1 the bow (arriving:
-// the stern catches up with it), -1 the stern (departing: the bow runs ahead). Forward is the model's -y, and scale is
-// applied before the rotation, so stretching y stretches it along its heading.
-function stretchHull(u, fx, fy, L, k, anchor) {
-  const o = u.obj,
-    off = (k - 1) * L * anchor;
-  if (k === 1 && !u.hyperOff) {
+// Draws the hull `off` units along its way from where it is, `k` times its length. Forward is the model's -y, and scale
+// is applied before the rotation, so stretching y stretches it along its heading.
+function placeHull(u, J, off, k) {
+  const o = u.obj;
+  if (k === 1 && off === 0 && !u.hyperOff) {
     if (o.scale.y !== u.scale) {
       o.scale.setScalar(u.scale);
       o.updateMatrix();
@@ -189,150 +228,103 @@ function stretchHull(u, fx, fy, L, k, anchor) {
     return;
   }
   o.scale.set(u.scale, u.scale * k, u.scale);
-  o.position.set(u.x - fx * off, u.y - fy * off, u.z || 0);
+  o.position.set(u.x + J.fx * off, u.y + J.fy * off, u.z || 0);
   o.updateMatrix();
-  u.hyperOff = off !== 0;
+  // (render.js moves the effects on it, its engines' glow, as far)
+  u.hyperOff = off;
 }
 
-// The hull's glow, as the instance tint: a pale blue the hull is drawn toward, `a` of the way.
+// The hull's own light, as the instance tint: a pale blue it is drawn toward, `a` of the way.
 function glowHull(u, a) {
-  const g = (u.hyperGlow ||= [0.62, 0.8, 1, 0]);
+  const g = (u.hyperGlow ||= [0.6, 0.7, 0.86, 0]);
   g[3] = a;
 }
 
-const _lance = { W: 0, w: 0, L: 0 };
 // A ship in its jump, once a frame. `sp` sprites, `bolts` beams, `lit` the lights on hulls (null when they are off).
 export function drawHyper(u, sp, bolts, lit, cam) {
-  const h = u.hyper,
-    k = look(u),
-    t = h.f - SHOW,
-    z = u.z || 0,
-    fx = Math.cos(h.h),
-    fy = Math.sin(h.h);
+  const h = u.hyper;
   if (slipOf(u)) return drawSlip(u);
-  if (h.out) return drawDeparture(u, h, k, t, z, fx, fy, sp, bolts, lit, cam);
+  streaks ||= new Streaks();
   if (!h.shown) {
     glowHull(u, 0);
-    // Still in the jump: a lance of light races in along its way, a little ahead of it.
-    if (t < -10) return;
-    const e = clamp01((t + 10) / 10),
-      d = dist(cam, u.x, u.y, z),
-      len = Math.min(9000, 2500 + k.L * 30);
-    _lance.W = Math.max(k.W * 0.4, d * PX);
-    drawStreak(bolts, cam, u.x - fx * len, u.y - fy * len, u.x, u.y, z, _lance, 0.9 * e);
-    sp.add(u.x, u.y, z, Math.max(d * PX * 3, k.W * 0.8), 0.75, 0.88, 1, 0.8 * e);
-    return;
+    if (h.f < SHOW - LEAD) return;
   }
-  if (!started.has(h)) {
-    started.add(h);
-    leaveWake(u, h, k, z, fx, fy);
+  const J = jumpFor(u, h, cam),
+    t = frameOf(u, h) - SHOW,
+    { off, speed } = drawnAt(J, t, h.out),
+    way = h.out ? off : -off;
+  J.x = u.x + J.fx * way;
+  J.y = u.y + J.fy * way;
+  J.z = u.z || 0;
+  J.speed = speed;
+  const long = Math.max(0, speed - FLIGHT) * SHUTTER,
+    rel = long / J.len,
+    k = 1 + Math.min(1.1, 0.45 * rel);
+  if (h.shown) {
+    placeHull(u, J, way, k);
+    // (the light it came in goes off the hull a little after it has stopped)
+    glowHull(u, Math.max(Math.min(0.5, 0.35 * rel), h.out ? 0 : 0.3 * (1 - clamp01(t / (J.brake * 2))) ** 2));
   }
-  // Braking: the hull is drawn long, its stern catching up with its bow.
-  const b = clamp01(t / k.brake);
-  stretchHull(u, fx, fy, k.L, b < 1 ? 1 + k.stretch * (1 - b) ** 2.2 : 1, 1);
-  glowHull(u, 0.6 * (1 - clamp01(t / k.glow)) ** 1.6);
-  // The way it came, a beam from its stern back along its course, shortening and fading.
-  const tr = clamp01(t / k.trail);
-  if (tr < 1) {
-    // (from a little inside the stern, so the beam runs out of the hull)
-    const stern = k.L * ((b < 1 ? 1 + 2 * k.stretch * (1 - b) ** 2.2 : 1) - 0.25),
-      len = Math.max(k.L * 6, lerp(500, 1500, Math.min(1, k.w * 3))) * (1 - tr * 0.6),
-      sx = u.x - fx * stern,
-      sy = u.y - fy * stern;
-    drawStreak(bolts, cam, sx - fx * len, sy - fy * len, sx, sy, z, k, (1 - tr) ** 2);
+  if (!J.left && t < J.brake) {
+    J.left = true;
+    const b = bit(),
+      from = h.out ? J.L : long;
+    if (b) Object.assign(b, { gone: false, J, u, out: !!h.out, x: J.x - J.fx * from, y: J.y - J.fy * from, z: J.z, x1: J.x, y1: J.y, life: J.life });
   }
-  // The flash at its bow.
-  const e = clamp01(t / k.flash);
-  if (e < 1) drawFlash(sp, lit, cam, u.x + fx * k.L * 1.05, u.y + fy * k.L * 1.05, z, fx, fy, k, e, 1);
+  const lead = clamp01(1 + t / LEAD);
+  if (rel > 0.02) smearHull(J, hullOf(J, u), J.x, J.y, J.z, long, k, lead * Math.min(1, rel * 1.6) * 0.8 * (1 + rel) ** -0.35, cam);
+  // Departing, the engines burn up white for a second and a half before it goes.
+  const burn = h.out ? clamp01(1 - t / 50) ** 1.5 : 0;
+  if (burn > 0 || rel > 0.02) smearEngines(J, enginesOf(J, u), sp, J.x, J.y, J.z, rel > 0.02 ? long * 2.2 : 0, k, lead * Math.min(1, rel * 2), burn, cam);
 }
 
-// The wake: pieces of light strewn along the way the ship came, drifting after it and fading.
-function leaveWake(u, h, k, z, fx, fy) {
-  const id = u.id || 0,
-    span = Math.max(k.L * 5, 1200);
-  for (let i = 0; i < k.motes; i++) {
-    const b = bit();
-    if (!b) return;
-    const along = k.L + span * (hash(id, i) ** 1.4),
-      across = (hash(id, i + 50) - 0.5) * k.W * 1.6,
-      up = (hash(id, i + 90) - 0.5) * k.W * 1.2,
-      speed = (0.25 + 0.5 * hash(id, i + 130)) * Math.max(120, k.L * 0.5);
-    b.kind = 0;
-    b.x = u.x - fx * along - fy * across;
-    b.y = u.y - fy * along + fx * across;
-    b.z = z + up;
-    b.vx = fx * speed;
-    b.vy = fy * speed;
-    b.size = Math.max(3, k.W * (0.18 + 0.25 * hash(id, i + 170)));
-    b.life = k.life * (0.6 + 0.4 * hash(id, i + 210));
-    b.a = 0.55;
-    b.w = k.w;
-  }
-}
-
-function drawDeparture(u, h, k, t, z, fx, fy, sp, bolts, lit, cam) {
-  // Spooling up: the hull glows more and more toward the leap.
-  const spool = clamp01((115 - t) / 105);
-  glowHull(u, 0.32 * spool ** 2.5);
-  // The leap: the hull drawn long, its bow running ahead of its stern; a flash where it goes, and a streak behind it.
-  const p = clamp01(1 - t / k.leap);
-  stretchHull(u, fx, fy, k.L, p > 0 ? 1 + k.reach * p ** 2 : 1, -1);
-  if (p > 0 && !leapt.has(h)) {
-    leapt.add(h);
-    const fl = bit();
-    if (fl) {
-      fl.kind = 1;
-      fl.x = u.x + fx * k.L;
-      fl.y = u.y + fy * k.L;
-      fl.z = z;
-      fl.fx = fx;
-      fl.fy = fy;
-      fl.life = (k.flash * 1.3) / 30;
-      fl.w = k.w;
-      fl.size = k.L;
-      fl.a = k.W;
-    }
-    const st = bit();
-    if (st) {
-      st.kind = 2;
-      st.x = st.x1 = u.x - fx * k.L;
-      st.y = st.y1 = u.y - fy * k.L;
-      st.z = z;
-      st.life = k.trail / 30;
-      st.w = k.w;
-      st.size = k.L;
-      st.a = k.W;
-      st.u = u;
-    }
-  }
-}
-
-const _k = { w: 0, L: 0, W: 0 };
-// Once a frame, after the ships: the light pieces.
+// Once a frame, after the ships: what is left behind, and every line drawn this frame.
 export function endHyperFx(sp, bolts, lit, cam, scene = null) {
   endSlip(sp, bolts, lit, scene);
+  if (!streaks) return;
+  if (scene && streaks.mesh.parent !== scene) scene.add(streaks.mesh);
   for (let i = 0; i < used; i++) {
     const b = bits[i],
+      J = b.J,
       e = b.age / b.life;
-    if (b.kind === 0) {
-      const d = dist(cam, b.x, b.y, b.z);
-      sp.add(b.x, b.y, b.z, Math.max(d * PX * 1.5, b.size * (1 + e)), 0.45, 0.68, 1, b.a * (1 - e) ** 1.6);
-    } else {
-      _k.w = b.w;
-      _k.L = b.size;
-      _k.W = b.a;
-      if (b.kind === 1) drawFlash(sp, lit, cam, b.x, b.y, b.z, b.fx, b.fy, _k, e, 1);
-      else drawStreak(bolts, cam, b.x, b.y, b.x1, b.y1, b.z, _k, b.u ? 1 : (1 - e) ** 1.5);
+    if (!J) continue;
+    if (b.gone) {
+      // It goes on out of sight: its lines for a moment, and its engines' light until that is a point and goes out.
+      const run = J.speed * 30 * b.age,
+        x = b.x + J.fx * run,
+        y = b.y + J.fy * run,
+        long = J.speed * SHUTTER,
+        d = dist(cam, x, y, b.z),
+        [r, g, bl] = J.engines?.tint || [0.5, 0.72, 1];
+      if (e < 0.4 && J.hull) smearHull(J, J.hull, x, y, b.z, long, 1.5, 0.5 * (1 - e / 0.4), cam);
+      if (J.engines) smearEngines(J, J.engines, sp, x, y, b.z, long, 1.5, (1 - e) ** 2, 0, cam);
+      sp.add(x, y, b.z, Math.max(d * PX * 3, J.W * 0.35), r, g, bl, 0.9 * (1 - e));
+      continue;
+    }
+    // The threads: thin, along the way it went, brightest where the ship was last.
+    const wx = b.x1 - b.x,
+      wy = b.y1 - b.y,
+      P = J.hull;
+    if (!P || Math.hypot(wx, wy) < J.L) continue;
+    const a = 0.75 * (1 - e) ** 1.7,
+      n = Math.min(16, Math.round(J.brake / 2));
+    for (let j = 0; j < n; j++) {
+      const q = j * 6,
+        ly = P.at[q + 1] * P.scale;
+      streaks.add(b.x - J.fy * ly, b.y + J.fx * ly, b.z + P.at[q + 2] * P.scale, wx, wy, 0, J.W * 0.012, 0.3, 0.6, 1, a * (0.5 + 0.5 * ((j * 0.618) % 1)), 0, 0.7, 0.0009);
     }
   }
+  streaks.end();
 }
 
-// How much brighter a departing ship's engines burn: 0 until it begins to go, rising to its leap.
+// How much brighter a departing ship's engines burn: 0 until it begins to go, rising to its leap (whose own light is
+// drawn here, with the hull).
 export function engineFlare(u) {
   const h = u.hyper;
-  if (!h || !h.out || slipOf(u)) return 0;
+  if (!h || !h.out || slipOf(u) || h.f - SHOW < (jumps.get(h)?.brake || 0)) return 0;
   return clamp01((150 - h.f) / 105) ** 1.5;
 }
 
-// For tests: how many light pieces there are.
+// For tests: how many things are left behind, and how many lines were drawn last.
 export const hyperFxCount = () => used;
+export const hyperLineCount = () => streaks?.count || 0;

@@ -1,7 +1,7 @@
 // How a mod's craft and their lights look in the Starfighter modes (ours). A mod's models are made for a camera far
 // above them: at a pilot's distance some lights are larger than the craft that carries them, and some hulls are lit to
 // plain white. A source (sffactions.js) says how much smaller an effect is drawn there (effectScale), and how a craft's
-// hull is toned and what color its engines burn (craftLooks: by model file, { tone, glow, engine }).
+// hull is toned and what color its engines burn (craftLooks: by model file, { tone, fill, glow, engine }).
 import { SF_SOURCES, sfSource } from './sffactions.js';
 
 const model = type => type?.str('Space_Model_Name') || '';
@@ -17,7 +17,8 @@ export function craftLook(type) {
   return type._sfLook;
 }
 
-// Tones a craft's hull: `tone` is the share of the light its plates return, `glow` the share of their own light.
+// Tones a craft's hull: `tone` is the share of the light its plates return, `fill` the share of the map's softer fill
+// lights (as `tone` if not given), `glow` the share of their own light.
 // Materials are shared by the craft of a model, so each is marked as it is done. The craft's model, and the mod's own
 // shader on it, can come after the craft itself, so a craft is looked at again until the shader is there.
 const toned = new WeakSet();
@@ -37,7 +38,11 @@ export function toneCraft(u) {
       else if (!U.diffuse?.value?.isColor || !U.emissive) continue;
       if (toned.has(U)) continue;
       toned.add(U);
-      if (U.lightScale) U.lightScale.value.set(look.tone, look.tone, look.tone, 1);
+      if (U.lightScale) {
+        U.lightScale.value.set(look.tone, look.tone, look.tone, 1);
+        // (its light scale is for the sun alone: the fill lights, all that reach a hull with the sun ahead of it, are toned apart)
+        U.sw_vc?.state?.toneFill(look.fill ?? look.tone);
+      }
       else {
         U.diffuse.value.multiplyScalar(look.tone);
         U.emissive.value.multiplyScalar(look.glow ?? 1);

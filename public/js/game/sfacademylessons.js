@@ -423,7 +423,7 @@ export const PART_LESSONS = {
     {
       id: 'heroes',
       title: 'HEROES AND VILLAINS',
-      text: c => `YOU ARE FLYING ${c.mode.academyCraftName()} · ${c.mode.academyHeroHull()} TIMES A FIGHTER'S HULL`,
+      text: c => `YOUR CRAFT: ${c.mode.academyCraftName()} · ${c.mode.academyHeroHull()} TIMES A FIGHTER'S HULL`,
       wait: 7
     },
     {

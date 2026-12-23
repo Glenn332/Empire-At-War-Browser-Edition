@@ -105,6 +105,20 @@ const CRAFT_SIZE_M = {
   underworld_black_sun_skipray: [25, 'y'],
   neutral_mandalorian_starviper: [21, 'z'],
   neutral_mandalorian_starviper_black: [21, 'z'],
+  // Clone Wars Holdout Factions (over Remake 4.0)
+  rep_v19: [6, 'y'],
+  rep_z95_headhunter: [11.8, 'y'],
+  rep_z95_headhunter_reaper: [11.8, 'y'],
+  'neutral_republic_delta-7': [8, 'y'],
+  rep_ywing_proto: [23.4, 'y'],
+  neutral_republic_solomahal_quadstar: [40, 'y'], // * (as much larger than the mod's Hound's Tooth as its model)
+  neutral_cis_vulture_droid: [6.96, 'y'],
+  neutral_cis_hyena_droid: [12.5, 'y'],
+  neutral_cis_tri_fighter: [5.4, 'y'],
+  neutral_cis_belbullab: [6.71, 'y'],
+  neutral_cis_hmp_gunship: [12.3, 'y'],
+  'cis_porax-38': [12.7, 'y'],
+  nv_xanadu_blood: [12.7, 'y'],
   // Star Wars Battlefront Commander GCW
   rev_z95_headhunter: [11.8, 'y'],
   rv_e_wing: [11.2, 'y'],

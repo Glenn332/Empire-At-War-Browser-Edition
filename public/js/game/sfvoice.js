@@ -1,22 +1,95 @@
 // Voices in the Starfighter modes where a game's own data leaves one out or gets it wrong. Sound only: nothing here is
 // part of the simulation.
 
-import { db } from '../gamedata.js';
-import { SF_SOURCES, sfIdentity, sfSource } from './sffactions.js';
+import { ObjType, db } from '../gamedata.js';
+import { SF_SOURCES, sfIdentity, sfOwn, sfSource } from './sffactions.js';
 import { weaponFireSound } from './weaponswap.js';
 
-const FOTR = '1976399102';
+const FOTR = '1976399102',
+  HR = '1886416517';
 
 // A craft with no voice of its own speaks with another craft's, by source and type name (a squadron or its craft).
 const VOICE_OF = {
   [FOTR]: { VULPUS_SQUADRON_MP: 'Belbullab24', GINIVEX_VULPUS_ESCORT: 'Belbullab24' }
 };
 
+// Sounds of the base game the Starfighter modes play that a mod may not have (Humanity's Retaliation has a sound list of
+// its own): the base game's recordings, which every mod can reach, how loud, how far heard, and how many at once.
+const BASE = {
+  SFX_ASTEROID_DETONATION: [['EXP_Asteroid_Ship_1.wav', 'EXP_Asteroid_Ship_2.wav', 'EXP_Asteroid_Ship_3.wav'], 55, 300, 4],
+  SFX_SHIELD_ABSORB_DETONATION: [['EXP_Shield_Absorb_1.wav', 'EXP_Shield_Absorb_2.wav', 'EXP_Shield_Absorb_3.wav'], 100, 1000, 2],
+  SFX_MAGNEPULSE_DETONATION: [['EXP_Magnepulse_Detonate_3.wav'], 100, 1000, 2],
+  SFX_BOMB_BEEP: [['EXP_Bomb_Beep.wav'], 40, 1000, 2],
+  SFX_PROTON_TORPEDO_DETONATION: [['Explosion_Proton_Torpedo.wav'], 80, 750, 3],
+  SFX_SMALL_DAMAGE_DETONATION: [['EXP_Small_Damage_1.wav', 'EXP_Small_Damage_2.wav', 'EXP_Small_Damage_3.wav'], 35, 200, 4],
+  UNIT_TORPEDO_FIRE: [['GUN_Proton_1.wav'], 75, 300, 3],
+  UNIT_MISSILE_FIRE: [['GUN_Missile_1.wav', 'GUN_Missile_3.wav'], 75, 300, 3],
+  UNIT_TURBO_FIRE: [['GUN_Turbo_1.wav', 'GUN_Turbo_2.wav'], 75, 300, 3],
+  UNIT_ANTI_AIR_EXPLOSION_SFX: [['EXP_Anti_Air_2.wav'], 80, 750, 3],
+  UNIT_HARDPOINT_SHIELDS_DEATH: [['EXP_HP_SHIELDS_1.wav'], 100, 1000, 2],
+  UNIT_HARDPOINT_BAY_DEATH: [['EXP_HP_BAY_1.wav'], 100, 1000, 2],
+  UNIT_HARDPOINT_ENGINES_DEATH: [['EXP_HP_ENGINES_1.wav'], 100, 1000, 2]
+};
+const at = (...files) => files.map(f => f + '.wav');
+// Sounds a mod names but has no recording of, by source: [which events, another event of its own or a row of BASE's kind].
+// (tools/test-sf-weapon-sounds.mjs finds them.)
+const SILENT = {
+  // (emptied: its ships' shields take hits in silence, but a pilot has to hear their own)
+  1770851727: [
+    [/^SFX_SHIELD_ABSORB_DETONATION$/, BASE.SFX_SHIELD_ABSORB_DETONATION],
+    [/^UNIT_ION_FIRE_SUPER_HEAVY$/, 'Unit_Ion_Fire_Heavy'],
+    // (turned down to a tenth for its commanders: the torpedoes' lock tone, which a pilot has to hear)
+    [/^GUI_TOGGLE_ROCKET_ATTACK_ON$/, [at('GUI_Toggle_8'), 100, 400, 3]],
+    // (hardpoints' ends its version 5.0 names and does not have)
+    [/^CORVETTE_SPACE_EXPLOSION_/, 'Unit_Corvette_Death_SFX'],
+    [/^HARDPOINT_SPACE_EXPLOSION_/, 'Unit_Hardpoint_Turbo_Laser_Death']
+  ],
+  // (named without their .wav)
+  [HR]: [
+    [/^UNIT_(CRUISER|CORVETTE)_DEATH_SFX$/, 'Unit_UNSC_Frigate_Death'],
+    // (its Seraph's fuel rod cannon)
+    [/^SFX_GRENADE_DETONATION$/, 'SFX_Fuel_Rod_Death']
+  ],
+  // (its X-wing's guns, its TIEs' deaths, its turbolasers' hits: a whole set of sounds it names and does not have)
+  2712013423: [
+    [/^TIE_SPACE_EXPLOSION/, [at('EXP_TIE_Fighter_1', 'EXP_TIE_Fighter_2', 'EXP_Tie_Fighter_3'), 80, 750, 3]],
+    [/^([A-Z]_)?WING_SPACE_EXPLOSION/, [at('EXP_A_Wing_1', 'EXP_A_Wing_2', 'EXP_Rebel_Fighter_3'), 80, 750, 3]],
+    [/^DETONATION_SPACE_\w*TURBOLASER/, 'SFX_Small_Damage_Detonation'],
+    [/^DETONATION_SPACE_STARSHIP/, 'SFX_Concussion_Missile_Detonation'],
+    [/^[ENRU]_FIGHTER_\w*LASER/, [at('GUN_X_Wing_1'), 55, 300, 4]],
+    [/^[ENRU]_\w*TURBOLASER/, 'Unit_Turbo_Fire'],
+    [/^N_STARSHIP_\w*ION_\d/, 'Unit_Ion_Fire'],
+    [/^N_STARSHIP_\w*MISSILE/, 'Unit_Missile_Fire'],
+    [/^UNIT_HARDPOINT_VENATOR_DEATH$/, 'Unit_Hardpoint_Turbo_Laser_Death']
+  ]
+};
+const standIns = new Map(); // `source|event` -> what sfSound works out for it
+
+// The sound event to play for `name` in a Starfighter battle: itself, or what stands in for it. (Audio.play asks, by its
+// standIn, which only a Starfighter battle sets: the RTS plays a mod as it is.)
+export function sfSound(name) {
+  const k = String(name || '').trim().toUpperCase(),
+    id = sfSource() + '|' + k;
+  let to = standIns.get(id);
+  if (to === undefined) standIns.set(id, (to = sfOwn(SILENT)?.find(([re]) => re.test(k))?.[1] || (BASE[k] && !db.sfx.has(k) ? BASE[k] : null)));
+  if (!to) return name;
+  if (typeof to === 'string') return to;
+  const key = 'SF_' + k;
+  if (!db.sfx.has(key)) {
+    const [files, volume, reach, most] = to,
+      ev = new ObjType('SFXEvent', key);
+    for (const [t, v] of Object.entries({ samples: files.join(' '), is_3d: 'Yes', min_volume: volume, max_volume: volume, volume_saturation_distance: reach, max_instances: most }))
+      ev.props.set(t, [String(v)]);
+    db.sfx.set(key, ev);
+  }
+  return key;
+}
+
 // A craft's voice line for `tag` (SFXEvent_Select and the like), or another's that stands in for it. '' for none.
 export function craftVoice(type, tag) {
   const own = type?.str?.(tag);
   if (own) return own;
-  const other = VOICE_OF[sfSource()]?.[String(type?.name || '').toUpperCase()];
+  const other = sfOwn(VOICE_OF)?.[String(type?.name || '').toUpperCase()];
   return (other && db.type(other)?.str(tag)) || '';
 }
 
@@ -29,9 +102,9 @@ export function sfGunSound(name, proj = null) {
   // (the base game's TIE Defender fires its ion cannon with a torpedo's sound)
   if (proj && /ION_CANNON/i.test(proj.name) && /TORPEDO/i.test(own) && db.sfx.get('UNIT_ION_FIRE')) own = 'Unit_Ion_Fire';
   if (own && db.sfx.get(own.trim().toUpperCase())) return own;
-  const table = proj && SF_SOURCES[sfSource()]?.gunSounds;
-  return (table && table.find(([re]) => re.test(proj.name))?.[1]) || own;
+  return sourceSound(proj) || own;
 }
+const sourceSound = proj => (proj && SF_SOURCES[sfSource()]?.gunSounds?.find(([re]) => re.test(proj.name))?.[1]) || '';
 
 // The sound of a torpedo, missile, rocket or bomb of `proj`, fired by a craft of `type` from its hardpoint `hp` if it is
 // one of its own. Never a gun's: most craft get theirs from the Starfighter modes, not their type, whose own
@@ -56,7 +129,7 @@ function gunSoundOf(name) {
 
 // The sound of a ship's hardpoint gun `hp` (its type `type`): its own, or, where it names none or one the game does not
 // have (the Remake's Assault Frigate's lasers), that of another gun of its kind: the ship's own others
-// first, then the game's that fire the same shot, then the most common for the kind. A helper that only aims stays silent.
+// first, then the game's that fire the same shot, then the most common for the kind, then its source's gunSounds. A helper that only aims stays silent.
 const KINDS = [
   [/(^|_)ION(_|$)/i, /_ION_/i],
   [/TORPEDO/i, /TORPEDO/i],
@@ -74,7 +147,7 @@ export function sfShipSound(type, hp) {
   if (heard(own) && (heard(hp.fireSfx) || THROWN.test(own) === THROWN.test(hp.proj.name))) return own;
   const key = type.name + '|' + hp.proj.name;
   let s = shipSounds.get(key);
-  if (s === undefined) shipSounds.set(key, (s = standIn(type, hp.proj.name) || own || ''));
+  if (s === undefined) shipSounds.set(key, (s = standIn(type, hp.proj.name) || sourceSound(hp.proj) || own || ''));
   return s;
 }
 function standIn(type, proj) {
@@ -118,6 +191,13 @@ const FRIGATE = 120; // half the length of a ship heard as the sound was made
 export function sfGunPitch(ship, name) {
   if (!ship || ship.isFighter || !(ship.hitA > 0) || !SHARED.test(String(name || '').trim())) return 1;
   return Math.max(0.7, Math.min(1.12, 1 - Math.log2(ship.hitA / FRIGATE) * 0.09));
+}
+
+// How a ship's jump in or out of hyperspace sounds, by its length: a fighter's as the game has it, a Star Destroyer's a
+// quarter deeper and heard three times as far.
+export function hyperVoice(ship) {
+  const k = Math.max(1, (ship.hitA || 0) / 11);
+  return { pitch: k ** -0.06, reach: Math.min(6, k ** 0.25) };
 }
 
 // A side's own lines for winning and losing, by identity, where its faction borrows another side's announcer.

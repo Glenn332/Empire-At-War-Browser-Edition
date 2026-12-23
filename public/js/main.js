@@ -2383,6 +2383,14 @@ class Game {
     if (!dlg) return;
     this.chatDlg = dlg;
     this.spectatorView?.placeChat(dlg);
+    // (a starfighter battle has its bar at the top: the box goes under that, and the messages under the box)
+    const messages = document.getElementById('messages'),
+      bar = (this.world?.starfighterMode && this.ui?.battlefrontHud?.messagesTop) || 0,
+      at = dlg.el.getBoundingClientRect();
+    if (bar > at.top) {
+      dlg.el.style.translate = `0 ${bar - at.top}px`;
+      if (messages) messages.style.marginTop = at.height + 'px';
+    }
     let team = !!this.chatTeam;
     dlg.check('IDC_TEAM_MEMBERS_ONLY', team, v => {
       team = this.chatTeam = v;
@@ -2392,6 +2400,7 @@ class Game {
     const close = () => {
       dlg.close();
       this.chatDlg = null;
+      if (messages) messages.style.marginTop = '';
     };
     if (!box) {
       close();

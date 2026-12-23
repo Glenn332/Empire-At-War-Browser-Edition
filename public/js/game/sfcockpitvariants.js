@@ -85,12 +85,31 @@ const CRAFT = {
 
   // Empire at War Remake 4.0
   ROGUE_1: 'rebel_xwing',
+  ROGUE_2: 'rebel_xwing', // (leads the squadron in Remake 3.5 and 5.0)
+  ROGUE_1_MP: 'rebel_xwing',
+  ROGUE_2_MP: 'rebel_xwing',
   'E-WING': 'rebel_xwing',
   CUTLASS: 'rebel_ywing',
   RIHKXYRK: 'zann_pirate',
   HULLCRACKER: 'rebel_z95',
   TIE_SCIMITAR: 'tie_bomber',
   TIE_HUNTER: 'tie_interceptor',
+
+  // Clone Wars Holdout Factions (over Remake 4.0)
+  'V-19': 'gen_republic',
+  DELTA_7_STARFIGHTER: 'gen_republic',
+  J45_SABRE: 'gen_republic',
+  HULLCRACKER_REP: 'rebel_z95',
+  REAPER_SQUADRON_FIGHTER: 'rebel_z95',
+  REAPER_SQUADRON_WHISPER: 'rebel_z95',
+  SOLOMAHAL_QUADSTAR_MP: 'gen_veteran',
+  BELBULLAB_22: 'gen_separatist',
+  BELBULLAB_24: 'gen_separatist',
+  ROGUE_CLASS: 'gen_separatist',
+  LOSS_FIGHTER_MP: 'gen_separatist',
+  HMP_GUNSHIP: 'gen_droid',
+  VENTRESS_FANBLADE_MP: 'gen_separatist',
+  XANADU_BLOOD_CW_MP: 'gen_separatist', // a Rogue-class too
 
   // Imperial remnants
   PREYBIRD: 'gen_veteran',
@@ -165,6 +184,7 @@ const CRAFT = {
   N_KIHRAXZ_B: 'zann_pirate',
   U_SCURRG: 'zann_pirate',
   U_STARVIPER: 'zann_starviper',
+  XIZOR_VIRAGO: 'zann_starviper',
   XIZOR_STAR_VIPER: 'zann_starviper',
   U_SKIPRAY: 'zann_skipray',
   U_RIHKXYRK: 'zann_pirate'

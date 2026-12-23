@@ -486,6 +486,7 @@ export class Instances {
       // the shadow pass places a static unit's parts from its current matrix and their offsets (see updateShadows)
       u.instStatic = !whole;
       _sphere.center.set(u.x, u.y, u.z || 0);
+      if (u.hyperOff) _sphere.center.copy(obj.position); // (drawn away from where it is: sfhyperfx.js)
       _sphere.radius = Math.max((u.visualRadius || 50) * 2.5, u.fxReach);
       const inView = _frustum.intersectsSphere(_sphere);
       const castsShadow = !!u.casters && castsShadowInView(u);

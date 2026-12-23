@@ -86,4 +86,14 @@ assert.equal(played, 2, 'a kill is always heard');
 SF_PREFS.hitSound = 0;
 hits.play('kill', 9000);
 assert.equal(played, 2, 'off is silent');
+// They go through the game's own volume, not straight to the speakers.
+SF_PREFS.hitSound = 0.5;
+const into = [],
+  master = {};
+new HitSound({
+  sfxVolume: 1,
+  master,
+  ctx: { state: 'running', currentTime: 0, destination: {}, createOscillator: node, createGain: () => ({ ...node(), connect: to => into.push(to) }) }
+}).play('hull', 20000);
+assert.deepEqual([into.length, into[0] === master], [1, true]);
 console.log('ok');

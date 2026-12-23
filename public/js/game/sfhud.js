@@ -6,7 +6,7 @@ import { HEAT } from './sfheat.js';
 import { displayName, seconds } from './sfnotices.js';
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { leadShown, playerLeadPoint, playerMissileLeadPoint, showsMissileLead } from './sfdogfightai.js';
-import { drawIonView } from './sfion.js';
+import { drawIonView, shieldsJammed } from './sfion.js';
 import { drawFit, drawRow, fitText } from './hudtext.js';
 import { drawTopBar, topBarKey } from './sftopbar.js';
 import { keysText } from './keybinds.js';
@@ -16,6 +16,7 @@ import { HARDCORE } from './sfhardcore.js';
 import { MISSILE_LEAD } from './sfcockpitscopes.js';
 import { drawHealthTicks, drawTailMark } from './sfreticle.js';
 import { AT_SLACK, shownAt } from './unitposes.js';
+import { panelAt } from './sfpanels.js';
 
 const _v = new THREE.Vector3();
 const _proj = new THREE.Vector3();
@@ -61,9 +62,23 @@ function drawBigMark(ctx, p, obj, d, u) {
   ctx.restore();
 }
 
+// The last place on the way from the middle of the view to `x`, `y` that is `room` short of the cockpit's panels: where an
+// arrow at the screen's edge goes in the cockpit, whose instruments fill the bottom of the view.
+function clearOfPanel(overPanel, cx, cy, x, y, room) {
+  if (!overPanel) return [x, y];
+  const far = Math.hypot(x - cx, y - cy),
+    step = 12,
+    dx = (x - cx) / far,
+    dy = (y - cy) / far;
+  for (let d = step; d < far; d += step)
+    if (overPanel(cx + dx * d, cy + dy * d)) return [cx + dx * Math.max(0, d - room), cy + dy * Math.max(0, d - room)];
+  return [x, y];
+}
+
 // A marker off the screen or behind (sf.objectives `edge`): an arrow at the screen's edge, toward where to turn, with
 // its name and distance beside it.
-function drawEdgeMark(ctx, camera, obj, d, w, h, top, u) {
+// `drawn`: the marks already at the edge this frame, which this one keeps clear of.
+function drawEdgeMark(ctx, camera, obj, d, w, h, top, u, overPanel, drawn) {
   _v.set(obj.x, obj.y, obj.z || 0).applyMatrix4(camera.matrixWorldInverse);
   let dx = _v.x,
     dy = -_v.y;
@@ -76,10 +91,15 @@ function drawEdgeMark(ctx, camera, obj, d, w, h, top, u) {
     hw = w / 2 - m,
     hh = (h - top) / 2 - m,
     t = Math.min(Math.abs(dx) > 1e-6 ? hw / Math.abs(dx) : Infinity, Math.abs(dy) > 1e-6 ? hh / Math.abs(dy) : Infinity),
-    x = cx + dx * t,
-    y = cy + dy * t,
+    [ex, ey] = clearOfPanel(overPanel, w / 2, h / 2, cx + dx * t, cy + dy * t, 46 * u),
     a = Math.atan2(dy, dx),
-    s = 15 * u;
+    s = 15 * u,
+    // (along the edge it is at: down a side, or across the top or bottom)
+    [ax, ay, step] = Math.abs(ex - cx) > hw - 2 ? [0, ey > cy ? -1 : 1, 36 * u] : [ex > cx ? -1 : 1, 0, 120 * u];
+  let x = ex,
+    y = ey;
+  while (drawn.some(m => Math.abs(m[0] - x) < 118 * u && Math.abs(m[1] - y) < 34 * u)) (x += ax * step), (y += ay * step);
+  drawn.push([x, y]);
   ctx.save();
   ctx.fillStyle = ctx.strokeStyle = obj.color || '#ffd87a';
   ctx.shadowColor = 'rgba(0,0,0,.8)';
@@ -409,6 +429,7 @@ export class BattlefrontHUD {
       st.textContent = `#hud > :not(#minimap):not(#messages) { transition: opacity 0.38s ease; }
 body.sbf-flight #hud > :not(#minimap):not(#messages) { opacity: 0 !important; pointer-events: none !important; }
 body.sbf-flight #messages { top: var(--sf-messages-top, calc(var(--unit) * 44)); }
+body.sbf-flight #minimap { width: min(222px, 20.6vh); height: min(222px, 20.6vh); }
 body.sbf-hud-hidden #minimap, body.sbf-hud-hidden #messages, body.sbf-hud-hidden .chase-reticle { opacity: 0 !important; pointer-events: none !important; }
 .sbf-hud { transition: opacity 0.38s ease; }
 body.sbf-cinematic #hud > *, body.sbf-cinematic #buildTag, body.sbf-cinematic .objective-panel, body.sbf-cinematic #view canvas.overlay,
@@ -525,6 +546,9 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
       ctx.fillRect(0, 0, width, height);
     }
     const uiScale = Math.min(2.2, Math.max(0.84, height / 920));
+    // (in the cockpit, no marker is drawn over the instrument panels: sfpanels.js)
+    const pit = cockpitBlend > 0.9 && camera ? state.cockpitView : null,
+      overPanel = pit ? (x, y) => panelAt(pit, camera, x / width, y / height) : null;
     // Sensors & comms stay offline inside the hyperspace tunnel until the ship fully reverts to realspace
     const inHyperspace = !!(fighter && fighter.hyper);
     const hideSensors = !!(hideHud || inHyperspace);
@@ -951,7 +975,7 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
         const bw = 300 * uiScale,
           bh = 30 * uiScale,
           bx = cx - bw * 0.5,
-          by = cy - 118 * uiScale;
+          by = cy - (state.incomingMissile ? 156 : 118) * uiScale; // (above an incoming missile's warning)
         ctx.save();
         ctx.fillStyle = 'rgba(70, 44, 6, 0.78)';
         ctx.fillRect(bx, by, bw, bh);
@@ -970,7 +994,7 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
         const bw = 340 * uiScale;
         const bh = 38 * uiScale;
         const bx = cx - bw * 0.5;
-        const by = cy - 118 * uiScale;
+        const by = cy - (state.incomingMissile ? 164 : 118) * uiScale;
         ctx.save();
         ctx.fillStyle = `rgba(110, 12, 12, ${(0.88 * pulse).toFixed(2)})`;
         ctx.fillRect(bx, by, bw, bh);
@@ -1183,12 +1207,13 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
         if (!inHyperspace && camera && sf.objectives?.length) {
           ctx.font = `bold ${Math.round(9 * uiScale)}px ${FONT_MONO}`;
           ctx.textAlign = 'center';
+          const atEdge = [];
           for (const obj of sf.objectives) {
             const p = projectPoint(camera, obj.x, obj.y, obj.z || 0, width, height);
             const d = Math.round(Math.hypot(obj.x - fighter.x, obj.y - fighter.y, (obj.z || 0) - (fighter.z || 0)));
             const top = bar.bottom + 24 * uiScale;
-            if (!p || p.x < 24 || p.x > width - 24 || p.y < top || p.y > height - 24) {
-              if (obj.edge) drawEdgeMark(ctx, camera, obj, d, width, height, top, uiScale);
+            if (!p || p.x < 24 || p.x > width - 24 || p.y < top || p.y > height - 24 || overPanel?.(p.x, p.y)) {
+              if (obj.edge) drawEdgeMark(ctx, camera, obj, d, width, height, top, uiScale, overPanel, atEdge);
               continue;
             }
             ctx.strokeStyle = obj.color || '#ffd87a';
@@ -1199,7 +1224,8 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
             }
             ctx.lineWidth = 1.4;
             ctx.strokeRect(p.x - 6 * uiScale, p.y - 6 * uiScale, 12 * uiScale, 12 * uiScale);
-            ctx.fillText(`${obj.label} ${d}m`, p.x, p.y - 10 * uiScale);
+            // (above a craft that is near, not across it)
+            ctx.fillText(`${obj.label} ${d}m`, p.x, p.y - Math.min(60, 10 + 7000 / Math.max(d, 1)) * uiScale);
           }
         }
 
@@ -1325,7 +1351,7 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
         if (u.dead || u === fighter || u === target || u.sfInvincible || u.sfSetPiece || u.player?.id < 0 || u.player?.team === myTeam) continue;
         if (world.viewerSees && !world.viewerSees(u)) continue;
         const p = projectPoint(camera, u.x, u.y, u.z || 0, width, height);
-        if (!p || p.x < 24 || p.x > width - 24 || p.y < 24 || p.y > height - 24) continue;
+        if (!p || p.x < 24 || p.x > width - 24 || p.y < 24 || p.y > height - 24 || overPanel?.(p.x, p.y)) continue;
         const dist = Math.round(Math.sqrt(d2));
         const nearK = 1 - Math.min(1, dist / 2600);
         const r = (u.isFighter ? 5.5 : 7.5) * uiScale;
@@ -1362,7 +1388,7 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
           d2 = dx * dx + dy * dy + dz * dz;
         if (d2 > NAME_RANGE * NAME_RANGE) continue;
         const p = projectPoint(camera, u.x, u.y, u.z || 0, width, height);
-        if (!p || p.x < 24 || p.x > width - 24 || p.y < 40 || p.y > height - 24) continue;
+        if (!p || p.x < 24 || p.x > width - 24 || p.y < 40 || p.y > height - 24 || overPanel?.(p.x, p.y)) continue;
         if ((p.x - cx) ** 2 + (p.y - cy) ** 2 < clear2) continue;
         if (!opened) {
           ctx.save();
@@ -1423,7 +1449,7 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
       const tp = projectPoint(camera, target.x, target.y, target.z || 0, width, height);
       const dist = Math.round(Math.hypot(target.x - fighter.x, target.y - fighter.y, (target.z || 0) - (fighter.z || 0)));
       const margin = 38;
-      const onScreen = !!(tp && tp.x >= margin && tp.x <= width - margin && tp.y >= margin && tp.y <= height - margin);
+      const onScreen = !!(tp && tp.x >= margin && tp.x <= width - margin && tp.y >= margin && tp.y <= height - margin && !overPanel?.(tp.x, tp.y + 14 * uiScale));
 
       if (onScreen) {
         const box = 22 * uiScale;
@@ -1460,9 +1486,10 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
           ? target.hardpoints.filter(h => h.alive && h.targetable && h.destroyable)
           : [];
         if (subHps.length > 0) {
+          const key = flightInput?.usingGamepad ? 'A' : keysText('FLIGHT_HARDPOINT');
           const subHint = targetHp && targetHp.alive
-            ? `SUB: ${String(targetHp.kind || targetHp.def?.name || 'SUBSYSTEM').replace(/_/g, ' ').toUpperCase().slice(0, 16)}  [Q / A]`
-            : `[Q / A] TARGET HARDPOINT (${subHps.length})`;
+            ? `SUB: ${String(targetHp.kind || targetHp.def?.name || 'SUBSYSTEM').replace(/_/g, ' ').toUpperCase().slice(0, 16)}  [${key}]`
+            : `[${key}] TARGET HARDPOINT (${subHps.length})`;
           ctx.font = `bold ${Math.round(9.5 * uiScale)}px ${FONT_MONO}`;
           const shw = ctx.measureText(subHint).width;
           ctx.fillStyle = 'rgba(8, 22, 34, 0.78)';
@@ -1519,10 +1546,11 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
           sy /= len;
         }
         const rx = width * 0.5 - 44 * uiScale;
-        const ry = height * 0.5 - 44 * uiScale;
+        // (upward it stops under the mode's bar)
+        const bar = state.sfMode && sy < 0 ? this.barLayer?.out : null;
+        const ry = height * 0.5 - (bar ? bar.bottom + 20 * uiScale : 44 * uiScale);
         const scale = Math.min(Math.abs(rx / (sx || 1e-4)), Math.abs(ry / (sy || 1e-4)));
-        const ax = cx + sx * scale;
-        const ay = cy + sy * scale;
+        const [ax, ay] = clearOfPanel(overPanel, cx, cy, cx + sx * scale, cy + sy * scale, 36 * uiScale);
         const ang = Math.atan2(sy, sx);
         ctx.save();
         ctx.translate(ax, ay);
@@ -1553,7 +1581,7 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
           if (!h.alive || !h.targetable || !h.destroyable || h === targetHp || typeof h.worldPos !== 'function') continue;
           h.worldPos(_hpPos);
           const hpP = projectPoint(camera, _hpPos.x, _hpPos.y, _hpPos.z || 0, width, height);
-          if (!hpP || hpP.x < 16 || hpP.x > width - 16 || hpP.y < 16 || hpP.y > height - 16) continue;
+          if (!hpP || hpP.x < 16 || hpP.x > width - 16 || hpP.y < 16 || hpP.y > height - 16 || overPanel?.(hpP.x, hpP.y)) continue;
           const r = 4.5 * uiScale;
           ctx.strokeStyle = 'rgba(242, 201, 107, 0.55)';
           ctx.lineWidth = 1.2;
@@ -1571,7 +1599,7 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
       if (targetHp && targetHp.alive && typeof targetHp.worldPos === 'function') {
         targetHp.worldPos(_hpPos);
         const hpP = projectPoint(camera, _hpPos.x, _hpPos.y, _hpPos.z || 0, width, height);
-        if (hpP && hpP.x > 16 && hpP.x < width - 16 && hpP.y > 16 && hpP.y < height - 16) {
+        if (hpP && hpP.x > 16 && hpP.x < width - 16 && hpP.y > 16 && hpP.y < height - 16 && !overPanel?.(hpP.x, hpP.y)) {
           const hb = 11 * uiScale;
           ctx.save();
           ctx.strokeStyle = '#5cf2ff';
@@ -1621,7 +1649,7 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
       // Velocity lead pip (the cockpits' targeting computers show the same point), once the target is nearly in reach
       playerLeadPoint(fighter, target, targetHp, _lead);
       const lp = tp && !state.hardcore && leadShown(fighter, target) ? projectPoint(camera, _lead.x, _lead.y, _lead.z, width, height) : null;
-      if (lp) {
+      if (lp && !overPanel?.(lp.x, lp.y)) {
         if (this.smoothLeadTargetId !== target.id || this.smoothLeadX === null) {
           this.smoothLeadTargetId = target.id;
           this.smoothLeadX = lp.x;
@@ -1651,7 +1679,7 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
       // Missile lead marker: where a concussion missile meets the target, for a craft with missiles left (a diamond, in
       // its own colour; Hardcore leaves it to the cockpit screens)
       const mp = tp && !state.hardcore && showsMissileLead(state) && leadShown(fighter, target, true) ? projectPoint(camera, ...xyz(playerMissileLeadPoint(fighter, target, targetHp, _missileLead)), width, height) : null;
-      if (mp) {
+      if (mp && !overPanel?.(mp.x, mp.y)) {
         if (this.smoothMissileId !== target.id || this.smoothMissileX == null) {
           this.smoothMissileId = target.id;
           this.smoothMissileX = mp.x;
@@ -1689,7 +1717,7 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
       const rad = 58 * uiScale;
       const rcx = width - padEdge - cardW * uiScale - rad - 16 * uiScale;
       const rcy = height - padEdge - rad - 6 * uiScale;
-      const shJammed = !!fighter.inIon;
+      const shJammed = shieldsJammed(fighter);
       if (this.nameType !== fighter.type) {
         this.nameType = fighter.type;
         this.nameText = displayName(fighter.type, 'STARFIGHTER');

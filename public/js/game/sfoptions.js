@@ -21,6 +21,26 @@ const mapGroup = below => ({
 // The Map ticks that are on, for the lobby's list of the battle's settings.
 export const sfMapSummary = st => MAP_TICKS.filter(([, key]) => st?.[key] ?? SF_OPTION_DEFAULTS[key]).map(([, , label]) => label).join(' · ') || 'Nothing';
 
+// Escape presses a set-up screen's own way out, as it goes back in the menus before it; not while anything is open over it.
+export function escapeLeaves(dlg, id) {
+  const key = e => {
+    if (!dlg.veil.isConnected) return removeEventListener('keydown', key, true);
+    if (e.code !== 'Escape' || dlg.veil.style.display === 'none' || [...document.querySelectorAll('.dlg-veil')].pop() !== dlg.veil) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const drop = [...dlg.veil.querySelectorAll('.dlg-drop')].find(d => !d.hidden);
+    if (drop) drop.hidden = true;
+    else dlg.ctl(id)?.click();
+  };
+  addEventListener('keydown', key, true);
+}
+
+// Sets the title of a screen shared with the other modes. (Remake's have it under another id.)
+export function setTitle(dlg, text) {
+  for (const id of ['IDC_INTERNET_DIALOG_HEADER', 'IDC_STATIC_HEADER'])
+    if (dlg.def.controls.some(c => c.id === id)) return dlg.setText(id, text);
+}
+
 // What a mode offers, as titled groups of ticks: `on` reads a tick from the lobby's settings, `pick` sets it there. In a
 // group with `one` a single tick is on at a time. A group with `below` stands under the one before it in the window.
 export function sfOptionGroups(kind, { multiplayer = false } = {}) {
@@ -143,6 +163,14 @@ export function sfSetupOptions(st, kind, attackerTeam = 0) {
   };
 }
 
+// A mod's own label colour can be too dark to read as a heading on its window (Galactic Civil War's dark grey on blue):
+// a light one instead then.
+function keepReadable(el) {
+  const colours = `${el.style.backgroundImage} ${el.style.color}`.match(/rgb\([^)]*\)/g) || [];
+  if (!colours.length || colours.some(c => Math.max(...c.match(/\d+/g).map(Number)) > 140)) return;
+  Object.assign(el.style, { backgroundImage: 'none', color: '#c9d2e6' });
+}
+
 // The window, over the plain skirmish's own: true once accepted, false if it was cancelled.
 export async function sfAdvancedOptions(st, kind, { multiplayer = false } = {}) {
   const groups = sfOptionGroups(kind, { multiplayer });
@@ -182,6 +210,7 @@ export async function sfAdvancedOptions(st, kind, { multiplayer = false } = {}) 
     const head = dlg.clone(label, title, x, top);
     if (head) head.style.textAlign = 'left';
     dlg.setText(title, group.title);
+    if (head) keepReadable(head);
     group.ticks.forEach((t, i) => {
       const id = `IDC_SF_TICK_${g}_${i}`,
         el = dlg.clone('IDC_ALLOW_HEROES', id, x, top + gap + pitch * i);
@@ -215,6 +244,7 @@ export async function sfAdvancedOptions(st, kind, { multiplayer = false } = {}) 
   ])
     dlg.show(id, false);
   if (label === 'IDC_STATIC') for (const el of dlg.el.querySelectorAll('[data-id="IDC_STATIC"]')) el.hidden = true;
+  escapeLeaves(dlg, 'IDC_CANCEL_BUTTON');
   return new Promise(done => {
     dlg.on('IDC_BUTTON_ACCEPT', () => {
       dlg.close();

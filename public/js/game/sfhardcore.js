@@ -9,7 +9,7 @@
 // The host's choice of AI difficulty turns it on, so a joined page knows it from the battle's players.
 import { opponentDifficulty } from './sfdifficulty.js';
 import { boostClassOf } from './sfdefs.js';
-import { sfSource } from './sffactions.js';
+import { sfOwn } from './sffactions.js';
 
 export const HARDCORE = { hits: 3.5, bomberHits: 5, crashKill: 0.5, radar: 1100 };
 
@@ -17,7 +17,7 @@ const MODES = new Set(['flash_action', 'bf2_fleet_battle', 'deep_strike']);
 
 // Hardcore's name in the AI lists: a mod that names its own levels has one in its style.
 const NAMES = { 1770851727: 'AI on Glitterstim' };
-export const hardcoreLabel = () => NAMES[sfSource()] || 'Hardcore AI';
+export const hardcoreLabel = () => sfOwn(NAMES) || 'Hardcore AI';
 
 // Whether `world`'s battle is played on Hardcore.
 export function hardcoreOn(world) {

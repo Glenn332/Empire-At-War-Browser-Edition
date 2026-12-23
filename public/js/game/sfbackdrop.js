@@ -552,8 +552,11 @@ export class SfBackdrop {
           back = length => Math.max(0, head - length / d);
         // (the guns' own light, as the heavy ones fire)
         if ((kind === 'mac' || kind === 'torpedo' || kind === 'beam') && age < 0.3) this.glows.add(x, y, z, 260 * hk * (1 - age / 0.3), plasma ? tint[0] : 1, plasma ? tint[1] : 0.7, plasma ? 1 : 0.32, 1);
-        // a stream of short, thin tracers
-        if (kind === 'gun') line(back(long * 0.4), head, wide * 0.4, tint[0], tint[1], tint[2]);
+        // a stream of short, thin tracers, each white hot at its head
+        if (kind === 'gun') {
+          line(back(long * 0.42), head, wide * 0.5, tint[0], tint[1], tint[2]);
+          line(back(long * 0.24), head, wide * 0.3, 1, 0.92, 0.72);
+        }
         // one heavy slug on a line of light
         else if (kind === 'mac') line(back(long * 4), head, wide * 1.2, 1, 0.85, 0.5);
         else if (kind === 'beam') line(0, head, wide * 2.2, 0.7, 0.5, 1);

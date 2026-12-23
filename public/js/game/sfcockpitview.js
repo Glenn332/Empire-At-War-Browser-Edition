@@ -3,7 +3,7 @@
 
 import { ALT_FIRE } from './sfaltfire.js';
 import * as THREE from '../../vendor/three/build/three.module.js';
-import { ionLeft } from './sfion.js';
+import { ionLeft, shieldsJammed } from './sfion.js';
 import { cockpitFor } from './sfcockpitvariants.js';
 import { SCOPES, SCOPE_SIZE, drawScope, scopeSolution } from './sfcockpitscopes.js';
 import { THEMES, buildTheme, paintWall } from './sfcockpitthemes.js';
@@ -630,7 +630,7 @@ export class CockpitView {
     drawFit(g, statusLine, 276, 199, 214, 12, MFD_FONT);
 
     // --- RIGHT MFD: Ship Systems ---
-    const shJammed = !!fighter?.inIon;
+    const shJammed = shieldsJammed(fighter);
     const shF = fighter && fighter.maxShield > 0 ? (shJammed ? 0 : Math.max(0, Math.min(1, (fighter.shield || 0) / fighter.maxShield))) : 0;
     const hpF = fighter && fighter.maxHealth > 0 ? Math.max(0, Math.min(1, (fighter.health || 0) / fighter.maxHealth)) : 1;
     const abF = Math.max(0, Math.min(1, state?.afterburner ?? 1));
@@ -1106,11 +1106,11 @@ export class CockpitView {
       addMesh(new THREE.BoxGeometry(0.036, 0.036, 0.05), trimMat, 0, 0, -d - 0.02, 0, 0, 0, box);
       if (shape === 'cyl') {
         const r = size * 0.5;
-        addMesh(new THREE.CylinderGeometry(r, r * 0.9, d, 28).rotateX(Math.PI / 2), cowlMat, 0, 0, -d * 0.5, 0, 0, 0, box);
+        addMesh(new THREE.CylinderGeometry(r, r * 0.9, d, 28).rotateX(Math.PI / 2), cowlMat, 0, 0, -d * 0.5, 0, 0, 0, box).userData.screen = true;
         addMesh(new THREE.RingGeometry(r * 0.88, r, 28), trimMat, 0, 0, 0.001, 0, 0, 0, box);
         addMesh(new THREE.CircleGeometry(r * 0.88, 28), scMat, 0, 0, 0.002, 0, 0, 0, box);
       } else {
-        addMesh(new THREE.BoxGeometry(size, size, d), cowlMat, 0, 0, -d * 0.5, 0, 0, 0, box);
+        addMesh(new THREE.BoxGeometry(size, size, d), cowlMat, 0, 0, -d * 0.5, 0, 0, 0, box).userData.screen = true;
         // a hood over the screen
         addMesh(new THREE.BoxGeometry(size + 0.008, 0.008, 0.045), trimMat, 0, size * 0.5, 0.012, 0, 0, 0, box);
         addMesh(new THREE.PlaneGeometry(size * 0.9, size * 0.9), scMat, 0, 0, 0.002, 0, 0, 0, box);

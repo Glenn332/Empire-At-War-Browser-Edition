@@ -3,10 +3,10 @@ import { modeAllows, modeDelay, rechargeDelay } from './firemodes.js';
 import { sfAltFire, ALT_FIRE, altWeapon, CHARGE_TIME } from './sfaltfire.js';
 import { sfIonOnly } from './sfdefs.js';
 import { skillOf, DIFFICULTY } from './sfdifficulty.js';
-import { sfSource } from './sffactions.js';
+import { sfIsRemake } from './sffactions.js';
 import { gunsLocked, isGun, gunsRest, heatShot, addHeat, heatOf } from './sfheat.js';
 import { useHeroAbility, heroAbilityStep } from './sfheroabilities.js';
-import { MISSILE_FIGHTER_DAMAGE, TORPEDO_MIN_RANGE, gunSpeed } from './sfordnance.js';
+import { MISSILE_FIGHTER_DAMAGE, TORPEDO_MIN_RANGE, gunSpeed, stockOrdnance } from './sfordnance.js';
 import { playerPhysicsForShip } from './sfplayerflight.js';
 import { sfGunSound, sfGunReach, sfOrdnanceSound } from './sfvoice.js';
 import { simRandom } from './simrandom.js';
@@ -98,8 +98,8 @@ export const gunMethods = ({ leadOf }) => ({
         const isMissileShip = phys.ordnanceKind === 'missile';
         const matchedHp = torpHp && (isMissileShip ? /MISSILE/i.test(torpHp.proj.name) : /TORPEDO/i.test(torpHp.proj.name)) ? torpHp : null;
         const torpProj = isMissileShip
-          ? matchedHp?.proj || db.type('Proj_Ship_Concussion_Missile') || db.type('Proj_Ship_Concussion_Missile_Bossk') || db.type('Proj_Ship_Proton_Torpedo_Light') || torpHp?.proj
-          : matchedHp?.proj || db.type('Proj_Ship_Proton_Torpedo_Light') || db.type('Proj_Ship_Proton_Torpedo') || torpHp?.proj;
+          ? matchedHp?.proj || stockOrdnance('missile', torpHp?.proj)
+          : matchedHp?.proj || stockOrdnance('torpedo', torpHp?.proj);
         if (torpProj) {
           const c = Math.cos(u.heading),
             s = Math.sin(u.heading),
@@ -177,7 +177,7 @@ export const gunMethods = ({ leadOf }) => ({
             // Bombers conserve torpedoes for capital ships & structures; player's own AI wingmen only torpedo capitals (not fighters off your nose).
             const isPlayerWingman = !!(u.squad?.direct?.battlefront && !this.isPossessed(u));
             const isMissileShip = phys.ordnanceKind === 'missile';
-            const remakeTorp = this.starfighterMode && !isMissileShip && sfSource() === '1770851727';
+            const remakeTorp = this.starfighterMode && !isMissileShip && sfIsRemake();
             const fighterChance = remakeTorp ? sk.torpFighterChance * 0.35 : sk.torpFighterChance;
             const canFireAtFighter = !tgt.isFighter
               ? true
@@ -190,8 +190,8 @@ export const gunMethods = ({ leadOf }) => ({
             if (canFireAtFighter && d > near && d < 1650 && this.inCone(u, tgt.x, tgt.y, tgt.z || 0, 0.26, 0.26, 1650 * 1650)) {
               const matchedHp = torpHp && (isMissileShip ? /MISSILE/i.test(torpHp.proj.name) : /TORPEDO/i.test(torpHp.proj.name)) ? torpHp : null;
               const torpProj = isMissileShip
-                ? matchedHp?.proj || db.type('Proj_Ship_Concussion_Missile') || db.type('Proj_Ship_Concussion_Missile_Bossk') || db.type('Proj_Ship_Proton_Torpedo_Light') || torpHp?.proj
-                : matchedHp?.proj || db.type('Proj_Ship_Proton_Torpedo_Light') || db.type('Proj_Ship_Proton_Torpedo') || torpHp?.proj;
+                ? matchedHp?.proj || stockOrdnance('missile', torpHp?.proj)
+                : matchedHp?.proj || stockOrdnance('torpedo', torpHp?.proj);
               if (torpProj) {
                 const hp = st.aimHp && st.aimHp.alive && st.aimHp.unit === tgt ? st.aimHp : null;
                 const c = Math.cos(u.heading),

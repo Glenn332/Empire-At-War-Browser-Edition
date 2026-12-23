@@ -90,4 +90,44 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vP: vec3f, @location(1
 }`
 });
 
-families.push(sfFx, sfBolt);
+// game/sfhyperstreaks.js Streaks: the lines a ship jumping in or out of hyperspace is smeared into.
+const sfStreak = simple({
+  name: 'sfStreak',
+  match: m => m.isShaderMaterial && m.name === 'sfStreak',
+  vertex: () => [['position', 3, 0]],
+  perInstance: [
+    ['lineAt', 4, 1],
+    ['lineWay', 4, 2],
+    ['lineTint', 4, 3],
+    ['lineLook', 4, 4]
+  ],
+  code: () => `
+struct VIn { @location(0) position: vec3f, @location(1) at: vec4f, @location(2) way: vec4f, @location(3) tint: vec4f, @location(4) look: vec4f }
+struct VOut { @builtin(position) pos: vec4f, @location(0) vP: vec3f, @location(1) vTint: vec4f, @location(2) vLook: vec2f }
+@vertex fn vs(i: VIn) -> VOut {
+  var o: VOut;
+  var A = (P.view * vec4f(i.at.xyz, 1.0)).xyz; var B = A + (P.view * vec4f(i.way.xyz, 0.0)).xyz;
+  let near = -4.0;
+  if (A.z > near && B.z < near) { A = mix(A, B, (A.z - near) / (A.z - B.z)); }
+  else if (B.z > near && A.z < near) { B = mix(B, A, (B.z - near) / (B.z - A.z)); }
+  let w = B - A; let eye = normalize(mix(A, B, 0.5)); var side = cross(w, eye); let sl = length(side);
+  side = select(vec3f(1.0, 0.0, 0.0), side / max(sl, 1e-6), sl > 1e-4);
+  var up = cross(eye, side); if (dot(up, w) < 0.0) { up = -up; }
+  let sa = max(i.at.w, -A.z * i.look.y); let sb = max(i.at.w, -B.z * i.look.y); let s = mix(sa, sb, i.position.y);
+  let dim = mix(0.4 + 0.6 * i.at.w / sa, 0.4 + 0.6 * i.at.w / sb, i.position.y);
+  o.vP = vec3f(i.position.x, i.position.y, abs(dot(w, up)) / max(max(sa, sb), 1e-4));
+  o.vTint = vec4f(i.tint.rgb, i.tint.a * dim); o.vLook = i.look.xz;
+  let at = mix(A - up * sa, B + up * sb, i.position.y) + side * i.position.x * s;
+  o.pos = glDepth(P.proj * vec4f(at, 1.0));
+  return o;
+}
+@fragment fn fs(v: VOut) -> @location(0) vec4f {
+  let n = v.vP.z + 2.0; let y = v.vP.y * n; let cap = min(1.0, n * 0.5); let soft = max(1.0, n * 0.22);
+  let ends = clamp(y / soft, 0.0, 1.0) * clamp((n - y) / soft, 0.0, 1.0);
+  let q = 1.0 - v.vP.x * v.vP.x;
+  let a = v.vTint.a * q * q * ends * (2.0 - ends) * mix(1.0, v.vP.y, v.vLook.x) * cap;
+  return vec4f(v.vTint.rgb * a, clamp(a * v.vLook.y, 0.0, 1.0));
+}`
+});
+
+families.push(sfFx, sfBolt, sfStreak);

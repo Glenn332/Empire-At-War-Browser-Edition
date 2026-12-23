@@ -11,7 +11,7 @@ import { LOBBY, SITE } from '../deploy.js';
 import { channel } from './galacticmpbattle.js';
 import { advancedOptions, battlefrontLayout, battlefrontLists, fillMapLists, planetaryPairs, skirmishMapRows, SPECTATOR_TEAM, listingNote, loadSpaceBfPref } from './lobby.js';
 import { seatsFor } from './hotjoin.js';
-import { sfMapSummary, sfOptionGroups, sfSetupOptions } from './sfoptions.js';
+import { escapeLeaves, setTitle, sfMapSummary, sfOptionGroups, sfSetupOptions } from './sfoptions.js';
 import { openInstantBattle } from './instantmenu.js';
 import { dynamicMaps, isDynamic, parseDynamic, adoptDynamic, seedBar, dockSeedBar, shareDynamicMap } from './dynamicmap.js';
 import { startMarks } from './mapstarts.js';
@@ -425,6 +425,7 @@ async function hostOptions({ name, campaigns, maps, landMaps, customMaps, sf = f
   if (!types.some(g => g.type === type)) type = types[0].type;
   const dlg = await openDialog('IDD_INTERNET_HOST_OPTIONS_DIALOG', lobbyScreen);
   if (!dlg) return { name: `${name}'s game`, password: '', type };
+  if (sf) escapeLeaves(dlg, 'IDC_CANCEL_BUTTON');
   for (const id of ['IDC_INTERNET_HOST_CLAN_COMBO', 'IDC_TEXT_HOST_CLAN']) dlg.show(id, false);
   const nameBox = dlg.edit('IDC_INTERNET_GAME_NAME_EDIT'),
     passBox = dlg.edit('IDC_INTERNET_GAME_PASSWORD_EDIT');
@@ -581,11 +582,17 @@ export async function openMultiplayer({
   // Starfighter Command's list leaves out the online services this edition does not have, and its own buttons (Host,
   // Join, Join by Code, Refresh) take their places in the services column, top down
   const moved = new Map();
+  let codeSlot = null;
   if (sf) {
     const controls = (await loadDialogs())?.dialogs.get(K.lobby)?.controls || [];
-    const slots = controls.filter(c => K.off.includes(c.id) && /PUSHBUTTON/.test(c.kind)).sort((a, b) => a.y - b.y);
+    // (the column's own: not the filter under the list, nor the low button under the players' names)
+    const slots = controls.filter(c => K.off.includes(c.id) && /PUSHBUTTON/.test(c.kind) && c.id !== 'IDC_SET_FILTER_BUTTON' && c.h >= 20).sort((a, b) => a.y - b.y);
     const ours = [K.host, K.join, 'IDC_SET_FILTER_BUTTON', K.refresh].map(id => controls.find(c => c.id === id)).filter(Boolean);
-    if (slots.length >= ours.length) ours.forEach((c, i) => moved.set(c.id, { ...c, x: slots[i].x, y: slots[i].y, w: slots[i].w, h: slots[i].h }));
+    if (slots.length >= ours.length) {
+      ours.forEach((c, i) => moved.set(c.id, { ...c, x: slots[i].x, y: slots[i].y, w: slots[i].w, h: slots[i].h }));
+      // (a mod's screen without the filter button: Join by Code goes under the rest)
+      codeSlot = slots[ours.length] || null;
+    }
   }
   const dlg = await openDialog(K.lobby, { ...lobbyScreen, modal: false, adjust: c => moved.get(c.id) || null });
   if (!dlg) return false;
@@ -626,7 +633,14 @@ export async function openMultiplayer({
   const myName = () => ((nameBox ? nameBox.value.trim() : fixedName) || 'Player').slice(0, 24);
   // (the services this edition does not have are shown switched off; Starfighter Command's list leaves them out)
   for (const id of K.off) sf ? dlg.show(id, false) : dlg.enable(id, false);
-  if (sf && def('IDC_INTERNET_DIALOG_HEADER')) dlg.setText('IDC_INTERNET_DIALOG_HEADER', 'Starfighter Command: Join a Battle');
+  if (sf) escapeLeaves(dlg, K.exit);
+  if (sf) setTitle(dlg, 'Starfighter Command: Join a Battle');
+  // (the game draws two of the column titles dark, with a black edge, and they hardly show: all in the first one's
+  // lettering here)
+  const titled = id => dlg.ctl(id)?.querySelector('span');
+  if (sf && titled('IDC_INTERNET_SERVER_NAME_BUTTON'))
+    for (const id of ['IDC_INTERNET_GAME_TYPE_BUTTON', 'IDC_INTERNET_MAP_NAME_BUTTON'])
+      if (titled(id)) titled(id).style.cssText = titled('IDC_INTERNET_SERVER_NAME_BUTTON').style.cssText;
   // (a Starfighter battle's last column is its AI difficulty, where the game's own list has the ping it never shows)
   if (sf && def('IDC_INTERNET_PING_BUTTON')) dlg.setText('IDC_INTERNET_PING_BUTTON', 'AI');
   dlg.show('IDC_GAME_LIST2', false);
@@ -741,6 +755,8 @@ export async function openMultiplayer({
     const sig = JSON.stringify(rows) + !!failed;
     if (sig === shown) return;
     shown = sig;
+    // (a lobby server that does not pass the AI difficulty on leaves its column empty)
+    if (sf) dlg.show('IDC_INTERNET_PING_BUTTON', rows.some(row => row.parts[4]));
     const list = dlg.list(
       'IDC_GAME_LIST',
       rows,
@@ -758,7 +774,7 @@ export async function openMultiplayer({
     games.forEach((g, i) => els[i] && (els[i].title = detailLines(g, { version, data }).join('\n')));
     if (picked && games.some(g => g.id === picked.id)) list?.select(picked.id);
     else picked = null;
-    if (failed) say('The game list could not be reached: ' + failed.message);
+    if (failed) say(sf ? 'The game list could not be reached. Check your connection, then press Refresh.' : 'The game list could not be reached: ' + failed.message);
     else if (!games.length) say(T('TEXT_LAN_NO_GAMES', 'No games are open. Host one, or wait for one to appear.'));
   };
   // each list fetch is a paid lobby-service request: skip it while the page is hidden and catch up when it's shown
@@ -897,6 +913,8 @@ export async function openMultiplayer({
     let b = null;
     if (f && dlg.clone('IDC_SET_FILTER_BUTTON', 'IDC_SWR_JOIN_BY_CODE')) {
       f.hidden = true;
+      b = dlg.ctl('IDC_SWR_JOIN_BY_CODE');
+    } else if (codeSlot && dlg.clone(K.join, 'IDC_SWR_JOIN_BY_CODE', codeSlot.x, codeSlot.y)) {
       b = dlg.ctl('IDC_SWR_JOIN_BY_CODE');
     } else if (anchor) {
       const row = rowOf(px(anchor, 'top'), []).sort((a, c) => px(a, 'left') - px(c, 'left'));
@@ -1284,6 +1302,7 @@ async function openStaging(args) {
   const dlg = await openDialog(K.staging, { ...SCREEN, modal: false, ...layout });
   if (!dlg) return false;
   for (const id of K.stagingOff) dlg.enable(id, false);
+  if (isSfMode(options?.type)) setTitle(dlg, `${gameTypeName(gameType(options.type))} Setup`);
   const fLabel = f => T(db.faction(f).str('Text_ID'), f);
   const mapName = mapTitle;
   // The factions to choose from: the Starfighter modes offer only some.
@@ -1393,6 +1412,20 @@ async function openStaging(args) {
     });
     dlg.ctl(K.stagingChat)?.querySelector('.dlg-row:last-child')?.scrollIntoView({ block: 'nearest' });
   };
+  // A box over the lobby for a pilot joining a battle, at the size the Hangar has on this screen.
+  const joinPanel = () => {
+    const panel = document.createElement('div');
+    panel.style.cssText = `background:#100e09;border:1px solid #a88d3a;padding:18px 22px;text-align:center;color:#e8dfc8;min-width:420px;zoom:${Math.max(0.9, Math.min(2.2, innerHeight / 820)).toFixed(2)}`;
+    return panel;
+  };
+  const cancelButton = () => {
+    const cancel = document.createElement('button');
+    cancel.style.cssText = 'padding:6px 18px;background:#17140c;border:1px solid #a88d3a;color:#f2e2b0;cursor:pointer;font:inherit';
+    cancel.textContent = 'CANCEL';
+    cancel.dataset.padCancel = '';
+    cancel.onclick = () => leave(null);
+    return cancel;
+  };
   // The base game's picture of the galaxy, over the lobby's set-up, which says nothing of a battle being joined.
   const galaxyCover = () => {
     const box = document.createElement('div');
@@ -1409,20 +1442,15 @@ async function openStaging(args) {
   let joining = null;
   if (sfJoin) {
     joining = galaxyCover();
-    const panel = document.createElement('div');
-    panel.style.cssText = 'background:#100e09;border:1px solid #a88d3a;padding:18px 22px;text-align:center;color:#e8dfc8;min-width:420px';
+    escapeLeaves(dlg, 'IDC_LAN_CANCEL_BUTTON');
+    const panel = joinPanel();
     const title = document.createElement('div');
     title.style.cssText = 'font-size:17px;font-weight:bold;letter-spacing:0.14em;color:#f2c96b;margin-bottom:10px';
     title.textContent = 'JOINING THE BATTLE';
     const line = document.createElement('div');
     line.style.cssText = 'font-size:12px;color:#bfb08a;margin-bottom:12px';
     line.textContent = 'Asking the host for a seat...';
-    const cancel = document.createElement('button');
-    cancel.style.cssText = 'padding:6px 18px;background:#17140c;border:1px solid #a88d3a;color:#f2e2b0;cursor:pointer;font:inherit';
-    cancel.textContent = 'CANCEL';
-    cancel.dataset.padCancel = '';
-    cancel.onclick = () => leave(null);
-    panel.append(title, line, cancel);
+    panel.append(title, line, cancelButton());
     joining.appendChild(panel);
     dlg.veil.appendChild(joining);
   }
@@ -1893,8 +1921,7 @@ async function openStaging(args) {
     const box = galaxyCover();
     joining?.remove();
     joining = null;
-    const panel = document.createElement('div');
-    panel.style.cssText = 'background:#100e09;border:1px solid #a88d3a;padding:18px 22px;text-align:center;color:#e8dfc8;min-width:420px';
+    const panel = joinPanel();
     panel.innerHTML = `<div style="font-size:17px;font-weight:bold;letter-spacing:0.14em;color:#f2c96b;margin-bottom:12px">CHOOSE YOUR SIDE</div>`;
     const row = document.createElement('div');
     row.style.cssText = 'display:flex;gap:14px;justify-content:center';
@@ -1919,7 +1946,9 @@ async function openStaging(args) {
       };
       row.appendChild(b);
     });
-    panel.appendChild(row);
+    const cancel = cancelButton();
+    cancel.style.marginTop = '14px';
+    panel.append(row, cancel);
     box.appendChild(panel);
     dlg.veil.appendChild(box);
   };
@@ -1974,7 +2003,7 @@ async function openStaging(args) {
     const row = m => ({
       key: m,
       name: mapName(m),
-      label: `${mapPlayers.get(m) ? `(${mapPlayers.get(m)}) ` : ''}${mapName(m)} (${kindLabel(m)})`
+      label: `${mapPlayers.get(m) ? `(${mapPlayers.get(m)}) ` : ''}${mapName(m)}${starfighter() ? '' : ` (${kindLabel(m)})`}`
     });
     let custom = false;
     const pool = () => (custom ? customMaps : { space: maps, land: landMaps });

@@ -12,7 +12,7 @@ import { sfCraftFlight, starfighterCapabilities } from './sfdefs.js';
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-const SND = {
+export const SND = {
   hull: 'SFX_Asteroid_Detonation',
   shield: 'SFX_Shield_Absorb_Detonation',
   shieldsDown: 'Unit_Shields_Go_Down',
@@ -115,7 +115,7 @@ export class FlightFeel {
 
   // Plays `name`, or the first of a list of names this game has.
   say(name, volume = 1) {
-    if (Array.isArray(name)) name = name.find(n => db.sfx.has(n.toUpperCase()));
+    if (Array.isArray(name)) name = name.find(n => db.sfx.has(n.toUpperCase())) || name.at(-1);
     if (!name) return;
     this.audio.boostNext = volume;
     this.audio.play(name);
@@ -227,6 +227,7 @@ export class FlightFeel {
       gain.gain.value = 0;
       src.connect(band).connect(gain).connect(a.master);
       src.start();
+      this.rushSource = src;
       this.rushGain = gain;
       this.rushBand = band;
     }
@@ -381,9 +382,12 @@ export class FlightFeel {
     return list;
   }
 
+  // The battle is left: the page's one Audio goes on to the next screen, so nothing of this may play on there.
   stop() {
     this.riding = false;
     this.audio.sealed = false;
-    this.rush(0);
+    this.rushSource?.stop();
+    this.rushGain?.disconnect();
+    this.rushSource = this.rushGain = this.rushBand = null;
   }
 }

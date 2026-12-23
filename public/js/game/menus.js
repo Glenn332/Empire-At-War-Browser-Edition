@@ -16,7 +16,7 @@ import { STRATEGIC_FRAMES, STRATEGIC_DEFAULT, TACTICAL_DEFAULT, strategicIndexOf
 import { inApp } from '../platform.js';
 import { SF_TWEAKS } from './sftweaks.js';
 import { hostMenu } from './sfhost.js';
-import { KEY_ACTIONS, KEY_PAGE, keyDefaults, modTweaks } from './sfmodmenu.js';
+import { KEY_ACTIONS, KEY_PAGE, FLIGHT_PAGE, keyDefaults, modTweaks } from './sfmodmenu.js';
 import '../bugreportui.js';
 import { loadContent, contentDifferences } from '../content.js';
 import { readReplayFile, startReplay, REPLAY_EXT } from './replay.js';
@@ -403,12 +403,13 @@ export class Menus {
     g.setUIPause?.('menu', true);
     dlg.enable(
       'IDC_SAVE_GAME',
-      !g.over && !g.setup.benchmark && !g.noSave && !(g.setup.net && g.setup.campaign && !g.galactic) && !(g.world?.starfighterMode && g.setup.net)
+      !g.over && !g.setup.benchmark && !g.noSave && !(g.setup.net && g.setup.campaign && !g.galactic)
     );
     const rehost = g.setup.net?.rehost;
     dlg.enable('IDC_LOAD_GAME', !g.setup.net || !!rehost);
     if (rehost) dlg.setText('IDC_LOAD_GAME', 'Back to Game Setup');
-    if (hostMenu()) for (const id of ['IDC_SAVE_GAME', 'IDC_LOAD_GAME']) dlg.show(id, false);
+    // (a starfighter battle cannot be saved: a save of one came back as an ordinary space battle)
+    if (hostMenu() || g.setup.starfighterMode) for (const id of ['IDC_SAVE_GAME', 'IDC_LOAD_GAME']) if (id === 'IDC_SAVE_GAME' || !rehost) dlg.show(id, false);
     dlg.on('IDC_SAVE_GAME', () => this.save());
     dlg.on('IDC_LOAD_GAME', () => (rehost ? this.confirm('Bring every player back to the game setup?', () => rehost()) : this.load()));
     dlg.on('IDC_INGAME_OPTIONS', () => this.options());
@@ -640,7 +641,7 @@ export class Menus {
     });
   }
 
-  async keyboard(page = KEY_PAGE, work = bindings(), swap = false) {
+  async keyboard(page = this.game.world?.starfighterMode ? FLIGHT_PAGE : KEY_PAGE, work = bindings(), swap = false) {
     const PAGES = [
       'IDD_KEYBOARD_OPTIONS_DIALOG',
       'IDD_KEYBOARD_OPTIONS_DIALOG_2',
@@ -700,7 +701,8 @@ export class Menus {
             text: '',
             id: editOf(a),
             x: grid.editX[a.extra.col],
-            y: rowY(a) - 5,
+            // (on our own pages level with its label: the rows there are too close for the game's own step up)
+            y: rowY(a) + (own ? 1 : -5),
             w: 108,
             h: 15,
             style: 'ES_CENTER | ES_AUTOHSCROLL'
@@ -715,7 +717,10 @@ export class Menus {
     for (const a of rows) if (a.extra) dlg.setText('IDC_STATIC_SWR_' + a.id, a.label);
     const fit = inp => {
       inp.style.fontSize = '';
-      const px = parseFloat(getComputedStyle(inp).fontSize);
+      // (no taller than its box either: on a small window the tops of the letters were cut off)
+      const tall = inp.clientHeight || Infinity,
+        px = Math.min(parseFloat(getComputedStyle(inp).fontSize), tall);
+      if (tall < Infinity) Object.assign(inp.style, { fontSize: px + 'px', lineHeight: tall + 'px', paddingTop: 0, paddingBottom: 0 });
       for (let k = 0.95; inp.scrollWidth > inp.clientWidth && k >= 0.6; k -= 0.05) inp.style.fontSize = px * k + 'px';
     };
     const show = () => {
@@ -737,6 +742,12 @@ export class Menus {
     if (own) {
       dlg.setText('IDC_STATIC_MEDIUM', page === 6 ? 'Flight Controls' : 'Game Controls');
       for (const e of dlg.el.querySelectorAll('.dlg-txt[data-id="IDC_STATIC"], .dlg-edit')) if (!mine.has(e.dataset.id)) e.hidden = true;
+    }
+    // (our own two tabs leave the title less room than the game's five did)
+    const title = dlg.ctl('IDC_STATIC_MEDIUM');
+    if (title && !hostMenu()) {
+      title.style.transformOrigin = 'left center';
+      title.style.scale = Math.min(1, 9.5 / (title.getAttribute('aria-label') || title.textContent || ' ').length).toFixed(2);
     }
     for (const c of dlg.def.controls) {
       if (c.kind !== 'EDITTEXT' || mine.has(c.id)) continue;

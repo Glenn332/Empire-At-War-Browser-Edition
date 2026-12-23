@@ -49,7 +49,9 @@ const BACK = [
   'IDC_GAME_OPTIONS_RESUME',
   'IDC_NO_BUTTON',
   'IDC_DIALOG_BOX_BUTTON_RIGHT',
-  'IDC_DIALOG_CLOSE_BUTTON'
+  'IDC_DIALOG_CLOSE_BUTTON',
+  // (the key page's Back; a dialog with a Cancel has been left by that)
+  'IDC_OK'
 ];
 const ACCEPT = [
   'IDC_SKIRMISH_START_GAME_BUTTON',

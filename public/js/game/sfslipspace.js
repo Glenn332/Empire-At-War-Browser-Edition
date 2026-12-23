@@ -23,6 +23,9 @@ const portals = new Map();
 let world = null,
   clock = 0,
   step = 0;
+// The batch its clouds are drawn in (sffx.js), given once a frame (render.js).
+let clouds = null;
+export const slipClouds = fx => (clouds = fx?.smoke || null);
 export function beginSlip(w, dt) {
   if (w !== world) {
     world = w;
@@ -156,8 +159,33 @@ export function endSlip(sp, bolts, lit, scene) {
       r = q.r * (e * e * (3 - 2 * e)) ** 0.7;
     B.add(q, r);
     trim(q, r, sp, bolts, lit);
+    // (as a whole fleet arrives at once, some of the batch is kept for the battle's own smoke)
+    if (clouds && clouds.count < CLOUDS) ring(q, r);
   }
   B.end();
+}
+
+const CLOUDS = 3500;
+// The cloud that boils round the rim, a little before and behind the plane: it gives the portal a thickness, so it can be
+// seen from the side. It keeps to the rim, clear of the swirl.
+function ring(q, r) {
+  const [cr, cg, cb] = q.look.rim,
+    n = q.small ? 34 : 44,
+    // (a craft's has fewer, so they are larger)
+    fat = q.small ? 1.3 : 1,
+    a = Math.min(1, q.open * 1.5);
+  for (let i = 0; i < n; i++) {
+    const own = hash(i * 1.37 + q.seed),
+      boil = Math.sin(clock * (0.9 + 0.8 * own) + i * 2.4),
+      swell = Math.sin(clock * (1.3 + own) + i * 1.1),
+      turn = ((i + 0.6 * own) / n) * Math.PI * 2 - clock * 0.16,
+      size = r * fat * (0.11 + 0.06 * own) * (1 + 0.25 * swell),
+      d = r * (1.015 + 0.035 * boil),
+      out = r * (i % 2 ? 0.13 : -0.13) * (0.55 + 0.45 * Math.sin(clock * 0.7 + i * 0.9)) + (i % 2 ? 1 : -1) * r * 0.02,
+      s = Math.cos(turn) * d,
+      lit = 0.55 + 0.35 * own + 0.2 * swell;
+    clouds.add(q.x - q.fy * s + q.fx * out, q.y + q.fx * s + q.fy * out, q.z + Math.sin(turn) * d, size, cr * lit, cg * lit, cb * lit, (q.small ? 0.8 : 0.6) * a, i % 4, own * 6 + clock * (own - 0.5) * 0.8, 1, 0.3);
+  }
 }
 
 // What the rim throws off: wisps of light round it, lightning, and its light on the hulls near it.
@@ -210,12 +238,14 @@ const PORTAL = `// Slipspace portal
 uniform float uTime;
 varying vec2 vUv; varying vec4 vRim; varying vec4 vDeep; varying vec2 vLook;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+// (half a step on, or a division that rounds down leaves the last cell unlike the first, and a hard line where they meet)
+float wrap(float x, float per) { return x - per * floor((x + 0.5) / per); }
 float noiseP(vec2 p, float per) {
   vec2 i = floor(p);
   vec2 f = fract(p);
   f = f * f * (3.0 - 2.0 * f);
-  float x0 = mod(i.x, per);
-  float x1 = mod(i.x + 1.0, per);
+  float x0 = wrap(i.x, per);
+  float x1 = wrap(i.x + 1.0, per);
   return mix(mix(hash(vec2(x0, i.y)), hash(vec2(x1, i.y)), f.x), mix(hash(vec2(x0, i.y + 1.0)), hash(vec2(x1, i.y + 1.0)), f.x), f.y);
 }
 void main() {
@@ -285,12 +315,14 @@ export const slipPortals = () => [...portals.values()];
 // the craft goes through it bow first, and it parts from the middle as the view follows (sfslip.js slipRide times it).
 // The WGSL twins are slipTunnel and slipTunnelCap in public/js/gpu/programs-space.js, line for line.
 const NOISE = `float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+// (half a step on, or a division that rounds down leaves the last cell unlike the first, and a hard line where they meet)
+float wrap(float x, float per) { return x - per * floor((x + 0.5) / per); }
 float noiseP(vec2 p, float per) {
   vec2 i = floor(p);
   vec2 f = fract(p);
   f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-  float x0 = mod(i.x, per);
-  float x1 = mod(i.x + 1.0, per);
+  float x0 = wrap(i.x, per);
+  float x1 = wrap(i.x + 1.0, per);
   return mix(mix(hash(vec2(x0, i.y)), hash(vec2(x1, i.y)), f.x), mix(hash(vec2(x0, i.y + 1.0)), hash(vec2(x1, i.y + 1.0)), f.x), f.y);
 }
 `;

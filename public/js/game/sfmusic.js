@@ -11,11 +11,13 @@
 // This is a page's own business: nothing here is part of the simulation, so it may use Math.random.
 
 import { db } from '../gamedata.js';
-import { sfIdentity, sfSource } from './sffactions.js';
+import { sfIdentity, sfOwn, sfSource } from './sffactions.js';
 import { activeLoadScreen } from './loadscreen.js';
+import { sfSound } from './sfvoice.js';
 
 const FOTR = '1976399102',
   TR = '1125571106',
+  CWH = '2794270450',
   HR = '1886416517';
 
 // The opening theme lasts at least this long once the battle is live, and no longer than THEME_MOST (in seconds of
@@ -56,13 +58,15 @@ export const SF_THEMES = {
     [FOTR]: {
       start: ['Clone_Army_Theme.MP3', 'CW_RepublicFleet.MP3', 'RC_Vode_An.MP3', 'Clone_March.MP3', 'TCW_A_Galaxy_Divided.MP3'],
       win: ['CW_Victory_1.MP3', 'CW_Victory_2.MP3', 'CW_Knighthood.MP3', 'RC_Parjai.MP3']
-    }
+    },
+    [CWH]: { start: ['Space_Republic_P_1.MP3', 'Space_Republic_P_2.MP3'], win: ['Misc_Republic_Victory_2.MP3'] }
   },
   CIS: {
     [FOTR]: {
       start: ['Grievous_Theme.MP3', 'Trade_Federation.MP3', 'TPM_Droid_Invasion_Intro.MP3', 'E_The_Droid_Invasion.MP3'],
       win: ['CIS_Win.MP3', 'Trade_Federation.MP3']
-    }
+    },
+    [CWH]: { start: ['Space_CIS_P_1.MP3', 'E_The_Droid_Invasion.MP3'], win: ['Misc_CIS_Victory_2.MP3'] }
   },
   HUTTS: {
     base: {
@@ -136,8 +140,9 @@ export const SF_OPENING = {
   HUTTS: [...UNDERWORLD_ATTACK, 'KOTOR2_Nar_Shaddaa_Battle.MP3', 'KOTOR2_Jek_Jek_Tarr_Battle.MP3'],
   CSA: ['KOTOR2_Nar_Shaddaa_Battle.MP3', 'KOTOR2_Jek_Jek_Tarr_Battle.MP3', 'Space_Pursuit.MP3'],
   EOTH: ['Imperial_Cruiser_Pursuit.MP3', 'TIE_Fighter_Attack.MP3'],
-  CIS: ['TPM_Droid_Invasion_Intro.MP3', 'CW_Space_Battle_1.MP3', 'CW_Space_Battle_3.MP3'],
-  REPUBLIC: ['Battle_of_Coruscant.MP3', 'CW_Space_Battle_2.MP3', 'CW_BattleOfQuell.MP3'],
+  // (the last of each are the Clone Wars Holdout Factions')
+  CIS: ['TPM_Droid_Invasion_Intro.MP3', 'CW_Space_Battle_1.MP3', 'CW_Space_Battle_3.MP3', 'Space_Combat_CIS_P_1.MP3', 'Space_Combat_CIS_P_2.MP3'],
+  REPUBLIC: ['Battle_of_Coruscant.MP3', 'CW_Space_Battle_2.MP3', 'CW_BattleOfQuell.MP3', 'Space_Combat_Republic_P_1.MP3', 'AOTC_Ambush_On_Coruscant.MP3'],
   MANDALORIANS: UNDERWORLD_ATTACK,
   BLACK_SUN: UNDERWORLD_ATTACK,
   UNSC: ['halo3battlemusicinfiltrate.mp3', 'halo3battlemusicjourney.mp3'],
@@ -174,7 +179,7 @@ const spaceTracks = (faction, tag) => {
 // A faction's themes: its row's, else what its XML plays in space and when it wins.
 export function themesOf(factionName, source = sfSource()) {
   const id = sfIdentity(factionName, source),
-    own = SF_THEMES[id]?.[source] || SF_THEMES[id]?.base;
+    own = sfOwn(SF_THEMES[id], source) || SF_THEMES[id]?.base;
   const f = db.faction?.(factionName),
     open = SF_OPENING[id] || spaceTracks(f, 'Music_Event_List_Battle');
   if (own) return { id, open, ...own };
@@ -190,7 +195,7 @@ export function themesOf(factionName, source = sfSource()) {
 export function battleTracks(factionNames, source = sfSource()) {
   const themes = new Set();
   for (const bySource of Object.values(SF_THEMES)) {
-    const t = bySource[source] || bySource.base;
+    const t = sfOwn(bySource, source) || bySource.base;
     for (const f of t ? [...t.start, ...t.win] : []) themes.add(up(f));
   }
   for (const l of Object.values(SF_HERO_THEMES)) for (const f of l) themes.add(up(f));
@@ -215,6 +220,7 @@ export class SfMusic {
     this.mine = themesOf(game.human?.factionName || game.human?.team?.factionName);
     // music under voices and at the end as a Starfighter battle has it (audio.js)
     audio.sfMix = true;
+    audio.standIn = sfSound;
     // (the theme starts once the loading screen is gone: update)
   }
 

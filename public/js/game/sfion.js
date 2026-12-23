@@ -13,6 +13,19 @@ export function ionLeft(u) {
   return left;
 }
 
+// Whether the dials show a craft's shields as knocked out by an ion storm: while they are (sfStormed: the shield keeps
+// its value, but takes no hits), and until they have been back for half a second. Along a storm's edge they can go and
+// come back several times a second in a mod whose shields recharge in short steps, and the number would flicker.
+const stormedAt = new WeakMap();
+const BACK = 0.5;
+export function shieldsJammed(u) {
+  if (!u) return false;
+  const now = u.world?.time ?? 0;
+  if (u.sfStormed) stormedAt.set(u, now);
+  const back = now - (stormedAt.get(u) ?? -Infinity);
+  return back >= 0 && back < BACK;
+}
+
 // How strong the first burst of the last hit still is (1 to 0 over its first 0.9 s).
 export function ionBurst(u) {
   const now = u?.world?.time ?? 0;

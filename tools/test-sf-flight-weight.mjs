@@ -99,4 +99,24 @@ const path = () => {
   return JSON.stringify(rows);
 };
 assert.equal(path(), path(), 'the same input flies the same course');
+// Coming in: a craft is spawned on the arrival line outside the battlefield a moment before its jump begins, and is not
+// warned of leaving it. One that flies out later is, at once.
+{
+  const c = craft('X-Wing', true);
+  Object.assign(c.world, { min: { x: -1000, y: -1000 }, max: { x: 1000, y: 1000 } });
+  c.u.x = -1400;
+  fly(c);
+  assert.equal(c.u.oobTimer, 0, 'no warning as it is spawned');
+  c.u.hyper = {};
+  for (let i = 0; i < 60; i++) fly(c);
+  c.u.hyper = null;
+  c.u.x = -1200;
+  fly(c);
+  assert.equal(c.u.oobTimer, 0, 'nor as it drops out short of the edge');
+  c.u.x = 0;
+  fly(c);
+  c.u.x = 1200;
+  fly(c);
+  assert.ok(c.u.oobTimer > 0, 'leaving starts the countdown');
+}
 console.log('sf flight weight: ok');

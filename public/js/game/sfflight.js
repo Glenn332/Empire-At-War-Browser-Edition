@@ -249,6 +249,11 @@ export function stepBattlefrontFlight(world, u, dt, ctx) {
     if (u.hyper) {
       st.oobArmed = false;
       st.oobArriveUntil = world.time + OOB_ARRIVAL;
+    } else if (st.oobArmed === undefined) {
+      // (just spawned, on the arrival line outside: its jump begins a moment later. Without this its pilot was
+      // warned of leaving the battlefield as they came in)
+      st.oobArmed = false;
+      st.oobArriveUntil = world.time + 1;
     }
     const outside = nx < world.min.x || nx > world.max.x || ny < world.min.y || ny > world.max.y;
     if (!outside) st.oobArmed = true;

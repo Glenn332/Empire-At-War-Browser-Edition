@@ -5,7 +5,7 @@
 import { db } from '../gamedata.js';
 import { isGun } from './sfheat.js';
 import { isBomberType } from './sfstats.js';
-import { fleetForFaction, sfSource, SF_SOURCES } from './sffactions.js';
+import { fleetForFaction, sfKin, sfOwn, sfSource, SF_SOURCES } from './sffactions.js';
 import { SHIP_GUN_FIT } from './sfshipfit.js';
 
 export const SPREAD = 0.25;
@@ -116,6 +116,11 @@ function reach(t) {
 }
 const keep = (own, mid) => (own > 0 && mid > 0 ? Math.max(1 - SPREAD, Math.min(1 + SPREAD, own / mid)) : 1);
 
+// A ship's measured share: its game's own, or its kin's (sffactions.js sfKin) for a ship they share.
+const fitOf = (source, key) => {
+  for (const s of sfKin(source)) if (SHIP_GUN_FIT[s]?.[key] !== undefined) return SHIP_GUN_FIT[s][key];
+};
+
 let cache = null;
 // This game's ships by slot, and each role's middle gun rating.
 function tables() {
@@ -192,9 +197,9 @@ export function gunRating(type) {
 export function gunsVsFighter(u) {
   const c = shipClass(u),
     t = tables(),
-    g = c && GUNS[t.source]?.[c];
+    g = c && sfOwn(GUNS, t.source)?.[c];
   if (!g) return 1;
-  const measured = SHIP_GUN_FIT[t.source]?.[c + ':' + u.type.name];
+  const measured = fitOf(t.source, c + ':' + u.type.name);
   if (measured > 0) return measured;
   const own = gunRating(u.type),
     mid = t.middle[c];
@@ -237,7 +242,7 @@ export function shipHitLimit(target, proj, damageType, amount) {
 }
 export function scatterVsFighter(u) {
   const c = shipClass(u);
-  return (c && GUNS[tables().source]?.[c]?.scatter) ?? 1;
+  return (c && sfOwn(GUNS, tables().source)?.[c]?.scatter) ?? 1;
 }
 
 // How much of a starfighter's hit gets through a ship's hull (or its shields). Null for any other hit, or a weapon

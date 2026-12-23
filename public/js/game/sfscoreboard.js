@@ -123,6 +123,13 @@ const SCOREBOARD_CSS = `
 #sbf-post-scoreboard .eaw-table tbody tr.is-human, #sbf-live-scoreboard .eaw-table tbody tr.is-human {
   background: linear-gradient(90deg, rgba(201, 166, 70, 0.16) 0%, rgba(56, 46, 16, 0.35) 60%, rgba(201, 166, 70, 0.1) 100%);
 }
+#sbf-post-scoreboard .eaw-table tbody tr.is-me, #sbf-live-scoreboard .eaw-table tbody tr.is-me {
+  position: sticky;
+  top: 0;
+  bottom: 0;
+  background: linear-gradient(90deg, #40381a 0%, #242010 60%, #322b14 100%);
+}
+#sbf-post-scoreboard .eaw-well { scrollbar-color: #8f7930 #17140b; scrollbar-width: thin; }
 #sbf-post-scoreboard .eaw-table td, #sbf-live-scoreboard .eaw-table td {
   padding: calc(8 * var(--sbf-u)) calc(12 * var(--sbf-u));
 }
@@ -317,10 +324,10 @@ const SIDE_HEAD = `<thead><tr>
   <th style="text-align:right;" title="Every BP earned in the battle, spent or not">Score</th>
 </tr></thead>`;
 
-function sideRows(rows) {
+function sideRows(rows, me) {
   return rows
     .map(
-      (r, rank) => `<tr class="${r.human ? 'is-human' : ''}">
+      (r, rank) => `<tr class="${r.human ? 'is-human' : ''}${r.id === me ? ' is-me' : ''}">
         <td class="eaw-name" style="font-weight:${r.human ? 800 : 500};color:${r.human ? '#fff6d6' : '#d2cab6'};">
           <span style="display:inline-block;width:calc(24 * var(--sbf-u));color:#8e8260;font-family:Consolas,monospace;font-size:calc(11 * var(--sbf-u));">#${rank + 1}</span>${r.human ? '<span class="eaw-pip eaw-pip-amber" style="width:calc(6 * var(--sbf-u));height:calc(6 * var(--sbf-u));margin-right:calc(7 * var(--sbf-u));"></span>' : ''}${esc(r.name)}
         </td>
@@ -335,8 +342,9 @@ function sideRows(rows) {
 }
 
 // The scoreboard's tables: one per side (rows arrive ranked, and keep that order within a side). `empty` is shown
-// when no pilot has a row yet.
-function scoreTables(sb, empty, myTeam = null) {
+// when no pilot has a row yet. This page's pilot keeps in sight while the rest scroll.
+function scoreTables(sb, empty, human) {
+  const myTeam = human?.team?.id ?? null;
   const rows = sb.rows || [];
   if (!rows.length) return `<table class="eaw-table"><tbody><tr><td style="padding:calc(14 * var(--sbf-u));text-align:center;color:#8c836c;">${empty}</td></tr></tbody></table>`;
   // this page's side first
@@ -348,7 +356,7 @@ function scoreTables(sb, empty, myTeam = null) {
       const side = rows.filter(r => r.teamId === id);
       return `<div class="eaw-side">
         <div class="eaw-side-head">${factionBadge(side[0].faction, id === myTeam)}<span style="color:#cbb87d;font-family:Consolas,monospace;">${side.length} PILOTS</span></div>
-        <table class="eaw-table${compact}">${SIDE_HEAD}<tbody>${sideRows(side)}</tbody></table>
+        <table class="eaw-table${compact}">${SIDE_HEAD}<tbody>${sideRows(side, human?.id)}</tbody></table>
       </div>`;
     })
     .join('')}</div>`;
@@ -386,7 +394,7 @@ export function showLiveScoreboard(game) {
         <div style="font-size:calc(12 * var(--sbf-u));color:#d6c79c;letter-spacing:0.1em;margin-top:calc(5 * var(--sbf-u));font-family:Consolas,monospace;">${head}  ·  TIME ${mins}:${secs}</div>
       </div>
       <div class="eaw-well" style="max-height:74vh;overflow:hidden;">
-        ${scoreTables(sb, 'No combat statistics yet', game.human?.team?.id ?? null)}
+        ${scoreTables(sb, 'No combat statistics yet', game.human)}
       </div>
     </div></div>`;
   };
@@ -541,7 +549,7 @@ export async function showStarfighterScoreboard(game, won) {
         ? `${esc(String(sb.team0.name).toUpperCase())} ${sb.team0.tickets ?? 0}  :  ${sb.team1.tickets ?? 0} ${esc(String(sb.team1.name).toUpperCase())} TICKETS  ·  TIME ${mins}:${secs}`
         : `${esc(modeTitle)} COMPLETE  ·  TIME ${mins}:${secs}`;
 
-    const tablesHtml = scoreTables(sb, 'No pilots recorded', game.human?.team?.id ?? null);
+    const tablesHtml = scoreTables(sb, 'No pilots recorded', game.human);
     const outcomePip = won ? 'eaw-pip-green' : 'eaw-pip-red';
     const outcomeGrad = won
       ? 'linear-gradient(180deg, #e2ffe9 0%, #74e39c 55%, #3aa862 100%)'
@@ -617,7 +625,7 @@ export async function showStarfighterScoreboard(game, won) {
               <span>${isMp ? 'VOTE NEXT BATTLE' : 'NEXT BATTLE'}</span>
               ${isMp ? `<span data-sf-swap-note="1" style="margin-left:calc(8 * var(--sbf-u));padding:calc(1 * var(--sbf-u)) calc(7 * var(--sbf-u));background:#0a0a07;border:1px solid #7d6827;color:#9ef5aa;font-size:calc(10 * var(--sbf-u));">SIDES WILL SWAP</span>` : ''}
             </span>
-            <span data-sf-countdown="1" style="color:#8ef0ff;">NEXT BATTLE IN ${countdownSec}s</span>
+            <span data-sf-countdown="1" style="color:#8ef0ff;">NEXT BATTLE IN ${seconds(countdownSec)}</span>
           </div>
           <div class="eaw-map-grid" data-sf-grid="1"></div>
         </div>
@@ -905,6 +913,8 @@ export async function showStarfighterScoreboard(game, won) {
         } else {
           stickNext = 0;
         }
+        // (the right stick scrolls the pilots)
+        if (Math.abs(axes[3] || 0) > 0.25) el.querySelector('.eaw-well').scrollTop += axes[3] * 14;
         if (just(0) || just(9)) activate(focusIdx);
         if (just(1)) {
           const menuIdx = navEls.findIndex(b => b.hasAttribute('data-sf-menu'));

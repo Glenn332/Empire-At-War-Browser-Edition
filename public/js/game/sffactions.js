@@ -77,6 +77,9 @@ const CALLSIGNS = {
 const FOTR = '1976399102'; // Fall of the Republic
 const TR = '1125571106'; // Thrawn's Revenge
 const EAWR = '1770851727'; // Empire at War Remake 4.0
+const CWH = '2794270450'; // Clone Wars Holdout Factions, a submod of Remake 4.0
+const EAWR35 = '2894927178'; // Empire at War Remake 3.5
+const EAWR50 = '3689306867'; // Empire at War Remake 5.0
 const BFC = '2712013423'; // Star Wars Battlefront Commander GCW
 const AOTR = '1397421866'; // Awakening of the Rebellion
 const HR = '1886416517'; // Humanity's Retaliation
@@ -175,6 +178,36 @@ export const SF_FACTIONS = {
           DC_Gallofree_Transport: 90,
           Skirmish_Rebel_Star_Base_5: 1800, // *
           Rebel_Shield_Gate_5_Death_Clone: 1800
+        }
+      },
+      // Remake 3.5: Remake 4.0's row, but its corvettes come as squadrons of three (these are the ships in them), and a few
+      // ships and the stations go by other names
+      [EAWR35]: {
+        capital: [['MC-80_Star_Cruiser', 2], ['MC-75_Cruiser', 1], ['MC-80_Wingless_Cruiser', 1], ['Nebula_Star_Destroyer', 1]],
+        escortFrigate: [['CR-90_Corvette_Base', 2], ['DP-20_Corvette_Base', 1]],
+        corvette: ['DP-20_Corvette_Base', 'CR-90_Corvette_Base', 'Marauder_Missile_Cruiser'],
+        station: ['Skirmish_Rebel_Starbase_Lv5'],
+        roles: { raider: 'DP-20_Corvette_Base', line: 'Marauder_Missile_Cruiser' },
+        lengths: {
+          'MC-75_Cruiser': 1204,
+          'CR-90_Corvette_Base': 150,
+          'DP-20_Corvette_Base': 120,
+          Gallofree_Transport_Death_Clone: 90,
+          Skirmish_Rebel_Starbase_Lv5: 2600 // a Golan III, Legends
+        }
+      },
+      // Remake 5.0: Remake 4.0's row, with its corvettes from pairs (these are the ships in them) and the ships it renamed
+      [EAWR50]: {
+        capital: [['MC-80_Star_Cruiser', 3], ['MC-75_Cruiser_MP', 1], ['Nebula_Star_Destroyer', 1]],
+        cruiser: [['Dauntless_Cruiser_MP', 2], ['Assault_Frigate_Mark_II', 2], ['Bothan_Assault_Cruiser_R', 1]],
+        escortFrigate: [['CR-90_Corvette_Unit', 2], ['DP-20_Corvette_Unit', 1]],
+        corvette: ['DP-20_Corvette_Unit', 'CR-90_Corvette_Unit', 'Marauder_Corvette_Unit'],
+        roles: { raider: 'DP-20_Corvette_Unit', line: 'Marauder_Corvette_Unit' },
+        lengths: {
+          Dauntless_Cruiser_MP: 1000,
+          'CR-90_Corvette_Unit': 150,
+          'DP-20_Corvette_Unit': 120,
+          Marauder_Corvette_Unit: 195
         }
       },
       [BFC]: {
@@ -426,6 +459,40 @@ export const SF_FACTIONS = {
           DC_Imperial_ATAT_Barge: 120,
           Skirmish_Empire_Star_Base_5: 1800, // *
           Empire_Shield_Gate_5_Death_Clone: 1800
+        }
+      },
+      // (Remake 3.5: as the Rebels')
+      [EAWR35]: {
+        escortFrigate: [['Lancer_Base', 2], ['Vigil_Spawn_TIE_Fighter', 1]],
+        corvette: ['Vigil_Spawn_TIE_Fighter', 'Arquitens_Empire_Base', 'Broadside_Cruiser'],
+        station: ['Skirmish_Empire_Starbase_Lv5'],
+        roles: { raider: 'Vigil_Spawn_TIE_Fighter', line: 'Arquitens_Empire_Base', hold: ['Arquitens_Empire_Base'] },
+        lengths: {
+          Death_Clone_Executor: 19000,
+          Death_Clone_Secutor: 2200,
+          Lancer_Base: 250,
+          Vigil_Spawn_TIE_Fighter: 255, // (the mod's name for the Vigil itself)
+          Arquitens_Empire_Base: 325,
+          Imperial_ATAT_Barge_Death_Clone: 120,
+          Skirmish_Empire_Starbase_Lv5: 2600
+        }
+      },
+      // (Remake 5.0: as the Rebels')
+      [EAWR50]: {
+        cruiser: [['Victory_Destroyer_MK_I', 2], ['Procursator', 2], ['Enforcer_Cruiser', 1]],
+        frigate: [['Vindicator_Cruiser', 2], ['Gladiator_Star_Destroyer', 2], ['Acclamator_E', 1]],
+        escortFrigate: [['Lancer_Corvette_Unit', 2], ['Vigil_Corvette_Unit', 1]],
+        corvette: ['Vigil_Corvette_Unit', 'Arquitens_E', 'Broadside_Cruiser'],
+        roles: { raider: 'Vigil_Corvette_Unit', line: 'Arquitens_E', hold: ['Arquitens_E', 'Broadside_Cruiser', 'Lancer_Corvette_Unit'] },
+        rosterSwaps: { Black_Squadron: { key: 'R5_Black_Squadron' } }, // (the source's aces: Vader leads it)
+        crafts: { R5_Black_Squadron: { arch: 'heroAce', as: 'interceptor', tweak: { canTorp: false, torpMax: 0 } } },
+        lengths: {
+          Victory_Destroyer_MK_I: 900,
+          Death_Clone_Victory_Destroyer_MK_I: 900,
+          Death_Clone_Secutor_Empire: 2200,
+          Acclamator_E: 752,
+          Lancer_Corvette_Unit: 250,
+          Vigil_Corvette_Unit: 255
         }
       },
       [BFC]: {
@@ -708,6 +775,55 @@ export const SF_FACTIONS = {
           Skirmish_Underworld_Star_Base_5: 1800, // * (same Shieldgate model as Empire_Star_Base_5)
           Underworld_Shield_Gate_5_Death_Clone: 1800
         }
+      },
+      // (Remake 3.5: as the Rebels')
+      [EAWR35]: {
+        escortFrigate: [['Crusader_Gunship_Base', 2], ['Interceptor_4_Base', 1]],
+        carrier: [['Quasar_Carrier_U', 2], ['Liberator_Carrier_U2', 1]],
+        corvette: ['Interceptor_4_Base', 'Interceptor_5_Base', 'Marauder_Missile_Cruiser_U'],
+        convoy: ['Transport_Action_VI'],
+        station: ['Skirmish_Underworld_Starbase_Lv5'],
+        roles: { raider: 'Interceptor_4_Base', line: 'Marauder_Missile_Cruiser_U' },
+        lengths: {
+          Crusader_Gunship_Base: 150,
+          Liberator_Carrier_U2: 700,
+          Interceptor_4_Base: 150,
+          Interceptor_5_Base: 130,
+          Transport_Action_VI: 125,
+          Skirmish_Underworld_Starbase_Lv5: 2600
+        }
+      },
+      // (Remake 5.0: as the Rebels'. The V-Wing is a hired one there, the Hammerhead is the Old Republic's, and the Peggat
+      // Squadron is gone: Xizor flies in its place)
+      [EAWR50]: {
+        capital: [['Aggressor_Destroyer', 2], ['Sabaoth_Destroyer', 2], ['Kedalbe_Battleship', 1], ['Hutt_Capital_Chelandion', 1]],
+        cruiser: [['Vengeance_Destroyer', 2], ['Javelin_U', 2], ['Hutt_Destroyer', 1]],
+        frigate: [['Hutt_Medium_Frigate', 2], ['Hammerhead_Frigate_U', 2], ['Hutt_MRCruiser_U', 1]],
+        escortFrigate: [['Crusader_Gunship_Unit', 2], ['Interceptor_IV_Corvette_Unit', 1]],
+        carrier: ['Freighter_Quasar_U'],
+        corvette: ['Interceptor_IV_Corvette_Unit', 'Interceptor_III_Corvette_Unit', 'Marauder_Corvette_Unit'],
+        roles: { raider: 'Interceptor_IV_Corvette_Unit', line: 'Marauder_Corvette_Unit' },
+        aiFighters: ['Rihkxyrk_Squadron', 'V-Wing_Squadron_Merc_U', 'Arc-170_Squadron_U', 'StarViper_Squadron_U'],
+        rosterSwaps: {
+          'V-Wing_Squadron_U': { key: 'V-Wing_Squadron_Merc_U' },
+          Peggat_Squadron: { key: 'Xizor_Virago', name: 'Virago', desc: "Prince Xizor's StarViper, with strong regenerating shields and concussion missiles." }
+        },
+        crafts: {
+          'V-Wing_Squadron_Merc_U': { arch: 'interceptor', tweak: { canTorp: false, torpMax: 0, sfHull: 56, sfShield: 38 } },
+          Xizor_Virago: { arch: 'heroGunship' }
+        },
+        lengths: {
+          Aggressor_Destroyer: 1480,
+          Kedalbe_Battleship: 1200,
+          Hutt_Capital_Chelandion: 1500,
+          Vengeance_Destroyer: 600,
+          Hammerhead_Frigate_U: 315, // Legends
+          Crusader_Gunship_Unit: 150,
+          Freighter_Quasar_U: 340,
+          Interceptor_IV_Corvette_Unit: 150, // Legends
+          Interceptor_III_Corvette_Unit: 150, // * (the same size as the Interceptor IV)
+          Marauder_Corvette_Unit: 195
+        }
       }
     }
   },
@@ -777,6 +893,80 @@ export const SF_FACTIONS = {
           Skirmish_Charger_C70: 133,
           Skirmish_Consular_Refit: 139
         }
+      },
+      // Clone Wars Holdout Factions: the Republic Hardliners, with the war's ships and blue guns
+      [CWH]: {
+        label: 'Republic Hardliners',
+        short: 'Hardliners',
+        command: [['Praetor_Battlecruiser_Republic', 2], ['Mandator_II_Republic', 1]],
+        dreadnought: ['Secutor_Rep_MP'],
+        dreadnoughts: [1, 1],
+        capital: [['Venator_Rep_MP', 5], ['Star_Destroyer_Rep_MP', 1, 1], ['Tector_Star_Destroyer_Republic_MP', 1, 1]],
+        cruiser: [['Victory_Destroyer_Rep_MP', 2], ['VictoryII_Star_Destroyer_Rep_MP', 1], ['Provocator_Star_Destroyer_MP', 1]],
+        frigate: [['Acclamator_Rep_MP', 3], ['Dreadnaught_Cruiser_Rep_MP', 1], ['Carrack_Strike_Cruiser_Rep_MP', 1]],
+        escortFrigate: [['Pelta_Rep_MP', 2], ['Arquitens_Rep_MP', 1]],
+        carrier: ['Acclamator_Rep_MP'], // (no carrier of its own but the Venator: the Acclamator launches V-19s)
+        corvette: ['DP-20_Corvette_Rep', 'CR-90_Corvette_Rep', 'Sentinel_Rep_MP'],
+        convoy: ['Consular_Rep_MP'],
+        station: ['Skirmish_Republic_Star_Base_5'],
+        roles: { raider: 'DP-20_Corvette_Rep', line: 'Sentinel_Rep_MP' },
+        aiFighters: ['Arc-170_Squadron_Rep_MP', 'V-Wing_Squadron_Republic', 'Z-95_Squadron_Rep_MP', 'V-19_Squadron_Rep_MP'],
+        aiBombers: ['BTL-B_Y-Wing_Squadron', 'Hullcracker_Squadron_Rep_MP'],
+        roster: [
+          { key: 'Arc-170_Squadron_Rep_MP', kind: 'multirole', name: 'ARC-170', role: 'Fighter', desc: 'Shielded clone fighter with heavy blasters and 6 proton torpedoes.', bp: 0 },
+          { key: 'V-Wing_Squadron_Republic', kind: 'interceptor', name: 'V-Wing', role: 'Interceptor', desc: 'Fast-firing shielded dogfighter with a linked shot.', bp: 0 },
+          { key: 'Z-95_Squadron_Rep_MP', kind: 'multirole', name: 'Clone Z-95', role: 'Fighter', desc: 'Shielded clone Headhunter with 8 concussion missiles.', bp: 0 },
+          { key: 'BTL-B_Y-Wing_Squadron', kind: 'bomber', name: 'BTL-B Y-Wing', role: 'Bomber', desc: 'Shielded bomber with ion cannons, auto-turret and 12 proton torpedoes.', bp: 0 },
+          { key: 'Delta_7_Starfighter_Squadron_Rep_MP', kind: 'interceptor', name: 'Delta-7', role: 'Interceptor', desc: 'Jedi interceptor: top speed, tight turn rate, shields and a linked shot.', bp: ELITE_BP_COST, elite: true },
+          { key: 'J45_Sabre_Squadron_Rep_MP', kind: 'bomber', name: 'J-45 Sabre', role: 'Heavy Fighter', desc: 'Heavy shields, four heavy blasters and 10 proton torpedoes.', bp: ELITE_BP_COST, elite: true },
+          { key: 'Reaper_Z95CVMR_Fighter_Squadron_MP', kind: 'hero', name: 'Reaper Squadron', role: 'Hero', desc: 'Six-ship clone Z-95 squadron with heavy shields and 8 proton torpedoes.', bp: HERO_BP_COST, hero: true },
+          { key: 'Solomahal_Quadstar_MP', kind: 'hero', name: "Solomahal's Quadstar", role: 'Hero', desc: "General Solomahal's shielded gunship with ion cannons and 12 concussion missiles.", bp: HERO_FREIGHTER_BP_COST, hero: true }
+        ],
+        crafts: {
+          'Arc-170_Squadron_Rep_MP': { arch: 'multirole' },
+          'V-Wing_Squadron_Republic': { arch: 'interceptor', tweak: { canTorp: false, torpMax: 0, sfHull: 52, sfShield: 35 } },
+          'Z-95_Squadron_Rep_MP': { arch: 'multirole', missiles: 8 },
+          'V-19_Squadron_Rep_MP': { arch: 'interceptor' },
+          'BTL-B_Y-Wing_Squadron': { arch: 'bomber' },
+          Hullcracker_Squadron_Rep_MP: { arch: 'bomber' },
+          Delta_7_Starfighter_Squadron_Rep_MP: { arch: 'interceptor', tweak: { canTorp: false, torpMax: 0, sfHull: 56, sfShield: 42, sfShieldRegen: 4, laserDmg: 4.24 } },
+          J45_Sabre_Squadron_Rep_MP: { arch: 'heavy' },
+          Reaper_Z95CVMR_Fighter_Squadron_MP: { arch: 'heroAce', as: 'multirole' },
+          Solomahal_Quadstar_MP: { arch: 'heroGunship' }
+        },
+        // (as in Fall of the Republic, and * by the mod's own model at 2.2 m a unit)
+        lengths: {
+          Praetor_Battlecruiser_Republic: 4800, // Legends
+          Mandator_II_Republic: 8000, // Legends
+          Secutor_Rep_MP: 2200, // Legends
+          Death_Clone_Secutor: 2200,
+          Star_Destroyer_Rep_MP: 1600, // canon
+          Death_Clone_Star_Destroyer_Rep: 1600,
+          Tector_Star_Destroyer_Republic_MP: 1600, // Legends
+          Death_Clone_Tector_Star_Destroyer: 1600,
+          Venator_Rep_MP: 1137, // canon
+          Death_Clone_Venator: 1137,
+          Victory_Destroyer_Rep_MP: 900, // Legends
+          VictoryII_Star_Destroyer_Rep_MP: 900,
+          Death_Clone_Victory_Destroyer: 900,
+          Provocator_Star_Destroyer_MP: 700, // *
+          Death_Clone_Provocator: 700,
+          Acclamator_Rep_MP: 752, // Legends
+          Death_Clone_Acclamator: 752,
+          Dreadnaught_Cruiser_Rep_MP: 600, // Legends
+          Death_Clone_Dreadnaught_Cruiser_Rep: 600,
+          Carrack_Strike_Cruiser_Rep_MP: 350, // Legends
+          Pelta_Rep_MP: 282, // canon
+          Arquitens_Rep_MP: 325, // Legends
+          'DP-20_Corvette_Rep': 120, // Legends
+          Death_Clone_Corellian_Gunboat: 120,
+          'CR-90_Corvette_Rep': 150, // canon
+          Death_Clone_Corellian_Corvette: 150,
+          Sentinel_Rep_MP: 190, // *
+          Consular_Rep_MP: 139, // the refit, canon
+          Skirmish_Republic_Star_Base_5: 1800, // *
+          Republic_Shield_Gate_5_Death_Clone: 1800
+        }
       }
     }
   },
@@ -841,6 +1031,74 @@ export const SF_FACTIONS = {
           Skirmish_Marauder_Cruiser: 195,
           Skirmish_Hardcell: 220,
           Skirmish_C9979_Carrier: 210
+        }
+      },
+      // Clone Wars Holdout Factions: the Separatist Holdouts
+      [CWH]: {
+        label: 'Separatist Holdouts',
+        short: 'Separatists',
+        command: ['Subjugator_CIS_MP'],
+        dreadnought: ['Lucrehulk_Battleship_CIS_MP'],
+        dreadnoughts: [1, 1],
+        backdropFame: { Lucrehulk_Battleship_CIS_MP: 4 },
+        capital: [['Providence_Destroyer_CIS_MP', 3], ['Sabaoth_Destroyer_CIS_MP', 1]],
+        cruiser: [['Recusant_Destroyer_CIS_MP', 2], ['Commerce_Guild_Light_Cruiser_CIS_MP', 1]],
+        frigate: [['Munificent_Frigate_CIS_MP', 3], ['Fantail_Destroyer_CIS_MP', 1]],
+        escortFrigate: [['Diamond_CIS_MP', 2], ['Geonosian_Cruiser_CIS_MP', 1]],
+        carrier: ['Captor_HMC_CIS_MP'],
+        // (the Hardcell comes in pairs in the mod: this is the ship of the pair)
+        corvette: ['Hardcell_Battle_Refit', 'XX_777_Droid_Frigate_CIS_MP', 'Lupus_CIS_MP'],
+        convoy: ['C9979_Carrier_CIS_MP'],
+        station: ['Skirmish_CIS_Star_Base_5'],
+        roles: { raider: 'Hardcell_Battle_Refit', line: 'Lupus_CIS_MP' },
+        aiFighters: ['Vulture_Droid_Squadron_CIS', 'Tri_Fighter_Squadron_CIS', 'Belbullab_22_Squadron_CIS_MP', 'LOSS_Fighter_Squadron_CIS_MP'],
+        aiBombers: ['Hyena_Droid_Squadron_CIS', 'Belbullab_24_Squadron_CIS_MP'],
+        roster: [
+          { key: 'Vulture_Droid_Squadron_CIS', kind: 'multirole', name: 'Vulture Droid', role: 'Fighter', desc: 'Seven-droid unshielded swarm with a linked shot.', bp: 0 },
+          { key: 'Tri_Fighter_Squadron_CIS', kind: 'interceptor', name: 'Droid Tri-Fighter', role: 'Interceptor', desc: 'Seven fast, agile droids with rapid blasters and a linked shot.', bp: 0 },
+          { key: 'Belbullab_22_Squadron_CIS_MP', kind: 'multirole', name: 'Belbullab-22', role: 'Fighter', desc: 'Shielded fighter with heavy blasters and 6 concussion missiles.', bp: 0 },
+          { key: 'Hyena_Droid_Squadron_CIS', kind: 'bomber', name: 'Hyena Bomber', role: 'Bomber', desc: 'Four unshielded droid bombers with 16 proton torpedoes each.', bp: 0 },
+          { key: 'Rogue_Class_Squadron_CIS_MP', kind: 'interceptor', name: 'Rogue-Class', role: 'Interceptor', desc: "The MagnaGuards' fast fighter, with shields, heavy blasters and a linked shot.", bp: ELITE_BP_COST, elite: true },
+          { key: 'HMP_Gunship_Squadron_CIS', kind: 'bomber', name: 'HMP Gunship', role: 'Heavy Fighter', desc: 'Droid gunship with heavy shields, four blasters and 10 proton torpedoes.', bp: ELITE_BP_COST, elite: true },
+          { key: 'Ventress_Fanblade_MP', kind: 'hero', name: "Ventress' Fanblade", role: 'Hero', desc: "Asajj Ventress' lone interceptor, with ion cannons and strong regenerating shields.", bp: HERO_BP_COST, hero: true },
+          { key: 'Xanadu_Blood_CW_MP', kind: 'hero', name: 'Xanadu Blood', role: 'Hero', desc: "Cad Bane's heavily shielded gunship with 12 concussion missiles.", bp: HERO_FREIGHTER_BP_COST, hero: true }
+        ],
+        crafts: {
+          Vulture_Droid_Squadron_CIS: { arch: 'light', tweak: { sfHull: 80 } },
+          Tri_Fighter_Squadron_CIS: { arch: 'interceptor', tweak: { sfHull: 62 } },
+          Belbullab_22_Squadron_CIS_MP: { arch: 'multirole', missiles: 6 },
+          LOSS_Fighter_Squadron_CIS_MP: { arch: 'interceptor' },
+          Hyena_Droid_Squadron_CIS: { arch: 'bomber', profile: 'tiebomber', size: 4 },
+          Belbullab_24_Squadron_CIS_MP: { arch: 'bomber' },
+          Rogue_Class_Squadron_CIS_MP: { arch: 'interceptor', tweak: { canTorp: false, torpMax: 0, sfHull: 56, sfShield: 42, sfShieldRegen: 4, laserDmg: 4.24 } },
+          HMP_Gunship_Squadron_CIS: { arch: 'heavy' },
+          Ventress_Fanblade_MP: { arch: 'heroGunship', profile: 'ig2000' },
+          Xanadu_Blood_CW_MP: { arch: 'heroGunship' }
+        },
+        lengths: {
+          Subjugator_CIS_MP: 4845, // Legends
+          Lucrehulk_Battleship_CIS_MP: 3170, // canon
+          Death_Clone_Lucrehulk: 3170,
+          Providence_Destroyer_CIS_MP: 1088, // Legends
+          Death_Clone_Providence: 1088,
+          Sabaoth_Destroyer_CIS_MP: 1200, // as Remake 4.0's
+          Recusant_Destroyer_CIS_MP: 1187, // canon
+          Commerce_Guild_Light_Cruiser_CIS_MP: 910, // *
+          Death_Clone_Commerce_Guild_Light_Cruiser_CIS: 910,
+          Munificent_Frigate_CIS_MP: 825, // canon
+          Death_Clone_Munificent_Frigate_CIS: 825,
+          Fantail_Destroyer_CIS_MP: 608, // *
+          Death_Clone_Fantail_Destroyer: 608,
+          Diamond_CIS_MP: 250, // as in Fall of the Republic
+          Geonosian_Cruiser_CIS_MP: 513, // *
+          Captor_HMC_CIS_MP: 616, // as in Fall of the Republic
+          Death_Clone_Captor_HMC: 616,
+          Hardcell_Battle_Refit: 220, // Legends
+          XX_777_Droid_Frigate_CIS_MP: 144, // *
+          Lupus_CIS_MP: 203, // as in Fall of the Republic
+          C9979_Carrier_CIS_MP: 210, // canon
+          Skirmish_CIS_Star_Base_5: 1800, // *
+          CIS_Shield_Gate_5_Death_Clone: 1800
         }
       }
     }
@@ -1434,9 +1692,10 @@ export const SF_FACTIONS = {
           { key: 'HR_Chief_Broadsword_Squadron', kind: 'hero', name: "Master Chief's Broadsword", role: 'Hero', desc: 'John-117 in a Broadsword, with three wingmen.', bp: HERO_BP_COST, hero: true }
         ],
         crafts: {
-          Sabre_Squadron: { arch: 'multirole' },
-          Broadsword_Squadron: { arch: 'multirole' },
-          Baselard_Squadron: { arch: 'interceptor' },
+          // (a little tougher than their kind: the Covenant won 5 of 5 Fleet Battles and 9 of 12 of Flash Action)
+          Sabre_Squadron: { arch: 'multirole', tweak: { sfHull: 80, sfShield: 40 } },
+          Broadsword_Squadron: { arch: 'multirole', tweak: { sfHull: 80, sfShield: 40 } },
+          Baselard_Squadron: { arch: 'interceptor', tweak: { sfHull: 62 } },
           Shortsword_Squadron: { arch: 'bomber' },
           Longsword_Squadron: { arch: 'interceptor' },
           Late_Longsword_Squadron: { arch: 'heavyBomber' },
@@ -1587,6 +1846,36 @@ export const SF_SOURCES = {
     modelMetres: 2.2,
     factions: { REBEL: 'REBELLION', EMPIRE: 'EMPIRE', UNDERWORLD: 'ZANN' }
   },
+  // kin: the source this one is a relative of (a submod of it, or another version of the mod). Whatever this one does not
+  // set itself is its kin's: its rows, each field of a row, and every table read with sfOwn.
+  [CWH]: {
+    kin: EAWR,
+    label: 'Remake 4.0 with Clone Wars Holdout Factions',
+    marker: 'LOSS_Fighter_Squadron_CIS_MP',
+    speedScale: 0.55,
+    modelMetres: 2.2,
+    factions: { REBEL: 'REBELLION', EMPIRE: 'EMPIRE', UNDERWORLD: 'ZANN', REPUBLIC: 'REPUBLIC', CIS: 'CIS' }
+  },
+  [EAWR35]: {
+    kin: EAWR,
+    label: 'Remake 3.5',
+    marker: 'Interceptor_4_Base',
+    speedScale: 0.55,
+    modelMetres: 2.2,
+    factions: { REBEL: 'REBELLION', EMPIRE: 'EMPIRE', UNDERWORLD: 'ZANN' }
+  },
+  [EAWR50]: {
+    kin: EAWR,
+    label: 'Remake 5.0',
+    // soon: not on the supported list yet (README.md): the menus say so before they open (sfSoon)
+    soon: true,
+    marker: 'A-Wing_Squadron_RA',
+    speedScale: 0.55,
+    modelMetres: 2.2,
+    factions: { REBEL: 'REBELLION', EMPIRE: 'EMPIRE', UNDERWORLD: 'ZANN' },
+    // (the mod lists Vader's TIE Advanced last in his squadron: the pilot flies the first craft)
+    aces: { R5_Black_Squadron: { from: 'Black_Squadron', lead: 'TIE_Advanced' } }
+  },
   [BFC]: {
     label: 'Battlefront Commander GCW',
     marker: 'Fang_Figther_Squadron',
@@ -1640,6 +1929,12 @@ export const SF_SOURCES = {
     // and the Sabre its attack call): sfvoice.js sfGunSound, first match by projectile name
     gunSounds: [
       [/COVIE_FIGHTER_PLASMA|BANSHEE/i, 'Unit_Ion_Fire'],
+      // (ships' guns the mod leaves silent, each heard as its nearest kin)
+      [/STREAK_MISSILE/i, 'Unit_UNSC_MISSILE'],
+      // (its craft's own missiles and the Shortsword's cluster bombs)
+      [/MK208_CLUSTER|MEDUSA|ASGM10/i, 'Unit_UNSC_MISSILE_FIGHTER'],
+      [/BULLET_BREAK/i, 'Unit_UNSC_BULLET_ONAGER'],
+      [/PLASMA_LANCE/i, 'Unit_COVN_PBEAM'],
       [/^PROJ_UNSC_(ASWAC|M2056|110MM|120MM)/i, 'Unit_UNSC_Machinegun_Fighter']
     ],
     // skies: the mod's own nebulae, one to a map (sfscenery.js sfSky): most of its maps have plain dark stars.
@@ -1667,7 +1962,7 @@ export const SF_SOURCES = {
     // craftLooks: a craft's hull tone and engine color, by model file (sfcraftlook.js). The Sabre's pale plates are lit
     // to plain white by these maps: Reach's is dark gunmetal.
     craftLooks: [
-      [/UNSC_SABRE/i, { tone: 0.16, glow: 0, engine: [1, 0.6, 0.28] }],
+      [/UNSC_SABRE/i, { tone: 0.16, fill: 0.3, glow: 0, engine: [1, 0.6, 0.28] }],
       [/UNSC_(SHORTSWORD|LONGSWORD)/i, { tone: 0.55, glow: 0.3, engine: [1, 0.6, 0.28] }],
       [/^UNSC/i, { engine: [1, 0.6, 0.28] }],
       [/^COVN/i, { engine: [0.5, 0.42, 1] }]
@@ -1676,7 +1971,11 @@ export const SF_SOURCES = {
     // effects that fall behind a shot as fast as these modes fly it. The UNSC fires tracers, white-gold MAC shells that
     // light their whole path, and missiles on long pale trails; the Covenant fires violet plasma.
     shotStyles: [
-      [/^PROJ_UNSC_(ASWAC|M2056|110MM|120MM)/i, { color: [1, 0.55, 0.16], len: 46, width: 1.5, glow: 5, muzzle: { size: 9, secs: 0.06, color: [1, 0.6, 0.2] } }],
+      // The bullets: a white-hot thread in orange. The battle counts one shot for a burst of a fast gun, so those show
+      // several rounds to a shot (only seen). First the craft's own guns.
+      [/^PROJ_UNSC_M2056/i, { color: [1, 0.52, 0.14], tracer: { wide: 0.8, long: 26, rounds: 2, apart: 62, stray: 1.2 }, muzzle: { size: 7, secs: 0.05, color: [1, 0.6, 0.2] } }],
+      [/^PROJ_UNSC_ASWAC/i, { color: [1, 0.55, 0.16], tracer: { wide: 0.9, long: 20, rounds: 2, apart: 38, stray: 1.4 }, muzzle: { size: 8, secs: 0.05, color: [1, 0.6, 0.2] } }],
+      [/^PROJ_UNSC_(110MM|120MM)/i, { color: [1, 0.6, 0.2], tracer: { wide: 1.3, long: 34 }, muzzle: { size: 12, secs: 0.07, color: [1, 0.6, 0.2] } }],
       [/COVIE_FIGHTER_PLASMA/i, { color: [0.45, 0.3, 1], len: 46, width: 2.6, glow: 5 }],
       [/FUEL_?ROD/i, { color: [0.3, 1, 0.35], len: 0, width: 0, glow: 26, core: 9, trail: { secs: 0.7, width: 2.2, color: [0.2, 0.9, 0.3] } }],
       [/PLASMA_LANCE/i, { color: [0.75, 0.5, 1], len: 460, width: 26, glow: 46, core: 20, muzzle: { size: 110, secs: 0.12, color: [0.6, 0.35, 1] } }],
@@ -1689,9 +1988,12 @@ export const SF_SOURCES = {
       [/SHIVA|BIDENT/i, { color: [1, 0.8, 0.55], len: 0, width: 0, glow: 46, core: 18, trail: { secs: 2.6, width: 12, color: [0.72, 0.68, 0.85] } }],
       [/ARCHER_MISSILE|MEDUSA|ASGM/i, { color: [1, 0.75, 0.45], len: 0, width: 0, glow: 18, core: 7, trail: { secs: 1.3, width: 2.4, color: [0.7, 0.66, 0.85] } }],
       [/ARCHER|HOWLER|ARES|STREAK/i, { color: [1, 0.75, 0.45], len: 0, width: 0, glow: 26, core: 10, trail: { secs: 2.2, width: 7.5, color: [0.72, 0.66, 0.82] }, muzzle: { size: 50, secs: 0.2, color: [1, 0.7, 0.4] } }],
-      [/ONAGER|CASTOR|COIL|BULLET_BREAK/i, { color: [1, 0.8, 0.5], len: 360, width: 8, glow: 22, muzzle: { size: 50, secs: 0.1, color: [1, 0.72, 0.35] } }],
-      [/SPITFIRE|SENTRY/i, { color: [1, 0.66, 0.28], len: 170, width: 9.5, glow: 22, muzzle: { size: 60, secs: 0.12, color: [1, 0.62, 0.24] } }],
-      [/^PROJ_UNSC_/i, { color: [1, 0.5, 0.14], len: 130, width: 5.5, glow: 11, muzzle: { size: 26, secs: 0.06, color: [1, 0.6, 0.2] } }],
+      // (ships' guns: coilguns' slugs, naval guns' heavy single rounds, then the autocannons' and point defence's streams)
+      [/ONAGER|CASTOR|COIL|BULLET_BREAK/i, { color: [1, 0.74, 0.4], tracer: { wide: 7, long: 520 }, muzzle: { size: 50, secs: 0.1, color: [1, 0.72, 0.35] } }],
+      [/SPITFIRE|SENTRY/i, { color: [1, 0.6, 0.22], tracer: { wide: 7, long: 240 }, muzzle: { size: 60, secs: 0.12, color: [1, 0.62, 0.24] } }],
+      [/BULLET_DECK|M910/i, { color: [1, 0.55, 0.17], tracer: { wide: 3.8, long: 74, rounds: 5, apart: 150, stray: 5 }, muzzle: { size: 30, secs: 0.05, color: [1, 0.6, 0.2] } }],
+      [/GUARDHOUSE/i, { color: [1, 0.58, 0.2], tracer: { wide: 4.2, long: 78, rounds: 3, apart: 160, stray: 5 }, muzzle: { size: 32, secs: 0.05, color: [1, 0.6, 0.2] } }],
+      [/^PROJ_UNSC_/i, { color: [1, 0.5, 0.14], tracer: { wide: 3.2, long: 36, rounds: 3, apart: 78, stray: 4 }, muzzle: { size: 22, secs: 0.05, color: [1, 0.6, 0.2] } }],
       // (what these modes give a craft that has no missile of its own: each side's as its own are)
       [
         /PROTON_TORPEDO_LIGHT|CONCUSSION_MISSILE/i,
@@ -1709,7 +2011,7 @@ export const SF_SOURCES = {
       [/COVIE_PLASMA/i, { size: 80, secs: 0.3, color: [0.5, 0.35, 1] }],
       [/DAMAGE_SPACE_COVIE/i, { size: 60, secs: 0.16, color: [0.65, 0.4, 1] }],
       [/EXPLOSION_MISSILE|EXPLOSION_LAND/i, { size: 80, secs: 0.3, color: [1, 0.62, 0.25] }],
-      [/UNSC_BULLET|SMALL_DAMAGE/i, { size: 26, secs: 0.12, color: [1, 0.65, 0.3] }]
+      [/UNSC_BULLET|SMALL_DAMAGE/i, { size: 12, secs: 0.16, color: [1, 0.62, 0.26], sparks: 24 }]
     ],
     speedScale: 0.4,
     modelMetres: 2,
@@ -1731,7 +2033,37 @@ export const SF_SOURCES = {
 export function sfSource() {
   return ensureAces(findSource());
 }
+// A source and the ones it falls back on, nearest first (`kin`).
+const chains = new Map();
+export function sfKin(source = sfSource()) {
+  let chain = chains.get(source);
+  if (!chain) {
+    chain = [];
+    for (let s = source; s && !chain.includes(s); s = SF_SOURCES[s]?.kin) chain.push(s);
+    chains.set(source, chain);
+  }
+  return chain;
+}
+// What a table keyed by source holds for this one: its own entry, or its nearest kin's.
+export function sfOwn(table, source = sfSource()) {
+  for (const s of sfKin(source)) if (table?.[s] !== undefined) return table[s];
+}
+// Whether the source is Empire at War Remake, in any version or with a submod of its own.
+export const sfIsRemake = () => sfKin().includes(EAWR);
+const KIN = Object.keys(SF_SOURCES).filter(k => SF_SOURCES[k].kin);
+
+// (its kin have its marker too: a relative whose own marker is there is the one in play, whatever the load order and
+// whether or not the list knows its id)
 function findSource() {
+  const found = findListed();
+  return KIN.find(k => k !== found && sfKin(k).includes(found) && db.type?.(SF_SOURCES[k].marker)) || found;
+}
+// The mod in play's name while it is set up but not supported yet, or null.
+export function sfSoon() {
+  const s = SF_SOURCES[sfSource()];
+  return s?.soon ? s.label : null;
+}
+function findListed() {
   const mods = contentNow()?.mods || [];
   for (let i = mods.length - 1; i >= 0; i--) {
     const id = mods[i].workshop;
@@ -1748,13 +2080,18 @@ const ACE_JOIN = '__';
 function ensureAces(source) {
   const aces = SF_SOURCES[source]?.aces;
   if (!aces || !db.derive) return source;
-  for (const [name, { from, count }] of Object.entries(aces)) {
+  for (const [name, { from, count, lead }] of Object.entries(aces)) {
     if (db.type(name)) continue;
     const base = db.type(from);
     if (!base) continue;
     // (`count`: the ace flies with more craft than its squadron has, its last craft repeated)
     const units = base.list('Squadron_Units').slice();
     while (count && units.length && units.length < count) units.push(units[units.length - 1]);
+    // (`lead`: this one of the squadron's craft flies first, and the craft are the squadron's own)
+    if (lead) {
+      db.derive(name, base, { Squadron_Units: [lead, ...units.filter(u => u !== lead)].join(', ') });
+      continue;
+    }
     const craft = new Map();
     for (const u of new Set(units)) {
       const t = db.type(u);
@@ -1774,8 +2111,10 @@ export function sfSubmods() {
   if (parent === 'base') return [];
   const mods = contentNow()?.mods || [];
   // (a supported mod found by its units alone, from a folder of its own, cannot be told from its submods: none named)
+  // (and a supported submod's own parent is part of the set-up, not a submod)
+  const known = sfKin(parent);
   if (!mods.some(m => String(m.workshop || '') === parent)) return [];
-  return mods.filter(m => String(m.workshop || '') !== parent).map(m => m.name || 'a mod');
+  return mods.filter(m => !known.includes(String(m.workshop || ''))).map(m => m.name || 'a mod');
 }
 
 // The row of an engine faction name in a source: by the source's own map, then as the base game names them.
@@ -1815,6 +2154,9 @@ function fleetOf(row, identity, source) {
   const fleet = { identity, source, ships, dreadnoughts: ships.dreadnought ? row.dreadnoughts || [1, 1] : [0, 0], evenCraft: row.evenCraft || 0 };
   for (const [k, slot] of Object.entries(FLEET_KEYS)) fleet[k] = first(slot);
   if (row.noCommand) fleet.command = null;
+  // (what the side is called: a mod's own name for it, where the row gives one)
+  fleet.label = row.label || SF_FACTIONS[identity]?.label;
+  fleet.short = row.short || (row.label ? '' : SF_FACTIONS[identity]?.short) || '';
   // (Fleet Battle's iconic courses: the side's best-known capital ship)
   fleet.iconic = fleet.flagship;
   // (how often a ship comes in the battle all round, where the row says: sfbackdropart.js backdropKinds)
@@ -1925,12 +2267,29 @@ export const FACTION_FLEETS = {
   UNDERWORLD: fleetOf(SF_FACTIONS.ZANN.sources.base, 'ZANN', 'base')
 };
 
+// A faction's row for a source: its own over its kin's, field by field (`crafts` and `lengths` entry by entry, and
+// `rosterSwaps` changes the fields given of a Hangar entry, by its kin's key).
+export function kinRow(own, source) {
+  let row = null;
+  for (const s of sfKin(source).slice().reverse()) {
+    const r = own.sources[s];
+    if (!r) continue;
+    if (!row) row = r;
+    else {
+      const roster = r.roster || row.roster.map(e => (r.rosterSwaps?.[e.key] ? { ...e, ...r.rosterSwaps[e.key] } : e));
+      row = { ...row, ...r, roster, crafts: { ...row.crafts, ...r.crafts }, lengths: { ...row.lengths, ...r.lengths } };
+    }
+  }
+  return row;
+}
+
 // A faction's row for a source, and the source it is from.
 function rowOf(identity, source) {
   const own = SF_FACTIONS[identity] || SF_FACTIONS.REBELLION;
   // a faction the source has no ships for (Thrawn's Revenge's Hapes, a mod's row without its mod): the base game's
   // Rebels stand in so nothing breaks, and the offer check turns it away
-  if (own.sources[source]) return { row: own.sources[source], from: source, unsupported: false };
+  const row = kinRow(own, source);
+  if (row) return { row, from: source, unsupported: false };
   return { row: (own.sources.base ? own : SF_FACTIONS.REBELLION).sources.base, from: 'base', unsupported: true };
 }
 

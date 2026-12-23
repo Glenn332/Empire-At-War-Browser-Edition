@@ -8,6 +8,7 @@ import { loadDialogs } from './dialogs.js';
 import { ACADEMY_PARTS, finishedParts } from './sfacademyparts.js';
 import { academyHas } from './sfacademy.js';
 import { confirmBox } from './multiplayer.js';
+import { sfSoon } from './sffactions.js';
 import { hostMenu } from './sfhost.js';
 import { openModMenu } from './sfmodmenu.js';
 import { registerPicture } from '../icons.js';
@@ -193,9 +194,16 @@ export class FrontEnd {
     dlg.setText('IDC_MULTIPLAYER_LAN_BUTTON', 'Multiplayer');
     dlg.setText('IDC_MAIN_OPTIONS_NETWORK', 'Flight Academy');
     dlg.enable('IDC_MAIN_OPTIONS_NETWORK', true);
-    dlg.on('IDC_MULTIPLAYER_INTERNET_BUTTON', () => this.starfighterSingle());
-    dlg.on('IDC_MULTIPLAYER_LAN_BUTTON', () => this.starfighterMultiplayer());
-    dlg.on('IDC_MAIN_OPTIONS_NETWORK', () => this.starfighterAcademy());
+    // (a mod that is not supported yet says so first, once a visit)
+    const ask = open => async () => {
+      const mod = !this.askedSoon && sfSoon();
+      if (mod && !(await confirmBox(`${mod} is not supported yet. Play anyway?`))) return;
+      this.askedSoon = true;
+      open();
+    };
+    dlg.on('IDC_MULTIPLAYER_INTERNET_BUTTON', ask(() => this.starfighterSingle()));
+    dlg.on('IDC_MULTIPLAYER_LAN_BUTTON', ask(() => this.starfighterMultiplayer()));
+    dlg.on('IDC_MAIN_OPTIONS_NETWORK', ask(() => this.starfighterAcademy()));
     dlg.on('IDC_OK_MAIN', () => this.menus.pop());
   }
 

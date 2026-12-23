@@ -23,9 +23,10 @@ import { db } from '../gamedata.js';
 import { diminishingFirepower, normalDamage } from './diminishing.js';
 import { simRandom } from './simrandom.js';
 import { matchStation, pilotArmor } from './sfshipguns.js';
-import { sfSource } from './sffactions.js';
+import { sfOwn } from './sffactions.js';
 import { floorAt } from './sffloor.js';
 import { sfFleetSpan } from './sffleet.js';
+import { noReinforcements } from './sfstats.js';
 import { DS_VARIANTS } from './sfmodes.js';
 import { squadSizeFor } from './sfdefs.js';
 
@@ -197,7 +198,7 @@ const DS_MOD = {
   }
 };
 function dsTune() {
-  const m = DS_MOD[sfSource()];
+  const m = sfOwn(DS_MOD);
   return m || {
     tickets: DS_TICKETS,
     stationTickets: DS_STATION_TICKETS,
@@ -787,6 +788,7 @@ export const deepStrikeMethods = {
     // No garrison of its own: the defenders are the battle order the mode sets up (its squadrons and cruisers), so a
     // mod's Starbase launches no patrol craft of its own.
     u.noGarrison = true;
+    noReinforcements(u);
     return u;
   },
 

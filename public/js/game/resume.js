@@ -27,6 +27,7 @@ function saveable(g) {
     !g.galaxy?.observer &&
     !g.net &&
     !s.attract &&
+    !s.starfighterMode &&
     !s.benchmark &&
     !s.net &&
     !s.linkedTactical &&

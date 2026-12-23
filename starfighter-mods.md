@@ -1,16 +1,21 @@
 # Starfighter modes: adding support for a mod
 
 This guide is for adding an Empire at War mod to Flash Action, Fleet Battle, Deep Strike and Flight Academy, and for
-keeping that support right when the mod or the modes change. Six mods are supported:
+keeping that support right when the mod or the modes change. These mods are supported:
 
 | Mod | Workshop ID | Short name here |
 |---|---|---|
 | Thrawn's Revenge | `1125571106` | TR |
 | Fall of the Republic | `1976399102` | FotR |
 | Empire at War Remake 4.0 | `1770851727` | Remake |
+| Clone Wars Holdout Factions, over Remake 4.0 | `2794270450` | CWH |
+| Empire at War Remake 3.5 | `2894927178` | Remake 3.5 |
 | Star Wars Battlefront Commander GCW | `2712013423` | GCW |
 | Awakening of the Rebellion | `1397421866` | AotR |
 | Humanity's Retaliation (Halo) | `1886416517` | HR |
+
+Remake 5.0 (`3689306867`) is set up and tested here but not supported yet: its source has `soon: true`, so the menus
+say so before they open.
 
 Start with the [checklist](#checklist). Each step names the section that explains it. Two other files matter:
 
@@ -69,8 +74,9 @@ A source can also set these fields. Each is described where it is used:
 
 | Field | What it does | Section |
 |---|---|---|
+| `kin` | The supported source this one is a relative of: another version of the mod, or a submod's parent | [below](#relatives-submods-and-other-versions) |
 | `lengths` | Ship lengths in metres, for hulls several factions fly | [3](#3-set-the-scale) |
-| `aces` | Named aces made from craft the mod has | [2](#2-fill-the-slots-and-choose-the-craft) |
+| `aces` | Named aces made from craft the mod has, or a squadron with another of its craft in the lead | [2](#2-fill-the-slots-and-choose-the-craft) |
 | `icons` | A Hangar picture for a craft whose `Icon_Name` the mod has no file for: `{ 'MISSING.TGA': 'ITS_OWN.TGA' }` | [2](#2-fill-the-slots-and-choose-the-craft) |
 | `gunLooks` | A craft whose bolts are drawn as another shot's | [5](#5-check-shots-gun-sounds-and-engines) |
 | `shotStyles`, `hitFlashes` | How shots made of particles are drawn, and the light where they land | [5](#5-check-shots-gun-sounds-and-engines) |
@@ -126,7 +132,10 @@ Start from each station's `Tactical_Buildable_Objects_Multiplayer`, then follow 
 - **Things to leave out.** Drop spawners, such as FotR's one-hull `Flagship_*` units, and ground `*_Team` and
   `*_Company` entries.
 - **Content missing from build lists.** Look for defined craft too. TR's Empire of the Hand needed some of these.
-- **Squadrons.** Read every `Squadron_Units` line and every distinct craft in the squadron, not only the leader.
+- **Squadrons.** Read every `Squadron_Units` line and every distinct craft in the squadron, not only the leader. The
+  pilot flies the first craft listed.
+- **Corvettes sold in squadrons.** Remake 3.5 and 5.0 build their corvettes in twos and threes. A slot needs the ship
+  itself, which is the name in `Squadron_Units`, not the squadron.
 - **Categories.** Compare hull length, role, hull, shields and guns, not `CategoryMask`. FotR's Venator is a
   `Frigate`.
 
@@ -139,13 +148,14 @@ Save this script outside the repo as `mod-audit.mjs`. It has two uses, both afte
 
 ```js
 // node mod-audit.mjs <repo folder> <Workshop ID, or base> [engine faction]   (set SWR_GAME and SWR_WORKSHOP first)
+// (a submod with its parent: parent+submod)
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 const [repo, id, only] = process.argv.slice(2),
   load = file => import(pathToFileURL(path.join(path.resolve(repo), file)).href);
 const { openGame } = await load('tools/megfs.mjs'),
   { installMegFetch } = await load('tools/megfetch.mjs');
-installMegFetch(openGame(process.env.SWR_GAME, id === 'base' ? [] : [path.join(process.env.SWR_WORKSHOP, id)]));
+installMegFetch(openGame(process.env.SWR_GAME, id === 'base' ? [] : id.split('+').map(i => path.join(process.env.SWR_WORKSHOP, i))));
 const { db, loadGameData } = await load('public/js/gamedata.js');
 await loadGameData();
 const F = await load('public/js/game/sffactions.js');
@@ -208,9 +218,12 @@ suspect a script first.
 2. Know what is already stopped. A script can't move, hide or jump a ship the mode placed, or change whether it can be
    hurt, fire or launch fighters (`modeOwns()` in `scripts.js`). Remake's `liblayerz.lua` would otherwise move every
    capital ship to its own height layer and squash a Fleet Battle flat. Anything else a script does still happens.
-3. Look for invisible bookkeeping units, from scripts or `Destruction_Survivors`. One must not spawn or become a
+3. Know which scripts never run. A script whose name begins with `Reinforce` doesn't run for a ship or station the mode
+   places: Remake 3.5's Viscount and its Starbases each call a fleet of their own (`noReinforcements()` in
+   `sfstats.js`). A script that spawns ships under another name needs adding there.
+4. Look for invisible bookkeeping units, from scripts or `Destruction_Survivors`. One must not spawn or become a
    target. `kill()` in `sim.js` skips survivors with the `DUMMY_STARSHIP` behaviour.
-4. Check in the page. Open the mode with `?nosfthread&seed=N` and read `window.game.world` in the console. Without
+5. Check in the page. Open the mode with `?nosfthread&seed=N` and read `window.game.world` in the console. Without
    `nosfthread` the battle runs on its own thread and the page holds only a copy. Compare ship positions and heights,
    owners, speeds, and units that appear or vanish with a headless run.
 
@@ -220,13 +233,32 @@ Remake overwrites the base game's unit files instead of adding beside them, so b
 Give such a mod its own source entry for every faction it offers. Don't promise games of base factions against the
 mod's.
 
-### Submods
+### Relatives: submods and other versions
 
 A submod turned on with its supported parent needs no work. The Starfighter modes play the parent's set-up: the
 parent's rows and roles, craft on the modes' stat curve, and ships as the loaded files have them. Factions the submod adds
 are hidden, and the lobby names the submod (`sfSubmods()`). Give a submod its own entry only when it should field
-ships or factions of its own. A parent loaded from a plain folder, with no Workshop ID, still works but its submods
+ships or factions of its own, as CWH does. A parent loaded from a plain folder, with no Workshop ID, still works but its submods
 aren't named.
+
+Give a relative of a supported mod a source with `kin` set to that mod's ID, and write down only what differs:
+
+- **Rows.** A field a row leaves out is the kin's. `crafts` and `lengths` add to the kin's, entry by entry.
+  `rosterSwaps: { 'Kin_Key': { key: 'New_Key' } }` changes the fields given of one Hangar entry. A faction the relative
+  offers still goes in its own `factions`.
+- **Tables keyed by source** (`GUNS`, `DS_MOD`, `ACADEMY`, music, voices, Hardcore names, gun shares) fall back on the
+  kin's. Read such a table with `sfOwn(TABLE)`, never with `TABLE[sfSource()]`, or a relative silently loses its
+  parent's tuning. `sfKin()` lists the chain, and `sfIsRemake()` asks about the family.
+- **The marker** must be a type its kin doesn't have. The kin's marker may exist in the relative too: `sfSource()` then
+  takes the relative, whatever the load order and even for a Workshop ID the table doesn't know.
+- **A row's `label` and `short`** give the side the mod's own name (CWH's Republic is the Republic Hardliners).
+
+Check what a relative renamed: a slot drops a missing name without a word. The audit prints `MISSING` for squadrons, but
+only your own comparison of the two mods finds a ship.
+
+**A submod works over the version it was made for.** Its files replace the parent's by name, so over another version
+whole unit files vanish. CWH over Remake 3.5 loses 1,655 types, and Zann loses most of its craft. Load both together,
+and check that every side is still offered.
 
 ## 2. Fill the slots and choose the craft
 
@@ -362,6 +394,8 @@ An entry in `crafts` can also have:
   ```
 
   Then use the ace's name like any other squadron, in the roster, `crafts` and the AI lists.
+- **The wrong craft in the lead.** The pilot flies the first craft in `Squadron_Units`. An ace with `lead` puts another of
+  the squadron's craft first, and keeps the craft themselves: `{ from: 'Black_Squadron', lead: 'TIE_Advanced' }`.
 - **The two Heroes must fly differently.** Give two `heroAce` squadrons of one row different `as` classes.
 - **Two checks don't read the roster's `hero: true`.** Evasion in `sim.js` looks at `Is_Named_Hero`, the `SPACEHERO`
   category and name patterns. The afterburner's class (`boostClassOf()`) is a Hero's when the row gives the craft
@@ -442,6 +476,10 @@ Check everything in this section on **both renderers** (WebGPU and WebGL) and fr
   line from gun to target. A faction's engine name as a field, such as `EMPIRE: { ... }`, gives that side a style of its
   own. The comment at the top of `sfshotstyles.js` describes each field. `hitFlashes: [[/NAME/i, { size, secs, color }]]`
   is matched to the name of the mod's hit effect, not of the shot.
+- **Bullets** get `tracer: { wide, long, rounds, apart, stray }` in place of `len`, `width` and `glow`: a thin white-hot
+  streak. A light at a bullet's head looks like an orb from behind, which is where the pilot is. `rounds` draws several
+  bullets for each shot of a fast gun. The extra ones are only seen, so damage and rate of fire stay the same. Keep `long`
+  shorter than the space between bullets, or the stream looks like a laser. Add `sparks` to its `hitFlashes` entry.
 - **A shot with no size** (`Projectile_Width`, `Projectile_Length`) gets 3 × 10, or 1 × 4 when it has a
   `Projectile_Custom_Render`. That is far wider than the base game's fighter bolts. It matters only where the modes' own bolt
   is drawn. A shot drawn in a thin laser's place is made narrower and shorter for this (`THREAD_WIDE`, `THREAD_LONG`).
@@ -486,7 +524,7 @@ shells, 2 plasma. `backdropSpread` sets the background battle further off for a 
 | Problem | What happens | Fix |
 |---|---|---|
 | A gun's sound is a voice line (HR's Sabre names its attack call) | It is dropped: events marked as voice, and samples in a `Voice` folder or ending `_ENG.wav` | `gunSounds` |
-| A gun names no sound, or one the mod doesn't have | A craft's gun takes the source's `gunSounds`, first match by shot name. A ship's gun takes another gun's of its kind (`sfShipSound()`). Helper guns that only aim stay silent. | `gunSounds: [[/SHOT/i, 'Unit_Ion_Fire']]` |
+| A gun names no sound, or one the mod doesn't have | A craft's gun takes the source's `gunSounds`, first match by shot name. A ship's gun takes another gun's of its kind (`sfShipSound()`), and then the source's `gunSounds`. Helper guns that only aim stay silent. | `gunSounds: [[/SHOT/i, 'Unit_Ion_Fire']]` |
 | The event exists but its sample files don't | Silence | Check that each sample file exists in the mod or the base game. |
 | A sound fades within a few ship lengths | It is carried as far as the base game's (`sfGunReach()`) | None needed |
 
@@ -533,7 +571,7 @@ Check textures, damage decals, far models and Hangar pictures. A craft with no H
 WebGPU, `game.renderer.unsupported` in the console must be empty: see [New
 materials](#new-materials-workers-and-files).
 
-A craft lit to plain white, or hidden by its own running lights, needs `craftLooks` (by model file: `tone`, `glow`,
+A craft lit to plain white, or hidden by its own running lights, needs `craftLooks` (by model file: `tone`, `fill`, `glow`,
 `engine`) or `effectScale` (by effect name, a share of its size).
 
 ## 6. Balance the craft
@@ -580,7 +618,8 @@ from the slowest Hangar craft.
   carries nothing, because the base interceptor carries nothing. Give ordnance with an archetype, a `tweak` or
   `missiles: n`. A profile with `canTorp` and `torpMax` 0 carries six. An ion-only craft carries none.
 - **The shot comes from the mod** where a hardpoint fires one of the right kind, by its name (`TORPEDO` or `MISSILE`),
-  and otherwise from the base game.
+  and otherwise from the base game. A mod that replaces the base game's units may not have its stock shots (Remake
+  doesn't). Name one of the mod's own in `stockOrdnance()` in `sfordnance.js`, or those craft never fire.
 - **Torpedoes and bombs go through shields. Missiles and rockets don't.** `craftShields()` in `sfordnance.js` decides
   by the shot's name, for every craft's shot. Ships' ordnance keeps the mod's setting.
 - **Missiles need no lock.** One flies straight and tracks only what is within 6 degrees of dead ahead (`TRACK`). A
@@ -713,7 +752,8 @@ each capital ship and command ship in a Fleet Battle and look for deaths from fu
 
 ### Measure the guns
 
-First give the mod a row in `GUNS`, with every class. Empty objects are enough to start. Then:
+A relative of a supported mod skips the first step: `fit` writes down only the ships its kin doesn't have, brought to
+what its kin's do. Otherwise, first give the mod a row in `GUNS`, with every class. Empty objects are enough to start. Then:
 
 ```bash
 node tools/sf-measure-guns.mjs measure <Workshop ID>   # writes sf-guns/gunhit-<ID>.json

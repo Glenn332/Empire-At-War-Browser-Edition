@@ -915,8 +915,7 @@ export class StarfighterMode {
 
   // A side's name as players know it: its faction row's (the Confederacy, not the engine's REBEL).
   sideName(st) {
-    const row = SF_FACTIONS[st?.fleet?.identity];
-    return row?.short || row?.label || st?.team?.factionName || st?.team?.faction || 'Fleet';
+    return st?.fleet?.short || st?.fleet?.label || st?.team?.factionName || st?.team?.faction || 'Fleet';
   }
 
   // The kill feed: the pilot who made a kill is told so quietly ("KILL · TIE FIGHTER +80"), and so is every other

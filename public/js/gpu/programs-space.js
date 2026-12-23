@@ -373,7 +373,7 @@ struct VIn { @location(0) position: vec3f, @location(1) uv: vec2f }
 struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f }
 @vertex fn vs(i: VIn) -> VOut { var o: VOut; o.vUv = i.uv; o.pos = glDepth(P.proj * D.modelView * vec4f(i.position, 1.0)); return o; }
 fn tunHash(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
-fn tunWrap(x: f32, per: f32) -> f32 { return x - per * floor(x / per); }
+fn tunWrap(x: f32, per: f32) -> f32 { return x - per * floor((x + 0.5) / per); }
 fn tunNoiseP(p: vec2f, per: f32) -> f32 {
   let i = floor(p);
   var f = fract(p);
@@ -428,7 +428,7 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(
   return o;
 }
 fn tunHash(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
-fn tunWrap(x: f32, per: f32) -> f32 { return x - per * floor(x / per); }
+fn tunWrap(x: f32, per: f32) -> f32 { return x - per * floor((x + 0.5) / per); }
 fn tunNoiseP(p: vec2f, per: f32) -> f32 {
   let i = floor(p);
   var f = fract(p);
@@ -487,7 +487,7 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(
   return o;
 }
 fn hash(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
-fn wrap(x: f32, per: f32) -> f32 { return x - per * floor(x / per); }
+fn wrap(x: f32, per: f32) -> f32 { return x - per * floor((x + 0.5) / per); }
 fn noiseP(p: vec2f, per: f32) -> f32 {
   let i = floor(p);
   var f = fract(p);

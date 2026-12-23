@@ -5,7 +5,7 @@
 // only: it never runs on the battle thread or in multiplayer (sfbattlelink.js wantsThread).
 
 import { db } from '../gamedata.js';
-import { sfSource, SF_SOURCES, fleetForFaction, rosterForFaction } from './sffactions.js';
+import { sfSource, sfOwn, SF_SOURCES, fleetForFaction, rosterForFaction } from './sffactions.js';
 import { normalizeSquadStats } from './sfstats.js';
 import { academyPart, ACADEMY_DRONES, ACADEMY_ROLES } from './sfacademyparts.js';
 import { heroAbilityKinds } from './sfheroabilities.js';
@@ -28,7 +28,7 @@ export const ACADEMY = {
 
 // The two sides of this game's lessons, as faction-table keys.
 export function academyPlan(source = sfSource()) {
-  const own = ACADEMY[source];
+  const own = sfOwn(ACADEMY, source);
   if (own) return own;
   const keys = Object.keys(SF_SOURCES[source]?.factions || SF_SOURCES.base.factions);
   return { side: keys[0], enemy: keys[1] || keys[0], craft: null };

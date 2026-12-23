@@ -48,6 +48,8 @@ export class Audio {
     this.forceNext = false;
     this.boostNext = 0;
     this.followNext = null;
+    this.noFile = new Set();
+    this.standIn = null; // (name) => the event to play for it, in a Starfighter battle (sfvoice.js sfSound)
     this.following = new Set();
     this.sfxVolume = 0.7;
     this.musicVolume = 0.45;
@@ -266,6 +268,7 @@ export class Audio {
     this.heightAt = null;
     this.flying = false;
     this.sealed = false;
+    this.standIn = null;
     this.ear.placed = false;
   }
 
@@ -424,23 +427,24 @@ export class Audio {
       zAt = Number.isFinite(high?.z) ? high.z : this.flying ? this.followNext?.z : undefined,
       reachK = high?.reach || 1;
     this.followNext = null;
-    if (!name || !this.ctx) return false;
-    if (this.menuOnly && !/^GUI_/i.test(name.trim())) return false;
-    // Inside the hyperspace tunnel nothing out in the battle is heard.
-    if (this.sealed && x !== undefined && !this.isVoice(name)) {
-      this.boostNext = 0;
-      return true;
-    }
-    const ev = db.sfx.get(name.trim().toUpperCase());
-    if (!ev) return false;
-    const samples = ev.list('Samples');
-    if (!samples.length) return true;
-    const key = ev.name,
-      now = this.ctx.currentTime,
-      force = this.forceNext,
+    // (set for this sound alone: one that cannot play must not leave them to the next)
+    const force = this.forceNext,
       boost = this.boostNext || 1;
     this.forceNext = false;
     this.boostNext = 0;
+    if (!name || !this.ctx) return false;
+    if (this.standIn) name = this.standIn(name);
+    if (this.menuOnly && !/^GUI_/i.test(name.trim())) return false;
+    // Inside the hyperspace tunnel nothing out in the battle is heard.
+    if (this.sealed && x !== undefined && !this.isVoice(name)) return true;
+    const ev = db.sfx.get(name.trim().toUpperCase());
+    if (!ev) return false;
+    let samples = ev.list('Samples');
+    // (a mod can list recordings it does not have: a Starfighter battle passes over those found missing, or every so many plays is silent)
+    if (this.standIn && this.noFile.size) samples = samples.filter(s => !this.noFile.has(s.toUpperCase()));
+    if (!samples.length) return true;
+    const key = ev.name,
+      now = this.ctx.currentTime;
     if (this.ambientVOOff && ev.bool('Is_Ambient_VO')) return true;
     if (this.hudVOOff && ev.bool('Is_HUD_VO')) return true;
     if (this.unitResponseOff && ev.bool('Is_Unit_Response_VO')) return true;
@@ -501,6 +505,7 @@ export class Audio {
       file = samples[i % samples.length];
       this.seq.set(key, i + 1);
     } else file = samples[Math.floor(Math.random() * samples.length)];
+    const sample = file;
     if (ev.bool('Localize')) file = localizedAudioFile(file, language);
     if (replaced) this.stopInstance(replaced);
     if (displaced) this.stopInstance(displaced);
@@ -539,6 +544,7 @@ export class Audio {
     });
     this.buffer(file, language).then(buf => {
       if (!buf || instance.stopped) {
+        if (!buf) this.noFile.add(sample.toUpperCase());
         done();
         return;
       }

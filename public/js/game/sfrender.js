@@ -28,9 +28,9 @@ const NO_SF_BACKDROP = typeof location !== 'undefined' && new URLSearchParams(lo
 const NO_BD_THREAD = typeof location !== 'undefined' && new URLSearchParams(location.search).has('nobdthread');
 
 export const rendererMethods = ({ BACKDROP_LAYER, glowTex, boltTex, SpriteBatch, BoltBatch, sceneryWait, sceneryPhase, isOwnJump, _frustum, _sphere, _idleBox }) => ({
-  // Starfighter modes: a ship's hyperspace jump is drawn by sfhyperfx.js (a lance of light, the hull drawn long as it
-  // brakes or leaps, a flash, a wake), scaled to the ship. The regular battle keeps the original arrival (the darkened
-  // hull and nothing else).
+  // Starfighter modes: a ship's hyperspace jump is drawn by sfhyperfx.js (the hull smeared by its speed, and the
+  // threads it leaves), scaled to the ship. The regular battle keeps the original arrival (the darkened hull and nothing
+  // else).
   hyperStreak(u, sp, bolts, world, lit) {
     // The pilot's own squadron rides the hyperspace tunnel (chaseview.js) instead: it flies in formation at full size
     // from the first frame, with no streak, flash or stretch, while the sim moves it across the battlefield out of sight.

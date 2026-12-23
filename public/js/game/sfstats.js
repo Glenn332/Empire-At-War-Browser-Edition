@@ -3,7 +3,7 @@
 
 import { db } from '../gamedata.js';
 import { starfighterProfileForType } from './sfdefs.js';
-import { sfSource } from './sffactions.js';
+import { sfIsRemake, sfSource } from './sffactions.js';
 import { isGun } from './sfheat.js';
 import { boundHeroAbilities } from './sfheroabilities.js';
 
@@ -43,6 +43,12 @@ export function limitShipHandling(u) {
   // and a long hull is slower: a mod's capital ships carry RTS speeds several times the base game's, and a Venator
   // would outrun a Star Destroyer fourfold. None of the base game's ships is near this limit.
   u.maxSpeed = Math.min(u.maxSpeed, SHIP_SPEED_MAX * Math.min(1, (450 / length) ** 0.8));
+}
+
+// A mod's script that brings reinforcements with a ship or a station does not run (Remake 3.5's Viscount and its Golan III
+// each call a fleet of their own): the mode decides which ships are in the battle.
+export function noReinforcements(u) {
+  if (/^Reinforce/i.test(u.type.str('Lua_Script') || '')) u.scripted = true;
 }
 
 export function normalizeCapitalStats(u, role, hpScale = 1) {
@@ -112,14 +118,14 @@ export function normalizeFighterStats(u, lead = null) {
   u.shield = u.maxShield;
   u.shieldRate = (p.sfShieldRegen || 0) * k;
   if (p.sfEffSpeed > 0) u.maxSpeed = (REF_PACE * (p.sfEffSpeed / REF_EFF)) / (own.speedScale || 1);
-  // Remake 4.0 fighter normalization:
+  // Remake fighter normalization (4.0 and its relatives):
   // 1. Remake XML splits fighters into Armor_Fighter_Light/Medium/Heavy where Heavy takes only 40% damage from
   //    light lasers (giving XG1_Starwing 2.5x effective laser EHP vs base game's uniform Armor_Fighter).
   //    Normalize non-bomber Remake fighters to Armor_Fighter_Light so all fighters take consistent laser damage.
   // 2. Normalize gun engagement range (1000u) and laser cadence across u.weapon, u.weapons, and u.hardpoints
   //    to match base-game fighter roles (~62-85 DPS, 4-shot bursts instead of 500-pulse dead-target jams).
   // 3. Prevent raw XML ordnance hardpoints from double-firing at fighters, and tame XG1_Starwing's burst.
-  if (sfSource() === '1770851727') {
+  if (sfIsRemake()) {
     const isIon = p => /(^|_)ION(_|$)/i.test(p?.name || '');
     const isBomber = own.role === 'bomber' || !!u.type?.categories?.().has('BOMBER');
     const isHero = !!lead || !!u.isHero || !!u.squad?.isHero || u.maxHealth >= 300;

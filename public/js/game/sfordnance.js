@@ -12,6 +12,8 @@
 //
 // All of them burst on rocks and on ships of either side, so both are cover. A rock takes no harm.
 
+import { db } from '../gamedata.js';
+
 const RAD = Math.PI / 180;
 
 export const TORPEDO_SPEED = 380;
@@ -64,6 +66,18 @@ export function boltSize(u, proj) {
 
 // A missile's damage to a fighter, before the game's armour table (a torpedo's is torpFighterDamage, sfdifficulty.js).
 export const MISSILE_FIGHTER_DAMAGE = 42;
+
+// The missile or torpedo a craft fires when none of its own hardpoints has one: a stock one of the game's. `own` is
+// whatever ordnance it does have, of the other kind. (The last names are Remake's, which has none of the base game's.)
+const STOCK = {
+  missile: ['Proj_Ship_Concussion_Missile', 'Proj_Ship_Concussion_Missile_Bossk', 'Proj_Ship_Proton_Torpedo_Light'],
+  torpedo: ['Proj_Ship_Proton_Torpedo_Light', 'Proj_Ship_Proton_Torpedo']
+};
+const REMAKE = { missile: 'Proj_Missile_Concussion_SF', torpedo: 'Proj_Proton_Torpedo' };
+export function stockOrdnance(kind, own) {
+  for (const n of STOCK[kind]) if (db.type(n)) return db.type(n);
+  return own || db.type(REMAKE[kind]);
+}
 
 // Whether a starfighter's shot of `proj` hits shields, whatever a game's data says: its torpedoes and bombs go
 // through them, its missiles and rockets do not. Null for any other shot, or one not from a starfighter.

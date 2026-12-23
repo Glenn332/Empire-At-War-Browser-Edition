@@ -357,6 +357,13 @@ console.log('audio follow ok');
     feel.update(world, rider, null, chase);
   }
   world.winner = null;
+  // Skimming a hull as the battle is left: the looping rush stops with it, and does not play on in the menu.
+  let stops = 0;
+  feel.rushSource = { stop: () => stops++ };
+  feel.rushGain = { disconnect: () => stops++ };
+  feel.stop();
+  feel.stop();
+  assert.deepEqual([stops, feel.rushGain], [2, null], 'the rush of a skim ends with the battle, once');
   // Audio.reset (leaving the battle mid-jump) lifts it too.
   const real = new Audio();
   real.sealed = true;

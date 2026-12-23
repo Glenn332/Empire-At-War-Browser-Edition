@@ -31,7 +31,7 @@ const CREATE_AT_ONCE = 24,
 // host's news runs, and what the page's screens ask, is not part of the step.)
 export const COPY_RUNS = new Set([
   // the step itself, and who is where
-  'updateBegin', 'updateSome', 'updateEnd', 'updateHyper', 'leaveMap', 'removeUnit', 'dogRemove', 'dogGrid',
+  'updateBegin', 'updateSome', 'updateEnd', 'updateHyper', 'hyperSound', 'leaveMap', 'removeUnit', 'dogRemove', 'dogGrid',
   'moveFighters', 'updateVisibility', 'markViewCells', 'viewGrid', 'viewFogged', 'viewerSees',
   'audible', 'canSee', 'isPossessed', 'setPossessed', 'decayAttackers', 'nextAttackerDecay', 'tickBonuses',
   // the pilot's craft: how it flies and what it fires

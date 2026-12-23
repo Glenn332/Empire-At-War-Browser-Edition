@@ -6,7 +6,7 @@ import { db } from '../gamedata.js';
 import { buildModel, getModelData } from '../model.js';
 import { simRandom } from './simrandom.js';
 import { sfShipScale } from './sfshipscale.js';
-import { limitShipHandling, normalizeCapitalStats, pickShip } from './sfstats.js';
+import { limitShipHandling, noReinforcements, normalizeCapitalStats, pickShip } from './sfstats.js';
 import { matchShip } from './sfshipguns.js';
 import { floorAt } from './sffloor.js';
 import { setZLeash, Z_LEASH_MAX } from './sfdogfightai.js';
@@ -522,6 +522,7 @@ export const fleetMethods = {
     if (!u || u.isSquad) return null;
     this.evictFrom(place.evict);
     u.noGarrison = true;
+    noReinforcements(u);
     u.sfRole = role;
     u.sfInvincible = role === 'hangar';
     // a mod's ships at the base game's pace (sffactions.js)

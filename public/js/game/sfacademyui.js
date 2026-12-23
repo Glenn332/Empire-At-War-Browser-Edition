@@ -46,7 +46,7 @@ function fitText(el) {
   el.style.fontSize = '';
   const base = parseFloat(getComputedStyle(el).fontSize) || 21;
   for (let f = 1; f >= TEXT_MIN; f -= 0.05) {
-    el.style.fontSize = `${base * f}px`;
+    el.style.fontSize = `calc(${(21 * f).toFixed(2)} * var(--u))`; // (still right when the window changes size)
     if (el.scrollHeight <= Math.ceil(base * f * 1.45 * TEXT_LINES) + 2) return;
   }
 }

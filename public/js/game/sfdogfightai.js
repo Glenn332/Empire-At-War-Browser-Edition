@@ -1,7 +1,6 @@
 // The starfighters' dogfighting, as the rest of the game sees it: how AI craft decide (the pilot AI itself is in pilotai/,
 // and sfpilotadapter.js connects it to this engine), and where a person has to aim.
-import { db } from '../gamedata.js';
-import { courseOf, gunSpeed } from './sfordnance.js';
+import { courseOf, gunSpeed, stockOrdnance } from './sfordnance.js';
 import { Z_LEASH_MAX, Z_LEASH_MIN } from './sfpilotadapter.js';
 import { SHIP_ROLE, STATE as FOTG_STATE, fingerFourOffset, formationOffset, leadPoint } from './pilotai/index.js';
 
@@ -51,10 +50,7 @@ export function playerMissileLeadPoint(shooter, target, hp, out) {
   const own = shooter.hardpoints?.find(h => h.isWeapon && h.alive && h.proj && /TORPEDO|MISSILE/i.test(h.proj.name));
   const proj =
     (own && /MISSILE/i.test(own.proj.name) ? own.proj : null) ||
-    db.type('Proj_Ship_Concussion_Missile') ||
-    db.type('Proj_Ship_Concussion_Missile_Bossk') ||
-    db.type('Proj_Ship_Proton_Torpedo_Light') ||
-    own?.proj;
+    stockOrdnance('missile', own?.proj);
   const speed = Math.max(MISSILE_LEAST, (proj ? gunSpeed(shooter, proj) * 30 : 0) * 1.55);
   let at = target;
   if (hp?.alive && typeof hp.worldPos === 'function') {

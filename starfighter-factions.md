@@ -74,11 +74,16 @@ balanced within itself.
 | Galactic Empire, base game | `carrier` | Acclamator, which carries fighters |
 | Mandalorians, Battlefront Commander GCW | `carrier` | Sabaoth frigate |
 | Hutt Cartels, Fall of the Republic | Second Hero | A gunship. The mod has one fighter Hero. |
+| Republic Hardliners, Clone Wars Holdout Factions | `carrier` | Acclamator, which carries fighters |
 | Empire of the Hand, Thrawn's Revenge | Craft | Craft the mod defines and leaves out of its build list |
 | UNSC and Covenant, Humanity's Retaliation | Heroes and some second craft | Named aces: stronger copies of the mod's own craft |
 
 ## Factions that aren't offered
 
 - **Hapes Consortium,** Thrawn's Revenge: one fighter and one bomber. Its other craft are versions of the same fighter.
-- **The base game's factions under Remake 4.0.** Remake replaces the base game's units, so it has rows of its own.
-- **Factions a submod adds.** The parent mod's factions are used.
+- **Yuuzhan Vong,** Remake 5.0: three squadrons and no Hero craft.
+- **The Republic and the Separatists,** Remake 3.5: the mod defines their units, but its skirmish doesn't offer them. Clone
+  Wars Holdout Factions doesn't work over 3.5 either.
+- **The base game's factions under Remake.** Remake replaces the base game's units, so it has rows of its own.
+- **Factions a submod adds,** unless the submod has rows of its own, as Clone Wars Holdout Factions does. The parent
+  mod's factions are used.

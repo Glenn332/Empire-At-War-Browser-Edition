@@ -43,7 +43,7 @@ export function modParams(params) {
 }
 
 // The Keyboard screen's actions and first page. In a mod folder: flying, and the two other keys a Starfighter battle reads.
-const FLIGHT_PAGE = 6;
+export const FLIGHT_PAGE = 6;
 export const KEY_ACTIONS = !hostMenu()
   ? ACTIONS
   : [

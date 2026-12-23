@@ -5,7 +5,7 @@
 import { ALT_FIRE, altFireOf } from './sfaltfire.js';
 import { padMenuOpen } from './menupad.js';
 import { activePad } from './padcursor.js';
-import { SF_FACTIONS, fleetForFaction, rosterForFaction } from './sfmode.js';
+import { fleetForFaction, rosterForFaction } from './sfmode.js';
 import { starfighterProfileForType } from './sfdefs.js';
 import { db } from '../gamedata.js';
 import { SF_SOURCES, sfSource } from './sffactions.js';
@@ -209,6 +209,11 @@ const HANGAR_CSS = `
   overflow: hidden;
   text-overflow: ellipsis;
   text-shadow: 0 1px 2px #000;
+}
+/* (a long name, such as MASTER CHIEF'S BROADSWORD, whole instead of cut off) */
+#sbf-hangar-picker .eaw-tile-name.is-long {
+  font-size: calc(10.5 * var(--sbf-u));
+  letter-spacing: 0;
 }
 #sbf-hangar-picker .eaw-tile.is-selected .eaw-tile-name {
   color: #fff7d6;
@@ -773,7 +778,7 @@ export class HangarPicker {
     // (the name from the faction table: a mod's REBEL may be the Confederacy)
     const theme = { ...factionTheme(this.factionName), accent: hangarAccent(this.factionName) },
       identity = fleetForFaction(this.factionName)?.identity;
-    theme.label = SF_FACTIONS[identity]?.label.toUpperCase() || theme.label;
+    theme.label = (fleetForFaction(this.factionName)?.label || theme.label).toUpperCase();
     // (a mod's sides have their own short name)
     theme.monogram = MONOGRAM[identity] || theme.monogram;
 
@@ -795,7 +800,7 @@ export class HangarPicker {
           ${preMatchSec > 0 && r.key === st.queuedShip ? '<span class="eaw-tile-key is-ready">READY</span>' : `<span class="eaw-tile-key">${i + 1}</span>`}
           ${bpStamp}
           ${renderPortrait(meta.url, r, theme)}
-          <div class="eaw-tile-name">${esc(r.name)}</div>
+          <div class="eaw-tile-name${r.name.length > 21 ? ' is-long' : ''}">${esc(r.name)}</div>
         </div>`;
       })
       .join('');
@@ -851,7 +856,7 @@ export class HangarPicker {
       <div class="eaw-footer-hint">
         <span>ARROWS / D-PAD: SELECT</span>
         <span>ENTER / A: LAUNCH</span>
-        <span>1-${this.roster.length}: QUICK LAUNCH</span>
+        <span>1-${Math.min(9, this.roster.length)}: QUICK LAUNCH</span>
       </div>
     </div>`;
 

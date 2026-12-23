@@ -4,6 +4,7 @@ import { meshHitNormal, solidOf } from './collmesh.js';
 import { turnToward, sweepBox } from './projflight.js';
 import { TRACK } from './sfordnance.js';
 import { slipOf, throughSlip } from './sfslip.js';
+import { hyperVoice } from './sfvoice.js';
 
 export const worldMethods = ({ PROBE_CELL, NO_OBSTACLES, UNIT_CELL, UNIT_PAD, clamp, inJump, SIGHT_SLACK, HYPER, _p4, _ms0, _ms1, _msN, _msP, _ph, SF_ION_IMMUNE }) => {
   // Where on a ship hit as one hull (sfNoHp) a gun at (x, y) fires at. A ship's gun (`gun`, a hardpoint) picks a place
@@ -34,8 +35,22 @@ export const worldMethods = ({ PROBE_CELL, NO_OBSTACLES, UNIT_CELL, UNIT_PAD, cl
   startHyperOut(u) {
     if (u.dead || u.hyper || u.isSquad) return;
     u.hyper = { f: HYPER.frames, tx: u.x, ty: u.y, h: u.heading, shown: true, out: true };
-    if (this.audible(u.x, u.y, u.player))
-      this.audio.playAt(u.player, u.player.faction?.str('SFXEvent_Leave_To_Hyperspace') || 'Unit_Ship_Hyperspace_Exit', u.x, u.y, null, u.z);
+    // (the sound comes with the leap, seconds from now: hyperSound. A slipspace passage opens now, and is heard now)
+    if (slipOf(u)) this.hyperSound(u);
+  },
+
+  // The sound of a ship's jump, called as an arriving one shows and as a departing one leaps (updateHyper, so a joined
+  // page plays it too). A squadron's is its leader's. The longer the ship, the deeper it is and the further it is heard.
+  hyperSound(u) {
+    const out = u.hyper.out,
+      F = u.player?.faction;
+    u.hyper.heard = true;
+    if (u.isFighter && u.squad && u.squad.fighters.find(f => !f.dead) !== u) return;
+    // (the pilot's own arrival is played as they leave the tunnel: sfflightfeel.js)
+    if (!out && u.id === this.possessedEntityId) return;
+    if (!this.audible(u.x, u.y, u.player)) return;
+    const name = out ? F?.str('SFXEvent_Leave_To_Hyperspace') || 'Unit_Ship_Hyperspace_Exit' : F?.str('SFXEvent_Arrive_From_Hyperspace') || 'Unit_Ship_Hyperspace_Enter';
+    this.audio.playAt(u.player, name, u.x, u.y, null, { z: u.z, ...(slipOf(u) ? null : hyperVoice(u)) });
   },
 
   // The ships, stations and rocks (obstacleGrid) filed in the cell that holds (x, y).

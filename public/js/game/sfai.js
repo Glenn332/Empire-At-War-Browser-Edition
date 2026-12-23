@@ -419,7 +419,7 @@ export const aiMethods = {
       k.busy = pairBusy(this.world, k.pair);
       if (dist3(k.head, at[k.s]) < PAIR_LEASH * (k.busy ? PAIR_FOLLOW : 1)) continue;
       let s = k.s;
-      if (k.busy) for (let i = 0; i < at.length; i++) if (dist3(at[i], k.head) < dist3(at[s], k.head)) s = i;
+      if (k.busy) { for (let i = 0; i < at.length; i++) if (dist3(at[i], k.head) < dist3(at[s], k.head)) s = i; }
       else s = nearestRoom(k.head, k.s);
       if (s === k.s || dist3(at[s], k.head) > dist3(at[k.s], k.head) * PAIR_NEARER) continue;
       count[k.s]--;

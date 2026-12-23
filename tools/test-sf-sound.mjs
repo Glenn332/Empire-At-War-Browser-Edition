@@ -72,9 +72,6 @@ const line = sfEndLine(rep, 'SFXEvent_HUD_Lost_Space_Battle');
 assert.deepEqual(db.sfx.get(line).list('Samples'), ['RepDefeat1.wav'], 'a defeat without its victory recordings');
 assert.equal(sfEndLine({ name: 'Rebel', str: () => 'RHD_Won' }, 'SFXEvent_HUD_Won_Space_Battle'), 'RHD_Won', 'the base game as it was');
 assert.equal(craftVoice({ name: 'X', str: () => 'Unit_Select_X' }, 'SFXEvent_Select'), 'Unit_Select_X', "a craft's own voice first");
-console.log('sf sound: ok (fade-in, Hero themes after the opening and once each, calls for every faction, end lines, voices)');
-process.exit(0);
-
 // one shared turbolaser sound is deeper from a bigger ship; a mod's own sound, and a craft's, are left alone
 {
   const { sfGunPitch } = await import('../public/js/game/sfvoice.js');
@@ -86,3 +83,5 @@ process.exit(0);
   assert.equal(at(500, 'Unit_Ion_Fire', true), 1, 'a craft keeps its own');
   assert.equal(sfGunPitch(null, 'Unit_Turbo_Fire'), 1);
 }
+console.log('sf sound: ok (fade-in, Hero themes after the opening and once each, calls for every faction, end lines, voices, gun pitch)');
+process.exit(0);
