@@ -83,7 +83,8 @@ function skeleton(model) {
     m4.decompose(o.position, o.quaternion, o.scale);
     o.userData.rest = { p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.clone() };
     bones.push(o);
-    boneByName.set(b.name.toUpperCase(), o);
+    const key = b.name.toUpperCase();
+    if (!boneByName.has(key)) boneByName.set(key, o);
   }
   model.bones.forEach((b, i) => (b.parent >= 0 ? bones[b.parent] : root).add(bones[i]));
   root.updateMatrixWorld(true);

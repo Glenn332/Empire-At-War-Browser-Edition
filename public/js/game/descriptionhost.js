@@ -89,10 +89,19 @@ export class Descriptions {
   // The lines in place of a type's own description: those of the first script that has any.
   type(type, tech) {
     for (const script of this.scripts) {
-      const lines = linesFrom(this.ask(script, 'On_Describe_Type', this.wrap(type), Number.isFinite(tech) ? tech : 1));
+      const lines = this.typeLines(script, 'On_Describe_Type', type, tech);
       if (lines.length) return lines;
     }
     return null;
+  }
+
+  // The lines below the description of a type, from every script that has some.
+  below(type, tech) {
+    return this.scripts.flatMap(script => this.typeLines(script, 'On_Add_To_Description', type, tech));
+  }
+
+  typeLines(script, name, type, tech) {
+    return linesFrom(this.ask(script, name, this.wrap(type), Number.isFinite(tech) ? tech : 1));
   }
 
   // The lines about units on the map, the one under the mouse first. Asked for in every frame, so they are kept for a moment.

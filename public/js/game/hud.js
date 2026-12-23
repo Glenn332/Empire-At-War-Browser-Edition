@@ -1,5 +1,5 @@
 import { fastForwardToggle } from './galacticspeed.js';
-import { describeType, loadDescriptions } from './descriptions.js';
+import { describeType, linesBelow, loadDescriptions } from './descriptions.js';
 import { db, loadFileList } from '../gamedata.js';
 import { fetchText, fetchBinary } from '../vfs.js';
 import { BinkPlayer } from '../bink.js';
@@ -1648,8 +1648,10 @@ export class CommandBar {
   }
 
   showInfo(type, { builder = null, pinned = false, flagship = false, unitName = '' } = {}) {
-    const written = describeType(type, (builder?.player || this.player)?.techLevel)?.join('\n'),
-      key = type.name + '|' + (builder ? builder.id : '') + (flagship ? '|flagship' : '') + (unitName ? '|' + unitName : '') + (written ? '|' + written : '');
+    const tech = (builder?.player || this.player)?.techLevel,
+      written = describeType(type, tech)?.join('\n'),
+      below = linesBelow(type, tech).join('\n'),
+      key = type.name + '|' + (builder ? builder.id : '') + (flagship ? '|flagship' : '') + (unitName ? '|' + unitName : '') + (written ? '|' + written : '') + (below ? '|' + below : '');
     this.infoPinned = pinned;
     const box = this.info;
     if (this.infoKey === key) {
@@ -1678,7 +1680,7 @@ export class CommandBar {
         .filter(s => s !== undefined)
         .join('\n')
         .replace(/\\n/g, '\n');
-    const text = written || ownText();
+    const text = [written || ownText(), below].filter(Boolean).join('\n \n');
     const icons = k =>
       src(k)
         .list(k)

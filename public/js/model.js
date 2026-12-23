@@ -1562,7 +1562,9 @@ export function buildModel(model, { teamColor = null, showHidden = false, alt = 
     o.userData.rest = sharedRest ? sharedRest[i].rest : { p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.clone() };
     o.visible = b.visible;
     inst.bones.push(o);
-    inst.boneByName.set(b.name.toUpperCase(), o);
+    // of bones with the same name the first counts, as in the original game
+    const key = b.name.toUpperCase();
+    if (!inst.boneByName.has(key)) inst.boneByName.set(key, o);
     if (b.billboard) inst.billboards.push({ bone: o, mode: b.billboard });
   });
   model.bones.forEach((b, i) => (b.parent >= 0 ? inst.bones[b.parent] : inst.root).add(inst.bones[i]));

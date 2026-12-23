@@ -15,5 +15,7 @@ export function loadDescriptions() {
 
 // The lines a mod has in place of a type's own description, or null.
 export const describeType = (type, tech) => ready?.type(type, tech) ?? null;
+// The lines mods put below a type's description.
+export const linesBelow = (type, tech) => ready?.below(type, tech) ?? [];
 // The lines about a unit on the map as it is now, and about those of its type beside it.
 export const describeUnits = (galaxy, record, levels) => ready?.units(galaxy, record, levels) ?? [];

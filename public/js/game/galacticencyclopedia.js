@@ -1,7 +1,7 @@
 import { encyclopediaHeader, encyclopediaLines, classColumns } from './encyclopedialayout.js';
 export { encyclopediaLines };
 import { db } from '../gamedata.js';
-import { describeType, loadDescriptions } from './descriptions.js';
+import { describeType, linesBelow, loadDescriptions } from './descriptions.js';
 import { fontFamily } from '../fonts.js';
 import { componentFont, loadComponentFont, paintNativeText } from '../nativefont.js';
 import { iconUrl, iconCanvasRect, iconAtlas, drawIcon } from '../icons.js';
@@ -187,9 +187,11 @@ export class GalacticEncyclopedia {
     }
     items.push(this.image('e_line.tga', width / 2 - padding, 0, { end: true }));
     for (const line of about) items.push(...this.text(line, 'ENCYCLOPEDIA_TEXT', { tint: ABOUT_TINT }));
-    const written = describeType(type, this.game.galaxy?.players.find(player => player.faction === this.game.me)?.tech),
-      described = written || type.list('Encyclopedia_Text').map(id => db.t(id));
-    for (const line of [...described, ...type.list('Hero_Ability').map(id => db.t(id))]) items.push(...this.text(line));
+    const tech = this.game.galaxy?.players.find(player => player.faction === this.game.me)?.tech,
+      described = describeType(type, tech) || type.list('Encyclopedia_Text').map(id => db.t(id)),
+      below = linesBelow(type, tech);
+    if (described.length && below.length) below.unshift(' ');
+    for (const line of [...described, ...below, ...type.list('Hero_Ability').map(id => db.t(id))]) items.push(...this.text(line));
     const groups = [type.list('Encyclopedia_Good_Against'), type.list('Encyclopedia_Vulnerable_To')];
     if (groups.some(g => g.length)) {
       items.push(this.image('e_line2.tga', Math.trunc(width / 2 - padding) - padding, 0, { end: true }));

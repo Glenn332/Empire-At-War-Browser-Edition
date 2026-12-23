@@ -18,6 +18,9 @@ const MOD = {
     chance = math.random()
     return { Words.hull .. ": " .. Types.Get_Space_Health(type), Types.Get_Element(type) .. " " .. tech, tostring(Types.Make) .. tostring(Galaxy) .. tostring(io) }
   end
+  function On_Add_To_Description(type, tech)
+    return Descriptions.Get_Setting("On") and type.Get_Name() == "STAR_DESTROYER" and { "Tech " .. tech, "Built" } or nil
+  end
   function On_Describe_Units(units)
     local lines = {}
     for _, unit in ipairs(units) do
@@ -60,6 +63,7 @@ const destroyer = db.type('Star_Destroyer');
 assert.deepEqual(modes.readModScripts(MOD['Data/XML/ModScripts/Numbers.xml'])[0].description, 'MODS/NUMBERS');
 assert.equal(modes.readModScripts('<Mod_Scripts><Mod_Script Name="X"/></Mod_Scripts>')[0].description, '');
 assert.equal(idle.describeType(destroyer, 1), null);
+assert.deepEqual(idle.linesBelow(destroyer, 1), []);
 assert.deepEqual(idle.describeUnits({}, {}, null), []);
 
 // ---- with them ----
@@ -80,6 +84,8 @@ assert(
   'a script error is told'
 );
 assert.equal(cards.describeType(db.type('Tartan_Patrol_Cruiser'), 1), null, 'other types keep their text');
+assert.deepEqual(cards.linesBelow(destroyer, 2), ['Tech 2', 'Built']);
+assert.deepEqual(cards.linesBelow(db.type('Tartan_Patrol_Cruiser'), 2), []);
 
 const levels = [
     { name: 'Regular', experience: 0 },
@@ -99,5 +105,6 @@ assert.deepEqual(
 const [numbers] = (await modes.modScripts()).filter(mod => mod.name === 'Numbers');
 modes.storeSetting(modes.settingsOf(numbers)[0], false);
 assert.equal(cards.describeType(destroyer, 3), null, 'switched off in the Tweaks');
+assert.deepEqual(cards.linesBelow(destroyer, 3), []);
 console.log('descriptions ok');
 process.exit(0);

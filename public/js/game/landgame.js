@@ -376,6 +376,12 @@ function readyDrawsOnly(R) {
 const LAND_BOLT = { radius: 45, power: 0.9, blast: 110, blastPower: 1.6, blastTime: 0.18 };
 const LOAD_WAIT = { first: 20000, after: 2000 },
   LOAD_LATE = Symbol('late');
+// What a vehicle's model has for its end: blasts and the fire under the wreck.
+const DEATH_EMITTER = /^P_(EXPLOSION|GROUND_FIRE_DEATH)/i;
+
+// What an enemy builds stays unknown until the player sees the place.
+export const siteBarShown = (world, site, side) => world.ally(site.building.side, side) || !world.viewFogged(site.x, site.y);
+
 export class LandGame {
   constructor(setup, { audio, progress }) {
     this.setup = setup;
@@ -5124,14 +5130,18 @@ export class LandGame {
     if (!this.fx || this.disposed) return;
     // On the living model only the attachments switched by the death clip belong to the collapse.
     const switched = new Set(unit.anim?.bound.filter(binding => binding.t.vis).map(binding => binding.bone));
+    // Without a clip to switch them on, and without an explosion of its type, the wreck burns with all of its own emitters.
+    const silent = !replacement && !unit.anim && !unit.ragdoll && !unit.type.list('Death_Explosions').length;
     const belongs = proxy => {
       if (replacement) return true;
+      if (silent) return DEATH_EMITTER.test(proxy.name);
       for (let bone = proxy.bone; bone && bone !== unit.inst.root; bone = bone.parent)
         if (switched.has(bone)) return true;
       return false;
     };
     const entry = this.propEntry(unit.holder, unit.inst, null, belongs);
     if (!entry.proxies.length) return;
+    if (silent) for (const proxy of entry.proxies) proxy.bone.visible = true;
     (this.deathModels ||= []).push({ ...entry, unit });
     this.stepPropProxies(entry);
   }
@@ -5955,7 +5965,8 @@ export class LandGame {
         if (pt.taker !== -1)
           bar(pt.x, pt.y, pt.z + 60, pt.progress, (pt.taker >= 0 ? w.ally(pt.taker, me) : !w.ally(pt.side, me)) ? '#35e04a' : '#e04535');
     for (const s of w.sites)
-      if (s.building) bar(s.x, s.y, s.z + 40, 1 - s.building.left / s.building.total, w.ally(s.building.side, me) ? '#ffd421' : '#e08a35');
+      if (s.building && siteBarShown(w, s, me))
+        bar(s.x, s.y, s.z + 40, 1 - s.building.left / s.building.total, w.ally(s.building.side, me) ? '#ffd421' : '#e08a35');
     if (this.pings && this.pings.length) {
       let n = 0;
       for (const pg of this.pings) {

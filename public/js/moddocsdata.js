@@ -211,6 +211,7 @@ export const CALLBACKS = [
     title: 'In a description script',
     rows: [
       ['On_Describe_Type(type, tech)', 'The card of a type is about to open. Return a list of lines to show in place of its description, or nil to keep it. `tech` is the tech level of the player who reads it. The name, class, cost, abilities and the good and weak against icons stay.'],
+      ['On_Add_To_Description(type, tech)', 'The card of a type is about to open. Return a list of lines to show below its description, or nil for none. The description itself stays, and when several mods add lines, all of them are shown.'],
       ['On_Describe_Units(units)', 'The mouse is on a unit in the overview of a planet. Return a list of lines to show above its description. `units` has that unit first and then the others of its type in the same fleet or on the same planet. Each has `Type`, `Name` (nil without one), `Hull` (0 to 1) and `Lost_Hardpoints`. With `<Ship_Ranks>` a ship also has `Experience`, `Rank` (0 is the first), `Rank_Name` and `Next_Rank`, the experience it needs for the next one. Asked again while the mouse stays there, so the lines follow what happens.']
     ]
   },
