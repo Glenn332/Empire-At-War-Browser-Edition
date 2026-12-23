@@ -1,4 +1,5 @@
-// What a cockpit screen's Lua script draws with (see cockpitscreens.js): a pen on one canvas. Colours are text such as
+// What the Lua script of a cockpit screen or a flight HUD draws with (see cockpitscreens.js and flighthud.js): a pen on
+// one canvas. Colours are text such as
 // '#ffb02e' or 'rgba(255, 90, 40, 0.6)'; places are in the canvas's own points, from its top left corner until Move.
 import { fontFamily } from '../fonts.js';
 import { listed } from './typescripts.js';
@@ -16,7 +17,9 @@ const colour = value => String(value).slice(0, 60);
 const flat = values => values.flatMap(value => (value && typeof value === 'object' ? listed(value) : [value])).slice(0, MOST_NUMBERS).map(num);
 
 export class CockpitPen {
-  constructor(context, width, height) {
+  // scale: how many of the canvas's own points one point of the script is
+  constructor(context, width, height, scale = 1) {
+    this.scale = scale;
     this.context = context;
     this.width = width;
     this.height = height;
@@ -28,14 +31,18 @@ export class CockpitPen {
   // Every drawing starts from the same state, whatever the last one left behind.
   begin() {
     const g = this.context;
-    while (this.saved) this.restore();
-    g.setTransform(1, 0, 0, 1, 0, 0);
+    this.end();
+    g.setTransform(this.scale, 0, 0, this.scale, 0, 0);
     g.globalAlpha = 1;
     g.lineWidth = 1;
     g.lineCap = g.lineJoin = 'round';
     g.setLineDash([]);
     g.strokeStyle = g.fillStyle = '#ffffff';
     this.font = FONTS.FIXED;
+  }
+
+  end() {
+    while (this.saved) this.restore();
   }
 
   restore() {
@@ -58,6 +65,10 @@ export class CockpitPen {
     return gradient;
   }
 
+  setText(height) {
+    this.context.font = `bold ${Math.min(400, size(height ?? 16))}px ${this.font}`;
+  }
+
   fillWith(style, x, y, width, height) {
     const g = this.context,
       before = g.fillStyle;
@@ -73,7 +84,7 @@ export class CockpitPen {
       Get_Height: () => this.height,
       Clear: color => {
         g.save();
-        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.setTransform(this.scale, 0, 0, this.scale, 0, 0);
         g.globalAlpha = 1;
         g.clearRect(0, 0, this.width, this.height);
         if (color !== undefined && color !== null) this.fillWith(colour(color), 0, 0, this.width, this.height);
@@ -103,6 +114,7 @@ export class CockpitPen {
       Restore: () => this.restore(),
       Move: (x, y) => g.translate(num(x), num(y)),
       Turn: angle => g.rotate(num(angle)),
+      Stretch: (across, down) => g.scale(num(across), num(down ?? across)),
       Draw_Lines: (...points) => {
         this.path(points);
         g.stroke();
@@ -111,6 +123,17 @@ export class CockpitPen {
         this.path(points);
         g.closePath();
         g.fill();
+      },
+      // as Fill_Shape, shaded from its top to its bottom with stops {0, '#5c4c1a', 1, '#221c0b'}
+      Fill_Shaded_Shape: (stops, ...points) => {
+        const heights = flat(points).filter((_, index) => index % 2),
+          before = g.fillStyle;
+        if (!heights.length) return;
+        this.path(points);
+        g.closePath();
+        g.fillStyle = this.blend(g.createLinearGradient(0, heights.reduce((a, b) => Math.min(a, b)), 0, heights.reduce((a, b) => Math.max(a, b))), stops);
+        g.fill();
+        g.fillStyle = before;
       },
       // a start, then a bend and an end for every piece
       Draw_Curve: (...values) => {
@@ -143,8 +166,12 @@ export class CockpitPen {
       // from the middle outwards
       Fill_Glow: (x, y, radius, stops) =>
         this.fillWith(this.blend(g.createRadialGradient(num(x), num(y), 0, num(x), num(y), size(radius)), stops), num(x) - size(radius), num(y) - size(radius), 2 * size(radius), 2 * size(radius)),
+      Get_Text_Width: (text, height) => {
+        this.setText(height);
+        return g.measureText(String(text).slice(0, LONGEST_TEXT)).width;
+      },
       Write: (text, x, y, height, align, widest) => {
-        g.font = `bold ${Math.min(400, size(height ?? 16))}px ${this.font}`;
+        this.setText(height);
         g.textAlign = align === 'center' || align === 'right' ? align : 'left';
         g.fillText(String(text).slice(0, LONGEST_TEXT), num(x), num(y), ...(widest > 0 ? [widest] : []));
       }

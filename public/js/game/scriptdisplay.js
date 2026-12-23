@@ -8,6 +8,9 @@ const HUD_LIMIT = 200;
 const MOST_PARTS = 40;
 const FOR_PLAYER = '\n';
 export const asNumber = (value, fallback = 0) => (Number.isFinite(+value) ? +value : fallback);
+// a value has one name for all players, though each can have another
+const valueId = (id, player) => [id, player].filter(part => part !== undefined).join(FOR_PLAYER);
+export const valueName = id => id.split(FOR_PLAYER)[0];
 const rounded = value => Math.round(value * 1000) / 1000;
 const personOf = value => (Number.isInteger(value) ? value : undefined);
 const between = (value, low, high) => Math.min(high, Math.max(low, value));
@@ -56,8 +59,10 @@ export class ScriptDisplay {
       Text: (id, text, x, y, options) => this.put(inst, { kind: 'text', id: String(id), text: String(text ?? ''), ...placed(x, y), ...this.options(options) }),
       Bar: (id, fraction, x, y, options) => this.put(inst, { kind: 'bar', id: String(id), value: rounded(between(asNumber(fraction), 0, 1)), ...placed(x, y), ...this.options(options) }),
       Marker: (id, text, where, options) => {
-        const at = this.at(where);
-        if (at) this.put(inst, { kind: 'marker', id: String(id), text: String(text ?? ''), ...placed(at.x, at.y), z: rounded(at.z || 0), ...this.options(options) });
+        const at = this.at(where),
+          number = where?.__entity?.id;
+        // (a mark on a unit goes along with it)
+        if (at) this.put(inst, { ...(Number.isInteger(number) ? { unit: number } : {}), kind: 'marker', id: String(id), text: String(text ?? ''), ...placed(at.x, at.y), z: rounded(at.z || 0), ...this.options(options) });
       },
       // under a ship of a battle in space: so many parts of a bar are filled, with a text below
       Unit_Bar: (id, unit, text, filled, parts, options) => {
@@ -66,8 +71,16 @@ export class ScriptDisplay {
         const count = Math.round(between(asNumber(parts, 1), 1, MOST_PARTS));
         this.put(inst, { kind: 'unitbar', id: String(id), unit: number, text: String(text ?? ''), value: between(asNumber(filled), 0, count), parts: count, x: 0, y: 0, ...this.options(options) });
       },
+      // a text or number for the flight HUD of a mod (flighthud.js), which decides what to do with it
+      Set_Value: (id, value, options) => {
+        const more = this.options(options),
+          own = valueId(id, more.player),
+          number = typeof value === 'number' && Number.isFinite(value);
+        if (value === undefined || value === null) return this.drop(inst, 'value:' + own);
+        this.put(inst, { kind: 'value', id: own, text: number ? '' : String(value), x: 0, y: 0, ...(number ? { value: rounded(value) } : {}), ...more });
+      },
       Remove: id => {
-        for (const kind of ['text', 'bar', 'marker', 'unitbar']) if (inst.hud.delete(kind + ':' + id)) this.hudChanged = true;
+        for (const kind of ['text', 'bar', 'marker', 'unitbar', 'value']) this.drop(inst, kind + ':' + id);
       },
       Clear: () => {
         if (inst.hud.size) this.hudChanged = true;
@@ -115,6 +128,10 @@ export class ScriptDisplay {
 
   screenChanged(inst, id, data, player, person) {
     this.screensChanged.set(inst.mode.id + ':' + id, { mode: inst.mode.id, id, data, player, person });
+  }
+
+  drop(inst, key) {
+    if (inst.hud.delete(key)) this.hudChanged = true;
   }
 
   // Two scripts may use the same id, so each element carries the script it belongs to.

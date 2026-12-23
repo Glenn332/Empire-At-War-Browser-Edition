@@ -1,5 +1,6 @@
-// What the instruments of a cockpit know (the Lua object Flight, see cockpitscreens.js): the pilot's own craft, its target
-// and what is around it, never more than the HUD shows. Directions are in the craft's own frame, from the pilot's eye.
+// What the instruments of a cockpit and a mod's flight HUD know (the Lua object Flight, see cockpitscreens.js): the
+// pilot's own craft, its target and what is around it, never more than the HUD shows. Directions are in the craft's own
+// frame, from the pilot's eye.
 import * as THREE from 'three';
 import { cockpitFor } from './cockpitfiles.js';
 import { FIGHTER } from './spaceshooter.js';
@@ -28,15 +29,18 @@ function meeting(shooter, eye, gun, target) {
   return fromEye(eye, spot.x, spot.y, spot.z);
 }
 
+// The view from behind has no eye of its own, so there the craft is where it looks from.
+const eyeOf = ({ cockpit, me }) => (cockpit?.isInside ? cockpit.eye : { x: me.x, y: me.y, z: me.z || 0 });
+
 function targetState(shooter, book) {
   const { me, target, guns, gun2 } = shooter,
-    eye = shooter.cockpit.eye,
+    eye = eyeOf(shooter),
     seen = target.view || target;
   shooter.fromEuler(seen.heading || 0, seen.pitch || 0, seen.roll || 0, _axes);
   return {
     Name: shooter.net?.pilotName(target) || target.name,
     Type: target.type.name,
-    Cockpit: cockpitFor(book, target.type)?.name,
+    Cockpit: book ? cockpitFor(book, target.type)?.name : undefined,
     Is_Craft: !!target.isFighter,
     Is_Enemy: target.player.team !== me.player.team,
     Distance: Math.hypot(target.x - me.x, target.y - me.y, (target.z || 0) - me.z),
@@ -66,8 +70,10 @@ function weaponState({ gun2, ammo, ammoMax, lockT, locked }) {
   };
 }
 
+const powerState = ({ pow, sys }) => ({ Engines: pow[0], Weapons: pow[1], Shields: sys === 3 ? pow[2] : undefined, Most: sys === 3 ? 4 : 3 });
+
 export function flightState(shooter, book) {
-  const { me, ent, target, sq } = shooter,
+  const { me, ent, target, sq, score, offers, world } = shooter,
     top = me.maxSpeed * me.bonus.speed * me.mods.speed || 1;
   _inverse.copy(shooter.qShow).invert();
   return {
@@ -78,6 +84,18 @@ export function flightState(shooter, book) {
     Throttle: shooter.throttle,
     Boost: shooter.boost,
     Is_Boosting: !!shooter.boosting,
+    Is_Drifting: !!shooter.drifting,
+    Is_Inside: !!shooter.cockpit?.isInside,
+    Is_Ionized: me.ionUntil > world.time,
+    // seconds until countermeasures are ready again, and until the protection of a new craft ends
+    Countermeasures: Math.max(0, shooter.cm || 0),
+    Protected: Math.max(0, (offers?.buyer.safe?.until || 0) - world.time),
+    Power: powerState(shooter),
+    Kills: score.kills,
+    Assists: score.assists,
+    Deaths: score.deaths,
+    Score: score.points,
+    Points: offers?.buyer.points ?? score.points,
     Roll: (me.view || me).roll || 0,
     Hull: share(me.health, me.maxHealth),
     Shield: share(me.shield, me.maxShield),

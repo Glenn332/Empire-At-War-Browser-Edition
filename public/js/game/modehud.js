@@ -3,6 +3,7 @@
 // page moves the battlefield marks with the camera.
 import * as THREE from 'three';
 import { unitById } from './battleids.js';
+import { valueName } from './scriptdisplay.js';
 
 const _point = new THREE.Vector3(),
   _spot = {};
@@ -20,6 +21,9 @@ class ModeDisplay {
   constructor(game) {
     this.game = game;
     this.shown = new Map();
+    // what a flight HUD of the mod reads (flighthud.js): values by name, and the marks on the battlefield
+    this.values = new Map();
+    this.markers = [];
     this.root = document.createElement('div');
     this.root.className = 'mode-hud';
     document.getElementById('hud').appendChild(this.root);
@@ -33,10 +37,15 @@ class ModeDisplay {
   }
 
   show(elements) {
+    this.values = new Map();
+    this.markers = [];
     const wanted = new Set(),
       viewer = viewerOf(this.game);
     for (const element of elements) {
       if (element.player !== undefined && element.player !== viewer) continue;
+      if (element.kind === 'value') this.values.set(valueName(element.id), element.value ?? element.text);
+      if (element.kind === 'value') continue;
+      if (element.kind === 'marker') this.markers.push(element);
       const key = [element.owner, element.kind, element.id].join(':');
       wanted.add(key);
       let item = this.shown.get(key);
@@ -100,14 +109,29 @@ class ModeDisplay {
     if (shown && !_spot.behind) node.style.transform = `translate(${_spot.x}px, ${_spot.y + UNIT_BAR_BELOW}px) translateX(-50%)`;
   }
 
+  // A mark on a unit goes along with it for as long as the player sees it, and stays where the script set it otherwise.
+  placeOf({ unit, x, y, z }) {
+    const { ui } = this.game,
+      found = unit !== undefined && ui?.sees && unitById(this.game, unit);
+    return found && !found.dead && ui.sees(found) ? { x: found.x, y: found.y, z: found.z || 0 } : { x, y, z };
+  }
+
+  // A flight HUD that draws these itself takes their place.
+  makeRoom() {
+    const hud = this.game.spaceShooter?.flightHud;
+    this.root.classList.toggle('no-texts', !!hud?.replaces('Mode_Texts'));
+    this.root.classList.toggle('no-markers', !!hud?.replaces('Mode_Markers'));
+  }
+
   frame() {
+    this.makeRoom();
     const camera = this.game.camera || this.game.renderer?.camera;
     if (!camera) return;
     const { width, height } = this;
     for (const { node, element } of this.shown.values()) {
       if (element.kind === 'unitbar') this.placeUnitBar(node, element);
       if (element.kind !== 'marker') continue;
-      _point.set(element.x, element.y, element.z).project(camera);
+      _point.copy(this.placeOf(element)).project(camera);
       const hidden = _point.z > 1 || Math.abs(_point.x) > 1.1 || Math.abs(_point.y) > 1.1;
       node.style.visibility = hidden ? 'hidden' : '';
       if (!hidden)

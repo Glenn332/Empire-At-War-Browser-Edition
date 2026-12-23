@@ -2,68 +2,32 @@
 // player's own page in a Lua machine of their own, which knows the craft it is in and what its pilot can see, and which
 // can only draw. Nothing of the battle can be changed from here.
 import * as THREE from 'three';
-import { fetchText, simulationFiles } from '../vfs.js';
-import { loadFengari, LuaVM } from '../lua.js';
 import { CockpitPen } from './cockpitpen.js';
 import { contactsAround, flightState } from './cockpitdata.js';
-import { requiredBy, scriptIndex } from './scriptfiles.js';
+import { loadPageScripts, PageScripts } from './pagescripts.js';
 
 const absent = () => undefined;
 const FARTHEST = 20000;
 
-// The scripts and what they require, by name.
-async function readScripts(names) {
-  const files = scriptIndex(await simulationFiles('SCRIPTS\\\\.*\\.LUA$')),
-    sources = new Map();
-  const read = async name => {
-    if (sources.has(name)) return;
-    sources.set(name, null);
-    const file = files.get(name),
-      text = file && (await fetchText(file.replace(/\\/g, '/')).catch(() => null));
-    if (!text) return;
-    sources.set(name, text);
-    await Promise.all(requiredBy(text).map(read));
-  };
-  await Promise.all([...names].map(read));
-  return sources;
-}
+// The Lua object Flight: what the instruments know. A cockpit's scripts and a flight HUD have the same one.
+export const flightObject = shooter => ({
+  __wrap: true,
+  __name: 'Flight',
+  Get_State: () => flightState(shooter, shooter.cockpit?.book),
+  Get_Contacts: range => contactsAround(shooter, Math.min(FARTHEST, Math.max(0, +range || 0))),
+  __missing: absent
+});
 
 export class CockpitScreens {
   static async create(shooter, book) {
     const names = new Set(book.list.flatMap(cockpit => cockpit.screens.map(screen => screen.script)));
     if (!names.size) return null;
-    const [fengari, sources] = await Promise.all([loadFengari(), readScripts(names)]);
-    return new CockpitScreens(shooter, book, names, fengari, sources);
+    return new CockpitScreens(shooter, names, ...(await loadPageScripts(names)));
   }
 
-  constructor(shooter, book, names, fengari, sources) {
-    this.shooter = shooter;
-    this.book = book;
-    this.vm = new LuaVM(fengari, { source: name => sources.get(name) ?? null });
-    this.vm.pairsLua50();
-    // the battle's own random numbers have to stay the same for everyone
-    this.vm.randomHook = Math.random;
-    this.scripts = new Map();
-    for (const name of names) this.start(name, sources.get(name));
+  constructor(shooter, names, fengari, sources) {
+    this.scripts = new PageScripts('Cockpit screen', names, fengari, sources, () => ({ Flight: flightObject(shooter) }));
     this.open = [];
-  }
-
-  start(name, source) {
-    if (typeof source !== 'string') return console.warn(`Cockpit screen: ${name} was not found`);
-    const env = this.vm.environment({ Flight: this.flight() }),
-      error = this.vm.run(source, name, env);
-    if (error) console.warn(`Cockpit screen ${name}: ${error}`);
-    else this.scripts.set(name, env);
-  }
-
-  flight() {
-    return {
-      __wrap: true,
-      __name: 'Flight',
-      Get_State: () => flightState(this.shooter, this.book),
-      Get_Contacts: range => contactsAround(this.shooter, Math.min(FARTHEST, Math.max(0, +range || 0))),
-      __missing: absent
-    };
   }
 
   // The screens of one cockpit, as [mesh name, picture]; those open before are closed.
@@ -91,14 +55,9 @@ export class CockpitScreens {
     for (const screen of this.open) {
       if (now < screen.next) continue;
       screen.next = now + screen.every;
-      const env = this.scripts.get(screen.script);
-      if (!env) continue;
+      if (!this.scripts.has(screen.script)) continue;
       screen.pen.begin();
-      const { error } = this.vm.call(env, 'Draw_Screen', screen.surface);
-      if (error) {
-        console.warn(`Cockpit screen ${screen.script}: ${error}`);
-        this.scripts.delete(screen.script);
-      }
+      this.scripts.call(screen.script, 'Draw_Screen', screen.surface);
       screen.texture.needsUpdate = true;
     }
   }

@@ -144,6 +144,8 @@ export class CraftDesk {
     this.coming = false;
     // the craft that waits for its pilot
     this.ride = null;
+    // until when the craft takes no damage, for the pilot's HUD; the host decides about the damage itself
+    this.safe = null;
   }
 
   get points() {
@@ -189,7 +191,9 @@ export class CraftDesk {
       lead = squad?.isSquad ? squad.fighters[0] : squad;
     if (!lead || lead.hyper) return;
     this.ride = null;
-    if (!squad.dead && !lead.dead) this.shooter.take(squad);
+    if (squad.dead || lead.dead) return;
+    this.safe = { until: this.shooter.world.time + this.shooter.control.Arrival_Protection };
+    this.shooter.take(squad);
   }
 
   // The craft was lost before this page could show it.
@@ -197,6 +201,7 @@ export class CraftDesk {
     this.ride = null;
   }
 
-  // The host sees the shots itself.
-  fired() {}
+  fired() {
+    this.safe = null;
+  }
 }

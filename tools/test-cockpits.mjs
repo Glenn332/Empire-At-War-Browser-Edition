@@ -72,7 +72,7 @@ const sources = new Map([
   ['BAD', 'function Draw_Screen(Pen) Pen.No_Such_Thing() end'],
   ['ENDLESS', 'function Draw_Screen(Pen) while true do end end']
 ]);
-const screens = new CockpitScreens({}, { list: [cockpit] }, new Set(cockpit.screens.map(each => each.script)), fengari, sources);
+const screens = new CockpitScreens({}, new Set(cockpit.screens.map(each => each.script)), fengari, sources);
 assert(warnings.some(text => /MISSING was not found/.test(text)));
 const pictures = screens.use(cockpit);
 assert.deepEqual([...pictures.keys()], ['GOOD', 'BAD', 'ENDLESS']);
@@ -82,11 +82,11 @@ warnings.length = 0;
 screens.draw(1000);
 screens.draw(1050);
 assert.equal(warnings.length, 2, warnings.join('\n'));
-assert.deepEqual([...screens.scripts.keys()], ['GOOD'], 'a script with an error is not called again');
+assert.deepEqual([...screens.scripts.running.keys()], ['GOOD'], 'a script with an error is not called again');
 screens.draw(1100);
 assert.equal(JSON.stringify(simRandomState()), before);
-const env = screens.scripts.get('GOOD');
-assert.equal(screens.vm.run('assert(count == 2 and seen == "TieGOOD!" and reach == "nilnil", tostring(count) .. seen .. reach)', 'check', env), null, 'ten times a second, with nothing of the battle');
+const env = screens.scripts.running.get('GOOD');
+assert.equal(screens.scripts.vm.run('assert(count == 2 and seen == "TieGOOD!" and reach == "nilnil", tostring(count) .. seen .. reach)', 'check', env), null, 'ten times a second, with nothing of the battle');
 screens.close();
 assert.equal(screens.open.length, 0);
 console.log('cockpits ok');

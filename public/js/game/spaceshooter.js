@@ -24,7 +24,7 @@ import { SeatBoard, seatsOf, seatable, SEAT_NAMES } from './spacegunner.js';
 import { SPREAD, loadCfg, updateSpread, scatterShot, pilotReticle } from './infantryaim.js';
 import { pressed, keysOf, keyName, held } from './keybinds.js';
 import { onLastHardpoint } from './shipcourse.js';
-import { withCockpits } from './gamemodes.js';
+import { modesWith } from './gamemodes.js';
 import { battlefrontResolveAllowed, refusalText } from './battlefrontresolve.js';
 
 const DEG = Math.PI / 180;
@@ -638,7 +638,7 @@ export class SpaceShooter {
     this.hitFlash = 0;
     this.hurtBy = null;
     this.score = { kills: 0, assists: 0, deaths: 0, points: 0 };
-    this.warnings = { missile: 0, edge: false, crash: 0 };
+    this.warnings = { missile: 0, missileFrom: null, six: 0, sixFrom: null, edge: false, crash: 0 };
     this.beepAt = 0;
     this.lockBeep = 0;
     this.deadAt = 0;
@@ -689,6 +689,9 @@ export class SpaceShooter {
     this.onTarget = false;
     // the view from the craft's own cockpit, in a mode that has cockpits (cockpitview.js)
     this.cockpit = null;
+    // the HUD of a mod's own, in a mode that has one (flighthud.js), and what was announced lately for it to show
+    this.flightHud = null;
+    this.news = [];
     this.hitFlash = null;
     this.hurtAt = -1e9;
     this.calmed = new Map();
@@ -721,17 +724,26 @@ export class SpaceShooter {
     this.bind();
     document.body.classList.add('space-shooter-on');
     this.loadCockpits().catch(error => console.warn(`Cockpits: ${error.message}`));
+    this.loadFlightHud().catch(error => console.warn(`Flight HUD: ${error.message}`));
     this.startIntro();
   }
 
   async loadCockpits() {
-    const mode = (await withCockpits(this.game.setup))[0];
+    const mode = (await modesWith('cockpits', this.game.setup))[0];
     if (!mode) return;
     const { CockpitView } = await import('./cockpitview.js'),
       cockpit = await CockpitView.create(this, mode);
     if (this.disposed) return cockpit?.dispose();
     this.cockpit = cockpit;
     if (this.flying && this.kind === 'fighter') cockpit?.choose(this.me);
+  }
+
+  async loadFlightHud() {
+    const mode = (await modesWith('flightHud', this.game.setup))[0];
+    if (!mode) return;
+    const { FlightHud } = await import('./flighthud.js'),
+      hud = await FlightHud.create(this, mode);
+    if (!this.disposed) this.flightHud = hud;
   }
 
   get respawnDelayMs() {
@@ -1533,9 +1545,14 @@ export class SpaceShooter {
     return this.director.resolveSkirmish(player);
   }
 
-  announce(text, tone = 'info', sub = '') {
+  // script: whether the mode's own script said it
+  announce(text, tone = 'info', sub = '', script = false) {
     const el = this.annEl;
     if (!el || !this.screens.shows('Announcements')) return;
+    this.tone(tone === 'bad' ? 'annBad' : tone === 'ace' ? 'ace' : 'ann');
+    this.news.unshift({ text, tone, detail: sub, script, at: performance.now() });
+    this.news.length = Math.min(this.news.length, 4);
+    if (this.flightHud?.replaces('Announcements')) return;
     const d = document.createElement('div');
     d.className = tone;
     d.textContent = text;
@@ -1547,7 +1564,6 @@ export class SpaceShooter {
     el.appendChild(d);
     while (el.children.length > 3) el.firstChild.remove();
     setTimeout(() => d.remove(), ANN.ms);
-    this.tone(tone === 'bad' ? 'annBad' : tone === 'ace' ? 'ace' : 'ann');
   }
 
   voice(name) {
@@ -1722,7 +1738,7 @@ export class SpaceShooter {
   // Something the script says to everyone, or to the team of one player; the host's page passes it on.
   announceTo(id, text, tone, detail) {
     this.net?.announce?.(id, text, tone, detail);
-    if (id === null || this.world.players.find(player => player.id === id)?.team === this.game.human?.team) this.announce(text, tone, detail);
+    if (id === null || this.world.players.find(player => player.id === id)?.team === this.game.human?.team) this.announce(text, tone, detail, true);
   }
 
   openDeploy(keepPointer = false) {
@@ -3210,7 +3226,12 @@ export class SpaceShooter {
     this.help = !this.help;
     this.helpUntil = 0;
     if (this.help) this.renderHelp();
-    this.card.classList.toggle('hidden', !this.help);
+    this.showCard();
+  }
+
+  // The card with the controls, unless a mod's HUD shows them.
+  showCard() {
+    this.card.classList.toggle('hidden', !this.help || !!this.flightHud?.replaces('Controls'));
   }
 
   padStep(real) {
@@ -3407,10 +3428,11 @@ export class SpaceShooter {
     } catch {}
   }
 
-  renderHelp() {
+  // The keys and buttons of what the player does now, as [key, what it does].
+  controlRows() {
     const foot = this.state === 'foot',
       rows = foot ? (this.pad.active ? FOOT_PAD_HELP : FOOT_HELP) : (this.pad.active ? PAD_HELP : HELP)[this.kind || 'fighter'];
-    const controls = foot
+    return foot
       ? [
           ...rows,
           [this.pad.active ? 'Y' : keyName(keysOf('DIRECT_VIEW')[0]), 'First / third person'],
@@ -3419,6 +3441,11 @@ export class SpaceShooter {
       : this.cockpit && this.kind === 'fighter'
         ? cockpitRows(rows, this.pad.active)
         : rows;
+  }
+
+  renderHelp() {
+    const foot = this.state === 'foot',
+      controls = this.controlRows();
     this.card.innerHTML = `<h2>${foot ? 'On foot' : this.kind === 'ship' ? 'Captain controls' : 'Pilot controls'}</h2><table>${controls.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>`;
   }
 
@@ -4557,7 +4584,8 @@ export class SpaceShooter {
     const w = this.world,
       team = u.player.team;
     _f.copy(X).applyQuaternion(this.q);
-    let six = 0;
+    let six = 0,
+      sixFrom = null;
     const rv = this.vel;
     for (const o of w.units) {
       if (!o.isFighter || o.dead || o === u || o.hyper || o.player.id < 0) continue;
@@ -4569,7 +4597,10 @@ export class SpaceShooter {
       if (o.player.team !== team && (dx * _f.x + dy * _f.y + dz * _f.z) / (d || 1) < -0.3) {
         velOf(o, _v);
         const s = _v.length() || 1;
-        if ((-dx * _v.x - dy * _v.y - dz * _v.z) / (s * (d || 1)) > SIX.cone && (!six || d < six)) six = d;
+        if ((-dx * _v.x - dy * _v.y - dz * _v.z) / (s * (d || 1)) > SIX.cone && (!six || d < six)) {
+          six = d;
+          sixFrom = o;
+        }
       }
       if (d < FLYBY.reach && now > this.flybyAt) {
         velOf(o, _v);
@@ -4585,6 +4616,7 @@ export class SpaceShooter {
       }
     }
     this.warnings.six = six;
+    this.warnings.sixFrom = sixFrom;
   }
 
   enemyShot(o, me) {
@@ -4724,16 +4756,21 @@ export class SpaceShooter {
 
   missileWatch(u, now) {
     let near = Infinity,
+      nearest = null,
       n = 0;
     for (const p of this.world.projectiles)
       if (p.homing && p.target === u && !p.dead) {
         const d = Math.hypot(p.x - u.x, p.y - u.y, p.z - u.z);
         if (d < CM.reach) {
           n++;
-          if (d < near) near = d;
+          if (d < near) {
+            near = d;
+            nearest = p;
+          }
         }
       }
     this.warnings.missile = n ? near : 0;
+    this.warnings.missileFrom = nearest;
     if (n && now > this.beepAt) {
       this.tone('warn');
       this.beepAt = now + clamp(near / 3, 120, 700);
@@ -4877,6 +4914,7 @@ export class SpaceShooter {
   }
 
   overlay(g) {
+    if (this.flightHud) this.showCard();
     // (a land battle's rider passing through in a drop ship, see orbitride.js: its own screen, nothing drawn over it)
     if (this.passenger) return true;
     if (this.state === 'intro') return !!this.introAt;
@@ -4912,37 +4950,41 @@ export class SpaceShooter {
       return true;
     }
     this.drawDust(g, W, H);
-    this.drawMarkers(g, W, H);
-    if (this.kind === 'fighter') this.drawFighterHud(g, W, H);
+    const own = part => !this.flightHud?.replaces(part);
+    if (own('Marks')) this.drawMarkers(g, W, H);
+    else this.followLead(W, H);
+    if (this.kind === 'fighter') this.drawFighterHud(g, W, H, own);
     else {
       this.scaled(g, W, H, (w, h) => this.drawShipHud(g, w, h));
       this.drawHitMarks(g, W / 2, H / 2);
     }
-    this.drawHurtArcs(g, W, H);
-    this.drawKillMarks(g, W, H);
-    this.drawPain(g, W, H);
+    if (own('Hurt')) {
+      this.drawHurtArcs(g, W, H);
+      this.drawKillMarks(g, W, H);
+      this.drawPain(g, W, H);
+    }
+    // (a cockpit has instruments of its own for most of these)
+    const inside = !!this.cockpit?.isInside;
     this.scaled(g, W, H, (w, h) => {
-      this.drawBounds(g, w, h);
+      if (own('Warnings')) this.drawBounds(g, w, h);
       this.drawDock(g, w, h);
-      if (!this.cockpit?.isInside) {
-        this.drawTargetPanel(g, w, h);
-        this.drawRadar(g, w, h);
-        this.drawStatus(g, w, h);
+      if (inside) this.drawCockpitLine(g, w, h, own);
+      else {
+        if (own('Target')) this.drawTargetPanel(g, w, h);
+        if (own('Radar')) this.drawRadar(g, w, h);
+        if (own('Status')) this.drawStatus(g, w, h);
+        if (own('Weapon')) this.drawWeapons(g, w, h);
+        if (own('Power')) this.drawPower(g, w, h);
+        if (own('Abilities')) this.drawAbilities(g, w, h);
       }
-      g.save();
-      // (in the cockpit there is no radar in the corner, so these take its place)
-      if (this.cockpit?.isInside) g.translate(Math.min(w, h) * 0.24 + 46, 0);
-      this.drawWeapons(g, w, h);
-      this.drawPower(g, w, h);
-      this.drawAbilities(g, w, h);
-      g.restore();
-      this.drawPopups(g, w, h);
-      this.drawFeed(g, w, h);
-      this.drawWarnings(g, w, h);
-      this.drawTickets(g);
+      if (own('Results')) this.drawPopups(g, w, h);
+      this.drawFeed(g, w, h, 1, own);
+      if (own('Warnings')) this.drawWarnings(g, w, h);
+      if (own('Reinforcements')) this.drawTickets(g);
       this.ov.drawPull(g, w);
     });
     g.restore();
+    if (this.flightHud?.isShown) this.flightHud.draw(g, W, H);
     return true;
   }
 
@@ -5412,25 +5454,12 @@ export class SpaceShooter {
       g.globalAlpha = 1;
     }
     if (this.kind === 'fighter' && this.guns.length) {
-      const gun = this.guns[0],
-        M = this.muzzleOf(u, gun, _v, false);
-      const P = intercept(M.x, M.y, M.z, T, gun.speed, _v, T === this.tTrack.u ? this.tVel : null);
-      this.r.project(P.x, P.y, P.z, _s2);
-      const pp = this.pip,
-        tn = performance.now(),
-        kk = pp.ok ? 1 - Math.exp(-((tn - pp.at) / 1000) * 12) : 1;
-      pp.at = tn;
-      if (!_s2.behind) {
-        pp.x += (_s2.x - pp.x) * kk;
-        pp.y += (_s2.y - pp.y) * kk;
-        pp.ok = true;
+      const pp = this.placeLead(T);
+      if (pp.ok) {
         _s2.x = pp.x;
         _s2.y = pp.y;
-      } else pp.ok = false;
-      if (!_s2.behind) {
-        const A = this.aimScreen,
-          close = A && Math.hypot(A.x - _s2.x, A.y - _s2.y) < TARGETING.on,
-          inRange = d <= gun.range;
+        const close = pp.close,
+          inRange = d <= this.guns[0].range;
         this.onTarget = close && inRange;
         g.strokeStyle = close ? (inRange ? '#ffffff' : COL.own) : col;
         g.lineWidth = close ? 2.4 : 1.6;
@@ -5457,7 +5486,34 @@ export class SpaceShooter {
     }
   }
 
-  drawFighterHud(g, W, H) {
+  // Where the guns have to aim to meet the target, on the screen: the mark for it, and what the aiming help goes by.
+  placeLead(T) {
+    const gun = this.guns[0],
+      M = this.muzzleOf(this.me, gun, _v, false),
+      P = intercept(M.x, M.y, M.z, T, gun.speed, _v, T === this.tTrack.u ? this.tVel : null);
+    this.r.project(P.x, P.y, P.z, _s2);
+    const pp = this.pip,
+      A = this.aimScreen,
+      tn = performance.now(),
+      kk = pp.ok ? 1 - Math.exp(-((tn - pp.at) / 1000) * 12) : 1;
+    pp.at = tn;
+    pp.ok = !_s2.behind;
+    if (!pp.ok) return pp;
+    pp.x += (_s2.x - pp.x) * kk;
+    pp.y += (_s2.y - pp.y) * kk;
+    pp.close = !!A && Math.hypot(A.x - pp.x, A.y - pp.y) < TARGETING.on;
+    return pp;
+  }
+
+  // The same while a mod's HUD draws the marks.
+  followLead(W, H) {
+    const T = this.target;
+    if (!T || T.dead || !this.guns.length) return;
+    this.r.project(T.x, T.y, T.z || 0, _s);
+    if (!_s.behind && _s.x > 0 && _s.y > 0 && _s.x < W && _s.y < H) this.placeLead(T);
+  }
+
+  drawFighterHud(g, W, H, own = () => true) {
     const u = this.me,
       cx = W / 2,
       cy = H / 2;
@@ -5469,6 +5525,9 @@ export class SpaceShooter {
       A.x = _s.x;
       A.y = _s.y;
     }
+    // (the cockpit's own instruments show these)
+    if (own('Gauges') && !this.cockpit?.isInside) this.scaled(g, W, H, (w, h) => this.drawGauges(g, w, h));
+    if (!own('Reticle')) return;
     const ok = this.energy >= this.shotCost,
       T = this.target && !this.target.dead ? this.target : null,
       inRange = !!T && this.guns.length && Math.hypot(T.x - u.x, T.y - u.y, (T.z || 0) - u.z) <= this.guns[0].range,
@@ -5520,8 +5579,6 @@ export class SpaceShooter {
     g.beginPath();
     g.arc(px, py, 3, 0, Math.PI * 2);
     g.fill();
-    // (the cockpit's own instruments show these)
-    if (!this.cockpit?.isInside) this.scaled(g, W, H, (w, h) => this.drawGauges(g, w, h));
   }
 
   drawGauges(g, W, H) {
@@ -5959,10 +6016,49 @@ export class SpaceShooter {
     g.globalAlpha = 1;
   }
 
-  drawFeed(g, W, H, opacity = 1) {
+  // In the cockpit, one line under the reticle: the power split, the abilities and the countermeasures.
+  drawCockpitLine(g, W, H, own) {
+    const { pow, cm } = this,
+      craft = [],
+      abilities = [];
+    if (own('Power')) craft.push([['Eng', 'Wpn', 'Shd'].slice(0, this.sys).map((name, i) => `${name} ${pow[i]}`).join('   '), COL.dim]);
+    if (own('Abilities') && this.screens.shows('Abilities'))
+      (this.ent?.abilities || []).slice(0, 4).forEach(({ def, active, cooldown }, i) => {
+        const state = active ? 'on' : cooldown > 0 ? `${Math.ceil(cooldown)}s` : 'ready';
+        abilities.push([`${i + 1} ${pretty(def.kind)} ${state}`, active ? COL.own : cooldown > 0 ? COL.dim : COL.text]);
+      });
+    if (own('Weapon') && this.screens.shows('Weapon')) craft.push([cm > 0 ? `Countermeasures ${Math.ceil(cm)}s` : 'Countermeasures ready', cm > 0 ? COL.dim : COL.own]);
+    const rows = [craft, abilities].filter(row => row.length);
+    // (as high as the instruments of this cockpit need)
+    let y = 132;
+    while (y > 84 && this.cockpit.hasInstrumentsAt(this.r.camera, 0.5, 0.5 + (y + 4) / H)) y -= 4;
+    for (const row of rows.reverse()) {
+      this.drawCockpitRow(g, W / 2, H / 2 + y, row);
+      y -= 17;
+    }
+  }
+
+  drawCockpitRow(g, middle, y, bits) {
+    const gap = 22,
+      width = text => {
+        g.font = `600 9px ${FONT}`;
+        g.letterSpacing = '1.4px';
+        const wide = g.measureText(text.toUpperCase()).width;
+        g.letterSpacing = '0px';
+        return wide;
+      },
+      widths = bits.map(([text]) => width(text));
+    let x = middle - (widths.reduce((a, b) => a + b, 0) + gap * (bits.length - 1)) / 2;
+    bits.forEach(([text, color], i) => {
+      label(g, text, x, y, { size: 9, color });
+      x += widths[i] + gap;
+    });
+  }
+
+  drawFeed(g, W, H, opacity = 1, own = () => true) {
     const now = performance.now();
-    if (!this.help && this.state !== 'dead' && this.screens.shows('Controls')) keyTip(g, 'I', 'Show controls', W - 28, 30, { size: 10, align: 'right', color: COL.dim });
-    if (!this.screens.shows('Kill_Feed')) return;
+    if (!this.help && this.state !== 'dead' && this.screens.shows('Controls') && own('Controls')) keyTip(g, 'I', 'Show controls', W - 28, 30, { size: 10, align: 'right', color: COL.dim });
+    if (!this.screens.shows('Kill_Feed') || !own('Kill_Feed')) return;
     let y = 62;
     for (const f of this.feed) {
       const t = (now - f.at) / 7000;

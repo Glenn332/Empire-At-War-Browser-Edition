@@ -17,12 +17,15 @@ const LOOK = { side: 1.75, down: -0.65, up: 1.15 };
 const SWAY = { yaw: 0.018, side: 0.025, pitch: 0.015, lift: 0.02, thrust: 0.042, boost: 0.018, back: 0.04, ahead: 0.05, roll: 0.024, tilt: 0.032, settle: 10, rumble: 0.0028 };
 // how fine the directions are kept in which the cockpit is in the way
 const GRID = { across: 360, up: 180 };
+// instruments start this far below the nose, and are at least this thick each way, in radians
+const PANEL = { highest: -0.087, thick: 0.035 };
 const BODY = 1;
 const SCREEN = 2;
 
 const X = new THREE.Vector3(1, 0, 0);
 const _offset = new THREE.Vector3(),
   _ray = new THREE.Vector3(),
+  _seen = new THREE.Vector3(),
   _look = new THREE.Quaternion(),
   _tilt = new THREE.Quaternion(),
   _frame = new THREE.Matrix4();
@@ -213,6 +216,27 @@ export class CockpitView {
     if (!this.isInside || !this.grid) return false;
     const { x: ahead, y: left, z: up } = _ray.set(x - this.eye.x, y - this.eye.y, z - this.eye.z).applyQuaternion(_tilt.copy(this.shooter.qShow).invert());
     return this.grid[gridCell(ahead, left, up)] >= only;
+  }
+
+  // Whether instruments are there: a screen, or a panel below the nose that is wider than a strut of the window.
+  hasInstruments(x, y, z) {
+    if (this.coversWithScreen(x, y, z)) return true;
+    if (!this.covers(x, y, z)) return false;
+    const { x: ahead, y: left, z: up } = _ray,
+      flat = Math.hypot(ahead, left),
+      side = Math.atan2(left, ahead),
+      height = Math.atan2(up, flat);
+    if (height > PANEL.highest) return false;
+    const solid = (turn, lift) =>
+      this.grid[gridCell(Math.cos(side + turn) * Math.cos(height + lift), Math.sin(side + turn) * Math.cos(height + lift), Math.sin(height + lift))] >= BODY;
+    return solid(-PANEL.thick, 0) && solid(PANEL.thick, 0) && solid(0, -PANEL.thick);
+  }
+
+  // The same for a point of the picture, from 0 (left, top) to 1 (right, bottom).
+  hasInstrumentsAt(camera, right, down) {
+    if (!this.isInside) return false;
+    _seen.set(right * 2 - 1, 1 - down * 2, 0.5).unproject(camera);
+    return this.hasInstruments(_seen.x, _seen.y, _seen.z);
   }
 
   coversWithScreen(x, y, z) {

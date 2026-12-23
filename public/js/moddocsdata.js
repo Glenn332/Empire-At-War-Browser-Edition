@@ -122,6 +122,7 @@ export const TAGS = [
       ['<Force_Limits>', 'With `<Direct_Control>`: how many units a side may have. See below.'],
       ['<Smallest_Map>', 'With `<Direct_Control>`: the shortest side a space map needs, such as `12000`. Smaller maps are not offered for the mode.'],
       ['<Cockpits>', 'With `<Direct_Control>` in space: the file with the cockpits players can fly from, from `Data/XML/Cockpits` and without `.xml`. See Cockpits.'],
+      ['<Flight_HUD>', 'With `<Direct_Control>` in space: the script that draws your own HUD while a player flies a craft, from `Data/Scripts` and without `.lua`: `Flight_HUD/My_HUD`. See A HUD of your own.'],
       ['<Fronts>', '`Space Land` makes a battle on land and in space at the same time, like Planetary. The mode gets an entry among the battle types, and the script gets `Fronts`.'],
       ['<Tweaks_Page>', 'A page of settings in the Tweaks menu. A mode can have several.']
     ]
@@ -239,6 +240,13 @@ export const CALLBACKS = [
     title: 'On the screens of a cockpit',
     rows: [
       ['Draw_Screen(Pen)', 'Draw the picture of this screen now. The script runs on the computer of the pilot and has `Flight` and `Pen`, and nothing it can change the battle with. After an error it is not called again.']
+    ]
+  },
+  {
+    title: 'On a HUD of your own',
+    rows: [
+      ['Draw_HUD(Pen)', 'Draw what moves with the view now: the reticle and the marks. Runs every frame, so keep it short.'],
+      ['Draw_Panels(Pen)', 'Draw the panels now. Runs 20 times a second onto a picture of its own that starts empty. Both run on the computer of the pilot and have `Flight`, `View` and `Pen`, and nothing they can change the battle with. After an error the HUD of the game is back.']
     ]
   },
   {
@@ -406,7 +414,7 @@ export const OBJECTS = [
   {
     name: 'Flight',
     needs: 'Cockpits',
-    intro: 'What the instruments of a cockpit know. Only the scripts of its screens have it.',
+    intro: 'What the instruments of a craft know. Only the scripts of cockpit screens and of a HUD of your own have it.',
     rows: [
       ['Get_State()', 'The craft and its target, as a table. See below.'],
       ['Get_Contacts(range)', 'What is around the craft: a list of tables with `Ahead`, `Right`, `Is_Enemy`, `Is_Target` and `Is_Craft`. Cloaked enemies are not in it.']
@@ -417,6 +425,10 @@ export const OBJECTS = [
         ['Time', 'A clock in seconds, for things that move.'],
         ['Name', 'The name of the craft.'],
         ['Speed, Top_Speed, Throttle, Boost, Is_Boosting', 'Its speed, its speed at full throttle, and from 0 to 1 the throttle and what is left of the boost.'],
+        ['Is_Drifting, Is_Inside, Is_Ionized', 'Whether it slides with its engines cut, whether the pilot looks from the cockpit, and whether ion shots hold it.'],
+        ['Countermeasures, Protected', 'Seconds until countermeasures are ready again, and until the protection of a craft that just arrived ends. 0 when there is nothing to wait for.'],
+        ['Power', 'How the power is split: `Engines`, `Weapons`, `Shields` (nil without shields) and `Most`, the most one of them can have.'],
+        ['Kills, Assists, Deaths, Score, Points', 'What the pilot did in this battle, and the points left to buy craft with.'],
         ['Roll', 'How far it is rolled, in radians.'],
         ['Hull, Shield, Has_Shield', 'From 0 to 1.'],
         ['Gun_Charge, Can_Fire, Gun_Range', 'What is left in the guns from 0 to 1, whether that is enough for a shot, and how far they reach.'],
@@ -430,12 +442,47 @@ export const OBJECTS = [
     }
   },
   {
+    name: 'View',
+    needs: 'Flight_HUD',
+    intro: 'What the pilot sees, for a HUD of your own. Places are `X` and `Y` in points of the screen, from the top left corner. Most tables with a place also have `On_Screen`, `Is_Ahead`, and `Toward_X` and `Toward_Y`: the direction from the middle of the screen, for an arrow at the edge.',
+    rows: [
+      ['Keep_Part(part, on)', 'Keeps a part of the HUD of the game, or with `false` leaves it out again. All are left out at first. See below.'],
+      ['Get_Units(range)', 'The ships and craft on the screen, up to 80 and the nearest first: `X`, `Y`, `Distance`, `Is_Enemy`, `Is_Craft`, `Is_Target`, and `Pilot`, the name of a player who flies it. Cloaked enemies are not in it.'],
+      ['Get_Target()', 'Where the target is, or nil: a place with `Distance`, the places to aim at, `Lead` for the guns and `Weapon_Lead` for the missiles, each with `In_Reach`, and `Hardpoints`, a list of places with `Name`, `Hull` and `Is_Chosen`. Its name and health are in `Flight.Get_State().Target`.'],
+      ['Get_Aim()', 'Where the guns point: `X` and `Y`. `Stick_X` and `Stick_Y` are how far the pilot steers, from -1 to 1, and `Has_Pad` is true with a controller.'],
+      ['Get_Markers()', 'The marks of your battle script (`HUD.Marker`): places with `Distance`, `Text` and `Color`.'],
+      ['Get_Value(name)', 'A value your battle script gave with `HUD.Set_Value`, or nil.'],
+      ['Get_Warnings()', 'A table with `Missile` and `Enemy_Behind` (places with `Distance`, or nil), `Is_Near_Edge`, and `Leaving`: outside the battlefield, a place that leads back, with the `Seconds` left.'],
+      ['Get_Hurts()', 'The last hits on the craft: places they came from, with `Age` in seconds and `Is_Shield`.'],
+      ['Get_Hits()', 'The last hits of the pilot: `Age`, `Is_Kill`, `Is_Shield` and `Is_Heavy`.'],
+      ['Get_Results()', 'The points the pilot just got: `Text` and `Age`.'],
+      ['Get_Feed()', 'The last losses of the battle: `Text`, `Color`, `Age` and `Is_Own`.'],
+      ['Get_News()', 'The announcements: `Text`, `Detail`, `Tone`, `Age`, and `Is_Mode` when your battle script made it (`HUD.Announce`).'],
+      ['Get_Message()', 'The short message to the pilot, or nil: `Text`, `Color` and `Left`, the seconds it stays.'],
+      ['Get_Abilities()', 'Up to four abilities of the craft: `Name`, `Kind`, `Key`, `Is_Active` and `Wait` in seconds.'],
+      ['Get_Controls()', 'The list of controls: `Is_Open` and `Rows`, each with `Key` and `Text`.'],
+      ['Get_Key(action)', 'The key a player has for an action of the key settings, such as `"DIRECT_VIEW"`, or nil. The keys for flying are in `Get_Controls`.'],
+      ['Has_Instruments(x, y)', 'Whether the instruments of the cockpit are at this point of the screen.']
+    ],
+    fields: {
+      title: 'The parts of View.Keep_Part',
+      rows: [
+        ['Marks, Reticle, Gauges', 'The marks on ships and craft, the reticle, and the arcs round it.'],
+        ['Status, Weapon, Power, Abilities', 'The panels of the craft, its weapon, its power and its abilities.'],
+        ['Radar, Target', 'The radar and the panel of the target.'],
+        ['Hurt, Results, Kill_Feed, Warnings', 'Where hits came from, points, losses and warnings.'],
+        ['Reinforcements, Announcements, Controls', 'Reinforcements on their way, announcements, and the list of controls.'],
+        ['Mode_Texts, Mode_Markers', 'The texts and bars of your battle script, and its marks.']
+      ]
+    }
+  },
+  {
     name: 'Pen',
     needs: 'Cockpits',
-    intro: 'What a screen of a cockpit is drawn with. `Draw_Screen` gets it. Places are in points from the top left corner. Colours are texts such as `"#ffb02e"` or `"rgba(255, 90, 40, 0.6)"`. The last picture stays until `Clear`.',
+    intro: 'What a screen of a cockpit or a HUD of your own is drawn with. `Draw_Screen`, `Draw_HUD` and `Draw_Panels` get it. Places are in points from the top left corner. Colours are texts such as `"#ffb02e"` or `"rgba(255, 90, 40, 0.6)"`. The last picture of a cockpit screen stays until `Clear`.',
     rows: [
-      ['Get_Cockpit()', 'The name of the cockpit.'],
-      ['Get_Mesh()', 'The mesh the picture is on.'],
+      ['Get_Cockpit()', 'The name of the cockpit. Only for a screen.'],
+      ['Get_Mesh()', 'The mesh the picture is on. Only for a screen.'],
       ['Get_Width()', 'The width of the picture.'],
       ['Get_Height()', 'The height of the picture.'],
       ['Clear(color)', 'Empties the picture, or fills it with a colour.'],
@@ -448,8 +495,10 @@ export const OBJECTS = [
       ['Restore()', 'Goes back to the last `Save`.'],
       ['Move(x, y)', 'Moves the point everything is measured from.'],
       ['Turn(angle)', 'Turns what follows round that point, in radians.'],
+      ['Stretch(across, down)', 'Makes what follows larger or smaller. With one number, the same both ways.'],
       ['Draw_Lines(x, y, x, y, ...)', 'A line from point to point. A table of numbers works too.'],
       ['Fill_Shape(x, y, x, y, ...)', 'The same, closed and filled.'],
+      ['Fill_Shaded_Shape(stops, x, y, x, y, ...)', 'A filled shape that changes colour from top to bottom, with `stops` as in `Fill_Shaded_Box`.'],
       ['Draw_Curve(x, y, bend_x, bend_y, x, y, ...)', 'A curve: a start, then a bend and an end for each piece.'],
       ['Draw_Circle(x, y, radius, from, to)', 'A circle, or the part between two angles.'],
       ['Fill_Circle(x, y, radius)', 'A filled circle.'],
@@ -458,6 +507,7 @@ export const OBJECTS = [
       ['Fill_Box(x, y, width, height)', 'A filled box.'],
       ['Fill_Shaded_Box(x, y, width, height, stops)', 'A box that changes colour from top to bottom: `{ 0, "#5c4c1a", 1, "#221c0b" }`.'],
       ['Fill_Glow(x, y, radius, stops)', 'A glow that changes colour from the middle outwards, written the same way.'],
+      ['Get_Text_Width(text, height)', 'How wide a text would be, in the font set now.'],
       ['Write(text, x, y, height, align, widest)', 'A text. `align` is "left", "center" or "right". With `widest` a long text is made narrower.']
     ]
   },
@@ -489,7 +539,8 @@ export const OBJECTS = [
       ['Text(id, text, x, y, options)', 'A text on the screen. `x` and `y` run from 0 (left, top) to 1 (right, bottom).'],
       ['Bar(id, fraction, x, y, options)', 'A bar, filled from 0 to 1.'],
       ['Unit_Bar(id, ship, text, filled, parts, options)', 'A bar of so many `parts` under a ship of a battle in space, with a text below it. `filled` of them have the colour. Only players who see the ship see it.'],
-      ['Marker(id, text, position, options)', 'A text that stays at a place on the battlefield. `position` can also be a unit. On the galaxy map it can be a planet.'],
+      ['Set_Value(name, value, options)', 'Gives a text or number to a HUD of your own, which reads it with `View.Get_Value(name)`. The option `Player` gives it to one player only. `nil` takes it away.'],
+      ['Marker(id, text, position, options)', 'A text that stays at a place on the battlefield. `position` can also be a unit, and the text goes along with it. On the galaxy map it can be a planet.'],
       ['Remove(id)', 'Takes one element away.'],
       ['Clear()', 'Takes everything away.']
     ],
@@ -1132,6 +1183,33 @@ export const SNIPPETS = {
 		<Default>Yes</Default>
 	</Cockpit>
 </Cockpits>`
+  },
+  'flight-hud': {
+    title: 'Data/Scripts/Flight_HUD/My_HUD.lua',
+    code: `View.Keep_Part("Reticle")
+View.Keep_Part("Warnings")
+View.Keep_Part("Controls")
+
+function Draw_HUD(Pen)
+	for _, unit in ipairs(View.Get_Units(3000)) do
+		Pen.Set_Color(unit.Is_Enemy and "#ff5544" or "#5ef29a")
+		Pen.Draw_Circle(unit.X, unit.Y, unit.Is_Target and 16 or 5)
+	end
+end
+
+function Draw_Panels(Pen)
+	local state = Flight.Get_State()
+	Pen.Move(24, Pen.Get_Height() - 80)
+	Pen.Set_Color("rgba(0, 0, 0, 0.6)")
+	Pen.Fill_Box(0, 0, 240, 56)
+	Pen.Set_Color("#ffb02e")
+	Pen.Write(state.Name, 12, 18, 16, "left", 216)
+	Pen.Fill_Box(12, 36, 216 * state.Hull, 8)
+	local wave = View.Get_Value("Wave")
+	if wave then
+		Pen.Write("Wave " .. wave, 0, -16, 16)
+	end
+end`
   },
   'cockpit-screen': {
     title: 'Data/Scripts/Cockpits/Radar.lua',

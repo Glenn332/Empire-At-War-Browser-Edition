@@ -2844,6 +2844,10 @@ body.attract #buildTag {
   white-space: pre;
   contain: layout style;
 }
+.mode-hud.no-texts > :is(.mode-hud-text, .mode-hud-bar),
+.mode-hud.no-markers > .mode-hud-marker {
+  display: none;
+}
 .mode-hud-marker {
   left: 0;
   top: 0;

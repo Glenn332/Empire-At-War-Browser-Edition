@@ -478,6 +478,7 @@
           <li><a href="#fonts">Use your own fonts</a></li>
           <li><a href="#command-bars">A command bar per faction</a></li>
           <li><a href="#cockpits">Cockpits for craft</a></li>
+          <li><a href="#flight-hud">A HUD of your own</a></li>
           <li><a href="#examples">Downloads</a></li>
           <li><a href="#good-to-know">Good to know</a></li>
         </ul>
@@ -504,7 +505,8 @@
             <li><b>Change the shipped mods.</b> Your files come before theirs.</li>
             <li>
               <b>Change the look.</b> Bring your own <a href="#fonts">fonts</a>, and give every faction a
-              <a href="#command-bars">command bar of its own</a>. Craft in a mode of yours can have <a href="#cockpits">cockpits</a>.
+              <a href="#command-bars">command bar of its own</a>. Craft in a mode of yours can have <a href="#cockpits">cockpits</a>
+              and a <a href="#flight-hud">HUD of your own</a>.
             </li>
             <li><b>Add settings.</b> A mod can have its own pages in the Tweaks menu, and its script reads what the player chose.</li>
             <li><b>Show things on the screen.</b> Texts, bars, marks on the battlefield, panels, menus and buttons.</li>
@@ -695,6 +697,24 @@
           <p>
             These scripts run on the computer of each player and only draw. In multiplayer every player who has the mod gets the cockpits, and
             players without it fly with the view from behind.
+          </p>
+        </section>
+
+        <section id="flight-hud">
+          <h2>A HUD of your own</h2>
+          <p>
+            A space mode with <code>&lt;Direct_Control&gt;</code> can replace the HUD players see while they fly a craft. Name a script in your
+            mode, <code>&lt;Flight_HUD&gt;Flight_HUD/My_HUD&lt;/Flight_HUD&gt;</code>. The HUD of the game then makes room for what you draw:
+          </p>
+          <div data-snippet="flight-hud"></div>
+          <p>
+            Keep the parts of the game's HUD you do not want to draw yourself with <code>View.Keep_Part</code>. To show what only your rules
+            know, such as a wave or a score, give it a name in the battle script with <code>HUD.Set_Value("Wave", 3)</code> and read it in the
+            HUD script with <code>View.Get_Value("Wave")</code>. That works for every player of a multiplayer battle.
+          </p>
+          <p>
+            The HUD is for craft, in the cockpit and from behind. Ships with a captain, people on foot and the screen where a player chooses a
+            craft keep the HUD of the game. If your script has an error, the HUD of the game comes back and the error is in the console.
           </p>
         </section>
 

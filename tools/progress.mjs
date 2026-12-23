@@ -996,6 +996,11 @@ const GROUPS = [
         'Our own extension. A mode of a mod with Direct_Control can name a file of cockpits: a model for each craft and live screens on it that a script draws. Players switch between the cockpit and the view from behind with B while they fly. Without such a mode nothing of it is loaded, so Battlefront keeps its views. Each player sees it on their own computer, and players without the mod keep the view from behind.'
       ],
       [
+        'A flight HUD from mods',
+        P,
+        'Our own extension. A space mode of a mod with Direct_Control can name a script that draws its own HUD while a player flies a craft, in the cockpit and from behind. The HUD of the game makes room, apart from the parts the script keeps, and comes back if the script has an error. A battle script hands it texts and numbers with HUD.Set_Value, also to players who joined. Without such a mode nothing of it is loaded, so Battlefront keeps its HUD. In a cockpit without a HUD of its own, power, abilities and countermeasures are two small lines under the reticle.'
+      ],
+      [
         'Fleets brought in by a mode of a mod',
         P,
         'Our own extension. A battle script can clear the map, bring in ships with their own strength, speed and place through the object Fleet, fly them on straight courses at any height, let them leave by hyperspace, keep weapons from destroying them, choose the craft of a side and where they arrive, and offer craft for points on the deploy screen. Without such a script a battle has its usual fleets. In multiplayer every player buys with the points they earned, which the host counts, and a limit counts for the whole side.'
