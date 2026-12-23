@@ -45,6 +45,7 @@ import { MpBattles } from './galacticmpbattle.js';
 import { seedSim, simSeed, simRandomState, setSimRandomState } from './simrandom.js';
 import { startUnitNames, unitNameField } from './unitnames.js';
 import { battleRulesFor } from './gamemodes.js';
+import { TerritoryBorders } from './territoryborders.js';
 import { joinCaptured } from './capturedships.js';
 import { lateFleetRules, lateFleets, takeLateFleets } from './latefleets.js';
 import { dropUnusedRecords, keptField, takeKept } from './shiprecords.js';
@@ -502,6 +503,7 @@ export class GalacticGame {
       }
     }
     this.buildRoutes();
+    this.borders = await TerritoryBorders.for(this);
     await this.buildNames();
     P('Fleets', 0.95);
     this.fleetViews = new Map();
@@ -4919,6 +4921,7 @@ export class GalacticGame {
       this.orientMarker();
     }
     this.updateRoutes(real, zoom);
+    this.borders?.update(real);
     this.hover = this.mouse.in ? this.pick(this.mouse.x, this.mouse.y) : -1;
     this.updateSceneMatrices();
     this.scene.matrixWorldAutoUpdate = false;

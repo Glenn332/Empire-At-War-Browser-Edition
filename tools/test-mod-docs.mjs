@@ -76,7 +76,7 @@ const parser = source('gamemodes.js');
 const words = docs.TAGS.flatMap(tag => [tag.name, ...tag.rows.flatMap(([code]) => found(code.replace(/"[^"]*"/g, ''), /([A-Z][A-Za-z_]+)/g))]);
 const ruleReaders = ['battlerules.js', 'shieldsides.js'].map(source).join('\n');
 const read = [
-  ...found(ruleReaders.match(/const READERS = \{([^}]*)\}/)[1], /([A-Z]\w+):/g),
+  ...[...ruleReaders.matchAll(/const (?:MAP_)?READERS = \{([^}]*)\}/g)].flatMap(([, readers]) => found(readers, /([A-Z]\w+):/g)),
   ...found(ruleReaders.match(/const SIDES = \[([^\]]*)\]/)[1], /'(\w+)'/g),
   ...found(ruleReaders, /attrs\.([A-Z]\w+)/g),
   ...found(ruleReaders, /numberOf\(\w+, '([A-Z]\w+)'/g),

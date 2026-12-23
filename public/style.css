@@ -2412,6 +2412,12 @@ body.attract #buildTag {
   background: center/100% 100% no-repeat;
   pointer-events: none;
 }
+.galactic-radar-borders {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
 .galactic-radar-flash {
   position: absolute;
   z-index: 1;

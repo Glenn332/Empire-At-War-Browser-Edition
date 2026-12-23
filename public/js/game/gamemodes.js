@@ -4,7 +4,7 @@
 import { fetchText, shippedWith, simulationFiles } from '../vfs.js';
 import { embeddedOn } from '../embedded.js';
 import { parseXML } from '../xml.js';
-import { combinedRules, readBattleRules } from './battlerules.js';
+import { combinedRules, readBattleRules, readMapRules } from './battlerules.js';
 
 const STORE = 'swr-mode-settings';
 const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
@@ -133,6 +133,8 @@ export function readModScripts(text) {
     galaxy: scriptPath(node.val('Galaxy_Script')),
     // what the mod changes about how battles work
     rules: readBattleRules(node.child('Battle_Rules')),
+    // and about the galaxy map
+    mapRules: readMapRules(node.child('Map_Rules')),
     always: true
   }));
 }
@@ -227,6 +229,12 @@ export async function battleRulesFor(battle) {
   const here = (await modScripts()).filter(entry => entry.battles.includes(battle) && switchedOn(entry));
   return combinedRules(here.map(entry => ({ rules: entry.rules, settings: modeSetup(entry).settings })));
 }
+
+// What the mods that are on change about the galaxy map, by the settings of now; null when they change nothing. They only
+// change what this player sees, so in multiplayer each player has those of their own mods.
+const mapMods = async () => (await modScripts()).filter(entry => entry.mapRules.length && switchedOn(entry));
+export const modsChangeMap = async () => (await mapMods()).length > 0;
+export const mapRules = async () => combinedRules((await mapMods()).map(entry => ({ rules: entry.mapRules, settings: modeSetup(entry).settings })));
 
 // Puts the mod scripts that run in a battle of this kind ("space" or "land") into its setup. They are no part of a save:
 // a loaded battle runs the scripts that are on now, with the settings of now. A replay keeps those it was recorded with.

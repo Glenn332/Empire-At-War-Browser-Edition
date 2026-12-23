@@ -36,6 +36,7 @@ export const TAGS = [
       ['<Galaxy_Script>', 'The script for the galaxy map, written the same way: `Mods/Spoils_Of_War`.'],
       ['<Battles>', '`Space`, `Land` or `Space Land`: the battles `<Lua_Script>` runs in. Both when left out.'],
       ['<Battle_Rules>', 'Changes how battles work, without a script. See below.'],
+      ['<Map_Rules>', 'Changes the galaxy map, without a script. See below.'],
       ['<Tweaks_Page>', 'A page of settings in the Tweaks menu. A mod script can have several.']
     ]
   },
@@ -50,6 +51,15 @@ export const TAGS = [
       ['<Choose_Reinforcements>', 'In a conquest, a right click on an entry of the reinforcement menu in space lists the ships of that type with their name, condition and rank. The one picked comes. A plain click still brings the strongest. An example is `<Choose_Reinforcements />`.'],
       ['<Late_Fleets>', 'Fleets on their way to a planet join a space battle there while it is fought. See below.'],
       ['Setting="Sides"', 'On any of these rules: a toggle of your Tweaks pages that switches it on and off.']
+    ]
+  },
+  {
+    name: 'Map_Rules',
+    intro: 'Additions to the map of Galactic Conquest that the original does not have. Each is off until a mod asks for it here. They only change what a player sees, so in multiplayer each player has those of their own mods.',
+    rows: [
+      ['<Territory_Borders>', 'Draws a border around the planets of each faction, in its colour, on the map and the radar. It follows what the player knows: unexplored planets have none, and a planet out of sight keeps the owner last seen there. A planet with a space station reaches a little further. An example is `<Territory_Borders Reach="2.1" />`.'],
+      ['Reach', 'How far a planet reaches, in times the usual distance between two neighbouring planets of the map. From 0.5 to 10, and 2.1 when left out.'],
+      ['Setting="Borders"', 'A toggle of your Tweaks pages that switches it on and off, also while the map is open.']
     ]
   },
   {

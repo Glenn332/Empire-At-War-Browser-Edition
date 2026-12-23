@@ -49,10 +49,20 @@ const READERS = {
   Late_Fleets: ['lateFleets', lateFleetRules]
 };
 
-// Every rule of one <Battle_Rules> block, with the setting that switches it on and off if it names one.
-export function readBattleRules(node) {
+// <Territory_Borders Reach="2.1" />: borders around the planets of each faction (territoryborders.js). A planet reaches so
+// many times the usual distance between two neighbouring planets.
+const territoryBorderRules = node => ({ reach: Math.min(10, Math.max(0.5, numberOf(node, 'Reach', 2.1))) });
+
+// What <Map_Rules> can change about the galaxy map.
+const MAP_READERS = { Territory_Borders: ['territoryBorders', territoryBorderRules] };
+
+// Every rule of one <Battle_Rules> or <Map_Rules> block, with the setting that switches it on and off if it names one.
+export const readBattleRules = node => readRules(node, READERS);
+export const readMapRules = node => readRules(node, MAP_READERS);
+
+function readRules(node, readers) {
   const rules = [];
-  for (const [tag, [name, read]] of Object.entries(READERS)) {
+  for (const [tag, [name, read]] of Object.entries(readers)) {
     const block = node?.child(tag);
     const value = block && read(block);
     if (value) rules.push({ name, value, setting: block.attrs.Setting || null });
