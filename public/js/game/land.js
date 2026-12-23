@@ -2965,7 +2965,9 @@ export class LandWorld {
       scale: o.scale || 1,
       options,
       structure: null,
-      building: null
+      building: null,
+      padHolder: null,
+      padBox: null
     };
     this.sites.push(site);
     const file = site.pad ? landModelName(site.pad, this.map) : '';
@@ -2989,6 +2991,7 @@ export class LandWorld {
           holder.scale.setScalar(site.pad.num('Scale_Factor', 1) * site.scale);
           holder.visible = !site.structure;
           site.padHolder = holder;
+          site.padBox = inst.box;
           holder.userData.casts = true;
           this.scene.add(holder);
         })

@@ -107,11 +107,13 @@ export function sidePlayersOf(game) {
 }
 
 const NONE = new Map();
+// how far a pad's own model reaches from its middle, 0 without a model
 const padReach = s => {
-  const b = s.point?.inst?.box || s.inst?.box;
+  const b = s.point?.inst?.box || s.padBox;
   if (!b || b.isEmpty()) return 0;
-  return Math.max(-b.min.x, b.max.x, -b.min.y, b.max.y) * (s.scale || 1);
+  return Math.max(-b.min.x, b.max.x, -b.min.y, b.max.y) * (s.padHolder ? s.padHolder.scale.x : s.scale || 1);
 };
+const padClickReach = s => Math.max(s.base ? 60 : 45, padReach(s));
 class PadPick {
   constructor(site, world, index) {
     this.site = site;
@@ -602,12 +604,41 @@ export class LandUI {
       const owner = s.base ? (s.structure ? -1 : s.side) : s.point.side;
       if (!(owner >= 0 && w.ally(owner, this.me))) continue;
       const d = Math.hypot(s.x - x, s.y - y);
-      if (d <= Math.max(s.base ? 60 : 45, padReach(s)) && d < bestD) {
+      if (d <= padClickReach(s) && d < bestD) {
         best = i;
         bestD = d;
       }
     }
     return best >= 0 ? this.padPick(best) : null;
+  }
+
+  canBuildAt(site) {
+    return !!site && this.world.siteOptions(site, this.me).length > 0;
+  }
+
+  // The empty pad on the ground whose own model is under the mouse. A click takes a pad from a little further out
+  // (padAt).
+  openPadAt(x, y) {
+    const at = this.world.sites.length ? this.game.groundAt(x, y) : null,
+      site = at && this.padAt(at.x, at.y)?.site;
+    return site && Math.hypot(site.x - at.x, site.y - at.y) <= (padReach(site) || padClickReach(site)) && this.canBuildAt(site)
+      ? site
+      : null;
+  }
+
+  // Whether the mouse is on a pad that something can be built on now: a unit that builds where it stands (hover is
+  // the squad under the mouse), or else a pad on the ground.
+  openPadUnder(hover, x, y) {
+    return hover ? this.canBuildAt(this.padOf(hover)) : !!this.openPadAt(x, y);
+  }
+
+  // Whether the mouse is on an empty pad drawn in front of this building. Buildings are picked by the box around
+  // them, which reaches over such pads.
+  padBefore(building, x, y) {
+    const site = this.openPadAt(x, y),
+      eye = this.game.camera.position,
+      far = o => Math.hypot(o.x - eye.x, o.y - eye.y, (o.z || 0) - eye.z);
+    return !!site && far(site) < far(building);
   }
 
   // where a thing stands on the screen, for the build menu that floats beside a pad

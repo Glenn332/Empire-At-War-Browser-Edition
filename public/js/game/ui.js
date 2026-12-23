@@ -1912,6 +1912,7 @@ export class UI {
           box: this.drag?.box,
           armed: this.armed,
           placing: this.placing,
+          pad: () => !!h?.isPad && this.world.buildOptions(h, this.player).length > 0,
           hover: !h ? null : h.player === this.player ? 'own' : h.player.id >= 0 && h.player.team !== this.player.team ? 'enemy' : 'other',
           act: sel.length > 0,
           attack: sel.some(s => s.hasWeapons || (s.isSquad && s.fighters.some(f => !f.dead && f.hasWeapons))),

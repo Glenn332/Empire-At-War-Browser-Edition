@@ -596,7 +596,7 @@ const GROUPS = [
       [
         'Mouse cursors',
         P,
-        'Mouse pointers as in the original game: the pointers of MousePointerFiles.xml (mods included), frames numbered at the first 0 of the name, (delay+1) ticks of about 16 ms a frame, the default DEFAULTPOINTER_00 for a missing one; POINTER_NORMAL everywhere, and in battles the tactical choice of (drag box, armed commands, bombing run, reinforcements, abilities, select, attack, move, attack move, superweapon). In the game fullscreen (Alt+Enter) the mouse is kept inside the window as ClipCursor does and the pointer is drawn by the page, so edge scrolling works. Open: the galactic and menu callers of the pointer (wait, grab and drop), ability validity, out of range and the attack and move only modes'
+        'Mouse pointers as in the original game: the pointers of MousePointerFiles.xml (mods included), frames numbered at the first 0 of the name, (delay+1) ticks of about 16 ms a frame, the default DEFAULTPOINTER_00 for a missing one; POINTER_NORMAL everywhere, and in battles the tactical choice of (drag box, armed commands, bombing run, reinforcements, abilities, select, attack, move, attack move, superweapon, and the build pointer over an empty build pad that something can be built on, on land and in space). In the game fullscreen (Alt+Enter) the mouse is kept inside the window as ClipCursor does and the pointer is drawn by the page, so edge scrolling works. Open: the galactic and menu callers of the pointer (wait, grab and drop), ability validity, out of range and the attack and move only modes'
       ],
       [
         'Multiplayer beacons',

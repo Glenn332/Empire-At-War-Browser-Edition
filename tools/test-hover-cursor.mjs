@@ -151,6 +151,57 @@ const spacePointer = (ui, h) =>
   assert.equal(ui.hover, null, 'a squad that walked off the cursor is no longer hovered');
 }
 
+// ---- an empty build pad shows the build pointer ----
+{
+  const over = extra => tacticalPointer({ hover: 'other', act: true, attack: true, pad: () => true, ...extra });
+  assert.equal(over(), 'POINTER_TACTICAL_BUILD', 'also with units selected');
+  assert.equal(over({ armed: 'attackmove' }), 'POINTER_TACTICAL_BUILD');
+  assert.equal(over({ armed: 'guard' }), 'POINTER_TACTICAL_BUILD');
+  assert.equal(over({ pad: () => false }), 'POINTER_SELECT', 'a pad that is taken');
+  const unasked = () => assert.fail('the pad is looked for only when it decides the pointer');
+  assert.equal(over({ pad: unasked, armed: 'waypoint' }), 'POINTER_WAYPOINT_PLACEMENT');
+  assert.equal(over({ pad: unasked, armed: 'beacon' }), 'POINTER_PLACE_BEACON');
+  assert.equal(over({ pad: unasked, placing: {} }), 'POINTER_REINFORCEMENTS_LANDING_POINT');
+  assert.equal(over({ pad: unasked, box: true }), 'POINTER_DRAG_SELECT_MODE');
+
+  // on land: the pad on the ground under the mouse, or the unit under it that builds where it stands
+  const turret = {},
+    site = { base: false, point: { side: 0 }, x: 0, y: 0 },
+    builder = { deployed: true },
+    builderSite = { base: true, side: 0, x: 500, y: 0, mdu: builder };
+  builder.padSite = builderSite;
+  const world = {
+    sites: [site, builderSite],
+    ally: (a, b) => a === b,
+    siteOptions: s => (s.structure || s.building ? [] : [turret])
+  };
+  const ui = Object.create(LandUI.prototype);
+  Object.assign(ui, {
+    world,
+    me: 0,
+    pads: new Map(),
+    game: { groundAt: (x, y) => ({ x, y }), camera: { position: { x: 0, y: -300, z: 300 } } }
+  });
+  assert.equal(ui.openPadUnder(null, 10, 0), true, 'an empty pad of ours');
+  assert.equal(ui.openPadUnder(null, 200, 0), false, 'bare ground beside it');
+  const box = new THREE.Box3(new THREE.Vector3(-30, -30, 0), new THREE.Vector3(30, 30, 3));
+  site.point.inst = { box };
+  assert.equal(ui.openPadUnder(null, 25, 0), true, 'on the model of the pad');
+  assert.equal(ui.openPadUnder(null, 40, 0), false, 'just off the model');
+  assert.ok(ui.padAt(40, 0), 'where a click still takes the pad');
+  assert.equal(ui.padBefore({ x: 0, y: 100, z: 0 }, 10, 0), true, 'the pad is in front of the building');
+  assert.equal(ui.padBefore({ x: 0, y: -100, z: 0 }, 10, 0), false, 'the building is in front of the pad');
+  site.point.side = 1;
+  assert.equal(ui.openPadUnder(null, 10, 0), false, 'a pad of the enemy');
+  assert.equal(ui.padBefore({ x: 0, y: 100, z: 0 }, 10, 0), false);
+  site.point.side = 0;
+  site.building = {};
+  assert.equal(ui.openPadUnder(null, 10, 0), false, 'a pad that is being built on');
+  assert.equal(ui.openPadUnder({ members: [builder] }, 0, 0), true, 'a deployed builder');
+  builder.deployed = false;
+  assert.equal(ui.openPadUnder({ members: [builder] }, 0, 0), false, 'a builder that is packed up');
+}
+
 // ---- the pointer element is set at once when a pointer is already loaded (no await between frames) ----
 {
   globalThis.fetch = async () => new Response(null, { status: 404 });
@@ -166,5 +217,5 @@ const spacePointer = (ui, h) =>
 }
 
 console.log(
-  'PASS: space and land hover hold while the mouse rests on an enemy, pointer frames named by their number, loaded pointers set at once'
+  'PASS: space and land hover hold while the mouse rests on an enemy, pointer frames named by their number, loaded pointers set at once, build pointer over an empty pad'
 );

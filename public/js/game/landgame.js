@@ -3626,7 +3626,7 @@ export class LandGame {
       }
     }
     ray.ray.copy(r0);
-    if (near) return near;
+    if (near) return this.ui?.padBefore(near, sx, sy) ? null : near;
     const g = this.groundAt(sx, sy);
     if (g)
       for (const u of this.world.units)
@@ -5600,6 +5600,7 @@ export class LandGame {
           box: dn && dn[2] === 0 && !ui.placing && !ui.armed && Math.hypot(m.x - dn[0], m.y - dn[1]) > 5,
           armed: ui.armed,
           placing: ui.placing,
+          pad: () => m.inside && !this.menus?.open && ui.openPadUnder(h, m.x, m.y),
           garrison: hu && ui.canLeave(hu) ? 'out' : hu && w.ally(hu.side, this.me) && ui.canEnter(hu) ? 'in' : null,
           hover: !h ? null : h.side === this.me ? 'own' : h.side >= 0 && !w.ally(h.side, this.me) ? 'enemy' : 'other',
           act: sel.length > 0,
