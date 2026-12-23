@@ -331,6 +331,9 @@ export class GalacticGame {
       data.campaigns.get(want) ||
       [...data.campaigns.values()].find(c => c.name.toUpperCase().includes(want)) ||
       [...data.campaigns.values()][0];
+    // the first campaign in the files can be an empty menu page, so a report has to show it was not the one asked for
+    if (want && camp && !camp.name.toUpperCase().includes(want))
+      console.warn(`Campaign ${this.setup.campaign} is not in this game data, ${camp.name} started instead`);
     const side = db.faction(this.setup.faction);
     if (camp && side && !this.setup.net) {
       const set = camp.str('Campaign_Set').toUpperCase();

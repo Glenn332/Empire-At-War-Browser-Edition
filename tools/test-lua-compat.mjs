@@ -65,4 +65,7 @@ assert.equal(
   run(`local t = {a = 1, b = 2, c = 3, d = 4} local n = 0 for k, v in pairs(t) do t[k] = v * 2 n = n + 1 end return n`),
   4
 );
+// Lua 5.0 writes a whole number without a decimal point however it was worked out. Mods build campaign and event names from numbers.
+assert.equal(run(`return "Era_" .. (4 / 2) .. "_" .. tostring(3.0) .. "_" .. ("1" + 0) .. "_" .. string.format("%s", 5.0)`), 'Era_2_3_1_5');
+assert.equal(run(`return table.concat({ 2.0, 2.5, -4.0 }, ",") .. "," .. (1 / 4)`), '2,2.5,-4,0.25');
 console.log('ok');
