@@ -1,0 +1,73 @@
+// How well computer pilots fly in a mode with <Computer_Pilots>: the name of a file in Data/XML/Pilots with a level for
+// each difficulty. The mode's script says which level a player's craft fly at (Control.Set_Pilots). Without a file the
+// squadrons fly as they always do.
+import { fetchText } from '../vfs.js';
+import { parseXML } from '../xml.js';
+
+// Every value of a level as [when it is left out, least, most]. Times are seconds, distances units, shares are of 1.
+export const PILOT_VALUES = {
+  Reaction: [1, 0, 20], // an enemy behind it this long is noticed
+  Turn: [0.9, 0.2, 1.5], // the share of its turn rate it uses in a fight
+  Aim_Delay: [0.15, 0, 5], // between two looks at where its target will be
+  Telegraph: [0.1, 0, 5], // the target is in its sights this long before it fires
+  Sights: [9, 1, 45], // half the angle it fires within, in degrees
+  Fire_Delay: [1, 0.2, 5], // factor for the pause between its shots
+  Shot_Spread: [1, 0, 5], // factor for the spread of its shots at a person
+  Evade_Pause: [4.6, 0, 60], // between two evasions
+  Brake: [0.72, 0.3, 1], // the share of its speed it brakes to; above 0.75 it never lets a pursuer fly past
+  Surge: [1.1, 0.8, 1.4],
+  Jink_Time: [2, 0, 20], // between two turns of an evasion; 0: one clean turn
+  Break_Away: [1, 0, 5], // factor for how long it flies on after a pass
+  Judgement: [0.6, 0, 1], // how far it picks its evasion by the two craft
+  Adapt_Time: [2, 0.2, 60], // an evasion that fails this long is dropped for another
+  Missile_Sight: [560, 0, 5000],
+  Missile_Dodge: [0.6, 0, 1], // the chance that it breaks away from a missile it sees
+  Help_Reaction: [0.9, 0, 20], // until it turns on whoever attacks its wingman
+  Teamwork: [0.5, 0, 1], // the chance to come at a shared target from the side
+  Drag: [0.4, 0, 1], // the chance to lead a pursuer past the guns of a friend
+  Hunt_Strays: [0.5, 0, 1], // how much it prefers enemies who are alone or damaged
+  Retreat_Odds: [2.5, 1, 100], // badly hurt, it falls back when this many times outnumbered
+  Boost: [0.5, 0, 1], // the chance to boost when that helps
+  Most_On_Person: [2, 1, 50], // how many go after one person
+  Most_On_Person_With_Friends: [2, 1, 50],
+  // against a craft flown by a person: shares of its speed and turning, and how it lets itself be chased
+  Person_Speed: [1, 0.3, 1.5],
+  Person_Turn: [1, 0.2, 1.5],
+  Person_Break_Away: [1, 0, 5],
+  Chase_Gap: [0, 0, 3000], // how far ahead of the person it tries to stay; 0: it does not care
+  Chase_Turn: [0, 0, 1], // how hard it turns when it gets away in long slow turns; 0: it never does
+  Chase_Time: [4, 0, 60]
+};
+
+const within = (value, [standard, least, most]) => (Number.isFinite(value) ? Math.min(most, Math.max(least, value)) : standard);
+
+function readLevel(node, base) {
+  const level = { ...base };
+  for (const [name, limits] of Object.entries(PILOT_VALUES)) {
+    const text = node.val(name);
+    if (text) level[name] = within(parseFloat(text), limits);
+    else level[name] ??= limits[0];
+  }
+  return level;
+}
+
+// The levels by name in capitals. Like="Hard" starts a level from an earlier one.
+export function readPilotLevels(text) {
+  const root = parseXML(text).child('Computer_Pilots');
+  if (!root) return null;
+  const levels = new Map();
+  for (const node of root.all('Level')) {
+    const name = (node.attrs.Name || '').trim().toUpperCase();
+    if (name) levels.set(name, readLevel(node, levels.get((node.attrs.Like || '').trim().toUpperCase())));
+  }
+  return levels.size ? levels : null;
+}
+
+export async function loadPilotLevels(mode) {
+  const file = (mode?.computerPilots || '').replace(/\.xml$/i, '');
+  if (!/^[\w -]+$/.test(file)) return null;
+  const text = await fetchText(`DATA/XML/PILOTS/${file.toUpperCase()}.XML`).catch(() => null),
+    levels = text && readPilotLevels(text);
+  if (!levels) console.warn(`Computer pilots of ${mode.name}: ${file}.xml was not found or has no levels`);
+  return levels || null;
+}

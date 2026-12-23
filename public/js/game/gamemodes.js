@@ -121,6 +121,8 @@ export function readGameModes(text) {
       cockpits: node.val('Cockpits').trim(),
       // the file with the sizes of its ships and craft (truesizes.js)
       trueSizes: node.val('True_Sizes').trim(),
+      // the file with how well the computer pilots fly (pilotlevels.js)
+      computerPilots: node.val('Computer_Pilots').trim(),
       // the script that draws the HUD while a player flies one of its craft (flighthud.js)
       flightHud: node.val('Flight_HUD').trim(),
       // the script that draws the screen where a player chooses a craft (deployscreen.js)
@@ -249,7 +251,7 @@ export const withFrontRules = setup => withRules(setup, 'fronts', setup.frontRul
 export const withControlRules = setup => withRules(setup, 'control', setup.controlRules || DEFAULT_CONTROL);
 
 // The modes of a battle in space with something of their own for its pilots: `cockpits`, `flightHud`, `deployScreen`,
-// `flightKeys`, `battleEffects`, `battleMusic`, `trueSizes` or `voices`.
+// `flightKeys`, `battleEffects`, `battleMusic`, `trueSizes`, `computerPilots` or `voices`.
 export async function modesWith(part, setup) {
   const chosen = new Set((await withControlRules(setup || {})).map(entry => entry.id));
   return (await gameModes()).filter(mode => mode.control && mode[part] && chosen.has(mode.id));

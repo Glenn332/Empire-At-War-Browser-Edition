@@ -2370,7 +2370,9 @@ export class Squad {
         yawRate: 0,
         spin: 0,
         skill: 0,
-        tg: undefined
+        tg: undefined,
+        mind: null,
+        fireDelay: 1
       };
       this.fighters.push(u);
       world.units.push(u);
@@ -8422,6 +8424,8 @@ export class World {
         gy = E.y;
         gz = E.z;
         want = E.v;
+        if (E.k) k = E.k;
+        if (E.fire) fireAt = E.fire;
       }
     }
     st.fireAt = fireAt;
@@ -8478,7 +8482,7 @@ export class World {
   pulseDone(u, w) {
     w.pulsesLeft--;
     if (w.pulsesLeft > 0) w.pulseTimer = w.pulseDelay;
-    else w.cooldown = ((w.recharge + Math.floor(simRandom() * 11) / LOGIC_FPS) * u.mods.weaponDelay) / u.bonus.fireRate;
+    else w.cooldown = ((w.recharge + Math.floor(simRandom() * 11) / LOGIC_FPS) * u.mods.weaponDelay * (u.fstate ? u.fstate.fireDelay : 1)) / u.bonus.fireRate;
   }
 
   fireConeOf(u) {

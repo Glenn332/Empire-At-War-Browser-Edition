@@ -33,6 +33,15 @@ export const RULES = {
   Dogfight_Damage_Taken: [2, 0, 20],
   // the share of their usual damage computer pilots do to each other's craft
   Computer_Dogfight_Damage: [1, 0, 20],
+  // the least a blaster of one craft takes from the bare hull of another, as a share of all its hull; 0: what the shot does
+  Least_Hull_Hit: [0, 0, 1],
+  Least_Hull_Hit_Bomber: [0, 0, 1],
+  // a craft that flies into something is hurt by its speed, up to all it has at Crash_Speed times its top speed (0: a
+  // crash alone rarely destroys it), and is always destroyed from Crash_Fatal times its top speed (0: never)
+  Crash_Speed: [0, 0, 10],
+  Crash_Fatal: [0, 0, 10],
+  // 0: a pilot hears no sound when the own shots hit or destroy something
+  Hit_Sounds: [1, 0, 1],
   Boost_Speed: [1.75, 1, 3],
   Boost_Drain: [0.34, 0, 10],
   Boost_Refill: [0.13, 0, 10],
@@ -118,6 +127,8 @@ export class ControlRules {
     this.closed = new Set();
     // the ships that repair craft near them, by their number in the battle
     this.repairs = new Map();
+    // the level the craft of a player fly at, by the player's number (combatpilots.js); only where the battle runs
+    this.pilots = new Map();
     // grows with every change, for the host's page that sends it on
     this.version = 0;
   }
@@ -157,6 +168,10 @@ export class ControlRules {
     if (repairs.size > MOST_REPAIR_SHIPS) throw new Error(`No more than ${MOST_REPAIR_SHIPS} ships can repair`);
     this.repairs = repairs;
     this.version++;
+  }
+
+  setPilots(player, level) {
+    this.pilots.set(player, String(level).toUpperCase());
   }
 
   allows(seat) {
@@ -239,6 +254,11 @@ export function controlObject(scripts) {
       const number = ship?.__entity?.id;
       if (!Number.isInteger(number)) throw new Error('Control.Set_Repairs needs a ship of this battle');
       rules().setRepairs(number, values === false ? null : values && typeof values === 'object' ? values : {});
+    },
+    // how well the computer pilots of a player fly: a level of the mode's <Computer_Pilots>
+    Set_Pilots: (player, level) => {
+      if (!player?.__player) throw new Error('Control.Set_Pilots needs a player of this battle');
+      rules().setPilots(player.__player.id, level);
     },
     // the units people play now, of one player or of all
     Get_Units: player =>

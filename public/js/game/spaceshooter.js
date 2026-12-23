@@ -10,6 +10,7 @@ import { CapitalBays } from './capitalbay.js';
 import { lockMouse } from '../rawmouse.js';
 import { db } from '../gamedata.js';
 import { LOGIC_FPS, shotDamage } from './sim.js';
+import { CAT, categoryOf } from './projflight.js';
 import { addStatus, refreshMods } from './abilities.js';
 import { fireSound } from './weaponswap.js';
 import { iconUrl } from '../icons.js';
@@ -738,6 +739,7 @@ export class SpaceShooter {
     this.news = [];
     // the keys of a mode's own (flightkeys.js), and what its rules can add to flying a craft
     this.flightKeys = null;
+    this.combatPilots = null;
     this.gunHeat = new GunHeat();
     this.alternate = new AlternateFire(this);
     this.wingOrders = new WingOrders(this);
@@ -782,6 +784,7 @@ export class SpaceShooter {
     this.loadEffects().catch(error => console.warn(`Battle effects: ${error.message}`));
     this.loadMusic().catch(error => console.warn(`Battle music: ${error.message}`));
     this.loadStandIns().catch(error => console.warn(`Stand-in sounds: ${error.message}`));
+    this.loadPilots().catch(error => console.warn(`Computer pilots: ${error.message}`));
     this.loadVoices().catch(error => console.warn(`Voices: ${error.message}`));
     modesWith('flightKeys', this.game.setup).then(([mode]) => { this.flightKeys = mode?.flightKeys || null; });
     this.startIntro();
@@ -836,6 +839,14 @@ export class SpaceShooter {
     if (!sounds.length) return;
     const { addStandIns } = await import('./standinsounds.js');
     if (!this.disposed) this.removeStandIns = addStandIns(sounds);
+  }
+
+  async loadPilots() {
+    const mode = (await modesWith('computerPilots', this.game.setup))[0];
+    if (!mode) return;
+    const [{ loadPilotLevels }, { CombatPilots }] = await Promise.all([import('./pilotlevels.js'), import('./combatpilots.js')]),
+      levels = await loadPilotLevels(mode);
+    if (levels && !this.disposed) this.combatPilots = new CombatPilots(this, levels);
   }
 
   async loadVoices() {
@@ -900,8 +911,13 @@ export class SpaceShooter {
       if (!(t.isFighter && from && from.isFighter && from.mods)) return dmg.call(w, t, amount, o);
       const flip = from.mods.diminish !== false;
       if (flip) from.mods.diminish = false;
+      const bare = this.leastHullHit(t, from, o),
+        hull = t.health;
       try {
-        return dmg.call(w, t, amount * (t === this.me || (t.pilot && t.pilot.isRemote) ? this.control.Dogfight_Damage_Taken : from === this.me || from.pilot ? DOGFIGHT : DOGFIGHT * this.control.Computer_Dogfight_Damage), o);
+        const armor = dmg.call(w, t, amount * (t === this.me || (t.pilot && t.pilot.isRemote) ? this.control.Dogfight_Damage_Taken : from === this.me || from.pilot ? DOGFIGHT : DOGFIGHT * this.control.Computer_Dogfight_Damage), o);
+        const missing = bare * t.maxHealth - (hull - t.health);
+        if (bare && !t.dead && hull > t.health && missing > 0) dmg.call(w, t, missing, { ...o, damageType: 'Damage_Default', proj: null, quiet: true });
+        return armor;
       } finally {
         if (flip) from.mods.diminish = true;
       }
@@ -930,7 +946,7 @@ export class SpaceShooter {
       if (lost > 0 && t === me) this.hurt(lost, sh > 0, o);
       return r;
     };
-    w.evade = (u, top) => this.evade(u, top);
+    w.evade = (u, top) => (this.combatPilots?.flies(u) ? this.combatPilots.steer(u, top) : this.evade(u, top));
     w.overDeck = u => u === this.me && this.kind === 'ship';
     const launch = w.launch;
     this.ownLaunch = own.call(w, 'launch') ? launch : null;
@@ -957,6 +973,24 @@ export class SpaceShooter {
       if (was && u.dead) this.died(u);
       return r;
     };
+  }
+
+  // What a blaster takes at least from the hull of a craft whose shields are down, as a share of it (Least_Hull_Hit).
+  leastHullHit(craft, from, options) {
+    const { Least_Hull_Hit: least, Least_Hull_Hit_Bomber: bomber } = this.control;
+    if (!(least || bomber) || craft.shield > 0 || !options?.proj || categoryOf(options.proj) !== CAT.LASER) return 0;
+    return craft.squad?.isBomber ? bomber || least : least;
+  }
+
+  // What a crash at this speed does to a craft with this top speed.
+  crashDamage(craft, speed, top) {
+    const { Crash_Speed: deadly, Crash_Fatal: fatal, Fighter_Damage_Taken: taken } = this.control,
+      full = craft.maxHealth + craft.maxShield,
+      pace = speed / Math.max(1, top);
+    if (!deadly && !fatal) return full * clamp(0.06 + pace * 0.18, 0.06, 0.3);
+    const share = fatal && pace >= fatal ? 1.01 : deadly ? Math.min(1.01, 0.06 + 0.94 * (pace / deadly)) : clamp(0.06 + pace * 0.18, 0.06, 0.3);
+    // (pilots take less from everything; these shares are of what the craft really has)
+    return (full * share) / Math.max(0.01, taken);
   }
 
   unhook() {
@@ -3807,7 +3841,7 @@ export class SpaceShooter {
     if (this.kind === 'fighter' || t === this.target) {
       this.marks.push({ at: performance.now(), shield: shield && (t.shield || 0) > 0, big: lost > (t.maxHealth || 1) * 0.15 });
       if (this.marks.length > 6) this.marks.shift();
-      if (this.kind === 'fighter') this.tone(shield && (t.shield || 0) > 0 ? 'shield' : 'hit');
+      if (this.kind === 'fighter' && this.control.Hit_Sounds) this.tone(shield && (t.shield || 0) > 0 ? 'shield' : 'hit');
     }
   }
 
@@ -3897,7 +3931,7 @@ export class SpaceShooter {
         }
         this.popups.push({ text: `+${pts}  ${u.name.toUpperCase()} DESTROYED`, at: performance.now() });
         this.feedAdd(`You destroyed ${u.name}`, COL.own);
-        this.tone('kill');
+        if (this.control.Hit_Sounds) this.tone('kill');
         this.voices?.say('Kill');
         this.rumble(0.2, 0.6, 140);
         this.marks.push({ at: performance.now(), kill: true });
@@ -4030,10 +4064,10 @@ export class SpaceShooter {
       nz = hit.normal ? u.z : u.z + this.vel.z * dt;
       if (this.warnings.crash <= w.time) {
         this.warnings.crash = w.time + 1.2;
-        const dmg = (u.maxHealth + u.maxShield) * clamp(0.06 + (sp / Math.max(1, top)) * 0.18, 0.06, 0.3);
+        const dmg = this.crashDamage(u, sp, top);
         this.crashed = hit;
         this.say('Collision', COL.foe, 0.8);
-        w.damage(u, dmg, { damageType: 'Damage_Default', attacker: null, x: u.x, y: u.y, z: u.z });
+        w.damage(u, dmg, { damageType: 'Damage_Default', attacker: this.chaserOf(u), x: u.x, y: u.y, z: u.z });
         this.crashed = null;
         this.cam.shake = 1;
         if (u.dead) return;
@@ -4079,6 +4113,12 @@ export class SpaceShooter {
     _q2.setFromUnitVectors(_f, _l);
     _q.identity().slerp(_q2, step / ang);
     this.q.premultiply(_q).normalize();
+  }
+
+  // Where crashes are deadly, whoever has just hit the craft gets the kill.
+  chaserOf(craft) {
+    const by = this.control.Crash_Speed ? this.hurtBy : null;
+    return by && !by.dead && craft === this.me && this.world.time - this.hurtAt < 8 ? by.player : null;
   }
 
   crash(u, nx, ny, nz) {
@@ -5031,14 +5071,15 @@ export class SpaceShooter {
     }
     const turn = clamp(Math.hypot(this.av.p, this.av.y) / Math.max(0.5, (me.turnRate || 1) * 1.2), 0, 1),
       spread = AIM.base + AIM.move * turn + (this.boosting ? AIM.boost : 0) + AIM.far * clamp(d / 800, 0, 1),
-      sp = Math.hypot(P.vx, P.vy, P.vz) || 1;
+      sp = Math.hypot(P.vx, P.vy, P.vz) || 1,
+      care = this.combatPilots?.spreadOf(o) ?? 1;
     _f.set(P.vx / sp, P.vy / sp, P.vz / sp);
     _l.crossVectors(_f, Z);
     if (_l.lengthSq() < 1e-4) _l.set(1, 0, 0);
     _l.normalize();
     _u.crossVectors(_l, _f).normalize();
     const a = Math.random() * Math.PI * 2,
-      r = Math.tan(spread) * Math.sqrt(Math.random()) * 1.4;
+      r = Math.tan(spread * care) * Math.sqrt(Math.random()) * 1.4;
     _f.addScaledVector(_l, Math.cos(a) * r).addScaledVector(_u, Math.sin(a) * r).normalize();
     P.vx = _f.x * sp;
     P.vy = _f.y * sp;

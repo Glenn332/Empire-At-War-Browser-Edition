@@ -680,8 +680,10 @@ export class SpaceNet {
       const at = T || (Array.isArray(m.p) ? { x: +m.p[0], y: +m.p[1] } : undefined);
       w.useAbility(R.ent, m.kind, !!m.on, at);
     } else if (m.a === 'hurt' && m.d > 0) {
-      const u = R.me;
-      w.damage(u, Math.min(+m.d, (u.maxHealth + (u.maxShield || 0)) * 0.5), { damageType: 'Damage_Default', attacker: null, x: u.x, y: u.y, z: u.z });
+      const u = R.me,
+        { Crash_Speed: deadly, Crash_Fatal: fatal, Fighter_Damage_Taken: taken } = this.s.control,
+        most = deadly || fatal ? 1.01 / Math.max(0.01, taken) : 0.5;
+      w.damage(u, Math.min(+m.d, (u.maxHealth + (u.maxShield || 0)) * most), { damageType: 'Damage_Default', attacker: null, x: u.x, y: u.y, z: u.z });
     }
   }
 

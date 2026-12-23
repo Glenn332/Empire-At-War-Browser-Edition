@@ -1014,7 +1014,7 @@ export class SpaceDirector {
       if (o.dead || o.hyper || o.player.id < 0 || o.player.team === team || !o.targetableUnit || isDecor(o)) continue;
       this.told.targets.set(o.id, o);
       const Kind = o.isFighter ? 'Fighter' : o.isPad ? 'Pad' : o.isMobile ? 'Warship' : o.isStation ? 'Station' : 'Structure';
-      out.push({ Id: o.id, X: o.x, Y: o.y, Kind, Armed: !!o.hasWeapons, Bomber: !!o.squad?.isBomber, Type: this.game.scripts?.type(o.type) });
+      out.push({ Id: o.id, X: o.x, Y: o.y, Kind, Armed: !!o.hasWeapons, Bomber: !!o.squad?.isBomber, Person: !!o.pilot || o === this.s.me, Type: this.game.scripts?.type(o.type) });
     }
     return out;
   }
