@@ -23,6 +23,7 @@ import { SpaceOverlord } from './spaceoverlord.js';
 import { SeatBoard, seatsOf, seatable, SEAT_NAMES } from './spacegunner.js';
 import { SPREAD, loadCfg, updateSpread, scatterShot, pilotReticle } from './infantryaim.js';
 import { pressed, keysOf, keyName, held } from './keybinds.js';
+import { onLastHardpoint } from './shipcourse.js';
 import { battlefrontResolveAllowed, refusalText } from './battlefrontresolve.js';
 
 const DEG = Math.PI / 180;
@@ -742,6 +743,12 @@ export class SpaceShooter {
     const hit = (t, amount, o) => {
       const from = o && o.from;
       if (from) this.lastBy.set(t, from);
+      if (from?.harm) amount *= t.isFighter ? from.harm.craft : from.harm.ships;
+      if (t.leastHull && !o?.script) {
+        const spare = t.health - t.leastHull * t.maxHealth;
+        if (spare <= 0 || onLastHardpoint(t, o?.hp)) o = { ...o, hull: false };
+        else amount = Math.min(amount, spare + (t.shield || 0));
+      }
       if (!(t.isFighter && from && from.isFighter && from.mods)) return dmg.call(w, t, amount, o);
       const flip = from.mods.diminish !== false;
       if (flip) from.mods.diminish = false;
@@ -1552,7 +1559,7 @@ export class SpaceShooter {
       }
       if (!this.annSeen.has(u)) {
         this.annSeen.add(u);
-        if (this.annInit && u.isMobile && !u.isFighter && BIG.has(u.sizeClass)) (mine ? came.ours : came.theirs).push(u.name);
+        if (this.annInit && u.isMobile && !u.isFighter && !u.scriptOrders && BIG.has(u.sizeClass)) (mine ? came.ours : came.theirs).push(u.name);
       }
       if (u.isStation && u.maxShield > 0) {
         const was = this.shieldWas.get(u) ?? u.shield;

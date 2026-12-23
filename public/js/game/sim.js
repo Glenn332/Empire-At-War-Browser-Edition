@@ -24,6 +24,7 @@ import { prioritySet, priorityOf, setOf } from './priorities.js';
 import { BountyBook, bountyValue } from './bounty.js';
 import { losingSideBonus } from './losingbonus.js';
 import { getModelData, buildModel, flattenModel, PartGroup } from '../model.js';
+import { flyCourse } from './shipcourse.js';
 import { HitGrid } from './hitgrid.js';
 import { Shot, ShotStore, SHOT_PLAIN, SHOT_GENERAL } from './shots.js';
 import { getALA, animName, AnimState } from '../ala.js';
@@ -1140,6 +1141,9 @@ export class Unit {
     this.scriptSelectable = undefined;
     this.noGarrison = undefined;
     this.scriptOrders = false; // brought in by a mode's script, which alone gives it orders (fleetscript.js)
+    this.scriptCourse = null; // where that script flies it (shipcourse.js)
+    this.leastHull = 0; // the share of its hull weapons cannot take
+    this.harm = null; // the shares of its damage that reach ships and craft
     this.suspended = undefined;
     this.course = null;
     this.restricted = null;
@@ -5343,6 +5347,7 @@ export class World {
 
   updateShip(u, dt) {
     if (u.pilot) return u.pilot.shipStep(u, dt);
+    if (u.scriptCourse) return flyCourse(this, u, dt);
     if (this.altitude) this.altitude(u, dt);
     if (u.direct) return this.steerShip(u, dt);
     this.updateHunt(u, dt);

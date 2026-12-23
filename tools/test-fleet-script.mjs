@@ -10,8 +10,12 @@ function On_Battle_Start()
   local one = Battle.Get_Players()[1]
   Fleet.Clear_Map()
   Fleet.Set_Craft(one, { "Dart" })
-  Fleet.Set_Arrival(one, Create_Position(-500, 0, 0), 90, 0)
+  Fleet.Set_Arrival(one, Create_Position(-500, 0, 0), 90, 0, 700)
   Fleet.Bring_In("Cutter", one, Create_Position(100, 50, 0), { Facing = 180, Health = 900, Shield = 300, Speed = 0.5, Turning = 0.5, Height = 40, Launches = false, Targetable = false })
+  local walker = Fleet.Bring_In("Cutter", one, Create_Position(0, 0, 0), { Least_Hull = 0.2, Damage_To_Ships = 0.05, Damage_To_Craft = 0.4, Jump = false })
+  Fleet.Fly(walker, Create_Position(0, 300, 0), 90, 10)
+  Leaver = Fleet.Bring_In("Cutter", one, Create_Position(0, 0, 0), { Jump = false })
+  Fleet.Jump_Out(Leaver)
   Deploy.Set_Craft(one, { { Type = "Dart", Name = "Dart", Role = "Fighter", Price = 100, Section = "Fighter", Most = 1, Wait = 60 }, { Type = "Unknown" } })
 end`]
 ]));
@@ -23,6 +27,8 @@ const { ControlScreens } = await import('../public/js/game/controlscreens.js');
 const { ControlRules } = await import('../public/js/game/controlrules.js');
 const { SpaceDirector } = await import('../public/js/game/spacefleet.js');
 const { CraftOffers } = await import('../public/js/game/craftoffers.js');
+const { flyCourse, onLastHardpoint } = await import('../public/js/game/shipcourse.js');
+const { mapFits } = await import('../public/js/game/mapsizes.js');
 
 const typeNamed = (name, scenery = '') => ({ name, bool: tag => tag === scenery, str: () => '', num: (tag, usual) => usual, list: () => [], sub: () => [], has: () => false, behaviors: () => new Set(), categories: () => new Set() });
 const types = new Map(['Dart', 'Cutter'].map(name => [name, typeNamed(name)]));
@@ -32,7 +38,7 @@ const teams = [0, 1].map(id => ({ id, players: [], defeated: false, station: {} 
 const players = teams.map((team, id) => ({ id, team, factionName: 'SIDE' + id, faction: { name: 'SIDE' + id }, upgrades: new Set() }));
 const removed = [];
 const makeUnit = (type, player, x, y, heading) => ({
-  type, player, x, y, z: 0, heading, id: 9, isMobile: true, hardpoints: [], maxHealth: 100, health: 100, maxShield: 50, shield: 50, maxSpeed: 10, accel: 4, turnRate: 2, sizeClass: 'FRIGATE',
+  type, player, x, y, z: 0, heading, id: 9, isMobile: true, hardpoints: [], maxHealth: 100, health: 100, maxShield: 50, shield: 50, maxSpeed: 10, accel: 4, deceleration: 6, speed: 0, turnRate: 2, targetableUnit: true, sizeClass: 'FRIGATE',
   rescaleHealth(factor) { this.maxHealth *= factor; }, syncObj() {}
 });
 const station = makeUnit(typeNamed('Station'), players[0], 0, 0, 0),
@@ -60,20 +66,45 @@ host.modes.open();
 assert.equal(host.errors.size, 0, [...host.errors].join('\n'));
 
 // the map is empty but for its scenery, and nobody lost the battle by it
-assert.deepEqual(removed, ['Station']);
+assert.deepEqual(removed.splice(0), ['Station']);
 assert(!nebula.dead && teams.every(team => !team.defeated && team.station === null));
 
 // a ship as strong, slow and high as the script says
-const cutter = world.units.at(-1);
+const [cutter, walker, leaver] = world.units.slice(-3);
 assert.deepEqual([cutter.x, cutter.y, cutter.z, cutter.maxHealth, cutter.health, cutter.maxShield, cutter.maxSpeed, cutter.turnRate], [100, 50, 40, 900, 900, 300, 5, 1]);
 assert(Math.abs(cutter.heading - Math.PI) < 1e-9 && cutter.hyper && cutter.noAI && cutter.scriptOrders && cutter.noGarrison && cutter.targetableUnit === false);
+
+// a ship on a course goes straight there, reaches its height and stops
+assert.deepEqual([walker.leastHull, walker.harm.ships, walker.harm.craft, cutter.leastHull, cutter.harm], [0.2, 0.05, 0.4, 0, undefined]);
+for (let step = 0; step < 1500; step++) flyCourse(world, walker, 1 / 30);
+assert(Math.abs(walker.x) < 30 && Math.abs(walker.y - 300) < 12 && Math.abs(walker.z - 90) < 5, [walker.x, walker.y, walker.z].join());
+assert.equal(walker.speed, 0);
+
+// a ship sent away leaves the battle by itself, and cannot be hit once it jumps
+for (let step = 0; step < 165; step++) flyCourse(world, leaver, 1 / 30);
+assert(leaver.invulnerable && !leaver.dead);
+for (let step = 0; step < 30 && !leaver.dead; step++) flyCourse(world, leaver, 1 / 30);
+assert(leaver.dead);
+
+// only the last hardpoint of a ship that dies with them all is kept
+const parts = [{ destroyable: true, alive: true }, { destroyable: true, alive: false }];
+assert.equal(onLastHardpoint({ hpDies: true, hardpoints: parts }, { route: parts[0] }), true);
+assert.equal(onLastHardpoint({ hpDies: false, hardpoints: parts }, { route: parts[0] }), false);
+parts[1].alive = true;
+assert.equal(onLastHardpoint({ hpDies: true, hardpoints: parts }, { route: parts[0] }), false);
+
+// a map too small for a mode is not offered; one of unknown size is
+assert.equal(mapFits('@dynamic/small/1', 12000), false);
+assert.equal(mapFits('@dynamic/medium/1', 12000), true);
+assert.equal(mapFits('unknown.ted', 12000), true);
+assert.equal(mapFits('@dynamic/small/1', 0), true);
 
 // the craft and the place a side was given; the other side keeps the usual ones
 const [mine, other] = teams.map(team => ({ team, own: [], players: [] }));
 assert.deepEqual(director.craftTypes(mine).map(type => type.name), ['Dart']);
 assert.deepEqual(director.craftTypes(other), []);
 const place = director.arrivalOf(teams[0]);
-assert(Math.abs(place.x + 500) < 1e-9 && Math.abs(place.h - Math.PI / 2) < 1e-9);
+assert(place.z === 700 && Math.abs(place.x + 500) < 1e-9 && Math.abs(place.h - Math.PI / 2) < 1e-9);
 assert.equal(director.arrivalOf(teams[1]), null);
 
 // a craft is bought with points, flown when it has arrived, and safe until the pilot fires

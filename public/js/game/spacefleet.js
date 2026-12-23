@@ -345,13 +345,19 @@ export class SpaceDirector {
     this.arrivals.set(team, place);
   }
 
+  // Craft that come in at a height fly at it until they have an enemy.
+  liftTo(craft, height) {
+    if (craft.isSquad) craft.flightHeight = height;
+    for (const fighter of craft.isSquad ? craft.fighters : [craft]) fighter.z = height;
+  }
+
   // A place for a craft to come out of hyperspace.
   arrivalOf(team) {
     const place = this.arrivals.get(team);
     if (!place) return this.sides?.has(team) ? this.entry(this.sides.get(team)) : null;
     const { min, max } = this.w,
       aside = (Math.random() - 0.5) * place.spread;
-    return { x: clamp(place.x - Math.sin(place.h) * aside, min.x + 200, max.x - 200), y: clamp(place.y + Math.cos(place.h) * aside, min.y + 200, max.y - 200), h: place.h };
+    return { x: clamp(place.x - Math.sin(place.h) * aside, min.x + 200, max.x - 200), y: clamp(place.y + Math.cos(place.h) * aside, min.y + 200, max.y - 200), h: place.h, z: place.z };
   }
 
   // Craft or a warship came in for a side: the script decides what that costs. Until a side has filled its ranks once
@@ -844,9 +850,12 @@ export class SpaceDirector {
       } else {
         const at = this.arrivalOf(S.team);
         if (at) q = w.spawn(type, player, at.x, at.y, at.h, { hyperspace: true });
+        if (q && at.z !== undefined) this.liftTo(q, at.z);
       }
       if (q) {
         q.paid = true;
+        // craft a mode's script chose take orders from it, not from the computer player's own plans
+        if (this.ordered.has(S.team)) q.noAI = true;
         const n = q.isSquad ? q.fighters.length : 1;
         this.reportReinforced(S, 'FIGHTER', n);
         S.sent += n;

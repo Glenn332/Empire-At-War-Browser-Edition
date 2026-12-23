@@ -115,6 +115,8 @@ export function readGameModes(text) {
       // fought as one of the units: the script decides what reinforcements cost and who is beaten (reinforcements.js)
       control: yes(node.val('Direct_Control')),
       limits: readLimits(node.child('Force_Limits')),
+      // the shortest side a space map needs for it; smaller ones are not offered
+      smallestMap: parseFloat(node.val('Smallest_Map')) || 0,
       // changes units, teams and the map while the battle runs, so the battle runs on the page (see battleeditor.js)
       edits: yes(node.val('Edits_Battle')),
       ownMenu: readOwnMenu(node.child('Own_Menu'))

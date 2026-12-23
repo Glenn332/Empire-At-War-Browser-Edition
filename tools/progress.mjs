@@ -993,7 +993,7 @@ const GROUPS = [
       [
         'Fleets brought in by a mode of a mod',
         P,
-        'Our own extension. A battle script can clear the map, bring in ships with their own strength, speed and place through the object Fleet, choose the craft of a side and where they arrive, and offer craft for points on the deploy screen. Without such a script a battle has its usual fleets. In multiplayer only the player who runs the battle can buy craft so far.'
+        'Our own extension. A battle script can clear the map, bring in ships with their own strength, speed and place through the object Fleet, fly them on straight courses at any height, let them leave by hyperspace, keep weapons from destroying them, choose the craft of a side and where they arrive, and offer craft for points on the deploy screen. Without such a script a battle has its usual fleets. In multiplayer only the player who runs the battle can buy craft so far.'
       ],
       [
         'Unit types made during a conquest',

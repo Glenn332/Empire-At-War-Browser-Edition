@@ -120,6 +120,7 @@ export const TAGS = [
       ['<Edits_Battle>', '`Yes` lets the script place, move and change units and props. It adds the objects `Teams`, `Battlefield`, `Object_Types` and `Object_Values`.'],
       ['<Direct_Control>', '`Yes` makes a battle players fight as one of the units, like Battlefront. The mode gets an entry among the battle types, and the script gets `Reinforcements`, `Orders`, `Control`, `Hangars`, `Boarding` and `Deploy`.'],
       ['<Force_Limits>', 'With `<Direct_Control>`: how many units a side may have. See below.'],
+      ['<Smallest_Map>', 'With `<Direct_Control>`: the shortest side a space map needs, such as `12000`. Smaller maps are not offered for the mode.'],
       ['<Fronts>', '`Space Land` makes a battle on land and in space at the same time, like Planetary. The mode gets an entry among the battle types, and the script gets `Fronts`.'],
       ['<Tweaks_Page>', 'A page of settings in the Tweaks menu. A mode can have several.']
     ]
@@ -548,9 +549,13 @@ export const OBJECTS = [
       ['Get_Area()', 'The edges of the battle as `Left`, `Right`, `Bottom` and `Top`.'],
       ['Clear_Map()', 'Removes everything the map and the sides placed, except nebulas, ion storms and asteroid fields. Nobody loses by it. Call it in `On_Battle_Start`.'],
       ['Prepare(types)', 'Loads unit types ahead, so the first one does not arrive late.'],
-      ['Bring_In(type, player, position, options)', 'Brings in a ship or squadron and returns it. Options: `Facing` in degrees, `Health`, `Shield`, `Speed` and `Turning` (shares of its own), `Height`, `Invulnerable`, `Targetable`, `Launches` for its own squadrons, and `Jump = false` to skip hyperspace. A ship takes orders from the script alone.'],
+      ['Bring_In(type, player, position, options)', 'Brings in a ship or squadron and returns it. Options: `Facing` in degrees, `Health`, `Shield`, `Speed` and `Turning` (shares of its own), `Height`, `Invulnerable`, `Targetable`, `Least_Hull` (the share of its hull weapons cannot take), `Damage_To_Ships` and `Damage_To_Craft` (shares of its usual damage), `Launches` for its own squadrons, and `Jump = false` to skip hyperspace. A ship takes orders from the script alone.'],
       ['Set_Craft(player, types)', 'The squadrons the player\'s side is sent, in place of those of its fleet.'],
-      ['Set_Arrival(player, position, facing, spread)', 'Where those squadrons come in, and how far apart.'],
+      ['Set_Arrival(player, position, facing, spread, height)', 'Where those squadrons come in, how far apart, and how high. Without a height they come in at their usual one.'],
+      ['Fly(ship, position, height, speed)', 'Flies a ship it brought in straight to a place, and up or down to a height on the way. The ship steers around nothing, keeps firing, and stops there. Without a speed it goes as fast as it can.'],
+      ['Jump_Out(ship)', 'The ship gathers speed and leaves by hyperspace. That is no loss for its side.'],
+      ['Get_Speed(ship)', 'How fast a ship it brought in can go.'],
+      ['Get_Hull_Size(type)', 'The `Length`, `Width` and `Height` of a ship type, or nil until its model is loaded.'],
       ['Get_Size(type)', 'How many craft a squadron type has.']
     ]
   },
