@@ -513,6 +513,21 @@ const d3d9Effect = {
   params: model.params
 };
 
+// The same drawn on particles (particleEffect in d3d9/material.js): quads laid out in the vertex shader from the
+// values per particle our own particle batch has, and the systems' frames it reads for them.
+const d3d9Particle = {
+  ...d3d9Effect,
+  name: 'd3d9Particle',
+  dims: null,
+  match: m => d3d9Effect.match(m) && !!m.defines.D3D9_PARTICLES && !!m.uniforms.sw_frames,
+  key: m => 'd3d9p|' + m.defines.D3D9_EFFECT,
+  code: m => m.uniforms.sw_wgsl.value,
+  attributes: () => particles.attributes(),
+  bones: () => false,
+  layout: [...d3d9Effect.layout, { binding: MAX_TEXTURES * 2 + 1, visibility: 1, texture: { sampleType: 'unfilterable-float' } }],
+  textures: m => [...d3d9Effect.textures(m), m.uniforms.sw_frames.value]
+};
+
 const TERRAIN_SLOTS = 64;
 const terrainCode = () =>
   PASS_WGSL +
@@ -1434,6 +1449,7 @@ fn bayLit(wp: vec3f, n: vec3f) -> f32 {
 });
 
 export const families = [
+  d3d9Particle,
   d3d9Effect,
   model,
   modelReflect,

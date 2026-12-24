@@ -4,7 +4,7 @@ import { ChunkReader, fetchBinary } from './vfs.js';
 import { loadTexture } from './dds.js';
 import { gfx } from './gfx.js';
 import { FRAME, PARTICLE_CAP } from './particlesim.js';
-import { loadModEffect, STAGE_TEXTURES } from './d3d9/material.js';
+import { loadModEffect, particleEffect, STAGE_TEXTURES } from './d3d9/material.js';
 import { gameEffectMaterial } from './model.js';
 
 const TAU = Math.PI * 2;
@@ -403,7 +403,8 @@ const BATCH_MIN = 256,
   BATCH_SHRINK_SETS = 1200;
 
 export class Batch {
-  constructor(texture, additive, noDepth, heat, frames) {
+  // (`material`: one to draw with in place of our own, see EffectBatch)
+  constructor(texture, additive, noDepth, heat, frames, material = null) {
     this.cap = BATCH_MIN;
     this.count = 0;
     this.peak = 0;
@@ -413,7 +414,8 @@ export class Batch {
     this.heat = !!heat;
     liveBatches.add(this);
     if (heat) additive = false;
-    this.material = new THREE.ShaderMaterial({
+    this.material = material;
+    this.material ??= new THREE.ShaderMaterial({
       uniforms: { map: { value: texture }, frames },
       vertexShader: `attribute vec4 center; attribute vec4 tint; attribute vec4 cell; attribute float slot; attribute vec4 dir;
         uniform highp sampler2D frames;
@@ -483,6 +485,7 @@ export class Batch {
     this.cell = mk('cell', 4);
     this.slot = mk('slot', 1);
     this.dir = mk('dir', 4);
+    this.stretched = false;
     geo.instanceCount = 0;
     this.mesh.geometry = geo;
     old.dispose();
@@ -513,7 +516,16 @@ export class Batch {
     fill(this.tint, tint, count * 4);
     fill(this.cell, cell, count * 4);
     fill(this.slot, slot, count);
-    fill(this.dir, dir, count * 4);
+    if (dir) {
+      fill(this.dir, dir, count * 4);
+      this.stretched = true;
+    } else if (this.stretched) {
+      // no stretch: none may be left over in the places earlier particles had
+      this.dir.array.fill(0);
+      this.dir.clearUpdateRanges();
+      this.dir.needsUpdate = true;
+      this.stretched = false;
+    }
   }
   // the texture is shared through the texture cache and stays; the rest belongs to this batch alone
   dispose() {
@@ -558,207 +570,29 @@ function ownModes() {
     MODE_EFFECTS.forEach((name, mode) => {
       if (name)
         loadModEffect(name + '.fx', gfx.shader | 0).then(effect => {
-          if (effect) modeEffects.set(mode, effect);
+          const drawn = effect && particleEffect(effect);
+          if (drawn) modeEffects.set(mode, drawn);
         });
     });
   }
   return [...modeEffects.keys()];
 }
 
-const _right = new THREE.Vector3(),
-  _up = new THREE.Vector3(),
-  CORNERS = [-1, -1, 1, -1, 1, 1, -1, 1];
-
 // Particles drawn with a mod's own effect. The game hands its particle effects flat quads facing the camera, with a
 // colour and one texture coordinate and no normal, and sets the particle's texture on the first stage itself: the
-// quads are laid out here on the CPU each frame as our own batch lays them out in its shader.
-class EffectBatch {
-  constructor(effect, texture, noDepth, frameData) {
-    this.cap = 0;
-    this.count = 0;
-    this.noDepth = !!noDepth;
-    this.heat = false;
-    this.frameData = frameData;
-    this.additive = effect.blend.kind === 'additive';
-    liveBatches.add(this);
-    this.material = gameEffectMaterial(effect, { [STAGE_TEXTURES]: [texture] }, 'NU2C');
-    if (this.noDepth && !depthAlways) this.material.depthTest = false;
-    this.mesh = new THREE.Mesh(new THREE.BufferGeometry(), this.material);
-    this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = this.additive ? 5 : 3;
-    this.mesh.visible = false;
-    this.grow(BATCH_MIN);
+// quads are laid out by the vertex shader, in front of the effect's own, from the same per-particle values our own
+// batch has.
+export class EffectBatch extends Batch {
+  constructor(effect, texture, noDepth, frames) {
+    const material = gameEffectMaterial(effect, { [STAGE_TEXTURES]: [texture] }, 'NU2C');
+    material.uniforms.sw_frames = frames;
+    if (noDepth && !depthAlways) material.depthTest = false;
+    super(texture, effect.blend.kind === 'additive', noDepth, false, frames, material);
   }
-  grow(n) {
-    const old = this.mesh.geometry,
-      v = n * 4;
-    const geo = new THREE.BufferGeometry();
-    const mk = (name, per) => {
-      const a = new THREE.BufferAttribute(new Float32Array(v * per), per).setUsage(THREE.DynamicDrawUsage);
-      geo.setAttribute(name, a);
-      return a;
-    };
-    this.position = mk('position', 3);
-    this.color = mk('color', 4);
-    this.uv = mk('uv', 2);
-    geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(v * 3), 3));
-    geo.setAttribute('tangent', new THREE.BufferAttribute(new Float32Array(v * 3), 3));
-    geo.setAttribute('binormal', new THREE.BufferAttribute(new Float32Array(v * 3), 3));
-    const index = v > 65535 ? new Uint32Array(n * 6) : new Uint16Array(n * 6);
-    for (let i = 0; i < n; i++) index.set([0, 1, 2, 0, 2, 3].map(k => i * 4 + k), i * 6);
-    geo.setIndex(new THREE.BufferAttribute(index, 1));
-    geo.setDrawRange(0, 0);
-    this.mesh.geometry = geo;
-    old.dispose();
-    const keep = (a, per) => {
-      const b = new Float32Array(n * per);
-      if (a) b.set(a.subarray(0, Math.min(a.length, b.length)));
-      return b;
-    };
-    this.center = keep(this.center, 4);
-    this.tint = keep(this.tint, 4);
-    this.cell = keep(this.cell, 4);
-    this.slot = keep(this.slot, 1);
-    this.dir = keep(this.dir, 4);
-    this.cap = n;
-  }
-  set(count, center, tint, cell, slot, dir) {
-    if (count > this.cap) {
-      let n = this.cap;
-      while (n < count) n *= 2;
-      this.grow(n);
-    }
-    this.count = count;
-    if (!count) return;
-    this.center.set(center.subarray(0, count * 4));
-    this.tint.set(tint.subarray(0, count * 4));
-    this.cell.set(cell.subarray(0, count * 4));
-    this.slot.set(slot.subarray(0, count));
-    if (dir) this.dir.set(dir.subarray(0, count * 4));
-    else this.dir.fill(0, 0, count * 4);
-  }
-  // the quads as `camera` sees them: each at its centre (carried along by its system's frame when it has a slot),
-  // turned by its spin, or stretched along its motion on screen
-  place(camera) {
-    const n = this.count;
-    this.mesh.visible = n > 0;
-    if (!n) return;
-    camera.updateMatrixWorld();
-    const cw = camera.matrixWorld.elements,
-      V = camera.matrixWorldInverse.elements,
-      P = camera.projectionMatrix.elements;
-    _right.set(cw[0], cw[1], cw[2]);
-    _up.set(cw[4], cw[5], cw[6]);
-    const F = this.frameData,
-      pos = this.position.array,
-      col = this.color.array,
-      uv = this.uv.array;
-    const C = this.center,
-      T = this.tint,
-      L = this.cell,
-      S = this.slot,
-      D = this.dir;
-    for (let i = 0; i < n; i++) {
-      const i4 = i * 4;
-      let x = C[i4],
-        y = C[i4 + 1],
-        z = C[i4 + 2];
-      const size = C[i4 + 3],
-        slot = S[i];
-      if (slot >= 0) {
-        const f = (slot + 0.5) | 0,
-          o = f * 8;
-        const cr = Math.cos(F[o + 3]),
-          sr = Math.sin(F[o + 3]),
-          co = Math.cos(F[o + 4]),
-          so = Math.sin(F[o + 4]),
-          cq = Math.cos(F[o + 5]),
-          sq = Math.sin(F[o + 5]);
-        const lx = x * co + z * so,
-          rz = z * co - x * so;
-        const ly = y * cq + rz * sq,
-          lz = rz * cq - y * sq;
-        x = F[o] + cr * lx - sr * ly;
-        y = F[o + 1] + sr * lx + cr * ly;
-        z = F[o + 2] + lz;
-      }
-      const c = Math.cos(L[i4 + 3]),
-        s = Math.sin(L[i4 + 3]);
-      // the stretch, when the particle moves across the screen: its direction there, and how far it lengthens
-      let ux = 0,
-        uy = 0,
-        long = 1;
-      const stretch = D[i4 + 3];
-      if (stretch > 0) {
-        const dx = D[i4],
-          dy = D[i4 + 1],
-          dz = D[i4 + 2];
-        const vx = V[0] * dx + V[4] * dy + V[8] * dz,
-          vy = V[1] * dx + V[5] * dy + V[9] * dz,
-          vz = V[2] * dx + V[6] * dy + V[10] * dz;
-        const sp = Math.hypot(vx, vy);
-        if (sp > 0) {
-          const mx = V[0] * x + V[4] * y + V[8] * z + V[12],
-            my = V[1] * x + V[5] * y + V[9] * z + V[13],
-            mz = V[2] * x + V[6] * y + V[10] * z + V[14];
-          const k = 100 / Math.hypot(vx, vy, vz),
-            nx = mx + vx * k,
-            ny = my + vy * k,
-            nz = mz + vz * k;
-          const w0 = P[3] * mx + P[7] * my + P[11] * mz + P[15],
-            w1 = P[3] * nx + P[7] * ny + P[11] * nz + P[15];
-          const ex = ((P[0] * nx + P[4] * ny + P[8] * nz + P[12]) / w1 - (P[0] * mx + P[4] * my + P[8] * mz + P[12]) / w0) / P[0],
-            ey = ((P[1] * nx + P[5] * ny + P[9] * nz + P[13]) / w1 - (P[1] * mx + P[5] * my + P[9] * mz + P[13]) / w0) / P[5],
-            el = Math.hypot(ex, ey);
-          if (el > 0) {
-            ux = ex / el;
-            uy = ey / el;
-            long = 1 + (stretch * sp) / Math.max(sp, 1);
-          }
-        }
-      }
-      for (let q = 0; q < 4; q++) {
-        const px = CORNERS[q * 2],
-          py = CORNERS[q * 2 + 1];
-        let ox, oy;
-        if (ux || uy) {
-          const a = 0.5 * (px + py),
-            b = 0.5 * (py - px),
-            m = b > 0 ? long : 1;
-          ox = (-a * uy - b * m * ux) * size;
-          oy = (a * ux - b * m * uy) * size;
-        } else {
-          ox = (px * c - py * s) * size;
-          oy = (px * s + py * c) * size;
-        }
-        const v = i4 + q;
-        pos[v * 3] = x + _right.x * ox + _up.x * oy;
-        pos[v * 3 + 1] = y + _right.y * ox + _up.y * oy;
-        pos[v * 3 + 2] = z + _right.z * ox + _up.z * oy;
-        col[v * 4] = T[i4];
-        col[v * 4 + 1] = T[i4 + 1];
-        col[v * 4 + 2] = T[i4 + 2];
-        col[v * 4 + 3] = T[i4 + 3];
-        uv[v * 2] = (L[i4] + px * 0.5 + 0.5) * L[i4 + 2];
-        uv[v * 2 + 1] = (L[i4 + 1] + 0.5 - py * 0.5) * L[i4 + 2];
-      }
-    }
-    for (const [a, per] of [
-      [this.position, 3],
-      [this.color, 4],
-      [this.uv, 2]
-    ]) {
-      a.clearUpdateRanges();
-      a.addUpdateRange(0, n * 4 * per);
-      a.needsUpdate = true;
-    }
-    this.mesh.geometry.setDrawRange(0, n * 6);
-  }
-  dispose() {
-    liveBatches.delete(this);
-    this.mesh.removeFromParent();
-    this.mesh.geometry.dispose();
-    this.material.dispose();
+  alloc() {
+    super.alloc();
+    // (the same buffer under the name the GLSL reads it by: "tint" is a uniform of every translated effect)
+    this.mesh.geometry.setAttribute('particleTint', this.tint);
   }
 }
 
@@ -787,10 +621,8 @@ class Handle {
 }
 
 export class ParticleManager {
-  // (`camera`: the one the scene is seen with, which particles drawn with a mod's own effect are turned to face)
-  constructor(scene, camera = null) {
+  constructor(scene) {
     this.scene = scene;
-    this.camera = camera;
     this.systems = [];
     this.batches = new Map();
     this.total = 0;
@@ -869,7 +701,7 @@ export class ParticleManager {
         const texture = loadTexture(d.texture, { repeat: false }),
           effect = d.mode != null ? modeEffects.get(d.mode) : null;
         b = effect
-          ? new EffectBatch(effect, texture, d.noDepth, this.frameData)
+          ? new EffectBatch(effect, texture, d.noDepth, this.frames)
           : new Batch(texture, d.additive, d.noDepth, d.heat, this.frames);
         this.batches.set(o.key, b);
         (d.heat && this.heatScene ? this.heatScene : this.scene).add(b.mesh);
@@ -1033,8 +865,6 @@ export class ParticleManager {
     }
     list.length = n;
     this.frameTex.needsUpdate = true;
-    const view = camera || this.camera;
-    if (view) for (const b of this.batches.values()) if (b.place && (b.count || b.mesh.visible)) b.place(view);
     this.owedDt = Math.min(0.25, this.owedDt + dt);
     if (send) {
       this.busy = true;
