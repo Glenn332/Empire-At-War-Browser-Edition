@@ -4,7 +4,7 @@ import { loadALO } from '../alo.js';
 import { loadALA, animName, AnimState } from '../ala.js';
 import { buildModel } from '../model.js';
 import { loadTextureCanvas } from '../dds.js';
-import { iconCanvasRect, iconUrl } from '../icons.js';
+import { iconCanvasRect, iconUrl, tintedPieceUrl } from '../icons.js';
 import { uiMeshes, drawMesh, uiMeshDepthAt, uiMeshClipPath } from './hud.js';
 import { tintShell, animateScan } from './nativepanel.js';
 import {
@@ -280,8 +280,8 @@ export class GalacticRadar {
       if (row.key !== state) {
         row.key = state;
         if (!this.urls.has(key)) {
-          const image = this.game.tinted(name, color.floats);
-          this.urls.set(key, image ? `url("${image.toDataURL()}")` : 'none');
+          const url = tintedPieceUrl(iconCanvasRect(name), appearance.color.slice(0, 3));
+          this.urls.set(key, url ? `url("${url}")` : 'none');
         }
         el.style.backgroundImage = this.urls.get(key);
         el.style.width = row.width + 'px';
