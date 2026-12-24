@@ -5,7 +5,6 @@ import { CraftBuyer, refusalOf, rowOf } from './craftoffers.js';
 
 const LOOK_EVERY = 6; // battle steps between looks at what changed
 const TELL_EVERY = 30; // and between messages when nothing did, for the place craft arrive at
-const ASSIST_TIME = 5; // seconds after a hit in which the loss of the target still counts for whoever hit it
 
 const pilotPeer = unit => (unit?.pilot?.isRemote ? unit.pilot.peer : undefined);
 
@@ -115,13 +114,17 @@ export class CraftSales {
     this.accounts.get(peer)?.buyer.fired();
   }
 
+  award(peer, points) {
+    if (this.open) this.account(peer).earned += points;
+  }
+
   hit(peer, victim) {
     if (!this.open) return;
     if (!this.hits.has(victim)) this.hits.set(victim, new Map());
     this.hits.get(victim).set(peer, this.net.world.time);
   }
 
-  // Points for a loss, by the rules of the host's own score: all for whoever hit it last, half for a recent hit.
+  // Points for a loss, by the rules of the host's own score: all for whoever hit it last, those of an assist for a recent hit.
   lost(victim) {
     if (!this.open || victim.player.id < 0) return;
     const { shooter, net } = this,
@@ -131,7 +134,7 @@ export class CraftSales {
     for (const peer of new Set([killer, ...helpers.keys()])) {
       if (peer === undefined || !net.peers.has(peer) || net.playerOf(peer).team === victim.player.team) continue;
       if (peer === killer) this.account(peer).earned += points;
-      else if (net.world.time - helpers.get(peer) < ASSIST_TIME) this.account(peer).earned += points >> 1;
+      else if (net.world.time - helpers.get(peer) < shooter.control.Assist_Time) this.account(peer).earned += shooter.controlRules.assistPoints(points);
     }
   }
 }

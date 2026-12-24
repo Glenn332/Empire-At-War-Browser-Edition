@@ -68,7 +68,7 @@ import { ControlScreens } from './game/controlscreens.js';
 import { ControlRules } from './game/controlrules.js';
 import { nameRanks, reinforcementArrived } from './game/shiprecords.js';
 import { nameArrival, noteArrival } from './game/reservechoice.js';
-import { addModScripts, gameModes, modeSetup, modesWith, withControlRules } from './game/gamemodes.js';
+import { addModScripts, gameModes, modeSetup, modesWith, withChoices, withControlRules } from './game/gamemodes.js';
 import { BattleEditor, editsBattle } from './game/battleeditor.js';
 import { isDynamic, dynamicMaps, warmDynamicMaps, dynamicMapStation } from './game/dynamicmap.js';
 import { showSummary } from './game/summary.js';
@@ -350,9 +350,9 @@ class Game {
     audio.useAudioMode('Space');
     this.map = map;
     Game.loading = this;
-    await this.showLoading(map);
     const spaceShooter = spaceShooterWanted(this.setup);
-    if (spaceShooter && this.setup.shooterNet?.role !== 'client') this.setup.modes = await withControlRules(this.setup);
+    if (spaceShooter && this.setup.shooterNet?.role !== 'client') this.setup.modes = await withChoices(await withControlRules(this.setup));
+    await this.showLoading(map);
     await addModScripts(this.setup, 'space');
     const forceRules = spaceShooter ? await ForceRules.of(this.setup) : null;
     const networkBattle = !!this.setup.net && !this.setup.orbitalSpace && !spaceShooter;
@@ -2381,7 +2381,8 @@ class Game {
   }
   async showLoading(map) {
     if (this.setup.attract) return;
-    const dlg = await showLoadScreen({ setup: this.setup, map, land: false, staged: true });
+    const briefings = this.setup.modes ? await gameModes() : [];
+    const dlg = await showLoadScreen({ setup: this.setup, map, land: false, staged: true, briefings });
     if (dlg) hideSplash();
   }
 
@@ -3719,6 +3720,7 @@ async function boot() {
     if (!staged) $('lobby').classList.remove('hidden');
   };
   setInPlace({
+    together: setup => setTimeout(() => relaunch(setup)),
     start: setup =>
       setTimeout(() => {
         leaveFor(setup.mode);

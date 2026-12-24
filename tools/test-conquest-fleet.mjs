@@ -18,6 +18,7 @@ const { ForceRules } = await import('../public/js/game/forcerules.js');
 const { ControlScreens } = await import('../public/js/game/controlscreens.js');
 const { ControlRules } = await import('../public/js/game/controlrules.js');
 const { ConquestFleet, SpaceDirector } = await import('../public/js/game/spacefleet.js');
+const { Crews } = await import('../public/js/game/crews.js');
 const { placeCampaignBattle, battleResult, splitForCap } = await import('../public/js/game/campaignbattle.js');
 const { World, Team, Player, modelsForType } = await import('../public/js/game/sim.js');
 const { preloadModels } = await import('../public/js/model.js');
@@ -61,7 +62,7 @@ book.called = new Map([[0, []], [1, []]]);
 world.onEvent = (kind, event) => {
   if (kind === 'built') book.called.get(event.player.team.id).push(event.entity);
 };
-const director = new SpaceDirector({ world, game: { setup: { campaign }, campaignBook: book } });
+const director = new SpaceDirector({ world, crews: new Crews(), game: { setup: { campaign }, campaignBook: book } });
 world.time = 0.6;
 director.step(0.6);
 const active = player => world.units.filter(unit => unit.player === player && !unit.dead && unit.isFighter);

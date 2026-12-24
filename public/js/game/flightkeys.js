@@ -32,6 +32,7 @@ export const FLIGHT_ACTIONS = {
   Change_View: ['Change_View', 'Change the view'],
   Hide_HUD: ['Hide_HUD', 'Hide or show the HUD'],
   Show_Controls: ['Show_Controls', 'Controls'],
+  Scoreboard: ['Scoreboard', 'Scoreboard'],
   Wing_Switch: ['KeyG', 'Wingmen: cover me or attack'],
   Wing_Attack: ['Wing_Attack', 'Wingmen: attack my target'],
   Wing_Cover: ['Wing_Cover', 'Wingmen: cover me'],

@@ -1148,6 +1148,8 @@ export class Unit {
     this.scriptCourse = null; // where that script flies it (shipcourse.js)
     this.leastHull = 0; // the share of its hull weapons cannot take
     this.harm = null; // the shares of its damage that reach ships and craft
+    this.defense = null; // how much of what hits it counts (shipdefense.js)
+    this.strike = null; // its part of the work of a bomber strike
     this.suspended = undefined;
     this.course = null;
     this.restricted = null;
@@ -2146,6 +2148,9 @@ function hardExtentsOf(t) {
   if (data || !t.str('Space_Model_Name')) t._hardExt = out;
   return out;
 }
+// Whether a gun fires missiles, torpedoes, rockets or bombs.
+export const isMissileGun = weapon => (weapon.firesMissiles ??= /MISSILE|TORPEDO|ROCKET|BOMB/i.test(weapon.proj?.str('Projectile_Category') || ''));
+
 function obstacleCircleOf(t) {
   if (t._obstacleCircle) return t._obstacleCircle;
   let r = t.num('Custom_Soft_Footprint_Radius', 0);
@@ -2372,7 +2377,8 @@ export class Squad {
         skill: 0,
         tg: undefined,
         mind: null,
-        fireDelay: 1
+        fireDelay: 1,
+        missileDelay: 1
       };
       this.fighters.push(u);
       world.units.push(u);
@@ -3585,7 +3591,7 @@ export class World {
         drained = Math.min(target.energy.value, d);
       target.energy.value -= drained;
       if (drained > 0 && proj.bool('Projectile_Disables_Engines_When_Power_Drained')) {
-        const secs = proj.num('Projectile_Disable_Engines_Duration', 0);
+        const secs = this.engineCut(target, proj.num('Projectile_Disable_Engines_Duration', 0));
         if (secs > 0) addStatus(this, target, { kind: 'ENGINES_OFF', source: null, dur: secs, speed: 0 });
       }
       if (d <= drained) return;
@@ -4443,11 +4449,19 @@ export class World {
         this.ionStun(o, d);
   }
 
+  // A mode's rules can shorten what an ion hit does to a craft.
+  engineCut(unit, seconds) {
+    const most = unit.isFighter ? this.controlRules?.values.Longest_Engine_Cut : undefined;
+    return most === undefined ? seconds : Math.min(seconds, most);
+  }
+
   ionStun(u, d) {
     if (u.dead || u.hyper || !u.type.behaviors().has('ION_STUN_EFFECT')) return;
     const dur = d.num('Projectile_Ion_Stun_Duration', 0);
     if (!(dur > 0)) return;
-    const until = d.bool('Projectile_Ion_Stun_Stack_Duration', false) && u.ionUntil > this.time ? u.ionUntil + dur : this.time + dur;
+    const stacked = d.bool('Projectile_Ion_Stun_Stack_Duration', false) && u.ionUntil > this.time ? u.ionUntil + dur : this.time + dur,
+      until = this.time + this.engineCut(u, stacked - this.time);
+    if (!(until > this.time)) return;
     const cut = k => 1 - Math.min(0.99, Math.max(0, d.num(k, 0)));
     addStatus(this, u, {
       kind: 'ION',
@@ -5974,6 +5988,7 @@ export class World {
 
   restricted(hardpoint, target) {
     if (!hardpoint.restrict.size || target.free) return false;
+    if (this.controlRules?.values.Free_Missiles && hardpoint.unit?.isFighter && isMissileGun(hardpoint)) return false;
     if (hardpoint.restrict.has(target.sizeClass)) return true;
     for (const category of target.type.categories()) if (hardpoint.restrict.has(category)) return true;
     return false;
@@ -6571,14 +6586,14 @@ export class World {
     if (damageDelay > 0) delay = damageDelay;
     if (delay > 0) {
       const options = damageDelay > 0
-        ? { damageType, hp, attacker: owner, from, shields, hull, proj }
+        ? { damageType, hp, attacker: owner, from, shields, hull, proj, blast: true }
         : { damageType: proj.str('Internal_Damage_Type').trim() || 'Damage_Normal' };
       this.delayed(delay, o.x, o.y, o.z, () => {
         if (!o.dead) this.damage(o, amount, { ...options, x: o.x, y: o.y, z: o.z });
       });
       return;
     }
-    this.damage(o, amount, { damageType, hp, attacker: owner, from, shields, hull, x: o.x, y: o.y, z: o.z, proj });
+    this.damage(o, amount, { damageType, hp, attacker: owner, from, shields, hull, x: o.x, y: o.y, z: o.z, proj, blast: true });
   }
 
   detonate(proj, owner, x, y, z, scale = 1, big = false) {
@@ -8473,7 +8488,7 @@ export class World {
     if (!nearest) return;
     const reach = weapon.range + nearest.hitRadius;
     if (!nearest.free && dist2(fighter, nearest) > reach * reach) return;
-    if (!this.canShoot(fighter, weapon)) return;
+    if (!this.canShoot(fighter, weapon) || this.holdMissile?.(fighter, weapon, nearest)) return;
     weapon.pulsesLeft = weapon.pulses;
     if (this.fireFighter(fighter, weapon, target, true)) this.pulseDone(fighter, weapon);
     else weapon.pulsesLeft = 0;
@@ -8482,7 +8497,13 @@ export class World {
   pulseDone(u, w) {
     w.pulsesLeft--;
     if (w.pulsesLeft > 0) w.pulseTimer = w.pulseDelay;
-    else w.cooldown = ((w.recharge + Math.floor(simRandom() * 11) / LOGIC_FPS) * u.mods.weaponDelay * (u.fstate ? u.fstate.fireDelay : 1)) / u.bonus.fireRate;
+    else w.cooldown = ((w.recharge + Math.floor(simRandom() * 11) / LOGIC_FPS) * u.mods.weaponDelay * this.paceOf(u, w)) / u.bonus.fireRate;
+  }
+
+  // How much longer a computer pilot waits between two shots than its craft has to.
+  paceOf(fighter, weapon) {
+    const state = fighter.fstate;
+    return state ? (isMissileGun(weapon) ? state.missileDelay : state.fireDelay) : 1;
   }
 
   fireConeOf(u) {
@@ -8517,6 +8538,7 @@ export class World {
       }
       if (target?.isSquad) target = this.nearestOf(target, fighter);
       if (!target || target.dead || !this.canBear(fighter, hardpoint, target)) continue;
+      if (!hardpoint.pulsesLeft && this.holdMissile?.(fighter, hardpoint, target)) continue;
       hardpoint.target = target;
       hardpoint.targetHp = fighter.squad?.target === target && fighter.squad.aimHp?.alive ? fighter.squad.aimHp : null;
       // Check the predicted impact point against the firing bone on every pulse.
@@ -8525,7 +8547,7 @@ export class World {
       if (--hardpoint.pulsesLeft > 0) hardpoint.pulseTimer = hardpoint.pulseDelay * modeDelay(hardpoint, abilities);
       else {
         const recharge = rand(hardpoint.rechargeMin, hardpoint.rechargeMax);
-        hardpoint.cooldown = (recharge * fighter.mods.weaponDelay * rechargeDelay(hardpoint, abilities)) / fighter.bonus.fireRate;
+        hardpoint.cooldown = (recharge * fighter.mods.weaponDelay * rechargeDelay(hardpoint, abilities) * this.paceOf(fighter, hardpoint)) / fighter.bonus.fireRate;
       }
     }
   }

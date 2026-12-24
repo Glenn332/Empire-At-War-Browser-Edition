@@ -22,6 +22,16 @@ export const PILOT_VALUES = {
   Adapt_Time: [2, 0.2, 60], // an evasion that fails this long is dropped for another
   Missile_Sight: [560, 0, 5000],
   Missile_Dodge: [0.6, 0, 1], // the chance that it breaks away from a missile it sees
+  // missiles and torpedoes: the chance to fire at a craft it has lined up, for fighters and for bombers, factors for the
+  // wait until the next (Bomber_Missile_Pause also, for a bomber that fired at a craft), and from how far off it fires
+  Missile_Chance: [1, 0, 1],
+  Bomber_Missile_Chance: [1, 0, 1],
+  Missile_Pause: [1, 0.2, 20],
+  Bomber_Missile_Pause: [1, 0.2, 20],
+  Wingman_Missile_Chance: [1, 0, 1], // instead, for the wingmen of a person
+  Missile_First: [0, 0, 60], // seconds until its first
+  Missile_Least: [0, 0, 3000],
+  Torpedo_Least: [0, 0, 3000],
   Help_Reaction: [0.9, 0, 20], // until it turns on whoever attacks its wingman
   Teamwork: [0.5, 0, 1], // the chance to come at a shared target from the side
   Drag: [0.4, 0, 1], // the chance to lead a pursuer past the guns of a friend

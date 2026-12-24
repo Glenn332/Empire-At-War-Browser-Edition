@@ -15,7 +15,8 @@ const craft = { maxHealth: 80, maxShield: 20, shield: 0, squad: { isBomber: fals
 const crash = (control, speed) => crashDamage.call({ control }, craft, speed, 100);
 near(crash(usual, 0), 6, 'a slow crash as always');
 near(crash(usual, 100), 24, 'a fast crash as always');
-near(crash(deadly, 0) * deadly.Fighter_Damage_Taken, 6, 'a slow deadly crash');
+assert.equal(crash(deadly, 40), 0, 'a touch does no harm');
+near(crash(deadly, 50) * deadly.Fighter_Damage_Taken, 29.5, 'a slow deadly crash');
 near(crash(deadly, 100) * deadly.Fighter_Damage_Taken, 53, 'half of the deadly speed');
 assert(crash(deadly, 150) * deadly.Fighter_Damage_Taken > 100, 'fatal');
 

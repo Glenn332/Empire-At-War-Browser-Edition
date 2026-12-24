@@ -80,6 +80,15 @@ export class HotJoin {
     this.game = game;
     this.binding = binding;
     this.session.relaunching = false;
+    if (!this.open) this.reopen();
+  }
+
+  // The next battle of the same players: the slots are on offer again.
+  reopen() {
+    this.open = true;
+    this.session.lock(false);
+    this.list();
+    this.listTimer = setInterval(() => this.list(), LISTING_EVERY);
   }
 
   taken() {

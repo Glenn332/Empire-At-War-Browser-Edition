@@ -1,6 +1,6 @@
 // The orders, formations and spacings of a pilot's wingmen, for a mode whose script sets the rule Wing_Orders. Without it
 // they cover the pilot or attack the target. Runs where the battle runs: on the host for the players who joined.
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three/build/three.module.js';
 import { LOGIC_FPS } from './sim.js';
 
 export const ORDERS = { Attack: 'attack my target', Cover: 'cover me', Form_Up: 'form up', Free: 'engage at will' };

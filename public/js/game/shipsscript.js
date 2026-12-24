@@ -48,7 +48,15 @@ export function shipsObject(scripts) {
         place = {};
       return unit.hardpoints.map((hardpoint, index) => {
         hardpoint.worldPos(place);
-        return { Number: index + 1, Kind: hardpoint.kind, Is_Weapon: !!hardpoint.isWeapon, Is_Working: !!hardpoint.alive, Side: SIDES[sideFacing(unit, place.x, place.y)] };
+        return {
+          Number: index + 1,
+          Kind: hardpoint.kind,
+          Is_Weapon: !!hardpoint.isWeapon,
+          Is_Working: !!hardpoint.alive,
+          Side: SIDES[sideFacing(unit, place.x, place.y)],
+          Full_Health: hardpoint.destroyable ? hardpoint.maxHealth : 0,
+          Position: scripts.pos(place.x, place.y, place.z)
+        };
       });
     },
     // the side of a ship that faces something, and what is left of the shield there

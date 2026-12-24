@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { PILOT_VALUES, readPilotLevels } from '../public/js/game/pilotlevels.js';
 import { CombatPilots } from '../public/js/game/combatpilots.js';
+import { Crews } from '../public/js/game/crews.js';
 import { ahead } from '../public/js/game/pilotsenses.js';
 import { ControlRules } from '../public/js/game/controlrules.js';
 
@@ -27,7 +28,7 @@ function battle(level = 'Sharp') {
   const world = { time: 1, units: [], projectiles: [], controlRules: new ControlRules(), flight: () => ({ follow: 90 }) };
   world.controlRules.setPilots(0, level);
   world.controlRules.setPilots(1, level);
-  const shooter = { world, me: null, lastBy: new WeakMap(), flightLimits: { z: 3000 } };
+  const shooter = { world, me: null, lastBy: new WeakMap(), crews: new Crews(), flightLimits: { z: 3000 } };
   return { world, shooter, pilots: new CombatPilots(shooter, levels) };
 }
 function craft({ world }, side, x, y, heading, more = {}) {
@@ -58,6 +59,20 @@ function run(scene, seconds, each) {
     }
     if (each?.() === false) return;
   }
+}
+
+// a bomber sent at a ship holds its course, faster while it is far, whoever follows it
+{
+  const scene = battle(),
+    ship = { x: 4000, y: 0, z: 0, dead: false, player: SIDES[1] },
+    bomber = craft(scene, 0, 0, 0, 0);
+  Object.assign(squadron(bomber), { isBomber: true, mode: 'move', target: ship, order: { kind: 'attack', target: ship } });
+  craft(scene, 1, -300, 0, 0, { straight: true });
+  run(scene, 5);
+  assert.equal(bomber.fstate.mind.evasion.flying, false);
+  assert(bomber.x > 5 * 200, 'it is on its way');
+  bomber.x = 3000;
+  assert.equal(scene.pilots.steer(bomber, 200), null, 'and flies its attack as ever');
 }
 
 // it shakes off a pursuer soon after its reaction time, and holds its fire meanwhile

@@ -77,6 +77,13 @@ export function loadSaved(id) {
   leaveTo(location.pathname);
 }
 
+// The next battle of players who stay together: their connection goes on with it.
+export function startTogether(session, setup, link) {
+  if (!inPlace?.together) return;
+  session.relaunching = true;
+  inPlace.together({ ...carried(setup), shooterNet: link });
+}
+
 export function toMainMenu() {
   if (canInPlace()) {
     inPlace.menu();

@@ -7,6 +7,7 @@ import { db } from '../gamedata.js';
 import { buildModel, getModelData } from '../model.js';
 import { asNumber } from './scriptdisplay.js';
 import { jumpOut, setCourse } from './shipcourse.js';
+import { setDefense, setStrike, strengthenHardpoint, strikeSpent } from './shipdefense.js';
 import { scaleIn } from './sim.js';
 
 const MOST_STRENGTH = 1000000;
@@ -19,9 +20,10 @@ const listOf = table => (Array.isArray(table) ? table : table && typeof table ==
 const share = value => Math.min(4, Math.max(0, asNumber(value, 1)));
 const strength = value => Math.min(MOST_STRENGTH, Math.max(1, asNumber(value, 1)));
 
-// Takes every ship, craft and building off the map, but not its nebulas and asteroids. No side loses the battle by it.
-export function clearMap(world) {
-  for (const unit of world.units) if (!unit.dead && !SCENERY.some(tag => unit.type.bool(tag))) world.removeUnit(unit);
+// Takes every ship, craft and building off the map, and its nebulas and asteroids only when asked. No side loses the
+// battle by it.
+export function clearMap(world, hasScenery = true) {
+  for (const unit of world.units) if (!unit.dead && !(hasScenery && SCENERY.some(tag => unit.type.bool(tag)))) world.removeUnit(unit);
   for (const squad of world.squads) squad.dead = true;
   for (const team of world.teams) team.station = null;
   world.recountPop();
@@ -35,6 +37,12 @@ function setStrength(ship, health, shield) {
     for (const hardpoint of ship.hardpoints) hardpoint.health = hardpoint.maxHealth;
   }
   if (shield !== undefined && ship.maxShield > 0) ship.maxShield = ship.shield = strength(shield);
+}
+
+// The same as a share of its own hull and shield, for a ship or every craft of a squadron.
+function setShare(unit, given) {
+  if (given === undefined) return;
+  for (const each of unit.isSquad ? unit.fighters : [unit]) setStrength(each, each.maxHealth * share(given), each.maxShield * share(given));
 }
 
 function setHandling(ship, speed, turning) {
@@ -117,6 +125,12 @@ export function fleetObject(scripts) {
     if (!ship?.scriptOrders) throw new Error('Fleet needs a ship it brought in');
     return ship;
   };
+  const squadronOf = object => {
+    const squadron = object?.__entity;
+    if (!squadron || !(squadron.isSquad || squadron.isFighter)) throw new Error('Fleet needs a squadron');
+    return squadron;
+  };
+  const tableOf = given => (given && typeof given === 'object' ? given : {});
   const placeOf = where => {
     const place = scripts.at(where);
     if (!place) throw new Error('Fleet needs a unit or a position');
@@ -132,9 +146,9 @@ export function fleetObject(scripts) {
     },
     // what stands about the battlefield, for a script that lays courses round it
     Get_Scenery: () => sceneryOf(world, scripts.game.scenery),
-    Clear_Map: () => {
+    Clear_Map: options => {
       directed();
-      clearMap(world);
+      clearMap(world, options?.Scenery !== false);
       scripts.game.goalLine?.remove(); // there is no station left to destroy
     },
     // starts loading the models of these types, so that they are there when the ships come
@@ -148,11 +162,15 @@ export function fleetObject(scripts) {
         place = placeOf(where),
         given = options && typeof options === 'object' ? options : {};
       if (!wanted) throw new Error('Fleet.Bring_In: there is no such type');
-      const unit = world.spawn(wanted, owner, place.x, place.y, asNumber(given.Facing) * DEGREES, { scriptOrders: true });
+      const unit = world.spawn(wanted, owner, place.x, place.y, asNumber(given.Facing) * DEGREES, { scriptOrders: true, flightSize: given.Craft > 0 ? Math.round(given.Craft) : undefined });
       if (!unit) return undefined;
+      // (the loss of a station decides nothing unless the script says so)
+      if (owner.team.station === unit) owner.team.station = null;
       setHarm(unit, given);
+      setShare(unit, given.Strength);
       // what the script brings in takes orders from the script alone
       unit.noAI = true;
+      if (given.On_Board === false) for (const craft of unit.fighters || [unit]) world.controlRules?.unlisted.add(craft);
       if (!unit.isSquad) {
         setStrength(unit, given.Health, given.Shield);
         setHandling(unit, given.Speed, given.Turning);
@@ -178,6 +196,18 @@ export function fleetObject(scripts) {
       const unit = shipOf(ship);
       if (!unit.dead && !unit.hyper) jumpOut(unit);
     },
+    // how much of what hits a ship it brought in counts, and what its guns do; changes only what the table names
+    Set_Defense: (ship, options) => setDefense(shipOf(ship), tableOf(options)),
+    Strengthen_Hardpoint: (ship, number, times) => strengthenHardpoint(shipOf(ship), number, times),
+    // the fighters or bombers of a squadron it brought in, which soon fly on their own
+    Get_Craft: squadron => {
+      const { isSquad, fighters } = squadronOf(squadron);
+      return (isSquad ? fighters : [squadron.__entity]).map(craft => scripts.wrap(craft));
+    },
+    // squadrons that together do a set share of the work on ships with a Strike_Share
+    Set_Strike: (squadrons, options) => setStrike(listOf(squadrons).map(squadronOf), tableOf(options)),
+    // whether every craft left of a squadron has done its part
+    Is_Strike_Spent: squadron => strikeSpent(squadronOf(squadron)),
     // how fast a ship it brought in can go
     Get_Speed: ship => shipOf(ship).maxSpeed,
     Get_Hull_Size: type => {

@@ -32,6 +32,9 @@ function offerOf(row) {
 // How many missiles the pilot of this type of craft gets by what was offered; 0 when no offer says.
 export const missilesOffered = (offers, type) => offers?.find(({ type: offered }) => type === offered || type === unitTypeOf(offered))?.missiles || 0;
 
+// Whether this type of craft is offered in the section for heroes, whatever its own data says it is.
+export const isOfferedHero = (offers, type) => !!offers?.some(({ type: offered, section }) => section === 'HERO' && (type === offered || type === unitTypeOf(offered)));
+
 // An offer as the row it was made from, for the page of another player.
 export const rowOf = offer => ({
   Type: offer.type.name, Name: offer.name, Role: offer.kind, Text: offer.text, Section: offer.section, Price: offer.price,

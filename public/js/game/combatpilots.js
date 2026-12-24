@@ -4,6 +4,8 @@
 // the battle runs, so on the host for the players who joined.
 import { ahead, canFight, distance, PilotSenses } from './pilotsenses.js';
 import { Evasion } from './pilotevasion.js';
+import { PilotMissiles } from './pilotmissiles.js';
+import { PilotSectors } from './pilotsectors.js';
 
 const LOOK_EVERY = 0.22;
 const TAKE_WITHIN = 1150;
@@ -14,6 +16,9 @@ const FRIEND_WITHIN = 1000;
 const PASS = { slash: 200, crowd: 145, turnBack: 520 };
 const STALEMATE = { within: 520, time: 4.5 };
 const LEAD_MOST = 1.8; // seconds
+const RUSH = { from: 1500, pace: 1.25 }; // a bomber still so far from the ship it was sent at flies there this much faster
+const CIRCLE_AHEAD = 0.6; // radians along its circle that a passive craft flies towards
+const PATROL = 0.35; // a pair without an enemy circles its part of the battle this share of its reach from the middle
 const CIRCLE = 950; // how far from a person those wait who may not attack yet
 const DEG = Math.PI / 180;
 
@@ -59,6 +64,7 @@ class Pilot {
     this.dodged = new WeakSet();
     this.odds = { friends: 0, enemies: 0, sheltered: false };
     this.evasion = new Evasion();
+    this.since = crew.world.time;
   }
 
   get share() {
@@ -107,13 +113,21 @@ export class CombatPilots {
     this.shooter = shooter;
     this.world = shooter.world;
     this.levels = levels;
+    this.crews = shooter.crews;
     this.senses = new PilotSenses(this.world);
+    this.missiles = new PilotMissiles(this);
+    this.sectors = new PilotSectors(this);
     this.order = { x: 0, y: 0, z: 0, v: 0, k: 1, fire: null };
   }
 
   // The level the script chose for the craft of a player; those of a player without one fly as they always do.
   levelOf(craft) {
-    return this.levels.get(this.world.controlRules?.pilots.get(craft.player.id));
+    return this.levels.get(this.choiceFor(craft)?.level ?? this.world.controlRules?.pilots.get(craft.player.id));
+  }
+
+  // What the script chose for this squadron alone (Control.Set_Pilot).
+  choiceFor(craft) {
+    return this.world.controlRules?.flyers?.get(craft.squad || craft);
   }
 
   flies(craft) {
@@ -128,6 +142,17 @@ export class CombatPilots {
     return craft.fstate ? (craft.fstate.mind ||= new Pilot(this, craft)) : null;
   }
 
+  // In a fight: shaking somebody off, or close to its target.
+  isBusy(craft) {
+    const mind = craft.fstate?.mind;
+    return !!mind && (mind.evasion.flying || (canFight(craft, mind.target) && distance(craft, mind.target) < TAKE_WITHIN));
+  }
+
+  // Whether a craft that could fire this gun now keeps its missile (pilotmissiles.js).
+  holdsMissile(craft, weapon, target) {
+    return this.missiles.holds(craft, weapon, target);
+  }
+
   // Factor for the spread of a craft's shots at a person.
   spreadOf(craft) {
     return this.levelOf(craft)?.Shot_Spread ?? 1;
@@ -138,6 +163,7 @@ export class CombatPilots {
     const level = this.levelOf(craft);
     if (craft.squad?.pilot || craft.pilot) return null;
     this.senses.refresh();
+    this.sectors.update();
     const pilot = this.pilotOf(craft),
       seconds = pilot.at < 0 ? 0 : clamp(this.world.time - pilot.at, 0, 0.2);
     pilot.at = pilot.now = this.world.time;
@@ -151,7 +177,44 @@ export class CombatPilots {
       pilot.lookIn += LOOK_EVERY;
       this.look(pilot);
     }
-    return this.decide(pilot, seconds);
+    return this.asChosen(pilot, this.decide(pilot, seconds));
+  }
+
+  // A passive craft circles its place while nobody is behind it; any other flies as it decided, at the pace it was given.
+  asChosen(pilot, order) {
+    const choice = this.choiceFor(pilot.craft);
+    if (!choice) return order;
+    const flown = order || (choice.passive ? this.circle(pilot, choice) : null);
+    if (flown) flown.v *= choice.speed;
+    return flown;
+  }
+
+  // The ship a bomber was sent at. It holds its course there, whoever follows it.
+  shipFor({ squad }) {
+    const target = squad?.isBomber && squad.order?.kind === 'attack' ? squad.order.target : null;
+    return target && !target.dead && !target.isSquad && !target.isFighter ? target : null;
+  }
+
+  rush({ craft, top }, ship) {
+    const { order } = this;
+    order.x = ship.x;
+    order.y = ship.y;
+    order.z = (craft.z || 0) + clamp((ship.z || 0) - (craft.z || 0), -400, 400);
+    order.v = top * RUSH.pace;
+    return order;
+  }
+
+  circle({ craft, top, level }, { around, radius }) {
+    const { order } = this,
+      angle = Math.atan2(craft.y - around.y, craft.x - around.x) + CIRCLE_AHEAD * (craft.id & 1 ? 1 : -1);
+    craft.fstate.mode = 'break';
+    order.x = around.x + Math.cos(angle) * radius;
+    order.y = around.y + Math.sin(angle) * radius;
+    order.z = (around.z || 0) + 60 * Math.sin(this.world.time * 0.4 + craft.id);
+    order.v = top;
+    order.k = level.Turn;
+    order.fire = null;
+    return order;
   }
 
   decide(pilot, seconds) {
@@ -169,7 +232,11 @@ export class CombatPilots {
     if (pilot.retreat > 0) return this.fallBack(pilot, seconds);
     if (pilot.target && !canFight(craft, pilot.target)) pilot.take(null);
     if (pilot.target) return this.chase(pilot, pilot.target, seconds);
-    return canFight(craft, pilot.waitsFor) ? this.wait(pilot, pilot.waitsFor) : null;
+    if (canFight(craft, pilot.waitsFor)) return this.wait(pilot, pilot.waitsFor);
+    const ship = this.shipFor(craft);
+    if (ship && distance(craft, ship) > RUSH.from) return this.rush(pilot, ship);
+    const sector = this.sectors.of(craft);
+    return sector ? this.circle(pilot, { around: sector.place, radius: sector.reach * PATROL }) : null;
   }
 
   // Holds its fire. The height stays within what the battle is fought in.
@@ -227,7 +294,7 @@ export class CombatPilots {
     const { craft, evasion, level } = pilot,
       squadron = craft.squad,
       strikes = squadron?.mode === 'combat' && squadron.target && !squadron.target.dead && !squadron.target.isSquad && !squadron.target.isFighter,
-      onRun = !!squadron?.isBomber && !!strikes;
+      onRun = !!this.shipFor(craft) || (!!squadron?.isBomber && !!strikes);
     const behind = onRun ? null : this.senses.tail(craft) || (pilot.now - pilot.hitAt < 1.2 && canFight(craft, pilot.hitBy) && ahead(craft, pilot.hitBy) < 0.2 ? pilot.hitBy : null);
     pilot.behindFor = behind && behind === pilot.behind ? pilot.behindFor + LOOK_EVERY : 0;
     pilot.behind = behind;
@@ -237,6 +304,7 @@ export class CombatPilots {
       return;
     }
     if (evasion.flying) return;
+    if (this.choiceFor(craft)?.passive) return this.leaveFight(pilot);
     if (!onRun && pilot.share < 0.5 && pilot.now >= pilot.retreatAt) this.considerRetreat(pilot);
     // the wingmen of a person fight whom their orders say
     if (onRun || pilot.retreat > 0 || squadron?.wingLead?.pilot) this.leaveFight(pilot);
@@ -254,11 +322,13 @@ export class CombatPilots {
       if (pilot.now < pilot.callUntil && canFight(craft, pilot.call)) return pilot.take(pilot.call);
       pilot.call = null;
     }
-    const attacker = this.wingmansAttacker(pilot, squadron);
+    const attacker = squadron?.isBomber ? null : this.wingmansAttacker(pilot);
     if (attacker) return pilot.take(attacker);
     const { target } = pilot,
       kept = canFight(craft, target) && distance(craft, target) < KEEP_WITHIN;
     if (kept && pilot.now - pilot.targetAt < HOLD_TARGET) return;
+    const sector = this.sectors.of(craft);
+    if (sector) return this.keepTo(pilot, squadron, sector);
     // those sent for a ship or on their way fight only what they are already in a fight with
     if (strikes || squadron?.isBomber || squadron?.mode === 'move') return kept ? undefined : this.leaveFight(pilot);
     const best = this.bestTarget(pilot, squadron);
@@ -266,6 +336,14 @@ export class CombatPilots {
     if (kept && !this.crowded(pilot, target, level)) return;
     pilot.take(null);
     pilot.waitsFor = this.personToWaitFor(pilot, squadron);
+  }
+
+  // Whoever is near, or else the enemy its pair is after in its part of the battle.
+  keepTo(pilot, squadron, { foe }) {
+    const near = this.bestTarget(pilot, squadron),
+      open = canFight(pilot.craft, foe) && !this.crowded(pilot, foe, pilot.level) ? foe : null;
+    pilot.take(near || open);
+    if (!pilot.target) pilot.waitsFor = null;
   }
 
   // The person the squadron was sent after, while others are.
@@ -276,10 +354,9 @@ export class CombatPilots {
   }
 
   // Craft fly in pairs: the other of the pair, if someone is behind it or has just hit it.
-  wingmansAttacker(pilot, squadron) {
+  wingmansAttacker(pilot) {
     const { craft, level } = pilot,
-      place = squadron ? squadron.fighters.indexOf(craft) : -1,
-      mind = place < 0 ? null : squadron.fighters[place ^ 1]?.fstate?.mind;
+      mind = this.crews.partnerOf(craft)?.fstate?.mind;
     const by = mind && !mind.craft.dead ? (pilot.now - mind.hitAt < 2.5 && canFight(craft, mind.hitBy) ? mind.hitBy : canFight(craft, mind.behind) ? mind.behind : null) : null;
     if (!by || distance(craft, by) > HELP_WITHIN) return (pilot.attacker = null);
     if (pilot.attacker !== by) {
@@ -427,10 +504,11 @@ export class CombatPilots {
   comeRound(pilot, target, far) {
     const { order } = this,
       { craft, level } = pilot,
-      place = craft.squad ? craft.squad.fighters.indexOf(craft) : 0,
+      crew = this.crews.of(craft),
+      place = crew.indexOf(craft),
       heading = Math.atan2(order.y - craft.y, order.x - craft.x),
       side = place & 2 ? 1 : -1,
-      together = place & 1 && craft.squad.fighters[place - 1]?.fstate?.mind?.target === target && (craft.id * 37) % 100 < level.Teamwork * 100,
+      together = place & 1 && crew[place - 1].fstate?.mind?.target === target && (craft.id * 37) % 100 < level.Teamwork * 100,
       flank = side * (together ? Math.min(far * 0.5, 420) : 25 + 45 * level.Judgement),
       rise = clamp((far - 280) / 340, 0, 1);
     order.x -= Math.sin(heading) * flank;

@@ -2,6 +2,7 @@ import { db } from '../gamedata.js';
 import { iconUrl, iconCanvasRect } from '../icons.js';
 import { loadTextureCanvas, canvasUrl } from '../dds.js';
 import { openDialog } from './dialogs.js';
+import { briefingFor } from './briefings.js';
 
 let active = null;
 
@@ -22,7 +23,7 @@ function textureUrl(name) {
   return pictures.get(key);
 }
 
-export async function showLoadScreen({ setup, map, land, staged = false }) {
+export async function showLoadScreen({ setup, map, land, staged = false, briefings = [] }) {
   // The parent runs the shared loading screen and owns the multiplayer session.
   // The embedded space simulation only receives player identity and spectators.
   if (setup.orbitalSpace && setup.orbitalRTS) return null;
@@ -79,7 +80,8 @@ export async function showLoadScreen({ setup, map, land, staged = false }) {
       : white;
   const name = planet ? db.t(planet.str('Text_ID')) || planet.name : db.t(map.textId) || map.planet || '';
   const briefing = setup.campaign?.orbital ? 'Planetary Battle' : db.t(land ? 'TEXT_PREPARE_FOR_LAND_BATTLE' : 'TEXT_PREPARE_FOR_SPACE_BATTLE');
-  dlg.setText('IDC_STATIC_PLANET_NAME', `${briefing} ${name}`, colour);
+  const told = briefingFor(setup, briefings, { planet: db.type(map.planet) ? name : '', map: db.t(map.textId) || name });
+  dlg.setText('IDC_STATIC_PLANET_NAME', told?.title || `${briefing} ${name}`, colour);
   if (owner) dlg.setText('IDC_STATIC_FACTION', db.t(owner.str('Text_ID')) || owner.name, colour);
   if (!skirmish) dlg.setText('IDC_STATIC_CREDIT', planet ? String(Math.round(planet.num('Planet_Credit_Value', 0))).padStart(4) : '0', white);
   dlg.setText('IDC_STATIC_NATIVE', text('Describe_Population'), white);
@@ -90,7 +92,7 @@ export async function showLoadScreen({ setup, map, land, staged = false }) {
     dlg.textList('IDC_LIST_TACTICAL', text('Describe_Tactical'), 'rgb(50,200,255)');
     dlg.textList('IDC_LIST_ADVANTAGE', text('Describe_Advantage'));
   }
-  dlg.textList('IDC_LIST_REFERENCE', text('Describe_History'));
+  dlg.textList('IDC_LIST_REFERENCE', told?.text || text('Describe_History'));
 
   active.rows = battleProgress(dlg, setup);
   dlg.show('IDC_BEGIN_BUTTON', false);

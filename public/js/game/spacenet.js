@@ -385,7 +385,7 @@ export class SpaceNet {
     this.role = cfg.role;
     this.peers = new Set();
     this.mapReadyAt = new Map();
-    this.names = new Map();
+    this.names = new Map(cfg.names || []);
     this.feet = new Map();
     this.crew = new HangarCrew(this.world);
     this.boarding = new BoardingNet(this, new HangarCrew(this.world), FOOT);
@@ -401,6 +401,7 @@ export class SpaceNet {
     this.looks = new Map();
     this.bolts = [];
     this.boltN = 0;
+    this.offs = [];
   }
 
   async start() {
@@ -411,21 +412,19 @@ export class SpaceNet {
     const share = shareOf(this.game);
     share.connect({ host: this.role === 'host', seat: peer => this.seatOf(peer)?.id, send: (peer, message) => S.send(peer, message) });
     if (this.role === 'host') {
-      if (!this.cfg.session)
-        await connectDropIn(S, this.cfg.room, this.cfg.name || 'Host', peer => {
-          const p = this.game.setup.players?.[this.world.players.indexOf(this.game.human)];
-          if (p && !p.peers?.includes(peer)) p.peers = [...(p.peers || []), peer];
-        });
+      // (the room goes on with the next battle, so its players are seated in the one that is on)
+      if (this.cfg.room) S.seatDropIn = peer => this.seatDropIn(peer);
+      if (!this.cfg.session) await connectDropIn(S, this.cfg.room, this.cfg.name || 'Host', peer => S.seatDropIn(peer));
       this.hookHost();
-      S.on('message', (from, message) => { if (!this.battle.receive(from, message) && !share.receive(from, message)) this.hostMessage(from, message); });
-      S.on('join', (p, name) => this.names.set(p, cleanName(name, 'Player ' + p)));
-      S.on('leave', p => this.drop(p));
+      this.listen('message', (from, message) => { if (!this.battle.receive(from, message) && !share.receive(from, message)) this.hostMessage(from, message); });
+      this.listen('join', (p, name) => this.names.set(p, cleanName(name, 'Player ' + p)));
+      this.listen('leave', p => this.drop(p));
       if (this.cfg.hot) this.hot = HotJoin.for(this.game, S, this.cfg.hot, battlefrontBinding(this));
     } else {
       this.hookClient();
       if (this.game.setup.hotjoin) leaveWithBattle(this.game, S);
-      S.on('message', (from, message) => { if (!this.battle.receive(from, message) && !share.receive(from, message)) this.clientMessage(message); });
-      S.on('closed', () => {
+      this.listen('message', (from, message) => { if (!this.battle.receive(from, message) && !share.receive(from, message)) this.clientMessage(message); });
+      this.listen('closed', () => {
         const g = this.game;
         g.spaceShooter?.announce('The host left the game', 'bad');
         setTimeout(() => {
@@ -438,6 +437,16 @@ export class SpaceNet {
         else S.send(0, { k: 'ss-ready' });
       }, NET.ready * 1000);
     }
+  }
+
+  // Until this battle makes room for the next one on the same connection.
+  listen(event, handler) {
+    this.offs.push(this.session.on(event, handler));
+  }
+
+  seatDropIn(peer) {
+    const p = this.game.setup.players?.[this.world.players.indexOf(this.game.human)];
+    if (p && !p.peers?.includes(peer)) p.peers = [...(p.peers || []), peer];
   }
 
   setupFor() {
@@ -630,6 +639,7 @@ export class SpaceNet {
       if (ok && !mine) this.take(from, e);
       S.send(from, { k: 'ss-took', id: m.id, ok });
     } else if (m.k === 'ss-buy') this.sales.ask(from, m);
+    else if (m.k === 'ss-vote') this.game.spaceShooter?.scoreScreen?.next.countVote(from, m.i);
     else if (m.k === 'ss-free') this.free(from);
     else if (m.k === 'ss-pose') {
       const R = this.remote.get(from);
@@ -849,6 +859,7 @@ export class SpaceNet {
     shareOf(this.game).leave(peer);
     this.mapReadyAt.delete(peer);
     this.feet.delete(peer);
+    this.game.spaceShooter?.scoreScreen?.next.forget(peer);
     this.game.spaceShooter?.seats.free(peer);
     this.free(peer);
   }
@@ -968,7 +979,7 @@ export class SpaceNet {
     if (!m || typeof m.k !== 'string') return;
     const g = this.game,
       s = g.spaceShooter;
-    if (takeScreens(g, s, m) || this.desk?.receive(m)) return;
+    if (takeScreens(g, s, m) || this.desk?.receive(m) || s?.scoreScreen?.receive(m)) return;
     if (m.k === 'ss-interior') this.boarding.apply(m);
     else if (m.k === 'ss-start') this.begin(m);
     else if (m.k === 'ss-took') {
@@ -1485,6 +1496,7 @@ export class SpaceNet {
     this.boarding.stop();
     this.battle?.close();
     this.crew.dispose();
+    for (const off of this.offs) off();
     clearInterval(this.readyTimer);
     this.unhookProto?.();
   }

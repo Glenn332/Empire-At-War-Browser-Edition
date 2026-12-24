@@ -40,6 +40,17 @@ export const RULES = {
   // crash alone rarely destroys it), and is always destroyed from Crash_Fatal times its top speed (0: never)
   Crash_Speed: [0, 0, 10],
   Crash_Fatal: [0, 0, 10],
+  // 1: computer pilots who fly into something are hurt by it as people are
+  Computer_Crashes: [0, 0, 1],
+  // 1: on the scoreboard a squadron is one pilot, who is lost with the craft that leads it; 0: each craft is one
+  Squadron_Pilots: [0, 0, 1],
+  // a hit this many seconds before the loss of its target is an assist, worth these points (0: half of the kill's)
+  Assist_Time: [5, 0, 60],
+  Assist_Points: [0, 0, 10000],
+  // 1: missiles and torpedoes of craft can be fired at anything, also at what the game's files keep them from
+  Free_Missiles: [0, 0, 1],
+  // the most seconds an ion hit stops the engines of a craft or slows it, whatever the game says
+  Longest_Engine_Cut: [600, 0, 600],
   // 0: a pilot hears no sound when the own shots hit or destroy something
   Hit_Sounds: [1, 0, 1],
   Boost_Speed: [1.75, 1, 3],
@@ -94,7 +105,7 @@ export const RULES = {
 };
 export const POINTS = {
   Soldier: 100, Vehicle: 250, Capture: 200,
-  Fighter: 100, Bomber: 120, Transport: 150, Corvette: 300, Frigate: 600, Capital: 1200, Super: 3000, Structure: 800
+  Fighter: 100, Bomber: 120, Transport: 150, Corvette: 300, Frigate: 600, Capital: 1200, Super: 3000, Structure: 800, Hardpoint: 0
 };
 // What a person can take over: units picked on the map, the driver's seat and the guns of a vehicle or ship, a building
 // to fire from, and craft and warships in space. Ship_Hangar is landing inside a ship and Boarding going further in.
@@ -104,6 +115,9 @@ export const MOST_POINTS = 10000;
 // craft has to be, how long without a hit, and the shares of hull and shield and the missiles it gets back each second.
 export const REPAIRS = { Range: [300, 0, 20000], Delay: [5, 0, 600], Hull: [0.1, 0, 10], Shield: [0.1, 0, 10], Weapon: [0, 0, 100] };
 const MOST_REPAIR_SHIPS = 64;
+const MOST_PILOT_NAMES = 64;
+const MOST_SECTORS = 100;
+const SECTOR_REACH = 2200;
 
 const DEFAULTS = Object.fromEntries(Object.entries(RULES).map(([name, [value]]) => [name, value]));
 
@@ -129,6 +143,14 @@ export class ControlRules {
     this.repairs = new Map();
     // the level the craft of a player fly at, by the player's number (combatpilots.js); only where the battle runs
     this.pilots = new Map();
+    // the same for single craft and squadrons a script chose: { level, passive, around, radius, speed }
+    this.flyers = new WeakMap();
+    // the parts of the battle the pairs of a player's pilots keep to: { places, reach } (pilotsectors.js)
+    this.sectors = new Map();
+    // craft that are nobody on the scoreboard
+    this.unlisted = new WeakSet();
+    // what the computer pilots of a player are called on the scoreboard (scoretally.js); only where the battle runs
+    this.pilotNames = new Map();
     // grows with every change, for the host's page that sends it on
     this.version = 0;
   }
@@ -160,6 +182,11 @@ export class ControlRules {
     return this.points[name.charAt(0) + name.slice(1).toLowerCase()] ?? this.points.Fighter;
   }
 
+  // What an assist is worth when the kill brings these points.
+  assistPoints(points) {
+    return this.values.Assist_Points || points >> 1;
+  }
+
   // values: null when the ship no longer repairs
   setRepairs(id, values) {
     const repairs = new Map(this.repairs);
@@ -172,6 +199,21 @@ export class ControlRules {
 
   setPilots(player, level) {
     this.pilots.set(player, String(level).toUpperCase());
+  }
+
+  // values: null to fly as the others of its side again
+  setPilot(craft, values) {
+    if (values) this.flyers.set(craft, values);
+    else this.flyers.delete(craft);
+  }
+
+  setPilotNames(player, names) {
+    this.pilotNames.set(player, names.slice(0, MOST_PILOT_NAMES).map(name => String(name).slice(0, 40)));
+  }
+
+  setSectors(player, places, reach) {
+    if (places.length) this.sectors.set(player, { places: places.slice(0, MOST_SECTORS), reach: within(reach, 200, 20000) });
+    else this.sectors.delete(player);
   }
 
   allows(seat) {
@@ -259,6 +301,25 @@ export function controlObject(scripts) {
     Set_Pilots: (player, level) => {
       if (!player?.__player) throw new Error('Control.Set_Pilots needs a player of this battle');
       rules().setPilots(player.__player.id, level);
+    },
+    // parts of the battle for the pairs of a player's pilots, as a list of { X, Y, Z }, and how far from theirs they fight
+    Set_Sectors: (player, places, reach) => {
+      if (!player?.__player) throw new Error('Control.Set_Sectors needs a player of this battle');
+      const list = Object.values(places || {}).map(({ X, Y, Z }) => ({ x: numberFor('X', X), y: numberFor('Y', Y), z: Number.isFinite(Z) ? Z : 0 }));
+      rules().setSectors(player.__player.id, list, Number.isFinite(reach) ? reach : SECTOR_REACH);
+    },
+    // the computer pilots of a player on the scoreboard: as many as there are names
+    Set_Pilot_Names: (player, names) => {
+      if (!player?.__player) throw new Error('Control.Set_Pilot_Names needs a player of this battle');
+      rules().setPilotNames(player.__player.id, Object.values(names || {}));
+    },
+    // the same for one squadron: { Level, Is_Passive, Around, Radius, Speed }, or false for the level of its side again
+    Set_Pilot: (squadron, values) => {
+      const craft = squadron?.__entity;
+      if (!craft?.isSquad && !craft?.isFighter) throw new Error('Control.Set_Pilot needs a squadron of this battle');
+      const { Level, Is_Passive, Around, Radius, Speed } = values && typeof values === 'object' ? values : {},
+        level = Level === undefined ? rules().pilots.get(craft.player.id) : String(Level).toUpperCase();
+      rules().setPilot(craft, values === false ? null : { level, passive: Is_Passive === true, around: Around?.__entity || (Around ? scripts.at(Around) : { x: craft.x, y: craft.y, z: 0 }), radius: within(Number.isFinite(Radius) ? Radius : 500, 100, 5000), speed: within(Number.isFinite(Speed) ? Speed : 1, 0.2, 2) });
     },
     // the units people play now, of one player or of all
     Get_Units: player =>

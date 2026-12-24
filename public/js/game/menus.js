@@ -48,6 +48,7 @@ import {
 
 const T = (id, fallback) => db.t(id) || fallback;
 const $ = id => document.getElementById(id);
+const QUIT_AGAIN = 20000; // ms within which quitting again skips what a mode's script would show
 
 function setInput(id, value) {
   const el = $(id);
@@ -270,6 +271,7 @@ export class Menus {
     this.listening = false;
     this.wasPaused = false;
     this.pauseHeld = false;
+    this.quitAt = -Infinity;
     this.ready = loadDialogs()
       .then(d => !!(d && d.dialogs.has('IDD_GAME_OPTIONS_DIALOG')))
       .catch(() => false);
@@ -344,7 +346,7 @@ export class Menus {
     dlg.on('IDC_SAVE_GAME', () => this.save());
     dlg.on('IDC_LOAD_GAME', () => (rehost ? this.confirm('Bring every player back to the game setup?', () => rehost()) : this.load()));
     dlg.on('IDC_INGAME_OPTIONS', () => this.options());
-    dlg.on('IDC_GAME_OPTIONS_QUIT', () => this.confirm(T('TEXT_QUIT_SURE', 'Quit Current Game?'), () => toMainMenu()));
+    dlg.on('IDC_GAME_OPTIONS_QUIT', () => this.confirm(T('TEXT_QUIT_SURE', 'Quit Current Game?'), () => this.quit()));
     dlg.on('IDC_GAME_OPTIONS_RESUME', () => this.pop());
     // One extra button in the gap above Quit, made from Resume: the battle report once a battle is over, and auto
     // resolve during a Battlefront battle that offers it.
@@ -376,6 +378,17 @@ export class Menus {
       );
     }
     return true;
+  }
+
+  // A mode's script can have something to show first (On_Quit). Who quits again soon after does so, so nobody is
+  // kept in a battle.
+  quit() {
+    const { game } = this,
+      now = performance.now(),
+      isFirst = now - this.quitAt > QUIT_AGAIN;
+    this.quitAt = now;
+    if (!game.over && isFirst && game.scripts?.modes?.ask?.('On_Quit')) return this.closeAll();
+    toMainMenu();
   }
 
   async confirm(question, yes) {

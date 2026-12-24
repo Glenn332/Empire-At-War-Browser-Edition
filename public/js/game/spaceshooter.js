@@ -1,5 +1,5 @@
 import { NO_SCREENS } from './controlscreens.js';
-import { CraftOffers, missilesOffered } from './craftoffers.js';
+import { CraftOffers, isOfferedHero, missilesOffered } from './craftoffers.js';
 import { controlRulesOf } from './controlrules.js';
 import * as THREE from 'three';
 import { BoardingParty } from './boardingparty.js';
@@ -25,6 +25,7 @@ import { SeatBoard, seatsOf, seatable, SEAT_NAMES } from './spacegunner.js';
 import { SPREAD, loadCfg, updateSpread, scatterShot, pilotReticle } from './infantryaim.js';
 import { pressed, keysOf, keyName, held } from './keybinds.js';
 import { onLastHardpoint } from './shipcourse.js';
+import { defended, harmTo, sparesHull } from './shipdefense.js';
 import { modesWith } from './gamemodes.js';
 import { battlefrontResolveAllowed, refusalText } from './battlefrontresolve.js';
 import { GunHeat } from './gunheat.js';
@@ -33,6 +34,8 @@ import { ORDERS, WingOrders } from './wingorders.js';
 import { RepairShips } from './repairships.js';
 import { FlightFeel } from './flightfeel.js';
 import { FlightScenes } from './flightscene.js';
+import { ComputerCrashes, crashShare, surfaceAt } from './crashes.js';
+import { Crews } from './crews.js';
 
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -579,7 +582,7 @@ const FLIGHT_COMMANDS = {
   Wing_Formation: shooter => shooter.changeWing('nextFormation'),
   Wing_Spacing: shooter => shooter.changeWing('nextSpacing'),
   S_Foils: shooter => shooter.abilityOf(({ def }) => def.kind === 'SPOILER_LOCK'),
-  Hero_Ability: shooter => (heroOf(shooter.ent) ? shooter.abilityOf(({ def }) => def.kind !== 'SPOILER_LOCK') : undefined),
+  Hero_Ability: shooter => (shooter.fliesHero ? shooter.abilityOf(({ def }) => def.kind !== 'SPOILER_LOCK') : undefined),
   Land: shooter => (shooter.landPad(shooter.me) ? shooter.land() : undefined)
 };
 
@@ -665,6 +668,8 @@ export class SpaceShooter {
     this.hits = new WeakMap();
     this.dealing = null;
     this.lastBy = new WeakMap();
+    this.crews = new Crews();
+    this.computerCrashes = new ComputerCrashes(this, (...line) => this.freeShare(...line));
     this.feed = [];
     this.popups = [];
     this.marks = [];
@@ -736,10 +741,14 @@ export class SpaceShooter {
     this.distantBattle = null;
     // the deploy screen of a mode's own (deployscreen.js)
     this.deployScreen = null;
+    // the scoreboard of a mode's own (scorescreen.js)
+    this.scoreScreen = null;
     this.news = [];
     // the keys of a mode's own (flightkeys.js), and what its rules can add to flying a craft
     this.flightKeys = null;
     this.combatPilots = null;
+    // what the mode's script watches and locks of the controls (pilotscript.js)
+    this.pilotWatch = null;
     this.gunHeat = new GunHeat();
     this.alternate = new AlternateFire(this);
     this.wingOrders = new WingOrders(this);
@@ -781,6 +790,7 @@ export class SpaceShooter {
     this.loadCockpits().catch(error => console.warn(`Cockpits: ${error.message}`));
     this.loadFlightHud().catch(error => console.warn(`Flight HUD: ${error.message}`));
     this.loadDeployScreen().catch(error => console.warn(`Deploy screen: ${error.message}`));
+    this.loadScoreScreen().catch(error => console.warn(`Scoreboard: ${error.message}`));
     this.loadEffects().catch(error => console.warn(`Battle effects: ${error.message}`));
     this.loadMusic().catch(error => console.warn(`Battle music: ${error.message}`));
     this.loadStandIns().catch(error => console.warn(`Stand-in sounds: ${error.message}`));
@@ -817,6 +827,15 @@ export class SpaceShooter {
     this.deployScreen = screen;
     // nothing is chosen until the player does
     this.pick = null;
+  }
+
+  async loadScoreScreen() {
+    const mode = (await modesWith('scoreScreen', this.game.setup))[0];
+    if (!mode) return;
+    const { ScoreScreen } = await import('./scorescreen.js'),
+      screen = await ScoreScreen.create(this, mode);
+    if (this.disposed) return screen?.dispose();
+    this.scoreScreen = screen;
   }
 
   async loadEffects() {
@@ -902,8 +921,10 @@ export class SpaceShooter {
     const hit = (t, amount, o) => {
       const from = o && o.from;
       if (from) this.lastBy.set(t, from);
-      if (from?.harm) amount *= t.isFighter ? from.harm.craft : from.harm.ships;
-      if (t.leastHull && !o?.script) {
+      if (from) this.scoreScreen?.tally?.hit(t, from);
+      if (from?.harm) amount *= harmTo(t, from);
+      if ((t.defense || t.strike) && o && !o.script) ({ amount, options: o } = defended(w, t, amount, o, from, db));
+      if (t.leastHull && !o?.script && !sparesHull(t, o)) {
         const spare = t.health - t.leastHull * t.maxHealth;
         if (spare <= 0 || onLastHardpoint(t, o?.hp)) o = { ...o, hull: false };
         else amount = Math.min(amount, spare + (t.shield || 0));
@@ -947,6 +968,7 @@ export class SpaceShooter {
       return r;
     };
     w.evade = (u, top) => (this.combatPilots?.flies(u) ? this.combatPilots.steer(u, top) : this.evade(u, top));
+    w.holdMissile = (u, weapon, target) => !!this.combatPilots?.holdsMissile(u, weapon, target);
     w.overDeck = u => u === this.me && this.kind === 'ship';
     const launch = w.launch;
     this.ownLaunch = own.call(w, 'launch') ? launch : null;
@@ -967,6 +989,14 @@ export class SpaceShooter {
       }
       return r;
     };
+    const { destroyHardpoint } = w;
+    this.ownDestroyHardpoint = own.call(w, 'destroyHardpoint') ? destroyHardpoint : null;
+    w.destroyHardpoint = (unit, hardpoint, attacker) => {
+      const stood = hardpoint.alive,
+        result = destroyHardpoint.call(w, unit, hardpoint, attacker);
+      if (stood && attacker) this.hardpointLost(unit);
+      return result;
+    };
     w.kill = (u, a) => {
       const was = !u.dead,
         r = kill.call(w, u, a);
@@ -985,12 +1015,29 @@ export class SpaceShooter {
   // What a crash at this speed does to a craft with this top speed.
   crashDamage(craft, speed, top) {
     const { Crash_Speed: deadly, Crash_Fatal: fatal, Fighter_Damage_Taken: taken } = this.control,
-      full = craft.maxHealth + craft.maxShield,
-      pace = speed / Math.max(1, top);
-    if (!deadly && !fatal) return full * clamp(0.06 + pace * 0.18, 0.06, 0.3);
-    const share = fatal && pace >= fatal ? 1.01 : deadly ? Math.min(1.01, 0.06 + 0.94 * (pace / deadly)) : clamp(0.06 + pace * 0.18, 0.06, 0.3);
-    // (pilots take less from everything; these shares are of what the craft really has)
-    return (full * share) / Math.max(0.01, taken);
+      harm = (craft.maxHealth + craft.maxShield) * crashShare(this.control, speed, speed / Math.max(1, top));
+    // (pilots take less from everything; a mode's own shares are of what the craft really has)
+    return deadly || fatal ? harm / Math.max(0.01, taken) : harm;
+  }
+
+  // How squarely a craft meets what it flies into, where a mode's crashes hurt by that; 1 for straight in.
+  meets(craft, obstacle, x, y, z) {
+    const { Crash_Speed: deadly, Crash_Fatal: fatal } = this.control;
+    if (!deadly && !fatal) return 1;
+    const { normal } = obstacle,
+      long = Math.hypot(this.vel.x, this.vel.y, this.vel.z) || 1;
+    if (normal) return clamp(-(normal.x * this.vel.x + normal.y * this.vel.y + normal.z * this.vel.z) / long, 0, 1);
+    if (!obstacle.lookBox && !obstacle.coll) return 1;
+    const reach = Math.max(2, (craft.hitRadius || 6) * 0.5) / long,
+      to = { x: x + this.vel.x * reach, y: y + this.vel.y * reach, z: z + this.vel.z * reach },
+      trace = (a, b) => this.freeShare(obstacle, a.x, a.y, a.z, b.x, b.y, b.z),
+      met = trace(craft, to);
+    return met < 0 ? 1 : surfaceAt(trace, { x: craft.x, y: craft.y, z: craft.z }, to, met).into;
+  }
+
+  // The share of a line up to an obstacle: -1 when nothing is in the way, -2 from within it.
+  freeShare(obstacle, x0, y0, z0, x1, y1, z1) {
+    return obstacle.coll ? this.world.meshStep(obstacle, x0, y0, z0, x1, y1, z1, true) : lookStep(this.world, obstacle, x0, y0, z0, x1, y1, z1);
   }
 
   unhook() {
@@ -999,6 +1046,8 @@ export class SpaceShooter {
     else delete w.damage;
     if (this.ownKill) w.kill = this.ownKill;
     else delete w.kill;
+    if (this.ownDestroyHardpoint) w.destroyHardpoint = this.ownDestroyHardpoint;
+    else delete w.destroyHardpoint;
     if (this.ownLoops) w.loopEmitters = this.ownLoops;
     else delete w.loopEmitters;
     if (this.ownLaunch) w.launch = this.ownLaunch;
@@ -1099,7 +1148,7 @@ export class SpaceShooter {
     }
     if (this.state === 'deploy') {
       if (e.target === this.orbitLink?.backEl) return;
-      if (this.deployScreen?.listens && !this.typing(e) && this.deployScreen.key(e.code)) {
+      if (this.scoreScreen?.hold(e.code) || (this.deployScreen?.listens && !this.typing(e) && this.deployScreen.key(e.code))) {
         e.preventDefault();
         e.stopImmediatePropagation();
         return;
@@ -1176,7 +1225,7 @@ export class SpaceShooter {
 
   // A key or button of the layout goes down.
   hold(code) {
-    if (this.keys.has(code)) return;
+    if (this.keys.has(code) || this.pilotWatch?.locked.has(code)) return;
     this.keys.add(code);
     this.press(code, false);
   }
@@ -1319,6 +1368,7 @@ export class SpaceShooter {
   }
 
   press(code, shift) {
+    if (this.pilotWatch && !this.pilotWatch.takes(code)) return;
     const fighter = this.kind === 'fighter';
     if (fighter && FLIGHT_COMMANDS[code]) return FLIGHT_COMMANDS[code](this);
     const k = code.replace(/^Key/, '').replace(/^Digit/, '');
@@ -1917,6 +1967,7 @@ export class SpaceShooter {
 
   showEnd(won, next) {
     if (this.endEl) return;
+    if (this.scoreScreen?.runs) return this.scoreScreen.open(won, next);
     endScreen(this, won, next);
   }
 
@@ -3174,6 +3225,10 @@ export class SpaceShooter {
     this.shotCost = rate > 0 ? 1 / (rate * ENERGY.secs) : 0;
   }
 
+  get fliesHero() {
+    return !!this.ent && (heroOf(this.ent) || isOfferedHero(this.offers.mine, this.ent.type));
+  }
+
   // Whether the guns have the charge for a shot, or have not overheated.
   get gunsReady() {
     return this.control.Gun_Heat > 0 ? !this.gunHeat.isLocked(this.world.time) : this.energy >= this.shotCost;
@@ -3640,7 +3695,8 @@ export class SpaceShooter {
       } else if (this.scenes.isOn && this.state !== 'over') {
         if (down(BTN.A)) this.scenes.skip();
       } else if (this.state === 'over') {
-        if (this.endEl && this.endEl.isConnected && down(BTN.A)) this.endEl.querySelector('button')?.click();
+        if (this.scoreScreen?.isOpen) this.scoreScreen.padKeys(down, P.lx, P.ly);
+        else if (this.endEl && this.endEl.isConnected && down(BTN.A)) this.endEl.querySelector('button')?.click();
       } else if (this.state === 'deploy' && this.deployScreen?.runs) {
         this.deployScreen.padKeys(down, P.lx, P.ly);
       } else if (this.state === 'deploy') {
@@ -3682,7 +3738,7 @@ export class SpaceShooter {
     if (this.layout?.hasPad) {
       P.rt = P.focus = false;
       this.layout.pad(P.held, P.was, code => this.hold(code), code => this.keys.delete(code));
-      if (down(BTN.MENU) && !this.layout.of('Pad_Menu')) this.leave();
+      if (down(BTN.MENU) && !this.layout.of('Pad_Menu')) this.press('Enter', false);
       return;
     }
     if (down(BTN.VIEW)) P.combo = false;
@@ -3806,7 +3862,7 @@ export class SpaceShooter {
 
   // The keys and buttons of what the player does now, as [key, what it does].
   controlRows() {
-    if (this.layout) return this.layout.rows.filter(row => row.action !== 'Hero_Ability' || heroOf(this.ent)).map(row => [row.key, row.action === 'Second_Weapon' ? this.secondWeaponText(row.text) : row.text, row.group]);
+    if (this.layout) return this.layout.rows.filter(row => row.action !== 'Hero_Ability' || this.fliesHero).map(row => [row.key, row.action === 'Second_Weapon' ? this.secondWeaponText(row.text) : row.text, row.group]);
     const foot = this.state === 'foot',
       rows = foot ? (this.pad.active ? FOOT_PAD_HELP : FOOT_HELP) : (this.pad.active ? PAD_HELP : HELP)[this.kind || 'fighter'];
     return foot
@@ -3880,9 +3936,31 @@ export class SpaceShooter {
     }
   }
 
+  // Whoever hit the ship last gets the points for its hardpoint, where a mode gives any (Control.Set_Points).
+  hardpointLost(unit) {
+    const from = this.lastBy.get(unit),
+      points = this.controlRules.points.Hardpoint;
+    if (!from || from.player.team === unit.player.team || unit.player.id < 0) return;
+    this.scoreScreen?.tally?.hardpoint(from, points);
+    if (!points) return;
+    if (from === this.me) {
+      this.score.points += points;
+      this.popups.push({ text: `+${points}  HARDPOINT DESTROYED`, at: performance.now() });
+      if (this.popups.length > 4) this.popups.shift();
+    } else if (from.pilot?.isRemote) this.net?.sales?.award(from.pilot.peer, points);
+  }
+
+  // What a wingman did counts for the person who leads it. what: 'kills' or 'assists'
+  wingmanScored(peer, what, points) {
+    if (peer) return this.net?.sales?.award(peer, points);
+    this.score[what]++;
+    this.score.points += points;
+  }
+
   died(u) {
     const me = this.me,
       w = this.world;
+    this.scoreScreen?.tally?.lost(u);
     this.scenes.feel(u);
     if (u === me) {
       this.voices?.lost();
@@ -3909,7 +3987,7 @@ export class SpaceShooter {
       final = live && (this.dealing === u || (!!me && this.lastBy.get(u) === me) || (!me && hit !== undefined && w.time - hit < 1.5));
     if (this.state !== 'intro' && this.state !== 'over') this.announceDeath(u, final && foe);
     if (!live) return;
-    if ((final || (hit !== undefined && w.time - hit < 5)) && foe) {
+    if ((final || (hit !== undefined && w.time - hit < this.control.Assist_Time)) && foe) {
       const pts = this.controlRules.pointsOfClass(u.sizeClass);
       if (final) {
         const st = this.stats;
@@ -3939,9 +4017,10 @@ export class SpaceShooter {
         if (this.killMarks.length > 3) this.killMarks.shift();
         this.cam.shake = Math.max(this.cam.shake, 0.2);
       } else {
+        const help = this.controlRules.assistPoints(pts);
         this.score.assists++;
-        this.score.points += pts >> 1;
-        this.popups.push({ text: `+${pts >> 1}  ASSIST`, at: performance.now() });
+        this.score.points += help;
+        this.popups.push({ text: `+${help}  ASSIST`, at: performance.now() });
       }
       if (this.popups.length > 4) this.popups.shift();
       if (u === this.target) this.target = null;
@@ -4051,7 +4130,8 @@ export class SpaceShooter {
     const hit = this.bayFlight.sweep(u, nx, ny, nz) || this.crash(u, nx, ny, nz);
     if (hit) {
       this.bayFlight.approach = null;
-      const sp = u.speed;
+      const sp = u.speed,
+        into = this.meets(u, hit, nx, ny, nz);
       if (hit.normal) {
         this.vel.reflect(hit.normal).multiplyScalar(0.35);
       } else {
@@ -4064,7 +4144,7 @@ export class SpaceShooter {
       nz = hit.normal ? u.z : u.z + this.vel.z * dt;
       if (this.warnings.crash <= w.time) {
         this.warnings.crash = w.time + 1.2;
-        const dmg = this.crashDamage(u, sp, top);
+        const dmg = this.crashDamage(u, sp * into, top);
         this.crashed = hit;
         this.say('Collision', COL.foe, 0.8);
         w.damage(u, dmg, { damageType: 'Damage_Default', attacker: this.chaserOf(u), x: u.x, y: u.y, z: u.z });
@@ -4751,6 +4831,7 @@ export class SpaceShooter {
       return;
     }
     this.followDistantBattle();
+    this.scoreScreen?.frame();
     if (this.state === 'intro') {
       this.introStep(real);
       return;
@@ -4801,6 +4882,7 @@ export class SpaceShooter {
     if (u.dead) return;
     const paused = !!g.paused || !!(g.menus && g.menus.open);
     const c = this.ctl;
+    this.pilotWatch?.hold();
     if (this.scenes.isOn) this.letGoOfStick();
     else if (this.kind === 'fighter') {
       const free = this.keys.has('KeyC');
@@ -4885,6 +4967,7 @@ export class SpaceShooter {
       this.under = this.pickReticle(this.r.width / 2, this.r.height / 2);
     }
     this.mouse.dx = this.mouse.dy = 0;
+    this.pilotWatch?.look(real, paused);
     if (this.target && this.target.dead) this.setTarget(null, true);
     this.pain = Math.max(0, this.pain - real * 0.5);
     if (u.shield > u.maxShield * 0.3) this.shieldGoneSaid = false;
@@ -6645,6 +6728,7 @@ export class SpaceShooter {
     this.disposed = true;
     this.cockpit?.dispose();
     this.deployScreen?.dispose();
+    this.scoreScreen?.dispose();
     if (this.effects && this.r.flightEffects === this.effects) this.r.flightEffects = null;
     this.effects?.dispose();
     this.removeStandIns?.();

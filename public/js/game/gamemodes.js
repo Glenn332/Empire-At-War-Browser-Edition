@@ -7,6 +7,7 @@ import { parseXML } from '../xml.js';
 import { readFlightKeys } from './flightkeys.js';
 import { readBattleEffects, readStandIns, readVoices } from './battleeffects.js';
 import { combinedRules, readBattleRules, readMapRules } from './battlerules.js';
+import { readBriefings } from './briefings.js';
 
 const STORE = 'swr-mode-settings';
 const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
@@ -50,6 +51,8 @@ function readSetting(node, modeId) {
     values: node.attrs.Steps ? readSteps(node.attrs.Steps) : null,
     format: node.attrs.Format || '',
     zeroText: node.attrs.Zero_Text || '',
+    // the values one is picked from for each battle while the setting is 0
+    random: (node.attrs.Random || '').split(/[\s,]+/).map(parseFloat).filter(Number.isFinite),
     maximumText: node.attrs.Max_Text || '',
     extraWidth: numberOf(node, 'Extra_Width', 0),
     initial: toggle ? /^(true|yes|1)$/i.test(node.attrs.Default || '') : numberOf(node, 'Default', minimum)
@@ -105,6 +108,24 @@ const readScripted = (node, id) => ({
   pages: node.all('Tweaks_Page').map(page => readPage(page, id))
 });
 
+// Vary: the setting each map on offer has another value of.
+const COUNTDOWN = 20,
+  LONGEST_COUNTDOWN = 300;
+function readScoreScreen(node) {
+  const { attrs = {} } = node.child('Score_Screen') || {},
+    script = node.val('Score_Screen').trim();
+  if (!script) return null;
+  const countdown = parseFloat(attrs.Countdown),
+    vary = attrs.Vary || '',
+    groups = node.all('Tweaks_Page').flatMap(page => readPage(page, node.attrs.Name.toUpperCase()).groups);
+  return {
+    script,
+    vary,
+    settings: groups.flatMap(group => group.settings).filter(setting => setting.name === vary),
+    countdown: countdown > 0 ? Math.min(LONGEST_COUNTDOWN, Math.round(countdown)) : COUNTDOWN
+  };
+}
+
 export function readGameModes(text) {
   const root = parseXML(text).child('Game_Modes');
   if (!root) return [];
@@ -127,6 +148,10 @@ export function readGameModes(text) {
       flightHud: node.val('Flight_HUD').trim(),
       // the script that draws the screen where a player chooses a craft (deployscreen.js)
       deployScreen: node.val('Deploy_Screen').trim(),
+      // the script that draws the scoreboard and the choice of the next map, or null (scorescreen.js)
+      scoreScreen: readScoreScreen(node),
+      // what the loading screen says about its battles (briefings.js)
+      briefings: readBriefings(node.child('Briefings'), plain),
       // the keys of its own for its pilots (flightkeys.js)
       flightKeys: readFlightKeys(node.child('Flight_Keys')),
       // how shots, blasts, engines and jumps look up close (flighteffects.js)
@@ -226,6 +251,16 @@ export function modeSetup(mode) {
   for (const setting of settingsOf(mode))
     if (!setting.personal) settings[setting.name] = setting.input ? gameSettingValue(setting) : settingValue(setting, saved);
   return { id: mode.id, settings, ...(mode.edits ? { edits: true } : {}) };
+}
+
+// The entries of a battle with every setting that is left to chance (Random) decided.
+export async function withChoices(entries, random = Math.random) {
+  const known = await gameModes();
+  return entries.map(entry => {
+    const open = settingsOf(known.find(mode => mode.id === entry.id)).filter(setting => setting.random.length && entry.settings?.[setting.name] === 0);
+    if (!open.length) return entry;
+    return { ...entry, settings: { ...entry.settings, ...Object.fromEntries(open.map(({ name, random: values }) => [name, values[Math.floor(random() * values.length)]])) } };
+  });
 }
 
 // The modes fought on land and in space at once that can be chosen.

@@ -251,7 +251,10 @@ export class SpaceDirector {
     this.fillAt = 0;
     this.w.flightWing = (u, s, top, low) => this.flightWing(u, s, top, low);
     this.w.altitude = (u, dt) => this.altitude(u, dt);
-    this.w.keepOut = (u, dt) => this.keepOut(u, dt);
+    this.w.keepOut = (u, dt) => {
+      this.keepOut(u, dt);
+      this.s.computerCrashes?.step(u);
+    };
     this.w.turnWeight = (u, turn, left, rate, dt) => this.turnWeight(u, turn, left, rate, dt);
     this.w.orderGate = (u, order) => this.orderGate(u, order);
     // Galactic conquest battles are fought with the fleets that came: no tickets, no fighters or warships made from
@@ -368,7 +371,7 @@ export class SpaceDirector {
 
   openHangar(S) {
     const w = this.w,
-      st = w.units.find(u => !u.dead && u.isStation && u.player.team === S.team && u.hardpoints.some(h => h.kind === 'HARD_POINT_FIGHTER_BAY'));
+      st = w.units.find(u => !u.dead && u.isStation && !u.scriptOrders && u.player.team === S.team && u.hardpoints.some(h => h.kind === 'HARD_POINT_FIGHTER_BAY'));
     if (!st || !S.types.length) return null;
     let F = 0;
     for (const u of w.units)
@@ -791,6 +794,7 @@ export class SpaceDirector {
     for (let i = 0, n = list.length; i < n; i++) {
       const q = list[i];
       if (q.dead || q.fighters.length < 2 || q.pilot || q.hyper || q.fighters.some(f => f.hyper || f.dead)) continue;
+      this.s.crews.of(q.fighters[0]);
       w.splitSquad(q);
     }
   }
