@@ -201,6 +201,13 @@ const _proj = new THREE.Matrix4(),
   _v4 = new THREE.Vector4(),
   _cam = new THREE.Vector3();
 
+// The solid parts in a batch of ships show their outside only, as in the original: its ship shaders leave culling on.
+// Asked at every draw, since a mod's own effect, which may want both sides, can load after the batch is made.
+const sideOf = (object, material) =>
+  object.outsideOnly && !material.transparent && material.side === THREE.DoubleSide && !material.userData.bothSides
+    ? THREE.FrontSide
+    : material.side;
+
 export class GPURenderer {
   static async open(wait = START_WAIT_MS, acceptAdapter = null) {
     let late = false;
@@ -536,7 +543,7 @@ export class GPURenderer {
         const sides =
           m.transparent === true && m.side === THREE.DoubleSide && m.forceSinglePass === false
             ? [THREE.BackSide, THREE.FrontSide]
-            : [m.side];
+            : [sideOf(o, m)];
         for (const side of sides) {
           const pipe = this.pipeline(S, m, !!o.isInstancedMesh, side, o.matrixWorld.determinant() < 0, T);
           for (const t of S.fam.textures(m)) if (t) this.sent(t);
@@ -1157,7 +1164,7 @@ export class GPURenderer {
     if (material.transparent === true && material.side === THREE.DoubleSide && material.forceSinglePass === false) {
       this.draw(object, geometry, material, group, THREE.BackSide);
       this.draw(object, geometry, material, group, THREE.FrontSide);
-    } else this.draw(object, geometry, material, group, material.side);
+    } else this.draw(object, geometry, material, group, sideOf(object, material));
     object.onAfterRender(this, scene, camera, geometry, material, group);
   }
 
@@ -1379,7 +1386,7 @@ export class GPURenderer {
     for (let k = i; k < j; k++) {
       const { object, geometry, material } = O[k];
       if (!object.layers.test(camera.layers)) continue;
-      const r = this.prepare(object, geometry, material, null, material.side, ctx);
+      const r = this.prepare(object, geometry, material, null, sideOf(object, material), ctx);
       if (!r) continue;
       let c = recs[n];
       if (!c) recs[n] = c = { vb: [], vo: [] };

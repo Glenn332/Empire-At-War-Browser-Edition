@@ -915,12 +915,14 @@ const DEPTH_FUNCTIONS = [null, THREE.NeverDepth, THREE.LessDepth, THREE.EqualDep
 const STENCIL_FUNCTIONS = [null, THREE.NeverStencilFunc, THREE.LessStencilFunc, THREE.EqualStencilFunc, THREE.LessEqualStencilFunc, THREE.GreaterStencilFunc, THREE.NotEqualStencilFunc, THREE.GreaterEqualStencilFunc, THREE.AlwaysStencilFunc];
 const STENCIL_OPERATIONS = [null, THREE.KeepStencilOp, THREE.ZeroStencilOp, THREE.ReplaceStencilOp, THREE.IncrementStencilOp, THREE.DecrementStencilOp, THREE.InvertStencilOp, THREE.IncrementWrapStencilOp, THREE.DecrementWrapStencilOp];
 // D3DRENDERSTATETYPE
-const RS = { zEnable: 7, zFunc: 23, stencilEnable: 52, stencilFail: 53, stencilZFail: 54, stencilPass: 55, stencilFunc: 56, stencilRef: 57, stencilMask: 58, stencilWriteMask: 59, colorWriteEnable: 168 };
+const RS = { zEnable: 7, cullMode: 22, zFunc: 23, stencilEnable: 52, stencilFail: 53, stencilZFail: 54, stencilPass: 55, stencilFunc: 56, stencilRef: 57, stencilMask: 58, stencilWriteMask: 59, colorWriteEnable: 168 };
 
 // The depth, colour write and stencil states a pass sets as plain values.
-function applyEffectStates(m, compiled) {
+export function applyEffectStates(m, compiled) {
   const states = compiled.renderStates;
   const has = number => states.has(number);
+  // (3 culls the back, which is what a pass that sets nothing gets)
+  if (has(RS.cullMode)) m.userData.bothSides = states.get(RS.cullMode) !== 3;
   if (has(RS.zEnable)) m.depthTest = !!states.get(RS.zEnable);
   if (has(RS.zFunc)) m.depthFunc = DEPTH_FUNCTIONS[states.get(RS.zFunc)] ?? m.depthFunc;
   if (has(RS.colorWriteEnable)) m.colorWrite = (states.get(RS.colorWriteEnable) & 7) !== 0;

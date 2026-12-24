@@ -4162,6 +4162,9 @@ export class LandGame {
       B.poseNow ||= u => w.pose(u, 0);
       B.noGL = R === this.gpu;
       B.noMerge = this.noMerge;
+      // (on foot the camera can stand under a single-sided roof)
+      B.allSides = !!this.shooter;
+      B.bothSides(false);
     }
     if (w.look && w.look.see) {
       cam.matrixWorldInverse.copy(cam.matrixWorld).invert();
@@ -4790,6 +4793,7 @@ export class LandGame {
       cam.updateProjectionMatrix();
       cam.updateMatrixWorld();
       if (!box) fitShadowToView(this.camera, cam, cx, cy, z0, half);
+      this.batches?.bothSides(true);
       const hidden = [],
         L = cam.layers,
         swapped = (this.depthSwaps ||= []);
@@ -4848,6 +4852,7 @@ export class LandGame {
         R.setRenderTarget(was);
       } finally {
         this.shooter?.shadowPass(false);
+        this.batches?.bothSides(false);
         for (let i = 0; i < swapped.length; i += 2) swapped[i].material = swapped[i + 1];
         swapped.length = 0;
       }
@@ -5350,9 +5355,11 @@ export class LandGame {
       this.cardCount = props.length;
     }
     for (const m of this.cardMats) m.side = THREE.DoubleSide;
+    this.batches?.bothSides(true);
     try {
       drawIt();
     } finally {
+      this.batches?.bothSides(false);
       for (const m of this.cardMats) m.side = THREE.FrontSide;
     }
   }
