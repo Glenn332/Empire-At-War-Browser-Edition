@@ -122,7 +122,7 @@ export class TacticalStream {
     });
     if (!ready.length) return;
     const snapshot = this.view.capture();
-    const common = { tick: this.view.tick ?? lock.tick, paused: !!paused, speed, snapshot };
+    const common = { tick: this.view.tick ?? lock.tick, paused: !!paused, speed, snapshot, report: lock.game.reportView?.outcome?.() || null };
     const differences = new Map();
     const difference = (before, after) => {
       if (!differences.has(before.common)) differences.set(before.common, tacticalChanges(before.common, after.common));
@@ -154,6 +154,7 @@ export class TacticalStream {
     const fresh = events.filter(([id]) => id > this.sequence).map(([, event]) => event);
     await this.view.apply(common.snapshot, fresh);
     if (lock.closed) return;
+    if (common.report) lock.game.reportView?.receiveOutcome?.(common.report);
     this.sequence = through;
     lock.tick = common.tick;
     if (!lock.applyPause) return;

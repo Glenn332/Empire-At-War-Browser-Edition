@@ -568,6 +568,15 @@ export class LandGame {
       color: p.color
     });
   }
+  countDeath(unit) {
+    this.reportView?.landDeath(unit);
+    if (!this.world.companyLost(unit)) return;
+    const team = this.teams[unit.side] ?? 'w' + unit.side,
+      type = unit.squad?.type || unit.type;
+    if (!this.losses.has(team)) this.losses.set(team, new Map());
+    const lost = this.losses.get(team);
+    lost.set(type, (lost.get(type) || 0) + 1);
+  }
   // The battle report's figures, carried over a resync (Lockstep.relaunch): the save holds the battle, not what
   // this machine has counted about it, so without this the report would start again at Built 0 / Lost 0 with a flat
   // graph. Earned income is only report figures as well (World.earned and collected decide nothing).
@@ -1387,14 +1396,7 @@ export class LandGame {
     this.floats = [];
     world.onDeath = u => {
       if (this.invasionBook) invasionStructureDeath(world, this.invasionBook, u);
-      this.reportView?.landDeath(u);
-      if (world.companyLost(u)) {
-        const lk = this.teams[u.side] ?? 'w' + u.side,
-          ty = u.squad?.type || u.type;
-        if (!this.losses.has(lk)) this.losses.set(lk, new Map());
-        const lost = this.losses.get(lk);
-        lost.set(ty, (lost.get(ty) || 0) + 1);
-      }
+      this.countDeath(u);
       if (u.structure && world.ally(u.side, this.me)) this.audio.play(u.type.str('SFXEvent_Unit_Lost'));
       if (!world.fog || world.ally(u.side, this.me) || u.seen !== false) this.ui.radar?.event('Default_Unit_Die', u.x, u.y);
     };

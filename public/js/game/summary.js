@@ -80,7 +80,13 @@ export function battleTime(seconds) {
   return `${db.t('TEXT_BATTLE_TIME') || 'Battle Time:'} ${two(Math.floor(t / 3600))}:${two(Math.floor(t / 60) % 60)}:${two(t % 60)}`;
 }
 
-function reportScreen(game, losses, won, me, again = false) {
+// The units each team lost: as the scoring script counted them, or else as the battle did.
+export function battleLosses(game) {
+  const scored = game.scripts?.losses?.();
+  return scored && [...scored.values()].some(lost => lost.size) ? scored : game.losses;
+}
+
+function reportScreen(game, won, me, again = false) {
   const view = game.reportView,
     watching = !!game.observer,
     au = game.audio,
@@ -99,7 +105,6 @@ function reportScreen(game, losses, won, me, again = false) {
   };
   const rehost = !game.campaignOutcome && game.setup?.net?.rehost;
   game.summary = view.report({
-    losses,
     planet: game.setup?.campaign ? battlePlanetName(game) : '',
     ...(watching ? {} : { me, won, exitLabel: db.t('TEXT_CONTINUE') || 'Continue' }),
     onExit: () => {
@@ -116,20 +121,16 @@ function reportScreen(game, losses, won, me, again = false) {
         }
       : null
   });
-  game.reopenReport = game.campaignOutcome ? null : () => reportScreen(game, losses, won, me, true);
+  game.reopenReport = game.campaignOutcome ? null : () => reportScreen(game, won, me, true);
   return true;
 }
 
 export async function showSummary(game, won, me) {
-  if (game.reportView?.report) {
-    const scored = game.scripts && game.scripts.losses ? game.scripts.losses() : null;
-    return reportScreen(game, scored && [...scored.values()].some(m => m.size) ? scored : game.losses, won, me);
-  }
+  if (game.reportView?.report) return reportScreen(game, won, me);
   const dlg = await openSummary();
   if (!dlg) return false;
   const t = game.world.time;
-  const scored = game.scripts && game.scripts.losses ? game.scripts.losses() : null;
-  const losses = scored && [...scored.values()].some(m => m.size) ? scored : game.losses;
+  const losses = battleLosses(game);
   const foe = new Map();
   for (const [team, m] of losses) if (team !== me) for (const [ty, n] of m) foe.set(ty, (foe.get(ty) || 0) + n);
   fillSummary(dlg, {

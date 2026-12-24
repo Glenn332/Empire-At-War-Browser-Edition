@@ -4,6 +4,7 @@ import { iconNameFor } from './hud.js';
 import { isUpgradeType } from './sim.js';
 import { isUpgrade } from './land.js';
 import { loadTextureCanvas, canvasUrl } from '../dds.js';
+import { battleLosses } from './summary.js';
 
 const LOG_MAX = 300;
 const HISTORY_STEP = 5;
@@ -654,9 +655,44 @@ export class SpectatorView {
       t,
       m,
       totals: this.src.totals(),
-      stats: this.stats.map(st => ({ income: st.income, peak: st.peak, out: st.out }))
+      stats: this.stats.map(st => ({ income: st.income, peak: st.peak, out: st.out })),
+      losses: new Map([...(battleLosses(this.game) || [])].map(([team, lost]) => [team, new Map(lost)]))
     };
     return this.final;
+  }
+
+  // The finished report in plain data, for the other players: a joined machine is sent the battle by the host and does
+  // not see all of what the report counts. Null until the battle is decided. Teams go by their place in the list.
+  outcome() {
+    if (!this.final || this.received) return null;
+    if (!this.sent) {
+      const { t, m, totals, stats, losses } = this.final;
+      this.sent = {
+        t,
+        totals,
+        stats,
+        upgrades: m.map(team => [...(team.upgrades || [])].map(upgrade => upgrade?.name || String(upgrade))),
+        losses: this.teams.map(team => [...(losses.get(team.key) || [])].map(([type, count]) => [type.name, count])),
+        history: this.history,
+        deaths: this.deaths.map(death => ({ ...death, type: death.type.name }))
+      };
+    }
+    return this.sent;
+  }
+
+  receiveOutcome(outcome) {
+    if (this.received === outcome || outcome.totals.length !== this.teams.length) return;
+    this.received = outcome;
+    const { t, totals, stats, upgrades, losses, history, deaths } = outcome;
+    this.final = {
+      t,
+      m: upgrades.map(names => ({ ...blank(), upgrades: names })),
+      totals,
+      stats,
+      losses: new Map(this.teams.map((team, i) => [team.key, new Map(losses[i].map(([name, count]) => [db.type(name), count]).filter(([type]) => type))]))
+    };
+    this.history = history;
+    this.deaths = deaths.map(death => ({ ...death, type: db.type(death.type) })).filter(death => death.type);
   }
 
   placeChat(dlg) {
@@ -1044,8 +1080,8 @@ export class SpectatorView {
     return this.teams.map((_, i) => (Math.max(0, b.v[i] - a.v[i]) / span) * 60);
   }
 
-  report({ losses, planet = '', onExit, rehost = null, me, won, exitLabel = 'Exit' }) {
-    const { t, m, totals, stats } = this.freeze(),
+  report({ planet = '', onExit, rehost = null, me, won, exitLabel = 'Exit' }) {
+    const { t, m, totals, stats, losses } = this.freeze(),
       mine = me === undefined ? -1 : this.indexOf(me),
       order = this.teams
         .map((_, i) => i)
@@ -1086,7 +1122,7 @@ export class SpectatorView {
         const n = el('span', 'sp-rep-n', row, String(v));
         if (k === 5 && ups.length) n.title = ups.map(upgradeName).join('\n');
       });
-      const lost = [...(losses?.get(team.key) || new Map())].filter(([ty, n]) => n > 0 && worth(ty)).sort((a, b) => b[1] - a[1]);
+      const lost = [...(losses.get(team.key) || [])].filter(([ty, n]) => n > 0 && worth(ty)).sort((a, b) => b[1] - a[1]);
       const strip = el('div', 'sp-rep-lost', table);
       strip.style.setProperty('--tc', team.color);
       el('span', 'sp-rep-label', strip, lost.length ? 'Losses' : 'No losses');

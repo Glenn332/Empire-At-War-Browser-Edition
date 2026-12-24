@@ -36,7 +36,7 @@ class LandAuthority {
     world.onDeath = unit => {
       onDeath?.(unit);
       if (poses.ids.has(unit)) poses.events.push(['die', poses.ids.get(unit), unit.lastDamage || '',
-        Math.round(unit.x * 4), Math.round(unit.y * 4), Math.round(unit.heading * 100)]);
+        Math.round(unit.x * 4), Math.round(unit.y * 4), Math.round(unit.heading * 100), unit.hitBy ?? -1]);
     };
   }
 
@@ -74,7 +74,8 @@ class LandAuthority {
     for (const squad of world.squads) {
       if (squad.dead || squad.arriving || !squad.type) continue;
       const ids = squad.members.map(unit => poses.ids.get(unit)).filter(id => live.has(id));
-      if (ids.length) squads.push([squad.id, squad.type.name, squad.side, ids, squad.abilities.map(abilityState)]);
+      if (ids.length) squads.push([squad.id, squad.type.name, squad.side, ids, squad.abilities.map(abilityState), squad.company ?? null,
+        world.uncountedCompanies.has(squad.company)]);
     }
     const sites = world.sites.map(site => [site.side, site.structure && poses.ids.get(site.structure), production(site.building), site.builtFrom]);
     const queues = world.queues.map(queue => [queue.units.map(production), queue.upgrades.map(production)]);
@@ -83,7 +84,8 @@ class LandAuthority {
       surfaceDone: !!game.orbitalRTS?.landFinished, orbitDone: !!game.orbitalRTS?.spaceFinished,
       motion: { t: world.time, u: units, p: poses.pointsRec(), o: orientation, h: hidden },
       shots: world.shots.filter(shot => shot.w?.proj).map(shot => this.shot(shot)),
-      squads, members, sites, queues, credits: world.credits.slice(), owned: world.owned.map(set => [...set]),
+      squads, members, sites, queues, credits: world.credits.slice(),
+      earned: world.earned.slice(), collected: world.collected.slice(), owned: world.owned.map(set => [...set]),
       ready: world.ready.map(types => types.map(type => type.name)), setup: deployment(game),
       beaten: [...world.beaten], winner: game.tacticalWinner ?? null, finished: !!game.over,
       retreat: game.landRetreat?.active ? { ...game.landRetreat.active } : null
@@ -166,7 +168,7 @@ class LandReplica {
     }
     const active = new Set();
     for (const row of state.squads) {
-      const [id, type, side, ids, abilities] = row;
+      const [id, type, side, ids, abilities, company, uncounted] = row;
       active.add(id);
       let squad = squads.get(id);
       if (!squad || squad.type.name !== type || squad.dead) {
@@ -176,6 +178,10 @@ class LandReplica {
       }
       if (!squad) continue;
       squad.side = side;
+      // Which squads are one company, and which take no population, are the host's to say.
+      squad.company = company ?? undefined;
+      if (uncounted) world.uncountedCompanies.add(squad.company);
+      else world.uncountedCompanies.delete(squad.company);
       abilities.forEach(([enabled, auto, timer, cooldown], index) => {
         if (squad.abilities[index]) Object.assign(squad.abilities[index], { active: enabled, auto, timer, cooldown });
       });
@@ -187,7 +193,14 @@ class LandReplica {
       }
     }
     for (const event of events) {
-      if (event[0] === 'die') poses.event(event, state.motion.t);
+      if (event[0] === 'die') {
+        const unit = poses.byId.get(event[1]);
+        if (unit && !unit.dead) {
+          unit.hitBy = event[6];
+          game.countDeath(unit);
+        }
+        poses.event(event, state.motion.t);
+      }
       else if (event[0] === 'launch') {
         const shot = this.shot(event[1]);
         if (shot?.from) world.onShot?.(shot);
@@ -216,20 +229,32 @@ class LandReplica {
       unit.inside = poses.byId.get(member[8]) || null;
     }
     for (const [id, squad] of squads) if (!active.has(id) && squad.dead) squads.delete(id);
-    const item = row => row && { type: db.type(row[0]), uc: db.type(row[0]), left: row[1], total: row[2], side: row[3], from: squads.get(row[4])?.members[0] };
+    // An item still in the works stays the same object, so what is ordered counts once.
+    const same = (known, row) => known && row && known.type?.name === row[0] && known.side === row[3] && row[1] <= known.left;
+    const item = (row, known) => same(known, row) ? Object.assign(known, { left: row[1], total: row[2] }) : row && { type: db.type(row[0]), uc: db.type(row[0]), left: row[1], total: row[2], side: row[3], from: squads.get(row[4])?.members[0] };
+    const queue = (rows, known) => {
+      let from = 0;
+      return rows.map(row => {
+        const index = known.findIndex((entry, place) => place >= from && same(entry, row));
+        if (index >= 0) from = index + 1;
+        return item(row, known[index]);
+      });
+    };
     state.sites.forEach(([side, structure, building], index) => {
       const site = world.sites[index];
       if (!site) return;
       site.side = side;
       site.structure = poses.byId.get(structure) || null;
       if (site.structure) site.structure.site = site;
-      site.building = item(building);
+      site.building = item(building, site.building);
     });
     state.credits.forEach((credits, side) => {
       world.credits[side] = credits;
       world.ready[side] = state.ready[side].map(type => db.type(type)).filter(Boolean);
-      world.queues[side].units = state.queues[side][0].map(item);
-      world.queues[side].upgrades = state.queues[side][1].map(item);
+      world.earned[side] = state.earned[side];
+      world.collected[side] = state.collected[side];
+      world.queues[side].units = queue(state.queues[side][0], world.queues[side].units);
+      world.queues[side].upgrades = queue(state.queues[side][1], world.queues[side].upgrades);
       for (const name of state.owned[side]) world.owned[side].add(name);
     });
     if (game.setupPhase) {
