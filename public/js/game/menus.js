@@ -937,7 +937,7 @@ export class Menus {
         await refresh();
         list.select(id);
       } catch (e) {
-        this.game.message(e.message, 'bad');
+        this.notify(e.message);
       }
     };
     this.extra(dlg, 'IDC_LOAD_CANCEL_BUTTON', 'Import', c.x + c.w - 310 * dlg.kx, 38, 150 * dlg.kx, () => file.click());
