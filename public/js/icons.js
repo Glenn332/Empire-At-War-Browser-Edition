@@ -334,34 +334,46 @@ export function sampleLayer(image, r, x, y, w, h, tint) {
   return { canvas, x: x0, y: y0 };
 }
 
-// Along one axis, the output pixels from the first to (not including) the second returned number have their centre
-// inside the box q..q+size (the centres rise by one, so they are contiguous). None gives from >= to.
-function covered(count, p0, q, size) {
-  const inside = p => p0 + p + 0.5 >= q && p0 + p + 0.5 < q + size;
-  let from = 0;
-  while (from < count && !inside(from)) from++;
-  let to = from;
-  while (to < count && inside(to)) to++;
-  return [from, to];
-}
-
-// For each of those pixels' k samples: the offsets of the two texels it falls between (wrapped at `limit`, times
-// `stride`) and the fraction between them, at index (p - from) * k + s. Only called when both axes cover a pixel.
-function taps(from, to, k, p0, q, start, scale, limit, stride) {
-  const at = new Int32Array((to - from) * k * 2),
-    frac = new Float64Array((to - from) * k);
-  for (let p = from; p < to; p++) {
-    const c = p0 + p + 0.5;
-    for (let s = 0; s < k; s++) {
-      const t = start + (c - q + ((s + 0.5) / k - 0.5)) * scale - 0.5,
-        f = Math.floor(t),
-        u = (p - from) * k + s;
-      frac[u] = t - f;
-      at[2 * u] = (((f % limit) + limit) % limit) * stride;
-      at[2 * u + 1] = ((((f + 1) % limit) + limit) % limit) * stride;
+// Fills a piece-sized RGBA buffer from the decoded atlas pixels, multiplying RGB by rgb (0-255) and keeping alpha.
+// Out-of-bounds pixels stay transparent (0). Never touches a 2D canvas, avoiding GPU readbacks.
+function fillTintedPiece(dst, r, rgb) {
+  const src = pixels.data,
+    W = pixels.width,
+    H = pixels.height,
+    kr = Math.max(0, rgb[0]) / 255,
+    kg = Math.max(0, rgb[1]) / 255,
+    kb = Math.max(0, rgb[2]) / 255,
+    x0 = Math.max(0, -r.x),
+    x1 = Math.min(r.w, W - r.x),
+    y0 = Math.max(0, -r.y),
+    y1 = Math.min(r.h, H - r.y);
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0, i = ((r.y + y) * W + r.x + x) * 4, o = (y * r.w + x) * 4; x < x1; x++, i += 4, o += 4) {
+      dst[o] = src[i] * kr;
+      dst[o + 1] = src[i + 1] * kg;
+      dst[o + 2] = src[i + 2] * kb;
+      dst[o + 3] = src[i + 3];
     }
   }
-  return { at, frac };
+}
+
+// An atlas piece at its own size, each colour times rgb (0-255), alpha kept. Reads the decoded atlas pixels in CPU
+// memory instead of drawImage + getImageData, avoiding synchronous GPU readback stalls.
+export function tintedPiece(r, rgb) {
+  if (!r || !pixels || !(r.w > 0) || !(r.h > 0)) return null;
+  const out = new ImageData(r.w, r.h);
+  fillTintedPiece(out.data, r, rgb);
+  const cv = document.createElement('canvas');
+  cv.width = r.w;
+  cv.height = r.h;
+  cv.getContext('2d').putImageData(out, 0, 0);
+  return cv;
+}
+
+// Same tinted atlas piece encoded directly as a data URL without a canvas readback (toDataURL).
+export function tintedPieceUrl(r, rgb) {
+  if (!r || !pixels || !(r.w > 0) || !(r.h > 0)) return '';
+  return pixelsUrl(r.w, r.h, (bytes, at) => fillTintedPiece(new Uint8ClampedArray(bytes.buffer, at, r.w * r.h * 4), r, rgb));
 }
 
 // Tints what a canvas holds the way the engine tints a texture: each pixel's colour times the tint (0-255 per channel),
