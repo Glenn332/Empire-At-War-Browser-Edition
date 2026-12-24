@@ -74,7 +74,9 @@ export function loadSaved(id) {
   try {
     sessionStorage.setItem('swr-load', id);
   } catch {}
-  leaveTo(location.pathname);
+  // a story battle runs in a frame over its galaxy: the save replaces both, or its result would go to that galaxy
+  const top = window.top || window;
+  leaveTo(top.location.pathname, top);
 }
 
 export function toMainMenu() {

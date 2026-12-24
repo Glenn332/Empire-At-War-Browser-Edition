@@ -4,7 +4,7 @@ import { expansion } from '../edition.js';
 import { topUpGalacticCredits, battlePopulationFree } from './cheats.js';
 import { refreshModEffects } from '../d3d9/material.js';
 import { ridesFlagship } from './campaignbattle.js';
-import { readLinkedTactical, tacticalMapLoad, takeStoryMap } from './linktactical.js';
+import { readLinkedTactical, tacticalMapLoad, takeStoryMap, finishLoadedTactical } from './linktactical.js';
 import { switchTarget } from './switchsides.js';
 import { applyCampaignSettings, applyGroundAutoResolve } from './campaignsettings.js';
 import { loadBlackMarket, completePurchase } from './blackmarket.js';
@@ -3577,6 +3577,10 @@ export class GalacticGame {
 
   applyResult(r) {
     if (r.mode === 'orbital') return this.applyOrbitalResult(r);
+    if (r.linked) {
+      for (const record of r.storyDelayed || []) this.story?.queueDelayed(record);
+      return finishLoadedTactical(this, r);
+    }
     takeBattleGlobalValues(this.story, r.globalValues);
     takeBattlePowers(this.galaxy.players, r.powers);
     replayGalaxyRewards(this.story, r.galaxyRewards);

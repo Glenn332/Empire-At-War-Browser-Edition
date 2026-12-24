@@ -4,7 +4,7 @@ import { cheatsAllowed, applyBattlePopulation } from './cheats.js';
 import { TacticalMarker } from './tacticalobjects.js';
 import { colorizes } from './teamcolor.js';
 import { setTacticalRules } from './tacticalrules.js';
-import { linkedParent, reportLinkedVictory, authoredMapOwner, ensureMissionPlayers, missionMapActor, alliedTeam } from './linktactical.js';
+import { linkedParent, linkedRecord, reportLinkedVictory, authoredMapOwner, ensureMissionPlayers, missionMapActor, alliedTeam } from './linktactical.js';
 import { mpBattleParent } from './galacticmpbattle.js';
 
 import * as THREE from 'three';
@@ -5326,6 +5326,7 @@ export class LandGame {
       return;
     }
     if (this.tacticalStory) cb.galaxy.storyFlags = this.tacticalStory.flags.snapshot();
+    const linked = linkedRecord(cb);
     stageStart({
       mode: 'galactic',
       players: [],
@@ -5333,7 +5334,7 @@ export class LandGame {
       campaign: cb.campaignName,
       ...(cb.difficulty ? { difficulty: cb.difficulty } : {}),
       restore: cb.galaxy,
-      result: this.campaignOutcome && { ...this.campaignOutcome, storyDelayed: this.storyDelayed || [] }
+      result: this.campaignOutcome && { ...this.campaignOutcome, storyDelayed: this.storyDelayed || [], ...(linked ? { linked } : {}) }
     });
   }
 
