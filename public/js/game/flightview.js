@@ -140,7 +140,7 @@ export class FlightSight {
   }
 
   target() {
-    const { target, gun2, guns } = this.shooter;
+    const { target, armedLaunchers: gun2, armedGuns: guns } = this.shooter;
     if (!target || target.dead) return undefined;
     return {
       ...this.screenOf(target.x, target.y, target.z || 0),

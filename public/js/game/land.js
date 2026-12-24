@@ -7216,6 +7216,23 @@ export class LandWorld {
     return false;
   }
 
+  // A hardpoint's own turret turns to `rel` (from where it rests) and lifts its barrels to `rise`, at its own speed.
+  turnGunTurret(T, rel, rise, dt) {
+    const want = Math.max(-T.extent / 2, Math.min(T.extent / 2, rel)),
+      step = T.speed * dt;
+    let d = want - T.yaw;
+    d = Math.atan2(Math.sin(d), Math.cos(d));
+    T.yaw += Math.abs(d) <= step ? d : Math.sign(d) * step;
+    if (T.bone && T.base) T.bone.quaternion.copy(T.base).multiply(_q.setFromAxisAngle(_Z, T.yaw));
+    if (!T.barrel) return;
+    const lift = Math.max(-T.lift, Math.min(T.lift, rise)),
+      dp = lift - T.pitch;
+    T.pitch += Math.abs(dp) <= step ? dp : Math.sign(dp) * step;
+    T.barrel.quaternion
+      .copy(T.barrelBase)
+      .multiply(_q.setFromAxisAngle(T.pitchAxis === 1 ? _Y : T.pitchAxis === 0 ? _X : _Z, T.pitch * T.pitchSign));
+  }
+
   fireGuns(u, dt) {
     if (this.aiSuspended || this.calmSides?.has(u.side)) return;
     if (this.shooter && !this.shooter.manned(u)) return;
@@ -7282,26 +7299,16 @@ export class LandWorld {
         }
         const T = g.turret;
         if (T) {
-          const want = Math.max(-T.extent / 2, Math.min(T.extent / 2, rel)),
-            step = T.speed * dt;
-          let d = want - T.yaw;
-          d = Math.atan2(Math.sin(d), Math.cos(d));
-          T.yaw += Math.abs(d) <= step ? d : Math.sign(d) * step;
-          if (T.bone && T.base) T.bone.quaternion.copy(T.base).multiply(_q.setFromAxisAngle(_Z, T.yaw));
+          let rise = 0;
           if (T.barrel) {
             const D = Math.hypot(t.x - u.x, t.y - u.y);
-            let rise = Math.atan2(t.z + t.aimZ - (u.z + u.aimZ), D);
+            rise = Math.atan2(t.z + t.aimZ - (u.z + u.aimZ), D);
             if (lobOf(g) > 0) {
               const L = lob(g, D, t.z + t.aimZ - (u.z + u.aimZ));
               if (L) rise = L.angle;
             }
-            const want = Math.max(-T.lift, Math.min(T.lift, rise)),
-              dp = want - T.pitch;
-            T.pitch += Math.abs(dp) <= step ? dp : Math.sign(dp) * step;
-            T.barrel.quaternion
-              .copy(T.barrelBase)
-              .multiply(_q.setFromAxisAngle(T.pitchAxis === 1 ? _Y : T.pitchAxis === 0 ? _X : _Z, T.pitch * T.pitchSign));
           }
+          this.turnGunTurret(T, rel, rise, dt);
           let off = rel - T.yaw;
           off = Math.atan2(Math.sin(off), Math.cos(off));
           if (Math.abs(off) > Math.max(0.12, Math.min(g.cone / 2, 0.3))) {

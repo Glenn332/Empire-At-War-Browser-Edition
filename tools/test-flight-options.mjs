@@ -16,7 +16,7 @@ const STEP = 1 / 30;
 
 // ---- off until a mode asks ----
 const plain = new ControlRules().values;
-for (const name of ['Gun_Heat', 'Linked_Shot', 'Ion_Shot', 'Wing_Orders', 'Ride_Arrival', 'Turn_Strain']) assert.equal(plain[name], 0, name);
+for (const name of ['Gun_Heat', 'Linked_Shot', 'Ion_Shot', 'Wing_Orders', 'Ride_Arrival', 'Turn_Strain', 'Self_Aimed_Guns', 'Ion_Fire_Rate', 'Weapon_Choice']) assert.equal(plain[name], 0, name);
 assert(plain.Power_Split === 1 && plain.Countermeasures === 1 && RULES.Ending_Time[0] === 2.6);
 
 // ---- heat ----
