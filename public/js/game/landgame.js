@@ -180,6 +180,7 @@ import { openDialog } from './dialogs.js';
 import { showLoadScreen, endLoadScreen, showLoadWait } from './loadscreen.js';
 import { showSplash, hideSplash } from '../splash.js';
 import { pressed, held, groupKey, bothButtonsRotate, keysOf, keyName, edgePan, mouseBind, scrollScale, fastScrollFactor } from './keybinds.js';
+import trap from '../pointertrap.js';
 import { drawGroupBadge } from './controlgroups.js';
 import { beaconType } from './beacons.js';
 import { SpectatorView } from './spectator.js';
@@ -3863,9 +3864,10 @@ export class LandGame {
       let f = steer ? 0 : (held(k, 'SCROLL_UP') ? 1 : 0) - (held(k, 'SCROLL_DOWN') ? 1 : 0);
       let r = steer ? 0 : (held(k, 'SCROLL_RIGHT') ? 1 : 0) - (held(k, 'SCROLL_LEFT') ? 1 : 0);
       // the cursor pushed against the window edge pans too, the way it does in space and on the galaxy map;
-      // the edges count over the HUD as well, since the bottom bar covers the battle canvas there
+      // the edges count over the HUD as well, since the bottom bar covers the battle canvas there.
+      // Under another pointer lock the mouse position stands still; the fullscreen capture moves it itself (trap).
       const m = this.ui.mouse;
-      if (!steer && edgePan() && m.moved && !m.gone && !m.buttons && !this.track?.on && !this.chase?.on && !document.pointerLockElement && document.hasFocus()) {
+      if (!steer && edgePan() && m.moved && !m.gone && !m.buttons && !this.track?.on && !this.chase?.on && (!document.pointerLockElement || trap.locked) && document.hasFocus()) {
         const edge = 6;
         if (m.x < edge) r -= 1;
         else if (m.x > innerWidth - edge) r += 1;
