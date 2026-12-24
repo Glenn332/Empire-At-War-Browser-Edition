@@ -973,7 +973,7 @@ export const OBJECTS = [
       ['Get_Area()', 'The edges of the battle as `Left`, `Right`, `Bottom` and `Top`.'],
       ['Clear_Map(options)', 'Removes everything the map and the sides placed, except nebulas, ion storms and asteroid fields. With `Scenery = false` those go too. Nobody loses by it. Call it in `On_Battle_Start`.'],
       ['Prepare(types)', 'Loads unit types ahead, so the first one does not arrive late.'],
-      ['Bring_In(type, player, position, options)', 'Brings in a ship or squadron and returns it. Options: `Facing` in degrees, `Craft`, how many fly in a squadron, `Strength`, a share of its own hull, hardpoints and shield, and for ships `Health`, `Shield`, `Speed` and `Turning` (shares of its own), `Height`, `Invulnerable`, `Targetable`, `Least_Hull` (the share of its hull weapons cannot take), `Damage_To_Ships` and `Damage_To_Craft` (shares of its usual damage), `Reach` (how far its guns shoot, up to 30000, with `Reach_Guns`, words in the names of the shots it counts for), `Launches` for its own squadrons, `Jump = false` to skip hyperspace, `Points` for destroying it (each craft of a squadron), `Pilot`, the number of the computer pilot who flies it (`Control.Get_Pilots`), and `On_Board = false` for craft that are nobody on your `<Score_Screen>`. A ship takes orders from the script alone.'],
+      ['Bring_In(type, player, position, options)', 'Brings in a ship or squadron and returns it. Options: `Facing` in degrees, `Craft`, how many fly in a squadron, `Strength`, a share of its own hull, hardpoints and shield, and for ships `Health`, `Shield`, `Speed` and `Turning` (shares of its own), `Height`, `Invulnerable`, `Targetable`, `Least_Hull` (the share of its hull weapons cannot take), `Damage_To_Ships` and `Damage_To_Craft` (shares of its usual damage), `Reach` (how far its guns shoot, up to 30000, with `Reach_Guns`, words in the names of the shots it counts for), `Launches` for its own squadrons, `As_Ship = true` for a type that is a ship but flies the way fighters do, as the corvettes of some mods, so that it takes the orders below, `Jump = false` to skip hyperspace, `Points` for destroying it (each craft of a squadron), `Pilot`, the number of the computer pilot who flies it (`Control.Get_Pilots`), and `On_Board = false` for craft that are nobody on your `<Score_Screen>`. A ship takes orders from the script alone.'],
       ['Set_Craft(player, types)', 'The squadrons the player\'s side is sent, in place of those of its fleet.'],
       ['Set_Arrival(player, position, facing, spread, height)', 'Where those squadrons come in, how far apart, and how high. Without a height they come in at their usual one.'],
       ['Fly(ship, position, height, speed, options)', 'Flies a ship it brought in straight to a place, and up or down to a height on the way. The ship steers around nothing, keeps firing, and stops there. Without a speed it goes as fast as it can. With `Steer = true` it flies round the hulls in its way, climbs and dives as well, leans up to `Lean` degrees into its turns, and flies on past the place, so give it the next one in time. `Duels` is a table for ships that pass each other: a ship slows to the share `Pace` of its speed and leans `Lean` degrees toward an enemy that has `Duels` too and is nearer than `Reach`, for `Least` to `Most` seconds, and then not again for `Rest` seconds.'],
@@ -993,7 +993,8 @@ export const OBJECTS = [
       ['Get_Hull_Size(type)', 'The `Length`, `Width` and `Height` of a ship type and how high its `Middle` is, or nil until its model is loaded.'],
       ['Get_Scenery()', 'What stands about the battlefield, as a list of boxes with `X`, `Y`, `Z` (the middle), `Length`, `Width`, `Height` and `Kind` ("Scenery" or "Asteroids"), for a script that lays courses round it.'],
       ['Count_Hardpoints(ship, word)', 'The hardpoints of a ship whose `Type` has a word, such as "FIGHTER_BAY": how many are `Working` and how many there are in `All`.'],
-      ['Get_Size(type)', 'How many craft a squadron type has.']
+      ['Get_Size(type)', 'How many craft a squadron type has.'],
+      ['Get_Roster(player)', 'What the faction of a player can field in the game that runs, for a mode that is played on games it has no list for. `Faction` is its name on screen. `Builds` is a list, the cheapest first, of all that its space stations build at any level, each with `Type`, `Name`, `Cost` and `Kind`: "Fighter", "Bomber", "Corvette", "Frigate", "Capital" or "Super". Its highest station comes last, with the `Kind` "Station". Heroes are left out. Where the stations build no fighters, all squadrons of the faction are in the list.']
     ]
   },
   {
@@ -1324,7 +1325,7 @@ export const SEAT_WORDS = {
   Building: 'a building to fire from',
   Fighter: 'fighters and bombers',
   Warship: 'warships',
-  Ship_Hangar: 'landing inside a ship',
+  Ship_Hangar: 'landing inside a ship; without it the large ships have no hangar openings in their hulls',
   Boarding: 'going further into the ship'
 };
 
