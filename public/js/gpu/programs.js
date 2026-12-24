@@ -298,12 +298,19 @@ fn rock(p: vec3f) -> f32 {
 }`);
     return L.join('');
   }
+  // A cut-out pixel leaves before the shadows and lights: discard alone still runs the rest of the shader. WGSL allows no
+  // textureSample after the return, so every texture is read above it; a reflection's lookup needs the lit normal.
+  const cut = 'if (base.a * D.opacity <= D.alphaRef) { discard; return vec4f(0.0); }',
+    cutEarly = on('ALPHA') && !on('REFLECT');
   L.push(`
   var n = normalize(v.vNormal);
   var gloss = 0.25;
   ${
     on('BUMP') || on('SPECGLOW') || on('REFLECT') ? 'let nt = textureSample(normalT, normalS, v.vUv);' : ''
   }
+  ${on('SPECGLOW') || on('GLOSSMAP') ? 'let st = textureSample(glossT, glossS, v.vUv);' : ''}
+  ${on('FOW_DIM') ? 'var seen = 1.0;\n  if (P.fowSide > 0.0) { seen = mix(0.3, 1.0, textureSample(fowMap, fowS, v.vWorldPos.xy / P.fowSide).r); }' : ''}
+  ${cutEarly ? cut : ''}
   ${
     on('BUMP')
       ? `let tn = nt.xyz * 2.0 - 1.0;
@@ -312,7 +319,7 @@ fn rock(p: vec3f) -> f32 {
       : ''
   }
   ${on('GLOSS') ? 'gloss = base.a;' : ''}
-  ${on('GLOSSMAP') ? 'gloss = textureSample(glossT, glossS, v.vUv).r;' : ''}
+  ${on('GLOSSMAP') ? 'gloss = st.r;' : ''}
   ${
     on('DETAIL')
       ? `{
@@ -350,8 +357,7 @@ fn rock(p: vec3f) -> f32 {
     on('NATIVE_MESH_GLOSS_EMISSIVE')
       ? 'var col = albedo * D.emissive * 2.0;'
       : on('SPECGLOW')
-        ? `let st = textureSample(glossT, glossS, v.vUv);
-  let sh = pow(max(dot(n, normalize(P.sunDir + vv)), 1e-4), st.a * 32.0) * sun;
+        ? `let sh = pow(max(dot(n, normalize(P.sunDir + vv)), 1e-4), st.a * 32.0) * sun;
   var col = albedo * D.diffuse * light * ls.rgb + P.sunSpecular * st.rgb * sh + D.emissive * nt.a;`
         : 'var col = albedo * (2.0 * D.emissive + D.diffuse * light * ls.rgb) + D.specular * P.sunSpecular * sp * gloss;'
   }
@@ -360,10 +366,11 @@ fn rock(p: vec3f) -> f32 {
   col = tinted(col, v.vTint);
   if (D.ghost > 0.5 && glMod(floor(fc.x) + floor(fc.y), 2.0) < 1.0) { discard; }
   if (D.dissolve > 0.0 && bayer4(fc) < D.dissolve) { discard; }
-  ${on('FOW_DIM') ? 'if (P.fowSide > 0.0) { col *= mix(0.3, 1.0, textureSample(fowMap, fowS, v.vWorldPos.xy / P.fowSide).r); }' : ''}
+  ${on('FOW_DIM') ? 'col *= seen;' : ''}
   col = mix(P.fogTint, col, haze(v.vWorldPos));
   if (mapShadow) { col *= mix(P.shadowTint, vec3f(1.0), shadowLit); }
-  ${on('ALPHA') ? 'if (base.a * D.opacity <= D.alphaRef) { discard; }\n  return vec4f(col, base.a * D.opacity * ls.a);' : 'return vec4f(col, D.opacity * ls.a);'}
+  ${on('ALPHA') && !cutEarly ? cut : ''}
+  return vec4f(col, ${on('ALPHA') ? 'base.a * ' : ''}D.opacity * ls.a);
 }`);
   return L.join('');
 }
