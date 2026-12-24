@@ -20,6 +20,8 @@ export const FLIGHT_ACTIONS = {
   Drift: ['Space', 'Drift'],
   Fire: ['Fire', 'Fire guns'],
   Second_Weapon: ['Second_Weapon', 'Second weapon'],
+  Switch_Guns: ['KeyZ', 'Switch guns'],
+  Switch_Launcher: ['KeyN', 'Switch launcher'],
   Countermeasures: ['KeyX', 'Countermeasures'],
   Target_Ahead: ['KeyT', 'Target at the reticle'],
   Next_Enemy: ['Tab', 'Next enemy'],

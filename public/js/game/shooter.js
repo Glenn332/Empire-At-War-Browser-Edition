@@ -5049,7 +5049,7 @@ export class Shooter {
       lead.pilot = A;
       this.pitch = 0.15;
       if (lead.handling)
-        this.note(`${this.nameOf(lead.type)}: mouse to fly, A D roll, Q E turn, W S throttle, ${this.keyText('SHOOTER_SPRINT')} boost, ${this.keyText('SHOOTER_ENTER')} to set down`);
+        this.note(`${this.nameOf(lead.type)}: mouse to fly, A D roll, Q E turn, W S throttle, ${this.keyText('SHOOTER_SPRINT')} boost, ${lead.handling.pit?.switchHint || ''}${this.keyText('SHOOTER_ENTER')} to set down`);
       else this.note(
         `${this.nameOf(lead.type)}: mouse to steer and climb, W S speed, ${this.keyText('SHOOTER_SPRINT')} boost, ${this.keyText('SHOOTER_DODGE')} barrel roll, ${this.keyText('SHOOTER_JUMP')} ${this.keyText('SHOOTER_CROUCH')} up and down, ${this.keyText('SHOOTER_ENTER')} to get out`
       );

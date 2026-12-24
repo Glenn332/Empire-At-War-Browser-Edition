@@ -1825,6 +1825,8 @@ export class Unit {
             yaw: 0,
             rate: (this.type.num('Turret_Rotate_Speed', 3) || 3) * LOGIC_FPS * DEG,
             limit: (Math.min(360, this.type.num('Turret_Rotate_Extent_Degrees', 360)) * DEG) / 2,
+            // the player's turret in a fighter: it is drawn where it is held
+            held: false,
             ref: hp
           };
           break;

@@ -20,6 +20,7 @@ import { ControlScreens, ScreenSender, takeScreens } from '../public/js/game/con
   assert.deepEqual([values.Heal_Delay, values.Heal_Rate, values.Post_Heal_Rate, values.Fire_Time, values.Cooling], [5, 0.05, 0.12, 3.5, 0.55]);
   assert.deepEqual([values.Rockets, values.Rocket_Reload, values.Rocket_Refill, values.Grenades, values.Grenade_Refill], [6, 3, 2.5, 2, 6]);
   assert.deepEqual([values.Sprint_Speed, values.Aim_Speed, values.Hip_Speed, values.Dodge_Delay], [1.7, 0.55, 0.9, 1.4]);
+  assert.deepEqual([values.Self_Aimed_Guns, values.Ion_Fire_Rate, values.Weapon_Choice], [1, 1, 1], 'a fighter over land has them too');
   assert.deepEqual([points.Soldier, points.Vehicle, points.Capture], [100, 250, 200]);
   assert.equal(world.controlRules.closed.size, 0);
 }
@@ -35,6 +36,7 @@ import { ControlScreens, ScreenSender, takeScreens } from '../public/js/game/con
   const { values, points } = host.world.controlRules;
   assert.deepEqual([values.Respawn_Delay, values.Fighter_Damage_Taken, values.Ship_Damage_Taken, values.Dogfight_Damage_Taken], [3.8, 0.45, 0.7, 2]);
   assert.deepEqual([values.Boost_Speed, values.Boost_Drain, values.Boost_Refill], [1.75, 0.34, 0.13]);
+  assert.deepEqual([values.Self_Aimed_Guns, values.Ion_Fire_Rate, values.Weapon_Choice], [1, 1, 1]);
   assert.deepEqual([values.Countermeasure_Delay, values.Volley_Delay, values.Leave_Area_Time], [16, 22, 10]);
   assert.deepEqual(['FIGHTER', 'BOMBER', 'CAPITAL', 'SUPER', 'STRUCTURE', undefined].map(size => host.world.controlRules.pointsOfClass(size)), [100, 120, 1200, 3000, 800, 100]);
   assert.equal(points.Corvette, 300);

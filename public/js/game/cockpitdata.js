@@ -34,7 +34,7 @@ function meeting(shooter, eye, gun, target) {
 const eyeOf = ({ cockpit, me }) => (cockpit?.isInside ? cockpit.eye : { x: me.x, y: me.y, z: me.z || 0 });
 
 function targetState(shooter, book) {
-  const { me, target, guns, gun2 } = shooter,
+  const { me, target, armedGuns: guns, armedLaunchers: gun2 } = shooter,
     eye = eyeOf(shooter),
     seen = target.view || target;
   shooter.fromEuler(seen.heading || 0, seen.pitch || 0, seen.roll || 0, _axes);
@@ -59,8 +59,8 @@ function targetState(shooter, book) {
 }
 
 function weaponState(shooter) {
-  const { gun2, ammo, ammoMax, lockT, locked, control, repairShips } = shooter;
-  const [weapon] = gun2;
+  const { armedLaunchers, ammo, ammoMax, lockT, locked, control, repairShips } = shooter,
+    [weapon] = armedLaunchers;
   if (!weapon) return undefined;
   return {
     Kind: weapon.bomb ? 'Bomb' : weapon.homing ? 'Missile' : 'Rocket',
@@ -112,11 +112,11 @@ export function flightState(shooter, book) {
     Hull: share(me.health, me.maxHealth),
     Shield: share(me.shield, me.maxShield),
     Has_Shield: me.maxShield > 0,
-    Gun_Charge: share(shooter.energy, 1),
+    Gun_Charge: share(shooter.gunCharge, 1),
     Can_Fire: shooter.gunsReady,
     Gun_Heat: heatState(shooter),
     Strong_Shot: strongShotState(shooter),
-    Gun_Range: shooter.guns[0]?.range || 0,
+    Gun_Range: shooter.armedGuns[0]?.range || 0,
     Weapon: weaponState(shooter),
     Wingmen: Math.max(0, (sq?.fighters.length || 1) - 1) + (shooter.director?.playerFlight?.()?.members.length || 0),
     Wingmen_Attack: shooter.control.Wing_Orders ? shooter.wingOrders.order === 'Attack' : shooter.wingMode === 'attack',

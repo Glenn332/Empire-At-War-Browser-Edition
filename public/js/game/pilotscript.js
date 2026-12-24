@@ -51,7 +51,7 @@ function sFoilsOf(craft) {
 
 // What the pilot does now; only Is_Flying and Pauses without a craft.
 export function pilotState(shooter, watch, wrap) {
-  const { me, ent, target, wingOrders, alternate, gun2 } = shooter,
+  const { me, ent, target, wingOrders, alternate, armedLaunchers } = shooter,
     state = { Is_Flying: shooter.state === 'fly' && !!me && !me.dead, Is_In_Scene: shooter.scenes.isOn, Has_Pad: shooter.pad.active, Pauses: watch.pauses, Shots: shooter.stats.shots, Hits: shooter.stats.hits, On_Target: watch.onTarget };
   if (!state.Is_Flying) return state;
   return {
@@ -71,7 +71,7 @@ export function pilotState(shooter, watch, wrap) {
     Target: target && !target.dead ? wrap(target.squad || target) : undefined,
     Hardpoint: target && !target.dead && shooter.sub >= 0 ? shooter.sub + 1 : undefined,
     Is_Locked: !!shooter.locked,
-    Weapon: gun2.length ? { Left: Math.floor(shooter.ammo), Most: shooter.ammoMax, Fired: watch.weaponsFired, Needs_Lock: !!gun2[0].homing && shooter.needsLock(gun2[0]) } : undefined,
+    Weapon: armedLaunchers.length ? { Left: Math.floor(shooter.ammo), Most: shooter.ammoMax, Fired: watch.weaponsFired, Needs_Lock: !!armedLaunchers[0].homing && shooter.needsLock(armedLaunchers[0]) } : undefined,
     Strong_Shot: alternate.kind,
     Strong_Shots: watch.strongShots,
     Wingmen: Object.values(matesOf(shooter)).flat().length,

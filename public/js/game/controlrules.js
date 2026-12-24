@@ -96,6 +96,11 @@ export const RULES = {
   Shot_Delay: [5, 0.5, 600],
   Shot_Charge: [1.2, 0, 10],
   Shot_Least_Charge: [0.35, 0, 1],
+  // switches: turrets and rear guns that aim and fire by themselves, ion guns at the rate and damage of their hardpoint,
+  // and picking between the kinds of guns and launchers of a craft (fighterguns.js); all from the next craft on
+  Self_Aimed_Guns: [0, 0, 1],
+  Ion_Fire_Rate: [0, 0, 1],
+  Weapon_Choice: [0, 0, 1],
   // switches: orders and formations for wingmen (wingorders.js), power to split, countermeasures, and riding along in a
   // craft that arrives from hyperspace (flightscene.js)
   Wing_Orders: [0, 0, 1],

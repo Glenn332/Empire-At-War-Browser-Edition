@@ -64,13 +64,19 @@ local SPACE_RULES = {
 	Detonators = 2
 }
 
--- A fighter can fly over the land battle too, so its boost and countermeasures belong to both. Drain
+-- A fighter can fly over the land battle too, so its boost, countermeasures and guns belong to both. Drain
 -- and refill are shares of the boost meter a second.
 local FLIGHT_RULES = {
 	Boost_Speed = 1.75,
 	Boost_Drain = 0.34,
 	Boost_Refill = 0.13,
-	Countermeasure_Delay = 16
+	Countermeasure_Delay = 16,
+
+	-- Turrets and rear guns aim and fire by themselves, ion guns keep the fire rate of their hardpoint, and Z and N pick
+	-- which guns and launchers fire. 0 puts every gun on the trigger, as fast as lasers.
+	Self_Aimed_Guns = 1,
+	Ion_Fire_Rate = 1,
+	Weapon_Choice = 1
 }
 
 -- The points of a hero (Set_Hero_Rules) are counted from these.

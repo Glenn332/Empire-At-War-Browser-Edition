@@ -15,7 +15,8 @@ import { addStatus, refreshMods } from './abilities.js';
 import { fireSound } from './weaponswap.js';
 import { iconUrl } from '../icons.js';
 import { ArcView } from './directview.js';
-import { modeAllows } from './firemodes.js';
+import { modeAllows, modeDelay } from './firemodes.js';
+import { SelfAimedGuns, gunKind, isIonCannon, launcherKind, nextKind, rechargeTime, selfAimedHardpoints } from './fighterguns.js';
 import { activeLoadScreen } from './loadscreen.js';
 import { SpaceDirector, isDecor, spinTime } from './spacefleet.js';
 import { MENU_CSS, buildDeploy, refreshDeploy, drawMap, showEnd as endScreen } from './spacemenus.js';
@@ -41,7 +42,8 @@ import { Crews } from './crews.js';
 
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-// Lasers fire this many times faster than the data cycle, each bolt doing that share of the damage.
+// Lasers fire this many times faster than the data cycle, each bolt doing that share of the damage. Ion cannons keep
+// their own pulses, recharge and damage in a mode with the rule Ion_Fire_Rate.
 const RAPID = 5;
 const DOGFIGHT = 4;
 const ENERGY = { secs: 6, fill: 0.3, wait: 1.25 };
@@ -93,11 +95,14 @@ const WSLOT = [
 ];
 const PADC = { dead: 0.14, trigger: 0.35, slow: 0.55, cone: 5 * DEG, reach: 1600, look: 2.6, lift: 1.7, assist: 1.7, tap: 350, step: 0.6, rearm: 0.3 };
 const BTN = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, VIEW: 8, MENU: 9, LS: 10, RS: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
+const FIRE_TEXT = 'Fire guns',
+  SWITCH_TEXT = 'Switch guns / launcher';
 const PAD_HELP = {
   fighter: [
     ['Right stick', 'Pitch and yaw (slows near enemies)'],
     ['Left stick', 'Throttle and roll'],
-    ['RT / LT', 'Lasers / missile, torpedo or bomb'],
+    ['RT / LT', 'Guns / missile, torpedo or bomb'],
+    ['View + X / Y', SWITCH_TEXT],
     ['A (hold)', 'Boost'],
     ['B (hold)', 'Drift'],
     ['X', 'Countermeasures'],
@@ -417,8 +422,9 @@ const HELP = {
     ['W / S', 'Throttle'],
     ['Shift', 'Boost'],
     ['Space (hold)', 'Drift: cut the engines and slide while turning hard'],
-    ['Left button', 'Fire lasers'],
+    ['Left button', FIRE_TEXT],
     ['Right button', 'Missile, torpedo or bomb'],
+    ['Z / N', SWITCH_TEXT],
     ['T / middle button', 'Target at the reticle'],
     ['Tab / R', 'Next enemy (fighters on you first) / your attacker'],
     ['V', 'Next subsystem of the target'],
@@ -635,6 +641,10 @@ export class SpaceShooter {
     this.ammo = 0;
     this.ammoMax = 0;
     this.ammoT = 0;
+    // the kinds of gun and launcher the pilot chose (null: every kind), and the guns that aim themselves
+    this.gunChoice = null;
+    this.launcherChoice = null;
+    this.selfAimed = null;
     this.cm = 0;
     this.wingMode = 'form';
     this.wingOut = { x: 0, y: 0, z: 0, v: 0, k: 1, fire: null };
@@ -1415,6 +1425,8 @@ export class SpaceShooter {
       if (k === 'T') return this.targetAtReticle(false);
       if (k === 'V') return this.cycleSub(1);
       if (k === 'X') return this.countermeasure();
+      if (k === 'Z') return this.switchGuns();
+      if (k === 'N') return this.switchLauncher();
       if (k === 'G') return this.toggleWing();
       if (this.cockpit && pressed({ code }, 'DIRECT_VIEW')) return this.cockpit.toggle();
       if (k === 'B') {
@@ -2522,6 +2534,8 @@ export class SpaceShooter {
       if (!e.dead) e.setOrder({ kind: 'idle', now: true });
     }
     this.lastPos = { x: u.x, y: u.y };
+    this.selfAimed?.release();
+    this.selfAimed = null;
     this.me = null;
     this.ent = null;
     this.sq = null;
@@ -3188,6 +3202,10 @@ export class SpaceShooter {
     const u = this.me;
     this.guns = [];
     this.gun2 = [];
+    this.gunChoice = null;
+    this.launcherChoice = null;
+    // (without these rules only the shots of a gun make it an ion gun, as for its heat)
+    const knowsIon = !!(this.control.Ion_Fire_Rate || this.control.Weapon_Choice);
     const add = g => (g.primary ? this.guns : this.gun2).push(g);
     const ws = u.weapons || [];
     for (const w of ws) {
@@ -3210,11 +3228,21 @@ export class SpaceShooter {
         every: prim ? cycle / w.pulses / this.rapid : w.isSteady ? w.recharge : Math.max(2, w.recharge),
         cd: 0,
         sfx: fireSound(u.type, proj),
-        mi: 0
+        mi: 0,
+        ion: prim && knowsIon && isIonCannon(null, proj),
+        ownRate: false
       });
     }
+    const gunHardpoints = u.hardpoints.filter(hardpoint => hardpoint.isWeapon && !isMissile(hardpoint.proj)),
+      selfAimed = this.control.Self_Aimed_Guns ? selfAimedHardpoints(u, gunHardpoints, this.guns.length > 0) : [];
+    this.selfAimed = selfAimed.length
+      ? new SelfAimedGuns(this.world, u, selfAimed, (sound, place) => {
+          this.stats.shots++;
+          if (sound) this.world.audio.playPilotShot(sound, place);
+        })
+      : null;
     for (const hp of u.hardpoints) {
-      if (!hp.isWeapon || !hp.proj) continue;
+      if (!hp.isWeapon || !hp.proj || selfAimed.includes(hp)) continue;
       const proj = hp.proj,
         prim = !isMissile(proj);
       const cycle = Math.max(hp.isSteady ? 0.03 : 0.12, (hp.rechargeMin + hp.rechargeMax) / 2 + (hp.pulses - 1) * hp.pulseDelay);
@@ -3232,14 +3260,20 @@ export class SpaceShooter {
         every: prim ? (cycle * (hp.isSteady ? u.linked : 1)) / hp.pulses / this.rapid : hp.isSteady ? cycle : Math.max(2, cycle / hp.pulses),
         cd: 0,
         sfx: hp.fireSfx || fireSound(u.type, proj),
-        mi: 0
+        mi: 0,
+        ion: prim && knowsIon && isIonCannon(hp, proj),
+        // (numbers a mode gives the craft say how its guns fire)
+        ownRate: prim && !!this.control.Ion_Fire_Rate && !u.numbers?.Gun_Delay && isIonCannon(hp, proj),
+        pulsesLeft: 0,
+        wait: 0
       });
     }
     const groups = new Map();
     for (const g of this.guns) {
-      const key = g.proj.name + '|' + (g.damage || 0);
+      // (guns at their own rate each keep their own pulses and recharge)
+      const key = g.proj.name + '|' + (g.damage || 0) + (g.ownRate ? '|' + g.hp.def.name + groups.size : '');
       const G = groups.get(key);
-      if (!G) groups.set(key, { ...g, ion: isIonGun(g.proj), src: [g], si: 0 });
+      if (!G) groups.set(key, { ...g, ion: g.ion || isIonGun(g.proj), src: [g], si: 0 });
       else {
         G.src.push(g);
         G.every = Math.min(G.every, g.every);
@@ -3251,8 +3285,45 @@ export class SpaceShooter {
     this.ammo = this.ammoMax;
     this.ammoT = 0;
     let rate = 0;
-    for (const g of this.guns) rate += 1 / g.every;
+    for (const g of this.guns) if (!g.ownRate) rate += 1 / g.every;
     this.shotCost = rate > 0 ? 1 / (rate * ENERGY.secs) : 0;
+  }
+
+  // The guns the trigger fires now: the kind the pilot chose, or every kind.
+  get armedGuns() {
+    return this.gunChoice ? this.guns.filter(gun => gunKind(gun) === this.gunChoice) : this.guns;
+  }
+
+  get armedLaunchers() {
+    return this.launcherChoice ? this.gun2.filter(launcher => launcherKind(launcher) === this.launcherChoice) : this.gun2;
+  }
+
+  switchGuns() {
+    if (!this.control.Weapon_Choice) return;
+    const kinds = this.guns.map(gunKind);
+    if (new Set(kinds).size < 2) return this.say(kinds.length ? `Only ${kinds[0].toLowerCase()} on this craft` : 'No guns', COL.dim, 1.2);
+    this.gunChoice = nextKind(kinds, this.gunChoice);
+    this.pip.ok = false;
+    this.say(this.gunChoice || 'All guns', COL.own, 1.2);
+    this.sound('GUI_Toggle_Generic');
+  }
+
+  switchLauncher() {
+    if (!this.control.Weapon_Choice) return;
+    const kinds = this.gun2.map(launcherKind);
+    if (new Set(kinds).size < 2) return this.say(kinds.length ? `Only ${kinds[0].toLowerCase()} on this craft` : 'No launcher', COL.dim, 1.2);
+    this.launcherChoice = nextKind(kinds, this.launcherChoice);
+    this.lockT = 0;
+    this.locked = false;
+    this.say(this.launcherChoice || 'All launchers', COL.own, 1.2);
+    this.sound('GUI_Toggle_Generic');
+  }
+
+  // How ready the armed guns are (0 to 1): the charge lasers share, or how far guns at their own rate have recharged.
+  get gunCharge() {
+    const guns = this.armedGuns;
+    if (!guns.length || guns.some(gun => !gun.ownRate)) return this.energy;
+    return Math.max(...guns.map(gun => (gun.wait > 0 ? clamp(1 - gun.cd / gun.wait, 0, 1) : 1)));
   }
 
   get fliesHero() {
@@ -3261,6 +3332,8 @@ export class SpaceShooter {
 
   // Whether the guns have the charge for a shot, or have not overheated.
   get gunsReady() {
+    const guns = this.armedGuns;
+    if (guns.length > 0 && guns.every(gun => gun.ownRate)) return true;
     return this.control.Gun_Heat > 0 ? !this.gunHeat.isLocked(this.world.time) : this.energy >= this.shotCost;
   }
 
@@ -3807,11 +3880,20 @@ export class SpaceShooter {
       P.rt = P.held[BTN.RT];
       if (down(BTN.LT)) this.mouse.rDown = true;
       if (down(BTN.A) && this.boost > 0.15) this.sound('Unit_Turbo_Boost');
-      if (down(BTN.X)) this.countermeasure();
+      const choosing = view && this.control.Weapon_Choice;
+      if (down(BTN.X)) {
+        if (choosing) {
+          P.combo = true;
+          this.switchGuns();
+        } else this.countermeasure();
+      }
       if (down(BTN.Y)) {
         if (view && this.cockpit) {
           P.combo = true;
           this.cockpit.toggle();
+        } else if (choosing) {
+          P.combo = true;
+          this.switchLauncher();
         } else this.targetAtReticle(false);
       }
       if (down(BTN.RB)) this.cycleTarget(true);
@@ -3913,8 +3995,16 @@ export class SpaceShooter {
           [this.pad.active ? 'LB' : keyName(keysOf('SHOOTER_GRENADE')[0]), 'Inside ships, hold to aim a detonator and release to throw']
         ]
       : this.cockpit && this.kind === 'fighter'
-        ? cockpitRows(rows, this.pad.active)
-        : rows;
+        ? cockpitRows(this.weaponRows(rows), this.pad.active)
+        : this.weaponRows(rows);
+  }
+
+  // The rows about guns as the rules of the mode have them.
+  weaponRows(rows) {
+    const { Weapon_Choice, Self_Aimed_Guns } = this.control;
+    return rows
+      .filter(([, text]) => Weapon_Choice || text !== SWITCH_TEXT)
+      .map(row => (row[1] === SWITCH_TEXT && this.cockpit && this.pad.active ? ['View + X', 'Switch guns'] : row[1] === FIRE_TEXT && Self_Aimed_Guns ? [row[0], `${FIRE_TEXT} (turrets and rear guns fire by themselves)`] : row));
   }
 
   secondWeaponText(text) {
@@ -4233,7 +4323,7 @@ export class SpaceShooter {
 
   sticky(u, dt) {
     const T = this.target,
-      g = this.guns[0];
+      g = this.armedGuns[0];
     const str = CFG.sticky ?? 0.25;
     if (!CFG.assist || !(str > 0) || !T || T.dead || !g || T.player.team === u.player.team) return;
     const L = intercept(u.x, u.y, u.z, T, g.speed, _v2, T === this.tTrack.u ? this.tVel : null),
@@ -4312,7 +4402,7 @@ export class SpaceShooter {
 
   lockStep(u, dt) {
     const T = this.target;
-    const g = this.gun2.find(x => x.homing);
+    const g = this.armedLaunchers.find(x => x.homing);
     if (!T || T.dead || !g) {
       this.lockT = 0;
       this.locked = false;
@@ -4419,18 +4509,28 @@ export class SpaceShooter {
     if (c.fire || c.fire2) this.offers?.fired();
     this.alternate.step(dt, c.second);
     if (this.alternate.kind) c.fire2 = false;
+    if (this.selfAimed) {
+      const target = this.target && !this.target.dead && this.target.player.team !== u.player.team ? this.target : null;
+      this.selfAimed.step(dt, target, () => this.enemies(), (this.ent || u).abilities);
+    }
     if (c.fire && this.guns.length) {
       const ab = (this.ent || u).abilities;
-      for (const G of this.guns) {
+      for (const G of this.armedGuns) {
         if (G.cd > 0 || this.alternate.leavesOut(G)) continue;
         const g = this.nextGun(G, ab);
         if (!g) continue;
-        if (!this.gunsReady) {
+        if (!G.ownRate && !this.gunsReady) {
           if (!this.emptySaid) {
             this.emptySaid = true;
             this.tone('empty');
           }
-          break;
+          continue;
+        }
+        if (G.ownRate) {
+          G.pulsesLeft = (G.pulsesLeft || G.hp.pulses) - 1;
+          G.wait = G.cd = G.pulsesLeft > 0 ? G.hp.pulseDelay * modeDelay(G.hp, ab) : rechargeTime(u, G.hp, ab);
+          this.fireGun(G, g, { damage: g.damage, mult: 1 });
+          continue;
         }
         this.emptySaid = false;
         const every = G.every * u.mods.weaponDelay / (u.bonus.fireRate || 1);
@@ -4441,7 +4541,7 @@ export class SpaceShooter {
     }
     if (c.fire2) {
       c.fire2 = false;
-      const g = this.gun2.find(x => x.cd <= 0 && (!x.hp || (x.hp.alive && modeAllows(x.hp.modes, (this.ent || u).abilities)))) || null;
+      const g = this.armedLaunchers.find(x => x.cd <= 0 && (!x.hp || (x.hp.alive && modeAllows(x.hp.modes, (this.ent || u).abilities)))) || null;
       if (!g || this.ammo < 1) {
         this.tone('empty');
         if (this.gun2.length && this.ammo < 1) this.say(this.emptyWord(), COL.dim, 0.8);
@@ -6055,7 +6155,7 @@ export class SpaceShooter {
         _s2.x = pp.x;
         _s2.y = pp.y;
         const close = pp.close,
-          inRange = d <= this.guns[0].range;
+          inRange = d <= this.armedGuns[0].range;
         this.onTarget = close && inRange;
         g.strokeStyle = close ? (inRange ? '#ffffff' : COL.own) : col;
         g.lineWidth = close ? 2.4 : 1.6;
@@ -6084,7 +6184,7 @@ export class SpaceShooter {
 
   // Where the guns have to aim to meet the target, on the screen: the mark for it, and what the aiming help goes by.
   placeLead(T) {
-    const gun = this.guns[0],
+    const gun = this.armedGuns[0],
       M = this.muzzleOf(this.me, gun, _v, false),
       P = intercept(M.x, M.y, M.z, T, gun.speed, _v, T === this.tTrack.u ? this.tVel : null);
     this.r.project(P.x, P.y, P.z, _s2);
@@ -6114,7 +6214,8 @@ export class SpaceShooter {
       cx = W / 2,
       cy = H / 2;
     _f.copy(X).applyQuaternion(this.qShow);
-    const D = this.guns.length ? this.aimDistance(this.guns[0]) : 800;
+    const lead = this.armedGuns[0],
+      D = lead ? this.aimDistance(lead) : 800;
     this.r.project(u.x + _f.x * D, u.y + _f.y * D, u.z + _f.z * D, _s);
     const A = (this.aimScreen ||= { x: cx, y: cy });
     if (!_s.behind) {
@@ -6124,9 +6225,9 @@ export class SpaceShooter {
     // (the cockpit's own instruments show these)
     if (own('Gauges') && !this.cockpit?.isInside) this.scaled(g, W, H, (w, h) => this.drawGauges(g, w, h));
     if (!own('Reticle')) return;
-    const ok = this.energy >= this.shotCost,
+    const ok = this.gunsReady,
       T = this.target && !this.target.dead ? this.target : null,
-      inRange = !!T && this.guns.length && Math.hypot(T.x - u.x, T.y - u.y, (T.z || 0) - u.z) <= this.guns[0].range,
+      inRange = !!T && !!lead && Math.hypot(T.x - u.x, T.y - u.y, (T.z || 0) - u.z) <= lead.range,
       on = inRange && this.onTarget;
     if (on) {
       g.fillStyle = 'rgba(255,255,255,0.18)';
@@ -6209,7 +6310,8 @@ export class SpaceShooter {
     arc(R0, R1, R - 7, COL.faint, 2);
     arc(R1 - (R1 - R0) * hl, R1, R - 7, hl < 0.3 ? COL.hullLow : COL.hull, 2);
     arc(R0, R1, R - 13, COL.faint, 2);
-    arc(R1 - (R1 - R0) * this.energy, R1, R - 13, this.energy < 0.2 ? COL.foeHot : COL.dim, 2);
+    const charge = this.gunCharge;
+    arc(R1 - (R1 - R0) * charge, R1, R - 13, this.gunsReady && charge >= 0.2 ? COL.dim : COL.foeHot, 2);
   }
 
   drawShipHud(g, W, H) {
@@ -6719,19 +6821,21 @@ export class SpaceShooter {
     glass(g, x, y, w, h, 'right');
     const xr = x + w - 16;
     if (this.kind === 'fighter') {
-      const gun = this.guns[0],
-        name = gun && gun.proj && /ion/i.test(gun.proj.name) ? 'Ion cannons' : 'Lasers',
-        ok = this.energy >= this.shotCost;
+      const kinds = [...new Set(this.armedGuns.map(gunKind))],
+        name = kinds.join(' + ') || 'No guns',
+        charge = this.gunCharge,
+        ok = this.gunsReady;
       label(g, name, xr, y + 22, { size: 11, align: 'right' });
-      const n = bigNum(g, `${Math.round(this.energy * 100)}%`, xr, y + 54, { size: 24, color: ok ? COL.text : COL.foeHot, align: 'right' });
+      const n = bigNum(g, `${Math.round(charge * 100)}%`, xr, y + 54, { size: 24, color: ok ? COL.text : COL.foeHot, align: 'right' });
       label(g, 'Charge', xr - n - 10, y + 50, { size: 10, align: 'right' });
-      meter(g, x + 30, y + 62, xr - x - 30, 4, this.energy, ok ? COL.text : COL.foeHot);
+      meter(g, x + 30, y + 62, xr - x - 30, 4, charge, ok ? COL.text : COL.foeHot);
       const bits = [];
       if (this.gun2.length) {
-        const g2 = this.gun2[0],
-          kind = g2.bomb ? 'Bombs' : g2.homing ? (this.locked ? 'Locked' : 'Missiles') : 'Rockets';
+        const g2 = this.armedLaunchers[0],
+          kind = g2.homing && this.locked ? 'Locked' : launcherKind(g2);
         bits.push([`${kind} ${this.ammo}/${this.ammoMax}`, this.locked ? COL.warn : this.ammo >= 1 ? COL.text : COL.dim]);
       }
+      if (this.selfAimed) label(g, this.selfAimed.engaged ? 'Turret firing' : 'Turret ready', x + 30, y + 22, { size: 9, color: this.selfAimed.engaged ? COL.warn : COL.dim });
       bits.push([this.cm > 0 ? `Countermeasures ${Math.ceil(this.cm)}s` : 'Countermeasures ready', this.cm > 0 ? COL.dim : COL.own]);
       let bx = xr;
       for (const [t, c] of bits.reverse()) bx -= label(g, t, bx, y + h - 12, { size: 9, color: c, align: 'right' }) + 16;
@@ -6765,7 +6869,7 @@ export class SpaceShooter {
     if (this.warnings.missile) lines.push([`Missile lock  \u00b7  ${Math.round(this.warnings.missile)} m  \u00b7  X`, COL.foeHot, true]);
     if (this.warnings.edge && !this.oobAt) lines.push(['RETURN TO THE BATTLE AREA', COL.warn, true]);
     if (u.healthFrac < 0.25) lines.push(['HULL CRITICAL', COL.foeHot, true]);
-    if (this.kind === 'fighter' && this.energy < this.shotCost) lines.push(['WEAPONS DEPLETED', COL.warn, false]);
+    if (this.kind === 'fighter' && !this.gunsReady) lines.push(['WEAPONS DEPLETED', COL.warn, false]);
     if (u.ionUntil > this.world.time) lines.push(['SYSTEMS IONIZED', COL.shield, true]);
     let y = H * 0.35;
     for (const [t, c, b] of lines) {

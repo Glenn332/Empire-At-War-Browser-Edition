@@ -1854,6 +1854,14 @@ export class Renderer {
         else if (t.inst !== one) (moved ||= new Set([one])).add(t.inst);
         continue;
       }
+      if (!t.hp && u.turretAim?.held) {
+        if (Math.abs(u.turretAim.yaw - t.yaw) < 0.0005) continue;
+        t.yaw = u.turretAim.yaw;
+        this.poseTurret(t);
+        if (!one) one = t.inst;
+        else if (t.inst !== one) (moved ||= new Set([one])).add(t.inst);
+        continue;
+      }
       let want = 0,
         lift = 0;
       const tg = t.hp
