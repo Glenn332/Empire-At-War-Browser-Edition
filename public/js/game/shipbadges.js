@@ -18,6 +18,9 @@ const hide = element => {
   if (element) element.hidden = true;
 };
 
+const damageText = (count, hull, lost, hint) =>
+  [`${count > 1 ? 'Most damaged ship: hull' : 'Hull'} ${Math.round(hull * 100)}%`, lost ? `${lost} hardpoint${lost > 1 ? 's' : ''} destroyed` : '', hint].filter(Boolean).join(' · ');
+
 // A slot can hold several ships of one kind: it shows the worst damage and the highest rank.
 export function shipBadges(slot, records, rules) {
   const hull = Math.min(1, ...records.map(hullOf)),
@@ -26,17 +29,17 @@ export function shipBadges(slot, records, rules) {
     rank = levels ? Math.max(0, ...records.map(record => rankAt(levels, record.kept?.experience))) : 0,
     { offsetLeft: left, offsetTop: top, offsetWidth: width, offsetHeight: height } = slot.img;
   if (hull < UNHARMED || lost) {
-    const bar = badge(slot, 'damageEl', { height: '5px', boxSizing: 'border-box', background: 'rgba(0,0,0,0.75)', border: '1px solid #000' });
+    const bar = badge(slot, 'damageEl', { height: '5px', boxSizing: 'border-box', background: 'rgba(0,0,0,0.75)', border: '1px solid #000', cursor: 'help' });
     if (!bar.firstChild) bar.appendChild(document.createElement('div')).style.height = '100%';
     Object.assign(bar.style, { left: left + 1 + 'px', top: top + height - 6 + 'px', width: Math.max(10, width - 2) + 'px' });
     Object.assign(bar.firstChild.style, { width: Math.round(hull * 100) + '%', background: colorOf(hull) });
-    bar.title = `Hull ${Math.round(hull * 100)}%` + (lost ? `, ${lost} hardpoint${lost > 1 ? 's' : ''} destroyed` : '');
+    bar.title = damageText(records.length, hull, lost, rules?.lastingDamage?.hint);
   } else hide(slot.damageEl);
   if (rank) {
     const stars = badge(slot, 'rankEl', { color: '#ffd738', font: 'bold 11px sans-serif', textShadow: '0 0 2px #000,0 0 2px #000' });
     stars.textContent = '★'.repeat(rank);
     stars.title = levels[rank].name;
-    Object.assign(stars.style, { left: left + 2 + 'px', top: top + 'px' });
+    Object.assign(stars.style, { left: Math.max(0, left + width - stars.offsetWidth) + 'px', top: top + 'px' });
   } else hide(slot.rankEl);
 }
 

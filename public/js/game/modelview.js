@@ -19,9 +19,11 @@ const POINT_BONES = ['Attachment_Bone', 'Fire_Bone_A', 'Collision_Mesh', 'Engine
 const round = value => Math.round(value * 10) / 10;
 
 export class ModelView {
-  constructor(canvas, report) {
+  constructor(canvas, report, tell) {
     this.canvas = canvas;
     this.report = report;
+    this.tell = tell;
+    this.grouping = 0;
     this.around = START.around;
     this.down = START.down;
     this.center = new THREE.Vector3();
@@ -38,6 +40,8 @@ export class ModelView {
     this.points = new THREE.Group();
     this.scene.add(new THREE.HemisphereLight(0xcfe3ff, 0x1a2430, 1.4), sun, this.hull, this.points);
     this.material = new THREE.MeshStandardMaterial(HULL);
+    // The marks change with every step of a slider. Their materials stay, or the graphics card would build them anew each time.
+    this.markMaterials = new Map();
     this.ray = new THREE.Raycaster();
     this.resized = new ResizeObserver(() => this.resize());
     this.resized.observe(canvas);
@@ -143,13 +147,22 @@ export class ModelView {
     this.arrow = arrow;
     if (this.object !== object) {
       this.object = object;
-      this.load(object).catch(error => console.warn('Model view: ' + error.message));
+      this.tell('loading');
+      this.load(object).then(
+        state => state && this.tell(state),
+        error => {
+          console.warn('Model view: ' + error.message);
+          this.tell('missing');
+        }
+      );
     }
     this.marks = points;
     this.mark();
   }
 
   async showGroup(units, color) {
+    const asked = ++this.grouping;
+    this.tell('loading');
     if (!this.group) {
       const { UnitGroup } = await import('./unitgroup.js');
       if (this.gone) return;
@@ -158,6 +171,7 @@ export class ModelView {
     }
     const moved = await this.group.show(units, color);
     if (this.gone) return;
+    if (asked === this.grouping) this.tell('ready');
     if (moved) this.frameGroup();
     this.draw();
     this.move();
@@ -185,6 +199,7 @@ export class ModelView {
     this.moving = requestAnimationFrame(next);
   }
 
+  // Whether the model is ready or missing; nothing when another one is asked for by now.
   async load(name) {
     const type = db.type(name || ''),
       parts = (type?.list('HardPoints') || []).map(part => db.hardpoint(part)).filter(Boolean),
@@ -193,9 +208,10 @@ export class ModelView {
     this.meshes = [];
     this.hull.clear();
     this.mark();
-    if (!file) return;
+    if (!file) return 'missing';
     await preloadModels([file, ...parts.map(part => part.str('Model_To_Attach')).filter(Boolean)]);
-    if (this.gone || this.object !== name || !getModelData(file)) return;
+    if (this.gone || this.object !== name) return undefined;
+    if (!getModelData(file)) return 'missing';
     this.model = buildModel(getModelData(file), { headless: true });
     this.model.root.updateMatrixWorld(true);
     this.hull.add(this.model.root);
@@ -214,6 +230,7 @@ export class ModelView {
     this.bow = new THREE.Vector3(this.center.x, box.min.y, this.center.z);
     this.distance = this.size * 2.6;
     this.mark();
+    return 'ready';
   }
 
   // Turrets and other parts that belong on the hull.
@@ -235,10 +252,7 @@ export class ModelView {
   }
 
   mark() {
-    for (const mark of this.points.children) {
-      mark.geometry.dispose();
-      mark.material.dispose();
-    }
+    for (const mark of this.points.children) mark.geometry.dispose();
     this.points.clear();
     if (this.model) {
       for (const point of this.marks || []) this.addPoint(point);
@@ -247,13 +261,19 @@ export class ModelView {
     this.draw();
   }
 
+  markMaterial(look) {
+    const key = JSON.stringify(look);
+    if (!this.markMaterials.has(key)) this.markMaterials.set(key, new THREE.MeshBasicMaterial(look));
+    return this.markMaterials.get(key);
+  }
+
   // Ahead of the bow, which is at -Y.
   addArrow() {
     const color = getComputedStyle(this.canvas).getPropertyValue('--gold').trim() || '#4fb3ff',
       { size, bow } = this,
-      material = () => new THREE.MeshBasicMaterial({ color }),
-      head = new THREE.Mesh(new THREE.ConeGeometry(size * 0.03, size * 0.09, 12), material()),
-      line = new THREE.Mesh(new THREE.BoxGeometry(size * 0.003, size * 0.15, size * 0.003), material());
+      material = this.markMaterial({ color }),
+      head = new THREE.Mesh(new THREE.ConeGeometry(size * 0.03, size * 0.09, 12), material),
+      line = new THREE.Mesh(new THREE.BoxGeometry(size * 0.003, size * 0.15, size * 0.003), material);
     head.rotation.z = Math.PI;
     line.position.set(bow.x, bow.y - size * 0.135, bow.z);
     head.position.set(bow.x, bow.y - size * 0.255, bow.z);
@@ -266,7 +286,7 @@ export class ModelView {
     const size = this.size * 0.03 * (point.selected ? 1.5 : point.small ? 0.7 : 1),
       color = point.color || '#d7e6f5',
       add = (geometry, material, order) => {
-        const mark = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color, transparent: true, ...material }));
+        const mark = new THREE.Mesh(geometry, this.markMaterial({ color, transparent: true, ...material }));
         mark.position.copy(at);
         mark.renderOrder = order;
         this.points.add(mark);
@@ -290,6 +310,7 @@ export class ModelView {
     this.group?.dispose();
     this.resized.disconnect();
     this.mark();
+    for (const material of this.markMaterials.values()) material.dispose();
     this.material.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();

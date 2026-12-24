@@ -816,6 +816,19 @@
   bottom: 8px;
   pointer-events: none;
 }
+#modeScreens .ms-wait {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+#modeScreens .ms-wait[hidden] {
+  display: none;
+}
+#modeScreens .ms-hints {
+  min-height: 3.6em;
+}
 #modeScreens .ms-dropping {
   outline: 2px dashed var(--gold);
   outline-offset: -6px;
@@ -1277,6 +1290,15 @@ body:has(> #modeScreens.ms-covers) > :is(.galactic-encyclopedia, [role='tooltip'
 }
 
 /* the ships behind an entry of the reinforcement menu (reservechoice.js) */
+.reserve-rank {
+  position: absolute;
+  right: 1px;
+  top: 0;
+  font: bold 11px sans-serif;
+  color: #ffd738;
+  text-shadow: 0 0 2px #000;
+  pointer-events: none;
+}
 .reserve-list {
   position: fixed;
   z-index: 60;
@@ -1295,7 +1317,7 @@ body:has(> #modeScreens.ms-covers) > :is(.galactic-encyclopedia, [role='tooltip'
 }
 .reserve-list button {
   display: grid;
-  grid-template-columns: 180px 170px 90px;
+  grid-template-columns: 180px 125px 170px 110px;
   gap: 10px;
   width: 100%;
   padding: 5px 8px;

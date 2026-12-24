@@ -19,15 +19,19 @@ export function shipsInReserve(book, team, type) {
   return (book?.waiting || []).filter(record => record.team === team && record.type === type && !record.arrived).sort((a, b) => strengthOf(b) - strengthOf(a));
 }
 
-// What the list says about a ship: its name, condition and rank.
+const starsOf = rank => '★'.repeat(rank);
+
+// What the list says about a ship: its name, strength, condition and rank.
 export function describeShip(record, rules) {
   const hull = hullOf(record),
     lost = lostHardpoints(record),
-    { levels } = rules.ranks || {};
+    { levels } = rules.ranks || {},
+    rank = levels ? rankAt(levels, record.kept?.experience) : 0;
   return [
     record.unitName || nameOf(record.type),
+    `Strength ${Math.round(strengthOf(record))}/${record.type.num('AI_Combat_Power', 0) || 0}`,
     ...(rules.lastingDamage ? [hull > 0.999 && !lost ? 'Full strength' : `Hull ${percent(hull)}` + (lost ? `, ${lost} hardpoint${lost > 1 ? 's' : ''} lost` : '')] : []),
-    ...(levels ? [levels[rankAt(levels, record.kept?.experience)].name] : [])
+    ...(levels ? [`${starsOf(rank)} ${levels[rank].name}`.trim()] : [])
   ];
 }
 
@@ -74,11 +78,22 @@ function openReserve(ui, type, ships, rules, { clientX, clientY }, full) {
   addEventListener('keydown', key, true);
 }
 
+// Stars on an entry of the menu for the best rank waiting behind it.
+function markRank(entry, ships, levels) {
+  const best = Math.max(0, ...ships.map(record => rankAt(levels, record.kept?.experience)));
+  if (!best) return;
+  const stars = document.createElement('i');
+  stars.className = 'reserve-rank';
+  stars.textContent = starsOf(best);
+  entry.append(stars);
+}
+
 // The right click of one entry of the reinforcement menu.
 export function offerReserve(ui, entry, type, full) {
   const { game } = ui,
     rules = rulesOf(game);
   if (!rules?.chooseReinforcements || !game.campaignBook || type.list('Squadron_Units').length) return;
+  if (rules.ranks) markRank(entry, shipsInReserve(game.campaignBook, game.human.team.id, type), rules.ranks.levels);
   entry.oncontextmenu = event => {
     event.preventDefault();
     event.stopPropagation();

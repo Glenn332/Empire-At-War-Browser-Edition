@@ -5,8 +5,10 @@
 // Rules that name a type (limits, locks, discounts, bonuses) mean its variants as well: see baseOf.
 import { db, ObjType } from '../gamedata.js';
 import { XNode } from '../xml.js';
+import { markedIconName } from '../icons.js';
 
 const NAME = /^[A-Z0-9_]{1,96}$/;
+const COLOR = /^#[0-9a-f]{6}$/i;
 const TAG = /^[A-Za-z][A-Za-z0-9_]{0,95}$/;
 const MOST_TYPES = 2000;
 const MOST_PARTS = 200;
@@ -70,6 +72,10 @@ export function readDefinition(raw) {
   if (bones.some(bone => !NAME.test(bone.name))) return 'a place on the model has no name';
   const definition = { name, base: base.name, text: textOf(raw.text, LONGEST_TEXT), tags: tagsOf(raw.tags), parts, bones };
   if (Array.isArray(raw.abilities)) definition.abilities = listOf(raw.abilities).map(ability => textOf(ability, 200));
+  if (raw.mark !== undefined) {
+    if (!COLOR.test(raw.mark)) return 'the icon mark is not a colour such as #ffcd3c';
+    definition.mark = raw.mark;
+  }
   if (raw.retired === true) definition.retired = true;
   return definition;
 }
@@ -129,6 +135,9 @@ function build(definition) {
     db.text.set(textId, definition.text);
     type.props.set('text_id', [textId]);
   }
+  // looked up directly: what str() has read once, it keeps
+  const icon = type.lookup('Icon_Name')?.at(-1);
+  if (definition.mark && icon) type.props.set('icon_name', [markedIconName(icon, definition.mark)]);
   if (definition.abilities) giveAbilities(type, base, definition.abilities);
   madeFrom.set(type, base);
   if (definition.bones.length) boneLists.set(type, definition.bones);

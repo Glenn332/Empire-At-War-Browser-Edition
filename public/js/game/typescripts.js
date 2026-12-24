@@ -39,7 +39,8 @@ function definitionOf(table) {
     tags: tagsOf(table.Tags),
     parts: listed(table.Hardpoints).map(part => ({ name: part?.Name, base: nameOf(part?.Based_On), tags: tagsOf(part?.Tags) })),
     bones: listed(table.Places).map(place => ({ name: place?.Name, at: [place?.X, place?.Y, place?.Z], yaw: place?.Yaw, pitch: place?.Pitch })),
-    ...(table.Abilities ? { abilities: listed(table.Abilities).map(String) } : {})
+    ...(table.Abilities ? { abilities: listed(table.Abilities).map(String) } : {}),
+    ...(table.Icon_Mark === undefined ? {} : { mark: String(table.Icon_Mark) })
   };
 }
 

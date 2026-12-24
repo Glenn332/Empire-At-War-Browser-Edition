@@ -252,6 +252,16 @@ async function shots(side) {
 assert.ok((await shots(1)) > 0, 'it fires at a ship to port');
 assert.equal(await shots(-1), 0, 'and not at one to starboard');
 
+// ---- a mark on the icon ----
+{
+  const plain = { name: 'MARKED_ONE', base: restored.parent.name, text: 'Marked', tags: {}, parts: [], bones: [] };
+  assert.match(M.readDefinition({ ...plain, mark: 'gold' }), /not a colour/);
+  assert.equal(M.makeType(again, { ...plain, mark: '#ffcd3c' }), null);
+  const marked = db.type('MARKED_ONE');
+  assert.equal(marked.str('Icon_Name'), restored.parent.str('Icon_Name').trim() + '@ffcd3c');
+  assert.ok(M.removeType(again, marked));
+}
+
 for (const candidate of again.fleets) candidate.units = candidate.units.filter(unit => unit.type !== restored);
 assert.ok(M.removeType(again, restored));
 assert.ok(!('madeTypes' in JSON.parse(JSON.stringify(snapshotGalaxy(again)))));

@@ -9,6 +9,7 @@ import { db } from '../gamedata.js';
 import { queueRefit, refitBlock } from './galacticproduction.js';
 import { pauseGalactic } from './galacticpause.js';
 import { stampIds } from './galaxy.js';
+import { orderedPath } from './fleets.js';
 import { typesObject } from './typescripts.js';
 import { battlePrepared, deploymentObject } from './deployment.js';
 import { addExperience, hullOf, isShip, lostHardpoints, rankAt, repair } from './shiprecords.js';
@@ -254,6 +255,20 @@ export class GalaxyScripts {
     return {
       Is_Ship: unit => isShip(ship(unit)),
       Is_Travelling: unit => !!fleetOf(unit)?.leg,
+      // where a fleet on its way ends its journey, nil for one that is at a planet
+      Get_Destination: unit => {
+        const fleet = fleetOf(unit);
+        if (!fleet?.leg) return undefined;
+        const index = fleet.dest >= 0 ? fleet.dest : (fleet.path?.at(-1) ?? fleet.leg.b);
+        return this.host.planet(game.galaxy.planets[index]);
+      },
+      // how many planets further it is on the way Send_Fleet would take, nil when no route leads there
+      Get_Jumps: (unit, planet) => {
+        const fleet = fleetOf(unit),
+          to = planet?.__planet?.index;
+        if (!fleet || to === undefined || fleet.leg) return undefined;
+        return fleet.planet === to ? 0 : orderedPath(game.galaxy, fleet, to, fleet.owner === game.me)?.length;
+      },
       Get_Ship_Hull: unit => hullOf(ship(unit)),
       Get_Lost_Hardpoints: unit => lostHardpoints(ship(unit)),
       Repair_Ship: (unit, amount, rebuild) => {

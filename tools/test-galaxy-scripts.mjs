@@ -228,6 +228,20 @@ assert(Galaxy.Get_Income(empire) > 0);
 assert.equal(typeof Galaxy.Get_Income(host.planet(at)), 'number');
 assert.equal(Galaxy.Get_Planet_Name(host.planet(at)), db.t(at.type.str('Text_ID')));
 assert(Galaxy.Get_Units(host.planet(at), empire).every(unit => unit.Get_Owner() === empire));
+{
+  // where a fleet goes, and how far a planet is
+  const own = third.game.galaxy.fleets.find(candidate => candidate.owner === mine && !candidate.leg && candidate.units.length),
+    from = third.game.galaxy.planets[own.planet],
+    ship = Galaxy.Get_Units(host.planet(from), empire).find(unit => own.units.includes(unit.__object?.record || unit.__object)),
+    next = third.game.galaxy.planets[third.game.galaxy.links[from.index][0].to];
+  assert.equal(Galaxy.Get_Destination(ship), undefined);
+  assert.equal(Galaxy.Get_Jumps(ship, host.planet(from)), 0);
+  assert.equal(Galaxy.Get_Jumps(ship, host.planet(next)), 1);
+  Object.assign(own, { leg: { a: from.index, b: next.index }, dest: next.index });
+  assert.equal(Galaxy.Get_Destination(ship), host.planet(next));
+  assert.equal(Galaxy.Get_Jumps(ship, host.planet(from)), undefined);
+  own.leg = null;
+}
 Galaxy.Message('for the enemy', host.player(enemy));
 Galaxy.Message('good news', empire, true);
 assert.deepEqual(third.game.messages.map(([text]) => text), ['good news']);

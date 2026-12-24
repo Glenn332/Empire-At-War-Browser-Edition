@@ -33,7 +33,8 @@ function lookOf(wanted) {
   if (!wanted || typeof wanted !== 'object') return undefined;
   const look = {};
   for (const name of LOOK_COLORS) if (lookColor(wanted[name])) look[name] = wanted[name];
-  if (/^[\w '-]{1,60}$/.test(typeof wanted.Font === 'string' ? wanted.Font : '')) look.Font = wanted.Font;
+  // several fonts, with commas between them: the first one the player has is used
+  if (/^[\w ,'-]{1,120}$/.test(typeof wanted.Font === 'string' ? wanted.Font : '')) look.Font = wanted.Font;
   if (Number.isFinite(wanted.Size)) look.Size = Math.min(20, Math.max(9, wanted.Size));
   look.Flat = wanted.Flat === true;
   return look;
@@ -88,6 +89,7 @@ export class ScreenBook {
       frame: FRAMES.includes(frame) ? frame : 'pane',
       title: text(table.Title),
       wide: table.Wide === true,
+      stay: table.Stay_Open === true,
       // a panel that changes to another page starts at its top again
       part: text(table.Page ?? table.Title),
       close: keep(table.On_Close),
@@ -152,7 +154,16 @@ export class ScreenBook {
         drop: keep(entry.On_Drop)
       };
       if (kind === 'choice')
-        element.options = childrenOf(entry.Options || []).map(option => ({ text: String(option?.Text ?? option), value: plainValue(option?.Value ?? option?.Text ?? option) }));
+        element.options = childrenOf(entry.Options || []).map(option => ({
+          text: String(option?.Text ?? option),
+          value: plainValue(option?.Value ?? option?.Text ?? option),
+          ...(option?.Tip === undefined ? {} : { tip: String(option.Tip) })
+        }));
+      if (entry.Hint !== undefined) element.hint = text(entry.Hint);
+      if (entry.Hints === true) element.hints = true;
+      if (entry.Live === true) element.live = true;
+      if (entry.Loading !== undefined) element.loading = text(entry.Loading);
+      if (entry.Missing !== undefined) element.missing = text(entry.Missing);
       if (entry.Drag !== undefined) element.drag = plainValue(entry.Drag);
       if (entry.Copy !== undefined) element.copy = text(entry.Copy);
       if (kind === 'slider' || kind === 'stepper') Object.assign(element, { low: finite(entry.Low) ?? 0, high: finite(entry.High) ?? 100, step: finite(entry.Step) ?? 1 });
@@ -221,8 +232,8 @@ export class ScreenBook {
 
 // ---- screens that come from another machine, and what comes back for them ----
 
-const TEXTS = ['style', 'text', 'label', 'note', 'tip', 'placeholder', 'icon', 'fallback', 'drawing', 'copy'];
-const FLAGS = ['on', 'selected', 'disabled', 'dashed', 'numeric'];
+const TEXTS = ['style', 'text', 'label', 'note', 'tip', 'placeholder', 'icon', 'fallback', 'drawing', 'copy', 'hint', 'loading', 'missing'];
+const FLAGS = ['on', 'selected', 'disabled', 'dashed', 'numeric', 'hints', 'live'];
 const CALLS = ['click', 'rightClick', 'change', 'typing', 'commit', 'reset', 'place', 'drop', 'move', 'turn', 'area'];
 const HUD_KINDS = ['text', 'bar', 'marker', 'unitbar', 'value'];
 const TEXT_LIMIT = 4000;
@@ -252,7 +263,7 @@ const pieceOf = piece => ({
   value: plainValue(piece?.value)
 });
 const listOf = value => (Array.isArray(value) ? value : []);
-const optionOf = option => ({ text: textOf(option?.text) ?? '', value: plainValue(option?.value) });
+const optionOf = option => ({ text: textOf(option?.text) ?? '', value: plainValue(option?.value), ...(option?.tip === undefined ? {} : { tip: textOf(option.tip) }) });
 
 function cleanChild(element, left, depth) {
   if (!KINDS.has(element?.kind) || depth > NEST_LIMIT || left.count-- <= 0) return null;
@@ -336,6 +347,7 @@ export function cleanScreen(data) {
     title: textOf(data.title),
     note: textOf(data.note),
     wide: data.wide === true,
+    stay: data.stay === true,
     part: textOf(data.part),
     close: callOf(data.close),
     escape: callOf(data.escape),
@@ -391,7 +403,7 @@ export function inputsOf(data) {
     // a button that cannot be used sends nothing
     if (element.kind === 'model') note(element.click, shown);
     else if (element.kind === 'plan') note(element.click, value => element.pieces.some(piece => piece.value === value));
-    else if (!element.disabled && !['locked', 'heading'].includes(element.state)) note(element.click, own);
+    else if (!element.disabled && element.state !== 'heading') note(element.click, own);
     note(element.place, (first, values) => values.length === 4 && values.slice(0, 3).every(Number.isFinite) && typeof values[3] === 'boolean');
     note(element.move, numbers(2));
     note(element.turn, numbers(1));

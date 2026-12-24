@@ -1,6 +1,7 @@
 // A plan seen from above on a script's screen (the element Plan, see modescreendata.js): rings, an area and pieces, each a
 // unit's own outline in a colour. The player selects pieces by clicking or with a box, drags them, turns them with Q and E
-// and nudges them with the arrow keys. The script keeps where they are; this file only shows it and reports what was done.
+// and nudges them with the arrow keys. In a window these keys work wherever the player clicked last (modescreens.js). The
+// script keeps where they are; this file only shows it and reports what was done.
 import { db } from '../gamedata.js';
 import { outlineOf, tint } from './unitoutline.js';
 
@@ -9,15 +10,20 @@ const DRAG = 3;
 const NUDGE = 25;
 const TURN = 15;
 const ARROWS = { ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+const EVERYWHERE = 1e9;
+const BOX_FILL = 0.08;
 const round = value => Math.round(value * 10) / 10;
 const outlines = new Map();
 
 // ---- the plan ----
 
 export class PlanView {
-  constructor(canvas, report) {
+  constructor(canvas, report, tell) {
     this.canvas = canvas;
     this.report = report;
+    this.tell = tell;
+    this.loading = new Set();
+    this.ready = false;
     this.zoom = 1;
     this.plan = { pieces: [] };
     canvas.tabIndex = 0;
@@ -46,12 +52,23 @@ export class PlanView {
     for (const { object } of plan.pieces) {
       if (!object || outlines.has(object)) continue;
       outlines.set(object, null);
+      this.loading.add(object);
       outlineOf(db.type(object))
-        .then(outline => {
-          outlines.set(object, outline);
-          this.draw();
-        })
-        .catch(error => console.warn('Plan: ' + error.message));
+        .then(outline => outlines.set(object, outline))
+        .catch(error => console.warn('Plan: ' + error.message))
+        .finally(() => {
+          this.loading.delete(object);
+          this.begin();
+        });
+    }
+    this.begin();
+  }
+  // The first picture waits for the outlines. Those of pieces that join later show up when they are there.
+  begin() {
+    if (this.gone) return;
+    if (!this.ready && !this.loading.size) {
+      this.ready = true;
+      this.tell('ready');
     }
     this.draw();
   }
@@ -126,14 +143,22 @@ export class PlanView {
     this.drag = this.offset = null;
     this.draw();
   }
+  // whether the key was one of the plan's
   key(event) {
+    if (event.ctrlKey || event.metaKey) {
+      if (event.code !== 'KeyA') return false;
+      this.report('area', -EVERYWHERE, -EVERYWHERE, EVERYWHERE, EVERYWHERE, false);
+      event.preventDefault();
+      return true;
+    }
     const step = ARROWS[event.key],
       by = event.shiftKey ? NUDGE * 4 : NUDGE;
     if (step) this.report('move', step[0] * by, step[1] * by);
     else if (event.code === 'KeyQ') this.report('turn', -TURN);
     else if (event.code === 'KeyE') this.report('turn', TURN);
-    else return;
+    else return false;
     event.preventDefault();
+    return true;
   }
 
   // One picture for each change.
@@ -183,11 +208,21 @@ export class PlanView {
     if (plan.top) paint.fillText(plan.top, middle[0], 16);
     // over the note, which takes more lines in a narrow window
     if (plan.bottom) paint.fillText(plan.bottom, middle[0], height - 12 - (canvas.parentElement?.lastElementChild.offsetHeight || 16));
-    for (const piece of plan.pieces) this.paintPiece(paint, piece, middle, unit, color('--high'));
+    if (!this.ready) return;
+    for (const piece of plan.pieces) this.paintPiece(paint, piece, middle, unit, color('--high'), this.isPicked(piece));
     this.paintBox(paint, middle, unit, color('--high'));
   }
 
-  paintPiece(paint, piece, middle, unit, high) {
+  // While the player draws a box, what it would select.
+  isPicked(piece) {
+    const { drag } = this;
+    if (!drag || drag.moving) return piece.selected;
+    const { from, to, add } = drag,
+      inside = (value, one, other) => value >= Math.min(one, other) && value <= Math.max(one, other);
+    return (add && piece.selected) || (inside(piece.x, from.x, to.x) && inside(piece.y, from.y, to.y));
+  }
+
+  paintPiece(paint, piece, middle, unit, high, picked) {
     const moved = this.offset?.moving.has(piece.value) ? this.offset : { x: 0, y: 0 },
       outline = outlines.get(piece.object),
       { left, top, width, height } = this.size(piece),
@@ -203,18 +238,18 @@ export class PlanView {
         paint.fillRect(left * unit + sideways, top * unit + along, width * unit, height * unit);
       }
     };
-    if (piece.selected) for (const [sideways, along] of [[-2, 0], [2, 0], [0, -2], [0, 2]]) draw(high, sideways, along);
+    if (picked) for (const [sideways, along] of [[-2, 0], [2, 0], [0, -2], [0, 2]]) draw(high, sideways, along);
     draw(piece.color || '#cccccc', 0, 0);
     // which way it looks
     const bow = top * unit;
-    paint.fillStyle = piece.selected ? high : '#e8f1fb';
+    paint.fillStyle = picked ? high : '#e8f1fb';
     paint.beginPath();
     paint.moveTo(0, bow - 9);
     paint.lineTo(-3.5, bow - 3);
     paint.lineTo(3.5, bow - 3);
     paint.fill();
     paint.restore();
-    if (!piece.selected || !piece.text) return;
+    if (!picked || !piece.text) return;
     paint.fillStyle = high;
     paint.fillText(piece.text, x, y + (Math.max(width, height) / 2) * unit + 15);
   }
@@ -222,10 +257,14 @@ export class PlanView {
   paintBox(paint, middle, unit, high) {
     const { drag } = this;
     if (!drag || drag.moving) return;
-    const { from, to } = drag;
-    paint.strokeStyle = high;
+    const { from, to } = drag,
+      box = [middle[0] + from.x * unit, middle[1] - from.y * unit, (to.x - from.x) * unit, (from.y - to.y) * unit];
+    paint.fillStyle = paint.strokeStyle = high;
+    paint.globalAlpha = BOX_FILL;
+    paint.fillRect(...box);
+    paint.globalAlpha = 1;
     paint.setLineDash([4, 3]);
-    paint.strokeRect(middle[0] + from.x * unit, middle[1] - from.y * unit, (to.x - from.x) * unit, (from.y - to.y) * unit);
+    paint.strokeRect(...box);
     paint.setLineDash([]);
   }
 

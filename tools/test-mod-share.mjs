@@ -128,7 +128,7 @@ Screen.Show('Dialog', {
   1: { Type: 'Item', Text: 'Gun', Drag: 'gun' },
   2: { Type: 'Model', Object: 'STAR_DESTROYER', Points: [{ Value: 'slot 1' }], On_Drop: fn(), 1: { Type: 'Dot', Text: 'stock', Color: '#ffffff' } },
   3: { Type: 'Plan', Range: 900, Pieces: [{ Object: 'STAR_DESTROYER', X: 5, Y: 6, Facing: 90, Value: 1 }], On_Click: fn(), On_Move: fn(), On_Turn: fn(), On_Area: fn() },
-  4: { Type: 'Diagram', 1: { Type: 'Node', Name: 'a', Value: 'a', On_Click: fn() }, 2: { Type: 'Node', Name: 'b', From: 'a', State: 'Locked', Value: 'b', On_Click: fn() } },
+  4: { Type: 'Diagram', 1: { Type: 'Node', Name: 'a', Value: 'a', On_Click: fn() }, 2: { Type: 'Node', Name: 'b', From: 'a', State: 'Heading', Value: 'b', On_Click: fn() } },
   5: { Type: 'Stepper', Low: -2, High: 3, Value: 0, On_Change: fn() }
 });
 await flush();

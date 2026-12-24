@@ -51,6 +51,13 @@ const fillBox = (input, element) => {
   input.placeholder = element.placeholder || '';
 };
 
+// What stands in a scene while it loads, or when there is nothing to show.
+function sceneText({ wait, state, element }) {
+  const words = element[state] || '';
+  setText(wait, words);
+  wait.hidden = !words;
+}
+
 // Something drawn on a canvas, with a hint under it and other elements over it. The code for it loads when it is needed.
 const scene = (className, load) => ({
   make(element, record, report) {
@@ -58,13 +65,19 @@ const scene = (className, load) => ({
     record.canvas = node.appendChild(made('canvas'));
     record.over = node.appendChild(made('div', 'ms-over'));
     record.hint = node.appendChild(made('div', 'ms-hint ms-under'));
+    record.wait = node.appendChild(made('div', 'ms-hint ms-wait'));
+    record.state = 'loading';
+    const tell = state => {
+      record.state = state;
+      sceneText(record);
+    };
     record.release = () => {
       record.closed = true;
       record.view?.dispose();
     };
     load().then(View => {
       if (record.closed) return;
-      record.view = new View(record.canvas, (call, ...values) => report(record.element[call], ...values));
+      record.view = new View(record.canvas, (call, ...values) => report(record.element[call], ...values), tell);
       record.view.show(record.element);
     });
     return node;
@@ -73,6 +86,7 @@ const scene = (className, load) => ({
     record.node.style.height = element.height ? element.height + 'px' : '';
     record.node.style.flex = element.height ? 'none' : '';
     setText(record.hint, element.note);
+    sceneText(record);
     setTip(record.node, element.tip);
     record.view?.show(element);
   },
@@ -160,8 +174,9 @@ const KINDS = {
   text: {
     make: element => made(element.style === 'bold' ? 'b' : ['plain', 'small'].includes(element.style) ? 'span' : 'div'),
     update: ({ node }, element) => {
-      node.className = textClass[element.style] || '';
+      node.className = (textClass[element.style] || '') + (element.hints ? ' ms-hints' : '');
       setText(node, element.text);
+      setTip(node, element.tip);
       node.style.color = element.color || '';
     }
   },
@@ -237,7 +252,7 @@ const KINDS = {
         key = JSON.stringify(element.options);
       if (record.options !== key) {
         record.options = key;
-        node.replaceChildren(...element.options.map(option => new Option(option.text)));
+        node.replaceChildren(...element.options.map(option => Object.assign(new Option(option.text), { title: option.tip ?? '' })));
       }
       node.selectedIndex = Math.max(0, element.options.findIndex(option => option.value === element.value));
       setTip(node, element.tip);
@@ -245,12 +260,28 @@ const KINDS = {
     }
   },
   slider: {
-    make(element, record, report) {
+    make(element, record, report, screens) {
       const node = made('label', 'ms-slider');
       record.label = node.appendChild(made('span'));
       record.input = node.appendChild(made('input'));
       record.input.type = 'range';
-      record.input.onchange = () => report(record.element.change, +record.input.value);
+      const { input } = record,
+        send = () => {
+          clearTimeout(record.waiting);
+          record.waiting = 0;
+          report(record.element.change, +input.value);
+        },
+        pause = screens.game.setup?.net ? LIVE_PAUSE.shared : LIVE_PAUSE.alone;
+      input.onpointerdown = () => (record.held = true);
+      input.oninput = () => {
+        if (record.element.live) record.waiting ||= setTimeout(send, pause);
+      };
+      input.onchange = () => {
+        record.held = false;
+        send();
+      };
+      input.onpointerup = input.onpointercancel = () => (record.held = false);
+      record.release = () => clearTimeout(record.waiting);
       return node;
     },
     update(record, element) {
@@ -258,7 +289,8 @@ const KINDS = {
       setText(record.label, element.text);
       setTip(record.node, element.tip);
       Object.assign(input, { min: element.low, max: element.high, step: element.step });
-      input.value = element.value;
+      // the script's answer can be older than where the player holds it now
+      if (!record.held) input.value = element.value;
     }
   },
   model: scene('ms-model', () => import('./modelview.js').then(module => module.ModelView)),
@@ -289,7 +321,7 @@ const KINDS = {
       const { node } = record,
         { width, height } = sizeOfNode(element);
       node.className = 'ms-node ms-' + element.state;
-      node.disabled = !!element.disabled || ['locked', 'heading'].includes(element.state);
+      node.disabled = !!element.disabled || element.state === 'heading' || (element.state === 'locked' && element.click === undefined);
       Object.assign(node.style, { left: element.x + 'px', top: element.y + 'px', width: width + 'px', height: height + 'px' });
       setText(record.title, element.text);
       setText(record.note, element.note);
@@ -414,6 +446,8 @@ const KINDS = {
   }
 };
 
+// How long a live slider waits between two reports. In multiplayer each goes to the host.
+const LIVE_PAUSE = { alone: 16, shared: 150 };
 const WIDE = new Set(['input', 'button', 'choice', 'text', 'bar']);
 const FRAMES = { rail: 'ms-rail', pane: 'ms-pane', note: 'ms-note-top', menu: 'ms-menu', window: 'ms-pane ms-window', bar: 'ms-top-bar' };
 const LOOK_VARS = { Accent: '--gold', Title: '--title', Highlight: '--high', Text: '--ink', Dim: '--dim', Line: '--line', Background: '--panel', Good: '--good', Bad: '--bad' };
@@ -423,6 +457,21 @@ const partsOf = screen => [
   ['footer', screen.foot, screen.footRecords]
 ];
 const HEADED = ['pane', 'window'];
+
+const planIn = records => {
+  for (const record of records) {
+    const found = record.element.kind === 'plan' ? record.view : planIn(record.records);
+    if (found) return found;
+  }
+  return null;
+};
+const fontsOf = names =>
+  names
+    .split(',')
+    .map(name => name.trim())
+    .filter(Boolean)
+    .map(name => `"${name}"`)
+    .join(', ');
 
 // Lets go of what elements hold beside their node, such as the drawing of a model.
 function release(records) {
@@ -439,6 +488,8 @@ class ModeScreens {
     this.orders = new Map();
     this.dragged = new WeakMap();
     this.targets = new WeakMap();
+    this.hinted = new WeakMap();
+    this.hintLine = null;
     this.root = made('div');
     this.root.id = 'modeScreens';
     document.body.appendChild(this.root);
@@ -453,10 +504,23 @@ class ModeScreens {
     // under a window lies a sheet that takes the mouse, and the keys go to the window alone
     this.sheet = this.root.appendChild(made('div', 'ms-sheet'));
     this.sheet.hidden = true;
-    this.sheet.onclick = () => this.topWindow()?.report(this.topWindow().data.close);
+    this.sheet.onclick = () => {
+      const open = this.topWindow();
+      if (open && !open.data.stay) open.report(open.data.close);
+    };
     this.keys = event => this.keyOverWindow(event);
     window.addEventListener('keydown', this.keys, true);
     this.root.addEventListener('pointerdown', event => this.startDrag(event));
+    this.root.addEventListener('pointerover', event => this.showHint(event.target));
+  }
+
+  // The hint of the element under the mouse, in the line of its column that shows hints.
+  showHint(target) {
+    if (this.hintLine) setText(this.hintLine.node, this.hintLine.element.text);
+    const button = target.closest?.('.ms-hinting'),
+      node = button?.closest('.ms-column, .ms-body-column')?.querySelector('.ms-hints');
+    this.hintLine = (node && this.hinted.get(node)) || null;
+    if (this.hintLine) setText(node, this.hinted.get(button).element.hint);
   }
 
   topWindow() {
@@ -465,7 +529,8 @@ class ModeScreens {
   keyOverWindow(event) {
     const { game } = this,
       open = this.topWindow(),
-      typing = event.target.matches?.('#modeScreens input');
+      typing = event.target.matches?.('#modeScreens input'),
+      choosing = event.target.matches?.('#modeScreens select');
     // the game's own dialogs can lie over the window
     if (!open || game.storyDialog?.opened || game.menus?.open || game.planetInfo?.open) return;
     if (event.key === 'Escape') {
@@ -473,7 +538,9 @@ class ModeScreens {
       if (typing) event.target.blur();
       else open.report(open.data.escape ?? open.data.close);
     } else if (!typing && ['Delete', 'Backspace'].includes(event.key)) open.report(open.data.erase);
-    if (event.key === 'Escape' || !this.root.contains(event.target)) event.stopImmediatePropagation();
+    // a plan has the keys of the whole window
+    const planned = !typing && !choosing && planIn(open.records)?.key(event);
+    if (planned || event.key === 'Escape' || !this.root.contains(event.target)) event.stopImmediatePropagation();
   }
 
   // ---- dragging an element with Drag onto a scene or another element that takes it ----
@@ -528,7 +595,7 @@ class ModeScreens {
     }
     if (look.Accent) node.style.setProperty('--gold-hi', look.Accent);
     else node.style.removeProperty('--gold-hi');
-    node.style.fontFamily = look.Font ? `"${look.Font}", "Segoe UI", Arial, sans-serif` : '';
+    node.style.fontFamily = look.Font ? `${fontsOf(look.Font)}, "Segoe UI", Arial, sans-serif` : '';
     node.style.fontSize = look.Size ? look.Size + 'px' : '';
     node.classList.toggle('ms-flat', !!look.Flat);
   }
@@ -647,6 +714,8 @@ class ModeScreens {
       record.node.classList.toggle('ms-takes', takes);
       record.node.classList.toggle('ms-drag', element.drag !== undefined);
       if (element.drag !== undefined) this.dragged.set(record.node, record);
+      record.node.classList.toggle('ms-hinting', element.hint !== undefined);
+      if (element.hint !== undefined || element.hints) this.hinted.set(record.node, record);
       if (kind.holds) this.sync(kind.holds(record), record.records, element.children, report);
     });
     for (const record of records.splice(children.length)) {

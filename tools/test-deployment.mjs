@@ -215,7 +215,14 @@ assert.ok(!usual.book.entity.has(last), 'the last ship waits by itself');
     waiting = shipsInReserve(book, 0, destroyer);
   assert.equal(waiting.length, 2);
   const weakest = waiting.at(-1);
-  assert.equal(describeShip({ ...weakest, unitName: 'Avenger', kept: { hull: 0.5 } }, rules)[0], 'Avenger');
+  const ranks = { levels: [{ name: 'Regular', experience: 0 }, { name: 'Veteran', experience: 100 }] },
+    power = destroyer.num('AI_Combat_Power', 0);
+  assert.deepEqual(describeShip({ ...weakest, unitName: 'Avenger', kept: { hull: 0.5, experience: 120 } }, { ...rules, ranks }), [
+    'Avenger',
+    `Strength ${Math.round(power / 2)}/${power}`,
+    'Hull 50%',
+    '★ Veteran'
+  ]);
   world.pickedShip = weakest.gid;
   const unit = world.spawn(destroyer, world.players[0], 0, 0, 0);
   assert.equal(reinforcementArrived(world, book, unit, 0), weakest);

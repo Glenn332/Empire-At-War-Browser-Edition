@@ -656,6 +656,7 @@ function finishRefit(g, p, q) {
     adjustCredits(g, q.owner, q.payg ? q.paid || 0 : q.cost, true);
     return null;
   }
+  q.from = unit.type;
   if (q.refit.station) p.station = q.type;
   else {
     unit.type = q.type;
@@ -740,7 +741,7 @@ enemyInOrbit(g, p, q.owner)
       list.shift();
       if (q.refit) {
         const record = finishRefit(g, p, q);
-        completed.push({ planet: p.index, type: q.type, owner: q.owner, record: q.refit.station ? null : record, refit: true, done: !!record });
+        completed.push({ planet: p.index, type: q.type, owner: q.owner, record: q.refit.station ? null : record, refit: true, done: !!record, from: q.from });
         continue;
       }
       const advance = techAdvance(q.type);

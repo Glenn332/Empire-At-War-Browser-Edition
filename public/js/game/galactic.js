@@ -4765,7 +4765,8 @@ export class GalacticGame {
           for (const done of completed) {
             if (done.refit && !done.done) continue;
             const sound = done.type.str('SFXEvent_Build_Complete');
-            const text = (db.t(done.type.str('Text_ID')) || done.type.name) + (done.refit ? ' refitted' : ' produced');
+            const nameOf = type => db.t(type.str('Text_ID')) || type.name;
+            const text = done.refit ? `${nameOf(done.from)} refitted as ${nameOf(done.type)}` : nameOf(done.type) + ' produced';
             if (done.owner === (this.localFaction ?? this.me)) {
               this.audio?.play(sound);
               this.galacticLog?.locate(done.planet, text, 'production');

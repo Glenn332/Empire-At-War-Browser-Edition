@@ -16,7 +16,8 @@ function wreckRules(node) {
 const numberOf = (node, name, usual) => (Number.isFinite(parseFloat(node.attrs[name])) ? parseFloat(node.attrs[name]) : usual);
 
 // <Lasting_Damage Auto_Resolve="0.5" />: ships keep their damage after a battle of a conquest (shiprecords.js).
-const lastingDamageRules = node => ({ autoResolve: numberOf(node, 'Auto_Resolve', 0) });
+// Hint is what the damage bar of a ship on the map says besides its damage, such as how it is repaired.
+const lastingDamageRules = node => ({ autoResolve: numberOf(node, 'Auto_Resolve', 0), ...(node.attrs.Hint ? { hint: String(node.attrs.Hint) } : {}) });
 
 // <Ship_Ranks Survive="50" Kill="30" Station="150"> with a <Rank Name Experience Fire_Rate Shield_Regen> for each step.
 function shipRankRules(node) {

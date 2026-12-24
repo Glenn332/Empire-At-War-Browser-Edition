@@ -223,6 +223,9 @@ export function humanPath(galaxy, fleet, to, from = fleet.planet) {
   return from >= 0 ? findPath(galaxy, from, to, null, humanRoute(galaxy, fleet)) : null;
 }
 
+// The way a move order takes: a computer player's fleet passes planets a player's has to go around.
+export const orderedPath = (galaxy, fleet, to, human) => (human || fleetsTeleport(galaxy, fleet.owner) ? humanPath(galaxy, fleet, to) : findPath(galaxy, fleet.planet, to));
+
 export function orderMove(galaxy, fleet, to, canEnter = null, slot = null, options = {}) {
   const from = fleet.planet;
   if (from < 0 || from === to) return false;
