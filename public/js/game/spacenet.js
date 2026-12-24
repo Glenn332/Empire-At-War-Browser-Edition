@@ -123,9 +123,9 @@ const SHOT_SLACK = { rate: 5 * 3, burst: 2, most: 120 };
 // Worked out for each shot: abilities can swap a craft's weapons.
 function launchRules(u) {
   const rules = new Map();
-  const add = (proj, damage, range, damageType, cycle, pulses) => {
+  const add = (proj, damage, range, damageType, cycle, pulses, inaccuracy = 0) => {
     if (!proj || !proj.name) return;
-    const r = rules.get(proj.name) || { proj, damage: undefined, range: 0, damageType, types: new Set(), rate: 0 };
+    const r = rules.get(proj.name) || { proj, damage: undefined, range: 0, damageType, types: new Set(), rate: 0, inaccuracy };
     if (Number.isFinite(damage)) r.damage = Math.max(r.damage ?? 0, damage);
     r.range = Math.max(r.range, Number.isFinite(range) && range > 0 ? range : proj.num('Projectile_Max_Flight_Distance', 800));
     r.types.add(damageType);
@@ -134,7 +134,7 @@ function launchRules(u) {
   };
   for (const w of u.weapons || []) if (w) add(w.proj, w.damage, w.range, w.damageType, w.recharge, w.pulses);
   for (const hp of u.hardpoints || [])
-    if (hp && hp.isWeapon) add(hp.proj, hp.projDamage, hp.range, hp.damageType, Math.min(hp.rechargeMin ?? 1, hp.rechargeMax ?? 1), hp.pulses);
+    if (hp && hp.isWeapon) add(hp.proj, hp.projDamage, hp.range, hp.damageType, Math.min(hp.rechargeMin ?? 1, hp.rechargeMax ?? 1), hp.pulses, hp.inaccuracy);
   return rules;
 }
 
@@ -812,7 +812,7 @@ export class SpaceNet {
       opts = { range: Math.min(gun.range * 1.2, Number.isFinite(o.range) && o.range > 0 ? o.range : gun.range) };
     if (Number.isFinite(gun.damage)) opts.damage = Math.min(gun.damage, Number.isFinite(o.damage) && o.damage >= 0 ? o.damage : gun.damage);
     if (Number.isFinite(o.mult) && o.mult > 0) opts.mult = Math.min(1, o.mult);
-    w.launch(gun.proj, u, tgt, th, P[0], P[1], P[2], gun.types.has(m.d) ? m.d : gun.damageType, 0, opts);
+    w.launch(gun.proj, u, tgt, th, P[0], P[1], P[2], gun.types.has(m.d) ? m.d : gun.damageType, m.i ? gun.inaccuracy : 0, opts);
   }
 
   resend() {
@@ -1166,7 +1166,7 @@ export class SpaceNet {
     }
   }
 
-  launch(proj, shooter, target, th, x, y, z, damageType, _, opts) {
+  launch(proj, shooter, target, th, x, y, z, damageType, inaccuracy, opts) {
     const s = this.game.spaceShooter;
     if (!s || shooter !== s.me || this.own === null) return false;
     this.bolt(proj, x, y, z, target, opts);
@@ -1181,6 +1181,8 @@ export class SpaceNet {
       h: hi,
       at: [x, y, z],
       d: damageType,
+      // a gun that aims itself scatters by its own inaccuracy, the pilot's aim does not
+      i: inaccuracy ? 1 : 0,
       o: opts ? { range: opts.range, damage: opts.damage, mult: opts.mult } : undefined
     });
     return true;
