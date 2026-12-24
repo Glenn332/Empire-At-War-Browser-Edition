@@ -13,7 +13,7 @@ import { TacticalMarker } from './tacticalobjects.js';
 import { restore, snapshot } from './savegame.js';
 import { restoreBattleScripts } from './tacticalsave.js';
 import { preloadModels, modelSettled } from '../model.js';
-import { restoreEntityTypes } from './artpreload.js';
+import { restoreEntityTypes, buildsAside } from './artpreload.js';
 import { keepPositionsOnly } from '../alo.js';
 import { scriptTypes } from './storyart.js';
 import { loadALA, animName } from '../ala.js';
@@ -78,7 +78,7 @@ const fixedSeed = m => (m.net ? m.net.seed : m.record ? m.record.seed : null);
 // also stops stepping while the models load (world.artLoading), so the thread resumes, and a late unit takes its
 // models, at the same step in every run and on every peer.
 // What a side builds loads when it is queued (world.bring), and is not finished before its models are in (world.artReady).
-export function artLoader(world, fixed) {
+export function artLoader(world, fixed, net = false) {
   const loads = new Map(),
     settled = new Set(),
     late = new Set();
@@ -92,7 +92,7 @@ export function artLoader(world, fixed) {
   };
   const artFor = type => {
     if (!type || settled.has(type)) return null;
-    const want = [...modelsForType(type, null, new Set(), new Set(), [])].filter(Boolean);
+    const want = [...modelsForType(type, null, new Set(), new Set(), buildsAside(type, net))].filter(Boolean);
     if (want.every(modelSettled)) return null;
     let load = loads.get(type);
     if (!load) {
@@ -128,13 +128,14 @@ export function artLoader(world, fixed) {
 }
 
 // The models a battle starts with: its map's objects, the units of its save, and their queues and reserves. What they
-// can build loads when it is queued, and a unit a script spawns when it is made, through artLoader. A multiplayer
-// battle loads its build lists first too.
+// can build loads when it is queued, and a unit a script spawns when it is made, through artLoader (see buildsAside).
 export function startModels(m) {
   const names = new Set(),
     seen = new Set();
-  for (const n of new Set([...m.mapObjects.map(x => x.type), ...restoreEntityTypes(m.save)]))
-    modelsForType(db.type(n), null, names, seen, m.net ? null : []);
+  for (const n of new Set([...m.mapObjects.map(x => x.type), ...restoreEntityTypes(m.save)])) {
+    const type = db.type(n);
+    if (type) modelsForType(type, null, names, seen, buildsAside(type, m.net));
+  }
   return names;
 }
 
@@ -368,10 +369,10 @@ async function minds(w, m, map, events, thing, refs) {
       known = new Set();
     for (const e of [...w.units, ...(w.squads || [])]) if (e.type) named.add(e.type.str('Lua_Script').trim());
     const more = new Set();
-    for (const t of await scriptTypes([...named]).catch(() => [])) modelsForType(t, null, more, known, m.net ? null : []);
+    for (const t of await scriptTypes([...named]).catch(() => [])) modelsForType(t, null, more, known, buildsAside(t, m.net));
     await preloadModels([...more].filter(Boolean)).catch(() => null);
   }
-  const artFor = artLoader(w, fixed);
+  const artFor = artLoader(w, fixed, !!m.net);
   if (scripts) {
     game.artFor = artFor;
     game.scripts = w.scripts = scripts;

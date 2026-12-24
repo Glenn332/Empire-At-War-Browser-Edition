@@ -1,4 +1,5 @@
 import { modelSettled } from '../model.js';
+import { isBuildPadType } from './sim.js';
 
 const MEGABYTE = 1048576;
 export const ATTRACT_PRELOAD_BYTES = 256 * MEGABYTE;
@@ -12,6 +13,10 @@ export function preloadBudget({ capMB = 0, net = false, attract = false, benchma
   if (attract) return ATTRACT_PRELOAD_BYTES;
   return 0;
 }
+
+// Where modelsForType puts what a type can build on the battle thread: aside, to load when it is queued. A build pad
+// raises its structure the moment it is ordered, so its list loads with it; a multiplayer battle loads every list.
+export const buildsAside = (type, net) => (net || isBuildPadType(type) ? null : []);
 
 export function ensureArtState(artState, type, { factions, modelsForType, settled = modelSettled }) {
   if (!artState || !type) return null;
