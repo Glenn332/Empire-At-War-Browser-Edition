@@ -1781,7 +1781,8 @@ export class GalacticPlanning {
       budget = job.inst.ai.budget;
     if (player.credits + 0.0001 < amount) return false;
     if (job.orphan) {
-      if (budget.spare + 0.0001 < amount) return false;
+      // stop() set this remainder aside already. The float32 spare can round below the float64 sum still owed, so it
+      // is not asked again: the build would never finish and would block the planet's queue.
       budget.spare = Math.max(0, Math.fround(budget.spare - amount));
       adjustCredits(this.game.galaxy, player.faction, -amount);
       return true;
