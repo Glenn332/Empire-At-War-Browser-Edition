@@ -1236,8 +1236,8 @@ export class Renderer {
       const nx = Math.max(8, Math.round(w / cell)),
         ny = Math.max(8, Math.round(h / cell));
       const state = new Float32Array(nx * ny).fill(1);
-      const bytes = new Uint8Array(nx * ny * 4);
-      const texture = new THREE.DataTexture(bytes, nx, ny, THREE.RGBAFormat);
+      const bytes = new Uint8Array(nx * ny);
+      const texture = new THREE.DataTexture(bytes, nx, ny, THREE.RedFormat);
       texture.magFilter = texture.minFilter = THREE.LinearFilter;
       texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
       texture.colorSpace = THREE.NoColorSpace;
@@ -1297,13 +1297,7 @@ export class Renderer {
       mesh.position.set((world.min.x + world.max.x) / 2, (world.min.y + world.max.y) / 2, c.num('SpaceFOWHeight', -80));
       mesh.renderOrder = -100;
       this.scene.add(mesh);
-      const canvas = document.createElement('canvas');
-      canvas.width = nx;
-      canvas.height = ny;
       f = this.fog = {
-        canvas,
-        ctx: canvas.getContext('2d'),
-        image: new ImageData(nx, ny),
         texture,
         mesh,
         material,
@@ -1313,6 +1307,11 @@ export class Renderer {
         ny,
         cell,
         timer: 0,
+        uploaded: false,
+        eyeDedup: new Map(),
+        eyeX: [],
+        eyeY: [],
+        eyeR: [],
         regrow: Math.max(0.1, c.num('SpaceFOWRegrowTime', 6))
       };
       fetchBinary('Data/Art/Textures/W_SPACE_FOW_GRID.DDS').then(buf => {
@@ -1338,6 +1337,10 @@ export class Renderer {
       sy = ny / (world.max.y - world.min.y);
     const team = world.viewer.team;
     const clear = (x, y, r) => {
+      if (!Number.isFinite(r)) {
+        if (r > 0) state.fill(0);
+        return;
+      }
       const cx = (x - world.min.x) * sx,
         cy = (y - world.min.y) * sy,
         cr = r * sx;
@@ -1351,27 +1354,86 @@ export class Renderer {
       for (let j = y0; j <= y1; j++) {
         const dy = j + 0.5 - cy,
           dy2 = dy * dy,
-          row = j * nx;
-        for (let i = x0; i <= x1; i++) {
-          const dx = i + 0.5 - cx,
-            dd = dx * dx + dy2;
-          if (dd >= out2) continue;
-          const k = row + i;
-          if (dd <= in2) {
-            state[k] = 0;
+          remOut = out2 - dy2;
+        if (remOut <= 0) continue;
+        const hwOut = Math.sqrt(remOut);
+        let ox0 = Math.max(x0, Math.floor(cx - 0.5 - hwOut)),
+          ox1 = Math.min(x1, Math.ceil(cx - 0.5 + hwOut));
+        while (ox0 <= ox1 && (ox0 + 0.5 - cx) ** 2 + dy2 >= out2) ox0++;
+        while (ox1 >= ox0 && (ox1 + 0.5 - cx) ** 2 + dy2 >= out2) ox1--;
+        if (ox0 > ox1) continue;
+        const row = j * nx;
+        const remIn = in2 - dy2;
+        if (remIn >= 0) {
+          const hwIn = Math.sqrt(remIn);
+          let ix0 = Math.max(ox0, Math.ceil(cx - 0.5 - hwIn)),
+            ix1 = Math.min(ox1, Math.floor(cx - 0.5 + hwIn));
+          while (ix0 <= ix1 && (ix0 + 0.5 - cx) ** 2 + dy2 > in2) ix0++;
+          while (ix1 >= ix0 && (ix1 + 0.5 - cx) ** 2 + dy2 > in2) ix1--;
+          if (ix0 <= ix1) {
+            for (let i = ix0; i <= ix1; i++) state[row + i] = 0;
+            for (let i = ox0; i < ix0; i++) {
+              const dx = i + 0.5 - cx,
+                d = Math.sqrt(dx * dx + dy2) - cr;
+              if (d >= 1) continue;
+              const v = d <= -1 ? 0 : (d + 1) * 0.5,
+                k = row + i;
+              if (v < state[k]) state[k] = v;
+            }
+            for (let i = ix1 + 1; i <= ox1; i++) {
+              const dx = i + 0.5 - cx,
+                d = Math.sqrt(dx * dx + dy2) - cr;
+              if (d >= 1) continue;
+              const v = d <= -1 ? 0 : (d + 1) * 0.5,
+                k = row + i;
+              if (v < state[k]) state[k] = v;
+            }
             continue;
           }
-          const d = Math.sqrt(dd) - cr;
+        }
+        for (let i = ox0; i <= ox1; i++) {
+          const dx = i + 0.5 - cx,
+            d = Math.sqrt(dx * dx + dy2) - cr;
           if (d >= 1) continue;
-          const v = d <= -1 ? 0 : (d + 1) * 0.5;
+          const v = d <= -1 ? 0 : (d + 1) * 0.5,
+            k = row + i;
           if (v < state[k]) state[k] = v;
         }
       }
     };
-    for (const u of world.units) if (!u.dead && u.player.team === team) clear(u.x, u.y, u.revealRange);
-    for (const r of world.reveals) if (revealApplies(r, world.viewer.id, team.id)) clear(r.x, r.y, r.r);
-    const bytes = f.bytes,
-      img = f.image.data;
+    const dedup = f.eyeDedup,
+      ex = f.eyeX,
+      ey = f.eyeY,
+      er = f.eyeR,
+      stride = nx * 2 + 1;
+    dedup.clear();
+    let eyeCount = 0;
+    const addEye = (x, y, r) => {
+      if (!(r >= 0)) return;
+      const bx = Math.round((x - world.min.x) * sx * 2),
+        by = Math.round((y - world.min.y) * sy * 2);
+      if (!(bx >= 0 && bx <= nx * 2 && by >= 0 && by <= ny * 2)) {
+        clear(x, y, r);
+        return;
+      }
+      const key = by * stride + bx,
+        idx = dedup.get(key);
+      if (idx === undefined) {
+        dedup.set(key, eyeCount);
+        ex[eyeCount] = x;
+        ey[eyeCount] = y;
+        er[eyeCount] = r;
+        eyeCount++;
+      } else if (r > er[idx]) {
+        ex[idx] = x;
+        ey[idx] = y;
+        er[idx] = r;
+      }
+    };
+    for (const u of world.units) if (!u.dead && u.player.team === team) addEye(u.x, u.y, u.revealRange);
+    for (const r of world.reveals) if (revealApplies(r, world.viewer.id, team.id)) addEye(r.x, r.y, r.r);
+    for (let i = 0; i < eyeCount; i++) clear(ex[i], ey[i], er[i]);
+    const bytes = f.bytes;
     let barred = null;
     if (placing) {
       barred = f.barred && f.barred.length === state.length ? f.barred.fill(0) : (f.barred = new Uint8Array(state.length));
@@ -1396,19 +1458,18 @@ export class Renderer {
         }
       }
     }
-    for (let j = 0; j < ny; j++)
-      for (let i = 0; i < nx; i++) {
-        const v = barred && barred[j * nx + i] && state[j * nx + i] < 0.75 ? 255 : Math.round(state[j * nx + i] * 255),
-          o = (j * nx + i) * 4;
-        bytes[o] = bytes[o + 1] = bytes[o + 2] = bytes[o + 3] = v;
-        const q = ((ny - 1 - j) * nx + i) * 4;
-        img[q] = 2;
-        img[q + 1] = 5;
-        img[q + 2] = 10;
-        img[q + 3] = Math.round(v * 0.72);
+    let dirty = !f.uploaded;
+    for (let k = 0; k < bytes.length; k++) {
+      const v = barred && barred[k] && state[k] < 0.75 ? 255 : Math.round(state[k] * 255);
+      if (bytes[k] !== v) {
+        bytes[k] = v;
+        dirty = true;
       }
-    f.texture.needsUpdate = true;
-    f.ctx.putImageData(f.image, 0, 0);
+    }
+    if (dirty) {
+      f.texture.needsUpdate = true;
+      f.uploaded = true;
+    }
   }
 
   addIdle(inst, modelFile) {
