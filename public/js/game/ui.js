@@ -530,7 +530,7 @@ export class UI {
       if (hits.length || (d.shift && this.selection.length)) tacticalTutorialInput(this.game, 'drag_select');
       this.select(hits, d.shift);
     } else {
-      const hit = this.pick(d.x0, d.y0);
+      const hit = this.pick(d.x0, d.y0) || this.heldAt(d.x0, d.y0);
       const now = performance.now();
       if (hit && hit.player === this.player && now - this.lastClick.t < 350 && this.lastClick.type === hit.type) {
         const same = [];
@@ -1488,7 +1488,7 @@ export class UI {
     }
     if (this.armed === 'special') {
       const sp = playerSpecial(this.world, this.player),
-        hit = this.pick(x, y);
+        hit = this.pick(x, y) || this.heldAt(x, y);
       if (!sp) return true;
       if (!hit || !specialTargets(this.world, sp, hit)) {
         this.game.message('Not a valid target', 'bad');
@@ -1503,7 +1503,7 @@ export class UI {
     const mine = this.mine().filter(s => s.isSquad || s.isMobile || s.hasWeapons);
     if (!mine.length) return true;
     const voice = this.voiceOf(mine);
-    const hit = this.systemUnder(this.hover, x, y) || this.pick(x, y);
+    const hit = this.systemUnder(this.hover, x, y) || this.pick(x, y) || (this.armed === 'attack' ? this.heldAt(x, y) : null);
     const hostile = hit && hit.player.id >= 0 && hit.player.team !== this.player.team && !hit.isPad;
     if (this.armed === 'attack') {
       if (!hostile) {
@@ -1545,13 +1545,13 @@ export class UI {
     const def = users[0].abilityState(kind).def;
     let target;
     if (def.target === 'unit') {
-      target = this.pick(x, y);
+      target = this.pick(x, y) || this.heldAt(x, y);
       if (!target || target.player.id < 0 || target.player.team === this.player.team || target.isPad) {
         this.game.message('Select an enemy target', 'bad');
         return false;
       }
     } else {
-      const hit = this.pick(x, y);
+      const hit = this.pick(x, y) || this.heldAt(x, y);
       target = hit && !hit.isPad ? { x: hit.x, y: hit.y, z: hit.z } : this.r.pickGround(x, y);
       if (!target) return false;
     }
@@ -1586,6 +1586,8 @@ export class UI {
     if (resting && this.stillUnder(prev, m.x, m.y)) return (this.hover = prev);
     const onSystem = prev && can && this.systemUnder(prev, m.x, m.y);
     this.hover = onSystem ? prev : can ? this.pick(m.x, m.y) : null;
+    // over empty space the held object gets a wider margin, so its own drift at the edge does not flip the pointer
+    if (!this.hover && resting && this.stillUnder(prev, m.x, m.y, 1.2)) this.hover = prev;
     if (
       !this.hover &&
       prev &&
@@ -1600,16 +1602,21 @@ export class UI {
     return this.hover;
   }
 
+  // The held object under a click where the pick finds nothing, so a click does what the pointer shows.
+  heldAt(x, y) {
+    return this.hover && x === this.hoverX && y === this.hoverY && this.stillUnder(this.hover, x, y, 1.2) ? this.hover : null;
+  }
+
   // Whether the cursor is still on this object by the tests pick() uses: its icon, its screen circle, or for a
   // ship with hardpoints a hardpoint or the spread of its hardpoints.
-  stillUnder(s, x, y) {
+  stillUnder(s, x, y, slack = 1) {
     if (!s || s.dead || !this.sees(s) || hiddenInJump(s)) return false;
     if (s._iconFrame === this.overlayFrame) {
-      const h = s._iconSize / 2 + 2;
+      const h = (s._iconSize / 2 + 2) * slack;
       if (Math.abs(x - s._iconX) <= h && Math.abs(y - s._iconY) <= h) return true;
     }
     const p = this.screenOf(s, (this._still ||= {}));
-    if (!p.behind && Math.hypot(p.x - x, p.y - y) <= this.screenRadius(s)) return true;
+    if (!p.behind && Math.hypot(p.x - x, p.y - y) <= this.screenRadius(s) * slack) return true;
     return !s.isSquad && !!s.hpDriven && (!!this.hardpointAt(s, x, y, 26) || this.amongHardpoints(s, x, y));
   }
 

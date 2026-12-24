@@ -640,12 +640,20 @@ export class LandUI {
       prev = this.hover,
       resting = !!prev && m.inside && !g.menus?.open && m.x === this.hoverX && m.y === this.hoverY;
     let hover = u && !u.dead && !u.squad.craft ? u.squad : null;
-    if (resting && hover !== prev && g.squadUnder?.(prev, m.x, m.y)) hover = prev;
+    // over open ground the held squad gets a wider margin; another squad under the cursor only the exact one
+    if (resting && hover !== prev && g.squadUnder?.(prev, m.x, m.y, !hover)) hover = prev;
     this.hoverMember = this.memberUnder(hover, u);
     this.hover = hover;
     this.hoverX = m.x;
     this.hoverY = m.y;
     return hover;
+  }
+
+  // The held member under a click where the pick finds nothing, so a click does what the pointer shows.
+  heldAt(x, y) {
+    const u = this.hoverMember;
+    if (!u || u.dead || !this.hover || x !== this.hoverX || y !== this.hoverY) return null;
+    return this.game.squadUnder(this.hover, x, y, true) ? u : null;
   }
 
   // The member of the hovered squad that the tooltip describes: the one under the mouse, as in the original game
