@@ -38,3 +38,49 @@ assert.equal(reads, 3);
 assert.deepEqual([...previous.image.data], [255, 255, 255, 255]);
 releaseKeptPictures();
 assert.equal(previous.image.data, undefined, 'restored pictures go away at the next scene change');
+
+// Warm-up asks a new battle's renderer for a texture of an earlier scene that this battle may never draw.
+const { GPURenderer } = await import('../public/js/gpu/renderer.js');
+globalThis.GPUTextureUsage ??= { TEXTURE_BINDING: 1, COPY_DST: 2, RENDER_ATTACHMENT: 4 };
+const makeRenderer = () => {
+  const written = [];
+  return Object.assign(Object.create(GPURenderer.prototype), {
+    written,
+    textures: new WeakMap(),
+    depthViews: new WeakMap(),
+    empty: {},
+    mipmaps() {},
+    device: {
+      limits: { maxTextureDimension2D: 8192 },
+      createTexture: () => ({ createView: () => ({}) }),
+      queue: { writeTexture: (to, data) => written.push([...data]) }
+    }
+  });
+};
+const picturesIn = async () => {
+  await previous.userData.pictures;
+  await new Promise(resolve => setTimeout(resolve));
+};
+const battle = makeRenderer();
+battle.sent(previous);
+await picturesIn();
+assert.equal(reads, 4);
+assert.deepEqual(battle.written, [[255, 255, 255, 255]], 'pictures read again are uploaded when they arrive, drawn or not');
+assert.equal(previous.image.data, undefined, 'and go away once they are uploaded');
+
+const second = makeRenderer();
+second.sent(previous);
+await picturesIn();
+assert.equal(reads, 5);
+assert.equal(second.written.length, 1);
+assert.deepEqual([...previous.image.data], [255, 255, 255, 255], 'a second renderer in the same scene makes them stay');
+releaseKeptPictures();
+assert.equal(previous.image.data, undefined, 'until the scene changes');
+
+const closed = makeRenderer();
+closed.sent(previous);
+closed.disposed = true;
+await picturesIn();
+assert.equal(closed.written.length, 0, 'a closed renderer uploads nothing');
+releaseKeptPictures();
+assert.equal(previous.image.data, undefined, 'and its pictures go away at the next scene change');

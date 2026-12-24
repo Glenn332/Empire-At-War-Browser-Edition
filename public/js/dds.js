@@ -409,6 +409,7 @@ const files = new WeakMap();
 const keepData = new WeakSet(),
   kept = new Set(),
   restoring = new WeakSet();
+let readAgain = new WeakSet();
 const hasPictures = t => !!(t.mipmaps?.[0]?.data || t.image?.data);
 
 // A file without mip levels gets them built here: decoding the whole picture and making every level, a quarter second
@@ -534,7 +535,10 @@ function waiting(t, file) {
     height,
     depth,
     get complete() {
-      restorePictures(t, true);
+      if (restoring.has(t)) return false;
+      restorePictures(t, readAgain.has(t));
+      readAgain.add(t);
+      kept.add(new WeakRef(t));
       return false;
     }
   });
@@ -619,10 +623,7 @@ export function capCopy(t, cap) {
 }
 
 function restorePictures(t, keep = false) {
-  if (keep && !keepData.has(t)) {
-    keepData.add(t);
-    kept.add(new WeakRef(t));
-  }
+  if (keep) keepData.add(t);
   const file = files.get(t.source);
   if (!file || restoring.has(t) || hasPictures(t)) return;
   restoring.add(t);
@@ -636,11 +637,12 @@ function restorePictures(t, keep = false) {
   });
 }
 
-// A texture a renderer asks for again after its pictures went keeps them, so two renderers drawing it do not take
-// turns reading the file. That holds only until the renderers change: every switch between the galaxy and a battle
-// makes a new one, and kept for good the pictures of every texture drawn twice piled up for the whole session (2.5 GB
-// with a big mod after a few battles). On a switch they go, and the renderer that draws one next reads the file again.
+// Every switch between the galaxy and a battle makes a new renderer, which reads the textures of earlier scenes again
+// and lets their pictures go once they are uploaded, as the first time. A texture asked for a second time in the same
+// scene keeps them, so two renderers drawing it do not take turns reading the file. That holds only until the next
+// switch: kept for good they piled up for the whole session (2.5 GB with a big mod after a few battles).
 export function releaseKeptPictures() {
+  readAgain = new WeakSet();
   for (const ref of kept) {
     kept.delete(ref);
     const t = ref.deref();
