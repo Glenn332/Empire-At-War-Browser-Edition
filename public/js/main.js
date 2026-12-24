@@ -12,7 +12,7 @@ import { inApp } from './platform.js';
 import { colorizes } from './game/teamcolor.js';
 import { setTacticalRules, setSkirmishRules } from './game/tacticalrules.js';
 import { provideBonus } from './game/bonusmissions.js';
-import { linkedParent, authoredMapOwner, ensureMissionPlayers, reportLinkedVictory } from './game/linktactical.js';
+import { linkedParent, linkedRecord, authoredMapOwner, ensureMissionPlayers, reportLinkedVictory } from './game/linktactical.js';
 import { StoryFlags } from './game/storyflags.js';
 import { missionAudio } from './game/tacticalmission.js';
 import { mpBattleParent } from './game/galacticmpbattle.js';
@@ -1904,6 +1904,8 @@ class Game {
       mpBattleParent().mpBattles.returned(result);
       return;
     }
+    const linked = linkedRecord(cb);
+    if (linked) result.linked = linked;
     stageStart({
       mode: 'galactic',
       players: [],

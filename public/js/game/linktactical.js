@@ -1,6 +1,6 @@
 import { retreatGround } from './fleetretreat.js';
 import { db, autoColors } from '../gamedata.js';
-import { snapshotGalaxy } from './galaxy.js';
+import { snapshotGalaxy, stampIds } from './galaxy.js';
 import { carriedCompany, companySpaceForm } from './invasion.js';
 import { ridesFlagship } from './campaignbattle.js';
 import { destroyPlanet } from './planetdestruction.js';
@@ -13,6 +13,7 @@ import { takeBattleGlobalValues } from './globalvalues.js';
 import { campaignPowers, campaignFog, campaignReinforcementsOff, replayGalaxyRewards, takeBattlePowers } from './battlepowers.js';
 import { shipOwner } from './galacticowner.js';
 import { battlePopulationFree } from './cheats.js';
+import { battleUnits } from './battleunits.js';
 const key = s => String(s || '').toUpperCase();
 const integer = (s, d = 0) => (s === undefined || s === '' ? d : parseInt(s, 10) || 0);
 export function readLinkedTactical(game, params) {
@@ -55,6 +56,7 @@ export function linkedTacticalSetup(game, request) {
     p = g.planets[request.planet],
     space = request.mode === 'space',
     owners = [request.attacker, request.defender];
+  stampIds(g);
   // In multiplayer every machine builds the same setup: the two sides in order, each played by its own people when
   // human (the battle binds them to their machines); alone, the local player comes first.
   const net = !!game.setup.net,
@@ -79,6 +81,7 @@ export function linkedTacticalSetup(game, request) {
       missionHero = space && company && key(company.name) === key(request.hero);
     return {
       gid,
+      ...(record.nid ? { nid: record.nid } : {}),
       type: (form || (space ? record.type : company || record.type)).name,
       // a hero who rides the ship (Tyber Zann in his shuttle) comes along as its passenger, as in a galactic battle
       ...(form || missionHero || (space && company && ridesFlagship(company)) ? { company: company.name } : {}),
@@ -432,6 +435,42 @@ export function finishLinkedTactical(game, session, result) {
   game.battles?.dirty.add(p.index);
   game.lastResult = result;
   return { winning, losing };
+}
+
+// A mission loaded from a save has no galaxy waiting behind it: its result carries what the rebuilt galaxy needs to finish
+// it as a story battle, the request and the units it brought. A save from before the roster held unit ids finds them in
+// its galaxy by place.
+export function linkedRecord(cb) {
+  if (!cb?.linked) return null;
+  const { fleets, planets } = cb.galaxy,
+    idAt = gid => {
+      const [list, i] = gid.split(':'),
+        planet = planets[cb.planet];
+      return (list === 'g' ? planet.garrison : list === 's' ? planet.ground : fleets[list]?.units)?.[i]?.[3]?.nid;
+    };
+  const side = (owner, list = []) => list.map(u => ({ gid: u.gid, owner, nid: u.nid ?? idAt(u.gid) }));
+  return {
+    request: cb.linked,
+    units: [
+      ...side(cb.sides[0], cb.attacker.units),
+      ...side(cb.sides[1], cb.defender.units),
+      ...side(cb.sides[1], cb.defender.structures)
+    ]
+  };
+}
+export function finishLoadedTactical(game, result) {
+  const { request, units } = result.linked,
+    owners = new Map(units.map(u => [u.gid, u.owner])),
+    records = battleUnits(
+      game.galaxy,
+      units.map(u => [u.gid, u.nid])
+    ),
+    participants = new Map([...(records || [])].map(([record, gid]) => [gid, { record, owner: owners.get(gid) }]));
+  const context =
+    request.mode === 'space'
+      ? game.story?.battleContext(game.galaxy.planets[request.planet], [request.attacker, request.defender])
+      : null;
+  return finishLinkedTactical(game, { request, participants, context }, result);
 }
 
 export function linkedParent(game) {
