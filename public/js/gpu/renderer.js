@@ -526,8 +526,9 @@ export class GPURenderer {
   initTexture(t) {
     this.sent(t);
   }
-  compile(scene, camera) {
-    const T = this.targetOf(null);
+  compile(scene, camera, opts) {
+    const T = this.targetOf(this.target),
+      upload = !opts || opts.upload !== false;
     scene.traverseVisible(o => {
       if (!o.isMesh) return;
       for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
@@ -537,16 +538,19 @@ export class GPURenderer {
           m.transparent === true && m.side === THREE.DoubleSide && m.forceSinglePass === false
             ? [THREE.BackSide, THREE.FrontSide]
             : [m.side];
+        const cw = o.matrixWorld.determinant() < 0;
         for (const side of sides) {
-          const pipe = this.pipeline(S, m, !!o.isInstancedMesh, side, o.matrixWorld.determinant() < 0, T);
-          for (const t of S.fam.textures(m)) if (t) this.sent(t);
-          if (pipe.ready) this.materialGroup(S, m, pipe);
+          const pipe = this.pipeline(S, m, !!o.isInstancedMesh, side, cw, T);
+          // Also warm the fade-enabled variant so fog-of-war reveals and move ghosts never pop solid or invisible.
+          if (S.fam.fades && !(m.defines && m.defines.UNLIT)) this.pipeline(S, m, !!o.isInstancedMesh, side, cw, T, true);
+          if (upload) for (const t of S.fam.textures(m)) if (t) this.sent(t);
+          if (upload && pipe.ready) this.materialGroup(S, m, pipe);
         }
       }
     });
   }
-  compileAsync(scene, camera) {
-    this.compile(scene, camera);
+  compileAsync(scene, camera, _shaderScene, opts) {
+    this.compile(scene, camera, opts);
     // A camera cut can request many fading materials in the same frame. Compile
     // while each mesh is visible, then wait once for all work in this batch.
     if (!this.compileBatch) {
@@ -1484,9 +1488,11 @@ export class GPURenderer {
     this.indirect = { buffer: d.createBuffer({ size: cap * 20, usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST }), u32: ind };
   }
 
-  pipeline(S, m, instanced, side, cw, T) {
-    const flip = (side === THREE.BackSide) !== cw;
-    const vkey = (instanced ? 1 : 0) | (flip ? 2 : 0) | (side === THREE.DoubleSide ? 4 : 0);
+  pipeline(S, m, instanced, side, cw, T, forceFades = null) {
+    const fam = S.fam,
+      flip = (side === THREE.BackSide) !== cw,
+      fades = forceFades !== null ? !!forceFades : !!(fam.fades && fam.fades(m)),
+      vkey = (instanced ? 1 : 0) | (flip ? 2 : 0) | (side === THREE.DoubleSide ? 4 : 0) | (fades ? 8 : 0);
     let byT = S.variants.get(T.key);
     if (!byT) S.variants.set(T.key, (byT = []));
     let p = byT[vkey];
@@ -1495,12 +1501,16 @@ export class GPURenderer {
         p.pipeline = this.device.createRenderPipeline(p.desc);
         p.ready = true;
       }
+      if (p && !p.ready && !p.bad && fam.fades && forceFades === null) {
+        const alt = byT[vkey ^ 8];
+        if (alt && alt.ready) return alt;
+      }
       return p;
     }
-    const fam = S.fam,
-      d = this.device,
-      code = fam.code(m, instanced),
-      skey = fam.key(m, instanced);
+    const d = this.device,
+      opts = { fades },
+      code = fam.code(m, instanced, opts),
+      skey = fam.key(m, instanced, opts);
     let mod = this.modules.get(skey);
     if (!mod) {
       mod = d.createShaderModule({ code, label: skey });
@@ -1625,6 +1635,10 @@ export class GPURenderer {
       this.pipelines.set(pkey, p);
     }
     byT[vkey] = p;
+    if (p && !p.ready && !p.bad && fam.fades && forceFades === null) {
+      const alt = byT[vkey ^ 8];
+      if (alt && alt.ready) return alt;
+    }
     return p;
   }
 
