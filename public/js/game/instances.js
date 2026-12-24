@@ -191,6 +191,7 @@ export class Instances {
     im.frustumCulled = false;
     im.matrixAutoUpdate = false;
     im.renderOrder = p.order;
+    im.outsideOnly = !p.skinned;
     im.count = 0;
     im.visible = false;
     if (old) {
