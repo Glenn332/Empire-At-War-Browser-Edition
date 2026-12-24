@@ -275,6 +275,29 @@ onLanded(null);
     assert.deepEqual(bounced, [2], 'closed while under way: bounced before the last hop');
     assert.equal(go.planet, 1, 'it stops one planet short');
   }
+  {
+    planets[1].restricted = true;
+    planets[2].restricted = false;
+    bounced.length = 0;
+    const guard = fleet(them, [{ type: ship }]);
+    guard.planet = 1;
+    const passing = fleet(me, [{ type: ship }]);
+    g.fleets = [passing];
+    const arrivals = [];
+    assert(F.orderMove(g, passing, 2, null, null, { human: true }), 'an order through a restricted planet is taken');
+    g.fleets.push(guard);
+    F.stepFleets(g, 1e6, (_, p) => arrivals.push(p));
+    assert.equal(passing.planet, 2, 'the fleet passes the restricted planet and an enemy fleet there');
+    assert.deepEqual(arrivals, [2], 'without arriving at it');
+    assert.deepEqual(bounced, [], 'and without a bounce');
+    planets[1].restricted = false;
+    const stopped = fleet(me, [{ type: ship }]);
+    g.fleets = [stopped];
+    assert(F.orderMove(g, stopped, 2, null, null, { human: true }));
+    g.fleets.push(guard);
+    F.stepFleets(g, 1e6, () => {});
+    assert.equal(stopped.planet, 1, 'an enemy fleet at an open planet still stops it');
+  }
 }
 {
   const { constructStory } = await import('../public/js/game/galacticbattleevents.js');

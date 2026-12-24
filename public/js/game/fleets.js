@@ -322,6 +322,12 @@ export function stepFleets(galaxy, frames, arrive) {
       const p = L.b;
       f.path.shift();
       if (f.playerOrder && barred(galaxy, f, p)) {
+        // A restricted planet only turns away a fleet that is headed for it. On the way to another planet the fleet
+        // flies straight on, past anything in orbit there.
+        if (f.path.length) {
+          startLeg(galaxy, f, p, f.path[0]);
+          continue;
+        }
         galaxy.onBounce?.(f, p);
         f.path = [L.a];
         f.dest = L.a;
