@@ -448,7 +448,7 @@ const inLookTree = t =>
       .toUpperCase()
       .split(/[|,\s]+/)
       .some(k => LOOK_LAYERS.has(k)));
-const MODE_PROXY = { pptw: ['POWER_TO_WEAPONS', 'FULL_SALVO'], prs: ['MISSILE_SHIELD'], pem: ['INVULNERABILITY'] };
+const MODE_PROXY = { pptw: ['POWER_TO_WEAPONS', 'FULL_SALVO'], prs: ['MISSILE_SHIELD'], pem: ['INVULNERABILITY'], pgw: ['INTERDICT'] };
 const modeAbility = (type, mode) => {
   const kinds = (type._modeKinds ??= parseAbilities(type).map(d => d.kind));
   return MODE_PROXY[mode].some(k => kinds.includes(k));
@@ -1398,9 +1398,9 @@ export class Unit {
         });
         continue;
       }
-      // PPTW, PRS and PEM effects belong to an ability. Some models ship them unhidden (Thrawn's Admonitor, Rogue
+      // PPTW, PRS, PEM and PGW effects belong to an ability. Some models ship them unhidden (Thrawn's Admonitor, Rogue
       // Squadron, the Arc Hammer); they still show only while the ability is on when the unit has that ability.
-      const named = /^(pptw|prs|pem)/i.exec(px.name)?.[1].toLowerCase(),
+      const named = /^(pptw|prs|pem|pgw)/i.exec(px.name)?.[1].toLowerCase(),
         mode = named && (px.hidden || modeAbility(this.type, named)) ? named : null;
       if (mode) {
         (this.modeProxies ||= []).push({
