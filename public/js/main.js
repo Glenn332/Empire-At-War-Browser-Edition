@@ -133,7 +133,7 @@ import { TacticalSuperweaponHUD } from './game/tacticalsuperweaponhud.js';
 import { TacticalPauseShell } from './game/pauseshell.js';
 import { tacticalAnnouncement } from './game/tacticalvictory.js';
 import { loadBlackMarket } from './game/blackmarket.js';
-import { giveFreeUpgrades } from './game/planetabilities.js';
+import { giveBattleUpgrades } from './game/planetabilities.js';
 import { stageStart, unstash, setInPlace, toMainMenu } from './game/transit.js';
 import { TacticalCinematics } from './game/tacticalcinematics.js';
 import { stepDualFlash, tutorialFx, tutorialReward } from './game/tutorialrewards.js';
@@ -656,6 +656,8 @@ class Game {
       cbk.attacker.units = cbk.attacker.units.map(u => ({ ...u, type: db.type(u.type) })).filter(u => u.type);
       cbk.defender.units = cbk.defender.units.map(u => ({ ...u, type: db.type(u.type) })).filter(u => u.type);
       if (spaceShooter) world.conquestFleet = new ConquestFleet(world);
+      // A saved battle brings every upgrade its sides hold (see restore); given here too they would count twice.
+      if (this.setup.restore) cbk.upgrades = null;
       this.campaignBook = placeCampaignBattle(world, map, teams, cbk);
       // After placement a joining page takes its flights directly from the host.
       if (this.netClient) world.conquestFleet = null;
@@ -671,8 +673,9 @@ class Game {
       });
       for (const p of world.players)
         if (p.id >= 0)
-          giveFreeUpgrades(
-            cbk.upgrades?.[p.factionName]?.space,
+          giveBattleUpgrades(
+            cbk.upgrades,
+            'space',
             p.factionName,
             t => p.upgrades.has(t.name.toUpperCase()),
             t => world.applyUpgrade(p, t)
@@ -1643,8 +1646,6 @@ class Game {
   onEvent(kind, d) {
     if (kind === 'scriptHighlight') return this.scriptEffect(kind, d);
     if (kind === 'squadronPilot') return this.squadronPiloting?.hear(d);
-    if (kind === 'upgrade' && this.setup.campaign && d.type?.behaviors?.().has('DUMMY_UPGRADE') && d.player?.factionName)
-      (this.builtUpgrades ||= []).push({ type: d.type.name, owner: d.player.factionName });
     const me = this.human;
     this.reportView?.event(kind, d);
     if (kind === 'killed' && this.ui && this.ui.radar && d.unit && (!this.world.fog || (me && d.unit.seenBy & me.bit)))
@@ -2000,7 +2001,6 @@ class Game {
     }
     const { galaxy, ...result } = this.campaignOutcome || {};
     result.storyDelayed = this.storyDelayed || [];
-    if (this.builtUpgrades?.length) result.upgradesBuilt = this.builtUpgrades.slice();
     // a story battle hands its story flags back too (see MpBattles.finishLinked)
     if (this.setup.linkedTactical) result.storyFlags = this.tacticalStory?.flags?.snapshot?.() || [];
     if (mpBattleParent()) {

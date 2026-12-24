@@ -107,6 +107,7 @@ export function destroyPlanet(game, p, notify = true) {
   p.garrison = [];
   p.groundStructures = [];
   p.tacticalStructures = [];
+  p.upgrades = [];
   p.groundLevel = 0;
   p.structureSlots = 0;
   p.currentCorruption = -1;

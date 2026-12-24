@@ -74,7 +74,7 @@ import { TooltipGate } from './tooltipgate.js';
 import { Pointers } from './pointers.js';
 import { sellRecord } from './galacticsell.js';
 import { executeSlice } from './galacticslicer.js';
-import { battleUpgrades } from './planetabilities.js';
+import { battleUpgrades, storeBuiltUpgrades, dropForeignUpgrades } from './planetabilities.js';
 import { CorruptionPanel, loadCorruptionAssets } from './corruptionpanel.js';
 import { SlicePanel, loadSliceAssets } from './slicepanel.js';
 import { HackPanel, loadHackAssets } from './hackpanel.js';
@@ -3630,11 +3630,11 @@ export class GalacticGame {
     replayGalaxyRewards(this.story, r.galaxyRewards);
     for (const record of r.storyDelayed || []) this.story?.queueDelayed(record);
     const host = this.galaxy.planets[r.planet];
-    if (host)
-      for (const u of r.upgradesBuilt || []) {
-        const list = (host.upgrades ||= []);
-        if (!list.some(x => (x.type ?? x) === u.type && x.owner === u.owner)) list.push({ type: u.type, owner: u.owner });
-      }
+    if (host) {
+      storeBuiltUpgrades(host, r.upgradesBuilt, r.mode);
+      // (an invasion's go once it has settled who owns the planet, see applyInvasionResult)
+      if (r.mode !== 'land') dropForeignUpgrades(host);
+    }
     if (r.credits) this.applyTacticalCredits(r);
     if (r.mode !== 'land') this.victory.superweaponBattle(r);
     this.victory.tacticalDeaths(r);

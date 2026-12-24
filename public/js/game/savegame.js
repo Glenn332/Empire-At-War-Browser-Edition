@@ -341,6 +341,7 @@ function spaceSnapshot(game, name) {
       speed: game.speed,
       camera: { x: r1(R.rig.x), y: r1(R.rig.y), dist: r1(R.rig.dist), yaw: +R.rig.yaw.toFixed(3), pitch: +R.rig.pitch.toFixed(3) },
       teams: w.teams.map(t => ({ upgrades: [...t.upgrades], defeated: !!t.defeated })),
+      ...(w.builtUpgrades?.length ? { builtUpgrades: w.builtUpgrades.map(u => ({ ...u })) } : {}),
       players: w.players.map(p => ({
         credits: Math.round(p.credits),
         stats: { ...p.stats },
@@ -509,6 +510,7 @@ export function restore(game, save) {
     t.defeated = !!ts.defeated;
   });
   w.upgradeStation = upgradeStation;
+  w.builtUpgrades = (snap.builtUpgrades || []).map(u => ({ ...u }));
 
   for (const u of w.units) if (u.mapIndex === undefined && u.player.id >= 0 && !u.dead) w.removeUnit(u);
   for (const s of w.squads) s.dead = true;

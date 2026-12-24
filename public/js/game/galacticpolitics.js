@@ -3,6 +3,7 @@ import { adjustCredits } from './galacticeconomy.js';
 import { planetPolitics } from './planetstats.js';
 import { shipOwner } from './galacticowner.js';
 import { strategicStealth } from './galacticfog.js';
+import { dropForeignUpgrades } from './planetabilities.js';
 
 const key = s => String(s || '').toUpperCase();
 const ability = (type, tag) => type?.sub('Abilities').flatMap(a => a.all(tag)) || [];
@@ -183,6 +184,7 @@ export function changeController(planet, faction, g = null) {
   if (key(old) === key(faction)) return old;
   planet.owner = faction;
   if (planet.tacticalStructures) planet.tacticalStructures = planet.tacticalStructures.filter(u => u.owner === faction);
+  dropForeignUpgrades(planet);
   planet.politicalOwner = undefined;
   planet.politicalTargetOwner = undefined;
   politicalFlip(planet);

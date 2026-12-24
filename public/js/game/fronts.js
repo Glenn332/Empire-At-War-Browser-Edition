@@ -354,7 +354,10 @@ export class Fronts {
   combine(land) {
     if (!this.conquest) return land;
     const space = this.link.space?.orbitalSpaceOutcome?.() || null,
+      built = this.link.space?.world?.builtUpgrades,
       both = { mode: 'orbital', planet: land.planet, sides: land.sides, winner: land.winner, land };
+    // (with the land part, so that they are kept when the surface decided the battle first)
+    if (built?.length) land.upgradesBuilt = [...(land.upgradesBuilt || []), ...built];
     if (!space) return both;
     if (space.planetDestroyed) {
       const reserves = new Set(land.reserves);
