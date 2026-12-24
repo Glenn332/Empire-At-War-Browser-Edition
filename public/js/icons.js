@@ -1,5 +1,6 @@
 import { fetchBinary } from './vfs.js';
 import { decodeTGA as decodePixels, loadTextureCanvas, textureRGBA } from './dds.js';
+import { releaseCanvas } from './canvasrelease.js';
 
 const decodeTGA = buf => {
   const p = decodePixels(buf);
@@ -18,7 +19,9 @@ function pixelsUrl(w, h, fill) {
     cv.width = w;
     cv.height = h;
     cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(bytes.buffer, head), w, h), 0, 0);
-    return cv.toDataURL();
+    const url = cv.toDataURL();
+    releaseCanvas(cv);
+    return url;
   }
   d.setUint16(0, 0x4d42, true);
   d.setUint32(2, bytes.length, true);
@@ -236,14 +239,14 @@ export function atlasLayer(name, x, y, w, h, tint = null) {
 
 // The same for any picture the page holds (a texture outside the atlas), registered with registerPicture.
 const pictureData = new WeakMap();
-export function pictureLayer(canvas, x, y, w, h, tint = null) {
-  if (!canvas?.width || !canvas?.height) return null;
-  let data = pictureData.get(canvas);
+export function pictureLayer(source, x, y, w, h, tint = null) {
+  if (!source?.width || !source?.height) return null;
+  let data = source.data && source.width && source.height ? source : pictureData.get(source);
   if (!data) {
-    data = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height);
-    pictureData.set(canvas, data);
+    data = source.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, source.width, source.height);
+    pictureData.set(source, data);
   }
-  return sampleLayer(data, { x: 0, y: 0, w: canvas.width, h: canvas.height }, x, y, w, h, tint);
+  return sampleLayer(data, { x: 0, y: 0, w: data.width, h: data.height }, x, y, w, h, tint);
 }
 
 // Pictures that are not atlas pieces but can be redrawn the same way: a loose texture (canvas) or a button joined

@@ -4,7 +4,7 @@ import { loadFileList } from '../gamedata.js';
 import { fetchText } from '../vfs.js';
 import { loadTextureCanvas, canvasUrl, textureFound } from '../dds.js';
 import { iconCanvasRect } from '../icons.js';
-import { parseXML } from '../xml.js';
+import { releaseCanvas } from '../canvasrelease.js';
 
 export const textureKey = name =>
   String(name || '')
@@ -133,12 +133,18 @@ export async function prepareBar(bar) {
   const wanted = new Map();
   for (const name of componentTextures(bar.components)) if (!iconCanvasRect(name)) wanted.set(textureKey(name), name);
   await Promise.all(
-    [...wanted].map(async ([key, file]) => {
-      const picture = await pictureOf(file);
-      if (!picture) return;
-      bar.icons.set(key, picture.url);
-      bar.rects.set(key, picture.rect);
-    })
+    [...new Set(names.map(textureKey))]
+      .filter(k => skin.files.has(k) && !skin.icons.has(k))
+      .map(async k => {
+        const cv = await loadTextureCanvas(skin.files.get(k)).catch(() => null);
+        if (!cv) return;
+        skin.rects.set(k, { x: 0, y: 0, w: cv.width, h: cv.height });
+        try {
+          skin.icons.set(k, await canvasUrl(cv));
+        } finally {
+          releaseCanvas(cv);
+        }
+      })
   );
 }
 

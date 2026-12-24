@@ -5,6 +5,7 @@ import { atlasLayer, iconAdditiveUrl, iconCanvasRect, iconSource, iconUrl } from
 import { snapNativeText } from '../nativefont.js';
 import { setComponentText, componentTextAlign } from './componenttext.js';
 import { loadHudAssets, uiMeshes, uiBoneTransforms, drawMesh, exactViewport } from './hud.js';
+import { releaseCanvas } from '../canvasrelease.js';
 const nameOf = type => type && (db.t(type.str('Text_ID')) || type.name);
 const css = url => (url ? `url("${url}")` : 'none');
 
@@ -253,11 +254,13 @@ export class NativePanel {
     document.body.appendChild(this.root);
     // Slot pads, hover frames and button art come in as CSS variables (--blank, --over, --art), set here and by the
     // panels; a change to one, or a slot shown, draws them again at their device pixels.
-    if (typeof MutationObserver !== 'undefined')
-      new MutationObserver(records => {
+    if (typeof MutationObserver !== 'undefined') {
+      this._observer = new MutationObserver(records => {
         if (records.some(r => (r.target === this.root ? r.attributeName === 'hidden' : r.target.matches?.(ART_HOSTS))))
           this.queueIconSnap();
-      }).observe(this.root, { subtree: true, attributes: true, attributeFilter: ['style', 'hidden'] });
+      });
+      this._observer.observe(this.root, { subtree: true, attributes: true, attributeFilter: ['style', 'hidden'] });
+    }
     this.plate = document.createElement('canvas');
     this.plate.className = 'overview-art';
     this.root.appendChild(this.plate);
@@ -340,6 +343,7 @@ export class NativePanel {
       const layer = atlasLayer(name, x % 1, y % 1, w, h, look?.tint ? [...look.tint, 1] : null);
       if (layer && look?.additive) additiveCanvas(layer.canvas);
       url = layer ? layer.canvas.toDataURL() : '';
+      if (layer) releaseCanvas(layer.canvas);
       if (cache.size > 800) cache.clear();
       cache.set(key, url);
     }
@@ -584,5 +588,23 @@ export class NativePanel {
     slot.el.setAttribute('aria-label', slot.el.title);
     if (type) slot.el.dataset.type = type.name;
     else delete slot.el.dataset.type;
+  }
+
+  dispose() {
+    this._observer?.disconnect();
+    this._observer = null;
+    if (this._iconSnapFrame) {
+      globalThis.cancelAnimationFrame?.(this._iconSnapFrame);
+      this._iconSnapFrame = 0;
+    }
+    releaseCanvas(this.plate);
+    this.plate = null;
+    for (const cv of this.images?.values?.() || []) releaseCanvas(cv);
+    this.images?.clear?.();
+    for (const cv of this.textures?.values?.() || []) releaseCanvas(cv);
+    this.textures?.clear?.();
+    this.textLabels?.clear?.();
+    this.buttonLabels?.clear?.();
+    this.root?.remove?.();
   }
 }

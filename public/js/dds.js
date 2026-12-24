@@ -5,6 +5,7 @@ import { gfx } from './gfx.js';
 import { decodeDXT, decodeRGTC } from './ddsdecode.js';
 import { buildMips, mipsFit } from './ddsmips.js';
 import { decodePNG, isPNG } from './png.js';
+import { releaseCanvas } from './canvasrelease.js';
 
 const FOURCC = s => s.charCodeAt(0) | (s.charCodeAt(1) << 8) | (s.charCodeAt(2) << 16) | (s.charCodeAt(3) << 24);
 const DXT1 = FOURCC('DXT1'),
@@ -233,6 +234,7 @@ async function parsePicture(buf) {
   g.drawImage(bmp, 0, 0);
   bmp.close();
   const data = new Uint8Array(g.getImageData(0, 0, w, h).data.buffer);
+  releaseCanvas(cv);
   return {
     width: w,
     height: h,
@@ -270,6 +272,7 @@ export function dxtSupported() {
           const lose = gl.getExtension('WEBGL_lose_context');
           if (lose) lose.loseContext();
         }
+        releaseCanvas(c);
       } catch {}
     if (!dxtOK) console.warn('textures: no DXT support here, unpacked to RGBA');
   }
@@ -288,6 +291,7 @@ export function bptcSupported() {
         const lose = gl.getExtension('WEBGL_lose_context');
         if (lose) lose.loseContext();
       }
+      releaseCanvas(c);
     } catch {}
   }
   return bptcOK;

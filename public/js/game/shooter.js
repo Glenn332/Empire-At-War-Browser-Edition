@@ -44,7 +44,7 @@ import { OrbitLink, orbitalWanted, orbitalPlayable } from './orbitlink.js';
 import { NO_RULES } from './forcerules.js';
 import { NO_SCREENS } from './controlscreens.js';
 import { modesWith } from './gamemodes.js';
-import { ownLine, ownText } from '../ownlabels.js';
+import { releaseCanvas } from '../canvasrelease.js';
 
 // a seeded random source (the same numbers for the same seed on every screen)
 function seededRandom(seed) {
@@ -11245,6 +11245,8 @@ export class Shooter {
     }
     this.scopeEl?.remove();
     this.ov?.dispose();
+    releaseCanvas(this.tagCv);
+    this.tagCv = null;
     if (this.game.audio && this.game.audio.spatial === this) this.game.audio.spatial = null;
     this.verbIn?.disconnect();
     this.verbNode?.disconnect();
