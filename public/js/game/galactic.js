@@ -2018,7 +2018,11 @@ export class GalacticGame {
         el.setPointerCapture(e.pointerId);
         return;
       }
-      if (!this.planetSelectionLocked && !this.inputBlocked('TUTORIAL_CLICK_PLANET')) this.select(this.pick(e.clientX, e.clientY));
+      if (!this.planetSelectionLocked && !this.inputBlocked('TUTORIAL_CLICK_PLANET')) {
+        const p = this.pick(e.clientX, e.clientY);
+        // an empty slot of the command bar is not empty space: a click there leaves the planet selected
+        if (p >= 0 || !this.ui?.onBar?.(e.clientX, e.clientY)) this.select(p);
+      }
     });
     elListen('pointerup', e => {
       if (e.button === 2 || e.button === 1) this.drag = null;
