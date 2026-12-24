@@ -195,7 +195,7 @@ export function loadMapLayoutHeader(name) {
   if (!markerHeaders.has(key))
     markerHeaders.set(
       key,
-      readMapFile(name).then(b => (b ? parseMapLayoutHeader(b) : { markers: [], extent: 0 }))
+      fetchBinary(mapPath(name), { keep: false }).then(b => (b ? parseMapLayoutHeader(b) : { markers: [], extent: 0 }))
     );
   return markerHeaders.get(key);
 }
@@ -556,7 +556,7 @@ export function startEnvironment(map, setup = {}) {
 
 export async function loadMap(name, opts = {}) {
   if (dynamicOf(name)) return dynamic.load(name, opts);
-  const buf = await readMapFile(name);
+  const buf = await fetchBinary(mapPath(name), { keep: false });
   if (!buf) throw new Error('map not found: ' + name);
   const map = parseTED(buf);
   map.file = name;
