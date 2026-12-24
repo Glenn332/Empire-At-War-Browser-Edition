@@ -836,7 +836,7 @@ export const OBJECTS = [
     fields: {
       title: 'The parts of View.Keep_Part',
       rows: [
-        ['Marks, Reticle, Gauges', 'The marks on ships and craft, the reticle, and the arcs round it.'],
+        ['Marks, Reticle, Gauges', 'The marks on ships and craft, the crosshair with the ring of the stick, and the arcs round it. For a crosshair of your own, leave out `Reticle` and draw yours with `Pen`: in the middle of the view, or at `View.Get_Aim()`, where the guns point.'],
         ['Status, Weapon, Power, Abilities', 'The panels of the craft, its weapon, its power and its abilities.'],
         ['Radar, Target', 'The radar and the panel of the target.'],
         ['Map', 'The map of the battle in the corner at the bottom left, in the look of the faction. It is not over a scene or while the HUD is hidden.'],
