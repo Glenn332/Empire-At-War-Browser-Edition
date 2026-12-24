@@ -11,6 +11,7 @@ import { atlasLayer, pictureLayer, iconSource } from '../icons.js';
 // registerPicture) is left as it is.
 
 const STATE_VARS = ['--up', '--over', '--down', '--off', '--on'];
+const CACHE_LIMIT = 1024;
 const cache = new Map();
 const urlsIn = value => [...String(value || '').matchAll(/url\(\s*"?(.*?)"?\s*\)/g)].map(m => m[1]);
 
@@ -44,8 +45,7 @@ function natural(look) {
   return look.w ? look : null;
 }
 
-// One picture for the painted rectangle of `r` (page pixels) holding `layers` ([look, size] with the top layer first).
-function render(layers, r, pr) {
+function rectKey(r, pr) {
   const dx = r.left * pr,
     dy = r.top * pr,
     w = r.width * pr,
@@ -55,8 +55,27 @@ function render(layers, r, pr) {
     cw = Math.round(dx + w) - X0,
     ch = Math.round(dy + h) - Y0;
   if (cw <= 0 || ch <= 0 || cw * ch > 4e6) return null;
-  const key = [layers.map(([, size, url]) => url + ' ' + size).join(','), (dx - X0).toFixed(3), (dy - Y0).toFixed(3), w.toFixed(3), h.toFixed(3), cw, ch].join('|');
-  if (cache.has(key)) return cache.get(key);
+  return `${(dx - X0).toFixed(3)}|${(dy - Y0).toFixed(3)}|${w.toFixed(3)}|${h.toFixed(3)}|${cw}|${ch}`;
+}
+
+// One picture for the painted rectangle of `r` (page pixels) holding `layers` ([look, size] with the top layer first).
+function render(layers, r, pr, rk = rectKey(r, pr)) {
+  if (!rk) return null;
+  const dx = r.left * pr,
+    dy = r.top * pr,
+    w = r.width * pr,
+    h = r.height * pr,
+    X0 = Math.round(dx),
+    Y0 = Math.round(dy),
+    cw = Math.round(dx + w) - X0,
+    key = layers.map(([, size, url]) => url + ' ' + size).join(',') + '|' + rk;
+  if (cache.has(key)) {
+    const hit = cache.get(key);
+    cache.delete(key);
+    cache.set(key, hit);
+    return hit;
+  }
+  const ch = Math.round(dy + h) - Y0;
   const cv = document.createElement('canvas');
   cv.width = cw;
   cv.height = ch;
@@ -79,7 +98,7 @@ function render(layers, r, pr) {
     drawLook(ctx, look, qx, qy, qw, qh);
   }
   const url = cv.toDataURL();
-  if (cache.size > 400) cache.clear();
+  if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value);
   cache.set(key, url);
   return url;
 }
@@ -121,9 +140,17 @@ export function snapPictures(root, pr = devicePixelRatio || 1) {
       if (now !== el._picSnapped) el._picSource = now;
       const look = iconSource(el._picSource);
       if (look && rect().width > 0 && rect().height > 0) {
-        const url = render([[look, '100% 100%', el._picSource]], rect(), pr);
+        const box = rect(),
+          rk = rectKey(box, pr);
+        if (!rk) continue;
+        const sk = `img|${el._picSource}|${rk}|${pr}`;
+        if (now === el._picSnapped && el._snapKey === sk) continue;
+        const url = render([[look, '100% 100%', el._picSource]], box, pr, rk);
         if (url && now !== url) el.src = url;
-        if (url) el._picSnapped = url;
+        if (url) {
+          el._picSnapped = url;
+          el._snapKey = sk;
+        }
       }
       continue;
     }
@@ -135,17 +162,24 @@ export function snapPictures(root, pr = devicePixelRatio || 1) {
       if (!now) continue;
       states = true;
       const snapped = (el._varSnapped ||= {}),
-        source = (el._varSource ||= {});
+        source = (el._varSource ||= {}),
+        varKeys = (el._varSnapKeys ||= {});
       if (now !== snapped[name]) source[name] = now;
       const urls = urlsIn(source[name]),
         size = varSize(source[name], cs, !!el._snapVars?.includes(name)),
         look = urls.length === 1 && iconSource(urls[0]);
       if (!look || !okSize(size) || !(rect().width > 0) || !(rect().height > 0)) continue;
-      const url = render([[look, size, urls[0]]], rect(), pr);
+      const box = rect(),
+        rk = rectKey(box, pr);
+      if (!rk) continue;
+      const sk = `var|${urls[0]}|${size}|${rk}|${pr}`;
+      if (now === snapped[name] && varKeys[name] === sk) continue;
+      const url = render([[look, size, urls[0]]], box, pr, rk);
       if (!url) continue;
       const next = source[name].replace(urls[0], url);
       if (now !== next) el.style.setProperty(name, next);
       snapped[name] = next;
+      varKeys[name] = sk;
     }
     // a box's own background (not one drawn through the state variables: an inline picture would beat :hover)
     if (states) continue;
@@ -171,7 +205,13 @@ export function snapPictures(root, pr = devicePixelRatio || 1) {
         r = rect(),
         w = (el._tileSpan ?? r.width / z) * z;
       if (!(w > 0)) continue;
-      const url = render([[looks[0], 'tile:' + tile.w * z * pr, urls[0]]], { left: r.left, top: r.top, width: w, height: r.height }, pr);
+      const tr = { left: r.left, top: r.top, width: w, height: r.height },
+        rk = rectKey(tr, pr);
+      if (!rk) continue;
+      const sk = `tile|${urls[0]}|${tile.w}|${z}|${pr}|${rk}`;
+      if (now === el._bgSnapped && el._snapKey === sk && el.style.backgroundSize === el._snapSize && el.style.backgroundRepeat === 'no-repeat')
+        continue;
+      const url = render([[looks[0], 'tile:' + tile.w * z * pr, urls[0]]], tr, pr, rk);
       if (!url) continue;
       el._bgTile = tile;
       el._bgSource = source;
@@ -179,8 +219,10 @@ export function snapPictures(root, pr = devicePixelRatio || 1) {
         size = (Math.round((r.left + w) * pr) - Math.round(r.left * pr)) / (pr * z) + 'px 100%';
       if (el.style.backgroundImage !== next) el.style.backgroundImage = next;
       if (el.style.backgroundSize !== size) el.style.backgroundSize = size;
-      el.style.backgroundRepeat = 'no-repeat';
+      if (el.style.backgroundRepeat !== 'no-repeat') el.style.backgroundRepeat = 'no-repeat';
       el._bgSnapped = el.style.backgroundImage;
+      el._snapSize = el.style.backgroundSize;
+      el._snapKey = sk;
       continue;
     }
     // a bar's fill: its picture as wide as the whole bar from the left, cut off by the box's own width
@@ -189,7 +231,12 @@ export function snapPictures(root, pr = devicePixelRatio || 1) {
       const z = el.currentCSSZoom || 1,
         r = rect(),
         w = parseFloat(bar[1]) * z,
-        url = render([[looks[0], '100% 100%', urls[0]]], { left: r.left, top: r.top, width: w, height: r.height }, pr);
+        br = { left: r.left, top: r.top, width: w, height: r.height },
+        rk = rectKey(br, pr);
+      if (!rk) continue;
+      const sk = `bar|${urls[0]}|${bar[1]}|${z}|${pr}|${rk}`;
+      if (now === el._bgSnapped && el._snapKey === sk && el.style.backgroundSize === el._snapSize) continue;
+      const url = render([[looks[0], '100% 100%', urls[0]]], br, pr, rk);
       if (!url) continue;
       el._bgSource = source;
       el._bgSizes = sizes;
@@ -198,13 +245,21 @@ export function snapPictures(root, pr = devicePixelRatio || 1) {
       if (el.style.backgroundImage !== next) el.style.backgroundImage = next;
       if (el.style.backgroundSize !== size) el.style.backgroundSize = size;
       el._bgSnapped = el.style.backgroundImage;
+      el._snapSize = el.style.backgroundSize;
+      el._snapKey = sk;
       continue;
     }
     if (sizes.some(v => !okSize(v)) || !(rect().width > 0) || !(rect().height > 0)) continue;
+    const box = rect(),
+      rk = rectKey(box, pr);
+    if (!rk) continue;
+    const sk = `bg|${urls.map((u, i) => u + ' ' + (sizes[i] || sizes[0])).join(',')}|${rk}|${pr}`;
+    if (now === el._bgSnapped && el._snapKey === sk && el.style.backgroundSize === el._snapSize) continue;
     const url = render(
       looks.map((look, i) => [look, sizes[i] || sizes[0], urls[i]]),
-      rect(),
-      pr
+      box,
+      pr,
+      rk
     );
     if (!url) continue;
     el._bgSource = source;
@@ -215,21 +270,33 @@ export function snapPictures(root, pr = devicePixelRatio || 1) {
       el.style.backgroundSize = '100% 100%';
     }
     el._bgSnapped = el.style.backgroundImage;
+    el._snapSize = el.style.backgroundSize;
+    el._snapKey = sk;
   }
 }
 
 // Snaps a root's pictures on the next frame, and again whenever a box in it changes style or shows.
 export function watchPictures(root) {
-  let frame = 0;
+  let frame = 0,
+    snapping = false,
+    observer = null;
   const queue = () => {
-    if (frame) return;
+    if (frame || snapping) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
-      snapPictures(root);
+      snapping = true;
+      try {
+        snapPictures(root);
+        observer?.takeRecords();
+      } finally {
+        snapping = false;
+      }
     });
   };
-  if (typeof MutationObserver !== 'undefined')
-    new MutationObserver(queue).observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['style', 'hidden', 'class', 'src'] });
+  if (typeof MutationObserver !== 'undefined') {
+    observer = new MutationObserver(queue);
+    observer.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['style', 'hidden', 'class', 'src'] });
+  }
   queue();
   return queue;
 }
