@@ -25,7 +25,7 @@ async function pickMaps(played, mode, players) {
     same = name => name.toUpperCase() === String(played).toUpperCase(),
     fits = async name => {
       await loadMapSizes([name]);
-      return mapFits(name, mode.smallestMap);
+      return mapFits(name, mode);
     },
     picked = [];
   for (const name of shuffled(space.filter(name => !same(name) && !(mapHeader(name)?.players < players)))) {

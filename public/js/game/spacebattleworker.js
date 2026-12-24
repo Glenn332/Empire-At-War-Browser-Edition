@@ -184,6 +184,10 @@ async function setUp(m, events) {
     audio: events ? keeper('audio', events) : nothing,
     map
   });
+  if (w.battleRules?.squadronPiloting) {
+    const { SquadronPilots } = await import('./squadronpilots.js');
+    w.squadronPilots = new SquadronPilots(w, w.battleRules.squadronPiloting);
+  }
   w.modelOpts = { headless: true };
   w.artReady = () => true;
   w.onEvent = () => {};

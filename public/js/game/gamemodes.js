@@ -5,9 +5,10 @@ import { fetchText, shippedWith, simulationFiles } from '../vfs.js';
 import { embeddedOn } from '../embedded.js';
 import { parseXML } from '../xml.js';
 import { readFlightKeys } from './flightkeys.js';
-import { readBattleEffects, readStandIns, readVoices } from './battleeffects.js';
+import { readBattleEffects, readBattleSounds, readStandIns, readVoices } from './battleeffects.js';
 import { combinedRules, readBattleRules, readMapRules } from './battlerules.js';
 import { readBriefings } from './briefings.js';
+import { readMapObjects } from './mapobjects.js';
 
 const STORE = 'swr-mode-settings';
 const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
@@ -48,6 +49,8 @@ function readSetting(node, modeId) {
     name,
     mode: modeId,
     label: plain(node.attrs.Label || name),
+    // what it does, shown while the mouse is on the row
+    tip: plain(node.attrs.Tip || ''),
     toggle,
     choices,
     personal: /^personal$/i.test(node.attrs.Scope || ''),
@@ -157,6 +160,8 @@ export function readGameModes(text) {
       cockpits: node.val('Cockpits').trim(),
       // the file with the sizes of its ships and craft (truesizes.js)
       trueSizes: node.val('True_Sizes').trim(),
+      // the file with the types it copies for its battles (typecopies.js)
+      typeCopies: node.val('Type_Copies').trim(),
       // the file with how well the computer pilots fly (pilotlevels.js)
       computerPilots: node.val('Computer_Pilots').trim(),
       // the script that draws the HUD while a player flies one of its craft (flighthud.js)
@@ -175,10 +180,16 @@ export function readGameModes(text) {
       battleMusic: node.val('Battle_Music').trim(),
       // sounds for events the game or the mods beside it do not have (standinsounds.js)
       standIns: readStandIns(node.child('Stand_In_Sounds')),
+      // how guns, jumps and the end of the battle sound (battlesounds.js)
+      battleSounds: readBattleSounds(node.child('Battle_Sounds')),
       // what pilots and officers say (pilotvoices.js)
       voices: readVoices(node.child('Voices')),
       // the shortest side a space map needs for it; smaller ones are not offered
       smallestMap: parseFloat(node.val('Smallest_Map')) || 0,
+      // the longest side one may have, or 0
+      largestMap: parseFloat(node.val('Largest_Map')) || 0,
+      // which objects of the map it shows, and how low its planets are (mapobjects.js)
+      mapObjects: readMapObjects(node.child('Map_Objects')),
       // changes units, teams and the map while the battle runs, so the battle runs on the page (see battleeditor.js)
       edits: yes(node.val('Edits_Battle')),
       ownMenu: readOwnMenu(node.child('Own_Menu'))
@@ -309,7 +320,8 @@ export const withFrontRules = setup => withRules(setup, 'fronts', setup.frontRul
 export const withControlRules = setup => withRules(setup, 'control', setup.controlRules || DEFAULT_CONTROL);
 
 // The modes of a battle in space with something of their own for its pilots: `cockpits`, `flightHud`, `deployScreen`,
-// `flightKeys`, `battleEffects`, `battleMusic`, `trueSizes`, `computerPilots` or `voices`.
+// `flightKeys`, `battleEffects`, `battleMusic`, `trueSizes`, `mapObjects`, `typeCopies`, `computerPilots`
+// or `voices`.
 export async function modesWith(part, setup) {
   const chosen = new Set((await withControlRules(setup || {})).map(entry => entry.id));
   return (await gameModes()).filter(mode => mode.control && mode[part] && chosen.has(mode.id));
@@ -386,7 +398,7 @@ export async function pausePage(setup) {
 
 function tweakRow(setting, key) {
   if (setting.info) return { id: 'IDC_TWEAK_MODE_' + key, label: setting.label, info: setting, extraWidth: setting.extraWidth };
-  const row = { id: 'IDC_TWEAK_MODE_' + key, label: setting.label, ...(setting.input ? { input: setting.input } : { setting }) };
+  const row = { id: 'IDC_TWEAK_MODE_' + key, label: setting.label, ...(setting.tip ? { tip: setting.tip } : {}), ...(setting.input ? { input: setting.input } : { setting }) };
   if (setting.toggle) return row;
   return {
     ...row,

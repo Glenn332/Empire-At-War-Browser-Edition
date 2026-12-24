@@ -2,7 +2,6 @@
 // (Deploy.Set_Craft): at the nearest enemy in reach, whatever way the craft points. The host fires them for everyone.
 import { db } from '../gamedata.js';
 import { isDecor } from './spacefleet.js';
-import { fireSound } from './weaponswap.js';
 
 const LONGEST_REACH = 3000;
 const BEYOND = 60; // a shot flies this much farther than the turret looks
@@ -57,7 +56,6 @@ export class AutoTurrets {
     if (!target) return;
     this.readyAt.set(craft, world.time + turret.Delay);
     world.launch(shot, craft, target, null, craft.x, craft.y, craft.z || 0, shot.str('Damage_Type'), 0, { range: turret.Range + BEYOND, damage: turret.Damage });
-    const sound = fireSound(craft.type, shot);
-    if (sound && world.viewerSees(craft)) world.audio.play(sound, craft.x, craft.y, undefined, craft.z);
+    if (world.viewerSees(craft)) world.hearWeapon(craft, (turret.weapon ||= { proj: shot }), craft.x, craft.y, craft.z);
   }
 }

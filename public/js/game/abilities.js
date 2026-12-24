@@ -6,6 +6,7 @@ import { swapped } from './weaponswap.js';
 import { simRandom } from './simrandom.js';
 import { MOD } from './combatmods.js';
 import { abilityText } from './abilitytext.js';
+import { fireMissileCluster } from './missilecluster.js';
 import { getALA, animName } from '../ala.js';
 
 // A squadron starts or stops an ability on every fighter in the same step; the activation sound is one per command, not one
@@ -72,7 +73,8 @@ const SELF = new Set([
   'SENSOR_JAMMING',
   'STEALTH',
   'FULL_SALVO',
-  'DEPLOY_SQUAD'
+  'DEPLOY_SQUAD',
+  'MISSILE_CLUSTER'
 ]);
 const TOGGLE = new Set(['HUNT', 'SPOILER_LOCK', 'INTERDICT', 'LURE', 'MISSILE_SHIELD', 'SWAP_WEAPONS']);
 
@@ -194,7 +196,9 @@ export function parseAbilities(type) {
       }
       const target = TARGET[kind] || 'none',
         blast = blastOf(ab, kind, target);
-      if (!mods.size && target === 'none' && !SELF.has(kind) && !blast) continue;
+      const shieldFill = ab.num('Shield_Fill', 0),
+        shieldRefill = ab.num('Shield_Refill_Per_Second', 0);
+      if (!mods.size && target === 'none' && !SELF.has(kind) && !blast && !shieldFill && !shieldRefill) continue;
       const spec = namedSpec(type, ab.val('GUI_Activated_Ability_Name'));
       const sn = (k, d = 0) => (spec ? spec.num(k, d) : d);
       let duration = ab.num('Expiration_Seconds', 0);
@@ -211,7 +215,7 @@ export function parseAbilities(type) {
       else if (kind === 'LUCKY_SHOT' || kind === 'DEPLOY_SQUAD') duration = 0;
       else if (kind === 'SUPER_LASER') duration = sn('Fire_Frame', 60) / 30 + (duration || 2);
       const shot = kind === 'LUCKY_SHOT' ? db.type(ab.val('Projectile_Types_Override')) : null;
-      const { label, description } = abilityText(ab, kind, LABELS[kind] || kind.toLowerCase().replace(/_/g, ' '));
+      const { label, description, ownName } = abilityText(ab, kind, LABELS[kind] || kind.toLowerCase().replace(/_/g, ' '));
       out.push({
         kind,
         mods,
@@ -252,7 +256,11 @@ export function parseAbilities(type) {
               ? specList(spec, 'Owner_Particle_Bone_Name')
               : specList(ab, 'Owner_Attachment_Bone'),
         label,
-        description
+        description,
+        ownName,
+        // of a mod: the share of the shields it brings back at once, and in each second it lasts
+        shieldFill,
+        shieldRefill
       });
     }
   }
@@ -470,6 +478,10 @@ function retarget(u, st, target) {
   if ((kind === 'ENERGY_WEAPON' || kind === 'LEECH_SHIELDS') && !u.squad) u.target = target;
 }
 
+function fillShields(u, share) {
+  if (u.shield < u.maxShield) u.shield = Math.min(u.maxShield, u.shield + share * u.maxShield);
+}
+
 function start(world, u, st, target) {
   const def = st.def,
     kind = def.kind;
@@ -488,7 +500,11 @@ function start(world, u, st, target) {
   }
 
   if (kind === 'SWAP_WEAPONS') swapWeapon(u);
+  if (def.shieldFill) fillShields(u, def.shieldFill);
   switch (kind) {
+    case 'MISSILE_CLUSTER':
+      fireMissileCluster(world, u, def.node);
+      break;
     case 'CLUSTER_BOMB': {
       const bomb = db.type(def.spec?.val('Bomb_Type') || 'Proj_Cluster_Bomb');
       if (!bomb) break;
@@ -690,6 +706,7 @@ export function tickAbilities(world, u, dt) {
       d = st.data || (st.data = {});
     d.t = (d.t || 0) + dt;
     const tgt = d.target && d.target.type ? d.target : null;
+    if (def.shieldRefill) fillShields(u, def.shieldRefill * dt);
     switch (def.kind) {
       case 'BARRAGE': {
         const proj = db.type(def.node.val('Projectile_Types_Override'));

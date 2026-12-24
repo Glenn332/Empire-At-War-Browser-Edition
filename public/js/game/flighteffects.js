@@ -6,10 +6,13 @@ import { loadTexture } from '../dds.js';
 import { lighting } from '../model.js';
 import { rowFor } from './battleeffects.js';
 import { BattleFlak } from './battleflak.js';
+import { hasLeapt } from './departure.js';
 import { boltTint } from './extrafx.js';
 import { HullFires } from './hullfires.js';
+import { HullTones } from './hulltones.js';
 import { isLeaving, JumpingHulls } from './jumpinghull.js';
 import { LaserBatch } from './laser.js';
+import { ShotStyles } from './shotstyles.js';
 import { HYPER } from './sim.js';
 
 const EFFECT_SIZE = 100; // the size explosion files are made for
@@ -39,6 +42,7 @@ const ARCS = { perSecond: 14, reach: 5000 };
 const JUMP = { lead: 5, flight: 10, shutter: 0.8, places: 96, craft: 22, threads: 8, mostThreads: 60, leaving: 2000 };
 const MOST_NOZZLES = 14;
 
+const _cell = { u: 0, v: 0, size: 0.5, r: 1, g: 1, b: 1 };
 const NOT_MOVED = { shift: 0, faster: 0 };
 
 const isIon = def => (def._ionShot ??= /ION/i.test(def.name));
@@ -66,6 +70,9 @@ export class FlightEffects {
     this.flak = effects.Flak ? new BattleFlak(this, effects.Flak) : null;
     this.jumpingHulls = effects.Hyperspace_Streaks?.stretch ? new JumpingHulls(this) : null;
     if (effects.picture) this.takePicture(effects.picture);
+    this.styles = ShotStyles.wanted(effects.Shots) ? new ShotStyles(this, effects.Shots) : null;
+    this.effectSizes = new Map();
+    this.hullTones = effects.Hull_Tones ? new HullTones(effects.Hull_Tones) : null;
     this.warm();
   }
 
@@ -88,6 +95,7 @@ export class FlightEffects {
     for (const { handle } of this.burning.values()) handle.release();
     this.burning.clear();
     this.hullFires?.dispose();
+    this.hullTones?.dispose();
     if (!this.batch) return;
     this.renderer.scene.remove(this.batch.mesh);
     this.batch.mesh.geometry.dispose();
@@ -100,6 +108,7 @@ export class FlightEffects {
     this.hurt.length = 0;
     this.hullFires?.begin();
     if (world) this.flak?.step(this.dt);
+    this.styles?.begin(world, this.dt, this.shooter.cockpit?.isInside ? this.flown : null);
     const { batch, renderer } = this;
     if (!batch) return;
     batch.begin();
@@ -112,6 +121,7 @@ export class FlightEffects {
       this.hullFires?.end();
       this.jumpingHulls?.end(this.dt, this.renderer.sprites);
     }
+    this.styles?.end(this.renderer.sprites, this.renderer.bolts);
     this.drawDust();
     this.drawThreads();
     this.batch?.end();
@@ -142,7 +152,23 @@ export class FlightEffects {
   strike(x, y, z, shotName, absorbed, growth = 1) {
     const strikes = this.effects.Strikes,
       row = strikes && shotName && rowFor(strikes.shots, shotName.toUpperCase());
-    return !!row && this.play(absorbed ? strikes.shield : strikes.hull, x, y, z || 0, row.size * growth);
+    if (!row || (strikes.shipsOnly && !growth)) return false;
+    const size = row.size * (growth || 1);
+    return size > strikes.above && this.play(absorbed ? strikes.shield : strikes.hull, x, y, z || 0, size);
+  }
+
+  // The light where a shot with this effect lands. The effect itself plays as well.
+  hitFlash(effect, x, y, z) {
+    this.styles?.hit(effect, x, y, z);
+  }
+
+  // How large an effect on the model of a ship or craft is drawn, of its own size.
+  effectSize(name) {
+    const rows = this.effects.Effect_Sizes;
+    if (!rows) return 1;
+    let size = this.effectSizes.get(name);
+    if (size === undefined) this.effectSizes.set(name, (size = rowFor(rows, name.toUpperCase())?.size ?? 1));
+    return size;
   }
 
   // ---- shots ----
@@ -150,19 +176,33 @@ export class FlightEffects {
   // A line of the picture from (x, y, z), its front, back along its way.
   line(cell, x, y, z, dx, dy, dz, length, wide, tint, strength = 1) {
     const back = length / 2;
-    this.batch.add(x - dx * back, y - dy * back, z - dz * back, dx, dy, dz, length, wide, {
-      u: cell % 2 ? 0.5 : 0,
-      v: cell > 1 ? 0.5 : 0,
-      size: 0.5,
-      r: tint[0] * strength,
-      g: tint[1] * strength,
-      b: tint[2] * strength
-    });
+    _cell.u = cell % 2 ? 0.5 : 0;
+    _cell.v = cell > 1 ? 0.5 : 0;
+    _cell.r = tint[0] * strength;
+    _cell.g = tint[1] * strength;
+    _cell.b = tint[2] * strength;
+    this.batch.add(x - dx * back, y - dy * back, z - dz * back, dx, dy, dz, length, wide, _cell);
+  }
+
+  // The kind of shot whose light a shot shows: its own, or the one its craft borrows.
+  lookOf(shot) {
+    return this.styles ? this.styles.lookOf(shot) : shot.def;
   }
 
   tintOf(shot) {
-    const { def } = shot;
-    return (def._ownTint ??= rowFor(this.effects.Shots?.colors || [], def.name.toUpperCase())?.color || boltTint(def, shot.r, shot.g, shot.b));
+    if (shot.style) return shot.style.color;
+    const def = this.lookOf(shot);
+    return (def._ownTint ??= rowFor(this.effects.Shots?.colors || [], def.name.toUpperCase())?.color || (def === shot.def ? boltTint(def, shot.r, shot.g, shot.b) : boltTint(def)));
+  }
+
+  // Draws a shot whose look the mode describes in a row of its own, whatever model or particles it has. False for others.
+  styled(shot, sprites, bolts, lights) {
+    const style = this.styles?.styleOf(shot);
+    if (!style) return false;
+    const inverse = shot.speed > 0 ? 1 / shot.speed : 0;
+    this.gunFlash(shot, inverse, sprites, lights);
+    this.styles.draw(shot, style, inverse, sprites, bolts);
+    return true;
   }
 
   // Whether the model of a craft's shot is so thin that it is drawn as a bolt instead.
@@ -175,7 +215,7 @@ export class FlightEffects {
   // Draws a shot without a model. False when the mode has no look for it.
   shot(shot, inverse, thin = false) {
     if (!this.effects.Shots || !this.batch) return false;
-    const { def } = shot,
+    const def = this.lookOf(shot),
       size = shot.from && !shot.from.isFighter ? this.effects.Shots.shipSize : 1,
       width = shot.width * (thin ? THIN.wide : size),
       length = shot.length * (thin ? THIN.long : size),
@@ -243,6 +283,7 @@ export class FlightEffects {
   // ---- units ----
 
   unit(unit, sprites, bolts) {
+    this.hullTones?.unit(unit);
     if (unit.hyper || isLeaving(unit)) {
       this.jump(unit, sprites);
       return;
@@ -292,7 +333,7 @@ export class FlightEffects {
     if (!pilot && boost < 0.05) return;
     const thrust = Math.min(1.4, Math.max(0.18, pace)),
       scale = Math.min(2.4, Math.max(0.8, (unit.scale || 0.7) / 0.7)) * glow.size,
-      [r, g, b] = (unit.type._engineTint ??= rowFor(glow.craft, unit.type.name.toUpperCase())?.color || glow.color),
+      [r, g, b] = this.engineTint(unit.type),
       place = placing(unit);
     for (const nozzle of this.nozzlesOf(unit)) {
       const puff = (back, size, red, green, blue, strength) => {
@@ -309,6 +350,11 @@ export class FlightEffects {
         puff(3.8, 0.55 + boost * 0.48, 1, 0.5, 0.28, 0.18 * boost);
       }
     }
+  }
+
+  engineTint(type) {
+    const glow = this.effects.Engine_Glow;
+    return (type._engineTint ??= rowFor(glow.craft, type.name.toUpperCase())?.color || glow.color);
   }
 
   boostOf() {
@@ -437,7 +483,7 @@ export class FlightEffects {
   smearEngines(unit, nozzles, [fx, fy], long, strength, sprites) {
     const wide = Math.max(0.6, ((unit.hitB || 10) * 0.34) / Math.sqrt(nozzles.length)),
       place = placing(unit),
-      tint = this.effects.Engine_Glow?.color || [0.5, 0.72, 1];
+      tint = this.effects.Engine_Glow ? this.engineTint(unit.type) : [0.5, 0.72, 1];
     for (const nozzle of nozzles) {
       place(nozzle.x, nozzle.y, nozzle.z);
       this.line(0, _at.x, _at.y, _at.z, fx, fy, 0, long, wide, tint, 0.8 * strength);
@@ -457,7 +503,7 @@ export class FlightEffects {
     this.threads = this.threads.filter(thread => {
       const { unit, way, size } = thread,
         [fx, fy] = way;
-      if (thread.age === 0 && !unit.dead && (unit.hyper ? unit.hyper.f < HYPER.show + 10 : unit.scriptCourse?.gone)) {
+      if (thread.age === 0 && !unit.dead && (unit.hyper ? unit.hyper.f < HYPER.show + 10 : hasLeapt(unit))) {
         thread.x = unit.x;
         thread.y = unit.y;
         thread.z = unit.z || 0;

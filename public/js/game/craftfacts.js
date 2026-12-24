@@ -2,13 +2,13 @@
 // or charged shot, how many fly together and their abilities. The same rules as when a pilot takes it over.
 import { db } from '../gamedata.js';
 import { parseAbilities } from './abilities.js';
+import { pilotName } from './abilitytext.js';
 import { isIonGun } from './alternatefire.js';
 import { unitTypeOf } from './hangar.js';
 import { spaceHullHealth } from './sim.js';
 import { FIGHTER } from './spaceshooter.js';
 
 const { isMissile, isHoming, isBomb, missilesOf } = FIGHTER;
-const pretty = name => String(name || '').replace(/_/g, ' ').toLowerCase().replace(/^\w/, letter => letter.toUpperCase());
 
 function projectilesOf(type) {
   const parts = type.list('HardPoints').map(name => db.hardpoint(name)?.str('Fire_Projectile_Type'));
@@ -25,7 +25,7 @@ function factsOf(type) {
   const craft = unitTypeOf(type) || type,
     shots = projectilesOf(craft),
     guns = shots.filter(shot => !isMissile(shot)),
-    kinds = [...new Set([type, craft].flatMap(each => parseAbilities(each)).map(ability => ability.kind))];
+    abilities = [type, craft].flatMap(each => parseAbilities(each));
   return {
     speed: craft.num('Max_Speed', 0),
     hull: spaceHullHealth(craft, 0),
@@ -34,7 +34,7 @@ function factsOf(type) {
     guns: guns.length > 0,
     ion: guns.some(isIonGun),
     size: Math.max(1, type.list('Squadron_Units').length),
-    abilities: kinds.map(kind => ({ Kind: kind, Name: pretty(kind) }))
+    abilities: abilities.filter((ability, index) => abilities.findIndex(other => other.kind === ability.kind) === index).map(ability => ({ Kind: ability.kind, Name: pilotName(ability) }))
   };
 }
 

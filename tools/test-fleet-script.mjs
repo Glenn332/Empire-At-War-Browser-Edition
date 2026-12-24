@@ -109,10 +109,12 @@ parts[1].alive = true;
 assert.equal(onLastHardpoint({ hpDies: true, hardpoints: parts }, { route: parts[0] }), false);
 
 // a map too small for a mode is not offered; one of unknown size is
-assert.equal(mapFits('@dynamic/small/1', 12000), false);
-assert.equal(mapFits('@dynamic/medium/1', 12000), true);
-assert.equal(mapFits('unknown.ted', 12000), true);
-assert.equal(mapFits('@dynamic/small/1', 0), true);
+assert.equal(mapFits('@dynamic/small/1', { smallestMap: 12000 }), false);
+assert.equal(mapFits('@dynamic/medium/1', { smallestMap: 12000 }), true);
+assert.equal(mapFits('@dynamic/medium/1', { smallestMap: 0, largestMap: 12000 }), false);
+assert.equal(mapFits('@dynamic/small/1', { smallestMap: 0, largestMap: 12000 }), true);
+assert.equal(mapFits('unknown.ted', { smallestMap: 12000 }), true);
+assert.equal(mapFits('@dynamic/small/1', { smallestMap: 0, largestMap: 0 }), true);
 
 // the craft and the place a side was given; the other side keeps the usual ones
 const [mine, other] = teams.map(team => ({ team, own: [], players: [] }));

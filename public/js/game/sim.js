@@ -1154,6 +1154,7 @@ export class Unit {
     this.noGarrison = undefined;
     this.scriptOrders = false; // brought in by a mode's script, which alone gives it orders (fleetscript.js)
     this.scriptCourse = null; // where that script flies it (shipcourse.js)
+    this.departs = null; // the same of a ship that leaves, on a page that only draws the battle (departure.js)
     this.leastHull = 0; // the share of its hull weapons cannot take
     this.harm = null; // the shares of its damage that reach ships and craft
     this.defense = null; // how much of what hits it counts (shipdefense.js)
@@ -1342,8 +1343,9 @@ export class Unit {
     this.fxReach = Math.max(this.fxReach, this.model.drawRadius * this.scale);
     this.revealSize = r;
     this.height = (this.model.box.max.z - this.model.box.min.z) * this.scale;
-    this.radius = t.num('Custom_Soft_Footprint_Radius', 0) || t.num('Custom_Footprint_Radius', 0) || Math.max(8, r * 0.7);
-    if (growth !== 1) this.radius = Math.max(this.radius * growth, r * 0.7);
+    const footprint = t.num('Custom_Soft_Footprint_Radius', 0) || t.num('Custom_Footprint_Radius', 0);
+    // (a footprint of its own is meant for the usual size, the model has its true one already)
+    this.radius = footprint && growth === 1 ? footprint : Math.max(8, footprint * growth, r * 0.7);
     this.hitRadius = Math.max(10, r * 0.55);
     if (!this.isFighter) {
       const b = this.model.box,
@@ -2490,8 +2492,12 @@ export class World {
     this.carrierFighters = carrierFighters !== false;
     // how large ships and craft are in a mode with sizes of its own (truesizes.js)
     this.trueSizes = null;
+    // how guns and jumps sound in a mode with rules of its own for it (battlesounds.js)
+    this.sounds = null;
     // what mods change about how battles work (battlerules.js)
     this.battleRules = battleRules;
+    // the commanders who fly a craft of theirs, where a mod lets them (squadronpilots.js)
+    this.squadronPilots = null;
     // the id of the ship a player picked, while their reinforcement comes in
     this.pickedShip = null;
     // the hulls that destroyed ships left, or null when they leave none (wrecks.js)
@@ -3743,7 +3749,7 @@ export class World {
     hp.worldPos(_p);
     if (this.viewerSees(unit)) {
       this.fx.explosion(_p.x, _p.y, _p.z, 45, false, particleFile(hp.def.str('Death_Explosion_Particles')));
-      this.audio.play(hp.def.str('Death_Explosion_SFXEvent'), _p.x, _p.y);
+      this.audio.play(hp.def.str('Death_Explosion_SFXEvent'), _p.x, _p.y, undefined, _p.z);
     }
     for (const px of unit.proxies)
       if (px.hp === hp && !px.on) {
@@ -3893,7 +3899,9 @@ export class World {
         this.audio.play(
           u.type.str('Death_SFXEvent_Start_Die') || (big > 120 ? 'Unit_Star_Destroyer_Death_SFX' : 'Unit_Fighter_Death_SFX'),
           u.x,
-          u.y
+          u.y,
+          undefined,
+          u.z
         );
       }
     }
@@ -4203,7 +4211,9 @@ export class World {
             ? u.player.faction.str('SFXEvent_Arrive_From_Hyperspace') || 'Unit_Ship_Hyperspace_Enter'
             : 'Unit_Ship_Hyperspace_Enter',
           u.x,
-          u.y
+          u.y,
+          null,
+          this.sounds?.jumpOf(u) ?? u.z
         );
     }
     h.dark = h.shown ? 1 - (h.f - HYPER.show) / (HYPER.frames - HYPER.show) : 1;
@@ -5985,8 +5995,7 @@ export class World {
     }
     const { x, y, z } = _firePoint;
     if (this.launch(projectile, unit, target, null, x, y, z, weapon.damageType, weapon.inaccuracy, options)) this.spendShot(unit, weapon);
-    const sound = fireSound(unit.type, projectile);
-    if (sound && weapon.pulsesLeft === weapon.pulses && this.viewerSees(unit)) this.audio.play(sound, x, y);
+    if (weapon.pulsesLeft === weapon.pulses && this.viewerSees(unit)) this.hearWeapon(unit, weapon, x, y, z);
   }
 
   canShoot(u, w) {
@@ -6269,8 +6278,21 @@ export class World {
     else if (cone) options.hp = hardpoint;
     if (hardpoint.appearanceDelay) options.delayedHardpoint = hardpoint;
     if (!this.launch(hardpoint.proj, unit, target, targetPart, x, y, z, hardpoint.damageType, hardpoint.inaccuracy, options)) return false;
-    if (!hardpoint.appearanceDelay && this.audible(x, y, unit.player)) this.audio.playFrom(unit, weaponFireSound(unit.type, hardpoint), x, y, this.trueSizes?.hearing(unit));
+    if (!hardpoint.appearanceDelay) this.hearHardpoint(unit, hardpoint, x, y, z);
     return true;
+  }
+
+  // The shot of a gun is heard: as the data has it, or by the rules of a mode's own (battlesounds.js).
+  hearWeapon(unit, weapon, x, y, z) {
+    if (this.sounds) return this.sounds.play(unit, weapon, x, y, z);
+    const sound = fireSound(unit.type, weapon.proj);
+    if (sound) this.audio.play(sound, x, y);
+  }
+
+  hearHardpoint(unit, hardpoint, x, y, z) {
+    if (!this.audible(x, y, unit.player)) return;
+    if (this.sounds) this.sounds.playFrom(unit, hardpoint, x, y, z);
+    else this.audio.playFrom(unit, weaponFireSound(unit.type, hardpoint), x, y, this.trueSizes?.hearing(unit));
   }
 
   fixedScatter(u) {
@@ -6340,6 +6362,8 @@ export class World {
       dx = direction.x;
       dy = direction.y;
       dz = direction.z;
+    } else if (opts?.aimed) {
+      ({ x: dx, y: dy, z: dz } = opts.aimed);
     } else if (opts && opts.forward !== undefined) {
       dx = Math.cos(opts.forward);
       dy = Math.sin(opts.forward);
@@ -6433,10 +6457,8 @@ export class World {
         continue;
       }
       const { projectile, hardpoint } = pending;
-      const { x, y } = projectile;
-      const unit = hardpoint.unit;
       this.showProjectile(projectile);
-      if (this.audible(x, y, unit.player)) this.audio.playFrom(unit, weaponFireSound(unit.type, hardpoint), x, y, this.trueSizes?.hearing(unit));
+      this.hearHardpoint(hardpoint.unit, hardpoint, projectile.x, projectile.y, projectile.z);
     }
     this.pendingShots.length = remaining;
   }
@@ -6621,7 +6643,7 @@ export class World {
     if (shown && healing) this.fx.made?.(detonationParticle, x, y, z);
     else if (shown) this.fx.explosion(x, y, z, Math.min(600, range * 0.8), big || range > 300, detonationParticle);
     const sfx = proj.str('Projectile_SFXEvent_Detonate') || (healing ? '' : 'Unit_Star_Destroyer_Death_SFX');
-    if (sfx && shown) this.audio.play(sfx, x, y);
+    if (sfx && shown) this.audio.play(sfx, x, y, undefined, z);
     this.areaDamage(x, y, range, dmg, proj.str('Damage_Type'), owner, {
       shields: proj.bool('Projectile_Does_Shield_Damage', true),
       hull: proj.bool('Projectile_Does_Hitpoint_Damage', true),
@@ -7013,7 +7035,7 @@ export class World {
     const absorbed = armor === null;
     const reduced = !absorbed && armor <= ARMOR_REDUCED_HIT;
     const effects = shot.fx,
-      growth = this.trueSizes && shot.from ? this.trueSizes.hearing(shot.from) : 1;
+      growth = shot.from?.isFighter ? 0 : this.trueSizes && shot.from ? this.trueSizes.hearing(shot.from) : 1;
     if (this.viewerSees(target)) {
       if (absorbed) {
         if (effects.shield) this.fx.shieldHit(x, y, z, target, effects.shield, effects.shieldDetail, shot.def.name, growth);
@@ -7029,7 +7051,7 @@ export class World {
       if (particle) this.fx.made?.(particle, x, y, z);
     }
     const sound = (reduced && effects.armoredSound) || effects.sound;
-    if (sound && this.audible(x, y, shot.owner)) this.audio.play(sound, x, y);
+    if (sound && this.audible(x, y, shot.owner)) this.audio.play(sound, x, y, undefined, z);
   }
 
   shotStruck(p, struck, x0, y0, z0) {
@@ -7082,12 +7104,12 @@ export class World {
       const explosion = particleFile(p.def.list('Death_Explosions')[0]);
       if (explosion) this.fx.explosion(p.x, p.y, p.z, p.blastRange, false, explosion);
       const sound = p.def.str('Death_SFXEvent_Start_Die');
-      if (sound && this.audible(p.x, p.y, p.owner)) this.audio.play(sound, p.x, p.y);
+      if (sound && this.audible(p.x, p.y, p.owner)) this.audio.play(sound, p.x, p.y, undefined, p.z);
     }
     if (!keep && p.reach !== undefined && !p.hitDone) {
       if (p.end && !p.hidden) {
         this.fx.hit(p.x, p.y, p.z, 8, p.end, p.fx.endDetail);
-        if (p.fx.sound && this.audible(p.x, p.y, p.owner)) this.audio.play(p.fx.sound, p.x, p.y);
+        if (p.fx.sound && this.audible(p.x, p.y, p.owner)) this.audio.play(p.fx.sound, p.x, p.y, undefined, p.z);
       }
       if (p.blastRange > 0 && p.blastDamage > 0)
         this.areaDamage(p.x, p.y, p.blastRange, p.blastDamage * p.mult, p.damageType, p.owner, {
@@ -8589,8 +8611,7 @@ export class World {
     else options.cone = this.fireConeOf(fighter);
     if (!this.launch(projectile, fighter, target, hardpoint, x, y, z, weapon.damageType, weapon.inaccuracy, options)) return false;
     this.spendShot(fighter, weapon);
-    const sound = fireSound(fighter.type, projectile);
-    if (sound && first && this.viewerSees(fighter)) this.audio.play(sound, x, y);
+    if (first && this.viewerSees(fighter)) this.hearWeapon(fighter, weapon, x, y, z);
     return true;
   }
 }

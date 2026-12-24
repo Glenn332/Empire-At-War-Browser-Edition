@@ -47,6 +47,17 @@ for (const change of [{ flying: false }, { kind: 'capital' }, { me: { dead: true
 const env = hud.scripts.running.get('MINE');
 assert.equal(hud.scripts.vm.run('assert(wave == 3 and closed == "nilnilnil", closed)', 'check', env), null);
 
+// ---- the map in the corner: only for a script that asks for it, and never over a scene ----
+const shown = [];
+hud.map = { show: isOn => shown.push(isOn), dispose() {} };
+shooter.scenes = { hasScreen: false };
+hud.showMap();
+hud.keep('Map', true);
+hud.showMap();
+shooter.scenes.hasScreen = true;
+hud.showMap();
+assert.deepEqual(shown, [false, true, false]);
+
 // ---- drawing: every frame, the panels less often, and nothing of it touches the battle or the canvas's state ----
 const screen = recorder();
 seedSim(3);

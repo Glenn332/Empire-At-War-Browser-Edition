@@ -1,6 +1,7 @@
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { madeTypes } from './madetypes.js';
 import { db } from '../gamedata.js';
+import { LEAVING_FLAG, takeDeparture } from './departure.js';
 import { applySideRows } from './shieldsides.js';
 import { buildListFor, Player, Team } from './sim.js';
 import { UNIT, SHOT, POINT, ABILITY, beamFromMessage } from './spacerecord.js';
@@ -706,6 +707,7 @@ export class SpaceMirror {
         e.hyper = null;
         e.obj.scale.setScalar(e.scale || 1);
       }
+      if (e.departs || flags & LEAVING_FLAG) takeDeparture(e, flags, U[o + 12]);
       e.cloaked = !!(flags & 8);
       if (flags & 32) e.flip = true;
       e.seenBy = U[o + 13] | seeAll;
@@ -877,7 +879,10 @@ export class SpaceMirror {
           age: 0,
           hidden: false,
           fxs: null,
-          fxSeen: 0
+          fxSeen: 0,
+          style: null,
+          track: null,
+          look: null
         });
     }
     const S = m.shots,

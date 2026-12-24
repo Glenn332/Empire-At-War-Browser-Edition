@@ -1,6 +1,8 @@
 // first: the battle math must be the same on every computer (see detmath.js)
 import './detmath.js';
 import { useMadeTypes } from './game/madetypes.js';
+import { MapObjects } from './game/mapobjects.js';
+import { typeCopiesOf } from './game/typecopies.js';
 import { ticketLimit } from './game/battlefronttickets.js';
 import { skySettings } from './game/skysettings.js';
 import { tacticalIntro } from './game/tacticalintro.js';
@@ -344,7 +346,7 @@ class Game {
     if (!this.setup.attract) showSplash();
     progress('Loading map', 0);
     const map = await loadMap(mapFile, { teams: teamFactions.length, instant: !!this.setup.instant, packed: this.setup.dynamicMap });
-    useMadeTypes(this.setup.campaign?.galaxy?.madeTypes);
+    useMadeTypes([...(this.setup.campaign?.galaxy?.madeTypes || []), ...(spaceShooterWanted(this.setup) ? await typeCopiesOf(this.setup) : [])]);
     ensureMissionPlayers(this.setup, map);
     startEnvironment(map, this.setup);
     audio.useAudioMode('Space');
@@ -517,6 +519,7 @@ class Game {
       world.controlRules = new ControlRules();
     }
     if (spaceShooter) await this.useTrueSizes(world);
+    this.mapObjects = spaceShooter ? await this.shownMapObjects() : null;
     // in multiplayer the host's Fighter size counts for everyone: hits are worked out on the host
     if (spaceShooter) world.craftScale = Math.max(1, Math.min(4, +(this.setup.craftScale ?? spaceCfg.size) || 1));
     world.colorize = colorizes(this.setup);
@@ -807,7 +810,7 @@ class Game {
         .catch(e => console.warn('scripts', e));
     if (savedScripts) await this.scripts.compileAll(3000).catch(e => console.warn('scripts', e));
     if (this.mirrorCampaign) await installCampaignStoryView(this);
-    else await TacticalStoryHost.create(this, this.scripts, { restoring: !!savedScripts });
+    else await TacticalStoryHost.create(this, this.scripts, { restoring: !!savedScripts, page: await import('./game/tacticalstorypage.js') });
     if (savedScripts) {
       try {
         restoreBattleScripts(this, savedScripts, null, this.savedThing);
@@ -906,6 +909,9 @@ class Game {
     this.editor?.dispose();
     this.spaceShooter?.dispose();
     this.spaceShooter = null;
+    this.mapObjects = null;
+    this.squadronPiloting?.dispose();
+    this.squadronPiloting = null;
     this.ui?.destroy();
     this.spectatorView?.destroy();
     this.spectatorView = null;
@@ -976,6 +982,13 @@ class Game {
     if (!mode) return;
     const { loadTrueSizes } = await import('./game/truesizes.js');
     world.trueSizes = await loadTrueSizes(mode, world);
+  }
+
+  // Which objects of the map the mode shows, or null for all of them.
+  async shownMapObjects() {
+    const [mode] = await modesWith('mapObjects', this.setup);
+    if (!mode) return null;
+    return new MapObjects(mode.mapObjects, this.setup.modes?.find(entry => entry.id === mode.id)?.settings);
   }
 
   async warmUp(names) {
@@ -1337,6 +1350,7 @@ class Game {
         else w.tacticalSuperweapons.addTarget(this.placeScenery(o));
         continue;
       }
+      if (this.mapObjects?.hides(o)) continue;
       if (!again) {
         w.addField(o.type, o.pos[0], o.pos[1], o.type.num('Scale_Factor', 1) * (o.scale || 1));
         this.addRadarField(w, o);
@@ -1480,7 +1494,7 @@ class Game {
       inst = data ? buildModel(data) : null;
     const g = new THREE.Group();
     if (inst) g.add(inst.root);
-    g.position.set(o.pos[0], o.pos[1], o.pos[2] + o.type.num('Layer_Z_Adjust', 0));
+    g.position.set(o.pos[0], o.pos[1], o.pos[2] + o.type.num('Layer_Z_Adjust', 0) - (this.mapObjects?.dropOf(o) || 0));
     g.quaternion.setFromEuler(new THREE.Euler(o.rot[0] * DEG, o.rot[1] * DEG, o.rot[2] * DEG, 'ZYX')).multiply(_modelTurnQ);
     g.scale.setScalar(o.type.num('Scale_Factor', 1) * (o.scale || 1));
     this.renderer.scene.add(g);
@@ -1592,6 +1606,7 @@ class Game {
 
   onEvent(kind, d) {
     if (kind === 'scriptHighlight') return this.scriptEffect(kind, d);
+    if (kind === 'squadronPilot') return this.squadronPiloting?.hear(d);
     if (kind === 'upgrade' && this.setup.campaign && d.type?.behaviors?.().has('DUMMY_UPGRADE') && d.player?.factionName)
       (this.builtUpgrades ||= []).push({ type: d.type.name, owner: d.player.factionName });
     const me = this.human;
@@ -1739,7 +1754,7 @@ class Game {
   superweaponCamera(unit, target) {
     if (!this.cine) return;
     // A Battlefront pilot, walker or gunner owns the camera; the shot could not run and would only hide the HUD.
-    if (/^(fly|dead|foot|gun)$/.test(this.spaceShooter?.state || '')) return;
+    if (/^(fly|dead|foot|gun)$/.test(this.spaceShooter?.state || '') || this.squadronPiloting?.isOn) return;
     this.cine.stop();
     this.cine.start();
     this.cine.sequence = superweaponShot(this, unit, target);
@@ -2046,7 +2061,7 @@ class Game {
     this.victoryNotified = true;
     const human = this.human,
       notice = tacticalAnnouncement(this.world, human, winner);
-    if (!suppress && notice.sound) audio.play(human.faction.str(notice.sound));
+    if (!suppress && notice.sound) audio.play(this.world.sounds?.endLine(human.faction, notice.sound) ?? human.faction.str(notice.sound));
     const ev = db.music.get(human.faction.str(notice.music).toUpperCase());
     if (ev && !this.spaceShooter?.music?.runs) audio.setPlaylist(ev.list('Files'), true, true);
     if (!suppress && notice.text) this.superweaponHUD?.victory(notice.text, notice.ally);
@@ -2613,8 +2628,10 @@ class Game {
     this.last = now;
     if (this.mirror) {
       this.spaceNet?.clientFrame(real);
+      this.squadronPiloting?.beforeMirror(real);
       this.mirror.frame(real);
       this.spaceNet?.afterMirror(real);
+      this.squadronPiloting?.afterMirror(real);
       diag.lap('logic');
     } else if (this.planetaryHost) {
       this.settle();
@@ -2671,6 +2688,7 @@ class Game {
     this.linkedPresentation?.paint();
     this.ui.update(real);
     this.spaceShooter?.frame(real);
+    this.squadronPiloting?.frame(real);
     this.modeDisplay?.frame();
     this.modeScreens?.frame();
     this.superweaponHUD?.update(real);
@@ -2694,7 +2712,7 @@ class Game {
       audio.listener.cx = c.x;
       audio.listener.cy = c.y;
       audio.listener.cz = c.z;
-      audio.listenFrom(this.renderer.camera, this.spaceShooter?.flying ? this.spaceShooter.me : null);
+      audio.listenFrom(this.renderer.camera, this.spaceShooter?.flying ? this.spaceShooter.me : this.squadronPiloting?.craft || null);
     }
     if ((this.loopTimer = (this.loopTimer || 0) - real) <= 0) {
       this.loopTimer = 0.2;
@@ -2708,7 +2726,7 @@ class Game {
     // Orbital Battlefront: while the player is down on the planet this space battle runs in a hidden frame,
     // fought but not drawn (see game/orbitlink.js)
     if (window.orbitalHidden) return diag.end();
-    this.renderer.render(this.world, this.paused ? 0 : real * this.speed, g => this.spaceShooter?.overlay(g) || this.ui.drawOverlay(g));
+    this.renderer.render(this.world, this.paused ? 0 : real * this.speed, g => this.spaceShooter?.overlay(g) || this.squadronPiloting?.overlay(g) || this.ui.drawOverlay(g));
     diag.end();
   }
 }
@@ -3504,9 +3522,15 @@ async function boot() {
     const box = $(id);
     if (!box) continue;
     if (kind === 'check') box.checked = !!spaceCfg[key];
-    else box.value = Math.round((spaceCfg[key] ?? (key === 'sticky' ? 0.25 : 1)) * scale);
+    else {
+      const kept = (spaceCfg[key] ?? (key === 'sticky' ? 0.25 : 1)) * scale;
+      box.value = Math.round(kept);
+      // (what is stored, for a mod's row that goes further than this input: see widenInput in menus.js)
+      box.dataset.kept = +kept.toFixed(3);
+    }
     box.parentElement.title = tip;
     const save = () => {
+      if (kind !== 'check') box.dataset.kept = box.value;
       spaceCfg[key] = kind === 'check' ? box.checked : +box.value / scale;
       saveSpaceCfg();
     };

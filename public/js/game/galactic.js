@@ -131,7 +131,7 @@ import { stepPolitics, onControllerChange, politicalGroups, surfaceReachable } f
 import { stepDetection } from './galacticdetect.js';
 import { stageStart } from './transit.js';
 import { startStrategicMusic } from './galacticmusic.js';
-import { stepDualFlash, stepPlanetControlFlashes, drawPlanetFlash } from './tutorialrewards.js';
+import { flashSpawned, stepDualFlash, stepPlanetControlFlashes, drawPlanetFlash } from './tutorialrewards.js';
 import { TacticalMovies } from './tacticalmovies.js';
 import { pressed, held, edgePan, mouseBind, scrollRate, galacticZoomStep, fastScrollFactor } from './keybinds.js';
 import { DoubleClick } from './doubleclick.js';
@@ -1719,6 +1719,10 @@ export class GalacticGame {
       }
     for (const f of this.galaxy.fleets) if (!this.fleetViews.has(f)) this.fleetView(f);
     this.hudTimer = 0;
+  }
+
+  heroRespawned(planet, fleet) {
+    flashSpawned(this, planet, fleet);
   }
 
   async fleetView(f) {

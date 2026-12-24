@@ -7,10 +7,11 @@ import { db } from '../gamedata.js';
 import { buildModel, getModelData } from '../model.js';
 import { asNumber } from './scriptdisplay.js';
 import { screensOf } from './controlscreens.js';
-import { jumpOut, setCourse, startDuel } from './shipcourse.js';
+import { jumpOut, setCourse, startDuel, takeAway } from './shipcourse.js';
 import { cutPower, ramState, startFall, startRam } from './shipram.js';
 import { setDefense, setStrike, strengthenHardpoint, strikeSpent } from './shipdefense.js';
 import { scaleIn } from './sim.js';
+import { simRandom } from './simrandom.js';
 
 const MOST_STRENGTH = 1000000;
 const SCENERY = ['Is_Nebula', 'Is_Ion_Storm', 'Is_Asteroid_Field'];
@@ -173,8 +174,8 @@ export function fleetObject(scripts) {
       for (const type of known(types)) scripts.game.artFor?.(type);
     },
     Bring_In: (type, player, where, options) => {
-      directed();
-      const wanted = typeOf(type),
+      const director = directed(),
+        wanted = typeOf(type),
         owner = playerOf(player),
         place = placeOf(where),
         given = options && typeof options === 'object' ? options : {};
@@ -190,6 +191,10 @@ export function fleetObject(scripts) {
       if (given.Points > 0) for (const craft of unit.fighters || [unit]) craft.worth = Math.min(10000, asNumber(given.Points));
       if (given.On_Board === false) for (const craft of unit.fighters || [unit]) world.controlRules?.unlisted.add(craft);
       if (given.Pilot > 0) scripts.game.spaceShooter?.scoreScreen?.tally?.seat(unit.fighters?.[0] || unit, Math.round(given.Pilot) - 1);
+      if (unit.isSquad && given.Height !== undefined) {
+        director.liftTo(unit, asNumber(given.Height));
+        for (const craft of unit.fighters) craft.z += (simRandom() - 0.5) * 2 * Math.max(0, asNumber(given.Height_Spread, 0));
+      }
       if (!unit.isSquad) {
         setStrength(unit, given.Health, given.Shield);
         setHandling(unit, given.Speed, given.Turning);
@@ -222,7 +227,20 @@ export function fleetObject(scripts) {
     },
     // the ship, or the craft of a squadron no person flies, leaves by hyperspace, which is no loss
     Jump_Out: (what, options) => {
-      for (const unit of leaversOf(what)) if (!unit.dead && !unit.hyper) jumpOut(unit, options?.Find_Way === true);
+      const { Find_Way, Time, Apart } = tableOf(options),
+        time = Time === undefined ? undefined : Math.min(60, Math.max(0.1, asNumber(Time))),
+        apart = Math.min(10, Math.max(0, asNumber(Apart, 0)));
+      leaversOf(what).filter(unit => !unit.dead && !unit.hyper).forEach((unit, index) => jumpOut(unit, { findsWay: Find_Way === true, time, wait: index * apart }));
+    },
+    // the craft of a squadron nobody has seen yet, still far off in their jump, never come
+    Call_Off: squadron => {
+      for (const unit of leaversOf(squadron)) if (!unit.dead && unit.hyper && !unit.hyper.shown) takeAway(world, unit);
+    },
+    // who flies a squadron: 0 for the player of this page, the number of one who joined, or nil when no person does
+    Get_Person: squadron => {
+      const flown = squadronOf(squadron),
+        { pilot } = [flown, ...(flown.fighters || [])].find(craft => craft.pilot) || {};
+      return pilot ? (pilot.isRemote ? pilot.peer : 0) : undefined;
     },
     // its engines and guns fall silent, and it drifts to a stop
     Cut_Power: ship => {

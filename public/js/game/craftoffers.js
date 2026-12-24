@@ -168,6 +168,12 @@ export class CraftBuyer {
   fired() {
     if (this.safe) this.safe.until = 0;
   }
+
+  // The craft on its way comes in without a pilot.
+  letGo() {
+    if (this.arriving) this.arriving.pilot = null;
+    this.arriving = null;
+  }
 }
 
 export class CraftOffers {

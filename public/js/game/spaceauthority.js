@@ -6,7 +6,7 @@ import { TacticalStream } from './tacticalstream.js';
 // Worker records can contain method calls. Only allow presentation calls over the wire.
 const effects = new Set([
   'world.onEvent', 'unit.playAnim', 'unit.restPose', 'speech.replace', 'speech.enqueue',
-  'movies.play', 'movies.stop', 'ui.refresh', 'audio.play', 'audio.playAt', 'audio.playFor',
+  'movies.play', 'movies.stop', 'ui.refresh', 'audio.play', 'audio.playAt', 'audio.playFor', 'audio.playFrom',
   'audio.setPlaylist', 'audio.stopMusic',
   ...'abilityFx attachFx deathClone endDetail explosion flash floatText hit made shield shieldHit sound unitFlash'.split(' ').map(name => 'fx.' + name),
   ...('message unitNamed setEnvironmentIndex startCinematicRetreat retreatCameraStart retreatCameraFrame retreatCameraEnd retreatLine ' +

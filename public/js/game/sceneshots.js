@@ -5,6 +5,7 @@
 //
 // Places are in the ship's own frame and in halves of its length: Ahead of its middle, Beside its hull (Across: from its
 // middle line), and Above or Below its hull (Up: from its middle).
+import { hasLeapt } from './departure.js';
 import { HYPER, LOGIC_FPS } from './sim.js';
 
 const MOST_VIEWS = 48,
@@ -26,13 +27,13 @@ const WORST = -6;
 const AROUND = 14,
   RAISED = [0.08, 0.24, 0.42],
   SLIDE = 0.16;
-export const CRAFT = ['Own', 'Enemy', 'Mine']; // of the player's side, of the other, and the one the player flies
+// of the player's side, of the other, the one the player flies, and the one a scene took out of their hands
+export const CRAFT = ['Own', 'Enemy', 'Mine', 'Flown'];
 const CRAFT_NEAR = 900,
   CRAFT_LEAST = 120; // how far from a ship a fighter makes the best picture, and the least
 const LEAP_SPEED = 3000,
   LEAP_LEAST = 400; // a ship that moves faster, and at least so far at once, has jumped
 const BRAKED = HYPER.show + 10; // the frame of a jump in at which a ship has lost its great speed and glides on
-const LEAPS = 5; // seconds until a ship that leaves by itself is off
 
 const clamp = (value, least, most) => Math.min(most, Math.max(least, value));
 const numberOf = (value, usual = 0) => (Number.isFinite(value) ? clamp(value, -FARTHEST, FARTHEST) : usual);
@@ -105,7 +106,6 @@ export function hullOf(unit) {
 }
 
 export const isHidden = unit => !!unit.hyper && !unit.hyper.shown;
-const isLeaping = unit => (unit.scriptCourse?.leaving ?? -1) >= LEAPS;
 
 // How far short of its place a ship is at a frame of its jump. Until it has braked it is taken where it will glide from, or
 // the camera would be dragged along the streak.
@@ -124,7 +124,7 @@ export function placeIn(unit, seconds = 0) {
     return { x: hyper.tx - Math.cos(hyper.h) * short, y: hyper.ty - Math.sin(hyper.h) * short, z: unit.z || 0, h: hyper.h };
   }
   const h = unit.heading || 0,
-    way = isLeaping(unit) ? 0 : (unit.speed || 0) * seconds;
+    way = hasLeapt(unit) ? 0 : (unit.speed || 0) * seconds;
   return { x: unit.x + Math.cos(h) * way, y: unit.y + Math.sin(h) * way, z: unit.z || 0, h };
 }
 
@@ -428,7 +428,7 @@ export class Follower {
 
   step(seconds) {
     const { unit, place } = this;
-    if (unit.dead || this.hasLeapt || isLeaping(unit)) return place;
+    if (unit.dead || this.hasLeapt || hasLeapt(unit)) return place;
     const now = placeIn(unit);
     if (!unit.hyper && Math.hypot(now.x - place.x, now.y - place.y) > Math.max(LEAP_LEAST, LEAP_SPEED * seconds)) {
       this.hasLeapt = true;

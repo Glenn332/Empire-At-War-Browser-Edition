@@ -369,7 +369,7 @@ const syncPage = (id, value) => {
   const el = document.getElementById(id);
   if (!el) return;
   if (el.type === 'checkbox') el.checked = !!value;
-  else el.value = value;
+  else el.value = el.dataset.kept = value;
 };
 
 export function openSettings(ss) {

@@ -159,7 +159,7 @@ export class SelfAimedGuns {
     const place = this.muzzle(hardpoint);
     const options = { range: hardpoint.range, damage: hardpoint.projDamage };
     if (this.world.launch(hardpoint.proj, unit, target, null, place.x, place.y, place.z, hardpoint.damageType, hardpoint.inaccuracy, options) === false) return;
-    this.onShot(weaponFireSound(unit.type, hardpoint), place);
+    this.onShot(weaponFireSound(unit.type, hardpoint), place, hardpoint);
     if (!hardpoint.pulsesLeft) hardpoint.pulsesLeft = hardpoint.pulses;
     if (--hardpoint.pulsesLeft > 0) hardpoint.pulseTimer = hardpoint.pulseDelay * modeDelay(hardpoint, abilities);
     else hardpoint.cooldown = rechargeTime(unit, hardpoint, abilities);

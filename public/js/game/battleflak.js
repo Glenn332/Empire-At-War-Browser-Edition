@@ -1,9 +1,11 @@
 // Bursts between ships of both sides that are near each other, from <Flak>. It is only drawn: nothing is hit by it.
+import { hasLeapt } from './departure.js';
+
 const OFF = [120, 120, 90]; // so far a burst is off the line between the two
 const PAIRS_TRIED = 12;
 
 const between = ([least, most]) => least + Math.random() * (most - least);
-const isShip = unit => !unit.dead && !unit.hyper && !unit.isFighter && unit.isMobile && unit.player?.id >= 0 && !unit.scriptCourse?.gone;
+const isShip = unit => !unit.dead && !unit.hyper && !unit.isFighter && unit.isMobile && unit.player?.id >= 0 && !hasLeapt(unit);
 
 // Two ships of different sides that are as far apart as asked, or null.
 export function pairOf(units, [least, most], random = Math.random) {

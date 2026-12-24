@@ -36,6 +36,10 @@ export function execute(world, player, cmd) {
   switch (cmd.c) {
     case 'cheat':
       return spaceCheat(world, player, cmd, own());
+    case 'pilot':
+      if (!world.squadronPilots) return { why: 'Squadrons cannot be flown in this battle' };
+      world.squadronPilots.order(player, cmd);
+      return {};
     case 'move': {
       const mine = own().filter(s => s.isSquad || s.isMobile || s.hasWeapons);
       endHunt(world, mine);

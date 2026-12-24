@@ -28,11 +28,15 @@ function allowed(setting, value) {
 }
 
 // For the script of the battle: the personal setting of one player. Where every page runs the scripts they all have to
-// read the same, so there it is what the row starts with.
-export function playerValue(game, player, setting) {
+// read the same, so there it is what the row starts with. Several people can share a player: person is one of them, 0 for
+// the one whose page runs the battle and otherwise the number of the page that joined.
+export function playerValue(game, player, setting, person) {
   if (game.setup?.net) return setting.initial;
-  if (player === game.human) return ownValue(setting);
-  return allowed(setting, game.spaceShooter?.net?.toldSettings?.get(player.id)?.[keyOf(setting)]);
+  const isOwn = person === undefined ? player === game.human : person === 0;
+  if (isOwn) return ownValue(setting);
+  const net = game.spaceShooter?.net,
+    told = person === undefined ? net?.toldSettings?.get(player.id) : net?.toldByPeer?.get(person);
+  return allowed(setting, told?.[keyOf(setting)]);
 }
 
 // What a page tells the host.

@@ -1,3 +1,5 @@
+import { departureFlags, secondsToLeap } from './departure.js';
+
 export const UNIT = 16,
   SHOT = 9,
   POINT = 7,
@@ -229,7 +231,8 @@ export class SpaceRecorder {
         (u.cloaked ? 8 : 0) |
         (u.flip ? 32 : 0) |
         (u.hyper && !u.hyper.shown ? 64 : 0) |
-        (u.shieldBarDown ? 128 : 0);
+        (u.shieldBarDown ? 128 : 0) |
+        departureFlags(u);
       u.flip = false;
       U[o + 2] = u.x;
       U[o + 3] = u.y;
@@ -241,7 +244,8 @@ export class SpaceRecorder {
       U[o + 9] = u.maxShield ? u.shield / u.maxShield : 0;
       U[o + 10] = u.speed || 0;
       U[o + 11] = u.shieldFlash || 0;
-      U[o + 12] = u.hyper ? (u.hyper.dark ?? 1) : 0;
+      // how dark a ship in its jump is, or the seconds left to one that is about to leave
+      U[o + 12] = u.hyper ? (u.hyper.dark ?? 1) : u.scriptCourse?.leaving >= 0 ? secondsToLeap(u.scriptCourse) : 0;
       U[o + 13] = u.seenBy || 0;
       U[o + 14] = u.target && !u.target.dead ? u.target.id : -1;
       U[o + 15] = u.aim === undefined ? NaN : u.aim;

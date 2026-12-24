@@ -50,6 +50,15 @@ heat.step(rules, now + 0.1, STEP);
 assert.equal(heat.heat, 0.5, 'it does not cool right after a shot');
 heat.step(rules, now + 1, 0.3);
 assert(heat.heat < 0.5);
+// the pilot is warned again only once the guns have cooled well below the warning
+const again = new GunHeat();
+assert.deepEqual([again.add(rules, now, 0.75), again.add(rules, now, 0.1)], ['warm', '']);
+again.heat = 0.6;
+again.step(rules, now, 0);
+assert.equal(again.add(rules, now, 0.2), '');
+again.heat = 0.5;
+again.step(rules, now, 0);
+assert.equal(again.add(rules, now, 0.3), 'warm');
 
 // ---- the charged shot ----
 const gun = name => ({ name, ion: name === 'Ion', src: [{ w: { fixed: -1, muzzles: [0, 1] } }] });

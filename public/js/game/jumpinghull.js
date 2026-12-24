@@ -1,6 +1,7 @@
 // The hull of a ship during its jump, from <Hyperspace_Streaks Stretch="Yes">: it is drawn long along its way and comes
 // from much farther than its jump in the battle begins, and it goes as far. Before it leaves its engines burn up, and a
 // point of their light stays behind. Only the drawn hull changes, never the unit.
+import { departureOf, hasLeapt } from './departure.js';
 import { HYPER, LOGIC_FPS } from './sim.js';
 
 const CRAFT = 22; // the length of a fighter, which the numbers below are for
@@ -9,14 +10,14 @@ const BRAKE = { frames: 10, more: 0.15 };
 const LONGER = { share: 0.45, most: 1.1 };
 const LEAVES = 18; // frames a jump out takes
 const LEAVING_SPEED = 8000; // a ship as fast as this is leaving
-const BURN_UP = 1.5;
+const BURNS_LATE = 1.5; // how the engines grow over a whole departure: little at first
 const POINT_TIME = 0.6;
 const GLOW = { color: [0.35, 0.55, 1], every: 8, size: 0.55, strength: 0.35 };
 const clamp01 = value => Math.min(1, Math.max(0, value));
 
 const lengthOf = unit => Math.max(6, 2 * (unit.hitA || unit.visualRadius || 20));
 
-export const isLeaving = unit => !unit.hyper && (!!unit.scriptCourse?.gone || (!unit.isFighter && unit.speed >= LEAVING_SPEED));
+export const isLeaving = unit => !unit.hyper && (hasLeapt(unit) || (!unit.isFighter && unit.speed >= LEAVING_SPEED));
 
 // How much farther along its way a hull is drawn, at a frame after it is first seen or since it left.
 export function wayLeft(length, frame) {
@@ -24,6 +25,11 @@ export function wayLeft(length, frame) {
     extra = Math.max(0, way - (HYPER.far - HYPER.gone[HYPER.show])),
     brake = BRAKE.frames * (length / CRAFT) ** BRAKE.more;
   return extra * (1 - clamp01(frame / brake)) ** 3;
+}
+
+// How bright they are: over the last seconds before it leaps, or over the whole departure.
+export function burnOf({ leaving, spool }, seconds) {
+  return seconds === 'Whole' ? clamp01(leaving / spool) ** BURNS_LATE : clamp01(1 - (spool - leaving) / seconds);
 }
 
 export class JumpingHulls {
@@ -83,9 +89,9 @@ export class JumpingHulls {
 
   // The engines of a ship that is about to leave, white by the time it goes.
   burnUp(unit, sprites) {
-    const course = unit.scriptCourse;
-    if (!(course?.leaving >= 0) || course.gone) return;
-    const strength = clamp01(1 - ((course.spool ?? 5) - course.leaving) / BURN_UP);
+    const departure = departureOf(unit);
+    if (!departure || departure.gone) return;
+    const strength = burnOf(departure, this.flight.effects.Hyperspace_Streaks.burnUp);
     if (!strength) return;
     const nozzles = this.flight.nozzlesOf(unit),
       size = Math.max(2, ((unit.hitB || 10) * 0.45) / Math.sqrt(nozzles.length)) * (0.4 + 0.6 * strength);

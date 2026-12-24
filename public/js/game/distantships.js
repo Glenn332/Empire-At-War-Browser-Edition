@@ -4,18 +4,21 @@
 import * as THREE from 'three';
 import { db } from '../gamedata.js';
 import { buildModel, getModelData, lighting, updateBillboards } from '../model.js';
-import { shipAt } from './distantbattle.js';
+import { DistantModels } from './distantmodels.js';
+import { shipAt } from './distantplan.js';
 
 const WIDE = 2048; // the sheet with all pictures
 const BAND = 512; // it is filled in bands of this height
 const BANDS = 8;
 const FINE = 2; // each picture is taken this many times larger
 const SHARP = 1400; // pixels for a radian of the view
-const EDGE = 2; // pixels between two pictures
+const EDGE = 3; // pixels between two pictures
 const BUDGET = 5; // milliseconds a frame may spend on pictures
 const PER_FRAME = 10;
 const FADE = 2.5; // seconds in which the ships appear
 const LIGHTER = 1.3; // their dark sides, or a ship lit from behind is a black hole in the sky
+const FROM_BELOW = [0.16, 0.2, 0.27]; // the light of a planet under them
+const NOWHERE = new THREE.Matrix4().set(0, 0, 0, 9, 0, 0, 0, 9, 0, 0, 0, 9, 0, 0, 0, 1); // outside every shadow
 const CORNERS = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
 
 const point = new THREE.Vector3();
@@ -47,6 +50,12 @@ function wholeShip({ type, data, color }) {
     if (bone) bone.add(buildModel(model, { teamColor: color, fresh: true }).root);
   }
   return ship;
+}
+
+function wholeRoot(kind) {
+  const ship = wholeShip(kind);
+  ship.syncFromBones();
+  return ship.root;
 }
 
 function hasTextures(root) {
@@ -84,11 +93,13 @@ export function packPictures(boxes, wide = WIDE, high = BAND, bands = BANDS) {
 
 export class DistantShips {
   // kinds: for each side what its ships look like, as { type, data, box, scale, color, length }
-  constructor(scene, plan, kinds, bounds) {
+  // near: how many of the nearest are models, as { most, always }, or null
+  constructor(scene, plan, kinds, bounds, near = null) {
     this.scene = scene;
     this.plan = plan;
     this.kinds = kinds;
     this.bounds = bounds;
+    this.near = near?.most ? new DistantModels(scene, plan, near) : null;
     this.camera = new THREE.OrthographicCamera();
     this.pictures = plan.ships.map((ship, number) => this.pictureOf(ship, number)).filter(Boolean);
     this.fitPictures();
@@ -216,25 +227,27 @@ export class DistantShips {
     return true;
   }
 
-  // The light of the map without its shadows and fog. Returns what puts everything back.
+  // The light of the map without its shadows and fog, and some from below. Returns what puts everything back.
   lightStudio(renderer) {
     const target = renderer.getRenderTarget(),
       clear = renderer.getClearColor(new THREE.Color()),
       alpha = renderer.getClearAlpha(),
       { autoClear, syncPipelines } = renderer,
-      { shadowOn, fogRange, ambient } = lighting,
+      { shadowOn, shadowMatrix, fogRange, ambient, fillDir2, fillColor2 } = lighting,
       shadow = shadowOn.value,
-      fog = fogRange.value.clone(),
-      light = ambient.value.clone();
+      changed = [shadowMatrix, fogRange, ambient, fillDir2, fillColor2].map(({ value }) => ({ value, before: value.clone() }));
     renderer.autoClear = false;
     renderer.syncPipelines = true;
-    shadowOn.value = 0;
+    // nothing throws a shadow on them, but a hull shades its own far side
+    shadowOn.value = 1;
+    shadowMatrix.value.copy(NOWHERE);
     fogRange.value.set(0, 0);
     ambient.value.multiplyScalar(LIGHTER);
+    fillDir2.value.set(0, 0, -1);
+    fillColor2.value.setRGB(...FROM_BELOW);
     return () => {
       shadowOn.value = shadow;
-      fogRange.value.copy(fog);
-      ambient.value.copy(light);
+      for (const { value, before } of changed) value.copy(before);
       renderer.autoClear = autoClear;
       renderer.syncPipelines = syncPipelines;
       renderer.setClearColor(clear, alpha);
@@ -354,13 +367,25 @@ export class DistantShips {
       this.mesh.material.color.setScalar(this.shown);
       this.mesh.material.opacity = this.shown;
     }
+    this.near?.draw(time, view, this.pictures, wholeRoot, turnOf);
     const { array } = this.corners;
     for (let fight = 0; fight < seen.length; fight++) {
-      if (seen[fight]) for (const number of this.byFight[fight]) this.turn(this.pictures[number], number * 12, time, view, array);
+      if (seen[fight]) for (const number of this.byFight[fight]) this.place(this.pictures[number], number * 12, time, view, array);
       else if (this.visible[fight]) for (const number of this.byFight[fight]) array.fill(0, number * 12, number * 12 + 12);
       this.visible[fight] = seen[fight];
     }
     this.corners.needsUpdate = true;
+  }
+
+  place(picture, offset, time, view, out) {
+    if (this.near?.replaces(picture, time)) out.fill(0, offset, offset + 12);
+    else this.turn(picture, offset, time, view, out);
+  }
+
+  // Without a trace, for as long as the viewer is where the battle cannot be seen.
+  setVisible(isVisible) {
+    this.mesh.visible = isVisible;
+    if (!isVisible) this.near?.hide();
   }
 
   turn(picture, offset, time, view, out) {
@@ -398,6 +423,7 @@ export class DistantShips {
 
   dispose() {
     this.gone = true;
+    this.near?.dispose();
     this.closeStudio();
     this.sheet = null;
     if (!this.mesh) return;

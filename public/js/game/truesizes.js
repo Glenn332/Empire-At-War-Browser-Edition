@@ -25,6 +25,8 @@ function readLengths(node) {
   return lengths;
 }
 
+const readShots = node => (node ? node.all('Shot').map(row => ({ words: names(row.attrs.Shots), size: number(row, 'Size', 1) })) : null);
+
 export function readTrueSizes(text) {
   const root = parseXML(text).child('True_Sizes');
   if (!root) return null;
@@ -33,8 +35,7 @@ export function readTrueSizes(text) {
     const reach = Object.keys(REACHES).find(name => number(row, name, 0));
     if (reach) for (const name of names(row.attrs.Models)) craft.set(stem(name), { axis: REACHES[reach], metres: number(row, reach, 0) });
   }
-  const hits = root.child('Craft_Hits'),
-    shots = root.child('Ship_Shots');
+  const hits = root.child('Craft_Hits');
   return {
     unitsPerMetre: number(root, 'Units_Per_Metre', 1),
     // on a map with a shorter side than this, ships shrink with it
@@ -44,11 +45,11 @@ export function readTrueSizes(text) {
     ships: readLengths(root),
     craft,
     // what goes for one game or mod alone: Marker is a type only that one has
-    games: root.all('Game').map(node => ({ marker: (node.attrs.Marker || '').trim(), modelMetres: number(node, 'Model_Metres', 0), ships: readLengths(node) })),
+    games: root.all('Game').map(node => ({ marker: (node.attrs.Marker || '').trim(), modelMetres: number(node, 'Model_Metres', 0), ships: readLengths(node), shipShots: readShots(node.child('Ship_Shots')) })),
     // the ball round a craft that shots have to touch
     craftHits: hits ? { least: number(hits, 'Least', 0), most: number(hits, 'Most', Infinity) } : null,
     // the shots of a ship grow as it does, by the kind of gun
-    shipShots: shots ? shots.all('Shot').map(row => ({ words: names(row.attrs.Shots), size: number(row, 'Size', 1) })) : null
+    shipShots: readShots(root.child('Ship_Shots'))
   };
 }
 
@@ -62,6 +63,7 @@ export class TrueSizes {
     this.rules = rules;
     this.modelMetres = game?.modelMetres || 0;
     this.lengths = new Map([...rules.ships, ...(game?.ships || [])]);
+    this.shipShots = game?.shipShots ? [...game.shipShots, ...(rules.shipShots || [])] : rules.shipShots;
     this.mapShare = rules.fullSizeMap && side > 0 ? Math.min(1, side / rules.fullSizeMap) : 1;
     this.scales = new Map();
     this.shotSizes = new Map();
@@ -112,7 +114,7 @@ export class TrueSizes {
 
   // How many times its usual size a shot of a ship is.
   shotSize(shooter, shot) {
-    const rows = this.rules.shipShots;
+    const rows = this.shipShots;
     if (!rows || shooter.isFighter || !shooter.type?.num) return 1;
     if (!this.shotSizes.has(shot)) this.shotSizes.set(shot, rows.find(row => row.words.some(word => shot.name.toUpperCase().includes(word)))?.size ?? 1);
     return this.hearing(shooter) * this.shotSizes.get(shot);

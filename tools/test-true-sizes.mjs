@@ -7,7 +7,7 @@ assert.equal(readTrueSizes('<Something />'), null);
 const rules = readTrueSizes(`<True_Sizes Units_Per_Metre="2" Full_Size_Map="10000" Other_Ships="3">
   <Craft_Hits Least="14" Most="26" />
   <Ship_Shots><Shot Shots="ION_LARGE" Size="1.5" /><Shot Shots="ION" Size="0.5" /></Ship_Shots>
-  <Game Marker="Only_Here" Model_Metres="4"><Ship Length="900" Types="Cruiser" /></Game>
+  <Game Marker="Only_Here" Model_Metres="4"><Ship Length="900" Types="Cruiser" /><Ship_Shots><Shot Shots="LASER" Size="0.25" /></Ship_Shots></Game>
   <Ship Length="1600" Types="Destroyer, Cruiser" />
   <Ship Length="-5" Types="Broken" />
   <Craft Height="8.8" Models="Dart.alo old_dart" />
@@ -53,4 +53,7 @@ assert.equal(sizes.shotSize({ type: destroyer }, { name: 'Proj_Ion_Large_Blue' }
 assert.equal(sizes.shotSize({ type: destroyer }, { name: 'Proj_Ion_Blue' }), 2);
 assert.equal(sizes.shotSize({ type: destroyer }, { name: 'Proj_Laser' }), 4);
 assert.equal(sizes.shotSize({ type: destroyer, isFighter: true }, { name: 'Proj_Ion_Blue' }), 1);
+there.scales.set(destroyer, 16);
+assert.equal(there.shotSize({ type: destroyer }, { name: 'Proj_Laser' }), 1, 'the rows of the game that runs come first');
+assert.equal(there.shotSize({ type: destroyer }, { name: 'Proj_Ion_Blue' }), 2);
 console.log('true sizes ok');

@@ -1,6 +1,7 @@
 // What a mod's flight HUD can see of its pilot's battle (the Lua object View, see flighthud.js), never more than the HUD
 // of the game shows. Places are in points of the screen from its top left corner. Something out of sight has On_Screen
 // false and a direction, Toward_X and Toward_Y, that points to it from the middle of the screen.
+import { pilotName } from './abilitytext.js';
 import * as THREE from 'three';
 import { unitById } from './battleids.js';
 import { keyName, keysOf } from './keybinds.js';
@@ -206,7 +207,7 @@ export class FlightSight {
 
   abilities() {
     return (this.shooter.ent.abilities || []).slice(0, 4).map(({ def, active, cooldown }, index) => ({
-      Name: pretty(def.kind),
+      Name: pilotName(def),
       Kind: def.kind,
       Key: String(index + 1),
       Is_Active: !!active,

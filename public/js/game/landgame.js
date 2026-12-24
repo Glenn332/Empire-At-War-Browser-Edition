@@ -1595,7 +1595,8 @@ export class LandGame {
     await this.audio.useAudioMode?.('Land');
     this.audio.heightAt = (x, y) => heightAt(this.terrain, x, y);
     startLandSetup(this, save);
-    if (!this.remoteBattle) await TacticalStoryHost.create(this, this.scripts?.host, { restoring: !!this.savedScripts });
+    if (!this.remoteBattle)
+      await TacticalStoryHost.create(this, this.scripts?.host, { restoring: !!this.savedScripts, page: await import('./tacticalstorypage.js') });
     if (this.savedScripts) {
       try {
         restoreBattleScripts(this, this.savedScripts, null, this.savedThing(this.loadedLand));

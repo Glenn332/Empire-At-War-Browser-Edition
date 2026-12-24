@@ -1,5 +1,5 @@
-// How large the area ships can fly in is on each space map, for modes that need room (<Smallest_Map>). Only the few bytes
-// that say so are read from a map's file.
+// How large the area ships can fly in is on each space map, for modes that need room (<Smallest_Map>) or
+// little of it (<Largest_Map>). Only the few bytes that say so are read from a map's file.
 import { fetchPart } from '../vfs.js';
 import { dynamicSize, isDynamic } from './dynamicmap.js';
 import { mapPath } from '../ted.js';
@@ -30,7 +30,7 @@ async function findPart(path, from, wanted) {
 }
 
 // The corners of the map (4 and 5), or of the area within it that is played in (7 and 8).
-function shortestSide(body, length) {
+function sidesOf(body, length) {
   const corners = new Map();
   for (let at = 0; at + 2 <= length; ) {
     const kind = body.getUint8(at),
@@ -40,7 +40,7 @@ function shortestSide(body, length) {
   }
   const least = corners.get(7) || corners.get(4),
     most = corners.get(8) || corners.get(5);
-  return least && most ? Math.min(most[0] - least[0], most[1] - least[1]) : null;
+  return least && most ? [most[0] - least[0], most[1] - least[1]] : null;
 }
 
 async function readSize(name) {
@@ -48,7 +48,7 @@ async function readSize(name) {
     map = await findPart(path, 0, MAP_PART),
     edges = map && (await findPart(path, map.from, EDGES)),
     body = edges && (await view(path, edges.from, edges.length));
-  return body ? shortestSide(body, edges.length) : null;
+  return body ? sidesOf(body, edges.length) : null;
 }
 
 export async function loadMapSizes(names) {
@@ -57,9 +57,12 @@ export async function loadMapSizes(names) {
   );
 }
 
-// A map whose size is not known is offered.
-export function mapFits(name, smallest) {
-  if (!(smallest > 0)) return true;
-  const side = isDynamic(name) ? dynamicSize(name).half * 2 : sizes.get(keyOf(name));
-  return !(side < smallest);
+const dynamicSides = name => Array(2).fill(dynamicSize(name).half * 2);
+
+// Whether a map has the room a mode asks for with smallestMap and largestMap. One whose size is not known is offered.
+export const limitsMaps = mode => mode?.smallestMap > 0 || mode?.largestMap > 0;
+export function mapFits(name, mode) {
+  if (!limitsMaps(mode)) return true;
+  const sides = isDynamic(name) ? dynamicSides(name) : sizes.get(keyOf(name));
+  return !sides || !(Math.min(...sides) < mode.smallestMap || (mode.largestMap > 0 && Math.max(...sides) > mode.largestMap));
 }

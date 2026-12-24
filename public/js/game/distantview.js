@@ -4,8 +4,9 @@ import * as THREE from 'three';
 import { db } from '../gamedata.js';
 import { buildModel, getModelData, preloadModels } from '../model.js';
 import { rowFor } from './battleeffects.js';
-import { DistantLights, DistantView, SHOT_STYLES, planDistantBattle } from './distantbattle.js';
+import { DistantLights, DistantView, planDistantBattle } from './distantbattle.js';
 import { DistantShips } from './distantships.js';
+import { VOLLEYS } from './distantvolleys.js';
 import { boltTint } from './extrafx.js';
 import { BoltBatch, SpriteBatch, boltTex, glowTex } from './render.js';
 import { scaleIn } from './sim.js';
@@ -38,16 +39,16 @@ export class DistantBattle {
       ships: request.ships,
       outerShips: request.outerShips,
       craft: request.craft,
-      spread: request.spread
+      spread: request.spread,
+      layout: request.layout
     });
-    const looks = request.sides.map((side, index) => ({
-      color: side.color || gunColor(types[index], shots) || TINTS[index],
-      style: SHOT_STYLES[side.shots] || SHOT_STYLES.Lasers
-    }));
+    const colors = colorsOf(request, types, shots),
+      looks = request.sides.map((side, index) => ({ color: colors[index], kinds: VOLLEYS[side.shots] || VOLLEYS.Lasers })),
+      playBlast = request.explosions ? (x, y, z, size) => !!renderer.flightEffects?.explosion(x, y, z, size, true) : undefined;
     this.batches = { glows: new SpriteBatch(MOST_GLOWS, glowTex()), bolts: new BoltBatch(MOST_BOLTS, boltTex()), smoke: new SpriteBatch(MOST_SMOKE, glowTex()) };
     this.dressBatches();
-    this.lights = new DistantLights(plan, this.batches, looks);
-    this.ships = new DistantShips(renderer.scene, plan, this.kinds, world);
+    this.lights = new DistantLights(plan, this.batches, looks, playBlast);
+    this.ships = new DistantShips(renderer.scene, plan, this.kinds, world, { most: request.nearShips, always: request.nearAlways });
     this.view = new DistantView();
     this.frustum = new THREE.Frustum();
     this.matrix = new THREE.Matrix4();
@@ -73,7 +74,8 @@ export class DistantBattle {
     ships.step(renderer.renderer);
     if (!ships.isReady) return;
     const isInside = !!camera.userData.shipInterior;
-    for (const mesh of [ships.mesh, ...Object.values(this.batches).map(batch => batch.mesh)]) mesh.visible = !isInside;
+    ships.setVisible(!isInside);
+    for (const { mesh } of Object.values(this.batches)) mesh.visible = !isInside;
     if (isInside) return;
     // the time of the battle goes on in steps, this between them as well
     this.time = Math.max(world.time - 0.1, Math.min(world.time + 1 / 30, this.time + dt));
@@ -124,8 +126,15 @@ function solidsOf(scenery) {
   return balls;
 }
 
-// The color most of its guns fire: by the mode's own list, else by the name of the shot.
-function gunColor(types, shots) {
+// What the shots of both sides are drawn in. When both fire the same, the second takes its next most common color.
+function colorsOf({ sides }, types, shots) {
+  const [first, second] = types.map(ships => gunColors(ships, shots)),
+    isSame = first[0] && second[0]?.join() === first[0].join();
+  return sides.map((side, index) => side.color || (index ? (isSame && second[1]) || second[0] : first[0]) || TINTS[index]);
+}
+
+// The colors its guns fire, the most common first: by the mode's own list, else by the name of the shot.
+function gunColors(types, shots) {
   const votes = new Map();
   for (const { type } of types)
     for (const name of type.list('HardPoints')) {
@@ -135,5 +144,5 @@ function gunColor(types, shots) {
         id = color.join();
       votes.set(id, { color, count: (votes.get(id)?.count || 0) + 1 });
     }
-  return [...votes.values()].sort((one, other) => other.count - one.count)[0]?.color;
+  return [...votes.values()].sort((one, other) => other.count - one.count).map(({ color }) => color);
 }

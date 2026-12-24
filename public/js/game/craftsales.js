@@ -110,6 +110,10 @@ export class CraftSales {
     for (const [peer, { me, ent }] of this.net.remote) if (me && !me.dead) this.account(peer).buyer.protect(ent, this.net.world.time + seconds + 1);
   }
 
+  letGo(peer) {
+    this.accounts.get(peer)?.buyer.letGo();
+  }
+
   fired(peer) {
     this.accounts.get(peer)?.buyer.fired();
   }
@@ -224,6 +228,11 @@ export class CraftDesk {
     if (squad.dead || lead.dead) return;
     this.safe = { until: this.shooter.world.time + this.shooter.control.Arrival_Protection };
     this.shooter.take(squad);
+  }
+
+  // (the host gives the craft on its way to nobody)
+  letGo() {
+    this.ride = null;
   }
 
   // The craft was lost before this page could show it.

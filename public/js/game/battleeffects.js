@@ -1,22 +1,15 @@
 // What a mode's battles look like up close, from <Battle_Effects> in its XML: which of the mod's particle files and
 // pictures take the place of the plain ones, and what is drawn besides. flighteffects.js draws them. Everything is off
 // until the mode asks for it.
-const words = text => (text || '').toUpperCase().split(/[\s,|]+/).filter(Boolean);
-const number = (node, name, fallback, least = 0) => {
-  const value = parseFloat(node.attrs[name]);
-  return Number.isFinite(value) ? Math.max(least, value) : fallback;
-};
-const file = (node, name) => (node.attrs[name] || '').trim();
+import { color, file, number, rowFor, scopeOf, words } from './effectrows.js';
+import { readShots } from './shotreader.js';
+
+export { rowFor };
 const isYes = (node, name) => /^(yes|true|1)$/i.test(node.attrs[name] || '');
 // "0.65 1.35": from the first number to the second.
 function range(node, name, fallback) {
   const parts = (node.attrs[name] || '').trim().split(/[\s,]+/).map(parseFloat);
   return parts.length === 2 && parts.every(part => part >= 0) && parts[0] <= parts[1] ? parts : fallback;
-}
-
-function color(node, name, fallback) {
-  const parts = (node.attrs[name] || '').trim().split(/[\s,]+/).map(parseFloat);
-  return parts.length === 3 && parts.every(Number.isFinite) ? parts : fallback;
 }
 
 // "-6.5 1 0, -3 0 0": the engines on the left and in the middle, each on the left with its match on the right.
@@ -39,13 +32,20 @@ const READERS = {
   Strikes: node => ({
     hull: file(node, 'Hull'),
     shield: file(node, 'Shield'),
-    shots: node.all('Strike').map(row => ({ words: words(row.attrs.Shots), size: number(row, 'Size', 1, 0.1) }))
+    // one no larger than this keeps the look of the game
+    above: number(node, 'Above', 0),
+    shipsOnly: isYes(node, 'Ships_Only'),
+    shots: node.all('Strike').map(row => ({ ...scopeOf(row, 'Shots'), size: number(row, 'Size', 1, 0.1) }))
   }),
-  Shots: node => ({
-    thinModels: number(node, 'Thin_Models', 0),
-    shipSize: number(node, 'Ship_Size', 1, 0.1),
-    colors: node.all('Shot').map(row => ({ words: words(row.attrs.Shots), color: color(row, 'Color', null) })).filter(row => row.color)
-  }),
+  Shots: readShots,
+  // the effects on the models of ships and craft, larger or smaller than they are
+  Effect_Sizes: node => node.all('Effect').map(row => ({ ...scopeOf(row, 'Files'), size: number(row, 'Size', 1) })),
+  // how much of the light on their hull craft give back
+  Hull_Tones: node =>
+    node.all('Craft').map(row => {
+      const tone = number(row, 'Tone', 1);
+      return { ...scopeOf(row, 'Models'), tone, fill: number(row, 'Fill', tone), glow: number(row, 'Glow', 1) };
+    }),
   Gun_Flash: node => ({ size: number(node, 'Size', 3) }),
   Damaged_Craft: node => ({
     smoke: file(node, 'Smoke'),
@@ -58,7 +58,7 @@ const READERS = {
   Engine_Glow: node => ({
     size: number(node, 'Size', 1),
     color: color(node, 'Color', [0.65, 0.9, 1]),
-    craft: node.all('Craft').map(row => ({ words: words(row.attrs.Types), color: color(row, 'Color', null), engines: places(row.attrs.Engines) }))
+    craft: node.all('Craft').map(row => ({ ...scopeOf(row, 'Types'), color: color(row, 'Color', null), engines: places(row.attrs.Engines) }))
   }),
   Missile_Glow: node => ({
     size: number(node, 'Size', 21),
@@ -66,7 +66,7 @@ const READERS = {
     torpedo: color(node, 'Torpedo_Color', [0.45, 0.65, 1]),
     hidden: words(node.attrs.Hide_Models)
   }),
-  Hyperspace_Streaks: node => ({ color: color(node, 'Color', [0.42, 0.5, 0.66]), stretch: isYes(node, 'Stretch') }),
+  Hyperspace_Streaks: node => ({ color: color(node, 'Color', [0.42, 0.5, 0.66]), stretch: isYes(node, 'Stretch'), burnUp: /^whole$/i.test(file(node, 'Burn_Up')) ? 'Whole' : number(node, 'Burn_Up', 1.5, 0.1) }),
   // bursts between ships near each other
   Flak: node => ({ file: file(node, 'File'), every: range(node, 'Every', [0.65, 1.35]).map(value => Math.max(0.1, value)), reach: range(node, 'Reach', [400, 3200]), size: range(node, 'Size', [16, 36]) }),
   // fires on ships that have been in the battle for long
@@ -89,9 +89,6 @@ export function readBattleEffects(node) {
   }
   return effects;
 }
-
-// The first row whose words the name holds.
-export const rowFor = (rows, name) => rows.find(row => row.words.some(word => name.includes(word)));
 
 // What pilots and officers say, from <Voices>: rows for an occasion, the first that fits speaks. An occasion is one the
 // game knows (OCCASIONS) or a name of the battle script's own (HUD.Speak).
@@ -116,14 +113,50 @@ export function readVoices(node) {
   };
 }
 
-// Sounds of the mode's own for events the game or the mods beside it do not have, from <Stand_In_Sounds>.
+// Sounds of the mode's own for events the game or the mods beside it do not have, from <Stand_In_Sounds>: recordings, or
+// another event that is heard in place of it (standinsounds.js).
 export const readStandIns = node =>
   (node?.all('Sound') || [])
     .map(row => ({
-      event: (row.attrs.Event || '').trim().toUpperCase(),
+      events: names(row.attrs.Event).map(name => name.toUpperCase()),
       files: (row.attrs.Files || '').trim(),
+      as: file(row, 'As'),
+      replace: isYes(row, 'Replace'),
+      markers: names(row.attrs.Game),
       volume: number(row, 'Volume', 80),
       distance: number(row, 'Distance', 400),
       most: number(row, 'Most', 3, 1)
     }))
-    .filter(sound => sound.event && sound.files);
+    .filter(sound => sound.events.length && (sound.files || sound.as));
+
+// How guns, jumps and the end of a battle sound, from <Battle_Sounds> (battlesounds.js). Each part is off until the mode
+// asks for it.
+const SOUND_READERS = {
+  Guns: node => ({
+    noVoices: isYes(node, 'No_Voices'),
+    fillMissing: isYes(node, 'Fill_Missing'),
+    leastDistance: number(node, 'Least_Distance', 0),
+    ion: file(node, 'Ion'),
+    torpedo: file(node, 'Torpedo'),
+    missile: file(node, 'Missile'),
+    helpers: words(node.attrs.Helpers),
+    shipShots: names(node.attrs.Ship_Shots || '*'),
+    rows: node.all('Gun').map(row => ({ words: words(row.attrs.Shots), sound: file(row, 'Sound'), markers: names(row.attrs.Game) }))
+  }),
+  Ship_Pitch: node => ({ length: number(node, 'Length', 240, 1), change: number(node, 'Change', 0.09), range: range(node, 'Range', [0.7, 1.12]), events: names(node.attrs.Events) }),
+  Jumps: node => ({ length: number(node, 'Length', 22, 1), deeper: number(node, 'Deeper', 0.06), farther: number(node, 'Farther', 0.25), farthest: number(node, 'Farthest', 6, 1), leaving: file(node, 'Leaving') }),
+  End_Lines: node => ({
+    matchResult: isYes(node, 'Match_Result'),
+    rows: node.all('End_Line').map(row => ({ factions: words(row.attrs.Factions), won: file(row, 'Won'), lost: file(row, 'Lost'), markers: names(row.attrs.Game) }))
+  })
+};
+
+// What the pilot hears of the heat of their own guns.
+const readHeatSounds = node =>
+  node.all('Heat_Sound').map(row => ({ when: words(row.attrs.When), sounds: names(row.attrs.Sound), volume: number(row, 'Volume', 100) / 100, every: number(row, 'Every', 0) }));
+
+export function readBattleSounds(node) {
+  if (!node) return null;
+  const read = kind => (node.child(kind) ? SOUND_READERS[kind](node.child(kind)) : null);
+  return { heights: isYes(node, 'Heights'), guns: read('Guns'), shipPitch: read('Ship_Pitch'), jumps: read('Jumps'), ends: read('End_Lines'), heat: readHeatSounds(node) };
+}

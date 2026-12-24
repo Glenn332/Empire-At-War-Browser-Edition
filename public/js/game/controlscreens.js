@@ -41,9 +41,12 @@ export const SECTIONS = ['Soldier', 'Vehicle', 'Hangar', 'Hero', 'Fighter', 'Bom
 const TONES = { good: 'good', bad: 'bad', ace: 'ace' };
 const LONGEST = 200;
 const MOST = 64;
-// the looks of the shots in a battle in the distance (SHOT_STYLES in distantbattle.js)
+// the looks of the shots in a battle in the distance (VOLLEYS in distantvolleys.js)
 export const DISTANT_SHOTS = ['Lasers', 'Shells', 'Plasma'];
+// how its ships stand: fights everywhere, or two fleets with a front between them
+export const DISTANT_LAYOUTS = ['Melee', 'Lines'];
 const DISTANT_DEPTH = 8;
+const MOST_NEAR = 24; // ships of it that are models
 const MOST_FIRES = 200;
 const SHOTS_DEPTH = 8;
 
@@ -189,8 +192,8 @@ export function deployObject(scripts) {
 }
 
 // A scene as the pages take it: at is a unit's number or a place, shots are the views of it in turn (sceneshots.js).
-// size is how large what stands there is.
-export function sceneOf({ title, detail, length, at, size, shots, isWon, shakes, stays }) {
+// size is how large what stands there is. letsGo: the players let go of what they fly as it begins.
+export function sceneOf({ title, detail, length, at, size, shots, isWon, shakes, stays, letsGo }) {
   const place = at && Number.isInteger(at.unit) ? { unit: at.unit } : at && [at.x, at.y].every(Number.isFinite) ? { x: at.x, y: at.y, z: Number.isFinite(at.z) ? at.z : 0 } : null;
   return {
     title: textOf(title),
@@ -201,7 +204,8 @@ export function sceneOf({ title, detail, length, at, size, shots, isWon, shakes,
     shots: shotsOf(shots),
     isWon: typeof isWon === 'boolean' ? isWon : null,
     shakes: shakes === true,
-    stays: stays === true
+    stays: stays === true,
+    letsGo: letsGo === true
   };
 }
 
@@ -236,6 +240,10 @@ export function distantOf(rows) {
     outerShips: amountOf(rows.outerShips, 1100, 4000),
     craft: amountOf(rows.craft, 4200, 8000),
     spread: Math.max(0.5, amountOf(rows.spread, 1, 4)),
+    layout: DISTANT_LAYOUTS.includes(rows.layout) ? rows.layout : 'Melee',
+    nearShips: Math.floor(amountOf(rows.nearShips, 0, MOST_NEAR)),
+    nearAlways: Math.floor(amountOf(rows.nearAlways, 0, MOST_NEAR)),
+    explosions: rows.explosions === true,
     sides
   };
 }
@@ -251,7 +259,18 @@ function distantFrom(options) {
   }));
   if (sides.length !== 2) throw new Error('HUD.Show_Distant_Battle needs two Sides');
   const seed = Number.isFinite(options.Seed) ? options.Seed : Math.random() * 4294967296;
-  return distantOf({ seed, ships: options.Ships, outerShips: options.Outer_Ships, craft: options.Craft, spread: options.Spread, sides });
+  return distantOf({
+    seed,
+    ships: options.Ships,
+    outerShips: options.Outer_Ships,
+    craft: options.Craft,
+    spread: options.Spread,
+    layout: nameIn(DISTANT_LAYOUTS, options.Layout ?? 'Melee', 'layout'),
+    nearShips: options.Near_Ships,
+    nearAlways: options.Near_Always,
+    explosions: options.Explosions,
+    sides
+  });
 }
 
 // What the Lua object HUD can do besides its own texts and bars in such a battle.
@@ -295,7 +314,8 @@ export function controlHudFunctions(scripts) {
             shots: listOf(options?.Shots).map(shotFrom),
             isWon: options?.Is_Won,
             shakes: options?.Shake,
-            stays: options?.Can_Skip === false
+            stays: options?.Can_Skip === false,
+            letsGo: options?.Let_Go
           })
         );
       },

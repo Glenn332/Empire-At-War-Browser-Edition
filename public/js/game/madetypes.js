@@ -16,6 +16,7 @@ const MOST_TAGS = 200;
 const MOST_ROWS = 200;
 const LONGEST_VALUE = 2000;
 const LONGEST_TEXT = 60;
+const DEEPEST_BLOCK = 6;
 const key = name => String(name ?? '').trim().toUpperCase();
 
 const made = new Map();
@@ -52,6 +53,17 @@ const tagsOf = tags =>
 const listOf = (value, most = MOST_PARTS) => (Array.isArray(value) ? value.slice(0, most) : []);
 const numberOf = value => (Number.isFinite(+value) ? +value : 0);
 
+// A part of a type's XML with parts of its own, such as Unit_Abilities_Data, as plain data.
+function blockOf(raw, depth = 0) {
+  const attrs = Object.entries(raw?.attrs && typeof raw.attrs === 'object' ? raw.attrs : {}).slice(0, MOST_TAGS);
+  return {
+    tag: textOf(raw?.tag, 96),
+    attrs: Object.fromEntries(attrs.map(([name, value]) => [name, textOf(value, LONGEST_VALUE)])),
+    text: textOf(raw?.text, LONGEST_VALUE),
+    children: depth < DEEPEST_BLOCK ? listOf(raw?.children).filter(child => TAG.test(child?.tag)).map(child => blockOf(child, depth + 1)) : []
+  };
+}
+
 // The definition as it is kept, or a text that says what is wrong with it.
 export function readDefinition(raw) {
   const name = key(raw?.name),
@@ -76,6 +88,7 @@ export function readDefinition(raw) {
     if (!COLOR.test(raw.mark)) return 'the icon mark is not a colour such as #ffcd3c';
     definition.mark = raw.mark;
   }
+  if (Array.isArray(raw.blocks)) definition.blocks = listOf(raw.blocks).filter(block => TAG.test(block?.tag)).map(block => blockOf(block));
   if (raw.retired === true) definition.retired = true;
   return definition;
 }
@@ -123,6 +136,13 @@ function giveAbilities(type, base, ids) {
   type.subs.set('abilities', [details]);
 }
 
+function nodeOf({ tag, attrs, text, children }) {
+  const node = new XNode(tag, attrs);
+  node.text = text;
+  node.children = children.map(nodeOf);
+  return node;
+}
+
 function build(definition) {
   const base = db.type(definition.base),
     type = withTags(new ObjType(base.tag, definition.name), base, definition.tags),
@@ -139,6 +159,7 @@ function build(definition) {
   const icon = type.lookup('Icon_Name')?.at(-1);
   if (definition.mark && icon) type.props.set('icon_name', [markedIconName(icon, definition.mark)]);
   if (definition.abilities) giveAbilities(type, base, definition.abilities);
+  for (const block of definition.blocks || []) type.subs.set(block.tag.toLowerCase(), [nodeOf(block)]);
   madeFrom.set(type, base);
   if (definition.bones.length) boneLists.set(type, definition.bones);
   db.addType(type);

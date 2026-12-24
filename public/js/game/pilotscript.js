@@ -3,6 +3,7 @@
 // multiplayer battle the script runs on the host's computer, so there it is the host.
 import { db } from '../gamedata.js';
 import { parseAbilities } from './abilities.js';
+import { pilotName } from './abilitytext.js';
 import { FLIGHT_ACTIONS } from './flightkeys.js';
 import { AIM, codeOf, PilotWatch } from './pilotwatch.js';
 import { asNumber } from './scriptdisplay.js';
@@ -11,7 +12,6 @@ import { ORDERS } from './wingorders.js';
 
 const S_FOILS = 'SPOILER_LOCK';
 const DEGREES = 180 / Math.PI;
-const pretty = name => String(name).replace(/_/g, ' ').toLowerCase().replace(/^\w/, letter => letter.toUpperCase());
 const listOf = value => (Array.isArray(value) ? value : value && typeof value === 'object' ? Object.values(value) : value === undefined || value === null ? [] : [value]);
 
 // The controls a script names: actions of <Flight_Keys>, Aim, or All.
@@ -27,7 +27,7 @@ function controlsIn(names) {
 
 const abilityRow = def => ({
   Kind: def.kind,
-  Name: pretty(def.kind),
+  Name: pilotName(def),
   Seconds: Number.isFinite(def.duration) ? def.duration : 0,
   Recharge: def.recharge || 0,
   Needs_Target: def.target === 'unit',

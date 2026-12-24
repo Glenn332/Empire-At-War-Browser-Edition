@@ -123,6 +123,8 @@ const walk = (entry, mapped, label) => {
       if (!spec.startsWith('.')) continue;
       const t = resolve(file, spec);
       if (read(t) === null) problems.push(`${label}: ${rel(file)} lazily imports missing ${rel(t)}`);
+      // (what a worker loads on demand has no import map either)
+      else if (!mapped) queue.push([t, file]);
     }
   }
   return { problems, files: seen.size };

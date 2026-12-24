@@ -16,11 +16,13 @@ import { startMarks } from './mapstarts.js';
 import { loadCampaignData } from './galaxy.js';
 import { contentNow } from '../content.js';
 import { controlModes, frontModes, runningMods } from './gamemodes.js';
-import { loadMapSizes, mapFits } from './mapsizes.js';
+import { tellPiloting } from './squadronpiloting.js';
+import { limitsMaps, loadMapSizes, mapFits } from './mapsizes.js';
 import { listingContent, listLocalPref, setListLocalPref, describeListing, detailLines } from './lobbycontent.js';
 import { listSaves, getSave, deleteSave, importSaveFile, validate, packSave, unpackMatchSave } from './savegame.js';
 import { inApp } from '../platform.js';
 import { browserMath, helloRefusal } from './mathcheck.js';
+import { dataFingerprint } from './datafingerprint.js';
 import { battleChecks, optionBoxes, offersRandomEvents, popCapRowsLayout, popCapSliders, popCapText, localCraftScale } from './campaignsettings.js';
 
 const T = (id, fallback) => {
@@ -43,25 +45,7 @@ const storeName = n => {
   } catch {}
 };
 
-export function dataFingerprint() {
-  let h = 0x811c9dc5;
-  const mix = s => {
-    for (let i = 0; i < s.length; i++) {
-      h ^= s.charCodeAt(i);
-      h = Math.imul(h, 0x01000193);
-    }
-  };
-  for (const [name, t] of db.types) {
-    mix(name);
-    for (const [k, v] of t.props) {
-      mix(k);
-      for (const x of v) mix(x);
-    }
-  }
-  return (h >>> 0).toString(16) + ':' + db.types.size;
-}
-
-export { browserMath, helloRefusal };
+export { browserMath, dataFingerprint, helloRefusal };
 
 export function inviteLink(gameId, kind = 'internet') {
   const u = inApp() ? new URL('play.html', SITE + '/') : new URL(location.pathname, location.origin);
@@ -221,7 +205,7 @@ export function planetaryMapPicker(dialog, settings, official, custom, changed) 
   const battlefront = settings.type === 'planetary';
   const kind = battlefront ? 'battlefront' : 'orbitalRTS';
   const rowsFor = (catalog, other) => skirmishMapRows(kind, catalog, planetaryPairs(catalog, other), battlefront ? settings.battles : undefined);
-  const roomy = catalog => (settings.smallestMap ? { ...catalog, space: catalog.space.filter(map => mapFits(map, settings.smallestMap)) } : catalog);
+  const roomy = catalog => (limitsMaps(settings) ? { ...catalog, space: catalog.space.filter(map => mapFits(map, settings)) } : catalog);
   const standardRows = rowsFor(roomy(official), custom);
   const customRows = rowsFor(roomy(custom), official);
   const lists = battlefront ? battlefrontLists : [{ id: 'IDC_STAGING_MAP_LIST', variant: 'orbital' }];
@@ -372,9 +356,9 @@ async function hostOptions({ name, campaigns, maps, landMaps, customMaps }) {
   );
   // every mode on two fronts and every mode fought as one of the units has a row of its own
   const ruled = { planetaryRTS: paired, planetary: await controlModes().catch(() => []) };
-  if (ruled.planetary.some(mode => mode.smallestMap)) await loadMapSizes([...maps, ...customMaps.space]);
+  if (ruled.planetary.some(limitsMaps)) await loadMapSizes([...maps, ...customMaps.space]);
   const types = offered.flatMap(g => !ruled[g.type] ? { ...g, key: g.type } :
-    ruled[g.type].map(mode => ({ ...g, key: g.type + ':' + mode.id, rules: mode.id, battles: mode.battles, smallestMap: mode.smallestMap, fallback: mode.name, about: mode.description || g.about })));
+    ruled[g.type].map(mode => ({ ...g, key: g.type + ':' + mode.id, rules: mode.id, battles: mode.battles, smallestMap: mode.smallestMap, largestMap: mode.largestMap, fallback: mode.name, about: mode.description || g.about })));
   let chosen = (() => {
     try {
       return localStorage.getItem(TYPE_KEY);
@@ -384,7 +368,7 @@ async function hostOptions({ name, campaigns, maps, landMaps, customMaps }) {
   })();
   chosen = types.find(g => g.key === chosen) || types[0];
   const dlg = await openDialog('IDD_INTERNET_HOST_OPTIONS_DIALOG', SCREEN);
-  if (!dlg) return { name: `${name}'s game`, password: '', type: chosen.type, rules: chosen.rules, rulesName: chosen.rules && chosen.fallback, battles: chosen.battles, smallestMap: chosen.smallestMap };
+  if (!dlg) return { name: `${name}'s game`, password: '', type: chosen.type, rules: chosen.rules, rulesName: chosen.rules && chosen.fallback, battles: chosen.battles, smallestMap: chosen.smallestMap, largestMap: chosen.largestMap };
   for (const id of ['IDC_INTERNET_HOST_CLAN_COMBO', 'IDC_TEXT_HOST_CLAN']) dlg.show(id, false);
   const nameBox = dlg.edit('IDC_INTERNET_GAME_NAME_EDIT'),
     passBox = dlg.edit('IDC_INTERNET_GAME_PASSWORD_EDIT');
@@ -431,7 +415,7 @@ async function hostOptions({ name, campaigns, maps, landMaps, customMaps }) {
       try {
         localStorage.setItem(TYPE_KEY, chosen.key);
       } catch {}
-      finish({ name: (nameBox?.value.trim() || `${name}'s game`).slice(0, 48), password: passBox?.value || '', type: chosen.type, rules: chosen.rules, rulesName: chosen.rules && chosen.fallback, battles: chosen.battles, smallestMap: chosen.smallestMap });
+      finish({ name: (nameBox?.value.trim() || `${name}'s game`).slice(0, 48), password: passBox?.value || '', type: chosen.type, rules: chosen.rules, rulesName: chosen.rules && chosen.fallback, battles: chosen.battles, smallestMap: chosen.smallestMap, largestMap: chosen.largestMap });
     });
     dlg.on('IDC_CANCEL_BUTTON', () => finish(null));
     dlg.on('IDC_DIALOG_CLOSE_BUTTON', () => finish(null));
@@ -1221,7 +1205,7 @@ async function openStaging(args) {
   const type0 = options?.type || 'space';
   let st = {
     type: type0,
-    ...(options?.rules ? { rules: options.rules, rulesName: options.rulesName, battles: options.battles, ...(options.smallestMap ? { smallestMap: options.smallestMap } : {}) } : {}),
+    ...(options?.rules ? { rules: options.rules, rulesName: options.rulesName, battles: options.battles, ...(options.smallestMap ? { smallestMap: options.smallestMap } : {}), ...(options.largestMap ? { largestMap: options.largestMap } : {}) } : {}),
     name: options?.name || `${name}'s game`,
     mapFile:
       type0 === 'campaign'
@@ -1702,6 +1686,7 @@ async function openStaging(args) {
     note.textContent = 'Sending the saved game to the players...';
     await shareDynamicMap(setup);
     const save = await packSave(snap);
+    await tellPiloting(setup);
     net.setListing(null);
     net.broadcast({ k: 'start', setup, save });
     begin({ ...setup, restore: snap.mode === 'galactic' ? snap.galaxy : snap });
@@ -2244,6 +2229,7 @@ async function openStaging(args) {
       note.textContent = '';
     }
     if (setup.hotjoin) hotSeats = seatsFor(slots.map(s => ({ ...s, faction: st.teamFactions[s.team] })), setup.players, used);
+    await tellPiloting(setup);
     net.setListing(null);
     net.broadcast({ k: 'start', setup });
     begin(setup);

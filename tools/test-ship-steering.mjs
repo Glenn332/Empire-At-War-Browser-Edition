@@ -76,7 +76,7 @@ const leaver = ship(0, 0),
 clear.time = 1;
 assert.equal(isJumpClear(clear, leaver, 0), false);
 assert.equal(hullsOf(clear).length, 2);
-jumpOut(leaver, true);
+jumpOut(leaver, { findsWay: true });
 let jumpedTo = null;
 assert(fly(clear, 40, () => {
   if (leaver.scriptCourse.gone) jumpedTo ??= leaver.heading;

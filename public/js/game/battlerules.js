@@ -40,6 +40,16 @@ const lateFleetRules = node => ({
   autoResolve: Math.max(0, numberOf(node, 'Auto_Resolve', 5))
 });
 
+const PILOT_RULES = 100;
+
+// <Squadron_Piloting Mode="My_Mode"><Rules Fighter_Damage_Taken="0.4" /></Squadron_Piloting>: the commander can fly the
+// own squadrons (squadronpiloting.js), with the cockpits, HUD and keys of that mode and these rules for the pilot.
+function squadronPilotingRules(node) {
+  const attrs = node.child('Rules')?.attrs || {},
+    rules = Object.entries(attrs).slice(0, PILOT_RULES).map(([name, value]) => [name, parseFloat(value)]).filter(([, value]) => Number.isFinite(value));
+  return { mode: String(node.attrs.Mode || '').toUpperCase(), rules: Object.fromEntries(rules) };
+}
+
 const READERS = {
   Shield_Sides: ['shieldSides', shieldSideRules],
   // <Shield_Side_Outline />: the sides are drawn around the outline of the ship instead of as a ring (shieldsideview.js)
@@ -50,6 +60,7 @@ const READERS = {
   // <Choose_Reinforcements />: a right click in the reinforcement menu picks the ship that comes (reservechoice.js)
   Choose_Reinforcements: ['chooseReinforcements', () => true],
   Late_Fleets: ['lateFleets', lateFleetRules],
+  Squadron_Piloting: ['squadronPiloting', squadronPilotingRules],
   // <Hull_Follows_Main_Gun />: on land a vehicle turns until its longest-ranged gun reaches (land.js)
   Hull_Follows_Main_Gun: ['hullFollowsMainGun', () => true]
 };

@@ -5,6 +5,7 @@
 // parts the script keeps (View.Keep_Part), and is back if the script has an error.
 import { CockpitPen } from './cockpitpen.js';
 import { flightObject } from './cockpitscreens.js';
+import { FlightMap } from './flightmap.js';
 import { FlightSight } from './flightview.js';
 import { loadPageScripts, PageScripts } from './pagescripts.js';
 import { moduleName } from './scriptfiles.js';
@@ -28,7 +29,8 @@ export const FLIGHT_PARTS = [
   'Announcements',
   'Controls',
   'Mode_Texts',
-  'Mode_Markers'
+  'Mode_Markers',
+  'Map'
 ];
 // stick: 1 answers evenly, more turns harder from a small push, 0 leaves it to the mouse sensitivity
 export const NO_LIKING = { stick: 0, hits: 1 };
@@ -49,6 +51,7 @@ export class FlightHud {
     const sight = new FlightSight(shooter);
     this.view = { __wrap: true, __name: 'View', Keep_Part: (part, on) => this.keep(part, on !== false), ...sight.functions(), Get_Setting: name => setting(name), ...this.handling(), __missing: absent };
     this.scripts = new PageScripts('Flight HUD', [script], fengari, sources, () => ({ Flight: flightObject(shooter), View: this.view }));
+    this.map = new FlightMap(shooter);
     this.pen = null;
     this.panels = null;
     this.panelsAt = -Infinity;
@@ -81,6 +84,15 @@ export class FlightHud {
 
   replaces(part) {
     return this.isShown && !this.kept.has(part);
+  }
+
+  // The battle's map in the corner, which is only there when the script asks for it.
+  showMap() {
+    this.map.show(this.isShown && this.kept.has('Map') && !this.shooter.scenes.hasScreen);
+  }
+
+  dispose() {
+    this.map.dispose();
   }
 
   // Whether the script draws the opening, scenes and the ending itself.

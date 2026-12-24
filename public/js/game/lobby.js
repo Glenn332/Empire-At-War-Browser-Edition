@@ -7,7 +7,7 @@ import { PALETTE, ROWS, slotWindow, rowsOf } from './slotrows.js';
 import { leaveTo } from '../leaveguard.js';
 import { embeddedOn } from '../embedded.js';
 import { controlModes, frontModes, modeSetup, offeredModes } from './gamemodes.js';
-import { loadMapSizes, mapFits } from './mapsizes.js';
+import { limitsMaps, loadMapSizes, mapFits } from './mapsizes.js';
 import { DYNAMIC_SIZES, isDynamic, dynamicSize, resizeDynamic, liveMaps, seedBar, dockSeedBar } from './dynamicmap.js';
 
 const T = (id, fallback) => db.t(id) || fallback;
@@ -263,12 +263,12 @@ export async function openLobby({
     if (!officialAvailable) st.custom = true;
     dlg.enable('IDC_SELECT_OFFICIAL_MAPS', !!officialAvailable);
     const split = st.kind === 'battlefront',
-      smallest = split ? controlling()?.smallestMap : 0;
+      room = split ? controlling() : null;
     dlg.show('IDC_STAGING_MAP_LIST', !split);
     for (const { id } of skirmishLists) dlg.show(id, split);
     const rows = skirmishMapRows(st.kind, {
       land: listFor(st.custom, 'land'),
-      space: listFor(st.custom, 'space').filter(map => mapFits(map, smallest))
+      space: listFor(st.custom, 'space').filter(map => mapFits(map, room))
     }, st.custom ? customPairs : officialPairs, split ? controlling()?.battles : undefined);
     const choose = row => {
       st.mode = row.mode;
@@ -304,7 +304,7 @@ export async function openLobby({
   if (landMaps.length || customMaps.land.length) kinds.push({ key: 'land', label: T('TEXT_GAME_TYPE_TEAM_LAND', 'Land') });
   // every mode fought as one of the units has a row, and so has every mode on two fronts
   const controlled = await controlModes().catch(() => []);
-  if (controlled.some(mode => mode.smallestMap)) await loadMapSizes([...official.space, ...customMaps.space]);
+  if (controlled.some(limitsMaps)) await loadMapSizes([...official.space, ...customMaps.space]);
   for (const mode of controlled) kinds.push({ key: 'battlefront', label: mode.name, rules: mode.id });
   if (!controlled.length && st.kind === 'battlefront') st.kind = st.variant = st.mode;
   const paired = officialPairs.size || customPairs.size ? await frontModes().catch(() => []) : [];

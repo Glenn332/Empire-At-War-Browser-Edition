@@ -11,11 +11,12 @@ import { lockMouse } from '../rawmouse.js';
 import { db } from '../gamedata.js';
 import { LOGIC_FPS, shotDamage } from './sim.js';
 import { CAT, categoryOf } from './projflight.js';
-import { addStatus, refreshMods } from './abilities.js';
+import { refreshMods } from './abilities.js';
 import { fireSound } from './weaponswap.js';
 import { iconUrl } from '../icons.js';
 import { ArcView } from './directview.js';
 import { modeAllows, modeDelay } from './firemodes.js';
+import { COL, CraftCommander, VOLLEY, isBomb, isHoming, isMissile } from './craftcommander.js';
 import { SelfAimedGuns, gunKind, isIonCannon, launcherKind, nextKind, rechargeTime, selfAimedHardpoints } from './fighterguns.js';
 import { activeLoadScreen } from './loadscreen.js';
 import { SpaceDirector, isDecor, spinTime } from './spacefleet.js';
@@ -26,6 +27,7 @@ import { SeatBoard, seatsOf, seatable, SEAT_NAMES } from './spacegunner.js';
 import { SPREAD, loadCfg, updateSpread, scatterShot, pilotReticle } from './infantryaim.js';
 import { pressed, keysOf, keyName, held } from './keybinds.js';
 import { onLastHardpoint } from './shipcourse.js';
+import { releaseFrom } from './releaseshot.js';
 import { defended, harmTo, sparesHull } from './shipdefense.js';
 import { modesWith } from './gamemodes.js';
 import { battlefrontResolveAllowed, refusalText } from './battlefrontresolve.js';
@@ -38,6 +40,7 @@ import { FlightFeel } from './flightfeel.js';
 import { FlightScenes } from './flightscene.js';
 import { ComputerCrashes, crashShare, surfaceAt } from './crashes.js';
 import { setHit } from './craftfit.js';
+import { pilotName } from './abilitytext.js';
 import { Crews } from './crews.js';
 
 const DEG = Math.PI / 180;
@@ -72,12 +75,9 @@ const STICK = { gain: 0.0024, back: 1.1, dead: 0.035 };
 // hit; the focus camera swings toward the target over about 1 / `focus` seconds; Tab favours fighters on you.
 const TARGETING = { slow: 0.5, reach: 70, on: 14, flash: 140, focus: 5, hold: 250, threat: 0.45, recent: 6 };
 const STEPS = [-0.25, 0, 0.25, 0.5, 0.75, 1];
-const VOLLEY = { settle: 1.5 };
-export { VOLLEY };
 // a ship left by its captain keeps its attitude until it moves faster than `moving` (units/s), then blends into its
 // own pose at this rate (1/s, exponential); below `done` it is drawn from its own pose again
 const SETTLE = { rate: 1.6, done: 0.002, moving: 4 };
-const FLEET = { reach: 4000, hold: 60 };
 const INTRO = { ms: 8500 };
 const ANN = { ms: 4200, every: 0.5, reinforce: 20, broken: 0.3, floor: 1500 };
 const BIG = new Set(['FRIGATE', 'CAPITAL', 'SUPER']);
@@ -177,22 +177,6 @@ export const spaceCfg = CFG;
 export const saveSpaceCfg = () => saveCfg();
 // The same look as the land Battlefront HUD: white text with a dimmed second tone, soft blue for your side,
 // coral for the enemy, glass panels that fade out with one light accent line, spaced capitals.
-const COL = {
-  hud: '#eef3f8',
-  text: '#eef3f8',
-  dim: 'rgba(225,234,244,0.62)',
-  faint: 'rgba(255,255,255,0.14)',
-  glass: 'rgba(6,10,16,0.62)',
-  foe: '#ff7a64',
-  foeHot: '#ff5040',
-  foeDim: 'rgba(255,122,100,0.5)',
-  ally: '#7cc7ff',
-  own: '#7cc7ff',
-  warn: '#ffd76a',
-  shield: '#6cc8ff',
-  hull: '#eef3f8',
-  hullLow: '#ff5040'
-};
 const FONT = 'Bahnschrift, "DIN Alternate", Rajdhani, "Segoe UI", system-ui, sans-serif';
 const SHADE = 'rgba(0,0,0,0.85)';
 
@@ -305,7 +289,7 @@ function keyTip(g, key, text, x, y, { size = 12, align = 'center', color = COL.t
 const CSS = `
 .space-shooter-on #hud > *:not(#messages):not(#bench):not(.mode-hud), .space-shooter-on #buildTag, .space-shooter-on .objective-panel { display: none !important; }
 .ss-fly #view canvas { cursor: none; }
-.hud-hidden .ss-card, .hud-hidden .ss-ann, .ss-scene .ss-ann, .ss-scene #messages { display: none !important; }
+.hud-hidden .ss-card, .hud-hidden .ss-map, .hud-hidden .ss-ann, .ss-scene .ss-ann, .ss-scene #messages { display: none !important; }
 .ss-fly #messages { top: auto; bottom: 190px; }
 .ss-deploy.hidden, .ss-card.hidden, .ss-resume.hidden { display: none; }
 .ss-card { position: fixed; right: 28px; top: 120px; width: 360px; max-height: calc(100vh - 150px); overflow: hidden; box-sizing: border-box; z-index: 61; padding: 12px 18px; font: 500 11px ${FONT}; color: #eef3f8; background: linear-gradient(270deg, rgba(6,10,16,.82), rgba(6,10,16,.7)); border-top: 2px solid #eef3f8; pointer-events: none; }
@@ -512,11 +496,8 @@ const pretty = s =>
     .toLowerCase()
     .replace(/_/g, ' ')
     .replace(/\b\w/g, c => c.toUpperCase());
-const isMissile = proj => /MISSILE|TORPEDO|ROCKET|BOMB/i.test(proj.str('Projectile_Category'));
-const isBomb = proj => /BOMB/i.test(proj.str('Projectile_Category'));
 // how many a craft carries
 const missilesOf = bombs => (bombs ? 6 : 4);
-const isHoming = proj => /MISSILE|TORPEDO/i.test(proj.str('Projectile_Category'));
 const heroOf = e => !!(e.type.bool('Is_Named_Hero') || (e.isSquad && e.fighters[0] && e.fighters[0].type.bool('Is_Named_Hero')));
 const leadOf = e => (e && e.isSquad ? e.fighters[0] : e);
 const sizeOf = u => clamp(u.visualRadius || (u.hitRadius > 0 ? u.hitRadius * 1.6 : 20), 6, 2400);
@@ -596,8 +577,9 @@ const FLIGHT_COMMANDS = {
 
 export const FIGHTER = { LOCK, RAPID, ENERGY, CM, ASSIST, COL, CFG, sizeOf, intercept, isMissile, isHoming, isBomb, missilesOf };
 
-export class SpaceShooter {
+export class SpaceShooter extends CraftCommander {
   constructor(game) {
+    super();
     this.game = game;
     this.world = game.world;
     this.capitalBays = new CapitalBays(game);
@@ -743,7 +725,8 @@ export class SpaceShooter {
     this.cockpit = null;
     // the HUD of a mod's own, in a mode that has one (flighthud.js), and what was announced lately for it to show
     this.flightHud = null;
-    // the look, the music and the sounds of a mode's own (flighteffects.js, battlemusic.js, standinsounds.js)
+    // the look, the music and the sounds of a mode's own (flighteffects.js, battlemusic.js, standinsounds.js,
+    // battlesounds.js)
     this.effects = null;
     this.music = null;
     this.removeStandIns = null;
@@ -797,10 +780,28 @@ export class SpaceShooter {
     this.pad = { on: false, active: false, gp: null, held: [], was: [], lx: 0, ly: 0, rx: 0, ry: 0, rt: false, step: false, tapAt: [0, 0, 0, 0], combo: false };
     this.handlers = [];
     this.hook();
-    this.director = new SpaceDirector(this);
-    this.ov = new SpaceOverlord(this, (CFG.overlord || /[?&]overlord(&|$)/.test(location.search)) && !game.setup?.benchmark);
+    this.director = this.makeDirector();
+    this.ov = this.makeOverlord();
     this.buildDom();
     this.bind();
+    this.begin();
+  }
+
+  // What a craft flown in the middle of a strategy battle does without (squadronshooter.js).
+  makeDirector() {
+    return new SpaceDirector(this);
+  }
+
+  makeOverlord() {
+    return new SpaceOverlord(this, (CFG.overlord || /[?&]overlord(&|$)/.test(location.search)) && !this.game.setup?.benchmark);
+  }
+
+  // The modes of this battle that have a part of their own, such as cockpits.
+  modesFor(part) {
+    return modesWith(part, this.game.setup);
+  }
+
+  begin() {
     document.body.classList.add('space-shooter-on');
     this.loadCockpits().catch(error => console.warn(`Cockpits: ${error.message}`));
     this.loadFlightHud().catch(error => console.warn(`Flight HUD: ${error.message}`));
@@ -808,15 +809,20 @@ export class SpaceShooter {
     this.loadScoreScreen().catch(error => console.warn(`Scoreboard: ${error.message}`));
     this.loadEffects().catch(error => console.warn(`Battle effects: ${error.message}`));
     this.loadMusic().catch(error => console.warn(`Battle music: ${error.message}`));
-    this.loadStandIns().catch(error => console.warn(`Stand-in sounds: ${error.message}`));
+    this.loadSounds().catch(error => console.warn(`Battle sounds: ${error.message}`));
     this.loadPilots().catch(error => console.warn(`Computer pilots: ${error.message}`));
     this.loadVoices().catch(error => console.warn(`Voices: ${error.message}`));
-    modesWith('flightKeys', this.game.setup).then(([mode]) => { this.flightKeys = mode?.flightKeys || null; });
+    this.loadFlightKeys();
     this.startIntro();
   }
 
+  async loadFlightKeys() {
+    const [mode] = await this.modesFor('flightKeys');
+    this.flightKeys = mode?.flightKeys || null;
+  }
+
   async loadCockpits() {
-    const mode = (await modesWith('cockpits', this.game.setup))[0];
+    const mode = (await this.modesFor('cockpits'))[0];
     if (!mode) return;
     const { CockpitView } = await import('./cockpitview.js'),
       cockpit = await CockpitView.create(this, mode);
@@ -826,11 +832,12 @@ export class SpaceShooter {
   }
 
   async loadFlightHud() {
-    const mode = (await modesWith('flightHud', this.game.setup))[0];
+    const mode = (await this.modesFor('flightHud'))[0];
     if (!mode) return;
     const { FlightHud } = await import('./flighthud.js'),
       hud = await FlightHud.create(this, mode);
     if (!this.disposed) this.flightHud = hud;
+    else hud?.dispose();
   }
 
   async loadDeployScreen() {
@@ -856,8 +863,9 @@ export class SpaceShooter {
   async loadEffects() {
     const mode = (await modesWith('battleEffects', this.game.setup))[0];
     if (!mode) return;
-    const { FlightEffects } = await import('./flighteffects.js');
-    if (!this.disposed) this.r.flightEffects = this.effects = new FlightEffects(this.r, mode.battleEffects, this);
+    const [{ FlightEffects }, { withShotFile }] = await Promise.all([import('./flighteffects.js'), import('./shotreader.js')]),
+      effects = await withShotFile(mode.battleEffects);
+    if (!this.disposed) this.r.flightEffects = this.effects = new FlightEffects(this.r, effects, this);
   }
 
   async loadMusic() {
@@ -868,11 +876,19 @@ export class SpaceShooter {
     if (!this.disposed) this.music = music;
   }
 
-  async loadStandIns() {
-    const sounds = (await modesWith('standIns', this.game.setup)).flatMap(mode => mode.standIns);
-    if (!sounds.length) return;
-    const { addStandIns } = await import('./standinsounds.js');
-    if (!this.disposed) this.removeStandIns = addStandIns(sounds);
+  // The stand-ins first: which sound a gun has depends on which there are.
+  async loadSounds() {
+    const { setup } = this.game,
+      rows = (await modesWith('standIns', setup)).flatMap(mode => mode.standIns),
+      [mode] = await modesWith('battleSounds', setup);
+    if (rows.length) {
+      const { addStandIns } = await import('./standinsounds.js');
+      if (!this.disposed) this.removeStandIns = addStandIns(rows, this.game.audio);
+    }
+    if (mode) {
+      const { BattleSounds } = await import('./battlesounds.js');
+      if (!this.disposed) this.world.sounds = new BattleSounds(mode.battleSounds, this.world);
+    }
   }
 
   async loadPilots() {
@@ -2056,7 +2072,20 @@ export class SpaceShooter {
     this.net?.showScene?.(id, scene);
     if (id !== null && this.world.players.find(player => player.id === id)?.team !== this.game.human?.team) return;
     if (this.flying && this.kind === 'fighter') this.offers.buyer.protect(this.ent, this.world.time + scene.length + 1);
-    this.scenes.show(scene);
+    if (scene.letsGo) this.scenes.showAfter(this.letGo(), scene);
+    else this.scenes.show(scene);
+  }
+
+  // Gives up what the player flies, which is no loss. The answer is the craft and the camera it was seen from, or null.
+  letGo() {
+    const { me, state, cockpit, vel } = this,
+      { camera } = this.r,
+      isFlown = state === 'fly' && !!me && !me.dead && !me.hyper,
+      release = isFlown && releaseFrom(me, { eye: camera.position.toArray(), look: camera.getWorldDirection(_v).toArray(), velocity: vel.toArray(), lens: camera.fov, isInside: !!cockpit?.isInside });
+    this.offers.buyer.letGo();
+    if (state === 'gun') this.leaveGun();
+    else if (state === 'foot' || state === 'fly') this.leave();
+    return release || null;
   }
 
   // The scene of everyone, or of the team of one player, goes on with another shot.
@@ -3236,9 +3265,9 @@ export class SpaceShooter {
     const gunHardpoints = u.hardpoints.filter(hardpoint => hardpoint.isWeapon && !isMissile(hardpoint.proj)),
       selfAimed = this.control.Self_Aimed_Guns ? selfAimedHardpoints(u, gunHardpoints, this.guns.length > 0) : [];
     this.selfAimed = selfAimed.length
-      ? new SelfAimedGuns(this.world, u, selfAimed, (sound, place) => {
+      ? new SelfAimedGuns(this.world, u, selfAimed, (sfx, place, hp) => {
           this.stats.shots++;
-          if (sound) this.world.audio.playPilotShot(sound, place);
+          this.hearGun({ hp, sfx }, place);
         })
       : null;
     for (const hp of u.hardpoints) {
@@ -3352,7 +3381,7 @@ export class SpaceShooter {
   }
 
   heard(change) {
-    if (change) this.tone(change === 'ready' ? 'pip' : change === 'locked' ? 'annBad' : 'warn');
+    if (change && !this.world.sounds?.playHeat(change, this.game.audio)) this.tone(change === 'ready' ? 'pip' : change === 'locked' ? 'annBad' : 'warn');
   }
 
   gunsStep(dt) {
@@ -3420,24 +3449,6 @@ export class SpaceShooter {
     this.tone('pip');
     this.sound('GUI_Dial_Switch_SFX');
     this.applyPower();
-  }
-
-  applyPower() {
-    const u = this.me;
-    if (!u) return;
-    const P = this.pow,
-      ke = P[0] / 2,
-      kw = P[1] / 2,
-      ks = this.sys === 3 ? P[2] / 2 : 1;
-    let st = this.status;
-    const fresh = !st;
-    if (!st) st = this.status = { kind: 'SPACE_SHOOTER_POWER', source: this, dur: 1e9 };
-    st.speed = 0.85 + 0.15 * ke;
-    st.weaponDelay = 1 / (0.8 + 0.2 * kw);
-    st.damageDealt = 1 + 0.08 * (kw - 1);
-    st.shieldRegen = 0.35 + 0.65 * ks;
-    if (fresh) addStatus(this.world, u, st);
-    else refreshMods(u);
   }
 
   get kE() {
@@ -3600,17 +3611,6 @@ export class SpaceShooter {
     else if (n < -1) n = list.length - 1;
     this.sub = n < 0 ? -1 : list[n][1];
     this.sound('GUI_Unit_Scroll_SFX');
-  }
-
-  subHp() {
-    const t = this.target;
-    if (!t || this.sub < 0) return null;
-    const h = t.hardpoints[this.sub];
-    if (!h || !h.alive) {
-      this.sub = -1;
-      return null;
-    }
-    return h;
   }
 
   nudgeThrottle(by) {
@@ -4077,6 +4077,7 @@ export class SpaceShooter {
     const from = this.lastBy.get(unit),
       points = this.controlRules.points.Hardpoint;
     if (!from || from.player.team === unit.player.team || unit.player.id < 0) return;
+    this.world.onEvent('hardpointLost', { unit, by: from });
     this.scoreScreen?.tally?.hardpoint(from, points);
     if (!points) return;
     if (from === this.me) {
@@ -4459,6 +4460,13 @@ export class SpaceShooter {
     return out;
   }
 
+  // The player's own shot is heard, by the rules of a mode's own when it has them (battlesounds.js).
+  hearGun(g, muzzle) {
+    const { sounds, audio } = this.world;
+    if (sounds) sounds.playPilotShot(this.me, g.hp || g.w, muzzle);
+    else if (g.sfx) audio.playPilotShot(g.sfx, muzzle);
+  }
+
   // One bolt of a gun, at what the pilot aims at. shot: its damage and factor, and for a strong shot its size.
   fireGun(G, g, shot) {
     const u = this.me,
@@ -4480,7 +4488,7 @@ export class SpaceShooter {
     const ok = w.launch(g.proj, u, spot, null, P.x, P.y, P.z, g.damageType, 0, { range: g.range, ...shot });
     if (ok === false) return false;
     this.stats.shots++;
-    if (g.sfx) w.audio.playPilotShot(g.sfx, P);
+    this.hearGun(g, P);
     const col = (g.col ||= g.proj.vec('Projectile_Laser_Color', [255, 120, 90, 255])),
       S = sizeOf(u);
     if (!this.cockpit?.isInside)
@@ -4572,7 +4580,7 @@ export class SpaceShooter {
       this.stats.shots++;
       this.ammo--;
       this.ammoT = 0;
-      if (g.sfx) w.audio.playPilotShot(g.sfx, P);
+      this.hearGun(g, P);
     }
   }
 
@@ -4765,135 +4773,6 @@ export class SpaceShooter {
       if (foot(o, nx, ny) && !foot(o, u.x, u.y)) return o;
     }
     return null;
-  }
-
-  volley() {
-    const u = this.me,
-      w = this.world,
-      T = this.target && !this.target.dead ? this.target : null;
-    const left = this.volleyAt + this.control.Volley_Delay - w.time;
-    if (left > 0) {
-      this.say(`Volley recharging \u2014 ${Math.ceil(left)} s`, COL.dim, 1);
-      this.tone('empty');
-      return;
-    }
-    if (!T) {
-      this.say('No target', COL.warn, 1);
-      this.tone('empty');
-      return;
-    }
-    let n = 0;
-    this.volleyOwed.length = 0;
-    for (const hp of u.hardpoints) {
-      if (!hp.isWeapon || !hp.alive || hp.pulsesLeft > 0 || !(hp.cooldown > 0) || !modeAllows(hp.modes, u.abilities)) continue;
-      if (!w.canBear(u, hp, T) || w.restricted(hp, T)) continue;
-      this.volleyOwed.push([hp, hp.cooldown]);
-      hp.cooldown = 0;
-      n++;
-    }
-    if (!n) {
-      this.say('No weapons bear on the target', COL.warn, 1.2);
-      this.tone('empty');
-      return;
-    }
-    this.volleyAt = w.time;
-    this.focus = true;
-    this.say(`Volley \u2014 ${n} weapons`, COL.own, 1.2);
-    this.sound('GUI_Weapon_Boost_SFX');
-    this.cam.shake = Math.max(this.cam.shake, 0.35);
-  }
-
-  fleetOrder(kind) {
-    const u = this.me,
-      w = this.world,
-      T = this.target && !this.target.dead ? this.target : null;
-    if (kind === 'free') {
-      const n = this.fleet.size;
-      this.freeFleet();
-      this.say(n ? 'Fleet back under AI command' : 'No fleet', COL.dim, 1.2);
-      return;
-    }
-    if (kind === 'attack' && !T) {
-      this.say('Select a target first', COL.warn, 1.2);
-      this.tone('empty');
-      return;
-    }
-    const me = this.game.human,
-      R = FLEET.reach * FLEET.reach;
-    const list = [];
-    for (const s of w.squads) {
-      const f = s.fighters[0];
-      if (s.dead || s === this.ent || s.player !== me || !f || s.hyper || f.hyper || (f.x - u.x) ** 2 + (f.y - u.y) ** 2 > R) continue;
-      list.push(s);
-    }
-    for (const o of w.units) {
-      if (o.dead || o === u || o.squad || o.player !== me || !o.isMobile || o.hyper || o.suspended || o.isSpecialWeapon || !o.hasWeapons) continue;
-      if ((o.x - u.x) ** 2 + (o.y - u.y) ** 2 > R) continue;
-      list.push(o);
-    }
-    for (const e of this.fleet.keys()) if (!list.includes(e) && !e.dead) list.push(e);
-    if (!list.length) {
-      this.say('No ships of yours nearby', COL.warn, 1.2);
-      this.tone('empty');
-      return;
-    }
-    for (const e of list) {
-      if (!this.fleet.has(e)) {
-        this.fleet.set(e, e.noAI);
-        e.noAI = true;
-        e.aiPlan = null;
-        e.held = true;
-      }
-      if (kind === 'attack') {
-        const sub = this.subHp();
-        e.setOrder({ kind: 'attack', target: T, held: true, now: true, ...(sub && e.isSquad ? { hp: sub } : {}) });
-        if (!e.isSquad && sub) e.targetHp = sub;
-      } else e.setOrder({ kind: 'guard', target: this.ent, held: true, now: true });
-    }
-    this.fleetKind = kind;
-    this.fleetUntil = w.time + FLEET.hold;
-    const lead = list.find(e => !e.isSquad) || list[0],
-      lt = lead && (lead.isSquad ? lead.type || (lead.fighters[0] && lead.fighters[0].type) : lead.type);
-    if (lt) this.voice(kind === 'attack' ? lt.str('SFXEvent_Attack') : lt.str('SFXEvent_Guard') || lt.str('SFXEvent_Move'));
-    this.say(kind === 'attack' ? `Fleet: ${list.length} ships engaging ${T.name}` : `Fleet: ${list.length} ships forming up`, COL.own, 1.6);
-    this.sound('GUI_Button_Press_2_SFX');
-  }
-
-  freeFleet() {
-    for (const [e, was] of this.fleet) {
-      e.held = undefined;
-      e.noAI = was;
-      if (!e.dead) e.setOrder({ kind: 'idle', now: true });
-    }
-    this.fleet.clear();
-    this.fleetKind = '';
-  }
-
-  fleetStep() {
-    if (!this.fleet.size) return;
-    const w = this.world;
-    for (const e of [...this.fleet.keys()])
-      if (e.dead || (e.isSquad && !e.fighters.length)) {
-        e.held = undefined;
-        this.fleet.delete(e);
-      }
-    if (!this.fleet.size) {
-      this.fleetKind = '';
-      return;
-    }
-    if (w.time > this.fleetUntil || !this.me) {
-      this.freeFleet();
-      return;
-    }
-    if (this.fleetKind === 'attack') {
-      let hold = false;
-      for (const e of this.fleet.keys()) if (e.order.kind === 'attack' && e.order.target && !e.order.target.dead) hold = true;
-      if (!hold) {
-        for (const e of this.fleet.keys()) e.setOrder({ kind: 'guard', target: this.ent, held: true, now: true });
-        this.fleetKind = 'follow';
-        this.say('Fleet: target destroyed, forming up', COL.own, 1.6);
-      }
-    }
   }
 
   pickReticle(cx, cy) {
@@ -5469,6 +5348,11 @@ export class SpaceShooter {
     this.state = 'over';
     this.introEl.classList.add('hidden');
     this.annEl.replaceChildren();
+    this.dropView();
+  }
+
+  // The camera, the pointer and the panels of a pilot go.
+  dropView() {
     this.r.cameraOverride = null;
     this.setNear(this.camNear);
     this.r.camera.fov = this.camFov;
@@ -5607,6 +5491,7 @@ export class SpaceShooter {
 
   overlay(g) {
     if (this.flightHud) this.showCard();
+    this.flightHud?.showMap();
     // (a land battle's rider passing through in a drop ship, see orbitride.js: its own screen, nothing drawn over it)
     if (this.passenger) return true;
     if (this.scenes.draw(g, this.r.width, this.r.height)) return true;
@@ -6648,7 +6533,7 @@ export class SpaceShooter {
       g.lineWidth = 1;
       g.strokeRect(x + 6.5, y0 + 7.5, 15, 15);
       label(g, String(i + 1), x + 14, y0 + 19, { size: 10, color: COL.text, align: 'center', spacing: 0 });
-      label(g, pretty(st.def.kind).slice(0, 16), x + 28, y0 + 15, { size: 9, color: st.active ? COL.own : cd ? COL.dim : COL.text, spacing: 0.1 });
+      label(g, pilotName(st.def).slice(0, 16), x + 28, y0 + 15, { size: 9, color: st.active ? COL.own : cd ? COL.dim : COL.text, spacing: 0.1 });
       const slow = st.active && (st.def.mods.get('WEAPON_DELAY_MULTIPLIER') ?? 1) > 1;
       label(g, slow ? 'Active  \u00b7  slowed' : st.active ? 'Active' : cd ? `${Math.ceil(st.cooldown)}s` : 'Ready', x + 28, y0 + 28, { size: 8, color: slow ? COL.warn : st.active ? COL.own : COL.dim });
     }
@@ -6725,7 +6610,7 @@ export class SpaceShooter {
     if (own('Abilities') && this.screens.shows('Abilities'))
       (this.ent?.abilities || []).slice(0, 4).forEach(({ def, active, cooldown }, i) => {
         const state = active ? 'on' : cooldown > 0 ? `${Math.ceil(cooldown)}s` : 'ready';
-        abilities.push([`${i + 1} ${pretty(def.kind)} ${state}`, active ? COL.own : cooldown > 0 ? COL.dim : COL.text]);
+        abilities.push([`${i + 1} ${pilotName(def)} ${state}`, active ? COL.own : cooldown > 0 ? COL.dim : COL.text]);
       });
     if (own('Weapon') && this.screens.shows('Weapon')) craft.push([cm > 0 ? `Countermeasures ${Math.ceil(cm)}s` : 'Countermeasures ready', cm > 0 ? COL.dim : COL.own]);
     const rows = [craft, abilities].filter(row => row.length);
@@ -6900,10 +6785,13 @@ export class SpaceShooter {
     this.finish();
     this.disposed = true;
     this.cockpit?.dispose();
+    this.flightHud?.dispose();
     this.deployScreen?.dispose();
     this.scoreScreen?.dispose();
     if (this.effects && this.r.flightEffects === this.effects) this.r.flightEffects = null;
     this.effects?.dispose();
+    this.world.sounds?.dispose();
+    this.world.sounds = null;
     this.removeStandIns?.();
     this.dropDistantBattle();
     this.calm(null);

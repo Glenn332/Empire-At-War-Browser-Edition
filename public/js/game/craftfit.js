@@ -1,5 +1,6 @@
 // Gives a fighter or bomber the numbers its mode has for it (craftnumbers.js), and works out what its shots do then.
 import { db } from '../gamedata.js';
+import { missileShareAtCraft } from './missilecluster.js';
 import { isMissileGun } from './sim.js';
 
 const DEGREES = Math.PI / 180;
@@ -93,6 +94,6 @@ export function setHit(craft, amount, options) {
   if (!numbers || !proj) return null;
   const isMissile = isMissileGun((proj.asGun ??= { proj }));
   if (!(isMissile ? numbers.Missile_Damage_To_Craft : numbers.Gun_Damage)) return null;
-  const share = isMissile && numbers.Missile_Damage ? numbers.Missile_Damage_To_Craft / numbers.Missile_Damage : 1;
+  const share = isMissile ? missileShareAtCraft(craft) : 1;
   return { amount: amount * share, options: { ...options, damageType: ANY_ARMOR } };
 }

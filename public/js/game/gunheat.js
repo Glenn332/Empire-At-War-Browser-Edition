@@ -5,6 +5,7 @@
 const QUICK = 0.14;
 const SLOW = 0.4;
 const WARM = 0.72; // from here on the pilot hears it
+const COOLER = 0.2; // and hears it again once they have cooled so far below that
 const BETWEEN = 1.25; // a shot heats for the time since the last one, but no longer than this many times its interval
 
 export class GunHeat {
@@ -14,6 +15,7 @@ export class GunHeat {
 
   cool() {
     this.heat = 0;
+    this.isWarm = false;
     this.lockedUntil = 0;
     this.lastShot = -Infinity;
     this.rest = 0;
@@ -44,6 +46,7 @@ export class GunHeat {
       return 'ready';
     }
     if (!this.lockedUntil && now - this.lastShot > this.rest) this.heat = Math.max(0, this.heat - dt / rules.Gun_Cooling);
+    if (this.heat <= WARM - COOLER) this.isWarm = false;
     return '';
   }
 
@@ -64,12 +67,13 @@ export class GunHeat {
   }
 
   add(rules, now, share) {
-    const before = this.heat;
-    this.heat = Math.min(1, before + share);
+    const wasWarm = this.isWarm;
+    this.heat = Math.min(1, this.heat + share);
+    this.isWarm ||= this.heat >= WARM;
     if (this.heat >= 1) {
       this.lockedUntil = now + rules.Gun_Overheat;
       return 'locked';
     }
-    return before < WARM && this.heat >= WARM ? 'warm' : '';
+    return this.isWarm && !wasWarm ? 'warm' : '';
   }
 }

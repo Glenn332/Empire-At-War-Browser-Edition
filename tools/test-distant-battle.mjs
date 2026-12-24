@@ -2,11 +2,14 @@
 // on every page, nothing on the map or in a planet, pictures that fit their sheet, and lines from recordings that exist.
 import assert from 'node:assert/strict';
 import { ControlScreens, distantOf } from '../public/js/game/controlscreens.js';
-import { DistantView, planDistantBattle } from '../public/js/game/distantbattle.js';
+import { DistantLights, DistantView, planDistantBattle } from '../public/js/game/distantbattle.js';
+import { DistantModels } from '../public/js/game/distantmodels.js';
+import { VOLLEYS, drawVolleys } from '../public/js/game/distantvolleys.js';
 import { cutOut, packPictures } from '../public/js/game/distantships.js';
 import { readGameModes } from '../public/js/game/gamemodes.js';
 import { PilotVoices } from '../public/js/game/pilotvoices.js';
 import { db } from '../public/js/gamedata.js';
+import { Group } from 'three';
 
 // ---- the plan ----
 const bounds = { min: { x: -9000, y: -9000 }, max: { x: 9000, y: 9000 } },
@@ -22,6 +25,54 @@ for (const ship of plan.ships) {
   assert(Math.hypot(ship.x - planet.x, ship.y - planet.y, ship.z - planet.z) > planet.r, 'not in the planet');
 }
 assert.equal(planDistantBattle({ seed: 5, bounds, solids: [], sides, ships: 0, outerShips: 0, craft: 0 }).ships.length, 0);
+
+// a ship fires at one of the other side in its own fight
+for (const [number, { first, count }] of plan.fights.entries())
+  for (let index = first; index < first + count; index++) {
+    const { foe, side, fight } = plan.ships[index];
+    assert.equal(fight, number);
+    if (foe >= 0) assert(plan.ships[foe].side !== side && foe >= first && foe < first + count);
+  }
+// ships of twice the length: the same battle, twice as far away
+const wide = planDistantBattle({ seed: 5, bounds, solids: [], sides, spread: 2 });
+for (const ship of wide.ships) assert(Math.max(Math.abs(ship.x), Math.abs(ship.y), Math.abs(ship.z)) > 9000 + 2 * 6000 - 1 || Math.abs(ship.z) > 2 * 8800 - 1);
+
+// ---- battle lines ----
+const lines = planDistantBattle({ seed: 5, bounds, solids: [planet], sides, layout: 'Lines' }),
+  formed = lines.ships.filter(ship => lines.fights[ship.fight].isFormed);
+assert(lines.ships.length > 2500 && formed.length > lines.ships.length / 3);
+assert(formed.every(({ x, side }) => (side ? x > 6000 : x < -6000)), 'each fleet behind its own line');
+assert(formed.some(ship => ship.isLongShot));
+for (const ship of formed) if (ship.isLongShot) assert.notEqual(lines.ships[ship.foe].side, ship.side);
+
+// ---- shots, explosions and models ----
+const batch = () => ({ count: 0, begin() {}, end() {}, add(...values) { this.count++; assert(values.every(Number.isFinite)); } }),
+  drawWith = (battle, kinds, playBlast) => {
+    const batches = { glows: batch(), bolts: batch(), smoke: batch() },
+      lights = new DistantLights(battle, batches, [0, 1].map(() => ({ color: [1, 0, 0], kinds })), playBlast),
+      open = new DistantView();
+    open.set({ x: 0, y: 0, z: 0 }, [], 90000);
+    lights.look(open);
+    for (let time = 100; time < 130; time += 0.05) lights.draw(time);
+    return { batches, lights };
+  };
+for (const kinds of Object.values(VOLLEYS)) assert(drawWith(plan, kinds).batches.bolts.count > 1000);
+let blasts = 0;
+drawWith(plan, VOLLEYS.Lasers, () => ++blasts > 0);
+assert(blasts > 5);
+// a shot out of view costs nothing
+const closed = new DistantView();
+closed.set({ x: 0, y: 0, z: 0 }, [{ normal: { x: 0, y: 0, z: 0 }, constant: -1e6 }], 90000);
+drawVolleys({ plan, looks: [0, 1].map(() => ({ color: [1, 1, 1], kinds: VOLLEYS.Lasers })), view: closed }, plan.ships.findIndex(({ foe }) => foe >= 0), plan.ships.find(({ foe }) => foe >= 0), 100);
+const models = new DistantModels({ add() {}, remove() {} }, plan, { most: 2, always: 0 }),
+  kind = { scale: 1 },
+  pictures = plan.ships.map((_, number) => ({ number, kind })),
+  near = plan.ships[0],
+  eye = new DistantView();
+eye.set({ x: near.x + near.length * 3, y: near.y, z: near.z }, [], 90000);
+for (const time of [100, 101, 102, 103]) models.draw(time, eye, pictures, () => new Group(), (_, matrix) => matrix);
+assert.equal(models.shown.size, 2);
+assert(models.shown.has(pictures[0]) && models.replaces(pictures[0], 103));
 
 // ---- everything stays in front of the far plane ----
 const view = new DistantView();

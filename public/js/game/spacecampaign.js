@@ -105,7 +105,7 @@ export function spaceRetreat(game, cb) {
     released: e => {
       const u = e.fighters?.[0] || e,
         sfx = e.type?.str('SFXEvent_Retreat_Engines_Jump').trim() || e.player?.faction?.str('SFXEvent_Exit_Into_Hyperspace').trim();
-      if (sfx) game.audio.play(sfx, u.x, u.y);
+      if (sfx) game.audio.play(sfx, u.x, u.y, undefined, w.sounds?.jumpOf(u));
     },
     explode: p => {
       const st = p.station;
@@ -172,7 +172,7 @@ export function stepCinematicJumps(game, dt) {
       for (const u of e.fighters || [e]) u.retreatFlight = true;
       const sfx = e.type?.str('SFXEvent_Retreat_Engines_Jump').trim() || e.player?.faction?.str('SFXEvent_Exit_Into_Hyperspace').trim(),
         u0 = e.fighters?.[0] || e;
-      if (sfx) game.audio.play(sfx, u0.x, u0.y);
+      if (sfx) game.audio.play(sfx, u0.x, u0.y, undefined, w.sounds?.jumpOf(u0));
     }
     if (!e.isSquad && !e.fighters) {
       const h = e.heading || 0,

@@ -48,6 +48,8 @@ assert.deepEqual([readTold(null), readTold('x')], [{}, {}]);
 const game = { human, setup: {}, spaceShooter: { net: { toldSettings: new Map([[1, told]]) } } };
 assert.deepEqual([human, joined, computer].map(player => playerValue(game, player, stick)), [60, 200, 100], 'held to the range of the row');
 assert.equal(playerValue(game, joined, ring), true);
+game.spaceShooter.net.toldByPeer = new Map([[3, { 'SHARED-MINE/Stick': 70 }]]);
+assert.deepEqual([0, 3, 4].map(person => playerValue(game, human, stick, person)), [60, 70, 100], 'of each person who shares a player');
 assert.equal(playerValue({ ...game, setup: { net: {} } }, human, stick), 100, 'the same on every page where each runs the scripts');
 
 // ---- pilots who are still loading ----
@@ -141,4 +143,13 @@ assert.equal(pilot.repairShips.canRearm, false);
 // ---- how the stick answers ----
 const turn = (stickLiking, push) => SpaceShooter.prototype.stickShare.call({ liking: { stick: stickLiking } }, push);
 assert.deepEqual([turn(1, -0.25), turn(2, 0.25), turn(0.5, -0.5), turn(2, 1)], [-0.25, 0.5, -0.25, 1]);
+// ---- what a row says, and one that goes further than the setting of the game it changes ----
+const tipped = readGameModes('<Game_Modes><Game_Mode Name="T"><Tweaks_Page Name="P"><Group><Setting Name="A" Type="Slider" Tip="What it does." /><Setting Name="B" Type="Toggle" /></Group></Tweaks_Page></Game_Mode></Game_Modes>')[0];
+assert.deepEqual(settingsOf(tipped).map(setting => setting.tip), ['What it does.', '']);
+const { widenInput } = await import('../public/js/game/menus.js');
+const input = { type: 'range', min: '30', max: '250', step: '5', value: '30', dataset: { kept: '25' } };
+widenInput(input, { min: 40, max: 200, step: 10 });
+assert.deepEqual([input.min, input.value], ['30', '30'], 'left alone by a row that asks for less');
+widenInput(input, { min: 25, max: 300, step: 5 });
+assert.deepEqual([input.min, input.max, input.step, input.value], [25, 300, 5, '25'], 'and it has what was stored again');
 console.log('player settings ok');

@@ -33,6 +33,7 @@ import { playerSpecial, specialTargets } from './superweapon.js';
 import { showsHealthBar } from './healthbars.js';
 import { grabBarArt, grabIconSize, grabHealthWidth, drawSquadronHealth, GrabIconStamps } from './grabicon.js';
 import { escapeStoryCutscene } from './cutsceneskip.js';
+import { pilotSquadron } from './squadronpiloting.js';
 // game and mod text goes into markup escaped, so a unit name can't carry HTML
 const html = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -823,6 +824,7 @@ export class UI {
 
   toggleDirect() {
     if (this.direct) return this.releaseDirect();
+    if (pilotSquadron(this.game, this.selection)) return;
     if (!globalThis.directControl) return;
     if (this.game.lock) {
       this.game.message('Direct control is not available in multiplayer', 'bad');

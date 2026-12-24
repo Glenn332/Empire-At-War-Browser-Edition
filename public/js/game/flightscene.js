@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { unitById } from './battleids.js';
 import { HYPER, LOGIC_FPS } from './sim.js';
 import { cameraAt, craftOf, Follower, halfOf, isHidden, lensFor, planShot, planWide } from './sceneshots.js';
+import { releaseAt } from './releaseshot.js';
 import { lighting } from '../model.js';
 
 export const LONGEST_SCENE = 20;
@@ -34,6 +35,9 @@ export class FlightScenes {
     // the shot the camera is in now: { plan, ship, beyond, began, until }
     this.shot = null;
     this.next = 0;
+    // the craft the player flew until this scene (releaseshot.js), and the seconds of a shot of it that was left out
+    this.released = null;
+    this.spare = 0;
     this.jolt = null;
     // the camera behind the deploy screen of a mod, while it shows
     this.backdropCamera = () => this.backdrop && this.shotCamera(this.backdrop);
@@ -59,6 +63,12 @@ export class FlightScenes {
     this.enter();
   }
 
+  // The same after the player let go of the craft in it.
+  showAfter(released, scene) {
+    this.show(scene);
+    this.released = released;
+  }
+
   // After the battle: the camera stays with a ship of the side that won.
   showEnding(won) {
     if (!this.shooter.flightHud?.drawsScenes || !this.shooter.control.Ending_Time) return;
@@ -68,8 +78,8 @@ export class FlightScenes {
 
   enter() {
     this.look = { angle: Math.random() * Math.PI * 2, last: null };
-    this.shot = this.backdrop = this.jolt = null;
-    this.next = 0;
+    this.shot = this.backdrop = this.jolt = this.released = null;
+    this.next = this.spare = 0;
     document.body.classList.add('ss-scene');
     this.hold();
   }
@@ -110,9 +120,17 @@ export class FlightScenes {
     if (shot.detail !== null) scene.detail = shot.detail;
     const units = shot.craft ? [this.craft(shot.craft)].filter(Boolean) : this.unitsOf(shot.units),
       left = scene.length - (seconds() - scene.began),
-      length = shot.length || Math.min(USUAL_SHOT, left);
+      length = (shot.length || Math.min(USUAL_SHOT, left)) + this.spare;
+    this.spare = 0;
     if (!units.length) {
+      // (the next one then has the time of a shot of the player's craft)
+      if (shot.craft === 'Flown') this.spare = length;
       if (this.shot) this.shot.until = seconds();
+      return;
+    }
+    if (shot.craft === 'Flown') {
+      this.shot = this.begin({ release: this.released, unit: units[0], size: 0, name: null }, length);
+      scene.subject = units[0];
       return;
     }
     const plan = this.plan(units, this.unitsOf(shot.beyond), shot, length);
@@ -126,9 +144,11 @@ export class FlightScenes {
   }
 
   craft(side) {
-    const { world, game, me } = this.shooter;
+    const { world, game, me } = this.shooter,
+      flown = this.released?.unit;
+    if (side === 'Flown') return flown && !flown.dead ? flown : null;
     // a player who flies none sees one of their side
-    if (side === 'Mine' && me?.isFighter && !me.dead) return me;
+    if (side === 'Mine') for (const craft of [me, flown]) if (craft?.isFighter && !craft.dead) return craft;
     return craftOf(world, unit => (unit.player.team === game.human?.team) === (side !== 'Enemy'));
   }
 
@@ -166,6 +186,12 @@ export class FlightScenes {
     if (shot.isComing && !isHidden(plan.unit)) {
       shot.isComing = false;
       this.feel(plan.unit);
+    }
+    if (plan.release) {
+      const { eye, look, lens } = releaseAt(plan.release, now - shot.began, passed);
+      r.camera.position.set(...eye);
+      this.aim(...look, lens);
+      return;
     }
     const { eye, look, lens } = cameraAt(plan, now - shot.began, ship ? ship.step(passed) : plan.middle, beyond?.step(passed));
     r.camera.position.set(...eye);

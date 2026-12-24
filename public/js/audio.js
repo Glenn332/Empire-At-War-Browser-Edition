@@ -69,6 +69,12 @@ export class Audio {
     this.spatial = null;
     this.ear = { x: 0, y: 0, z: 0, rightX: 1, rightY: 0, rightZ: 0, placed: false };
     this.heightAt = null;
+    // for a mode with sounds of its own (battlesounds.js, standinsounds.js): whether what happens above the ground is
+    // heard from its own height, and what gives the event that is heard in place of another
+    this.heights = false;
+    this.standIn = null;
+    // recordings that could not be loaded, which are not picked again
+    this.unloadable = new Set();
     this.headphones = storedHeadphones();
   }
 
@@ -134,15 +140,16 @@ export class Audio {
       }
       s.x = u.x + s.dx;
       s.y = u.y + s.dy;
+      if (s.z !== undefined && u.z !== undefined) s.z = u.z + s.dz;
       if (s.voice && !this.headphones) {
         if (s.panner) this.setPanner(s.panner, this.ear.x, this.ear.y, this.ear.z);
         if (s.pan) s.pan.pan.value = 0;
         if (s.gain) s.gain.gain.value = s.level;
       } else if (s.panner) {
-        this.placePanner(s.panner, s.x, s.y);
-        if (s.voice && s.gain) s.gain.gain.value = s.level * this.reach(s.saturation, s.x, s.y, true).gain;
+        this.placePanner(s.panner, s.x, s.y, s.z);
+        if (s.voice && s.gain) s.gain.gain.value = s.level * this.reach(s.saturation, s.x, s.y, true, s.z).gain;
       } else if (s.pan && s.gain) {
-        const h = this.reach(s.saturation, s.x, s.y, s.voice);
+        const h = this.reach(s.saturation, s.x, s.y, s.voice, s.z);
         s.pan.pan.value = h.pan;
         s.gain.gain.value = s.level * h.gain;
       }
@@ -152,13 +159,14 @@ export class Audio {
       if (!l.panner || !u || u.dead || u.x === undefined) continue;
       l.x = u.x;
       l.y = u.y;
-      this.placePanner(l.panner, l.x, l.y);
+      this.placePanner(l.panner, l.x, l.y, this.heightOf(u));
     }
   }
 
-  playFrom(unit, name, x, y, reach) {
+  // heard: how many times as far as its event says, or a placement as play() takes it.
+  playFrom(unit, name, x, y, heard) {
     this.followNext = unit || null;
-    return this.play(name, x, y, activeLanguage, reach > 1 ? { reach } : undefined);
+    return this.play(name, x, y, activeLanguage, typeof heard === 'number' ? (heard > 1 ? { reach: heard } : undefined) : heard);
   }
 
   playVoice(unit, name) {
@@ -175,8 +183,8 @@ export class Audio {
   }
 
   // Keep the pilot's guns audible within the usual voice limits.
-  playPilotShot(name, muzzle) {
-    return this.play(name, muzzle.x, muzzle.y, activeLanguage, { z: muzzle.z, priority: 0 });
+  playPilotShot(name, muzzle, heard = null) {
+    return this.play(name, muzzle.x, muzzle.y, activeLanguage, { ...heard, z: muzzle.z, priority: 0 });
   }
 
   reach(sat, x, y, voice, z) {
@@ -189,6 +197,11 @@ export class Audio {
     return this.heightAt ? this.heightAt(x, y) || 0 : 0;
   }
 
+  // The height a unit is heard from, where heights count.
+  heightOf(unit) {
+    return this.heights ? unit?.z : undefined;
+  }
+
   placedPanner(saturation, x, y, flat = false, z) {
     const M = this.space3D;
     if (!M || !this.ear.placed || !this.ctx.createPanner) return null;
@@ -198,13 +211,12 @@ export class Audio {
     panner.refDistance = Math.max(1, saturation * M.sat);
     panner.rolloffFactor = flat ? 0 : M.roll;
     panner.maxDistance = MAX_HEARING_DISTANCE;
-    if (z !== undefined) this.setPanner(panner, x, y, z);
-    else this.placePanner(panner, x, y);
+    this.placePanner(panner, x, y, z);
     return panner;
   }
 
-  placePanner(panner, x, y) {
-    this.setPanner(panner, x, y, this.soundHeight(x, y));
+  placePanner(panner, x, y, z) {
+    this.setPanner(panner, x, y, z ?? this.soundHeight(x, y));
   }
 
   setPanner(panner, x, y, z) {
@@ -243,6 +255,8 @@ export class Audio {
     this.space3D = null;
     this.spatial = null;
     this.heightAt = null;
+    this.heights = false;
+    this.standIn = null;
     this.ear.placed = false;
   }
 
@@ -373,16 +387,22 @@ export class Audio {
     return Math.max(-0.9, Math.min(0.9, (dx * fy - dy * fx) / Math.max(d, 1)));
   }
 
+  // placement: { z, reach, priority, pitch }, or only a height, which counts where heights do. A pitch of 1 is the
+  // recording's own.
   play(name, x, y, language = activeLanguage, placement) {
     const from = this.followNext,
-      zAt = Number.isFinite(placement?.z) ? placement.z : undefined,
+      height = typeof placement === 'number' ? (this.heights ? placement : undefined) : (placement?.z ?? this.heightOf(from)),
+      zAt = Number.isFinite(height) ? height : undefined,
       reachK = placement?.reach || 1;
     this.followNext = null;
     if (!name || !this.ctx) return false;
+    // (what the host of a multiplayer battle leaves out arrives as null)
+    language ??= activeLanguage;
+    if (this.standIn) name = this.standIn(name);
     if (this.menuOnly && !/^GUI_/i.test(name.trim())) return false;
     const ev = db.sfx.get(name.trim().toUpperCase());
     if (!ev) return false;
-    const samples = ev.list('Samples');
+    const samples = this.loadable(ev.list('Samples'), language);
     if (!samples.length) return true;
     const key = ev.name,
       now = this.ctx.currentTime,
@@ -450,6 +470,7 @@ export class Audio {
       file = samples[i % samples.length];
       this.seq.set(key, i + 1);
     } else file = samples[Math.floor(Math.random() * samples.length)];
+    const sample = file;
     if (ev.bool('Localize')) file = localizedAudioFile(file, language);
     if (replaced) this.stopInstance(replaced);
     if (displaced) this.stopInstance(displaced);
@@ -466,6 +487,7 @@ export class Audio {
       from: follows ? from : null,
       dx: follows ? x - from.x : 0,
       dy: follows ? y - from.y : 0,
+      dz: follows && zAt !== undefined && from.z !== undefined ? zAt - from.z : 0,
       level,
       saturation,
       voice: spoken,
@@ -487,6 +509,7 @@ export class Audio {
     });
     this.buffer(file, language).then(buf => {
       if (!buf || instance.stopped) {
+        if (!buf) this.unloadable.add(language + '|' + sample);
         done();
         return;
       }
@@ -494,7 +517,7 @@ export class Audio {
       src.buffer = buf;
       const lo = ev.num('Min_Pitch', 100),
         hi = ev.num('Max_Pitch', 100);
-      const rate = (src.playbackRate.value = (lo + Math.random() * (hi - lo)) / 100);
+      const rate = (src.playbackRate.value = ((lo + Math.random() * (hi - lo)) / 100) * (placement?.pitch || 1));
       const g = this.ctx.createGain();
       g.gain.value = gain;
       instance.source = src;
@@ -532,13 +555,18 @@ export class Audio {
         const next = ev.str('Chained_SFXEvent');
         if (next) {
           this.followNext = instance.from;
-          this.play(next, instance.x, instance.y);
+          this.play(next, instance.x, instance.y, undefined, instance.z);
         }
         if (hud) this.nextHud();
       };
       src.start(at);
     });
     return true;
+  }
+
+  // The recordings of an event without those that could not be loaded: a mod can name some it does not have.
+  loadable(samples, language) {
+    return this.unloadable.size ? samples.filter(sample => !this.unloadable.has(language + '|' + sample)) : samples;
   }
 
   listenerDistance(x, y, z) {
@@ -594,7 +622,7 @@ export class Audio {
     for (const c of cands) {
       const ev = c.event && db.sfx.get(c.event.toUpperCase());
       if (!ev) continue;
-      const h = this.hear(ev.num('Volume_Saturation_Distance', 400), c.x, c.y);
+      const h = this.hear(ev.num('Volume_Saturation_Distance', 400), c.x, c.y, this.heightOf(c.unit));
       const level = this.ducked((ev.num('Max_Volume', 80) / 100) * this.sfxVolume) * 0.55,
         gain = level * h.gain;
       if (gain > 0.012) scored.push({ c, ev, gain, level, pan: h.pan });
@@ -652,7 +680,7 @@ export class Audio {
           g.gain.linearRampToValueAtTime(target, this.ctx.currentTime + Math.max(0.05, fadeIn));
           src.connect(g);
           let out = g;
-          l.panner = placed ? this.placedPanner(ev.num('Volume_Saturation_Distance', 400), l.x, l.y) : null;
+          l.panner = placed ? this.placedPanner(ev.num('Volume_Saturation_Distance', 400), l.x, l.y, false, this.heightOf(l.from)) : null;
           if (l.panner) {
             g.connect(l.panner);
             out = l.panner;
@@ -674,7 +702,7 @@ export class Audio {
         l.y = c.y;
         if (l.gain) l.gain.gain.setTargetAtTime(gain, now, 0.15);
         if (l.pan) l.pan.pan.setTargetAtTime(pan, now, 0.15);
-        if (l.panner) this.placePanner(l.panner, c.x, c.y);
+        if (l.panner) this.placePanner(l.panner, c.x, c.y, this.heightOf(c.unit));
       }
     }
   }
@@ -705,11 +733,11 @@ export class Audio {
     return !!ev && (ev.bool('Is_Unit_Response_VO') || ev.bool('Is_HUD_VO') || ev.bool('Is_Ambient_VO') || ev.bool('Localize'));
   }
 
-  playAt(player, name, x, y, from) {
+  playAt(player, name, x, y, from, placement) {
     if (!(name && db.sfx.get(String(name).trim().toUpperCase()))) return false;
     if (this.isVoice(name) && !(player && player === this.human)) return false;
     this.followNext = from || null;
-    return this.play(name, x, y);
+    return this.play(name, x, y, activeLanguage, placement);
   }
 
   // xfade (seconds): the old track fades out and the new one fades in over that time. first: the track to begin with.

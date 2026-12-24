@@ -102,7 +102,7 @@ assert.equal(example.runs, true, warnings.at(-1));
 const there = new ObjType('SFXEvent', 'THERE');
 there.props.set('samples', ['Own.wav']);
 db.sfx.set('THERE', there);
-const remove = addStandIns([...full.standIns, { event: 'THERE', files: 'Other.wav', volume: 1, distance: 1, most: 1 }]);
+const remove = addStandIns([...full.standIns, { events: ['THERE'], files: 'Other.wav', volume: 1, distance: 1, most: 1 }]);
 assert.equal(db.sfx.get('THERE'), there);
 assert.deepEqual(db.sfx.get('MY_EVENT').list('Samples'), ['A.wav', 'B.wav']);
 remove();

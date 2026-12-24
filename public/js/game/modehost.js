@@ -310,7 +310,8 @@ export class ModeHost {
       } finally {
         scripts.dying = before;
       }
-    } else if (kind === 'built') this.tell('On_Unit_Built', this.scripts.wrap(data.entity), this.scripts.player(data.player));
+    } else if (kind === 'hardpointLost') this.tell('On_Hardpoint_Destroyed', this.scripts.wrap(data.unit), this.scripts.wrap(data.by));
+    else if (kind === 'built') this.tell('On_Unit_Built', this.scripts.wrap(data.entity), this.scripts.player(data.player));
     else if (kind === 'gameover') this.over();
   }
 
@@ -321,19 +322,21 @@ export class ModeHost {
   }
 
   craftKilled(craft, killer) {
-    const squad = craft.squad,
-      size = Math.max(1, squad?.type?.list('Squadron_Units').length || 1);
-    this.tell('On_Craft_Killed', this.scripts.wrap(craft), killer ? this.scripts.player(killer) : undefined, size);
+    const { scripts } = this,
+      squadron = craft.squad?.type,
+      size = Math.max(1, (squadron && scripts.world.controlRules?.craft.membersOf(squadron).length) || squadron?.list('Squadron_Units').length || 1),
+      by = scripts.game.spaceShooter?.lastBy?.get(craft);
+    this.tell('On_Craft_Killed', scripts.wrap(craft), killer ? scripts.player(killer) : undefined, size, by && scripts.wrap(by));
   }
 
   tell(name, ...args) {
     for (const inst of this.running) this.call(inst, name, ...args);
   }
 
-  // A setting of the battle, or with a player that player's own one.
-  setting(inst, name, player) {
-    const personal = player && settingsOf(inst.mode).find(setting => setting.personal && setting.name === name);
-    return personal ? playerValue(this.scripts.game, player, personal) : inst.settings[name];
+  // A setting of the battle, or with a player that player's own one, or with a person that of one who shares the player.
+  setting(inst, name, player, person) {
+    const personal = (player || person !== undefined) && settingsOf(inst.mode).find(setting => setting.personal && setting.name === name);
+    return personal ? playerValue(this.scripts.game, player, personal, person) : inst.settings[name];
   }
 
   // Sends the page what changed on the screen.
@@ -349,7 +352,7 @@ export class ModeHost {
       __wrap: true,
       __name: 'Battle',
       Get_Name: () => inst.mode.name,
-      Get_Setting: (name, player) => this.setting(inst, String(name), playerOf(player)),
+      Get_Setting: (name, player, person) => this.setting(inst, String(name), playerOf(player), Number.isInteger(person) ? person : undefined),
       Is_Land: () => !!scripts.land,
       Is_Conquest: () => !!scripts.game.setup?.campaign,
       Is_Defeated: player => this.isDefeated(playerOf(player)),

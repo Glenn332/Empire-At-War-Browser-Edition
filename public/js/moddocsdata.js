@@ -51,6 +51,7 @@ export const TAGS = [
       ['<Ship_Ranks>', 'Ships of a conquest gain experience and rise in rank. See below.'],
       ['<Choose_Reinforcements>', 'In a conquest, a right click on an entry of the reinforcement menu in space lists the ships of that type with their name, strength, condition and rank. With `<Ship_Ranks>` the entry has a star for each rank of the best one waiting. The one picked comes. A plain click still brings the strongest. An example is `<Choose_Reinforcements />`.'],
       ['<Late_Fleets>', 'Fleets on their way to a planet join a space battle there while it is fought. See below.'],
+      ['<Squadron_Piloting>', 'The commander of a space battle can fly the own starfighter squadrons. See below.'],
       ['<Shield_Side_Outline>', 'Shows the shield sides of a ship around its own outline, seen from above, instead of as a ring. Needs `<Shield_Sides>`. An example is `<Shield_Side_Outline />`.'],
       ['<Hull_Follows_Main_Gun>', 'On land, a vehicle that stands still turns its hull when its longest-ranged gun cannot turn far enough to reach its target, even while shorter guns fire. Without the rule it only turns when none of its guns can fire. An example is `<Hull_Follows_Main_Gun />`.'],
       ['Setting="Sides"', 'On any of these rules: a toggle of your Tweaks pages that switches it on and off.']
@@ -63,6 +64,14 @@ export const TAGS = [
       ['<Territory_Borders>', 'Draws a border around the planets of each faction, in its colour, on the map and the radar. It follows what the player knows: unexplored planets have none, and a planet out of sight keeps the owner last seen there. A planet with a space station reaches a little further. An example is `<Territory_Borders Reach="2.1" />`.'],
       ['Reach', 'How far a planet reaches, in times the usual distance between two neighbouring planets of the map. From 0.5 to 10, and 2.1 when left out.'],
       ['Setting="Borders"', 'A toggle of your Tweaks pages that switches it on and off, also while the map is open.']
+    ]
+  },
+  {
+    name: 'Squadron_Piloting',
+    intro: 'In a skirmish or a conquest battle in space the player selects one of their own starfighter squadrons and presses the key for Direct Control. They then fly its first craft, with the wingmen beside them, while the battle goes on. The same key gives the squadron back. When the craft is lost the player goes on in the next one of the squadron. It works in multiplayer too, where the mod of the host decides. The Sandbox does not have it. An example is `<Squadron_Piloting Mode="My_Mode"><Rules Fighter_Damage_Taken="0.4" /></Squadron_Piloting>`.',
+    rows: [
+      ['Mode', 'The name of a game mode. The pilot has its `<Cockpits>`, `<Flight_HUD>` and `<Flight_Keys>`. When left out they are the usual ones.'],
+      ['<Rules>', 'Rules for the pilot, each as an attribute with a number. They are those of `Control.Set_Rule`, such as `Gun_Heat`. The other craft of the battle keep to the game.']
     ]
   },
   {
@@ -124,6 +133,9 @@ export const TAGS = [
       ['<Direct_Control>', '`Yes` makes a battle players fight as one of the units, like Battlefront. The mode gets an entry among the battle types, and the script gets `Reinforcements`, `Orders`, `Control`, `Hangars`, `Boarding` and `Deploy`.'],
       ['<Force_Limits>', 'With `<Direct_Control>`: how many units a side may have. See below.'],
       ['<Smallest_Map>', 'With `<Direct_Control>`: the shortest side a space map needs, such as `12000`. Smaller maps are not offered for the mode.'],
+      ['<Largest_Map>', 'With `<Direct_Control>`: the longest side a space map may have, such as `20200`. Larger maps are not offered for the mode.'],
+      ['<Map_Objects>', 'With `<Direct_Control>` in space: which objects of the map are there, and how low its planets are. See Map_Objects.'],
+      ['<Type_Copies>', 'With `<Direct_Control>` in space: the file with the types it copies for its battles, from `Data/XML/Type_Copies` and without `.xml`. See Type_Copies.'],
       ['<Briefings>', 'With `<Direct_Control>` in space: what the loading screen says. Each `<Title When="...">` and `<Briefing When="...">` holds a text. The first title and one of the texts that fit are shown. `When="Target=1 Team=2 | Target=2"` names values of settings and the player\'s team, 1 or 2; `|` separates lists of which one has to fit. `<Side Factions="EMPIRE" Word="Imperial" />` gives the word for a side, with a `Marker` only in the game that has that type. In a text `{own}` and `{enemy}` are those words, `{an enemy}` has its article, `{near}` is "near Kuat" or "in deep space" and `{place}` the planet or the map. `{Own}` starts a sentence.'],
       ['<Cockpits>', 'With `<Direct_Control>` in space: the file with the cockpits players can fly from, from `Data/XML/Cockpits` and without `.xml`. See Cockpits.'],
       ['<Flight_HUD>', 'With `<Direct_Control>` in space: the script that draws your own HUD while a player flies a craft, from `Data/Scripts` and without `.lua`: `Flight_HUD/My_HUD`. See A HUD of your own.'],
@@ -132,6 +144,7 @@ export const TAGS = [
       ['<Battle_Effects>', 'With `<Direct_Control>` in space: explosions, shots, engine glow and other effects of your own. See Effects and music of your own.'],
       ['<Battle_Music>', 'With `<Direct_Control>` in space: the script that chooses the music, from `Data/Scripts` and without `.lua`: `Battle_Music/My_Music`. See Effects and music of your own.'],
       ['<Stand_In_Sounds>', 'With `<Direct_Control>` in space: sounds for events that the game or a mod beside yours does not have.'],
+      ['<Battle_Sounds>', 'With `<Direct_Control>` in space: how guns, jumps and the end of a battle sound.'],
       ['<Voices>', 'With `<Direct_Control>` in space: what pilots and officers say. See A battle in the distance and voices.'],
       ['<True_Sizes>', 'With `<Direct_Control>` in space: the file with the real lengths of ships and craft, from `Data/XML/Sizes` and without `.xml`. See Ships at their true size.'],
       ['<Computer_Pilots>', 'With `<Direct_Control>` in space: the file that says how well computer pilots fly, from `Data/XML/Pilots` and without `.xml`. See Computer pilots.'],
@@ -142,27 +155,57 @@ export const TAGS = [
   },
   {
     name: 'Battle_Effects',
-    intro: 'What battles look like up close, in a mode with `<Direct_Control>` in space. Each part is off until you add it. Files are particle files (`.alo`) and textures of your mod, and colours are three numbers from 0 to 1. Lists of words, such as `Shots` and `Types`, are compared with the XML name of the projectile or craft: the first row with a word that is part of the name counts.',
+    intro: 'What battles look like up close, in a mode with `<Direct_Control>` in space. Each part is off until you add it. Files are particle files (`.alo`) and textures of your mod, and colours are three numbers from 0 to 1. Lists of words, such as `Shots` and `Types`, are compared with the XML name of the projectile or craft: the first row with a word that is part of the name counts, and `*` fits every name. A row with a `Game` counts only in the game or mod that has that type, such as `Game="UNSC_INFINITY"`.',
     rows: [
       ['Picture', 'The texture shots and streaks are drawn with: four fields, two by two, with the glow of a laser shot, its core, the glow of an ion shot and its core. Shots fly to the top right in it.'],
       ['<Explosions Small Large Huge Huge_From>', 'For ships and craft whose own data has no explosion, made for a size of 100: `Small`, `Large` for ships, and `Huge` for ships from the size `Huge_From`.'],
-      ['<Strikes Hull Shield>, <Strike Shots Size>', 'Where heavy shots land: the particle files `Hull` and `Shield`. Each `<Strike>` in it names `Shots` and their `Size`. The other shots keep the look of the game.'],
+      ['<Strikes Hull Shield Above Ships_Only>, <Strike Shots Size>', 'Where heavy shots land: the particle files `Hull` and `Shield`. Each `<Strike>` in it names `Shots` and their `Size`, which grows with the ship that fired. The other shots keep the look of the game, and so do those no larger than `Above` and, with `Ships_Only="Yes"`, all shots of craft.'],
       ['<Shots Thin_Models Ship_Size>, <Shot Shots Color>', 'The shape of laser and ion shots. `Thin_Models` draws shots whose model is thinner than that as light as well. `Ship_Size` makes those of ships larger or smaller than those of craft (0.85). Each `<Shot>` in it gives `Shots` a `Color`.'],
+      ['<Shots File>', 'The name of a file in `Data/XML/Shots` with more `<Shot>` and `<Hit_Flash>` rows in a `<Shots>` of its own, so that several modes can share them. They come before the rows here.'],
+      ['<Shot Length Width Glow Glow_Color Core Wake Side>', 'A row with a `Length`, a `Glow`, a `<Tracer>` or a `<Trail>` draws the shot in place of its model or particles. `Length` and `Width` are those of a streak in `Color`, and `Glow` is the size of the light at its front, in `Glow_Color` or `Color`, with a white middle of the size `Core`. `Wake` is how many seconds the whole way from the gun stays lit after it lands. With a `Side` the row is only for the shots of that faction.'],
+      ['<Tracer Wide Long Rounds Apart Stray>', 'In a `<Shot>`: a thin white-hot line for bullets, in place of the streak and glow. `Wide` is half its width. A gun that fires fast can show several `Rounds` for each shot, `Apart` behind each other and up to `Stray` beside its line. Only the first one hits.'],
+      ['<Muzzle Size Seconds Color>', 'In a `<Shot>`: a flash at the gun. It is not drawn for the guns of the cockpit the player sits in.'],
+      ['<Trail Seconds Width Color Wave>', 'In a `<Shot>`: a trail that stays behind and fades after `Seconds`. `Wave` is how far it drifts.'],
+      ['<Shot Shots Craft As>', 'Shots of the types in `Craft` that are drawn as another projectile, the one in `As`: a craft that fires green can be made to fire red. For shots without a model. What the shot does stays as it is.'],
+      ['<Hit_Flash Files Size Seconds Color Sparks>', 'In `<Shots>`: a light where shots land, for those whose hit effect has a word of `Files` in its name. The effect itself plays too. `Sparks` is how far sparks fly.'],
+      ['<Effect_Sizes>, <Effect Files Size>', 'Makes the particle effects on the models of ships and craft larger or smaller, such as lights that are too bright from close by.'],
+      ['<Hull_Tones>, <Craft Models Tone Fill Glow>', 'Darker or lighter hulls for craft whose model has a word of `Models` in its name, for models that are too bright from close by. `Tone` is the share of the light they give back (0.5 is half), `Fill` the same for the softer lights of the map (as `Tone` if you leave it out) and `Glow` for the light of the hull itself.'],
       ['<Gun_Flash Size>', 'A flash at the guns of craft, by `Size`.'],
       ['<Damaged_Craft Smoke Smoke_Below Fire Fire_Below>', 'Trails of damaged craft: the particle file `Smoke` below the hull `Smoke_Below` (0.5 is half), and `Fire` below `Fire_Below`. Made for a craft of size 10.'],
       ['<Dust Amount>', 'Dust that flies past the pilot, up to an `Amount` of 1000.'],
       ['<Ion_Lightning>', 'Lightning over what an ion shot has stopped.'],
       ['<Engine_Glow Size Color>, <Craft Types Color Engines>', 'Light at the engines of the pilot\'s craft, with a flare on boost, by `Size` and `Color`. Each `<Craft>` in it gives `Types` a `Color` or `Engines`: places as `forward left up` with commas between them, such as `"-3 0.5 0"`, for models that do not mark their engines. A place on the left also counts on the right.'],
       ['<Missile_Glow Size Color Torpedo_Color Hide_Models>', 'Light and a trail on the missiles of craft, by `Size`, `Color` and `Torpedo_Color`. The models of those named in `Hide_Models` are not drawn.'],
-      ['<Hyperspace_Streaks Color Stretch>', 'Ships become lines of light as they jump, in `Color`. With `Stretch="Yes"` their hulls are drawn out along their way too, come from farther off, and leave with their engines burning white.'],
+      ['<Hyperspace_Streaks Color Stretch Burn_Up>', 'Ships become lines of light as they jump, in `Color`. With `Stretch="Yes"` their hulls are drawn out along their way too, come from farther off, and leave with their engines burning white. `Burn_Up` is how long before the jump that begins, in seconds (1.5), or `Whole` for a glow that grows from the moment they are sent away.'],
       ['<Flak File Every Reach Size>', 'Bursts between ships of both sides, which hit nothing: the particle file `File`, one `Every` so many seconds ("0.65 1.35", from and to), between ships that are `Reach` apart ("400 3200"), of the size `Size` ("16 36").'],
       ['<Hull_Fires Fire Smoke Blast Size Worn After Wrecks Fresh>', 'Ships that have been in the battle for a while burn in places on their hull. `Worn` is how much of it burns in the end ("0.1 0.5", from and to) and `After` the seconds that takes ("500 1500"). The share `Fresh` of the ships hardly burns, and the share `Wrecks` burns all over. `Fire` and `Smoke` are particle files made for a craft of size 10, for the fires near the camera, and `Blast` one for small explosions now and then. `Size` makes all fires larger or smaller. See `Fleet.Set_Fires`.']
     ]
   },
   {
     name: 'Stand_In_Sounds',
-    intro: 'Sounds for events nobody has given a sound. An event that has one keeps it.',
-    rows: [['<Sound Event Files Volume Distance Most>', 'The name of the `Event`, its `Files` (one is picked each time), the `Volume` from 0 to 100, the `Distance` it is heard at in full, and the `Most` that play at once.']]
+    intro: 'Sounds for events nobody has given a sound. An event that has one keeps it. The first row that fits an event counts.',
+    rows: [
+      ['<Sound Event Files Volume Distance Most>', 'The name of the `Event`, its `Files` (one is picked each time), the `Volume` from 0 to 100, the `Distance` it is heard at in full, and the `Most` that play at once. `Event` can hold several names. In a name, `*` stands for any letters and `#` for a digit: `TIE_SPACE_EXPLOSION*`.'],
+      ['As', 'In place of `Files`: the name of another event that is heard instead.'],
+      ['Replace', '`Yes` also takes the place of an event that has a sound. For a mod that names recordings it does not have.'],
+      ['Game', 'The row only counts in a game that has this type, or one of several.']
+    ]
+  },
+  {
+    name: 'Battle_Sounds',
+    intro: 'How a battle sounds, in a mode with `<Direct_Control>` in space. Each part is off until you add it. `Game` in a row makes it count only in a game that has that type, or one of several.',
+    rows: [
+      ['Heights', '`Yes` lets shots, hits, explosions and engines be heard from their own height. Without it they are heard from the plane of the battle.'],
+      ['<Guns No_Voices>', '`Yes` keeps guns from playing voice lines, which some mods give them.'],
+      ['Fill_Missing, Helpers, Ship_Shots', '`Fill_Missing="Yes"` gives a gun of a ship without a sound that of others of its kind: of the same ship, then of all guns with the same shot, then of all guns whose shot is one of `Ship_Shots` (`PROJ_SHIP*`). Guns with a word of `Helpers` in the name of their shot stay as they are.'],
+      ['Least_Distance', 'Every gun is heard in full at least this far, also those of the player.'],
+      ['Ion, Torpedo, Missile', 'Names of events. `Ion` is for ion cannons with the sound of a torpedo. `Torpedo` and `Missile` are for what craft launch when it has no sound of its own, or only that of the lasers.'],
+      ['<Gun Shots Sound Game>', 'In `<Guns>`: the `Sound` of guns that still have none, by words in the name of their shot.'],
+      ['<Ship_Pitch Length Change Range Events>', 'The guns of long ships sound deeper. At `Length` a sound is as recorded. Twice as long takes `Change` off (0.09), within `Range` ("0.7 1.12"). Only for the sounds in `Events`.'],
+      ['<Heat_Sound When Sound Volume Every>', 'What the pilot hears of their own guns with the rule `Gun_Heat`, in place of the tones of the game. `When` is `Hot` as they get close to overheating, `Overheated`, or `Ready` when they can fire again. `Sound` names events, of which the first that exists is played, with a `Volume` from 0 to 100, at most once in `Every` seconds.'],
+      ['<Jumps Length Deeper Farther Farthest Leaving>', 'The jump of a ship longer than `Length` sounds deeper, by the power `Deeper` of how many times as long it is (0.06), and is heard farther, by the power `Farther` (0.25), up to `Farthest` times as far. This goes for ships that arrive, retreat or are sent away. `Leaving` is the event for those a script sends away with `Fleet.Jump_Out`, which are silent without it. A `SFXEvent_Leave_To_Hyperspace` in the XML of their faction comes first.'],
+      ['<End_Lines Match_Result>, <End_Line Factions Won Lost Game>', 'What is said when the battle ends: the events `Won` and `Lost` for these `Factions`. `Match_Result="Yes"` leaves out recordings that are named for the other result.']
+    ]
   },
   {
     name: 'Voices',
@@ -190,7 +233,45 @@ export const TAGS = [
       ['<Craft Length Models>', 'The `Length`, `Width` or `Height` in metres of craft with one of these models, without `.alo`. Every craft and Hero with that model gets it.'],
       ['<Craft_Hits Least Most>', 'The ball round a craft that shots have to touch, never smaller nor larger than this.'],
       ['<Ship_Shots>, <Shot Shots Size>', 'The shots of a ship grow as it does, times the `Size` of the first row with a word of `Shots` in their name. Without this they keep their size.'],
-      ['<Game Marker Model_Metres>', 'What counts for one game or mod alone. `Marker` is a type only that one has. Ships and craft without a length are `Model_Metres` times their model and `Scale_Factor`, and `<Ship>` rows inside come before the others.']
+      ['<Game Marker Model_Metres>', 'What counts for one game or mod alone. `Marker` is a type only that one has. Ships and craft without a length are `Model_Metres` times their model and `Scale_Factor`, and `<Ship>` rows and a `<Ship_Shots>` inside come before the others.']
+    ]
+  },
+  {
+    name: 'Map_Objects',
+    intro: 'In a mode with `<Direct_Control>` in space: which of the objects a map has are there. Each kind is `Yes`, `No` or the name of one of your settings, so the player can choose. A kind you leave out is there. What is left out is not drawn, stops nobody and is not in `Fleet.Get_Scenery`.',
+    rows: [
+      ['Scenery', 'The props in the background, such as moons. The planet the battle is fought over always stays.'],
+      ['Asteroids', 'Asteroid fields and rocks.'],
+      ['Nebulae', 'Nebulae and ion storms.'],
+      ['Structures', 'Everything else, such as wrecks and buildings of nobody. Markers and the targets of superweapons always stay. `Fleet.Clear_Map` still removes the units among them.'],
+      ['Background_Drop="6000"', 'Lowers what is in the background and below the battle by so much, for more room over a planet. `Fleet.Get_Scenery` tells its lowered place.'],
+      ['Planet_Size="20000"', 'From which size on something in the background is the planet and not scenery. 20000 when left out.']
+    ]
+  },
+  {
+    name: 'Type_Copies',
+    intro: 'The file that `<Type_Copies>` names: types your mode copies under a new name, such as a Hero with the ship of another. They are there for the battles of the mode only, on the computers of all players. Your scripts use them by name like any other type. In a game that has no type to copy, or has one of that name, the copy is left out.',
+    rows: [
+      ['<Type_Copy Name="MY_ACES" Of="X_Wing_Squadron">', 'A copy. Inside, write the tags that differ, as in the XML of the game. A part with tags of its own, such as `Unit_Abilities_Data`, replaces that of the type.'],
+      ['Text', 'The name players read.'],
+      ['Craft="4"', 'A squadron has at least so many craft. The last one is repeated.'],
+      ['Lead="TIE_Advanced"', 'The craft that flies first in a squadron.']
+    ]
+  },
+  {
+    name: 'Unit_Ability',
+    intro: 'What a `<Unit_Ability>` in the XML of any type or type copy can have in addition. The original skips these.',
+    rows: [
+      ['Own_Name="Rapid Fire"', 'The name players read, in place of the usual one.'],
+      ['Own_Text="..."', 'The same for its description.'],
+      ['<Shield_Fill>', 'The share of the shields it brings back at once, from 0 to 1.'],
+      ['<Shield_Refill_Per_Second>', 'The share it brings back in every second while it works.'],
+      ['<Type>', '`MISSILE_CLUSTER` is a type of ability only this edition has: a handful of light missiles at the craft ahead, the nearest first. The rows below are for it.'],
+      ['<Projectile>', 'The type of the missiles.'],
+      ['<Missiles>, <Seconds_Between>', 'How many there are, and the time between two of them.'],
+      ['<Effective_Radius>, <Cone>', 'How far it reaches, and how many degrees from its nose.'],
+      ['<Most_Targets>, <Missiles_Each>', 'How many craft it goes for at most, and with how many missiles each.'],
+      ['<Damage_To_Craft>', 'What each does to craft. The damage of the missile when left out.']
     ]
   },
   {
@@ -280,9 +361,10 @@ export const TAGS = [
       ['Zero_Text="Off"', 'A word shown in place of 0.'],
       ['Random="1 2 3"', 'While the setting is 0, each battle gets one of these values by chance, and the script reads that one.'],
       ['Max_Text="Unlimited"', 'A word shown in place of the highest value.'],
+      ['Tip="..."', 'What the player reads while the mouse rests on the row.'],
       ['Extra_Width="36"', 'More room for a long value, in pixels.'],
-      ['Scope="Personal"', 'A setting of the player only, such as a camera distance. It is not part of the rules of the battle. The scripts of a page (`View.Get_Setting`, `Deploy_Screen.Get_Setting`) read it as it is now, and `Battle.Get_Setting(name, player)` reads that of one player.'],
-      ['Game_Setting="..."', 'Ties the row to a setting this edition already has. The shipped mods use it for settings that are older than they are. A new mod does not need it.']
+      ['Scope="Personal"', 'A setting of the player only, such as a camera distance. It is not part of the rules of the battle. The scripts of a page (`View.Get_Setting`, `Deploy_Screen.Get_Setting`) read it as it is now, and `Battle.Get_Setting(name, player, person)` reads that of one player, or of one person who plays that side.'],
+      ['Game_Setting="..."', 'Ties the row to a setting this edition already has. The row may go further than the one of the game. The shipped mods use it for settings that are older than they are. A new mod does not need it.']
     ]
   },
   {
@@ -317,7 +399,8 @@ export const CALLBACKS = [
       ['On_Battle_Start()', 'The battle begins.'],
       ['On_Update(elapsed)', 'Called again and again while the battle runs. `elapsed` is the time in seconds since the last call.'],
       ['On_Unit_Killed(unit, killer)', 'A unit was lost. A squadron counts when its last fighter falls. `killer` is a player, or nil.'],
-      ['On_Craft_Killed(craft, killer, size)', 'In space: a single fighter or bomber was lost. `size` is how many craft its squadron has when it is whole.'],
+      ['On_Craft_Killed(craft, killer, size, by)', 'In space: a single fighter or bomber was lost. `size` is how many craft its squadron has when it is whole. In a battle with `<Direct_Control>`, `by` is the craft or ship that hit it last, or nil.'],
+      ['On_Hardpoint_Destroyed(ship, by)', 'In a space battle with `<Direct_Control>`: a hardpoint of a ship was destroyed by the other side. `by` is the craft or ship that hit it last.'],
       ['On_Unit_Built(unit, player)', 'A player finished building a unit.'],
       ['On_Ship_Left_Behind(ship)', 'A ship you hold with `Ships.Restrict` stayed while its fleet retreated. Return true when you dealt with it, for example with `Ships.Capture`. Otherwise it gets away.'],
       ['On_Battle_Loaded()', 'A saved battle was loaded. Your values and HUD are back. Show your screens again here.'],
@@ -629,6 +712,7 @@ export const OBJECTS = [
         ['Marks, Reticle, Gauges', 'The marks on ships and craft, the reticle, and the arcs round it.'],
         ['Status, Weapon, Power, Abilities', 'The panels of the craft, its weapon, its power and its abilities.'],
         ['Radar, Target', 'The radar and the panel of the target.'],
+        ['Map', 'The map of the battle in the corner at the bottom left, in the look of the faction. It is not over a scene or while the HUD is hidden.'],
         ['Hurt, Results, Kill_Feed, Warnings', 'Where hits came from, points, losses and warnings.'],
         ['Reinforcements, Announcements, Controls', 'Reinforcements on their way, announcements, and the list of controls.'],
         ['Mode_Texts, Mode_Markers', 'The texts and bars of your battle script, and its marks.']
@@ -754,7 +838,7 @@ export const OBJECTS = [
     intro: 'The battle and its rules.',
     rows: [
       ['Get_Name()', 'The name of your mod script or game mode.'],
-      ['Get_Setting(name, player)', 'The value of one of your settings: a number, or true or false. With a player it is what that player has now for a setting with `Scope="Personal"`. In a battle in space the pages of players who joined tell the host theirs. Of several people on one side it is the host\'s, or else that of whoever changed theirs last. For computer players, and for everyone in a multiplayer battle by the rules of the original game, it is the default.'],
+      ['Get_Setting(name, player, person)', 'The value of one of your settings: a number, or true or false. With a player it is what that player has now for a setting with `Scope="Personal"`. In a battle in space the pages of players who joined tell the host theirs. Of several people on one side it is the host\'s, or else that of whoever changed theirs last, unless you ask for one person by the number from `Fleet.Get_Person`. For computer players, and for everyone in a multiplayer battle by the rules of the original game, it is the default.'],
       ['Is_Land()', 'Whether this is a land battle.'],
       ['Is_Conquest()', 'Whether the battle belongs to a Galactic Conquest.'],
       ['Get_Time()', 'Seconds since the battle began. It stops while the game is paused.'],
@@ -979,12 +1063,14 @@ export const OBJECTS = [
       ['Get_Area()', 'The edges of the battle as `Left`, `Right`, `Bottom` and `Top`.'],
       ['Clear_Map(options)', 'Removes everything the map and the sides placed, except nebulas, ion storms and asteroid fields. With `Scenery = false` those go too. Nobody loses by it. Call it in `On_Battle_Start`.'],
       ['Prepare(types)', 'Loads unit types ahead, so the first one does not arrive late.'],
-      ['Bring_In(type, player, position, options)', 'Brings in a ship or squadron and returns it. Options: `Facing` in degrees, `Craft`, how many fly in a squadron, `Strength`, a share of its own hull, hardpoints and shield, and for ships `Health`, `Shield`, `Speed` and `Turning` (shares of its own), `Height`, `Invulnerable`, `Targetable`, `Least_Hull` (the share of its hull weapons cannot take), `Damage_To_Ships` and `Damage_To_Craft` (shares of its usual damage), `Reach` (how far its guns shoot, up to 30000, with `Reach_Guns`, words in the names of the shots it counts for), `Launches` for its own squadrons, `As_Ship = true` for a type that is a ship but flies the way fighters do, as the corvettes of some mods, so that it takes the orders below, `Jump = false` to skip hyperspace, `Points` for destroying it (each craft of a squadron), `Pilot`, the number of the computer pilot who flies it (`Control.Get_Pilots`), and `On_Board = false` for craft that are nobody on your `<Score_Screen>`. A ship takes orders from the script alone.'],
+      ['Bring_In(type, player, position, options)', 'Brings in a ship or squadron and returns it. Options: `Facing` in degrees, `Craft`, how many fly in a squadron, `Strength`, a share of its own hull, hardpoints and shield, and for ships `Health`, `Shield`, `Speed` and `Turning` (shares of its own), `Height` (also for a squadron, with `Height_Spread`, how far its craft are above or below that at most), `Invulnerable`, `Targetable`, `Least_Hull` (the share of its hull weapons cannot take), `Damage_To_Ships` and `Damage_To_Craft` (shares of its usual damage), `Reach` (how far its guns shoot, up to 30000, with `Reach_Guns`, words in the names of the shots it counts for), `Launches` for its own squadrons, `As_Ship = true` for a type that is a ship but flies the way fighters do, as the corvettes of some mods, so that it takes the orders below, `Jump = false` to skip hyperspace, `Points` for destroying it (each craft of a squadron), `Pilot`, the number of the computer pilot who flies it (`Control.Get_Pilots`), and `On_Board = false` for craft that are nobody on your `<Score_Screen>`. A ship takes orders from the script alone.'],
       ['Set_Craft(player, types)', 'The squadrons the player\'s side is sent, in place of those of its fleet.'],
       ['Set_Arrival(player, position, facing, spread, height)', 'Where those squadrons come in, how far apart, and how high. Without a height they come in at their usual one.'],
       ['Fly(ship, position, height, speed, options)', 'Flies a ship it brought in straight to a place, and up or down to a height on the way. The ship steers around nothing, keeps firing, and stops there. Without a speed it goes as fast as it can. With `Steer = true` it flies round the hulls in its way, climbs and dives as well, leans up to `Lean` degrees into its turns, and flies on past the place, so give it the next one in time. `Duels` is a table for ships that pass each other: a ship slows to the share `Pace` of its speed and leans `Lean` degrees toward an enemy that has `Duels` too and is nearer than `Reach`, for `Least` to `Most` seconds, and then not again for `Rest` seconds.'],
       ['Duel(ship, enemy, seconds)', 'A ship that was sent somewhere with `Duels` slows and leans toward this enemy now, for so many seconds.'],
-      ['Jump_Out(ship, options)', 'The ship gathers speed and leaves by hyperspace. That is no loss for its side. With `Find_Way = true` it first turns to where no hull is in its way. A squadron or craft leaves as well, except for a craft a person flies.'],
+      ['Jump_Out(ship, options)', 'The ship gathers speed and leaves by hyperspace. That is no loss for its side. With `Find_Way = true` it first turns to where no hull is in its way. `Time` is how many seconds pass before the jump. A squadron or craft leaves as well, except for a craft a person flies, and `Apart` is the seconds between one craft of a squadron and the next.'],
+      ['Call_Off(squadron)', 'Craft of a squadron nobody has seen yet, still far off in their jump to the battle, never come. That is no loss either.'],
+      ['Get_Person(squadron)', 'Who flies a craft of this squadron: a number for that person, which is 0 for the player who runs the battle, or nil when nobody does. `Battle.Get_Setting` takes it.'],
       ['Cut_Power(ship)', 'The ship drifts to a stop and no longer fires, until it is sent somewhere with `Fly`.'],
       ['Ram(ship, target, options)', 'The ship flies into another at `Speed` and shoves it along, up to `Push_Speed`. With `Into`, a third ship, it shoves until those two meet. All three have to be ships the script brought in, and the target and the third lose their course.'],
       ['Get_Ram(ship)', '"Coming", "Pushing", "Met", when the ships have met and the first one backs off, or "Failed". Nil for a ship that rams nothing.'],
@@ -1043,11 +1129,11 @@ export const OBJECTS = [
       ['Set_Label(name, text)', 'Changes a text of the HUD.'],
       ['Show_Part(part, on)', 'Shows or hides a part of the HUD.'],
       ['Announce(text, options)', 'A line in the middle of the screen. The options are `Player` (only that player\'s team), `Tone` ("Good", "Bad" or "Ace") and `Detail` (a second line).'],
-      ['Show_Scene(title, options)', 'A short scene in a battle in space, while the craft of the players cannot be hurt. The options are `Player` (only that player\'s team), `Detail` (a second line), `Length` in seconds, up to 20, and `At`, the ship or place to look at. Alone a player can skip it, unless `Can_Skip` is false. `Shots` is a list of shots with a moving camera, see Moving scenes. `Shake` lets explosions and jumps near the camera shake it, `Size` is the length of something at the place `At` that is gone, and `Is_Won` makes it the end of the battle, won or lost.'],
+      ['Show_Scene(title, options)', 'A short scene in a battle in space, while the craft of the players cannot be hurt. With `Let_Go = true` the players no longer fly afterwards: their craft fly on by themselves, which counts as no loss. The options are `Player` (only that player\'s team), `Detail` (a second line), `Length` in seconds, up to 20, and `At`, the ship or place to look at. Alone a player can skip it, unless `Can_Skip` is false. `Shots` is a list of shots with a moving camera, see Moving scenes. `Shake` lets explosions and jumps near the camera shake it, `Size` is the length of something at the place `At` that is gone, and `Is_Won` makes it the end of the battle, won or lost.'],
       ['Set_View(name, places)', 'Gives camera places a name for `Views` in a shot. The game tries all of them, on both sides of the ship, and takes the one that shows it best.'],
       ['Cut_To(shot, options)', 'Goes to another shot in the scene that runs. The option is `Player` (only that player\'s team).'],
       ['Set_Backdrop(views, options)', 'Shows the battle behind your `<Deploy_Screen>`, through these views of the largest ships. The option is `Length`, the seconds of each shot. An empty list takes it away.'],
-      ['Show_Distant_Battle(options)', 'Two fleets that fight far outside the map in a battle in space, only to be seen. Everyone sees the same battle, also players who join later. `Sides` holds two tables with `Player`, `Ships` (names of types, or a name with how often it comes: `{ "Star_Destroyer", 4 }`), `Color` of the shots such as "#ff8c2e" and `Shots` ("Lasers", "Shells" or "Plasma"). The other options are `Ships` (2200), `Outer_Ships` farther out (1100), `Craft` (4200), `Spread`, which moves everything out by that factor, and `Seed`, a number that always gives the same battle.'],
+      ['Show_Distant_Battle(options)', 'Two fleets that fight far outside the map in a battle in space, only to be seen. Everyone sees the same battle, also players who join later. `Sides` holds two tables with `Player`, `Ships` (names of types, or a name with how often it comes: `{ "Star_Destroyer", 4 }`), `Color` of the shots such as "#ff8c2e" and `Shots` ("Lasers", "Shells" or "Plasma"). The other options are `Ships` (2200), `Outer_Ships` farther out (1100), `Craft` (4200), `Spread`, which moves everything out by that factor, and `Seed`, a number that always gives the same battle. `Layout` is "Melee" (usual) for fights on all sides or "Lines" for two fleets with a front between them, the first side at the low x. `Near_Ships` (0, at most 24) is how many of the nearest ships are 3D models instead of pictures, and `Near_Always` how many of those stay models even when they have very many triangles. `Explosions = true` shows the `<Explosions>` of the mode\'s `<Battle_Effects>` there.'],
       ['Hide_Distant_Battle()', 'Takes it away.'],
       ['Speak(occasion, options)', 'Lets the `<Voices>` of the mode say something for an occasion of your own. The option is `Player` (only that player\'s team).']
     ]
@@ -1602,6 +1688,10 @@ end`
 	<Explosions Small="P_My_Blast" Large="P_My_Blast_Large" />
 	<Shots>
 		<Shot Shots="GREEN" Color="0.25 1 0.3" />
+		<Shot Shots="MASS_DRIVER" Color="1 0.78 0.4" Length="400" Width="12" Glow="40" Core="16">
+			<Muzzle Size="90" Seconds="0.3" />
+		</Shot>
+		<Hit_Flash Files="MASS_DRIVER" Size="120" Seconds="0.4" Color="1 0.7 0.3" />
 	</Shots>
 	<Damaged_Craft Smoke="P_My_Smoke" Smoke_Below="0.5" />
 	<Engine_Glow Color="0.6 0.9 1">

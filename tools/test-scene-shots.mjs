@@ -22,7 +22,7 @@ assert.equal(backdropOf({ views: ['Side'] }).length, 9);
 
 // a scene without any of it is the one every mod had before
 assert.deepEqual(sceneOf({ title: 'Hello', at: { unit: 3 } }), {
-  title: 'Hello', detail: '', length: 6, at: { unit: 3 }, size: null, shots: [], isWon: null, shakes: false, stays: false
+  title: 'Hello', detail: '', length: 6, at: { unit: 3 }, size: null, shots: [], isWon: null, shakes: false, stays: false, letsGo: false
 });
 
 // ---- where ships are ----

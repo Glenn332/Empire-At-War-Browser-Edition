@@ -1652,7 +1652,7 @@ export class Renderer {
         f.roll = ro;
         f.pitch = pi;
         // An effect on the model's bones is as large as the model (Scale_Factor).
-        f.scale = u.scale || 1;
+        f.scale = (u.scale || 1) * (this.flightEffects?.effectSize(px.name) ?? 1);
         f.vx = c * u.speed * cp;
         f.vy = s * u.speed * cp;
         f.vz = u.speed * sp;
@@ -1799,8 +1799,9 @@ export class Renderer {
   }
 
   // shotName: the kind of shot, for a mode that shows where heavy ones land
-  // and growth how much larger than usual the ship that fired it is (truesizes.js)
+  // and growth how much larger than usual the ship that fired it is (truesizes.js), 0 for a shot of a craft
   hit(x, y, z, size, file = '', minimumDetail = -1, shotName = '', growth = 1) {
+    this.flightEffects?.hitFlash(file, x, y, z);
     if (x === undefined || gfx.particle <= minimumDetail) return;
     if (this.flightEffects?.strike(x, y, z, shotName, false, growth)) return;
     if (file && this.fxParticles.systems.length < 450 && this.fxParticles.state(file) === 'ready') {
@@ -1815,6 +1816,7 @@ export class Renderer {
   }
 
   shieldHit(x, y, z, target, file = '', minimumDetail = -1, shotName = '', growth = 1) {
+    this.flightEffects?.hitFlash(file, x, y, z);
     if (x === undefined || gfx.particle <= minimumDetail) return;
     if (this.flightEffects?.strike(x, y, z, shotName, true, growth)) return;
     if (file && this.fxParticles.systems.length < 450 && this.fxParticles.state(file) === 'ready') {
@@ -2043,7 +2045,7 @@ export class Renderer {
     effects?.begin(world, dt);
     const laser = (p, inv) => {
       if (effects?.shot(p, inv)) return;
-      const L = LaserBatch.lookOf(p.def);
+      const L = LaserBatch.lookOf(effects ? effects.lookOf(p) : p.def);
       (L.kite ? kites : pills).add(p.x, p.y, p.z, p.vx * inv, p.vy * inv, p.vz * inv, p.length, p.width, L);
     };
     const lit = world && extraFxOn() ? (this.boltFeed ||= new BoltFeed()) : null,
@@ -2126,6 +2128,7 @@ export class Renderer {
             cand.push(c);
           }
         }
+        if (effects?.styled(p, sp, bolts, lit)) continue;
         if (!(P._cr ??= P.num('Projectile_Custom_Render', 0)) && !(P._sm ??= P.str('Space_Model_Name'))) continue;
         const inv = p.speed > 0 ? 1 / p.speed : 0;
         const look = this.shotModels.lookOf(p.def);
@@ -2164,7 +2167,7 @@ export class Renderer {
           if (k >= cap) continue;
           used.set(c.hi, k + 1);
           const p = c.p,
-            t = boltTint(p.def, p.r, p.g, p.b);
+            t = effects?.styles ? effects.tintOf(p) : boltTint(p.def, p.r, p.g, p.b);
           lit.add(p.x, p.y, p.z, c.reach, t[0], t[1], t[2], SPACE_BOLT.power / Math.sqrt(zk), 1, c.prio);
           if (++n >= lit.slots) break;
         }

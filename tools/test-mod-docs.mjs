@@ -98,16 +98,19 @@ for (const tag of docs.TAGS) assert(tag.intro, `${tag.name} has an introduction`
 const words = docs.TAGS.flatMap(tag => [tag.name, ...tag.rows.flatMap(([code]) => found(code.replace(/"[^"]*"/g, ''), /([A-Z][A-Za-z_]+)/g))]);
 const cockpits = source('cockpitfiles.js');
 const flightKeys = source('flightkeys.js');
-const effects = source('battleeffects.js');
+const effects = ['battleeffects.js', 'shotreader.js'].map(source).join('\n');
 const trueSizes = source('truesizes.js');
 const pilotLevels = source('pilotlevels.js');
+const mapObjects = source('mapobjects.js');
+const typeCopies = source('typecopies.js');
+const cluster = source('missilecluster.js');
 const ruleReaders = ['battlerules.js', 'shieldsides.js'].map(source).join('\n');
 const read = [
   ...[...ruleReaders.matchAll(/const (?:MAP_)?READERS = \{([^}]*)\}/g)].flatMap(([, readers]) => found(readers, /([A-Z]\w+):/g)),
   ...found(ruleReaders.match(/const SIDES = \[([^\]]*)\]/)[1], /'(\w+)'/g),
   ...found(ruleReaders, /attrs\.([A-Z]\w+)/g),
   ...found(ruleReaders, /numberOf\(\w+, '([A-Z]\w+)'/g),
-  ...found(ruleReaders, /(?:list|all)\('([A-Z]\w+)'/g),
+  ...found(ruleReaders, /(?:list|child|all)\('([A-Z]\w+)'/g),
   ...found(parser, /attrs\.([A-Z]\w+)/g),
   ...found(parser, /(?:val|child|all)\('([A-Z]\w+)'/g),
   ...found(parser, /(?:numberOf|amount)\(\w+, '([A-Z]\w+)'/g),
@@ -116,13 +119,20 @@ const read = [
   ...found(effects, /^  ([A-Z]\w+): (?:node|\(\)) =>/gm),
   ...found(effects, /attrs\.([A-Z]\w+)/g),
   ...found(effects, /(?:child|all)\('([A-Z]\w+)'/g),
-  ...found(effects, /(?:number|file|color|range|isYes)\(\w+, '([A-Z]\w+)'/g),
+  ...found(effects, /(?:number|file|color|range|isYes|scopeOf)\(\w+, '([A-Z]\w+)'/g),
   ...found(cockpits, /attrs\.([A-Z]\w+)/g),
   ...found(cockpits, /(?:val|child|all)\('([A-Z]\w+)'/g),
   ...found(cockpits, /number\(\w+, '([A-Z]\w+)'/g),
   ...found(pilotLevels, /^  ([A-Z]\w+): \[/gm),
   ...found(pilotLevels, /attrs\.([A-Z]\w+)/g),
   ...found(pilotLevels, /(?:child|all)\('([A-Z]\w+)'/g),
+  ...found(mapObjects, /attrs\.([A-Z]\w+)/g),
+  ...found(mapObjects.match(/const KINDS = \[([^\]]*)\]/)[1], /'(\w+)'/g),
+  ...found(typeCopies, /(?:child|all)\('([A-Z]\w+)'/g),
+  ...found(typeCopies.match(/const \{([^}]*)\} = node\.attrs/)[1], /([A-Z]\w+):/g),
+  ...found(source('abilitytext.js'), /attrs\?\.(Own_\w+)/g),
+  ...found(source('abilities.js'), /'(Unit_Ability|Shield_\w*ill\w*)'/g),
+  ...found(cluster, /(?:num|val)\('([A-Z]\w+)'/g),
   ...found(trueSizes, /attrs\.([A-Z]\w+)/g),
   ...found(trueSizes, /(?:child|all)\('([A-Z]\w+)'/g),
   ...found(trueSizes, /number\(\w+, '([A-Z]\w+)'/g),

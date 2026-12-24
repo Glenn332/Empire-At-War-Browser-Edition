@@ -38,10 +38,11 @@ export function setCourse(ship, { x, y, z, speed, steers = false, bank = 0, duel
 }
 
 // Sends a ship out of the battle. It is no loss for its side. findsWay: it turns to where it hits nothing first.
-export function jumpOut(ship, findsWay = false) {
+// time: seconds until it leaps; wait: seconds before it begins to leave.
+export function jumpOut(ship, { findsWay = false, time = ship.isFighter ? CRAFT_SPOOL : SPOOL, wait = 0 } = {}) {
   const course = (ship.scriptCourse ||= { x: ship.x, y: ship.y, z: ship.z, speed: ship.maxSpeed, leaving: -1 });
   if (course.leaving >= 0) return;
-  Object.assign(course, { leaving: 0, ram: null, powerless: false, falling: null, steers: false, spool: ship.isFighter ? CRAFT_SPOOL : SPOOL, way: findsWay ? { heading: null, lookAt: 0 } : null });
+  Object.assign(course, { leaving: 0, ram: null, powerless: false, falling: null, steers: false, spool: time, wait, way: findsWay ? { heading: null, lookAt: 0 } : null });
   course.speed ||= ship.maxSpeed;
 }
 
@@ -62,6 +63,10 @@ function hasClearWay(world, ship, course, dt) {
 }
 
 function leave(world, ship, course, dt) {
+  if (course.wait > 0) {
+    course.wait -= dt;
+    return true;
+  }
   if (ship.isFighter) {
     const level = Math.max(0, 1 - dt * 3);
     ship.pitch = (ship.pitch || 0) * level;
@@ -78,9 +83,16 @@ function leave(world, ship, course, dt) {
   if (!course.gone) {
     course.gone = ship.invulnerable = true;
     ship.targetableUnit = false;
+    world.sounds?.playLeaving(ship);
   }
   ship.speed = JUMP_SPEED;
   if (course.leaving < spool + JUMP_TIME) return true;
+  takeAway(world, ship);
+  return false;
+}
+
+// Out of the battle without being a loss.
+export function takeAway(world, ship) {
   world.removeUnit(ship);
   const { squad } = ship;
   if (squad) {
@@ -88,7 +100,6 @@ function leave(world, ship, course, dt) {
     if (!squad.fighters.length) squad.dead = true;
   }
   world.recountPop();
-  return false;
 }
 
 // ---- ships that pass an enemy ----

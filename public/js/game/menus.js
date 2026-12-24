@@ -164,12 +164,25 @@ function showInfo(dialog, { id, label, info }, texts) {
   dialog.setText(id + '_VALUE', String(texts?.get(info.name) ?? info.text));
 }
 
+// The row of a mod can go further or finer than the setting of the game it changes. The input then does too, or it would
+// not keep the value; data-kept is the one that was stored, which the input may have cut to its own range.
+export function widenInput(input, { min, max, step }) {
+  if (input?.type !== 'range' || !Number.isFinite(min)) return;
+  const isWider = min < +input.min || max > +input.max || step < +input.step;
+  if (!isWider) return;
+  input.min = Math.min(min, +input.min);
+  input.max = Math.max(max, +input.max);
+  input.step = Math.min(step, +input.step || 1);
+  if (input.dataset.kept) input.value = input.dataset.kept;
+}
+
 function bindTweak(dialog, setting, texts) {
   if (setting.info) return showInfo(dialog, setting, texts);
   const { id, label, min, max, step, show } = setting;
   const input = setting.input && $(setting.input);
   const own = setting.setting;
-  const tip = own ? '' : setting.input ? input?.parentElement?.title : 'Higher limits keep more smoke and sparks visible in large battles, at a cost in frame rate.';
+  if (setting.input) widenInput(input, setting);
+  const tip = setting.tip || (own ? '' : setting.input ? input?.parentElement?.title : 'Higher limits keep more smoke and sparks visible in large battles, at a cost in frame rate.');
   if (tip) dialog.ctl(id).title = tip;
   if (!show) {
     dialog.setText(id, label, '#fff5db');
