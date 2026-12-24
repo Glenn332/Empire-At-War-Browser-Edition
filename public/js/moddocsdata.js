@@ -49,7 +49,7 @@ export const TAGS = [
       ['<Wrecks>', 'Destroyed ships leave their hull in space. See below.'],
       ['<Lasting_Damage>', 'Ships of a conquest keep their damage after a battle. See below.'],
       ['<Ship_Ranks>', 'Ships of a conquest gain experience and rise in rank. See below.'],
-      ['<Choose_Reinforcements>', 'In a conquest, a right click on an entry of the reinforcement menu in space lists the ships of that type with their name, condition and rank. The one picked comes. A plain click still brings the strongest. An example is `<Choose_Reinforcements />`.'],
+      ['<Choose_Reinforcements>', 'In a conquest, a right click on an entry of the reinforcement menu in space lists the ships of that type with their name, strength, condition and rank. With `<Ship_Ranks>` the entry has a star for each rank of the best one waiting. The one picked comes. A plain click still brings the strongest. An example is `<Choose_Reinforcements />`.'],
       ['<Late_Fleets>', 'Fleets on their way to a planet join a space battle there while it is fought. See below.'],
       ['<Shield_Side_Outline>', 'Shows the shield sides of a ship around its own outline, seen from above, instead of as a ring. Needs `<Shield_Sides>`. An example is `<Shield_Side_Outline />`.'],
       ['<Hull_Follows_Main_Gun>', 'On land, a vehicle that stands still turns its hull when its longest-ranged gun cannot turn far enough to reach its target, even while shorter guns fire. Without the rule it only turns when none of its guns can fire. An example is `<Hull_Follows_Main_Gun />`.'],
@@ -77,7 +77,10 @@ export const TAGS = [
   {
     name: 'Lasting_Damage',
     intro: 'A ship that comes out of a space battle with damage keeps it, with its destroyed hardpoints, and starts the next battle with it. A damaged ship counts for less in an auto-resolved battle, and its icon in orbit shows a bar. Nothing repairs it by itself: a galaxy script does, with `Repair_Ship`.',
-    rows: [['Auto_Resolve', 'The part of what a side lost in an auto-resolved battle that its surviving ships take as damage to the hull, such as 0.5. None when left out.']]
+    rows: [
+      ['Auto_Resolve', 'The part of what a side lost in an auto-resolved battle that its surviving ships take as damage to the hull, such as 0.5. None when left out.'],
+      ['Hint', 'A text the damage bar of a ship on the map shows besides its damage, such as how it is repaired.']
+    ]
   },
   {
     name: 'Ship_Ranks',
@@ -449,6 +452,8 @@ export const OBJECTS = [
       ['Get_Units(planet, player)', 'The units and buildings at a planet, in orbit and on the surface. Leave the player out for everyone\'s, and the planet for those everywhere.'],
       ['Is_Ship(unit)', 'Whether it is a single ship of a fleet: no squadron, no company of troops and no building.'],
       ['Is_Travelling(unit)', 'Whether its fleet is between two planets.'],
+      ['Get_Destination(unit)', 'The planet its fleet is on the way to, or nil while it is at a planet.'],
+      ['Get_Jumps(unit, planet)', 'How many planets further that is along the trade routes for its fleet: 0 where it is, nil when no route leads there or while it travels.'],
       ['Send_Fleet(unit, planet)', 'Orders the fleet the unit is in to a planet. Returns whether it left.'],
       ['Get_Station_Level(planet, player)', 'The level of the space station a player has there, 0 without one. Leave the player out for anyone\'s.'],
       ['Get_Type_Name(unit)', 'The name of its type as players read it.'],
@@ -536,7 +541,8 @@ export const OBJECTS = [
         ['Tags = { Squad_Sizes = "4 6 5" }', 'For a company: how many soldiers each of its squads gets in a ground battle, in the order of `<Company_Units>`. They have to add up to all of them. The tag works in XML too. Without it each squad gets `<Max_Squad_Size>`.'],
         ['Hardpoints = { { Name, Based_On, Tags } }', 'New hardpoints, each a variant of one in the XML. List them in the tag `HardPoints` to use them.'],
         ['Places = { { Name, X, Y, Z, Yaw, Pitch } }', 'New points on the model. A hardpoint uses one by its name, for example in `Fire_Bone_A`. A yaw of -90 looks to the bow.'],
-        ['Abilities = { "STAR_DESTROYER:TRACTOR_BEAM" }', 'The abilities it has instead of those of its base, by their `Id`. Leave it out to keep them.']
+        ['Abilities = { "STAR_DESTROYER:TRACTOR_BEAM" }', 'The abilities it has instead of those of its base, by their `Id`. Leave it out to keep them.'],
+        ['Icon_Mark = "#ffcd3c"', 'Puts a diamond of this colour in the corner of its icon, so players can tell it from its base.']
       ]
     }
   },
@@ -1385,6 +1391,7 @@ export const SCREEN_FIELDS = [
   ['Page', 'The part of a pane that is open. A pane that shows another page starts at its top again.'],
   ['Wide', 'true for a wider pane.'],
   ['On_Close', 'Called when the player closes the pane or clicks beside the menu or window. Hide the screen there.'],
+  ['Stay_Open', 'true for a window that stays when the player clicks beside it.'],
   ['On_Escape', 'Called for the Escape key in a window, instead of `On_Close`.'],
   ['On_Delete', 'Called for the Delete key in a window, while no text box is in use.'],
   ['Text', 'Order: the text of the button.'],
@@ -1402,7 +1409,7 @@ export const LOOK_FIELDS = [
   ['Background', 'The colour behind everything.'],
   ['Good', 'The colour for what is finished or right.'],
   ['Bad', 'The colour for what is wrong.'],
-  ['Font', 'The name of a font, also one your mod brings along.'],
+  ['Font', 'The name of a font, also one your mod brings along. Name several with commas between them, and the first one the player has is used.'],
   ['Size', 'The size of texts, from 9 to 20.'],
   ['Flat', 'true for thin lines and plain letters instead of the capitals and the glow of the usual look.']
 ];
@@ -1424,23 +1431,23 @@ export const HOLDER_WORDS = {
   Table: 'cells beside and under each other. `Widths` has the width of each column, 0 for the rest of the room. The style `Lined` leaves room between the lines'
 };
 export const ELEMENTS = [
-  ['Text', 'Text, Style, Color', 'A text. The styles are `Plain`, `Bold`, `Small`, `Hint`, `Label`, `Section`, `Empty` and `Title`.'],
-  ['Button', 'Text, Style, Color, Selected, Disabled, On_Click, Value, Copy', 'A button. The styles are `Primary`, `Good`, `Option` (as wide as its column), `Small`, `Danger`, `Close`, `Swatch`, `Link`, `Menu` and `MenuDanger`. A click calls `On_Click(value, shift)`. A text in the field Copy goes to the clipboard.'],
+  ['Text', 'Text, Style, Color, Hints', 'A text. The styles are `Plain`, `Bold`, `Small`, `Hint`, `Label`, `Section`, `Empty` and `Title`. With `Hints = true` the text makes way for the `Hint` of the element in its column that the mouse is on.'],
+  ['Button', 'Text, Style, Color, Selected, Disabled, On_Click, Value, Copy, Hint', 'A button. The styles are `Primary`, `Good`, `Option` (as wide as its column), `Small`, `Danger`, `Close`, `Swatch`, `Link`, `Menu` and `MenuDanger`. A click calls `On_Click(value, shift)`. A text in the field Copy goes to the clipboard. The field Hint is a text for the line with Hints in the same column, shown while the mouse is on the button.'],
   ['Tool', 'Drawing, Tip, Selected, On_Click, Value', 'A button with a line drawing, for a rail. `Drawing` is an SVG path on a 24 by 24 grid.'],
   ['Toggle', 'Text, On, On_Change, Value', 'A box to tick. Calls `On_Change(on, value)`.'],
-  ['Choice', 'Options, Value, On_Change', 'A list to choose from. An option is a text or `{ Text, Value }`.'],
+  ['Choice', 'Options, Value, On_Change', 'A list to choose from. An option is a text or `{ Text, Value, Tip }`.'],
   ['Input', 'Text, Placeholder, Numeric, On_Change, On_Commit', 'A text box. `On_Change(text)` is called while typing, `On_Commit(text)` after Enter.'],
   ['Field', 'Label, Text, Numeric, Selected, On_Commit, On_Reset, Value', 'A label with a text box and a button to put the value back.'],
   ['Item', 'Icon, Icon_Text, Text, Note, Style, Color, Selected, On_Click, Value, Preview', 'A line with a picture. `Icon` is the name of one of the game\'s icons; an empty `Icon_Text` leaves the picture out, and with a `Color` such a line has a small square of it and its note at the right. The style `Wrapped` shows all of a long note, also over several lines. `Preview` is `{ Type, Team, Era }` and shows what a carrier launches.'],
-  ['Slider', 'Text, Value, Low, High, Step, On_Change', 'A number to set by dragging. Calls `On_Change(number)` when the player lets go.'],
+  ['Slider', 'Text, Value, Low, High, Step, Live, On_Change', 'A number to set by dragging. Calls `On_Change(number)` when the player lets go, and with `Live = true` also while dragging.'],
   ['Stepper', 'Text, Value, Low, High, Step, Note, Disabled, On_Change', 'A number with a button to lower and to raise it, and a note behind it. Calls `On_Change(number)`.'],
   ['Stat', 'Label, Text, Color', 'A label with its value at the right.'],
   ['Bar', 'Value, Color', 'A bar that is filled from 0 to 1.'],
   ['Dot', 'Text, Color', 'A coloured dot with a text, for a legend.'],
-  ['Plan', 'Pieces, Range, Grid, Top, Bottom, Note, On_Click, On_Move, On_Turn, On_Area', 'A plan seen from above, with rings every `Grid`, an area of the size `Range` and a text at the `Top` and `Bottom`. A piece is `{ Object, Text, X, Y, Facing, Color, Selected, Value }` and shows the outline of its type; `X` counts to the right, `Y` up and `Facing` in degrees clockwise from the top. The script moves the selected pieces when the player asks for it: `On_Click(value, add)`, `On_Move(x, y)`, `On_Turn(degrees)` and `On_Area(left, bottom, right, top, add)`.'],
+  ['Plan', 'Pieces, Range, Grid, Top, Bottom, Note, Loading, On_Click, On_Move, On_Turn, On_Area', 'A plan seen from above, with rings every `Grid`, an area of the size `Range` and a text at the `Top` and `Bottom`. A piece is `{ Object, Text, X, Y, Facing, Color, Selected, Value }` and shows the outline of its type; `X` counts to the right, `Y` up and `Facing` in degrees clockwise from the top. The script moves the selected pieces when the player asks for it: `On_Click(value, add)`, `On_Move(x, y)`, `On_Turn(degrees)` and `On_Area(left, bottom, right, top, add)`. Q and E turn, the arrow keys move and Ctrl+A selects everything, in a window wherever the player clicked last. `Loading` is a text shown until the outlines are there.'],
   ['Diagram', 'Disabled', 'Boxes with lines between them, such as a research tree. It holds elements of the type `Node`.'],
-  ['Node', 'Name, From, Enter, X, Y, Width, Height, Text, Note, State, Progress, Disabled, On_Click, Value', 'A box in a diagram, with a line from the node named in `From`. The line enters at the side, or from above with `Enter = "Top"`. `State` is `Ready`, `Done`, `Active`, `Locked` or `Heading`, and `Progress` goes from 0 to 1.'],
-  ['Model', 'Object, Units, Color, Points, Arrow, Note, On_Click, On_Place, On_Drop', '`Units` shows several units instead of one, each `{ Object, X, Y, Facing, Value, Color, Selected }`: they stand where you put them, as in a land battle, with a ring in their `Color`, and a click on one calls `On_Click(value, right, shift)`. `Color` of the element is then their team colour. A type in 3D with its hardpoints, which the player can turn and zoom. A point is `{ Value, Color, Small, Selected }` with a `Hardpoint`, or with `X`, `Y` and `Z`; `Yaw` and `Arc` draw where it can fire. `Arrow = true` shows where the bow is, `Note` is a text over the bottom, and elements inside it lie over the top. A click on a point calls `On_Click(value, right, shift)`, a click on the hull `On_Place(x, y, z, shift)`. An element with `Drag` that is dropped here calls `On_Drop(drag, point)` or `On_Drop(drag, nil, x, y, z)`, and only `On_Drop(drag)` beside the hull.'],
+  ['Node', 'Name, From, Enter, X, Y, Width, Height, Text, Note, State, Progress, Disabled, On_Click, Value', 'A box in a diagram, with a line from the node named in `From`. The line enters at the side, or from above with `Enter = "Top"`. `State` is `Ready`, `Done`, `Active`, `Locked` or `Heading`, and `Progress` goes from 0 to 1. A locked one can only be clicked when it has an `On_Click`, for example to say what is missing.'],
+  ['Model', 'Object, Units, Color, Points, Arrow, Note, Loading, Missing, On_Click, On_Place, On_Drop', '`Units` shows several units instead of one, each `{ Object, X, Y, Facing, Value, Color, Selected }`: they stand where you put them, as in a land battle, with a ring in their `Color`, and a click on one calls `On_Click(value, right, shift)`. `Color` of the element is then their team colour. A type in 3D with its hardpoints, which the player can turn and zoom. A point is `{ Value, Color, Small, Selected }` with a `Hardpoint`, or with `X`, `Y` and `Z`; `Yaw` and `Arc` draw where it can fire. `Arrow = true` shows where the bow is, `Note` is a text over the bottom, `Loading` one shown while the model loads, `Missing` one for a type without a model, and elements inside it lie over the top. A click on a point calls `On_Click(value, right, shift)`, a click on the hull `On_Place(x, y, z, shift)`. An element with `Drag` that is dropped here calls `On_Drop(drag, point)` or `On_Drop(drag, nil, x, y, z)`, and only `On_Drop(drag)` beside the hull.'],
   ['Swatch', 'Color', 'A small square of colour.'],
   ['Strip', 'Color, Tip', 'A band of colour in a rail.'],
   ['Divider', '', 'A line.']
