@@ -112,7 +112,7 @@ import { superweaponShot } from './game/tacticalsuperweaponcamera.js';
 import { TacticalStoryHost } from './game/tacticalstory.js';
 import { installCampaignStoryView, addStoryGoal, mergeStoryGoals } from './game/spacecampaignview.js';
 import { stepTacticalSpeech, releaseTacticalSpeech } from './game/tacticalspeech.js';
-import { disposeObjectivePanel } from './game/objectivepanel.js';
+import { objectivePanel, disposeObjectivePanel } from './game/objectivepanel.js';
 import { isSuperweaponTarget, isTacticalSuperweapon, loadSuperLaserAnimations, superweaponClipNames } from './game/tacticalsuperweapon.js';
 import { TacticalSuperweaponHUD } from './game/tacticalsuperweaponhud.js';
 import { TacticalPauseShell } from './game/pauseshell.js';
@@ -1788,6 +1788,10 @@ class Game {
   }
   retreatActive(on) {
     this.retreatingHere = !!on;
+  }
+  // The objectives of a story the battle thread runs (a campaign space battle), as a copy of its list.
+  showObjectives(list, sound) {
+    objectivePanel(this).update(list, sound);
   }
   storyGoalOpened(request, popup, sound = true) {
     const view = this.tacticalStory;

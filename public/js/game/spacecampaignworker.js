@@ -129,6 +129,21 @@ function presentation(game, events) {
   if (!('story' in game)) Object.defineProperty(game, 'story', { get: () => game.tacticalStory, configurable: true });
 }
 
+// The story's objective list reaches the page as one copy per step. The copy waits here, not in `events`: the battle
+// clears `events` once the story is set up, which would drop the objectives of a fresh start and of a restored save.
+// Returns the call that sends the waiting copy.
+export function relayObjectives(game, events) {
+  let pending = null;
+  game.showObjectives = (list, sound) => {
+    pending = { list: plain(list), sound: !!(pending?.sound || sound) };
+  };
+  return () => {
+    if (!pending) return;
+    events.push(['game', 'showObjectives', [pending.list, pending.sound]]);
+    pending = null;
+  };
+}
+
 // Sets the campaign battle up on `game` (the battle thread's stand-in for the page game). `refs` maps save
 // references to the restored entities. Returns the per-step and input handlers.
 export async function campaignBattle(game, m, refs, thing, events) {
@@ -150,6 +165,7 @@ export async function campaignBattle(game, m, refs, thing, events) {
   // The player on this page: in multiplayer each peer's story, retreat button and sounds are its own player's.
   if (m.viewer !== null && m.viewer !== undefined) game.human = w.players.find(p => p.id === m.viewer) || game.human;
   presentation(game, events);
+  const flushObjectives = relayObjectives(game, events);
   game.campaignBook = { entity: new Map(), waiting: [], absent: [], station: null, anchors: {}, called: new Map() };
   restoreSpaceCampaign(game, save, refs);
   game.campaignBook.called ||= new Map();
@@ -265,6 +281,7 @@ export async function campaignBattle(game, m, refs, thing, events) {
       stepCinematicJumps(game, TICK);
       game.scripts?.updateStory?.(TICK);
       game.tacticalStory?.update();
+      flushObjectives();
       // Story switches the page reads: reinforcements and advisor per faction, fog, skirmish rules.
       const state = JSON.stringify({
         reinforcements: game.reinforcementsEnabled || null,
