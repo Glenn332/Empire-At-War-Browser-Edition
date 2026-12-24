@@ -37,7 +37,8 @@ const { acceptsOrder } = await import('../public/js/game/netorders.js');
 // ---- the rule ----
 const block = parseXML('<Battle_Rules><Squadron_Piloting Setting="Fly" Mode="Aces"><Rules Fighter_Damage_Taken="0.5" Wrong="x" /></Squadron_Piloting></Battle_Rules>').child('Battle_Rules'),
   rules = readBattleRules(block);
-assert.deepEqual(combinedRules([{ rules, settings: { Fly: true } }]), { squadronPiloting: { mode: 'ACES', rules: { Fighter_Damage_Taken: 0.5 } } });
+assert.deepEqual(combinedRules([{ rules, settings: { Fly: true } }]), { squadronPiloting: { mode: 'ACES', rules: { Fighter_Damage_Taken: 0.5 }, lossView: 1.2 } });
+assert.equal(readBattleRules(parseXML('<Battle_Rules><Squadron_Piloting Loss_View="0" /></Battle_Rules>').child('Battle_Rules'))[0].value.lossView, 0);
 assert.equal(combinedRules([{ rules, settings: { Fly: false } }]), null);
 const battleRules = combinedRules([{ rules, settings: {} }]);
 
@@ -101,6 +102,7 @@ const plain = {
   endScreen: null,
   chatDlg: null,
   spaceShooter: null,
+  planetaryHost: null,
   squadronPiloting: null,
   observer: false,
   spectator: false,
@@ -226,6 +228,35 @@ assert(shooter.flying && shooter.me !== first && !shooter.me.dead);
 assert.equal(mirror.toW.get(shooter.me), squad.fighters[0].id);
 assert(squad.pilot);
 
+// ---- without a wait the view glides to the next craft at once ----
+{
+  const { rule, me } = shooter,
+    { renderer } = plain;
+  shooter.rule = { ...rule, lossView: 0 };
+  battle.kill(squad.fighters[0], victim.player);
+  renderer.camera.position.set(9000, 9000, 9000);
+  step(2);
+  assert(shooter.flying && shooter.me !== me);
+  const follow = renderer.cameraOverride;
+  renderer.camera.position.set(9000, 9000, 9000);
+  follow(0.1);
+  const far = renderer.camera.position.distanceTo(shooter.me);
+  assert(far > 2000, 'on its way');
+  follow(0.5);
+  assert.notEqual(renderer.cameraOverride, follow, 'and then it only follows');
+  assert(renderer.camera.position.distanceTo(shooter.me) < 1000);
+
+  // ---- a craft that leaves the battle area is lost in the battle too ----
+  const gone = squad.fighters[0];
+  shooter.world.kill(shooter.me);
+  step(3);
+  assert(gone.dead && shooter.flying);
+  assert.equal(mirror.toW.get(shooter.me), squad.fighters[0].id);
+  step(3);
+  assert(shooter.isOn && squad.pilot, 'and the battle lets the player have the next one');
+  shooter.rule = rule;
+}
+
 // ---- the key gives it back ----
 const press = code => {
   const event = { code, target: {}, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, repeat: false, preventDefault() {}, stopImmediatePropagation() {} };
@@ -280,5 +311,65 @@ if (sent({ c: 'autofire', on: true })) {
   assert(!sent({ c: 'pilot', who: 1, say: [] }, true));
 } else assert.fail('the check of orders was asked wrongly');
 game.squadronPiloting.dispose();
+
+// ---- a battle the page runs by itself, such as the Sandbox ----
+{
+  const world = build(null, battleRules),
+    [squad, others] = world.squads;
+  world.audio = plain.audio;
+  Object.assign(plain, { world, mirror: null, human: world.players[0], squadronPiloting: null });
+  // (a page that runs its battle by itself steps it, then shows it)
+  const run = (count = 1) => {
+    for (let i = 0; i < count; i++) {
+      world.updateBegin(TICK);
+      world.updateSome(Infinity);
+      world.updateEnd();
+      game.squadronPiloting.frame(TICK);
+    }
+  };
+  assert.equal(pilotSquadron(game, [others]), true);
+  assert.match(messages.pop(), /Select one/);
+  plain.lock = {};
+  assert.equal(pilotSquadron(game, [squad]), false);
+  plain.lock = null;
+  assert.equal(pilotSquadron(game, [squad]), true);
+  await until('the craft is taken here', () => game.squadronPiloting.isOn);
+  const { shooter } = game.squadronPiloting,
+    [first] = squad.fighters,
+    from = { x: first.x, y: first.y };
+  assert.equal(shooter.me, first);
+  assert.equal(first.pilot, shooter);
+  run(30);
+  assert(Math.hypot(first.x - from.x, first.y - from.y) > 50, 'it flies');
+  assert(squad.fighters.every(craft => Math.hypot(craft.x - first.x, craft.y - first.y) < 900), 'with its wingmen');
+  shooter.keys.add('Fire');
+  let shots = 0;
+  for (let i = 0; i < 30; i++) {
+    run();
+    shots = Math.max(shots, world.projectiles.length + world.pendingShots.length);
+  }
+  shooter.keys.clear();
+  assert(shots > 0);
+  assert(!world.controlRules, 'the rules of the pilot are not those of the battle');
+  const [victim, prey] = others.fighters,
+    { hits } = shooter.stats;
+  world.damage(victim, 1, { from: first, damageType: 'Damage_Default' });
+  assert.equal(shooter.stats.hits, hits + 1);
+  world.damage(first, 1, { from: victim, damageType: 'Damage_Default' });
+  assert.equal(shooter.hurtBy, victim);
+  world.damage(prey, 1e6, { from: first, damageType: 'Damage_Default' });
+  assert.equal(shooter.score.kills, 1);
+  world.kill(first, victim.player);
+  assert.equal(shooter.state, 'dead');
+  assert.equal(squad.pilot, null);
+  shooter.deathAt -= 5000;
+  run(2);
+  assert(shooter.flying && shooter.me === squad.fighters[0] && shooter.me !== first);
+  shooter.keyDown({ code: 'KeyV', target: {}, preventDefault() {}, stopImmediatePropagation() {} });
+  assert(!shooter.isOn && !squad.pilot && !squad.fighters[0].pilot);
+  world.damage(squad.fighters[0], 1, { from: victim, damageType: 'Damage_Default' });
+  run(30);
+  game.squadronPiloting.dispose();
+}
 console.log('squadron piloting: ok');
 process.exit(0);

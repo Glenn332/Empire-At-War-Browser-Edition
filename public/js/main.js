@@ -2,6 +2,8 @@
 import './detmath.js';
 import { useMadeTypes } from './game/madetypes.js';
 import { MapObjects } from './game/mapobjects.js';
+import { changeSkies } from './game/mapskies.js';
+import { addBattlePilots } from './game/battlepilots.js';
 import { typeCopiesOf } from './game/typecopies.js';
 import { ticketLimit } from './game/battlefronttickets.js';
 import { skySettings } from './game/skysettings.js';
@@ -358,6 +360,7 @@ class Game {
     this.map = map;
     Game.loading = this;
     if (spaceShooter && this.setup.shooterNet?.role !== 'client') this.setup.modes = await withChoices(await withControlRules(this.setup));
+    if (spaceShooter) await this.changeSkies(map);
     await this.showLoading(map);
     await addModScripts(this.setup, 'space');
     const forceRules = spaceShooter ? await ForceRules.of(this.setup) : null;
@@ -518,6 +521,7 @@ class Game {
       battleRules: this.setup.battleRules
     }));
     world.forceRules = forceRules;
+    if (!this.workerMode && !spaceShooter) await addBattlePilots(world);
     if (spaceShooter) {
       world.controlScreens = new ControlScreens();
       world.controlRules = new ControlRules();
@@ -1007,6 +1011,11 @@ class Game {
   }
 
   // Which objects of the map the mode shows, or null for all of them.
+  async changeSkies(map) {
+    const [mode] = await modesWith('skies', this.setup);
+    if (mode) changeSkies(map, mode.skies);
+  }
+
   async shownMapObjects() {
     const [mode] = await modesWith('mapObjects', this.setup);
     if (!mode) return null;

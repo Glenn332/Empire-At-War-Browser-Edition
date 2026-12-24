@@ -1,6 +1,7 @@
 // How computer pilots shake off whoever is behind them (combatpilots.js): the ways to fly out of it, which of them suits
 // the two craft, and when one that does not work is given up for another.
 import { ahead, canFight, distance } from './pilotsenses.js';
+import { simRandom } from './simrandom.js';
 
 const PLANS = ['jink', 'turn', 'brake', 'spiral', 'drag', 'run', 'slow'];
 const FLOWN = { jink: 'flyJink', missile: 'flyFromMissile', turn: 'flyRound', brake: 'flyBrake', spiral: 'flySpiral', drag: 'flyPastFriend', run: 'flyAway', slow: 'flySlowTurns' };
@@ -13,7 +14,7 @@ const FAILING_CONE = 0.92;
 const clamp = (value, least, most) => Math.min(most, Math.max(least, value));
 const wrap = angle => Math.atan2(Math.sin(angle), Math.cos(angle));
 const bearing = (from, to) => Math.atan2(to.y - from.y, to.x - from.x);
-const side = () => (Math.random() < 0.5 ? -1 : 1);
+const side = () => (simRandom() < 0.5 ? -1 : 1);
 
 export class Evasion {
   constructor() {
@@ -63,12 +64,12 @@ export class Evasion {
   start(pilot, threat) {
     const { craft, level } = pilot;
     if (threat !== this.threat) this.tried.clear();
-    const friend = threat && Math.random() < level.Drag ? pilot.friendAhead(threat) : null,
+    const friend = threat && simRandom() < level.Drag ? pilot.friendAhead(threat) : null,
       plan = threat ? this.choose(pilot, threat, friend) : 'jink';
     this.tried.add(plan);
-    this.begin(plan, craft, threat, { turn: 3.4, brake: 2.4, spiral: 3, drag: 3.2, run: 2.9, slow: level.Chase_Time * (0.75 + 0.5 * Math.random()) }[plan] || 2 + Math.random());
+    this.begin(plan, craft, threat, { turn: 3.4, brake: 2.4, spiral: 3, drag: 3.2, run: 2.9, slow: level.Chase_Time * (0.75 + 0.5 * simRandom()) }[plan] || 2 + simRandom());
     this.pause = level.Evade_Pause;
-    this.phaseLeft = plan === 'brake' ? 0.9 + Math.random() * 0.4 : level.Jink_Time;
+    this.phaseLeft = plan === 'brake' ? 0.9 + simRandom() * 0.4 : level.Jink_Time;
     if (plan === 'brake') this.heading = wrap(craft.heading + this.turn * 1.45);
     if (plan === 'slow') this.phaseLeft = 0;
     if (plan === 'run') this.mayRunAt = pilot.now + RUN.pause;
@@ -92,7 +93,7 @@ export class Evasion {
       brake: level.Brake < BRAKING && close < 340 && (judgement < 0.5 || threat.speed > craft.speed * 1.12) ? 0.9 + judgement * (speed < 0.95 || agility < 0.95 ? 0.6 : 0.2) : 0,
       spiral: level.Jink_Time > 0 ? 0.75 + judgement * (agility < 0.8 ? 0.4 : 0.1) : 0,
       drag: friend ? 0.95 + judgement * (speed < 1 ? 0.5 : 0.15) : 0,
-      run: !person && speed > RUN.faster && pilot.now >= this.mayRunAt && Math.random() < clamp((speed - RUN.faster) * 0.9, 0, 0.35) ? 1.8 : 0,
+      run: !person && speed > RUN.faster && pilot.now >= this.mayRunAt && simRandom() < clamp((speed - RUN.faster) * 0.9, 0, 0.35) ? 1.8 : 0,
       slow: person && level.Chase_Turn > 0 ? 1.3 : 0
     };
     let best = 'jink',
@@ -100,7 +101,7 @@ export class Evasion {
     if (PLANS.every(plan => !worth[plan] || this.tried.has(plan))) this.tried.clear();
     for (const plan of PLANS) {
       if (!worth[plan] || this.tried.has(plan)) continue;
-      const value = worth[plan] + Math.random() * (0.25 + 0.3 * judgement);
+      const value = worth[plan] + simRandom() * (0.25 + 0.3 * judgement);
       if (value > most) {
         most = value;
         best = plan;
@@ -155,12 +156,12 @@ export class Evasion {
 
   // Another turn, mostly the other way, at no moment a pursuer can count on.
   swing({ craft, level }) {
-    if (Math.random() < 0.75) this.turn = -this.turn;
+    if (simRandom() < 0.75) this.turn = -this.turn;
     this.climb = -this.climb;
     this.phase++;
-    this.phaseLeft = level.Jink_Time * (0.4 + Math.random() * 0.65);
-    this.heading = wrap(craft.heading + this.turn * (1 + Math.random() * 0.5));
-    this.height = (craft.z || 0) + this.climb * (190 + Math.random() * 90);
+    this.phaseLeft = level.Jink_Time * (0.4 + simRandom() * 0.65);
+    this.heading = wrap(craft.heading + this.turn * (1 + simRandom() * 0.5));
+    this.height = (craft.z || 0) + this.climb * (190 + simRandom() * 90);
   }
 
   flyJink(pilot, order) {
@@ -222,18 +223,18 @@ export class Evasion {
     order.v = top * 1.1;
     if (distance(craft, this.threat) > RUN.clear) this.left = 0;
     if (this.phaseLeft > 0) return;
-    this.phaseLeft = 0.6 + Math.random();
+    this.phaseLeft = 0.6 + simRandom();
     this.turn = -this.turn;
-    this.heading = wrap(bearing(this.threat, craft) + this.turn * (0.45 + 0.6 * Math.random()));
-    this.height = (craft.z || 0) + side() * (90 + 260 * Math.random());
+    this.heading = wrap(bearing(this.threat, craft) + this.turn * (0.45 + 0.6 * simRandom()));
+    this.height = (craft.z || 0) + side() * (90 + 260 * simRandom());
   }
 
   // Long shallow turns a person can follow.
   flySlowTurns({ craft, level }, order) {
     if (this.phaseLeft <= 0) {
-      this.phaseLeft = 3 + 2.5 * Math.random();
-      this.turn = -Math.sign(this.turn) * (0.35 + 0.65 * Math.random());
-      this.climb = 2 * Math.random() - 1;
+      this.phaseLeft = 3 + 2.5 * simRandom();
+      this.turn = -Math.sign(this.turn) * (0.35 + 0.65 * simRandom());
+      this.climb = 2 * simRandom() - 1;
     }
     this.heading = wrap(craft.heading + this.turn * 0.5);
     this.height = (craft.z || 0) + this.climb * 150;

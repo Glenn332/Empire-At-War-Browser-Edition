@@ -44,11 +44,17 @@ const PILOT_RULES = 100;
 
 // <Squadron_Piloting Mode="My_Mode"><Rules Fighter_Damage_Taken="0.4" /></Squadron_Piloting>: the commander can fly the
 // own squadrons (squadronpiloting.js), with the cockpits, HUD and keys of that mode and these rules for the pilot.
+// Loss_View: seconds the view stays where a craft was lost, before it goes to the next one.
+export const LOSS_VIEW = 1.2;
 function squadronPilotingRules(node) {
   const attrs = node.child('Rules')?.attrs || {},
     rules = Object.entries(attrs).slice(0, PILOT_RULES).map(([name, value]) => [name, parseFloat(value)]).filter(([, value]) => Number.isFinite(value));
-  return { mode: String(node.attrs.Mode || '').toUpperCase(), rules: Object.fromEntries(rules) };
+  return { mode: String(node.attrs.Mode || '').toUpperCase(), rules: Object.fromEntries(rules), lossView: Math.min(60, Math.max(0, numberOf(node, 'Loss_View', LOSS_VIEW))) };
 }
+
+// <Craft_Hit_Size Least="16" Share="1.05" />: how near to the middle of a fighter or bomber a shot has to come to hit it, as
+// a share of its size and in units at least (sim.js).
+const craftHitRules = node => ({ least: Math.max(1, numberOf(node, 'Least', 10)), share: Math.max(0.1, numberOf(node, 'Share', 0.55)) });
 
 const READERS = {
   Shield_Sides: ['shieldSides', shieldSideRules],
@@ -61,6 +67,9 @@ const READERS = {
   Choose_Reinforcements: ['chooseReinforcements', () => true],
   Late_Fleets: ['lateFleets', lateFleetRules],
   Squadron_Piloting: ['squadronPiloting', squadronPilotingRules],
+  // <Computer_Pilots Levels="My_Pilots" />: every craft flies as in a mode with <Computer_Pilots> (battlepilots.js)
+  Computer_Pilots: ['computerPilots', node => String(node.attrs.Levels || '').trim() || null],
+  Craft_Hit_Size: ['craftHits', craftHitRules],
   // <Hull_Follows_Main_Gun />: on land a vehicle turns until its longest-ranged gun reaches (land.js)
   Hull_Follows_Main_Gun: ['hullFollowsMainGun', () => true]
 };

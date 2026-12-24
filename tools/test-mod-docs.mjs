@@ -142,6 +142,7 @@ const read = [
   ...found(madeSounds.match(/const \{([^}]*)\} = node\.attrs/)[1], /([A-Z]\w+):/g),
   ...found(madeSounds, /(?:child|all)\('([A-Z]\w+)'/g),
   ...found(mapObjects, /attrs\.([A-Z]\w+)/g),
+  ...found(source('mapskies.js'), /(?:attrs\.|all\(')([A-Z]\w+)/g),
   ...found(mapObjects.match(/const KINDS = \[([^\]]*)\]/)[1], /'(\w+)'/g),
   ...found(typeCopies, /(?:child|all)\('([A-Z]\w+)'/g),
   ...found(typeCopies.match(/const \{([^}]*)\} = node\.attrs/)[1], /([A-Z]\w+):/g),

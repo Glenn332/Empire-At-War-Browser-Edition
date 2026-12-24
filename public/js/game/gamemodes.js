@@ -9,6 +9,7 @@ import { readBattleEffects, readBattleSounds, readStandIns, readVoices } from '.
 import { combinedRules, readBattleRules, readMapRules } from './battlerules.js';
 import { readBriefings } from './briefings.js';
 import { readMapObjects } from './mapobjects.js';
+import { readSkies } from './mapskies.js';
 import { readBattleGround, withKnownGrounds } from './groundfiles.js';
 
 const STORE = 'swr-mode-settings';
@@ -195,6 +196,8 @@ export function readGameModes(text) {
       largestMap: parseFloat(node.val('Largest_Map')) || 0,
       // which objects of the map it shows, and how low its planets are (mapobjects.js)
       mapObjects: readMapObjects(node.child('Map_Objects')),
+      // the skies its space battles have in place of those of the maps (mapskies.js), or null
+      skies: readSkies(node.child('Skies')),
       // the land maps it can be fought over (groundfiles.js), or null
       ground: readBattleGround(node.child('Battle_Ground')),
       // changes units, teams and the map while the battle runs, so the battle runs on the page (see battleeditor.js)
@@ -334,7 +337,7 @@ export const withFrontRules = setup => withRules(setup, 'fronts', setup.frontRul
 export const withControlRules = setup => withRules(setup, 'control', setup.controlRules || DEFAULT_CONTROL);
 
 // The modes of a battle in space with something of their own for its pilots: `cockpits`, `flightHud`, `deployScreen`,
-// `flightKeys`, `battleEffects`, `battleMusic`, `trueSizes`, `mapObjects`, `typeCopies`, `computerPilots`,
+// `flightKeys`, `battleEffects`, `battleMusic`, `trueSizes`, `mapObjects`, `skies`, `typeCopies`, `computerPilots`,
 // `pilotAbilities`, `madeSounds` or `voices`.
 export async function modesWith(part, setup) {
   const chosen = new Set((await withControlRules(setup || {})).map(entry => entry.id));

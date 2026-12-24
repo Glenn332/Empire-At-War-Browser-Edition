@@ -15,6 +15,7 @@ import { parseXML } from '../xml.js';
 import { gfx, pixelRatio, shadowSize, shadowReach, gammaOn } from '../gfx.js';
 import { cinematicOpacity } from './tacticalcameradata.js';
 import { fogOpacity } from './fogfade.js';
+import { dimSky } from './mapskies.js';
 import { Instances, mulInto } from './instances.js';
 import { fitShadowToView } from './shadowfit.js';
 import { ShotModels, shotEffectFrame, startShotIdle } from './shotmodels.js';
@@ -1211,6 +1212,7 @@ export class Renderer {
         o.material.depthTest = false;
         o.material.depthWrite = false;
         o.frustumCulled = false;
+        if (env.skyBrightness?.sky === t) dimSky(o.material, env.skyBrightness.brightness);
       });
       inst.root.updateMatrixWorld(true);
       inst.root.traverse(o => {

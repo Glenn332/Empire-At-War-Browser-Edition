@@ -4,6 +4,7 @@ import { useAbility } from './abilities.js';
 import { clusterOf, isFoe } from './abilityacts.js';
 import { clusterTargets } from './missilecluster.js';
 import { ahead, distance } from './pilotsenses.js';
+import { simRandom } from './simrandom.js';
 
 const LOOK_EVERY = 0.5;
 const HURT = { strength: 0.5, shield: 0.3 };
@@ -32,7 +33,7 @@ export class PilotSkills {
         if (def.skill.stops.some(row => this.holds(row, sight, def))) useAbility(this.world, craft, def.kind, false);
       } else if (!(cooldown > 0) && def.skill.uses.some(row => this.holds(row, sight, def))) {
         // one at a time, so that a Hero does not spend all it has in one moment
-        if (Math.random() < level.Ability_Chance && !useAbility(this.world, craft, def.kind, true, sight.target)) return;
+        if (simRandom() < level.Ability_Chance && !useAbility(this.world, craft, def.kind, true, sight.target)) return;
       }
     }
   }

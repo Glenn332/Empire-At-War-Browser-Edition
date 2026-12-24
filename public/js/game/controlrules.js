@@ -62,6 +62,7 @@ export const RULES = {
   Bolt_Fastest: [0, 0, 100000],
   Bolt_Speed: [330, 60, 10000],
   Ion_Bolt_Speed: [750, 60, 10000],
+  Slowed_Bolt_Size: [1, 0.1, 10], // how many times their usual size those are drawn
   // missiles of craft that see only so many degrees to each side of their nose (missilesights.js), with how fast they turn,
   // in degrees a second, and fly; torpedoes only at craft. 0: they home and fly as in the game
   Missile_Cone: [0, 0, 180],

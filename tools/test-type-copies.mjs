@@ -1,14 +1,63 @@
-// What a mode of a mod can change about its battles before they start: which objects of the map are there and how low its
+// What a mode of a mod can change about its battles before they start: their skies (mapskies.js), which objects of the map are there and how low its
 // planets are (mapobjects.js), and types it copies (typecopies.js) with abilities of its own.
 import assert from 'node:assert/strict';
 import { parseXML } from '../public/js/xml.js';
 import { db, ObjType } from '../public/js/gamedata.js';
 import { MapObjects, readMapObjects } from '../public/js/game/mapobjects.js';
+import { changeSkies, dimSky, readSkies } from '../public/js/game/mapskies.js';
 import { readTypeCopies } from '../public/js/game/typecopies.js';
 import { isMade, useMadeTypes } from '../public/js/game/madetypes.js';
 import { parseAbilities, useAbility } from '../public/js/game/abilities.js';
 import { pilotName } from '../public/js/game/abilitytext.js';
 import { ModeHost } from '../public/js/game/modehost.js';
+
+// ---- the skies ----
+{
+  assert.equal(readSkies(undefined), null);
+  assert.equal(readSkies(parseXML('<Skies />').child('Skies')), null);
+  const rows = readSkies(parseXML('<Skies><Sky Type="Red_Sky" Brightness="0.5" /><Sky Type="Not_Here" /><Sky Type="Blue_Sky" /></Skies>').child('Skies')),
+    skies = new Map(['Red_Sky', 'Blue_Sky', 'Old_Sky', 'Stars'].map(name => [name, { name, has: () => true }])),
+    { type } = db;
+  db.type = name => skies.get(name);
+  const mapNamed = (file, first = 'Old_Sky') => {
+    const environment = { name: 'Day', skydomes: [skies.get(first), skies.get('Stars')] };
+    return { file, environment, environments: [{ name: 'Night', skydomes: [] }, environment] };
+  };
+  const seen = new Set();
+  for (const file of ['A.TED', 'B.TED', 'C.TED', 'D.TED']) {
+    const [map, same] = [mapNamed(file), mapNamed(file)];
+    changeSkies(map, rows);
+    changeSkies(same, rows);
+    const [sky, stars] = map.environment.skydomes;
+    assert(['Red_Sky', 'Blue_Sky'].includes(sky.name) && stars.name === 'Stars');
+    assert.equal(same.environment.skydomes[0], sky, 'every player sees the same one');
+    assert.equal(map.environments[1], map.environment);
+    assert.deepEqual(map.environment.skyBrightness, { sky, brightness: sky.name === 'Red_Sky' ? 0.5 : 1 });
+    seen.add(sky.name);
+  }
+  assert.equal(seen.size, 2, 'and not every map has the same');
+  const own = mapNamed('A.TED', 'Blue_Sky'),
+    { environment } = own;
+  changeSkies(own, rows);
+  assert.equal(own.environment, environment, 'a map that has one of them keeps it');
+  const land = { ...mapNamed('A.TED'), ground: {} },
+    before = land.environment;
+  changeSkies(land, rows);
+  assert.equal(land.environment, before);
+  const shade = () => ({
+      value: {
+        by: 1,
+        multiplyScalar(by) {
+          this.by *= by;
+        }
+      }
+    }),
+    cloud = { userData: {}, uniforms: { diffuse: shade() } },
+    sun = { userData: { additive: true }, uniforms: { diffuse: shade() } };
+  for (const material of [cloud, sun]) dimSky(material, 0.5);
+  assert.deepEqual([cloud.uniforms.diffuse.value.by, sun.uniforms.diffuse.value.by], [0.5, 1]);
+  db.type = type;
+}
 
 // ---- the objects of the map ----
 assert.equal(readMapObjects(undefined), null);

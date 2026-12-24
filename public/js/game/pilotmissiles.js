@@ -1,6 +1,7 @@
 // When computer pilots spend their missiles and torpedoes, by the level they fly at (pilotlevels.js).
 import { distance } from './pilotsenses.js';
 import { isMissileGun } from './sim.js';
+import { simRandom } from './simrandom.js';
 
 // A pilot who decides against it thinks again after so many seconds; a bomber takes longer over a craft.
 const AGAIN = 1.2;
@@ -23,12 +24,12 @@ export class PilotMissiles {
       level = craft.pilot ? null : this.pilots.levelOf(craft);
     if (!level || !isMissileGun(weapon)) return false;
     if (!this.readyAt.has(craft)) this.readyAt.set(craft, this.firstAt(craft, level));
-    if (this.haveFired.delete(craft)) this.readyAt.set(craft, world.time + Math.random() * level.Missile_Pause_Random);
+    if (this.haveFired.delete(craft)) this.readyAt.set(craft, world.time + simRandom() * level.Missile_Pause_Random);
     if (world.time < this.readyAt.get(craft) || this.isNear(craft, weapon, target, level)) return true;
     const atCraft = !!target.isFighter;
     if (atCraft && this.isChased(craft, target, level)) return true;
-    const       bomber = !!craft.squad?.isBomber;
-    if (atCraft && Math.random() >= this.chance(craft, bomber, level)) {
+    const bomber = !!craft.squad?.isBomber;
+    if (atCraft && simRandom() >= this.chance(craft, bomber, level)) {
       this.readyAt.set(craft, world.time + (bomber ? BOMBER_AGAIN : AGAIN));
       return true;
     }

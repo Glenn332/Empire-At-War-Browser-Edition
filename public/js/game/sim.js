@@ -28,7 +28,7 @@ import { BountyBook, bountyValue } from './bounty.js';
 import { losingSideBonus } from './losingbonus.js';
 import { getModelData, buildModel, flattenModel, PartGroup } from '../model.js';
 import { flyCourse } from './shipcourse.js';
-import { boltSpeed } from './boltspeeds.js';
+import { boltSize, boltSpeed } from './boltspeeds.js';
 import { keepInSight, sightOf, torpedoAtShip } from './missilesights.js';
 import { HitGrid } from './hitgrid.js';
 import { Shot, ShotStore, SHOT_PLAIN, SHOT_GENERAL } from './shots.js';
@@ -1355,7 +1355,8 @@ export class Unit {
     const footprint = t.num('Custom_Soft_Footprint_Radius', 0) || t.num('Custom_Footprint_Radius', 0);
     // (a footprint of its own is meant for the usual size, the model has its true one already)
     this.radius = footprint && growth === 1 ? footprint : Math.max(8, footprint * growth, r * 0.7);
-    this.hitRadius = Math.max(10, r * 0.55);
+    const hits = this.isFighter ? w.battleRules?.craftHits : null;
+    this.hitRadius = hits ? Math.max(hits.least, r * hits.share) : Math.max(10, r * 0.55);
     if (!this.isFighter) {
       const b = this.model.box,
         s = this.scale;
@@ -2509,6 +2510,8 @@ export class World {
     this.battleRules = battleRules;
     // the commanders who fly a craft of theirs, where a mod lets them (squadronpilots.js)
     this.squadronPilots = null;
+    // the computer pilots of all its craft, where a mod gives them levels (battlepilots.js)
+    this.battlePilots = null;
     // the id of the ship a player picked, while their reinforcement comes in
     this.pickedShip = null;
     // the hulls that destroyed ships left, or null when they leave none (wrecks.js)
@@ -6424,7 +6427,7 @@ export class World {
     const col = proj.vec('Projectile_Laser_Color', [255, 255, 255, 255]);
     const customRender = (proj._cr ??= proj.num('Projectile_Custom_Render', 0));
     const homing = cat === CAT.MISSILE;
-    const drawnSize = (opts?.size || 1) * (this.trueSizes ? this.trueSizes.shotSize(shooter, proj) : 1);
+    const drawnSize = (opts?.size || 1) * (this.trueSizes ? this.trueSizes.shotSize(shooter, proj) : 1) * boltSize(this.controlRules?.values, shooter, proj);
     const reach = ((opts && opts.range) || proj.num('Projectile_Max_Flight_Distance', 2000)) + (target.hitRadius || 0) + Math.abs(tp.z - z);
     const mult = shooter.bonus.damage * shooter.mods.damageDealt * (opts && opts.mult ? opts.mult : 1);
     const projectile = {

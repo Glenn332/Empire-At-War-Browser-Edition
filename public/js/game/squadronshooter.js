@@ -1,34 +1,39 @@
 // The commander of a strategy battle in the seat of a craft of an own squadron: the pilot of the Battlefront (spaceshooter.js)
 // without its deploy screen, score, hangars and computer directors. The battle runs elsewhere and goes on as it was.
+import { Quaternion, Vector3 } from 'three';
+import { LOSS_VIEW } from './battlerules.js';
 import { ControlScreens } from './controlscreens.js';
 import { gameModes } from './gamemodes.js';
 import { pressed, keysOf, keyName } from './keybinds.js';
 import { SpaceShooter } from './spaceshooter.js';
 import { SquadronLink } from './squadronlink.js';
+import { SquadronPageLink, pageWorld } from './squadronpage.js';
 import { pilotRules } from './squadronpilots.js';
 
-// how long the view stays where a craft was lost
-const LOSS_VIEW_MS = 1200;
+// seconds the view takes from a lost craft to the next, where it goes there at once
+const GLIDE = 0.42;
 const NEWS_COLOR = '#7cc7ff';
 const nothing = () => {};
 const no = () => false;
 const none = () => null;
 
-// The battle as the pilot has it: the units the player can see, and guns and abilities that go through the link.
-function pilotsWorld(world, rules) {
+// The battle as the pilot has it: the units the player can see, and, where it runs elsewhere, guns and abilities that go
+// through the link.
+function pilotsWorld({ world, mirror }, rules) {
   const screens = new ControlScreens();
   screens.labels = { ...screens.labels, Flight_Score: 'Kills {kills}' };
-  return Object.assign(Object.create(world), { units: [], controlRules: rules, controlScreens: screens });
+  const own = { units: [], controlRules: rules, controlScreens: screens };
+  return mirror ? Object.assign(Object.create(world), own) : pageWorld(world, own);
 }
 
 export class SquadronShooter extends SpaceShooter {
   constructor(game, rule) {
     super(game);
     this.rule = rule;
-    this.world = pilotsWorld(game.world, pilotRules(rule));
+    this.world = pilotsWorld(game, pilotRules(rule));
     this.state = 'off';
     this.squad = null;
-    this.link = new SquadronLink(game, this);
+    this.link = game.mirror ? new SquadronLink(game, this) : new SquadronPageLink(game, this);
     this.loadCockpits().catch(error => console.warn(`Cockpits: ${error.message}`));
     this.loadFlightHud().catch(error => console.warn(`Flight HUD: ${error.message}`));
     this.loadFlightKeys().catch(error => console.warn(`Flight keys: ${error.message}`));
@@ -55,8 +60,13 @@ export class SquadronShooter extends SpaceShooter {
     return (await gameModes()).filter(mode => mode.id === this.rule.mode && mode[part]);
   }
 
+  // (a saved game can have a rule from before there was a choice)
+  get lossView() {
+    return this.rule.lossView ?? LOSS_VIEW;
+  }
+
   get respawnDelayMs() {
-    return LOSS_VIEW_MS;
+    return this.lossView * 1000;
   }
 
   get isOn() {
@@ -71,10 +81,11 @@ export class SquadronShooter extends SpaceShooter {
   fly(squad) {
     if (this.flying) return;
     this.squad = squad;
-    document.body.classList.add('space-shooter-on');
+    document.body.classList.add('space-shooter-on', 'squadron-flight');
     this.lookAround();
     this.link.take(squad);
     this.take(squad);
+    this.link.took();
   }
 
   frame(real) {
@@ -86,15 +97,40 @@ export class SquadronShooter extends SpaceShooter {
   // After a loss: the next craft of the squadron.
   openDeploy() {
     const { squad } = this;
-    if (squad && !squad.dead && squad.fighters.some(craft => !craft.dead)) this.fly(squad);
-    else {
+    if (squad && !squad.dead && squad.fighters.some(craft => !craft.dead)) {
+      this.fly(squad);
+      if (this.lossView < GLIDE) this.glide();
+    } else {
       this.game.message('The squadron is lost', 'bad');
       this.giveBack();
     }
   }
 
+  // The view goes over to the new craft from where it is.
+  glide() {
+    const { r } = this,
+      { camera, cameraOverride: follow } = r,
+      from = new Vector3().copy(camera.position),
+      looked = new Quaternion().copy(camera.quaternion);
+    let gone = 0;
+    const move = seconds => {
+      follow(seconds);
+      gone = Math.min(1, gone + seconds / GLIDE);
+      const share = gone * gone * (3 - 2 * gone);
+      camera.position.lerpVectors(from, camera.position, share);
+      camera.quaternion.slerpQuaternions(looked, camera.quaternion, share);
+      if (gone === 1 && r.cameraOverride === move) r.cameraOverride = follow;
+    };
+    r.cameraOverride = move;
+  }
+
   leave() {
     this.giveBack();
+  }
+
+  dispose() {
+    super.dispose();
+    document.body.classList.remove('squadron-flight');
   }
 
   // The battle did not let the player have the craft, or took it back.
@@ -119,7 +155,7 @@ export class SquadronShooter extends SpaceShooter {
     this.help = false;
     this.dropView();
     this.flightHud?.showMap();
-    document.body.classList.remove('space-shooter-on', 'ss-scene');
+    document.body.classList.remove('space-shooter-on', 'squadron-flight', 'ss-scene');
     // (the keys that were let go in the craft)
     game.ui.keys.clear();
     this.keys.clear();

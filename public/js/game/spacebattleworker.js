@@ -32,6 +32,7 @@ import { loadSpaceBrain } from './spacebrain.js';
 import { placeSpecialWeapons, specialWeaponSource } from './superweapon.js';
 import { InstantRules } from './instantrules.js';
 import { campaignBattle } from './spacecampaignworker.js';
+import { addBattlePilots } from './battlepilots.js';
 
 keepPositionsOnly();
 
@@ -188,6 +189,7 @@ async function setUp(m, events) {
     const { SquadronPilots } = await import('./squadronpilots.js');
     w.squadronPilots = new SquadronPilots(w, w.battleRules.squadronPiloting);
   }
+  await addBattlePilots(w);
   w.modelOpts = { headless: true };
   w.artReady = () => true;
   w.onEvent = () => {};

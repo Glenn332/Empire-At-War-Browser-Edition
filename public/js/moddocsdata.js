@@ -52,6 +52,8 @@ export const TAGS = [
       ['<Choose_Reinforcements>', 'In a conquest, a right click on an entry of the reinforcement menu in space lists the ships of that type with their name, strength, condition and rank. With `<Ship_Ranks>` the entry has a star for each rank of the best one waiting. The one picked comes. A plain click still brings the strongest. An example is `<Choose_Reinforcements />`.'],
       ['<Late_Fleets>', 'Fleets on their way to a planet join a space battle there while it is fought. See below.'],
       ['<Squadron_Piloting>', 'The commander of a space battle can fly the own starfighter squadrons. See below.'],
+      ['<Computer_Pilots Levels="My_Pilots">', 'In space, fighters and bombers fight as those of a mode with `<Computer_Pilots>`: they shake off who is behind them, help their wingmen and dodge missiles. Orders work as before. `Levels` is the file from `Data/XML/Pilots`, without `.xml`, with a `<Level>` named `Easy`, `Normal` and `Hard`. Each computer player has the level of its difficulty, and the craft of people that of the best computer player. See Computer_Pilots.'],
+      ['<Craft_Hit_Size Least="16" Share="1.05">', 'How near to the middle of a fighter or bomber a shot in space has to come to hit it: `Share` of its size, 0.55 when left out, and at least `Least` units, 10 when left out. A craft whose model has a collision mesh is hit by that mesh, and only comes into range by this size.'],
       ['<Shield_Side_Outline>', 'Shows the shield sides of a ship around its own outline, seen from above, instead of as a ring. Needs `<Shield_Sides>`. An example is `<Shield_Side_Outline />`.'],
       ['<Hull_Follows_Main_Gun>', 'On land, a vehicle that stands still turns its hull when its longest-ranged gun cannot turn far enough to reach its target, even while shorter guns fire. Without the rule it only turns when none of its guns can fire. An example is `<Hull_Follows_Main_Gun />`.'],
       ['Setting="Sides"', 'On any of these rules: a toggle of your Tweaks pages that switches it on and off.']
@@ -68,8 +70,9 @@ export const TAGS = [
   },
   {
     name: 'Squadron_Piloting',
-    intro: 'In a skirmish or a conquest battle in space the player selects one of their own starfighter squadrons and presses the key for Direct Control. They then fly its first craft, with the wingmen beside them, while the battle goes on. The same key gives the squadron back. When the craft is lost the player goes on in the next one of the squadron. It works in multiplayer too, where the mod of the host decides. The Sandbox does not have it. An example is `<Squadron_Piloting Mode="My_Mode"><Rules Fighter_Damage_Taken="0.4" /></Squadron_Piloting>`.',
+    intro: 'In a skirmish or a conquest battle in space the player selects one of their own starfighter squadrons and presses the key for Direct Control. They then fly its first craft, with the wingmen beside them, while the battle goes on. The same key gives the squadron back. When the craft is lost the player goes on in the next one of the squadron. It works in multiplayer too, where the mod of the host decides. It works in the Sandbox as well. Planetary has its own way to take over craft. An example is `<Squadron_Piloting Mode="My_Mode"><Rules Fighter_Damage_Taken="0.4" /></Squadron_Piloting>`.',
     rows: [
+      ['Loss_View', 'How many seconds the view stays where a craft was lost before it goes to the next one of the squadron. 1.2 when left out. With 0 it glides there at once.'],
       ['Mode', 'The name of a game mode. The pilot has its `<Cockpits>`, `<Flight_HUD>` and `<Flight_Keys>`. When left out they are the usual ones.'],
       ['<Rules>', 'Rules for the pilot, each as an attribute with a number. They are those of `Control.Set_Rule`, such as `Gun_Heat`. The other craft of the battle keep to the game.']
     ]
@@ -135,6 +138,7 @@ export const TAGS = [
       ['<Smallest_Map>', 'With `<Direct_Control>`: the shortest side a space map needs, such as `12000`. Smaller maps are not offered for the mode.'],
       ['<Largest_Map>', 'With `<Direct_Control>`: the longest side a space map may have, such as `20200`. Larger maps are not offered for the mode.'],
       ['<Map_Objects>', 'With `<Direct_Control>` in space: which objects of the map are there, and how low its planets are. See Map_Objects.'],
+      ['<Skies>, <Sky Type Brightness Game>', 'With `<Direct_Control>` in space: skies in place of those of the maps, for games whose maps are mostly dark. `<Sky Type="Teal_Nebula" Brightness="0.5" Game="A_TYPE" />` names a type with a `Space_Model_Name`, how bright it is drawn against its own colours, and a type only that game or mod has. `Brightness` is 1 and every game counts when they are left out. Each map always gets the same one of them. A map that has one already keeps its own, as do battles over land, and the lights stay those of the map.'],
       ['<Type_Copies>', 'With `<Direct_Control>` in space: the file with the types it copies for its battles, from `Data/XML/Type_Copies` and without `.xml`. See Type_Copies.'],
       ['<Briefings>', 'With `<Direct_Control>` in space: what the loading screen says. Each `<Title When="...">` and `<Briefing When="...">` holds a text. The first title and one of the texts that fit are shown. `When="Target=1 Team=2 | Target=2"` names values of settings and the player\'s team, 1 or 2; `|` separates lists of which one has to fit. `<Side Factions="EMPIRE" Word="Imperial" />` gives the word for a side, with a `Marker` only in the game that has that type. In a text `{own}` and `{enemy}` are those words, `{an enemy}` has its article, `{near}` is "near Kuat" or "in deep space", `{on}` is "on Kuat" or "on the planet below" and `{place}` the planet or the map. `{Own}` starts a sentence.'],
       ['<Cockpits>', 'With `<Direct_Control>` in space: the file with the cockpits players can fly from, from `Data/XML/Cockpits` and without `.xml`. See Cockpits.'],
@@ -1492,6 +1496,7 @@ export const RULE_GROUPS = [
       Bolt_Fastest: 'Bolts of fighters and bombers that are faster than this, in units a second, fly at `Bolt_Speed` instead, times `Bolt_Pace`. For games whose bolts are too fast to dodge. 0: every bolt keeps its speed.',
       Bolt_Speed: 'The speed of the bolts that `Bolt_Fastest` slows down.',
       Ion_Bolt_Speed: 'The same for the bolts of ion guns.',
+      Slowed_Bolt_Size: 'How many times its usual size a bolt is drawn that `Bolt_Fastest` slows down. It hits as before.',
       Missile_Reload: 'How fast missiles come back in flight, against the usual. 0: never, so a pilot has to go to a ship that rearms (<code>Control.Set_Repairs</code>) or come back in a new craft.',
       Free_Missiles: '1: fighters and bombers can fire their missiles and torpedoes at anything. Without it <code>Fire_Category_Restrictions</code> keeps, for example, the torpedoes of the base game from fighters and transports.',
       Ship_Repairs: '0: ships and stations do not mend themselves or each other, whatever the game gives them. The repair of fighters and bombers stays.',

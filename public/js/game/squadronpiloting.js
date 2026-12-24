@@ -18,8 +18,8 @@ const canFly = (entity, player) => entity.isSquad && !entity.dead && entity.play
 // Answers whether the key was for this, so it does nothing else.
 export function pilotSquadron(game, selection) {
   const rule = ruleOf(game);
-  // (a battle the page runs by itself, such as the Sandbox, has direct control only)
-  if (!rule || !game.mirror || game.spaceShooter || game.observer || game.spectator || game.over) return false;
+  // (one that runs in step with other pages by itself has no place for a pilot, and Planetary has its own way)
+  if (!rule || (!game.mirror && (game.lock || game.planetaryHost)) || game.spaceShooter || game.observer || game.spectator || game.over) return false;
   const squad = selection.find(entity => canFly(entity, game.human));
   if (!squad) {
     if (globalThis.directControl && selection.length) return false;
@@ -72,7 +72,9 @@ class SquadronPiloting {
   }
 
   frame(real) {
-    if (this.isOn) this.shooter.frame(real);
+    if (!this.isOn) return;
+    if (!this.game.mirror) this.shooter.link.step(real);
+    this.shooter.frame(real);
   }
 
   overlay(pen) {

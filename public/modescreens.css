@@ -295,6 +295,11 @@
   gap: 8px;
   pointer-events: none;
 }
+/* The tools of a commander, such as those of the Sandbox, are away while the player flies a craft of an own squadron. */
+.squadron-flight #modeScreens {
+  display: none;
+}
+
 #modeScreens .ms-rail {
   display: flex;
   flex-direction: column;

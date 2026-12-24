@@ -2,6 +2,7 @@
 // and with somebody behind them they stay down there and turn in behind what hides them. A better pilot thinks of it more
 // often (Cover) and flies closer to what is round it (Ground_Room).
 import { canFight, distance } from './pilotsenses.js';
+import { simRandom } from './simrandom.js';
 
 const HIDES = { from: 1300, corner: 400, time: 9, rest: 5 }; // from pursuers this near; round a corner only from farther ones
 const LOOK_EVERY = 0.4;
@@ -62,7 +63,7 @@ export class PilotCover {
       { now, level, craft } = pilot;
     if (!this.flight.isLow(craft)) return false;
     if (now >= cover.until) {
-      cover.seeks = Math.random() < level.Cover;
+      cover.seeks = simRandom() < level.Cover;
       cover.until = now + (cover.seeks ? HIDES.time + HIDES.rest : HIDES.rest);
       cover.way.length = 0;
     }

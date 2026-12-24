@@ -15,12 +15,12 @@ export class PilotHeat {
   }
 
   get rules() {
-    return this.pilots.world.controlRules.values;
+    return this.pilots.world.controlRules?.values;
   }
 
   // The level of a pilot whose guns run hot; null for anybody else.
   careOf(craft) {
-    if (!(this.rules.Gun_Heat > 0) || craft.pilot) return 0;
+    if (!(this.rules?.Gun_Heat > 0) || craft.pilot) return 0;
     return this.pilots.levelOf(craft)?.Gun_Rest || 0;
   }
 

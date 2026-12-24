@@ -39,6 +39,10 @@ export class SquadronLink {
     this.aimAt = 0;
     this.askedAt = 0;
     this.attachFlight(shooter);
+    // (what ends a craft on this page, such as leaving the battle area, is for the battle to do)
+    shooter.world.kill = craft => {
+      if (craft === shooter.me && this.own !== null) this.queue.push({ k: 'ss-do', a: 'end' });
+    };
   }
 
   get seat() {
@@ -53,6 +57,9 @@ export class SquadronLink {
     this.lastOwnId = 0;
     this.ownSteps = null;
   }
+
+  // (the battle answers whether the pilot sits in it)
+  took() {}
 
   // Before the page takes the battle's next step.
   step(real) {

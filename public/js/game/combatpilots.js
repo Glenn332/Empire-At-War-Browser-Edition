@@ -1,7 +1,8 @@
 // The computer pilots of a mode with <Computer_Pilots> (pilotlevels.js). Every craft decides for itself: it breaks away
 // from missiles, shakes off whoever is behind it (pilotevasion.js), helps its wingman, falls back when it is lost and
 // chases targets of its own near its squadron's. Orders and long flights stay as they are in every battle. Runs where
-// the battle runs, so on the host for the players who joined.
+// the battle runs, so on the host for the players who joined. All chance comes from the battle's own random numbers, so a
+// recorded strategy battle (battlepilots.js) plays back alike.
 import { boltSpeed } from './boltspeeds.js';
 import { GroundFlight } from './groundflight.js';
 import { ahead, canFight, distance, PilotSenses } from './pilotsenses.js';
@@ -13,6 +14,7 @@ import { ShipRun } from './pilotruns.js';
 import { PilotSectors } from './pilotsectors.js';
 import { PilotSkills } from './pilotskills.js';
 import { isMissileGun } from './sim.js';
+import { simRandom } from './simrandom.js';
 
 const LOOK_EVERY = 0.22;
 const TAKE_WITHIN = 1150;
@@ -43,7 +45,7 @@ class Pilot {
     this.top = 0;
     this.now = 0;
     this.at = -1;
-    this.lookIn = Math.random() * LOOK_EVERY;
+    this.lookIn = simRandom() * LOOK_EVERY;
     this.strength = strengthOf(craft);
     this.full = Math.max(1, craft.maxHealth + (craft.maxShield || 0));
     this.hitAt = -99;
@@ -184,7 +186,7 @@ export class CombatPilots {
   aimError(craft, target, proj) {
     if (this.isPerson(target) || this.isPerson(craft) || isMissileGun((proj.asGun ??= { proj }))) return 0;
     const most = this.levelOf(craft)?.Craft_Aim_Error || 0;
-    return most && most * 2 * (Math.random() + Math.random() - 1);
+    return most && most * 2 * (simRandom() + simRandom() - 1);
   }
 
   // Factor for the spread of a craft's shots at a person.
@@ -354,7 +356,7 @@ export class CombatPilots {
     for (const missile of missiles) {
       if (pilot.dodged.has(missile) || distance(craft, missile) > level.Missile_Sight) continue;
       pilot.dodged.add(missile);
-      if (Math.random() < level.Missile_Dodge) return evasion.dodge(craft, missile);
+      if (simRandom() < level.Missile_Dodge) return evasion.dodge(craft, missile);
     }
   }
 
@@ -476,7 +478,7 @@ export class CombatPilots {
       odds = this.senses.odds(craft, pilot.odds);
     pilot.retreatAt = pilot.now + 1;
     if (odds.enemies < 2 || odds.sheltered || odds.enemies < (odds.friends + 1) * level.Retreat_Odds) return;
-    pilot.retreat = 3.5 + Math.random() * 1.5;
+    pilot.retreat = 3.5 + simRandom() * 1.5;
     pilot.retreatTo = this.senses.nearestShip(craft, 6000);
   }
 
@@ -512,10 +514,10 @@ export class CombatPilots {
 
   passBy(pilot, target) {
     const { craft, level } = pilot,
-      side = Math.random() < 0.5 ? -1 : 1;
-    pilot.away = (1.8 + Math.random() * 0.7) * level.Break_Away * (this.isPerson(target) ? level.Person_Break_Away : 1);
-    pilot.awayHeading = wrap(craft.heading + side * (0.32 + Math.random() * 0.35));
-    pilot.awayHeight = (craft.z || 0) + (Math.random() < 0.5 ? -1 : 1) * 220;
+      side = simRandom() < 0.5 ? -1 : 1;
+    pilot.away = (1.8 + simRandom() * 0.7) * level.Break_Away * (this.isPerson(target) ? level.Person_Break_Away : 1);
+    pilot.awayHeading = wrap(craft.heading + side * (0.32 + simRandom() * 0.35));
+    pilot.awayHeight = (craft.z || 0) + (simRandom() < 0.5 ? -1 : 1) * 220;
     pilot.stalemate = 0;
     pilot.seenAhead = -99;
     return this.flyOn(pilot, 0);

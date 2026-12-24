@@ -1,7 +1,7 @@
 // Missiles that follow only what is ahead of them, for modes that ask for it (Missile_Cone, Torpedo_Cone).
 import assert from 'node:assert/strict';
 import { ControlRules } from '../public/js/game/controlrules.js';
-import { boltSpeed } from '../public/js/game/boltspeeds.js';
+import { boltSize, boltSpeed } from '../public/js/game/boltspeeds.js';
 import { keepInSight, sightOf, torpedoAtShip } from '../public/js/game/missilesights.js';
 
 const proj = name => ({ name, str: () => 'MISSILE' });
@@ -68,4 +68,10 @@ assert.equal(boltSpeed(asked.values, craft, fast), 495, 'too fast to dodge');
 assert.equal(boltSpeed(asked.values, craft, ion), 900);
 assert.equal(boltSpeed(asked.values, ship, fast), 2400, 'the guns of ships stay');
 assert.equal(boltSpeed(asked.values, craft, { ...missile, num: () => 20 }), 600, 'and so do missiles');
+asked.set('Slowed_Bolt_Size', 1.6);
+assert.equal(boltSize(asked.values, craft, fast), 1.6, 'slowed bolts are larger');
+assert.equal(boltSize(asked.values, craft, slow), 1);
+assert.equal(boltSize(asked.values, ship, fast), 1);
+assert.equal(boltSize(standard.values, craft, fast), 1);
+assert.equal(boltSize(undefined, craft, fast), 1);
 console.log('missile sights ok');
