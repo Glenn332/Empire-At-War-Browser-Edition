@@ -7,6 +7,12 @@ const number = (node, name, fallback, least = 0) => {
   return Number.isFinite(value) ? Math.max(least, value) : fallback;
 };
 const file = (node, name) => (node.attrs[name] || '').trim();
+const isYes = (node, name) => /^(yes|true|1)$/i.test(node.attrs[name] || '');
+// "0.65 1.35": from the first number to the second.
+function range(node, name, fallback) {
+  const parts = (node.attrs[name] || '').trim().split(/[\s,]+/).map(parseFloat);
+  return parts.length === 2 && parts.every(part => part >= 0) && parts[0] <= parts[1] ? parts : fallback;
+}
 
 function color(node, name, fallback) {
   const parts = (node.attrs[name] || '').trim().split(/[\s,]+/).map(parseFloat);
@@ -37,6 +43,7 @@ const READERS = {
   }),
   Shots: node => ({
     thinModels: number(node, 'Thin_Models', 0),
+    shipSize: number(node, 'Ship_Size', 1, 0.1),
     colors: node.all('Shot').map(row => ({ words: words(row.attrs.Shots), color: color(row, 'Color', null) })).filter(row => row.color)
   }),
   Gun_Flash: node => ({ size: number(node, 'Size', 3) }),
@@ -59,7 +66,17 @@ const READERS = {
     torpedo: color(node, 'Torpedo_Color', [0.45, 0.65, 1]),
     hidden: words(node.attrs.Hide_Models)
   }),
-  Hyperspace_Streaks: node => ({ color: color(node, 'Color', [0.42, 0.5, 0.66]) })
+  Hyperspace_Streaks: node => ({ color: color(node, 'Color', [0.42, 0.5, 0.66]), stretch: isYes(node, 'Stretch') }),
+  // bursts between ships near each other
+  Flak: node => ({ file: file(node, 'File'), every: range(node, 'Every', [0.65, 1.35]).map(value => Math.max(0.1, value)), reach: range(node, 'Reach', [400, 3200]), size: range(node, 'Size', [16, 36]) }),
+  // fires on ships that have been in the battle for long
+  Hull_Fires: node => {
+    const [least, most] = range(node, 'Worn', [0.1, 0.5]).map(value => Math.min(1, value));
+    return {
+      fire: file(node, 'Fire'), smoke: file(node, 'Smoke'), blast: file(node, 'Blast'), size: number(node, 'Size', 1, 0.1), least, most,
+      after: range(node, 'After', [500, 1500]), wrecks: Math.min(1, number(node, 'Wrecks', 0.05)), fresh: Math.min(1, number(node, 'Fresh', 0.25))
+    };
+  }
 };
 export const EFFECT_KINDS = Object.keys(READERS);
 

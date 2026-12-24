@@ -126,8 +126,10 @@ export class FlightScenes {
   }
 
   craft(side) {
-    const { world, game } = this.shooter;
-    return craftOf(world, unit => (unit.player.team === game.human?.team) === (side === 'Own'));
+    const { world, game, me } = this.shooter;
+    // a player who flies none sees one of their side
+    if (side === 'Mine' && me?.isFighter && !me.dead) return me;
+    return craftOf(world, unit => (unit.player.team === game.human?.team) === (side !== 'Enemy'));
   }
 
   viewsOf(names) {

@@ -38,9 +38,19 @@ function factsOf(type) {
   };
 }
 
+// What it carries by the numbers of the mode: none, another number, or missiles its game does not give it.
+function weaponWith(own, { Missiles, Missile_Shot }) {
+  if (Missiles === undefined) return own;
+  if (!Missiles) return undefined;
+  const shot = !own && db.type(Missile_Shot || 'Proj_Ship_Concussion_Missile');
+  return { ...(own || weaponOf(shot ? [shot] : [])), Most: Missiles };
+}
+
 const known = new WeakMap();
-export function craftFacts(type) {
+// numbers: those the mode has for the type (craftnumbers.js), or nothing
+export function craftFacts(type, numbers) {
   let facts = known.get(type);
   if (!facts) known.set(type, (facts = factsOf(type)));
-  return facts;
+  if (!numbers) return facts;
+  return { ...facts, speed: numbers.Speed ?? facts.speed, hull: numbers.Hull ?? facts.hull, shield: numbers.Shield ?? facts.shield, weapon: weaponWith(facts.weapon, numbers) };
 }

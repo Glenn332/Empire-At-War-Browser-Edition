@@ -4,7 +4,7 @@
 // it back when it is lost. Only where the battle runs; the pages of the other players get the finished rows.
 const PLACES = 16; // computer pilots of a side when the script names none (Control.Set_Pilot_Names)
 
-const newRecord = () => ({ kills: 0, assists: 0, deaths: 0, hardpoints: 0, score: 0, at: 0 });
+const newRecord = () => ({ kills: 0, assists: 0, deaths: 0, hardpoints: 0, score: 0, at: 0, spent: 0, dealt: 0 });
 
 // Highest score first, then more kills, more assists and fewer deaths, then whoever got there first, then people.
 export function rankRows(rows) {
@@ -66,13 +66,48 @@ export class ScoreTally {
     return place;
   }
 
+  // The computer pilots of a team by their place, with what each has left to spend.
+  pilotsOf(team) {
+    const names = this.namesOf(team);
+    return this.placesOf(team).map((place, index) => ({ name: names[index] || place.name, points: Math.max(0, Math.floor(place.score - place.spent)), crafts: place.crafts }));
+  }
+
+  // What everybody on a side has together, people included.
+  totalOf(team) {
+    const total = { points: 0, kills: 0, deaths: 0 };
+    for (const row of this.rows(this.shooter.scoreScreen.seats())) {
+      if (row.team !== team.id) continue;
+      total.points += row.score;
+      total.kills += row.kills;
+      total.deaths += row.deaths;
+    }
+    return total;
+  }
+
+  // Whether that pilot had so many points; they are gone then, but not from the score.
+  spend(team, index, points) {
+    const place = this.placesOf(team)[index];
+    if (!place || place.score - place.spent < points) return false;
+    place.spent += points;
+    return true;
+  }
+
+  // Puts a pilot in a craft before anybody else takes it.
+  seat(craft, index) {
+    const place = this.placesOf(craft.player.team)[index],
+      key = this.keyOf(craft);
+    if (!place || this.placeOf.has(key)) return;
+    place.crafts++;
+    this.placeOf.set(key, place);
+  }
+
   personal(peer) {
     if (!this.people.has(peer)) this.people.set(peer, newRecord());
     return this.people.get(peer);
   }
 
   award(record, what, points) {
-    record[what]++;
+    record[what] = (record[what] || 0) + 1;
     record.score += points;
     record.at = this.shooter.world.time;
   }
@@ -89,7 +124,7 @@ export class ScoreTally {
     const own = this.recordFor(victim),
       { shooter } = this,
       killer = shooter.lastBy.get(victim),
-      points = shooter.controlRules.pointsOfClass(victim.sizeClass);
+      points = shooter.controlRules.pointsFor(victim);
     if (own && this.wasPilot(victim)) own.deaths++;
     if (this.isLast(victim) && this.placeOf.delete(this.keyOf(victim))) own.crafts--;
     if (!(victim.player?.id >= 0)) return;
@@ -125,6 +160,21 @@ export class ScoreTally {
 
   isLast(victim) {
     return !this.bySquadron || this.shooter.crews.of(victim).every(craft => craft === victim || craft.dead);
+  }
+
+  // Points for wearing down a ship: one for so much damage (Damage_Per_Point).
+  shipHurt(from, damage) {
+    const each = this.shooter.controlRules.values.Damage_Per_Point,
+      leader = this.leaderOf(from),
+      record = leader ? this.personal(leader.peer) : this.recordFor(from);
+    if (!record) return;
+    record.dealt += damage;
+    const points = Math.floor(record.dealt / each);
+    if (!points) return;
+    record.dealt -= points * each;
+    this.award(record, 'worn', points);
+    const peer = leader ? leader.peer : this.isPersonal(from) ? (from.pilot?.isRemote ? from.pilot.peer : 0) : -1;
+    if (peer >= 0) this.shooter.wore(peer, points);
   }
 
   hardpoint(from, points) {

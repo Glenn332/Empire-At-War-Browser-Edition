@@ -12,12 +12,31 @@ function hullDistance(unit, ship) {
   return Math.hypot(beyond(unit.x, box[0], box[3]), beyond(unit.y, box[1], box[4]), beyond(unit.z || 0, box[2], box[5]));
 }
 
+export const isTorpedo = proj => /TORPEDO/i.test(`${proj.name} ${proj.str('Projectile_Category')}`);
+
 export class RepairShips {
   constructor(shooter) {
     this.shooter = shooter;
     this.at = 0;
     // what the pilot of this page gets now, for the HUD
     this.mine = null;
+  }
+
+  // Whether the side of this player has a ship that gives missiles back.
+  get canRearm() {
+    const { game, controlRules } = this.shooter;
+    for (const [id, { Weapon, Missile }] of controlRules.repairs) {
+      const ship = (Weapon > 0 || Missile > 0) && unitById(game, id);
+      if (ship && !ship.dead && ship.player.team === game.human?.team) return true;
+    }
+    return false;
+  }
+
+  // The missiles a ship gives back each second: torpedoes and bombs can have another number than missiles.
+  missilesFrom({ Weapon, Missile }) {
+    if (!(Missile >= 0)) return Weapon;
+    const [weapon] = this.shooter.gun2;
+    return weapon && !weapon.bomb && !isTorpedo(weapon.proj) ? Missile : Weapon;
   }
 
   // The rules of the ship that repairs this craft now.
@@ -44,7 +63,7 @@ export class RepairShips {
     this.at = world.time;
     const time = Math.min(1, Math.max(0, passed));
     this.mine = me && shooter.kind === 'fighter' ? this.serving(me) : null;
-    if (this.mine) shooter.rearm(this.mine.Weapon * time);
+    if (this.mine) shooter.rearm(this.missilesFrom(this.mine) * time);
     if (net && net.role !== 'host') return;
     if (this.mine) heal(me, this.mine, time);
     for (const { me: craft } of net?.remote.values() || []) {

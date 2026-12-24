@@ -1,5 +1,5 @@
 import { ticketPosition } from './battlefronttickets.js';
-import { modeTweakPages, settingValue, storeSetting } from './gamemodes.js';
+import { modeTweakPages, pausePage, settingValue, storeSetting } from './gamemodes.js';
 import { expansion } from '../edition.js';
 import { movieSubtitles, setMovieSubtitles } from './subtitles.js';
 import { db } from '../gamedata.js';
@@ -158,7 +158,14 @@ function keyboardGrid(def) {
   };
 }
 
-function bindTweak(dialog, setting) {
+// A line of a mod: what its script says now, else the words of the row.
+function showInfo(dialog, { id, label, info }, texts) {
+  dialog.setText(id + '_LABEL', label);
+  dialog.setText(id + '_VALUE', String(texts?.get(info.name) ?? info.text));
+}
+
+function bindTweak(dialog, setting, texts) {
+  if (setting.info) return showInfo(dialog, setting, texts);
   const { id, label, min, max, step, show } = setting;
   const input = setting.input && $(setting.input);
   const own = setting.setting;
@@ -205,7 +212,10 @@ function tweakPage(page, index) {
       if (setting.app && !inApp()) continue;
       settings.push(setting);
       const { id } = setting;
-      if (setting.show) {
+      if (setting.info) {
+        const extra = Math.min(200, setting.extraWidth || 0);
+        controls.push({ kind: 'LTEXT', id: id + '_LABEL', x: 265, y: y + 4, w: 270 - extra, h: 22 }, { kind: 'RTEXT', id: id + '_VALUE', x: 540 - extra, y: y + 4, w: 180 + extra, h: 22 });
+      } else if (setting.show) {
         const extra = setting.extraWidth || 0;
         controls.push(
           { kind: 'LTEXT', id: id + '_LABEL', x: 265, y: y + 4, w: 220, h: 22 },
@@ -262,6 +272,19 @@ function scrollRows(dialog, bar, rows, area, active = () => true) {
     { passive: true }
   );
   return true;
+}
+
+// The pause menu with a row more, below Options, for the page of settings a mode of a mod has there.
+async function roomForButton() {
+  const def = (await loadDialogs()).dialogs.get('IDD_GAME_OPTIONS_DIALOG'),
+    placeOf = id => def.controls.find(control => control.id === id),
+    options = placeOf('IDC_INGAME_OPTIONS'),
+    row = options.y - placeOf('IDC_LOAD_GAME').y;
+  return {
+    size: { w: def.w, h: def.h + row },
+    extra: [{ ...options, id: 'IDC_SWR_MODE_PAGE', y: options.y + row }],
+    adjust: control => (control.id !== 'IDC_SWR_MODE_PAGE' && control.y > options.y ? { ...control, y: control.y + row } : undefined)
+  };
 }
 
 export class Menus {
@@ -332,7 +355,8 @@ export class Menus {
   async main() {
     const g = this.game,
       wasPaused = g.paused,
-      dlg = await this.push('IDD_GAME_OPTIONS_DIALOG');
+      page = g.over ? null : await pausePage(g.setup).catch(() => null),
+      dlg = await this.push('IDD_GAME_OPTIONS_DIALOG', page ? await roomForButton() : undefined);
     if (!dlg) return false;
     this.wasPaused = wasPaused;
     this.pauseHeld = true;
@@ -348,12 +372,17 @@ export class Menus {
     dlg.on('IDC_INGAME_OPTIONS', () => this.options());
     dlg.on('IDC_GAME_OPTIONS_QUIT', () => this.confirm(T('TEXT_QUIT_SURE', 'Quit Current Game?'), () => this.quit()));
     dlg.on('IDC_GAME_OPTIONS_RESUME', () => this.pop());
+    if (page) {
+      dlg.setText('IDC_SWR_MODE_PAGE', page.name);
+      dlg.on('IDC_SWR_MODE_PAGE', () => this.tweaks(page.name));
+    }
     // One extra button in the gap above Quit, made from Resume: the battle report once a battle is over, and auto
     // resolve during a Battlefront battle that offers it.
     const extraButton = (id, label, onClick) => {
       const px = (cid, k) => parseFloat(dlg.ctl(cid)?.style[k]) || 0,
         h = px('IDC_GAME_OPTIONS_RESUME', 'height'),
-        above = px('IDC_INGAME_OPTIONS', 'top') + px('IDC_INGAME_OPTIONS', 'height'),
+        last = page ? 'IDC_SWR_MODE_PAGE' : 'IDC_INGAME_OPTIONS',
+        above = px(last, 'top') + px(last, 'height'),
         below = px('IDC_GAME_OPTIONS_QUIT', 'top'),
         y = below - above >= h + 8 ? (above + below - h) / 2 : px('IDC_GAME_OPTIONS_RESUME', 'top') + h + 8;
       if (!dlg.clone('IDC_GAME_OPTIONS_RESUME', id, null, y)) return;
@@ -998,7 +1027,8 @@ export class Menus {
     });
   }
 
-  async tweaks() {
+  // first: the name of the page to begin with
+  async tweaks(first) {
     const pages = [...TWEAK_PAGES, ...(await modeTweakPages().catch(() => []))].map(tweakPage);
     const extra = [{ kind: 'GROUPBOX', id: 'IDC_TWEAK_PANEL', x: 245, y: 45, w: 495, h: 348 }];
     let y = 54;
@@ -1054,10 +1084,10 @@ export class Menus {
         button.click();
       });
       dialog.on(page.button, () => select(page));
-      for (const setting of page.settings) bindTweak(dialog, setting);
+      for (const setting of page.settings) bindTweak(dialog, setting, this.game?.modeDisplay?.values);
       page.scrolls = scrollRows(dialog, page.scroll, page.controls, tweakPanel, () => current === page);
     }
-    select(pages[0]);
+    select(pages.find(page => page.name === first) || pages[0]);
     scrollRows(dialog, 'IDC_TWEAK_SCROLL_LIST', list, tweakList);
     dialog.on('IDC_OK_IN_GAME', () => this.pop());
   }

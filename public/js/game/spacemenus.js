@@ -230,7 +230,7 @@ export function refreshDeploy(ss, all) {
   }
   if (e.isOffer) {
     const icon = iconUrl(e.type.str('Icon_Name')) || iconUrl(craftOf(e).str('Icon_Name'));
-    ss.infoEl.innerHTML = `${icon ? `<img src="${icon}">` : '<div class="ss-noimg"></div>'}<div style="flex:1;min-width:0"><div class="ss-iname">${esc(e.name)}</div><div class="ss-irole">${esc(e.kind)} · ${esc(offerNote(ss, e))}</div><div class="ss-tip">${esc(e.text)}</div></div>`;
+    ss.infoEl.innerHTML = `${icon ? `<img src="${icon}">` : '<div class="ss-noimg"></div>'}<div style="flex:1;min-width:0"><div class="ss-iname">${esc(e.name)}</div><div class="ss-irole">${[e.kind, offerNote(ss, e), ...(e.notes || [])].map(esc).join(' · ')}</div><div class="ss-tip">${esc(e.text)}</div></div>`;
     ss.launchBtn.disabled = !!ss.offers.refusal(e);
     return;
   }

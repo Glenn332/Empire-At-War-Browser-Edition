@@ -71,7 +71,7 @@ export function pilotState(shooter, watch, wrap) {
     Target: target && !target.dead ? wrap(target.squad || target) : undefined,
     Hardpoint: target && !target.dead && shooter.sub >= 0 ? shooter.sub + 1 : undefined,
     Is_Locked: !!shooter.locked,
-    Weapon: gun2.length ? { Left: Math.floor(shooter.ammo), Most: shooter.ammoMax, Fired: watch.weaponsFired, Needs_Lock: !!gun2[0].homing } : undefined,
+    Weapon: gun2.length ? { Left: Math.floor(shooter.ammo), Most: shooter.ammoMax, Fired: watch.weaponsFired, Needs_Lock: !!gun2[0].homing && shooter.needsLock(gun2[0]) } : undefined,
     Strong_Shot: alternate.kind,
     Strong_Shots: watch.strongShots,
     Wingmen: Object.values(matesOf(shooter)).flat().length,

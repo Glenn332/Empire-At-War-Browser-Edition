@@ -5,6 +5,7 @@
 // where it is and what it fires; the host puts the craft there, launches its shots and deals all the damage.
 import { ScreenSender, takeScreens, NO_SCREENS } from './controlscreens.js';
 import { shareOf } from './modshare.js';
+import { readTold, tellSettings } from './settingsview.js';
 import { controlRulesOf } from './controlrules.js';
 import { BoardingNet } from './boardingnet.js';
 import { db } from '../gamedata.js';
@@ -136,10 +137,10 @@ function launchRules(u) {
     if (Number.isFinite(damage)) r.damage = Math.max(r.damage ?? 0, damage);
     r.range = Math.max(r.range, Number.isFinite(range) && range > 0 ? range : proj.num('Projectile_Max_Flight_Distance', 800));
     r.types.add(damageType);
-    r.rate += Math.max(1, pulses || 1) / Math.max(0.12, Number.isFinite(cycle) ? cycle : 1);
+    r.rate += Math.max(1, pulses || 1) / Math.max(u.numbers?.Gun_Delay ? 0.03 : 0.12, Number.isFinite(cycle) ? cycle : 1);
     rules.set(proj.name, r);
   };
-  for (const w of u.weapons || []) if (w) add(w.proj, w.damage, w.range, w.damageType, w.recharge, w.pulses);
+  for (const w of u.weapons || []) if (w) add(w.proj, w.damage, w.range, w.damageType, w.recharge, w.pulses * (u.linked || 1));
   for (const hp of u.hardpoints || [])
     if (hp && hp.isWeapon) add(hp.proj, hp.projDamage, hp.range, hp.damageType, Math.min(hp.rechargeMin ?? 1, hp.rechargeMax ?? 1), hp.pulses);
   return rules;
@@ -386,6 +387,9 @@ export class SpaceNet {
     this.peers = new Set();
     this.mapReadyAt = new Map();
     this.names = new Map(cfg.names || []);
+    // the host's: who left, and the own settings of players who joined, by the player they have a seat as (settingsview.js)
+    this.gone = new Set();
+    this.toldSettings = new Map();
     this.feet = new Map();
     this.crew = new HangarCrew(this.world);
     this.boarding = new BoardingNet(this, new HangarCrew(this.world), FOOT);
@@ -431,6 +435,7 @@ export class SpaceNet {
           if (!g.over) g.gameOver(null);
         }, 3000);
       });
+      this.offs.push(tellSettings(this.game.setup, s => S.send(0, { k: 'ss-own', s })));
       S.send(0, { k: 'ss-ready' });
       this.readyTimer = setInterval(() => {
         if (this.started || this.game.over) clearInterval(this.readyTimer);
@@ -545,7 +550,7 @@ export class SpaceNet {
       if (was && u.dead) {
         this.sales.lost(u);
         if (P && P.me === u) {
-          this.mapReadyAt.set(P.peer, performance.now() + this.game.spaceShooter.respawnDelayMs);
+          this.mapReadyAt.set(P.peer, performance.now() + controlRulesOf(w).respawnDelayOf(u.player.id) * 1000);
           this.session.send(P.peer, { k: 'ss-died', by: a && a.id ? a.id : 0 });
           this.free(P.peer);
         }
@@ -621,6 +626,7 @@ export class SpaceNet {
     else if (m.k === 'ss-ready') {
       if (this.peers.has(from)) return;
       this.peers.add(from);
+      this.gone.delete(from);
       this.battle.connect(from);
       const r = this.roster();
       S.send(from, { k: 'ss-start', me: this.playerOf(from).id, time: w.time, ...r });
@@ -639,6 +645,7 @@ export class SpaceNet {
       if (ok && !mine) this.take(from, e);
       S.send(from, { k: 'ss-took', id: m.id, ok });
     } else if (m.k === 'ss-buy') this.sales.ask(from, m);
+    else if (m.k === 'ss-own') this.toldSettings.set(this.seatOf(from).id, readTold(m.s));
     else if (m.k === 'ss-vote') this.game.spaceShooter?.scoreScreen?.next.countVote(from, m.i);
     else if (m.k === 'ss-free') this.free(from);
     else if (m.k === 'ss-pose') {
@@ -854,6 +861,7 @@ export class SpaceNet {
 
   drop(peer) {
     this.peers.delete(peer);
+    this.gone.add(peer);
     // a player may leave before the battle is set up
     this.sales?.leave(peer);
     shareOf(this.game).leave(peer);

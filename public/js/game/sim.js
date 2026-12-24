@@ -25,6 +25,7 @@ import { BountyBook, bountyValue } from './bounty.js';
 import { losingSideBonus } from './losingbonus.js';
 import { getModelData, buildModel, flattenModel, PartGroup } from '../model.js';
 import { flyCourse } from './shipcourse.js';
+import { keepInSight, sightOf } from './missilesights.js';
 import { HitGrid } from './hitgrid.js';
 import { Shot, ShotStore, SHOT_PLAIN, SHOT_GENERAL } from './shots.js';
 import { getALA, animName, AnimState } from '../ala.js';
@@ -989,6 +990,11 @@ export class Unit {
     this.weapon = null;
     this.weapons = null;
     this.weaponIndex = 0;
+    // the numbers a mode gave this craft, and the missile launcher they add (craftfit.js)
+    this.numbers = null;
+    this.launcher = null;
+    this.worth = 0; // points for destroying it, where a script says so
+    this.linked = 1; // bolts its own gun fires together
     this.obj = new THREE.Group();
     this.obj.quaternion._onChange(NO_EULER);
     this.model = null;
@@ -1912,7 +1918,7 @@ export class Unit {
     }
     if (b.health !== (old.health ?? 1)) this.rescaleHealth(b.health / (old.health ?? 1));
     const oldMax = this.maxShield;
-    this.maxShield = this.type.num('Shield_Points', 0) * b.shield * (adj ? adj.shield : 1);
+    this.maxShield = (this.numbers?.Shield ?? this.type.num('Shield_Points', 0)) * b.shield * (adj ? adj.shield : 1);
     const sides = this.maxShield > 0 && this.world.battleRules ? sharesOf(this, this.world.battleRules.shieldSides) : null;
     if (sides) strengthen(this, sides, this.maxShield);
     else if (this.maxShield > oldMax) this.shield += this.maxShield - oldMax;
@@ -2345,7 +2351,7 @@ export class Squad {
     this.isTypes = undefined;
     this._lists = undefined;
     this.idleFrom = undefined;
-    const members = empty ? [] : type.has('Squadron_Units') ? type.list('Squadron_Units') : [type.name];
+    const members = empty ? [] : !type.has('Squadron_Units') ? [type.name] : world.controlRules?.craft?.membersOf(type) || type.list('Squadron_Units');
     const offsets = type.tuples('Squadron_Offsets').map(t => t.map(parseFloat));
     this.stacked = offsets.some(o => o[2]);
     this.launch = (name, i, px, py, h) => {
@@ -4222,6 +4228,7 @@ export class World {
       const every = Math.max(0.05, base * u.mods.shieldInterval);
       if (u.shieldTick + dt >= every) u.ionStormAt = this.ionFieldAt(u) ? this.time : -1;
       u.shieldBarDown = u.shieldDownTimer > 0 || this.inIonStorm(u);
+      if (u.isFighter && this.time - u.lastHitTime < (this.controlRules?.values.Shield_Pause || 0)) u.shieldTick = 0;
       if ((u.shieldTick += dt) >= every && u.ionUntil > this.time) u.shieldTick -= every;
       else if (u.shieldTick >= every) {
         u.shieldTick -= every;
@@ -4347,7 +4354,8 @@ export class World {
     // (a craft diving out of an Orbital Battlefront's space battle for the surface is flown by its dive: see
     // orbitdive.js)
     if (u.isFighter) {
-      if (!u.suspended && !u.diving) this.fighterDecisions.add(u);
+      if (u.scriptCourse) flyCourse(this, u, dt);
+      else if (!u.suspended && !u.diving) this.fighterDecisions.add(u);
     } else {
       if (u.isMobile && !u.suspended && !u.diving) this.updateShip(u, dt);
       this.updateWeapons(u, dt);
@@ -6269,7 +6277,8 @@ export class World {
   }
 
   launch(proj, shooter, target, targetHp, x, y, z, damageType, inaccuracy, opts = null) {
-    const speed = proj.num('Max_Speed', 20) * LOGIC_FPS;
+    const sight = isMissileGun((proj.asGun ??= { proj })) ? sightOf(this.controlRules?.values, shooter, proj, target) : null,
+      speed = sight?.speed || proj.num('Max_Speed', 20) * LOGIC_FPS;
     if (!(speed > 0)) return;
     if (!targetHp && target.hpDriven) targetHp = this.pickHardpoint(target, x, y, shooter);
     const cat = categoryOf(proj),
@@ -6378,7 +6387,8 @@ export class World {
       shields: proj.bool('Projectile_Does_Shield_Damage', true),
       hull: proj.bool('Projectile_Does_Hitpoint_Damage', true),
       homing,
-      turn: proj.num('Max_Rate_Of_Turn', 0) * LOGIC_FPS * DEG,
+      sight,
+      turn: sight?.turn || proj.num('Max_Rate_Of_Turn', 0) * LOGIC_FPS * DEG,
       scan: proj.num('Projectile_Max_Scan_Range', 0),
       width: proj.num('Projectile_Width', customRender ? 1 : 3) * drawnSize,
       length: proj.num('Projectile_Length', customRender ? 4 : 10) * drawnSize,
@@ -6791,6 +6801,7 @@ export class World {
       let keep = true;
       const step = p.speed * dt;
       p.age += dt;
+      if (p.sight) keepInSight(this, p);
       const t = p.target;
       if (p.point) {
         const dx = p.point.x - p.x,
@@ -6822,7 +6833,7 @@ export class World {
         } else store.release(row);
         continue;
       }
-      if (p.homing && (!t || t.dead || inJump(t))) {
+      if (p.homing && !p.sight && (!t || t.dead || inJump(t))) {
         p.target = p.targetHp = null;
         if (p.scan > 0) {
           p.target = this.seekTarget(p);
@@ -8470,8 +8481,12 @@ export class World {
     if (fighter.cloaked || fighter.holdFire) return;
     // A fighter can carry a separate launcher or ion guns alongside its own weapon.
     if (fighter.hardpoints.length) this.updateFighterHardpoints(fighter, elapsed, target);
-    const weapon = fighter.weapon;
-    if (!weapon) return;
+    if (fighter.launcher) this.fireFighterWeapon(fighter, fighter.launcher, elapsed, target);
+    if (fighter.weapon) this.fireFighterWeapon(fighter, fighter.weapon, elapsed, target);
+  }
+
+  fireFighterWeapon(fighter, weapon, elapsed, target) {
+    const state = fighter.fstate;
     if (weapon.pulsesLeft > 0) {
       weapon.pulseTimer -= elapsed;
       if (weapon.pulseTimer > 0) return;
@@ -8488,16 +8503,18 @@ export class World {
     if (!nearest) return;
     const reach = weapon.range + nearest.hitRadius;
     if (!nearest.free && dist2(fighter, nearest) > reach * reach) return;
-    if (!this.canShoot(fighter, weapon) || this.holdMissile?.(fighter, weapon, nearest)) return;
+    if (!this.canShoot(fighter, weapon) || this.holdShot?.(fighter, weapon, nearest)) return;
     weapon.pulsesLeft = weapon.pulses;
-    if (this.fireFighter(fighter, weapon, target, true)) this.pulseDone(fighter, weapon);
-    else weapon.pulsesLeft = 0;
+    if (this.fireFighter(fighter, weapon, target, true)) {
+      if (weapon !== fighter.launcher) for (let bolt = 1; bolt < fighter.linked && !nearest.dead; bolt++) this.fireFighter(fighter, weapon, target, false);
+      this.pulseDone(fighter, weapon);
+    } else weapon.pulsesLeft = 0;
   }
 
   pulseDone(u, w) {
     w.pulsesLeft--;
     if (w.pulsesLeft > 0) w.pulseTimer = w.pulseDelay;
-    else w.cooldown = ((w.recharge + Math.floor(simRandom() * 11) / LOGIC_FPS) * u.mods.weaponDelay * this.paceOf(u, w)) / u.bonus.fireRate;
+    else w.cooldown = ((w.recharge + Math.floor(simRandom() * (w.isSteady ? 2 : 11)) / LOGIC_FPS) * u.mods.weaponDelay * this.paceOf(u, w)) / u.bonus.fireRate;
   }
 
   // How much longer a computer pilot waits between two shots than its craft has to.
@@ -8538,7 +8555,7 @@ export class World {
       }
       if (target?.isSquad) target = this.nearestOf(target, fighter);
       if (!target || target.dead || !this.canBear(fighter, hardpoint, target)) continue;
-      if (!hardpoint.pulsesLeft && this.holdMissile?.(fighter, hardpoint, target)) continue;
+      if (!hardpoint.pulsesLeft && this.holdShot?.(fighter, hardpoint, target)) continue;
       hardpoint.target = target;
       hardpoint.targetHp = fighter.squad?.target === target && fighter.squad.aimHp?.alive ? fighter.squad.aimHp : null;
       // Check the predicted impact point against the firing bone on every pulse.

@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { cockpitFor } from './cockpitfiles.js';
 import { FIGHTER } from './spaceshooter.js';
+import { isTorpedo } from './repairships.js';
 import { isDecor } from './spacefleet.js';
 
 const { LOCK, intercept } = FIGHTER;
@@ -57,14 +58,18 @@ function targetState(shooter, book) {
   };
 }
 
-function weaponState({ gun2, ammo, ammoMax, lockT, locked }) {
+function weaponState(shooter) {
+  const { gun2, ammo, ammoMax, lockT, locked, control, repairShips } = shooter;
   const [weapon] = gun2;
   if (!weapon) return undefined;
   return {
     Kind: weapon.bomb ? 'Bomb' : weapon.homing ? 'Missile' : 'Rocket',
-    Needs_Lock: !!weapon.homing,
+    Is_Torpedo: isTorpedo(weapon.proj),
+    Needs_Lock: !!weapon.homing && shooter.needsLock(weapon),
     Left: Math.floor(ammo),
     Most: ammoMax,
+    Reloads: control.Missile_Reload > 0,
+    Can_Rearm: repairShips.canRearm,
     Range: weapon.range * (weapon.homing ? LOCK.reach : 1),
     Lock: locked ? 1 : Math.min(0.99, share(lockT, LOCK.time))
   };

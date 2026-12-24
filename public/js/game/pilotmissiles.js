@@ -12,6 +12,9 @@ export class PilotMissiles {
   constructor(pilots) {
     this.pilots = pilots;
     this.readyAt = new WeakMap();
+    this.haveFired = new WeakSet();
+    this.lastAt = new WeakMap(); // when the last missile left for a craft
+    this.inFlight = { time: -1, at: new Map() };
   }
 
   // Asked when a gun could fire at a target.
@@ -20,15 +23,53 @@ export class PilotMissiles {
       level = craft.pilot ? null : this.pilots.levelOf(craft);
     if (!level || !isMissileGun(weapon)) return false;
     if (!this.readyAt.has(craft)) this.readyAt.set(craft, this.firstAt(craft, level));
+    if (this.haveFired.delete(craft)) this.readyAt.set(craft, world.time + Math.random() * level.Missile_Pause_Random);
     if (world.time < this.readyAt.get(craft) || this.isNear(craft, weapon, target, level)) return true;
-    const atCraft = !!target.isFighter,
-      bomber = !!craft.squad?.isBomber;
+    const atCraft = !!target.isFighter;
+    if (atCraft && this.isChased(craft, target, level)) return true;
+    const       bomber = !!craft.squad?.isBomber;
     if (atCraft && Math.random() >= this.chance(craft, bomber, level)) {
       this.readyAt.set(craft, world.time + (bomber ? BOMBER_AGAIN : AGAIN));
       return true;
     }
     craft.fstate.missileDelay = level.Missile_Pause * (bomber && atCraft ? level.Bomber_Missile_Pause : 1);
     return false;
+  }
+
+  // Whether enough missiles are after a craft already.
+  isChased(craft, target, level) {
+    const person = this.pilots.isPerson(target),
+      most = person ? level.Missiles_On_Person : level.Missiles_On_Craft,
+      gap = person ? level.Missile_Gap_On_Person : level.Missile_Gap_On_Craft;
+    if (gap && this.pilots.world.time - (this.lastAt.get(target) ?? -Infinity) < gap) return true;
+    return most > 0 && this.missilesAfter(target, craft.player?.team) >= most;
+  }
+
+  missilesAfter(target, team) {
+    const { world } = this.pilots,
+      { inFlight } = this;
+    if (inFlight.time !== world.time) {
+      inFlight.time = world.time;
+      inFlight.at.clear();
+      for (const shot of world.projectiles) {
+        const mark = shot.sight?.firedAt || shot.target;
+        if (shot.dead || !shot.missile || !mark) continue;
+        const teams = inFlight.at.get(mark) || [];
+        teams.push(shot.team);
+        inFlight.at.set(mark, teams);
+      }
+    }
+    const teams = inFlight.at.get(target);
+    return teams ? teams.filter(other => other === team).length : 0;
+  }
+
+  // The random part of its wait begins once the launcher is ready again.
+  fired(craft, target) {
+    if (target?.isFighter) {
+      this.lastAt.set(target, this.pilots.world.time);
+      this.inFlight.time = -1; // others who fire in the same step count it
+    }
+    if (this.pilots.levelOf(craft)?.Missile_Pause_Random) this.haveFired.add(craft);
   }
 
   // Counted from when the pilot came into the battle.

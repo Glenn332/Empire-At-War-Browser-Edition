@@ -113,6 +113,7 @@ export class Shot {
     this.homing = made.homing;
     this.turn = made.turn;
     this.scan = made.scan;
+    this.sight = made.sight || null; // what a missile can follow (missilesights.js)
     this.width = made.width;
     this.length = made.length;
     this.fx = made.fx;

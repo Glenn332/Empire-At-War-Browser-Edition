@@ -44,6 +44,7 @@ const MOST = 64;
 // the looks of the shots in a battle in the distance (SHOT_STYLES in distantbattle.js)
 export const DISTANT_SHOTS = ['Lasers', 'Shells', 'Plasma'];
 const DISTANT_DEPTH = 8;
+const MOST_FIRES = 200;
 const SHOTS_DEPTH = 8;
 
 const textOf = value => String(value ?? '').slice(0, LONGEST);
@@ -67,6 +68,8 @@ export class ControlScreens {
     // the camera places of the script by name, and those behind the deploy screen, or null (sceneshots.js)
     this.views = {};
     this.backdrop = null;
+    // how much of a ship burns by its number, where the script says so (hullfires.js)
+    this.fires = {};
     // the texts, bars and marks of the script (modehud.js), for a player who joins later
     this.hud = [];
     // grows with every change, for the pages that draw this or send it on
@@ -128,7 +131,7 @@ export class ControlScreens {
   }
 
   netRows() {
-    return { L: this.labels, T: this.tips, S: this.sections, K: this.kinds, H: [...this.hidden], D: this.distant, V: this.views, B: this.backdrop };
+    return { L: this.labels, T: this.tips, S: this.sections, K: this.kinds, H: [...this.hidden], D: this.distant, V: this.views, B: this.backdrop, F: this.fires };
   }
 
   takeNet(rows) {
@@ -144,6 +147,7 @@ export class ControlScreens {
     if (JSON.stringify(distant) !== JSON.stringify(this.distant)) this.distant = distant;
     this.views = viewsOf(rows.V);
     this.backdrop = backdropOf(rows.B);
+    this.fires = Object.fromEntries(Object.entries(rows.F && typeof rows.F === 'object' ? rows.F : {}).slice(0, MOST_FIRES).filter(([id, amount]) => /^\d+$/.test(id) && Number.isFinite(amount)).map(([id, amount]) => [id, Math.min(1, Math.max(0, amount))]));
     this.version++;
   }
 }

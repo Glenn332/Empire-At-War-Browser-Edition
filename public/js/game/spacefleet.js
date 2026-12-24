@@ -4,6 +4,7 @@ import { Hangar, unitTypeOf, Walker, crewOf, Launcher } from './hangar.js';
 import { autoCombatant } from './galacticautoresolve.js';
 import { reserveCombatants, skirmishWinner } from './battlefrontresolve.js';
 import { controlRulesOf } from './controlrules.js';
+import { fitCraft } from './craftfit.js';
 import { NO_RULES } from './forcerules.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -236,6 +237,7 @@ export class SpaceDirector {
     this.arrivals = new Map();
     this.sides = null;
     this.paced = new WeakSet();
+    this.fittedVersion = 0; // of the craft numbers of the mode
     this.baseTurn = new WeakMap();
     this.baseSpeed = new WeakMap();
     this.speedK = this.speedSetting();
@@ -640,6 +642,7 @@ export class SpaceDirector {
   }
 
   pace() {
+    this.fitLate();
     for (const u of this.w.units) {
       if (this.paced.has(u)) continue;
       this.paced.add(u);
@@ -647,9 +650,12 @@ export class SpaceDirector {
         if (u.targetableUnit && !u.dead && isDecor(u)) u.targetableUnit = false;
         continue;
       }
-      this.baseTurn.set(u, u.turnRate);
+      const numbers = this.w.controlRules?.craft.of(u),
+        fit = numbers && fitCraft(u, numbers);
+      if (fit) this.givePace(u, fit);
+      this.baseTurn.set(u, fit?.turn ? fit.turn / PACE.pilot : u.turnRate);
       this.payCarrier(u);
-      this.armour(u);
+      if (!numbers?.Hull) this.armour(u);
       if (u.fstate) {
         const k = clamp((this.s && this.s.cfg ? this.s.cfg.skill ?? 0.5 : 0.5), 0, 1),
           ace = SKILL.ace[0] + (SKILL.ace[1] - SKILL.ace[0]) * k,
@@ -667,6 +673,40 @@ export class SpaceDirector {
       const q = u.squad;
       if (q) q.speed = Math.min(...q.fighters.map(f => f.maxSpeed));
     }
+  }
+
+  // Craft that were here before the numbers of their mode were: on the page of a joined player those come by message.
+  fitLate() {
+    const known = this.w.controlRules?.craft;
+    if (!known || known.version === this.fittedVersion) return;
+    this.fittedVersion = known.version;
+    for (const craft of this.w.units) {
+      const numbers = craft.isFighter && !craft.numbers && this.paced.has(craft) ? known.of(craft) : null;
+      if (!numbers) continue;
+      const { speed, turn } = fitCraft(craft, numbers),
+        base = this.baseSpeed.get(craft);
+      if (speed && base?.max > 0) {
+        const change = speed / PACE.speed / base.max;
+        base.max *= change;
+        base.min *= change;
+        craft.maxSpeed = base.max * PACE.speed * this.speedK;
+        craft.minSpeed = base.min * PACE.speed * this.speedK;
+      }
+      if (turn) {
+        this.baseTurn.set(craft, turn / PACE.pilot);
+        craft.turnRate = turn;
+      }
+    }
+  }
+
+  // The speed and turning a mode gave a craft are those it flies with in the end.
+  givePace(u, { speed, turn }) {
+    if (speed && u.maxSpeed > 0) {
+      const change = speed / PACE.speed / u.maxSpeed;
+      u.maxSpeed *= change;
+      u.minSpeed *= change;
+    }
+    if (turn) u.turnRate = turn / PACE.turn;
   }
 
   // The Fighter speed setting (1 = our pace) scales every fighter's top and minimum speed, at once for those

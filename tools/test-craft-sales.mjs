@@ -17,7 +17,7 @@ const teams = [{ id: 0 }, { id: 1 }],
   players = teams.map((team, id) => ({ id, team })),
   world = { time: 10, made: [], spawn(type, player, x, y) { const craft = { id: 100 + this.made.length, type, player, x, y, z: 0, dead: false, hyper: {}, sizeClass: 'FIGHTER' }; this.made.push(craft); return craft; } };
 const pageFor = human => {
-  const shooter = { world, game: { human }, state: 'deploy', score: { points: 0 }, control: { Arrival_Protection: 4, Assist_Time: 5 }, taken: [], lastBy: new WeakMap(), controlRules: { pointsOfClass: () => 80, assistPoints: points => points >> 1 }, take(craft) { this.taken.push(craft); this.state = 'fly'; } };
+  const shooter = { world, game: { human }, state: 'deploy', score: { points: 0 }, control: { Arrival_Protection: 4, Assist_Time: 5 }, taken: [], lastBy: new WeakMap(), controlRules: { pointsFor: () => 80, assistPoints: points => points >> 1 }, take(craft) { this.taken.push(craft); this.state = 'fly'; } };
   shooter.director = { arrivals: new Map(teams.map(team => [team, { x: 5, y: 6 }])), arrivalOf: () => ({ x: 5, y: 6, h: 0, z: 300 }), liftTo(craft, z) { craft.z = z; } };
   shooter.offers = new CraftOffers(shooter);
   shooter.game.spaceShooter = shooter;

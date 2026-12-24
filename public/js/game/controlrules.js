@@ -3,6 +3,9 @@
 // script sets it (the Lua object Control) and the battle only reads the finished values, so a frame costs no Lua. Only
 // the host of a multiplayer battle runs the script; the other pages get the same rows over the network.
 
+import { db } from '../gamedata.js';
+import { CraftNumbers, ownNumbersOf } from './craftnumbers.js';
+
 // Every rule as [what holds when no script sets it, least, most]. Times are seconds, shares are of 1.
 export const RULES = {
   Respawn_Delay: [5, 0, 600],
@@ -47,10 +50,24 @@ export const RULES = {
   // a hit this many seconds before the loss of its target is an assist, worth these points (0: half of the kill's)
   Assist_Time: [5, 0, 60],
   Assist_Points: [0, 0, 10000],
+  // a point for so much damage to ships and stations; 0: none
+  Damage_Per_Point: [0, 0, 100000],
   // 1: missiles and torpedoes of craft can be fired at anything, also at what the game's files keep them from
   Free_Missiles: [0, 0, 1],
+  // missiles of craft that see only so many degrees to each side of their nose (missilesights.js), with how fast they turn,
+  // in degrees a second, and fly; torpedoes only at craft. 0: they home and fly as in the game
+  Missile_Cone: [0, 0, 180],
+  Missile_Turning: [24, 1, 720],
+  Missile_Speed: [0, 0, 5000],
+  Torpedo_Cone: [0, 0, 180],
+  Torpedo_Turning: [38, 1, 720],
+  Torpedo_Speed: [0, 0, 5000],
   // the most seconds an ion hit stops the engines of a craft or slows it, whatever the game says
   Longest_Engine_Cut: [600, 0, 600],
+  // seconds without a hit until the shield of a craft fills again
+  Shield_Pause: [0, 0, 600],
+  // how fast the missiles of a craft come back while it flies, against the usual; 0: only a ship that rearms brings them
+  Missile_Reload: [1, 0, 20],
   // 0: a pilot hears no sound when the own shots hit or destroy something
   Hit_Sounds: [1, 0, 1],
   Boost_Speed: [1.75, 1, 3],
@@ -105,15 +122,17 @@ export const RULES = {
 };
 export const POINTS = {
   Soldier: 100, Vehicle: 250, Capture: 200,
-  Fighter: 100, Bomber: 120, Transport: 150, Corvette: 300, Frigate: 600, Capital: 1200, Super: 3000, Structure: 800, Hardpoint: 0
+  Fighter: 100, Bomber: 120, Transport: 150, Corvette: 300, Frigate: 600, Capital: 1200, Super: 3000, Structure: 800, Hardpoint: 0,
+  Hero: 0 // 0: as others of its size
 };
 // What a person can take over: units picked on the map, the driver's seat and the guns of a vehicle or ship, a building
 // to fire from, and craft and warships in space. Ship_Hangar is landing inside a ship and Boarding going further in.
 export const SEATS = ['Take_Over', 'Vehicle', 'Gunner', 'Building', 'Fighter', 'Warship', 'Ship_Hangar', 'Boarding'];
 export const MOST_POINTS = 10000;
 // What a ship that repairs does (repairships.js), as [when the script leaves it out, least, most]: how near its hull a
-// craft has to be, how long without a hit, and the shares of hull and shield and the missiles it gets back each second.
-export const REPAIRS = { Range: [300, 0, 20000], Delay: [5, 0, 600], Hull: [0.1, 0, 10], Shield: [0.1, 0, 10], Weapon: [0, 0, 100] };
+// craft has to be, how long without a hit, and the shares of hull and shield and the missiles it gets back each second
+// (Missile: those that are no torpedoes or bombs; below 0 as many as Weapon).
+export const REPAIRS = { Range: [300, 0, 20000], Delay: [5, 0, 600], Hull: [0.1, 0, 10], Shield: [0.1, 0, 10], Weapon: [0, 0, 100], Missile: [-1, -1, 100] };
 const MOST_REPAIR_SHIPS = 64;
 const MOST_PILOT_NAMES = 64;
 const MOST_SECTORS = 100;
@@ -147,6 +166,10 @@ export class ControlRules {
     this.flyers = new WeakMap();
     // the parts of the battle the pairs of a player's pilots keep to: { places, reach } (pilotsectors.js)
     this.sectors = new Map();
+    // seconds until the next craft for the people of one player's side, by player; others follow Respawn_Delay
+    this.waits = new Map();
+    // hull, speed, guns and more of types of craft, instead of their game's
+    this.craft = new CraftNumbers();
     // craft that are nobody on the scoreboard
     this.unlisted = new WeakSet();
     // what the computer pilots of a player are called on the scoreboard (scoretally.js); only where the battle runs
@@ -182,6 +205,11 @@ export class ControlRules {
     return this.points[name.charAt(0) + name.slice(1).toLowerCase()] ?? this.points.Fighter;
   }
 
+  // The points for destroying a unit; a mode can give one number for every hero.
+  pointsFor(unit) {
+    return unit.worth || (this.points.Hero && unit.type?.bool('Is_Named_Hero') && this.points.Hero) || this.pointsOfClass(unit.sizeClass);
+  }
+
   // What an assist is worth when the kill brings these points.
   assistPoints(points) {
     return this.values.Assist_Points || points >> 1;
@@ -205,6 +233,21 @@ export class ControlRules {
   setPilot(craft, values) {
     if (values) this.flyers.set(craft, values);
     else this.flyers.delete(craft);
+  }
+
+  setRespawnDelay(player, seconds) {
+    if (seconds === null) this.waits.delete(player);
+    else this.waits.set(player, Math.min(RULES.Respawn_Delay[2], Math.max(0, seconds)));
+    this.version++;
+  }
+
+  respawnDelayOf(player) {
+    return this.waits.get(player) ?? this.values.Respawn_Delay;
+  }
+
+  setCraft(type, values) {
+    this.craft.set(type, values);
+    this.version++;
   }
 
   setPilotNames(player, names) {
@@ -243,7 +286,7 @@ export class ControlRules {
   }
 
   netRows() {
-    return { V: this.values, P: this.points, X: [...this.closed], R: [...this.repairs] };
+    return { V: this.values, P: this.points, X: [...this.closed], R: [...this.repairs], N: this.craft.netRows(), W: [...this.waits] };
   }
 
   takeNet(rows) {
@@ -254,6 +297,8 @@ export class ControlRules {
     this.points = numbers(POINTS, rows.P, () => [0, MOST_POINTS]);
     this.closed = new Set(Array.isArray(rows.X) ? rows.X.filter(seat => SEATS.includes(seat)) : []);
     this.repairs = new Map((Array.isArray(rows.R) ? rows.R : []).filter(row => Array.isArray(row) && Number.isInteger(row[0])).slice(0, MOST_REPAIR_SHIPS).map(([id, values]) => [id, repairsFrom(values)]));
+    this.craft.takeNet(rows.N);
+    this.waits = new Map((Array.isArray(rows.W) ? rows.W : []).filter(row => Array.isArray(row) && Number.isInteger(row[0]) && Number.isFinite(row[1])).slice(0, 16));
     this.version++;
   }
 }
@@ -274,6 +319,32 @@ function played({ land, game }) {
   return craft.filter(entity => entity && !entity.dead).map(entity => [entity, entity.player.id]);
 }
 
+const NO_TALLY = { pilotsOf: () => [], spend: () => false, totalOf: () => ({ points: 0, kills: 0, deaths: 0 }) };
+
+function playerId(player) {
+  if (!player?.__player) throw new Error('This needs a player of the battle');
+  return player.__player.id;
+}
+
+function tallyOf({ game }, player) {
+  playerId(player);
+  return game.spaceShooter?.scoreScreen?.tally || NO_TALLY;
+}
+
+function craftTypeOf(scripts, type, call) {
+  const known = type?.__type || db.type(String(type ?? ''));
+  if (!known) throw new Error(`${call}: there is no type ${type}`);
+  return known;
+}
+
+// The host of a multiplayer battle begins alone; the others come in as their pages are ready.
+function loadingPlayers({ setup, spaceShooter }) {
+  if (setup?.shooterNet?.role !== 'host') return 0;
+  const { peers, gone } = spaceShooter?.net || {},
+    awaited = new Set((setup.players || []).flatMap(player => [...(player.human ? [player.peer] : []), ...(player.peers || [])]).filter(peer => peer));
+  return [...awaited].filter(peer => !peers?.has(peer) && !gone?.has(peer)).length;
+}
+
 // The Lua object Control, for a mode with <Direct_Control>.
 export function controlObject(scripts) {
   const rules = () => {
@@ -291,7 +362,7 @@ export function controlObject(scripts) {
     Set_Points: (kind, points) => rules().setPoints(kind, points),
     // whether people may take over such a seat or unit
     Allow: (seat, on) => rules().allow(seat, on !== false),
-    // a ship that repairs and rearms the pilots near it: { Range, Delay, Hull, Shield, Weapon }, or false to stop
+    // a ship that repairs and rearms the pilots near it: { Range, Delay, Hull, Shield, Weapon, Missile }, or false to stop
     Set_Repairs: (ship, values) => {
       const number = ship?.__entity?.id;
       if (!Number.isInteger(number)) throw new Error('Control.Set_Repairs needs a ship of this battle');
@@ -308,11 +379,28 @@ export function controlObject(scripts) {
       const list = Object.values(places || {}).map(({ X, Y, Z }) => ({ x: numberFor('X', X), y: numberFor('Y', Y), z: Number.isFinite(Z) ? Z : 0 }));
       rules().setSectors(player.__player.id, list, Number.isFinite(reach) ? reach : SECTOR_REACH);
     },
+    // the hull, speed, guns and more of a type of craft or squadron: { Hull, Shield, Speed, ... }, or false for its game's
+    Set_Craft: (type, values) => rules().setCraft(craftTypeOf(scripts, type, 'Control.Set_Craft').name, values && typeof values === 'object' ? values : null),
+    Get_Craft: type => {
+      const known = craftTypeOf(scripts, type, 'Control.Get_Craft');
+      return { ...ownNumbersOf(known), ...rules().craft.ofType(known) };
+    },
     // the computer pilots of a player on the scoreboard: as many as there are names
     Set_Pilot_Names: (player, names) => {
       if (!player?.__player) throw new Error('Control.Set_Pilot_Names needs a player of this battle');
       rules().setPilotNames(player.__player.id, Object.values(names || {}));
     },
+    // those pilots, with the points each has earned and not spent: a list of { Name, Points, Crafts }
+    Get_Pilots: player => tallyOf(scripts, player).pilotsOf(player.__player.team).map(({ name, points, crafts }) => ({ Name: name, Points: points, Crafts: crafts })),
+    // takes points from one of them by the number in that list; whether it had so many
+    Spend_Points: (player, number, points) => tallyOf(scripts, player).spend(player.__player.team, numberFor('Control.Spend_Points', number) - 1, Math.max(0, numberFor('Control.Spend_Points', points))),
+    // what everybody on a side has done so far: { Points, Kills, Deaths }
+    Get_Score: player => {
+      const { points, kills, deaths } = tallyOf(scripts, player).totalOf(player.__player.team);
+      return { Points: points, Kills: kills, Deaths: deaths };
+    },
+    // how long the people of one player wait for their next craft; nil: as Respawn_Delay says
+    Set_Respawn_Delay: (player, seconds) => rules().setRespawnDelay(playerId(player), seconds === undefined || seconds === null ? null : numberFor('Control.Set_Respawn_Delay', seconds)),
     // the same for one squadron: { Level, Is_Passive, Around, Radius, Speed }, or false for the level of its side again
     Set_Pilot: (squadron, values) => {
       const craft = squadron?.__entity;
@@ -321,6 +409,8 @@ export function controlObject(scripts) {
         level = Level === undefined ? rules().pilots.get(craft.player.id) : String(Level).toUpperCase();
       rules().setPilot(craft, values === false ? null : { level, passive: Is_Passive === true, around: Around?.__entity || (Around ? scripts.at(Around) : { x: craft.x, y: craft.y, z: 0 }), radius: within(Number.isFinite(Radius) ? Radius : 500, 100, 5000), speed: within(Number.isFinite(Speed) ? Speed : 1, 0.2, 2) });
     },
+    // how many of the people in the game are not in the battle yet, because their pages are still loading
+    Get_Loading_Players: () => loadingPlayers(scripts.game),
     // the units people play now, of one player or of all
     Get_Units: player =>
       played(scripts)

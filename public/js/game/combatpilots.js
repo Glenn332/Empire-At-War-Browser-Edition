@@ -4,8 +4,10 @@
 // the battle runs, so on the host for the players who joined.
 import { ahead, canFight, distance, PilotSenses } from './pilotsenses.js';
 import { Evasion } from './pilotevasion.js';
+import { PilotHeat } from './pilotheat.js';
 import { PilotMissiles } from './pilotmissiles.js';
 import { PilotSectors } from './pilotsectors.js';
+import { isMissileGun } from './sim.js';
 
 const LOOK_EVERY = 0.22;
 const TAKE_WITHIN = 1150;
@@ -116,6 +118,7 @@ export class CombatPilots {
     this.crews = shooter.crews;
     this.senses = new PilotSenses(this.world);
     this.missiles = new PilotMissiles(this);
+    this.heat = new PilotHeat(this);
     this.sectors = new PilotSectors(this);
     this.order = { x: 0, y: 0, z: 0, v: 0, k: 1, fire: null };
   }
@@ -148,9 +151,15 @@ export class CombatPilots {
     return !!mind && (mind.evasion.flying || (canFight(craft, mind.target) && distance(craft, mind.target) < TAKE_WITHIN));
   }
 
-  // Whether a craft that could fire this gun now keeps its missile (pilotmissiles.js).
-  holdsMissile(craft, weapon, target) {
-    return this.missiles.holds(craft, weapon, target);
+  // Whether a craft that could fire this gun now keeps its missile (pilotmissiles.js) or lets its guns cool (pilotheat.js).
+  holdsShot(craft, weapon, target) {
+    return isMissileGun(weapon) ? this.missiles.holds(craft, weapon, target) : this.heat.holds(craft);
+  }
+
+  // proj: the shot that just left a craft without a person
+  fired(craft, proj, target) {
+    if (isMissileGun((proj.asGun ??= { proj }))) this.missiles.fired(craft, target);
+    else this.heat.fired(craft);
   }
 
   // Factor for the spread of a craft's shots at a person.

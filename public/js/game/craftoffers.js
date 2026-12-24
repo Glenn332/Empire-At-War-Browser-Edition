@@ -3,10 +3,19 @@
 // always. In a multiplayer battle the host keeps the stock of every side and the account of every player, and the other
 // pages only show them and ask (craftsales.js).
 import { db } from '../gamedata.js';
+import { turretOf } from './autoturrets.js';
 import { unitTypeOf } from './hangar.js';
 
 const ARRIVING_KEEP = 0.5;
 const MOST_MISSILES = 99;
+const MOST_BARS = 6;
+const MOST_NOTES = 6;
+const LONGEST_WORD = 40;
+const listOf = value => (value && typeof value === 'object' ? Object.values(value) : value === undefined || value === null ? [] : [value]);
+const notesOf = notes => listOf(notes).slice(0, MOST_NOTES).map(note => String(note).slice(0, LONGEST_WORD));
+// { Speed = 0.6 }: how full each bar of the briefing is
+const barsOf = bars =>
+  Object.fromEntries(Object.entries(bars && typeof bars === 'object' ? bars : {}).filter(([, share]) => Number.isFinite(share)).slice(0, MOST_BARS).map(([name, share]) => [name.slice(0, LONGEST_WORD), Math.min(1, Math.max(0, share))]));
 const seconds = value => Math.max(0, +value || 0);
 const alive = squad => !!squad && !squad.dead && (!squad.isSquad || squad.fighters.some(fighter => !fighter.dead));
 const leadOf = squad => (squad.isSquad ? squad.fighters[0] : squad);
@@ -25,20 +34,27 @@ function offerOf(row) {
     wait: seconds(row.Wait),
     // how many it carries; 0 for as many as any craft with such weapons
     missiles: Math.min(MOST_MISSILES, Math.max(0, Math.round(+row.Missiles) || 0)),
-    group: String(row.Group || type.name)
+    group: String(row.Group || type.name),
+    // what the deploy screen says about it besides its facts, and the bars the mode wants in place of those
+    notes: notesOf(row.Notes),
+    bars: barsOf(row.Bars),
+    turret: turretOf(row.Turret)
   };
 }
 
+const isOf = (type, offered) => type === offered || type === unitTypeOf(offered);
+
 // How many missiles the pilot of this type of craft gets by what was offered; 0 when no offer says.
-export const missilesOffered = (offers, type) => offers?.find(({ type: offered }) => type === offered || type === unitTypeOf(offered))?.missiles || 0;
+export const missilesOffered = (offers, type) => offers?.find(({ type: offered }) => isOf(type, offered))?.missiles || 0;
 
 // Whether this type of craft is offered in the section for heroes, whatever its own data says it is.
-export const isOfferedHero = (offers, type) => !!offers?.some(({ type: offered, section }) => section === 'HERO' && (type === offered || type === unitTypeOf(offered)));
+export const isOfferedHero = (offers, type) => !!offers?.some(({ type: offered, section }) => section === 'HERO' && isOf(type, offered));
 
 // An offer as the row it was made from, for the page of another player.
 export const rowOf = offer => ({
   Type: offer.type.name, Name: offer.name, Role: offer.kind, Text: offer.text, Section: offer.section, Price: offer.price,
-  Most: offer.most < Infinity ? offer.most : 0, Wait: offer.wait, Group: offer.group, Missiles: offer.missiles
+  Most: offer.most < Infinity ? offer.most : 0, Wait: offer.wait, Group: offer.group, Missiles: offer.missiles,
+  Notes: offer.notes, Bars: offer.bars
 });
 
 // Why a craft cannot be had now ('' when it can), as the deploy screen says it. left: seconds
@@ -181,6 +197,16 @@ export class CraftOffers {
 
   of(team) {
     return this.byTeam.get(team)?.offers || null;
+  }
+
+  get haveTurrets() {
+    for (const { offers } of this.byTeam.values()) if (offers.some(offer => offer.turret)) return true;
+    return false;
+  }
+
+  // The turret of a craft in the battle, or null.
+  turretOf(craft) {
+    return this.of(craft.player.team)?.find(({ type, turret }) => turret && (craft.squad?.type === type || isOf(craft.type, type)))?.turret || null;
   }
 
   get mine() {

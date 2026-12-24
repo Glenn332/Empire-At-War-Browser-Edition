@@ -130,7 +130,7 @@ export class CraftSales {
     const { shooter, net } = this,
       killer = pilotPeer(shooter.lastBy.get(victim)),
       helpers = this.hits.get(victim) || new Map(),
-      points = shooter.controlRules.pointsOfClass(victim.sizeClass);
+      points = shooter.controlRules.pointsFor(victim);
     for (const peer of new Set([killer, ...helpers.keys()])) {
       if (peer === undefined || !net.peers.has(peer) || net.playerOf(peer).team === victim.player.team) continue;
       if (peer === killer) this.account(peer).earned += points;

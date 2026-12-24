@@ -9,6 +9,7 @@ import { boardingObject, consolesFrom, hangarsObject, mixFrom } from './hangarsc
 import { fleetObject } from './fleetscript.js';
 import { frontName, frontsObject } from './frontscript.js';
 import { gameModes, modScripts, settingsOf } from './gamemodes.js';
+import { playerValue } from './settingsview.js';
 import { ordersObject } from './scriptorders.js';
 import { asNumber, ScriptDisplay } from './scriptdisplay.js';
 import { pilotObject } from './pilotscript.js';
@@ -329,6 +330,12 @@ export class ModeHost {
     for (const inst of this.running) this.call(inst, name, ...args);
   }
 
+  // A setting of the battle, or with a player that player's own one.
+  setting(inst, name, player) {
+    const personal = player && settingsOf(inst.mode).find(setting => setting.personal && setting.name === name);
+    return personal ? playerValue(this.scripts.game, player, personal) : inst.settings[name];
+  }
+
   // Sends the page what changed on the screen.
   flush() {
     this.display.flush(this.scripts.game, this.running);
@@ -342,7 +349,7 @@ export class ModeHost {
       __wrap: true,
       __name: 'Battle',
       Get_Name: () => inst.mode.name,
-      Get_Setting: name => inst.settings[String(name)],
+      Get_Setting: (name, player) => this.setting(inst, String(name), playerOf(player)),
       Is_Land: () => !!scripts.land,
       Is_Conquest: () => !!scripts.game.setup?.campaign,
       Is_Defeated: player => this.isDefeated(playerOf(player)),

@@ -30,18 +30,26 @@ function readSteps(text) {
   return values.length > 1 && values.every(Number.isFinite) ? values : null;
 }
 
+const listed = text => (text || '').split(',').map(word => plain(word.trim())).filter(Boolean);
+// The number of a choice, given as that number or as its words.
+const choiceOf = (choices, text) => Math.max(1, choices.findIndex(word => word.toLowerCase() === (text || '').trim().toLowerCase()) + 1 || parseInt(text, 10) || 1);
+
 function readSetting(node, modeId) {
   const name = node.attrs.Name;
   if (!name) return null;
+  // a line the script of the battle fills in with HUD.Set_Value: there is nothing to set
+  if (/^info$/i.test(node.attrs.Type || '')) return { name, mode: modeId, label: plain(node.attrs.Label || name), info: true, text: plain(node.attrs.Text || ''), extraWidth: numberOf(node, 'Extra_Width', 0) };
+  const choices = /^choice$/i.test(node.attrs.Type || '') ? listed(node.attrs.Choices) : [];
   const toggle = /^toggle$/i.test(node.attrs.Type || '');
-  const minimum = numberOf(node, 'Min', 0),
-    maximum = Math.max(minimum + 1e-6, numberOf(node, 'Max', 100)),
-    step = Math.max(1e-6, numberOf(node, 'Step', 1));
+  const minimum = choices.length ? 1 : numberOf(node, 'Min', 0),
+    maximum = choices.length || Math.max(minimum + 1e-6, numberOf(node, 'Max', 100)),
+    step = choices.length ? 1 : Math.max(1e-6, numberOf(node, 'Step', 1));
   return {
     name,
     mode: modeId,
     label: plain(node.attrs.Label || name),
     toggle,
+    choices,
     personal: /^personal$/i.test(node.attrs.Scope || ''),
     // an existing setting of this edition the row changes, by the id of its input
     input: node.attrs.Game_Setting || null,
@@ -55,21 +63,28 @@ function readSetting(node, modeId) {
     random: (node.attrs.Random || '').split(/[\s,]+/).map(parseFloat).filter(Number.isFinite),
     maximumText: node.attrs.Max_Text || '',
     extraWidth: numberOf(node, 'Extra_Width', 0),
-    initial: toggle ? /^(true|yes|1)$/i.test(node.attrs.Default || '') : numberOf(node, 'Default', minimum)
+    initial: toggle ? /^(true|yes|1)$/i.test(node.attrs.Default || '') : choices.length ? Math.min(maximum, choiceOf(choices, node.attrs.Default)) : numberOf(node, 'Default', minimum)
   };
 }
 
-const readPage = (node, modeId) => ({
-  name: plain(node.attrs.Name || modeId),
-  section: plain(node.attrs.Section || ''),
-  groups: node.all('Group').map(group => ({
-    title: plain(group.attrs.Name || ''),
-    settings: group.all('Setting').map(setting => readSetting(setting, modeId)).filter(Boolean)
-  })),
-  notes: node.all('Note').map(note => plain(note.text.trim())).filter(Boolean)
-});
-
 const yes = text => /^\s*(yes|true|1)\s*$/i.test(text || '');
+// Pages with the same Shared name, in the modes of one mod, are one page with one set of values.
+function readPage(node, modeId) {
+  const shared = (node.attrs.Shared || '').trim().toUpperCase(),
+    owner = shared ? 'SHARED-' + shared : modeId;
+  return {
+    name: plain(node.attrs.Name || modeId),
+    section: plain(node.attrs.Section || ''),
+    shared,
+    inPause: yes(node.attrs.Pause_Menu),
+    groups: node.all('Group').map(group => ({
+      title: plain(group.attrs.Name || ''),
+      settings: group.all('Setting').map(setting => readSetting(setting, owner)).filter(Boolean)
+    })),
+    notes: node.all('Note').map(note => plain(note.text.trim())).filter(Boolean)
+  };
+}
+
 const amount = (node, name, fallback, most) => Math.min(most, Math.max(1, Math.floor(numberOf(node, name, fallback))));
 
 // How many units of a kind a side may have: a number, or the value of one of the mode's settings.
@@ -212,9 +227,17 @@ const switchedOn = entry => !entry.embeddedMod || embeddedOn(entry.embeddedMod);
 // The modes the player can choose.
 export const offeredModes = async () => (await gameModes()).filter(switchedOn);
 
+// Scripts of a page read settings every frame, so what is stored is only parsed again when it has changed.
+let storedText = null,
+  storedValues = {};
 function stored() {
   try {
-    return JSON.parse(localStorage.getItem(STORE) || '{}') || {};
+    const text = localStorage.getItem(STORE) || '{}';
+    if (text !== storedText) {
+      storedValues = JSON.parse(text) || {};
+      storedText = text;
+    }
+    return storedValues;
   } catch {
     return {};
   }
@@ -234,7 +257,7 @@ export function storeSetting(setting, value) {
   } catch {}
 }
 
-export const settingsOf = mode => (mode?.pages || []).flatMap(page => page.groups.flatMap(group => group.settings));
+export const settingsOf = mode => (mode?.pages || []).flatMap(page => page.groups.flatMap(group => group.settings)).filter(setting => !setting.info);
 
 // The value of a setting this edition already has, as its row in the Tweaks shows it.
 export function gameSettingValue(setting) {
@@ -330,9 +353,11 @@ export const runningMods = async conquest => (await modScripts()).filter(entry =
 
 // The Tweaks pages of the modes and mod scripts that are on, as the Tweaks screen lays them out.
 export async function modeTweakPages() {
+  const shared = new Map();
   const pages = [...(await offeredModes()), ...(await modScripts()).filter(switchedOn)].flatMap(mode =>
-    mode.pages.map((page, at) => ({
+    mode.pages.filter(page => isFirst(shared, page, mode)).map((page, at) => ({
       ...page,
+      modes: page.shared ? shared.get(page.shared) : [mode.id],
       groups: page.groups.map((group, row) => ({
         title: group.title,
         settings: group.settings.map((setting, column) => tweakRow(setting, [mode.id, at, row, column].join('_')))
@@ -344,7 +369,23 @@ export async function modeTweakPages() {
   return pages.map((page, at) => ({ ...page, section: page.section === (pages[at - 1]?.section || '') ? undefined : page.section }));
 }
 
+// Whether a page is listed: of those that are shared only the first is. Notes the modes each of them belongs to.
+function isFirst(shared, page, mode) {
+  if (!page.shared) return true;
+  const known = shared.get(page.shared);
+  if (known) known.push(mode.id);
+  else shared.set(page.shared, [mode.id]);
+  return !known;
+}
+
+// The page the pause menu of a battle has a button for: that of a mode or mod script that runs in it.
+export async function pausePage(setup) {
+  const running = new Set([...(await withControlRules(setup)), ...(setup.modes || []), ...(setup.modScripts || [])].map(entry => entry.id));
+  return (await modeTweakPages()).find(page => page.inPause && page.modes.some(id => running.has(id))) || null;
+}
+
 function tweakRow(setting, key) {
+  if (setting.info) return { id: 'IDC_TWEAK_MODE_' + key, label: setting.label, info: setting, extraWidth: setting.extraWidth };
   const row = { id: 'IDC_TWEAK_MODE_' + key, label: setting.label, ...(setting.input ? { input: setting.input } : { setting }) };
   if (setting.toggle) return row;
   return {
@@ -357,6 +398,7 @@ function tweakRow(setting, key) {
 
 const trimmed = number => String(Math.round(number * 100) / 100);
 export function settingText(setting, value) {
+  if (setting.choices?.length) return setting.choices[value - 1] || '';
   if (setting.zeroText && value === 0) return setting.zeroText;
   if (setting.maximumText && value === setting.maximum) return setting.maximumText;
   switch (setting.format.toLowerCase()) {

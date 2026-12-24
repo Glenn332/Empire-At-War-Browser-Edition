@@ -31,10 +31,12 @@ import { battlefrontResolveAllowed, refusalText } from './battlefrontresolve.js'
 import { GunHeat } from './gunheat.js';
 import { AlternateFire, isIonGun } from './alternatefire.js';
 import { ORDERS, WingOrders } from './wingorders.js';
-import { RepairShips } from './repairships.js';
+import { RepairShips, isTorpedo } from './repairships.js';
+import { AutoTurrets } from './autoturrets.js';
 import { FlightFeel } from './flightfeel.js';
 import { FlightScenes } from './flightscene.js';
 import { ComputerCrashes, crashShare, surfaceAt } from './crashes.js';
+import { setHit } from './craftfit.js';
 import { Crews } from './crews.js';
 
 const DEG = Math.PI / 180;
@@ -753,6 +755,9 @@ export class SpaceShooter {
     this.alternate = new AlternateFire(this);
     this.wingOrders = new WingOrders(this);
     this.repairShips = new RepairShips(this);
+    this.autoTurrets = new AutoTurrets(this);
+    // what a HUD of a mod's own says the pilot likes (flighthud.js)
+    this.liking = { stick: 0, hits: 1 };
     this.feel = new FlightFeel(this);
     this.scenes = new FlightScenes(this);
     this.levelling = false;
@@ -898,7 +903,7 @@ export class SpaceShooter {
   }
 
   get respawnDelayMs() {
-    return this.control.Respawn_Delay * 1000;
+    return this.controlRules.respawnDelayOf(this.game.human?.id) * 1000;
   }
 
   get flying() {
@@ -920,6 +925,11 @@ export class SpaceShooter {
     this.ownKill = own.call(w, 'kill') ? kill : null;
     const hit = (t, amount, o) => {
       const from = o && o.from;
+      if (this.scoreScreen?.tally && this.control.Damage_Per_Point && from?.isFighter && !t.isFighter && !t.dead && t.player.id >= 0 && from.player.team !== t.player.team) return this.wearShip(t, amount, o, strike);
+      return strike(t, amount, o);
+    };
+    const strike = (t, amount, o) => {
+      const from = o && o.from;
       if (from) this.lastBy.set(t, from);
       if (from) this.scoreScreen?.tally?.hit(t, from);
       if (from?.harm) amount *= harmTo(t, from);
@@ -930,12 +940,14 @@ export class SpaceShooter {
         else amount = Math.min(amount, spare + (t.shield || 0));
       }
       if (!(t.isFighter && from && from.isFighter && from.mods)) return dmg.call(w, t, amount, o);
+      const set = from.numbers && setHit(from, amount, o);
+      if (set) ({ amount, options: o } = set);
       const flip = from.mods.diminish !== false;
       if (flip) from.mods.diminish = false;
       const bare = this.leastHullHit(t, from, o),
         hull = t.health;
       try {
-        const armor = dmg.call(w, t, amount * (t === this.me || (t.pilot && t.pilot.isRemote) ? this.control.Dogfight_Damage_Taken : from === this.me || from.pilot ? DOGFIGHT : DOGFIGHT * this.control.Computer_Dogfight_Damage), o);
+        const armor = dmg.call(w, t, amount * this.dogfightHarm(t, from, !!set), o);
         const missing = bare * t.maxHealth - (hull - t.health);
         if (bare && !t.dead && hull > t.health && missing > 0) dmg.call(w, t, missing, { ...o, damageType: 'Damage_Default', proj: null, quiet: true });
         return armor;
@@ -968,13 +980,14 @@ export class SpaceShooter {
       return r;
     };
     w.evade = (u, top) => (this.combatPilots?.flies(u) ? this.combatPilots.steer(u, top) : this.evade(u, top));
-    w.holdMissile = (u, weapon, target) => !!this.combatPilots?.holdsMissile(u, weapon, target);
+    w.holdShot = (u, weapon, target) => !!this.combatPilots?.holdsShot(u, weapon, target);
     w.overDeck = u => u === this.me && this.kind === 'ship';
     const launch = w.launch;
     this.ownLaunch = own.call(w, 'launch') ? launch : null;
     w.launch = (proj, shooter, target, ...rest) => {
       const r = launch.call(w, proj, shooter, target, ...rest);
       const me = this.me;
+      if (r && this.combatPilots && shooter?.isFighter && shooter !== me && !shooter.pilot) this.combatPilots.fired(shooter, proj, target);
       if (r && me && target === me && shooter && shooter.isFighter && shooter !== me && shooter.player.team !== me.player.team) return this.enemyShot(shooter, me);
       return r;
     };
@@ -1003,6 +1016,22 @@ export class SpaceShooter {
       if (was && u.dead) this.died(u);
       return r;
     };
+  }
+
+  // A hit on a ship by somebody who earns points for what it takes off.
+  wearShip(ship, amount, options, strike) {
+    const before = ship.health + (ship.shield || 0),
+      armor = strike(ship, amount, options),
+      taken = before - ship.health - (ship.shield || 0);
+    if (taken > 0) this.scoreScreen.tally.shipHurt(options.from, taken);
+    return armor;
+  }
+
+  // Factor for what a craft does to another. isSet: its shots do what the mode says
+  dogfightHarm(target, from, isSet) {
+    if (target === this.me || target.pilot?.isRemote) return isSet ? 1 : this.control.Dogfight_Damage_Taken;
+    const usual = isSet ? 1 : DOGFIGHT;
+    return from === this.me || from.pilot ? usual : usual * this.control.Computer_Dogfight_Damage;
   }
 
   // What a blaster takes at least from the hull of a craft whose shields are down, as a share of it (Least_Hull_Hit).
@@ -1053,6 +1082,7 @@ export class SpaceShooter {
     if (this.ownLaunch) w.launch = this.ownLaunch;
     else delete w.launch;
     w.evade = null;
+    w.holdShot = null;
     w.overDeck = null;
   }
 
@@ -1458,7 +1488,7 @@ export class SpaceShooter {
     } catch {}
   }
 
-  tone(kind) {
+  tone(kind, loud = 1) {
     const A = this.game.audio,
       ctx = A && A.ctx;
     if (!ctx || !A.master) return;
@@ -1470,7 +1500,7 @@ export class SpaceShooter {
       o.frequency.setValueAtTime(f, t + at);
       if (f2 !== f) o.frequency.exponentialRampToValueAtTime(f2, t + at + d);
       a.gain.setValueAtTime(0.0001, t + at);
-      a.gain.exponentialRampToValueAtTime(g, t + at + 0.006);
+      a.gain.exponentialRampToValueAtTime(g * loud, t + at + 0.006);
       a.gain.exponentialRampToValueAtTime(0.0001, t + at + d);
       o.connect(a);
       a.connect(A.master);
@@ -3165,7 +3195,7 @@ export class SpaceShooter {
       const proj = w.proj,
         prim = !isMissile(proj);
       if (prim && w !== u.weapon) continue;
-      const cycle = Math.max(0.12, w.recharge + (w.pulses - 1) * w.pulseDelay);
+      const cycle = Math.max(w.isSteady ? 0.03 : 0.12, w.recharge + (w.pulses - 1) * w.pulseDelay);
       add({
         w,
         hp: null,
@@ -3177,7 +3207,7 @@ export class SpaceShooter {
         range: w.range || proj.num('Projectile_Max_Flight_Distance', 800),
         damage: w.damage,
         damageType: w.damageType,
-        every: prim ? cycle / w.pulses / RAPID : Math.max(2, w.recharge),
+        every: prim ? cycle / w.pulses / this.rapid : w.isSteady ? w.recharge : Math.max(2, w.recharge),
         cd: 0,
         sfx: fireSound(u.type, proj),
         mi: 0
@@ -3187,7 +3217,7 @@ export class SpaceShooter {
       if (!hp.isWeapon || !hp.proj) continue;
       const proj = hp.proj,
         prim = !isMissile(proj);
-      const cycle = Math.max(0.12, (hp.rechargeMin + hp.rechargeMax) / 2 + (hp.pulses - 1) * hp.pulseDelay);
+      const cycle = Math.max(hp.isSteady ? 0.03 : 0.12, (hp.rechargeMin + hp.rechargeMax) / 2 + (hp.pulses - 1) * hp.pulseDelay);
       add({
         w: null,
         hp,
@@ -3199,7 +3229,7 @@ export class SpaceShooter {
         range: hp.range || proj.num('Projectile_Max_Flight_Distance', 800),
         damage: hp.projDamage,
         damageType: hp.damageType,
-        every: prim ? cycle / hp.pulses / RAPID : Math.max(2, cycle / hp.pulses),
+        every: prim ? (cycle * (hp.isSteady ? u.linked : 1)) / hp.pulses / this.rapid : hp.isSteady ? cycle : Math.max(2, cycle / hp.pulses),
         cd: 0,
         sfx: hp.fireSfx || fireSound(u.type, proj),
         mi: 0
@@ -3217,7 +3247,7 @@ export class SpaceShooter {
     }
     this.guns = [...groups.values()];
     for (const G of this.guns) G.every /= G.src.length;
-    this.ammoMax = this.gun2.length ? missilesOffered(this.offers.mine, u.type) || missilesOf(this.gun2.some(g => g.bomb)) : 0;
+    this.ammoMax = this.gun2.length ? u.numbers?.Missiles || missilesOffered(this.offers.mine, u.type) || missilesOf(this.gun2.some(g => g.bomb)) : 0;
     this.ammo = this.ammoMax;
     this.ammoT = 0;
     let rate = 0;
@@ -3263,6 +3293,11 @@ export class SpaceShooter {
     if (this.energyWait <= 0) this.energy = Math.min(1, this.energy + ENERGY.fill * dt * (0.4 + 0.6 * this.kW));
   }
 
+  emptyWord() {
+    if (this.control.Missile_Reload > 0) return 'Reloading';
+    return this.repairShips.canRearm ? 'Empty: rearm at your hangar ship' : 'Empty';
+  }
+
   // A ship that rearms gives back so many missiles.
   rearm(amount) {
     this.ammo = Math.min(this.ammoMax, this.ammo + amount);
@@ -3273,8 +3308,14 @@ export class SpaceShooter {
   }
 
   // The damage a group of guns does in a second of ordinary fire.
+  // How many times quicker a person fires than the craft would, each shot doing as much less; guns with numbers of the
+  // mode fire as those say.
+  get rapid() {
+    return this.me?.numbers?.Gun_Delay ? 1 : RAPID;
+  }
+
   damageRate(group) {
-    return shotDamage(group.proj, group.damage) / RAPID / group.every;
+    return shotDamage(group.proj, group.damage) * this.me.linked / this.rapid / group.every;
   }
 
   power(i, all) {
@@ -3889,6 +3930,11 @@ export class SpaceShooter {
     this.card.innerHTML = `<h2>${foot ? 'On foot' : this.kind === 'ship' ? 'Captain controls' : 'Pilot controls'}</h2><table>${controls.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>`;
   }
 
+  // The sound of the pilot's own hits, for a rule or the pilot to switch off.
+  hitTone(kind) {
+    if (this.control.Hit_Sounds && this.liking.hits > 0) this.tone(kind, this.liking.hits);
+  }
+
   landed(t, lost, shield, o) {
     this.hits.set(t, this.world.time);
     this.stats.dealt += lost;
@@ -3897,7 +3943,7 @@ export class SpaceShooter {
     if (this.kind === 'fighter' || t === this.target) {
       this.marks.push({ at: performance.now(), shield: shield && (t.shield || 0) > 0, big: lost > (t.maxHealth || 1) * 0.15 });
       if (this.marks.length > 6) this.marks.shift();
-      if (this.kind === 'fighter' && this.control.Hit_Sounds) this.tone(shield && (t.shield || 0) > 0 ? 'shield' : 'hit');
+      if (this.kind === 'fighter') this.hitTone(shield && (t.shield || 0) > 0 ? 'shield' : 'hit');
     }
   }
 
@@ -3957,6 +4003,12 @@ export class SpaceShooter {
     this.score.points += points;
   }
 
+  // What a person did to ships with the own craft and wingmen, where the mode gives points for it.
+  wore(peer, points) {
+    if (peer) this.net?.sales?.award(peer, points);
+    else this.score.points += points;
+  }
+
   died(u) {
     const me = this.me,
       w = this.world;
@@ -4009,7 +4061,7 @@ export class SpaceShooter {
         }
         this.popups.push({ text: `+${pts}  ${u.name.toUpperCase()} DESTROYED`, at: performance.now() });
         this.feedAdd(`You destroyed ${u.name}`, COL.own);
-        if (this.control.Hit_Sounds) this.tone('kill');
+        this.hitTone('kill');
         this.voices?.say('Kill');
         this.rumble(0.2, 0.6, 140);
         this.marks.push({ at: performance.now(), kill: true });
@@ -4164,13 +4216,19 @@ export class SpaceShooter {
     if (this.ammo < this.ammoMax) {
       const g = this.gun2[0],
         every = g ? Math.max(4, g.every * 2.5) : 8;
-      if ((this.ammoT += dt) >= every) {
+      if ((this.ammoT += dt * this.control.Missile_Reload) >= every) {
         this.ammoT = 0;
         this.ammo++;
       }
     } else this.ammoT = 0;
     this.lockStep(u, dt);
     this.fighterGuns(u, dt);
+  }
+
+  // How far a push of the controller's stick turns: a full push is always a full turn where the pilot chose how it answers.
+  stickShare(push) {
+    const { stick } = this.liking;
+    return stick > 0 ? Math.sign(push) * Math.abs(push) ** (1 / stick) : push * Math.min(1.4, CFG.sens);
   }
 
   sticky(u, dt) {
@@ -4245,6 +4303,11 @@ export class SpaceShooter {
       if (t >= 0) return o;
     }
     return null;
+  }
+
+  // Missiles that follow only what is ahead of them can be fired at any time.
+  needsLock({ proj }) {
+    return isTorpedo(proj) || !this.control.Missile_Cone;
   }
 
   lockStep(u, dt) {
@@ -4336,6 +4399,17 @@ export class SpaceShooter {
     return true;
   }
 
+  // The next gun of a group that can fire.
+  nextGun(group, abilities) {
+    for (let k = 0; k < group.src.length; k++) {
+      const gun = group.src[(group.si + k) % group.src.length];
+      if (gun.hp && !(gun.hp.alive && modeAllows(gun.hp.modes, abilities))) continue;
+      group.si = (group.si + k + 1) % group.src.length;
+      return gun;
+    }
+    return null;
+  }
+
   fighterGuns(u, dt) {
     const w = this.world,
       c = this.ctl;
@@ -4349,15 +4423,7 @@ export class SpaceShooter {
       const ab = (this.ent || u).abilities;
       for (const G of this.guns) {
         if (G.cd > 0 || this.alternate.leavesOut(G)) continue;
-        let g = null;
-        for (let k = 0; k < G.src.length; k++) {
-          const c = G.src[(G.si + k) % G.src.length];
-          if (!c.hp || (c.hp.alive && modeAllows(c.hp.modes, ab))) {
-            g = c;
-            G.si = (G.si + k + 1) % G.src.length;
-            break;
-          }
-        }
+        const g = this.nextGun(G, ab);
         if (!g) continue;
         if (!this.gunsReady) {
           if (!this.emptySaid) {
@@ -4370,7 +4436,7 @@ export class SpaceShooter {
         const every = G.every * u.mods.weaponDelay / (u.bonus.fireRate || 1);
         G.cd = G.cd < -every ? every : G.cd + every;
         this.spendGuns(G);
-        this.fireGun(G, g, { damage: g.damage, mult: 1 / RAPID });
+        for (let bolt = 0, gun = g; bolt < u.linked; bolt++, gun = this.nextGun(G, ab)) this.fireGun(G, gun, { damage: gun.damage, mult: 1 / this.rapid });
       }
     }
     if (c.fire2) {
@@ -4378,11 +4444,12 @@ export class SpaceShooter {
       const g = this.gun2.find(x => x.cd <= 0 && (!x.hp || (x.hp.alive && modeAllows(x.hp.modes, (this.ent || u).abilities)))) || null;
       if (!g || this.ammo < 1) {
         this.tone('empty');
-        if (this.gun2.length && this.ammo < 1) this.say('Reloading', COL.dim, 0.8);
+        if (this.gun2.length && this.ammo < 1) this.say(this.emptyWord(), COL.dim, 0.8);
         return;
       }
       const T = this.target && !this.target.dead ? this.target : null;
-      if (g.homing && !(this.locked && T)) {
+      const needsLock = g.homing && this.needsLock(g);
+      if (needsLock && !(this.locked && T)) {
         this.tone('empty');
         this.say(T ? 'Hold the target in the sights to lock on' : 'No target', COL.warn, 1.2);
         return;
@@ -4391,7 +4458,7 @@ export class SpaceShooter {
       _f.copy(X).applyQuaternion(this.q);
       let tgt = T,
         th = this.subHp();
-      if (!g.homing) {
+      if (!needsLock) {
         const ahead = T && ((T.x - u.x) * _f.x + (T.y - u.y) * _f.y + ((T.z || 0) - u.z) * _f.z) > 0 ? T : null;
         tgt = ahead || spotAt(u.x + _f.x * g.range * 0.8, u.y + _f.y * g.range * 0.8, u.z + _f.z * g.range * 0.8);
         if (!ahead) th = null;
@@ -4824,6 +4891,7 @@ export class SpaceShooter {
       this.director.step(real);
       this.offers.step();
       this.repairShips.step();
+      this.autoTurrets.step();
     }
     if (this.settling?.size && !g.paused) this.settle(real);
     if (g.over || g.endScreen) {
@@ -4903,10 +4971,9 @@ export class SpaceShooter {
       this.stick.y *= back;
       const P = this.pad;
       if (P.active && !free) {
-        const k = CFG.assist && (P.rx || P.ry) && this.aimSlow(u) ? PADC.slow : 1,
-          sens = Math.min(1.4, CFG.sens);
-        this.stick.x = clamp(P.rx * k * sens, -1, 1);
-        this.stick.y = clamp(P.ry * k * sens * (CFG.invert ? -1 : 1), -1, 1);
+        const k = CFG.assist && (P.rx || P.ry) && this.aimSlow(u) ? PADC.slow : 1;
+        this.stick.x = clamp(this.stickShare(P.rx) * k, -1, 1);
+        this.stick.y = clamp(this.stickShare(P.ry) * k * (CFG.invert ? -1 : 1), -1, 1);
       } else if (P.active && free) {
         this.cam.lookYaw = clamp(this.cam.lookYaw - P.rx * real * PADC.look, -2.6, 2.6);
         this.cam.lookPitch = clamp(this.cam.lookPitch - P.ry * real * PADC.lift, -1.2, 1.2);

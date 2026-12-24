@@ -6,7 +6,9 @@ import { Box3, Vector3 } from '../../vendor/three/build/three.module.js';
 import { db } from '../gamedata.js';
 import { buildModel, getModelData } from '../model.js';
 import { asNumber } from './scriptdisplay.js';
-import { jumpOut, setCourse } from './shipcourse.js';
+import { screensOf } from './controlscreens.js';
+import { jumpOut, setCourse, startDuel } from './shipcourse.js';
+import { cutPower, ramState, startFall, startRam } from './shipram.js';
 import { setDefense, setStrike, strengthenHardpoint, strikeSpent } from './shipdefense.js';
 import { scaleIn } from './sim.js';
 
@@ -98,6 +100,16 @@ function hullOf(type, world) {
   return { Length: (max.y - min.y) * scale, Width: (max.x - min.x) * scale, Height: (max.z - min.z) * scale, Middle: ((max.z + min.z) / 2) * scale };
 }
 
+// How a ship slows and leans beside an enemy it passes, from the table Duels of Fleet.Fly.
+function duelsOf(given) {
+  if (!given || typeof given !== 'object') return null;
+  const least = Math.max(0, asNumber(given.Least, 16));
+  return {
+    reach: Math.max(0, asNumber(given.Reach, 1850)), pace: Math.min(1, Math.max(0, asNumber(given.Pace, 0.3))), lean: asNumber(given.Lean, 4) * DEGREES,
+    least, most: Math.max(least, asNumber(given.Most, 22)), rest: Math.max(0, asNumber(given.Rest, 26))
+  };
+}
+
 const harmShare = value => Math.min(100, Math.max(0, asNumber(value, 1)));
 // How much of its usual damage a ship or squadron does to ships and to craft.
 function setHarm(unit, given) {
@@ -129,6 +141,11 @@ export function fleetObject(scripts) {
     const squadron = object?.__entity;
     if (!squadron || !(squadron.isSquad || squadron.isFighter)) throw new Error('Fleet needs a squadron');
     return squadron;
+  };
+  // the ships and craft a script can send away: what it brought in, and squadrons nobody of the players flies
+  const leaversOf = object => {
+    const one = object?.__entity;
+    return one?.isSquad || one?.isFighter ? (one.isSquad ? one.fighters : [one]).filter(craft => !craft.pilot) : [shipOf(object)];
   };
   const tableOf = given => (given && typeof given === 'object' ? given : {});
   const placeOf = where => {
@@ -170,7 +187,9 @@ export function fleetObject(scripts) {
       setShare(unit, given.Strength);
       // what the script brings in takes orders from the script alone
       unit.noAI = true;
+      if (given.Points > 0) for (const craft of unit.fighters || [unit]) craft.worth = Math.min(10000, asNumber(given.Points));
       if (given.On_Board === false) for (const craft of unit.fighters || [unit]) world.controlRules?.unlisted.add(craft);
+      if (given.Pilot > 0) scripts.game.spaceShooter?.scoreScreen?.tally?.seat(unit.fighters?.[0] || unit, Math.round(given.Pilot) - 1);
       if (!unit.isSquad) {
         setStrength(unit, given.Health, given.Shield);
         setHandling(unit, given.Speed, given.Turning);
@@ -185,16 +204,53 @@ export function fleetObject(scripts) {
       else unit.syncObj?.();
       return scripts.wrap(unit);
     },
-    // flies a ship it brought in straight to a place, at a height and speed; it steers around nothing
-    Fly: (ship, where, height, speed) => {
+    // flies a ship it brought in straight to a place, at a height and speed; it steers around nothing unless asked to
+    Fly: (ship, where, height, speed, options) => {
       const unit = shipOf(ship),
-        { x, y } = placeOf(where);
-      if (!unit.dead) setCourse(unit, { x, y, z: asNumber(height, unit.z), speed: Math.min(1000, Math.max(0, asNumber(speed, unit.maxSpeed))) });
+        { x, y } = placeOf(where),
+        given = tableOf(options);
+      if (unit.dead) return;
+      setCourse(unit, {
+        x, y, z: asNumber(height, unit.z), speed: Math.min(1000, Math.max(0, asNumber(speed, unit.maxSpeed))),
+        steers: given.Steer === true, bank: Math.min(60, Math.max(0, asNumber(given.Lean))) * DEGREES, duels: duelsOf(given.Duels)
+      });
     },
-    // the ship leaves by hyperspace, which is no loss
-    Jump_Out: ship => {
+    // it slows and leans toward this enemy for a while, as beside one it passes
+    Duel: (ship, enemy, seconds) => {
       const unit = shipOf(ship);
-      if (!unit.dead && !unit.hyper) jumpOut(unit);
+      if (!unit.dead && enemy?.__entity) startDuel(world, unit, enemy.__entity, Math.max(0, asNumber(seconds, 20)));
+    },
+    // the ship, or the craft of a squadron no person flies, leaves by hyperspace, which is no loss
+    Jump_Out: (what, options) => {
+      for (const unit of leaversOf(what)) if (!unit.dead && !unit.hyper) jumpOut(unit, options?.Find_Way === true);
+    },
+    // its engines and guns fall silent, and it drifts to a stop
+    Cut_Power: ship => {
+      const unit = shipOf(ship);
+      if (!unit.dead) cutPower(unit);
+    },
+    // flies a ship into another and shoves it along, until its hull meets that of a third
+    Ram: (ship, target, options) => {
+      const unit = shipOf(ship),
+        given = tableOf(options);
+      if (unit.dead) return;
+      startRam(world, unit, shipOf(target), {
+        into: given.Into ? shipOf(given.Into) : null, speed: Math.min(1000, Math.max(1, asNumber(given.Speed, unit.maxSpeed))), push: Math.min(200, Math.max(1, asNumber(given.Push_Speed, 15)))
+      });
+    },
+    // "Coming", "Pushing", "Met" or "Failed"; nil for a ship that rams nothing
+    Get_Ram: ship => ramState(shipOf(ship)),
+    // it falls out of the battle, nose down
+    Fall: (ship, options) => {
+      const unit = shipOf(ship),
+        given = tableOf(options);
+      if (!unit.dead) startFall(unit, { from: given.Away_From ? shipOf(given.Away_From) : null, depth: Math.max(0, asNumber(given.Depth, 3500)), floor: asNumber(given.Floor, -Infinity) });
+    },
+    // how much of its hull burns, for the effect <Hull_Fires>
+    Set_Fires: (ship, amount) => {
+      const unit = shipOf(ship),
+        screens = screensOf(scripts);
+      if (screens) screens.set('fires', { ...screens.fires, [unit.id]: Math.min(1, Math.max(0, asNumber(amount))) });
     },
     // how much of what hits a ship it brought in counts, and what its guns do; changes only what the table names
     Set_Defense: (ship, options) => setDefense(shipOf(ship), tableOf(options)),
@@ -222,8 +278,17 @@ export function fleetObject(scripts) {
       const { x, y } = placeOf(where);
       directed().orderArrival(playerOf(player).team, { x, y, h: asNumber(facing) * DEGREES, spread: Math.max(0, asNumber(spread)), z: height === undefined ? undefined : asNumber(height) });
     },
+    // the hardpoints of a ship whose kind has this word, such as FIGHTER_BAY: how many work and how many it has
+    Count_Hardpoints: (ship, word) => {
+      const wanted = String(word ?? '').toUpperCase(),
+        found = shipOf(ship).hardpoints.filter(({ kind }) => String(kind || '').toUpperCase().includes(wanted));
+      return { Working: found.filter(({ alive }) => alive).length, All: found.length };
+    },
     // the craft of one type in a squadron, 1 for a ship
-    Get_Size: type => Math.max(1, typeOf(type)?.list('Squadron_Units').length || 1),
+    Get_Size: type => {
+      const known = typeOf(type);
+      return Math.max(1, (known && world.controlRules.craft.membersOf(known).length) || 1);
+    },
     __missing: scripts.absent('Fleet')
   };
 }

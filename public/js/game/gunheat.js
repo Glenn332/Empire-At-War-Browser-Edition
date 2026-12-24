@@ -17,6 +17,7 @@ export class GunHeat {
     this.lockedUntil = 0;
     this.lastShot = -Infinity;
     this.rest = 0;
+    this.settledAt = 0;
   }
 
   // Seconds of firing until these guns overheat.
@@ -44,6 +45,14 @@ export class GunHeat {
     }
     if (!this.lockedUntil && now - this.lastShot > this.rest) this.heat = Math.max(0, this.heat - dt / rules.Gun_Cooling);
     return '';
+  }
+
+  // The same as step after any time, for guns nobody looks at in between.
+  catchUp(rules, now) {
+    const from = Math.max(this.settledAt, this.lastShot + this.rest);
+    if (this.lockedUntil && !this.isLocked(now)) this.cool();
+    else if (!this.lockedUntil && now > from) this.heat = Math.max(0, this.heat - (now - from) / rules.Gun_Cooling);
+    this.settledAt = now;
   }
 
   // guns: every (seconds between shots), ion and hero

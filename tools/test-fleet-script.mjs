@@ -16,6 +16,18 @@ function On_Battle_Start()
   Fleet.Fly(walker, Create_Position(0, 300, 0), 90, 10)
   Leaver = Fleet.Bring_In("Cutter", one, Create_Position(0, 0, 0), { Jump = false })
   Fleet.Jump_Out(Leaver)
+  Roamer = Fleet.Bring_In("Cutter", one, Create_Position(0, 0, 0), { Jump = false })
+  Fleet.Fly(Roamer, Create_Position(0, 300, 0), 90, 10, { Steer = true, Lean = 30, Duels = { Reach = 500, Pace = 0.5 } })
+  Fleet.Duel(Roamer, walker, 5)
+  Fleet.Set_Fires(Roamer, 0.7)
+  Rammer = Fleet.Bring_In("Cutter", one, Create_Position(0, 0, 0), { Jump = false })
+  Target = Fleet.Bring_In("Cutter", one, Create_Position(0, 0, 0), { Jump = false })
+  Fleet.Ram(Rammer, Roamer, { Into = Target, Speed = 20, Push_Speed = 5 })
+  Ram_State, No_State = Fleet.Get_Ram(Rammer), Fleet.Get_Ram(walker)
+  Drifter = Fleet.Bring_In("Cutter", one, Create_Position(0, 0, 0), { Jump = false })
+  Fleet.Cut_Power(Drifter)
+  Fleet.Fall(Drifter, { Away_From = walker, Depth = 100 })
+  assert(Ram_State == "Coming" and No_State == nil)
   Deploy.Set_Craft(one, { { Type = "Dart", Name = "Dart", Role = "Fighter", Price = 100, Section = "Fighter", Most = 1, Wait = 60 }, { Type = "Unknown" } })
 end`]
 ]));
@@ -70,7 +82,10 @@ assert.deepEqual(removed.splice(0), ['Station']);
 assert(!nebula.dead && teams.every(team => !team.defeated && team.station === null));
 
 // a ship as strong, slow and high as the script says
-const [cutter, walker, leaver] = world.units.slice(-3);
+const [cutter, walker, leaver, roamer, rammer, , drifter] = world.units.slice(-7);
+assert.equal(world.controlScreens.fires[roamer.id], 0.7);
+assert(rammer.scriptCourse.ram.target === roamer && roamer.scriptCourse.powerless && !roamer.holdFire);
+assert(drifter.holdFire && drifter.scriptCourse.falling.depth === 100);
 assert.deepEqual([cutter.x, cutter.y, cutter.z, cutter.maxHealth, cutter.health, cutter.maxShield, cutter.maxSpeed, cutter.turnRate], [100, 50, 40, 900, 900, 300, 5, 1]);
 assert(Math.abs(cutter.heading - Math.PI) < 1e-9 && cutter.hyper && cutter.noAI && cutter.scriptOrders && cutter.noGarrison && cutter.targetableUnit === false);
 

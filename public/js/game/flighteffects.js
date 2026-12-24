@@ -5,7 +5,10 @@ import * as THREE from 'three';
 import { loadTexture } from '../dds.js';
 import { lighting } from '../model.js';
 import { rowFor } from './battleeffects.js';
+import { BattleFlak } from './battleflak.js';
 import { boltTint } from './extrafx.js';
+import { HullFires } from './hullfires.js';
+import { isLeaving, JumpingHulls } from './jumpinghull.js';
 import { LaserBatch } from './laser.js';
 import { HYPER } from './sim.js';
 
@@ -36,6 +39,8 @@ const ARCS = { perSecond: 14, reach: 5000 };
 const JUMP = { lead: 5, flight: 10, shutter: 0.8, places: 96, craft: 22, threads: 8, mostThreads: 60, leaving: 2000 };
 const MOST_NOZZLES = 14;
 
+const NOT_MOVED = { shift: 0, faster: 0 };
+
 const isIon = def => (def._ionShot ??= /ION/i.test(def.name));
 const isDart = def => (def._dartShot ??= def.num('Projectile_Custom_Render', 0) === 2);
 
@@ -57,6 +62,9 @@ export class FlightEffects {
     this.hulls = new Map();
     this.jumped = new WeakSet();
     this.motes = Float32Array.from({ length: (effects.Dust?.amount || 0) * 4 }, (_, i) => wave(i, 12.9898));
+    this.hullFires = effects.Hull_Fires ? new HullFires(this, effects.Hull_Fires) : null;
+    this.flak = effects.Flak ? new BattleFlak(this, effects.Flak) : null;
+    this.jumpingHulls = effects.Hyperspace_Streaks?.stretch ? new JumpingHulls(this) : null;
     if (effects.picture) this.takePicture(effects.picture);
     this.warm();
   }
@@ -71,14 +79,15 @@ export class FlightEffects {
 
   // Loads the files before they are needed.
   warm() {
-    const { Explosions, Strikes, Damaged_Craft } = this.effects;
-    const files = [Explosions?.small, Explosions?.large, Explosions?.huge, Strikes?.hull, Strikes?.shield, Damaged_Craft?.smoke, Damaged_Craft?.fire];
+    const { Explosions, Strikes, Damaged_Craft, Flak, Hull_Fires } = this.effects;
+    const files = [Explosions?.small, Explosions?.large, Explosions?.huge, Strikes?.hull, Strikes?.shield, Damaged_Craft?.smoke, Damaged_Craft?.fire, Flak?.file, Hull_Fires?.fire, Hull_Fires?.smoke, Hull_Fires?.blast];
     for (const name of new Set(files)) if (name) this.renderer.fxParticles.state(name);
   }
 
   dispose() {
     for (const { handle } of this.burning.values()) handle.release();
     this.burning.clear();
+    this.hullFires?.dispose();
     if (!this.batch) return;
     this.renderer.scene.remove(this.batch.mesh);
     this.batch.mesh.geometry.dispose();
@@ -89,6 +98,8 @@ export class FlightEffects {
     this.world = world;
     this.dt = dt || 0;
     this.hurt.length = 0;
+    this.hullFires?.begin();
+    if (world) this.flak?.step(this.dt);
     const { batch, renderer } = this;
     if (!batch) return;
     batch.begin();
@@ -97,6 +108,10 @@ export class FlightEffects {
 
   end() {
     this.drawHurt();
+    if (this.world) {
+      this.hullFires?.end();
+      this.jumpingHulls?.end(this.dt, this.renderer.sprites);
+    }
     this.drawDust();
     this.drawThreads();
     this.batch?.end();
@@ -161,8 +176,9 @@ export class FlightEffects {
   shot(shot, inverse, thin = false) {
     if (!this.effects.Shots || !this.batch) return false;
     const { def } = shot,
-      width = shot.width * (thin ? THIN.wide : 1),
-      length = shot.length * (thin ? THIN.long : 1),
+      size = shot.from && !shot.from.isFighter ? this.effects.Shots.shipSize : 1,
+      width = shot.width * (thin ? THIN.wide : size),
+      length = shot.length * (thin ? THIN.long : size),
       flown = Math.max(0, shot.flown || 0),
       ion = isIon(def),
       dx = shot.vx * inverse,
@@ -227,10 +243,12 @@ export class FlightEffects {
   // ---- units ----
 
   unit(unit, sprites, bolts) {
-    if (unit.hyper || unit.scriptCourse?.gone) {
+    if (unit.hyper || isLeaving(unit)) {
       this.jump(unit, sprites);
       return;
     }
+    this.jumpingHulls?.burnUp(unit, sprites);
+    this.hullFires?.unit(unit, sprites);
     if (this.effects.Ion_Lightning) this.lightning(unit, sprites, bolts);
     if (!unit.isFighter) return;
     this.engines(unit, sprites);
@@ -376,17 +394,23 @@ export class FlightEffects {
       reach = Math.max(1, scale ** 0.55);
     let speed = 0,
       strength = 1;
-    if (hyper) {
+    const { shift, faster } = this.jumpingHulls?.draw(unit, sprites) || NOT_MOVED;
+    if (hyper && !(hyper.f > 0)) {
+      // another player's battle does not say how far the jump is
+      if (!faster) return;
+    } else if (hyper) {
       const frame = Math.max(0, Math.min(HYPER.frames - 1, Math.floor(hyper.f)));
       if (frame < HYPER.show - JUMP.lead) return;
       speed = HYPER.gone[frame + 1] - HYPER.gone[frame];
       strength = clamp01(1 - (HYPER.show - hyper.f) / JUMP.lead);
     } else speed = (unit.speed || 0) / 30;
+    speed += faster;
     const long = Math.max(0, speed - JUMP.flight) * JUMP.shutter * reach;
     if (long < size * 0.02) return;
     const way = [Math.cos(unit.heading), Math.sin(unit.heading)];
-    this.smear(unit, way, long, strength * Math.min(1, (long / size) * 1.6) * 0.8 * (1 + long / size) ** -0.35, size);
-    this.smearEngines(unit, way, long * 1.6, strength, sprites);
+    const drawn = shift ? Object.create(unit, { x: { value: unit.x + way[0] * shift }, y: { value: unit.y + way[1] * shift } }) : unit;
+    this.smear(drawn, way, long, strength * Math.min(1, (long / size) * 1.6) * 0.8 * (1 + long / size) ** -0.35, size);
+    this.smearEngines(drawn, this.nozzlesOf(unit), way, long * 1.6, strength, sprites);
     if (!this.jumped.has(unit)) this.leaveThreads(unit, way, long, size, scale);
   }
 
@@ -410,9 +434,8 @@ export class FlightEffects {
     }
   }
 
-  smearEngines(unit, [fx, fy], long, strength, sprites) {
-    const nozzles = this.nozzlesOf(unit),
-      wide = Math.max(0.6, ((unit.hitB || 10) * 0.34) / Math.sqrt(nozzles.length)),
+  smearEngines(unit, nozzles, [fx, fy], long, strength, sprites) {
+    const wide = Math.max(0.6, ((unit.hitB || 10) * 0.34) / Math.sqrt(nozzles.length)),
       place = placing(unit),
       tint = this.effects.Engine_Glow?.color || [0.5, 0.72, 1];
     for (const nozzle of nozzles) {
@@ -450,6 +473,15 @@ export class FlightEffects {
         this.line(0, thread.x - fy * y, thread.y + fx * y, thread.z + z, fx, fy, 0, thread.long, Math.max(0.15, size * 0.006), [0.3, 0.6, 1], strength * (0.5 + 0.5 * ((i * 0.618) % 1)));
       }
       return true;
+    });
+  }
+
+  // Calls back with each place of a unit's own frame as it is in the world. The same object is used for all of them.
+  atPlaces(unit, places, use) {
+    const place = placing(unit);
+    places.forEach(({ x, y, z }, index) => {
+      place(x, y, z);
+      use(_at, index);
     });
   }
 

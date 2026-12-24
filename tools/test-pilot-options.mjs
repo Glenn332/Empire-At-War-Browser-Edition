@@ -5,6 +5,7 @@ import { ControlRules } from '../public/js/game/controlrules.js';
 import { ComputerCrashes, crashShare, surfaceAt } from '../public/js/game/crashes.js';
 import { Crews } from '../public/js/game/crews.js';
 import { PILOT_VALUES } from '../public/js/game/pilotlevels.js';
+import { PilotHeat } from '../public/js/game/pilotheat.js';
 import { PilotMissiles } from '../public/js/game/pilotmissiles.js';
 import { PilotSectors } from '../public/js/game/pilotsectors.js';
 
@@ -59,13 +60,13 @@ const flying = (more = {}) => ({ isFighter: true, dead: false, l1x: 80, l1y: 50,
 
 // ---- missiles ----
 const level = (more = {}) => ({ ...Object.fromEntries(Object.entries(PILOT_VALUES).map(([name, [value]]) => [name, value])), ...more });
-const gun = (name, category = 'MISSILE') => ({ proj: { name, str: () => category } });
+const gun = (name, category = 'MISSILE') => ({ proj: { name, str: () => category, num: (key, usual) => usual } });
 const shot = gun('Proj_Concussion_Missile'),
   torpedo = gun('Proj_Proton_Torpedo'),
   laser = gun('Proj_Laser', 'LASER');
 const at = (x, more = {}) => ({ x, y: 0, z: 0, isFighter: true, ...more });
 const pilot = (more = {}) => at(0, { id: 0, fstate: { missileDelay: 1 }, ...more });
-const missilesOf = (values, world = { time: 0 }) => ({ world, missiles: new PilotMissiles({ world, levelOf: () => values }) });
+const missilesOf = (values, world = { time: 0 }) => ({ world, missiles: new PilotMissiles({ world, levelOf: () => values, isPerson: craft => !!craft.pilot }) });
 assert.equal(missilesOf(level()).missiles.holds(pilot(), shot, at(50)), false, 'as ever by the standard values');
 {
   const { missiles, world } = missilesOf(level({ Missile_Chance: 0, Missile_First: 3, Missile_Least: 200, Torpedo_Least: 400, Missile_Pause: 2 })),
@@ -85,6 +86,63 @@ assert.equal(missilesOf(level()).missiles.holds(pilot(), shot, at(50)), false, '
   assert.equal(missiles.holds(pilot(), torpedo, at(300)), true, 'a torpedo needs more room');
   assert.equal(missiles.holds(pilot(), torpedo, at(500)), false);
   assert.equal(missiles.holds(pilot({ squad: { wingLead: { pilot: {} } } }), torpedo, at(500)), true, 'the wingmen of a person keep theirs');
+}
+{
+  // not everybody fires at the same craft at once
+  const mark = at(500),
+    person = at(500, { pilot: {} }),
+    { missiles, world } = missilesOf(level({ Missiles_On_Craft: 1, Missile_Gap_On_Craft: 2, Missiles_On_Person: 2 }), { time: 0, projectiles: [] }),
+    red = { player: { team: 'red' } },
+    missileAt = target => ({ dead: false, missile: true, target, team: 'red' });
+  assert.equal(missiles.holds(pilot(red), shot, mark), false);
+  missiles.fired(pilot(red), mark);
+  world.projectiles.push(missileAt(mark), missileAt(person));
+  world.time = 1;
+  assert.equal(missiles.holds(pilot(red), shot, mark), true, 'the last one left just now');
+  world.time = 3;
+  assert.equal(missiles.holds(pilot(red), shot, mark), true, 'one is still after it');
+  assert.equal(missiles.holds(pilot({ player: { team: 'blue' } }), shot, mark), false, 'the others do not count that one');
+  assert.equal(missiles.holds(pilot(red), shot, person), false, 'people have a number of their own');
+  world.projectiles[0] = { ...missileAt(null), sight: { firedAt: mark } };
+  world.time = 3.5;
+  assert.equal(missiles.holds(pilot(red), shot, mark), true, 'also one that has lost it');
+  world.projectiles[0].dead = true;
+  world.time = 4;
+  assert.equal(missiles.holds(pilot(red), shot, mark), false);
+}
+{
+  const { missiles, world } = missilesOf(level({ Missile_Pause_Random: 3 })),
+    craft = pilot(),
+    { random } = Math;
+  Math.random = () => 0.5;
+  assert.equal(missiles.holds(craft, shot, at(500)), false);
+  missiles.fired(craft);
+  world.time = 10;
+  assert.equal(missiles.holds(craft, shot, at(500)), true, 'a little longer than its launcher takes');
+  world.time = 11.6;
+  assert.equal(missiles.holds(craft, shot, at(500)), false);
+  Math.random = random;
+}
+
+// ---- guns that run hot ----
+{
+  const control = new ControlRules(),
+    world = { time: 0, controlRules: control },
+    values = level({ Gun_Rest: 0.8 }),
+    heat = new PilotHeat({ world, levelOf: () => values }),
+    craft = { weapon: { ...laser, recharge: 0.2, pulses: 1, pulseDelay: 0 }, hardpoints: [], type: { bool: () => false } };
+  const shoot = seconds => {
+    let fired = 0;
+    for (const end = world.time + seconds; world.time < end; world.time += 0.2) if (!heat.holds(craft)) heat.fired(craft, fired++);
+    return fired;
+  };
+  assert(shoot(20) >= 100, 'never without the rule');
+  for (const [name, value] of Object.entries({ Gun_Heat: 4, Gun_Cooling: 1.5, Gun_Cooling_Delay: 0.35, Gun_Overheat: 2 })) control.set(name, value);
+  const often = shoot(20);
+  assert(often > 50 && often < 95, `it lets them cool: ${often}`);
+  assert.equal(heat.stateOf(craft).heat.lockedUntil, 0, 'before they overheat');
+  values.Gun_Rest = 0;
+  assert(shoot(20) >= 100, 'nor at a level that says nothing');
 }
 
 // ---- parts of the battle ----

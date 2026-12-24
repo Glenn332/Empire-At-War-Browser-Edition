@@ -9,6 +9,7 @@ import { absent, PageCanvas } from './pagecanvas.js';
 import { loadNote, saveNote } from './pagenotes.js';
 import { loadPageScripts } from './pagescripts.js';
 import { moduleName } from './scriptfiles.js';
+import { settingReader } from './settingsview.js';
 import { openSettings } from './spacemenus.js';
 import { toMainMenu } from './transit.js';
 
@@ -18,13 +19,14 @@ const iconOf = type => [type, type && unitTypeOf(type)].map(each => each?.str('I
 export class DeployScreen extends PageCanvas {
   static async create(shooter, mode) {
     const script = moduleName(mode.deployScreen),
-      screen = new DeployScreen(shooter, script, ...(await loadPageScripts([script])));
+      screen = new DeployScreen(shooter, script, ...(await loadPageScripts([script])), settingReader(mode, shooter.game.setup));
     return screen.runs ? screen : null;
   }
 
-  constructor(shooter, script, fengari, sources) {
+  constructor(shooter, script, fengari, sources, setting = absent) {
     super(script);
     this.shooter = shooter;
+    this.setting = setting;
     this.start('Deploy screen', fengari, sources, () => ({ Deploy_Screen: this.object() }));
     this.canvas.className = 'ss-own';
     shooter.deploy.append(this.canvas);
@@ -64,6 +66,7 @@ export class DeployScreen extends PageCanvas {
       Get_State: () => this.state(),
       Get_Craft: () => shooter.cands.map((craft, index) => this.craft(craft, index)),
       Get_Value: name => shooter.game.modeDisplay?.values.get(String(name)),
+      Get_Setting: name => this.setting(name),
       Select: number => this.select(number),
       Launch: () => shooter.launch(),
       Get_Icon: type => iconOf(db.type(String(type))),
@@ -108,9 +111,10 @@ export class DeployScreen extends PageCanvas {
 
   craft(craft, index) {
     const { shooter } = this,
-      { control, offers } = shooter,
+      { control, controlRules, offers } = shooter,
       type = craft.type,
-      facts = type && craftFacts(type),
+      numbers = type && controlRules?.craft.ofType(type),
+      facts = type && craftFacts(type, numbers),
       { why, left } = craft.isOffer ? offers.check(craft) : {},
       strong = facts?.guns && !facts.weapon && (control.Ion_Shot > 0 && facts.ion ? 'Ion' : control.Linked_Shot > 0 ? 'Linked' : undefined);
     return {
@@ -119,6 +123,8 @@ export class DeployScreen extends PageCanvas {
       Name: craft.name,
       Role: craft.kind,
       Text: craft.text,
+      Notes: craft.notes || [],
+      Bars: craft.bars || {},
       Section: shooter.groupOf(craft),
       Icon: iconOf(type),
       Price: craft.price || 0,
@@ -126,11 +132,11 @@ export class DeployScreen extends PageCanvas {
       Is_Ready: !why,
       Refusal: why || undefined,
       Wait: left || 0,
-      Size: facts?.size,
+      Size: numbers?.Squadron ?? facts?.size,
       Speed: facts?.speed,
       Hull: facts?.hull,
       Shield: facts?.shield,
-      Weapon: facts?.weapon && { ...facts.weapon, Most: craft.missiles || facts.weapon.Most },
+      Weapon: facts?.weapon && { ...facts.weapon, Most: numbers?.Missiles || craft.missiles || facts.weapon.Most },
       Strong_Shot: strong || undefined,
       Abilities: facts?.abilities || []
     };

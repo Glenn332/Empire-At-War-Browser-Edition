@@ -13,6 +13,8 @@ export const PILOT_VALUES = {
   Sights: [9, 1, 45], // half the angle it fires within, in degrees
   Fire_Delay: [1, 0.2, 5], // factor for the pause between its shots
   Shot_Spread: [1, 0, 5], // factor for the spread of its shots at a person
+  // where guns run hot, how hot it lets its own get before it rests them; 1: until they overheat, 0: its guns stay cool
+  Gun_Rest: [0, 0, 1],
   Evade_Pause: [4.6, 0, 60], // between two evasions
   Brake: [0.72, 0.3, 1], // the share of its speed it brakes to; above 0.75 it never lets a pursuer fly past
   Surge: [1.1, 0.8, 1.4],
@@ -28,9 +30,15 @@ export const PILOT_VALUES = {
   Bomber_Missile_Chance: [1, 0, 1],
   Missile_Pause: [1, 0.2, 20],
   Bomber_Missile_Pause: [1, 0.2, 20],
+  Missile_Pause_Random: [0, 0, 60], // up to so many seconds more, another time after each
   Wingman_Missile_Chance: [1, 0, 1], // instead, for the wingmen of a person
   Missile_First: [0, 0, 60], // seconds until its first
   Missile_Least: [0, 0, 3000],
+  // missiles of one side after the same craft at once (0: any number), and the seconds between two of them
+  Missiles_On_Craft: [0, 0, 50],
+  Missile_Gap_On_Craft: [0, 0, 60],
+  Missiles_On_Person: [0, 0, 50],
+  Missile_Gap_On_Person: [0, 0, 60],
   Torpedo_Least: [0, 0, 3000],
   Help_Reaction: [0.9, 0, 20], // until it turns on whoever attacks its wingman
   Teamwork: [0.5, 0, 1], // the chance to come at a shared target from the side
