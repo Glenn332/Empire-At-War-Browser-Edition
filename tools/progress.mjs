@@ -967,7 +967,7 @@ const GROUPS = [
       [
         'Turrets, ion cannons and weapon choice on Battlefront fighters',
         D,
-        'our own extension: on a fighter the player flies in space Battlefront, turrets, rear guns and all-round guns (from the hardpoint and turret data) aim and fire by themselves at their hardpoint rate, damage and inaccuracy, first at the target the player chose when it is in reach, else at the nearest enemy. Ion cannons on the trigger keep the pulses and recharge of their hardpoint, lasers keep the faster Battlefront rate at a share of the damage. Z switches between the kinds of gun and N between the kinds of launcher (View + X and View + Y on a gamepad). Open: the Planetary cockpit over land still fires every gun on the trigger, and a multiplayer battle has not been played with it'
+        'our own extension: on a fighter the player flies in space Battlefront, turrets, rear guns and all-round guns (from the hardpoint and turret data) aim and fire by themselves at their hardpoint rate, damage and inaccuracy, first at the target the player chose when it is in reach, else at the nearest enemy. Ion cannons on the trigger keep the pulses and recharge of their hardpoint, lasers keep the faster Battlefront rate at a share of the damage. Z switches between the kinds of gun and N between the kinds of launcher (View + X and View + Y on a gamepad). The cockpit over land in Planetary works the same way (orbitguns.js), with the main lasers of craft whose guns are all hardpoints back on the trigger there. Open: a multiplayer battle has not been played with it'
       ],
       [
         'Battlefront mode in space battles',

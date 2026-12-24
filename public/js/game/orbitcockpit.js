@@ -1,5 +1,8 @@
 import * as THREE from 'three';
+import { db } from '../gamedata.js';
 import { SpaceShooter, FIGHTER } from './spaceshooter.js';
+import { gunKind, isIonCannon, launcherKind } from './fighterguns.js';
+import { OrbitSelfAimedGuns, selfAimedGuns } from './orbitguns.js';
 
 // Orbital Battlefront: the fighter flown down from the space battle keeps its Space Battlefront cockpit over the
 // battlefield. The same HUD (reticle, lead pip, target bracket and panel, gauges, radar, power, weapons, warnings,
@@ -172,6 +175,9 @@ export class OrbitCockpit {
     this.score = { kills: 0, assists: 0, deaths: 0, points: 0 };
     this.guns = [];
     this.gun2 = [];
+    this.gunChoice = null;
+    this.launcherChoice = null;
+    this.selfAimed = null;
   }
 
   // ---- taking the craft ----
@@ -217,7 +223,8 @@ export class OrbitCockpit {
   }
 
   // The guns the space battle gives a fighter, from the land craft's own weapons: its primary (and any hardpoint
-  // lasers) fired fast at a share of the damage on one charge; its missiles, torpedoes and bombs as secondaries.
+  // lasers) fired fast at a share of the damage on one charge; its missiles, torpedoes and bombs as secondaries. Ion
+  // cannons keep their own pulses, recharge and damage; turrets and rear guns aim and fire by themselves.
   buildGuns() {
     const u = this.v,
       // (the reach the space battle gives a craft's guns, from its own type there)
@@ -228,6 +235,9 @@ export class OrbitCockpit {
       make = (w, hp) => {
         const proj = w.proj,
           prim = !isMissile(proj),
+          hardpoint = w.hp ? db.hardpoint(w.hp) : null,
+          ion = prim && isIonCannon(hardpoint && { kind: hardpoint.str('Type').trim().toUpperCase() }, proj),
+          ownRate = ion && !!w.hp,
           cycle = Math.max(0.12, w.recharge + (w.pulses - 1) * (w.pulseDelay || 0)),
           shot = Object.create(w),
           range = hp ? w.range : Math.min(reach, proj.num('Projectile_Max_Flight_Distance', 600));
@@ -238,6 +248,10 @@ export class OrbitCockpit {
           shot,
           proj,
           primary: prim,
+          ion,
+          ownRate,
+          pulsesLeft: 0,
+          wait: 0,
           homing: isHoming(proj),
           bomb: isBomb(proj),
           speed: Math.max(60, w.speed || 0),
@@ -249,10 +263,16 @@ export class OrbitCockpit {
         });
       };
     for (const w of u.weapons || []) if (w && (isMissile(w.proj) || w === u.weapon)) make(w, null);
-    for (const g of u.guns || []) if (g.proj) make(g, g.hp || true);
+    // (a craft's only forward hardpoint gun is its weapon in the land battle, but not in its list of weapons)
+    const mounted = [...(u.weapon?.hp ? [u.weapon] : []), ...(u.guns || [])].filter(gun => gun.proj),
+      selfAimed = selfAimedGuns(u, mounted.filter(gun => !isMissile(gun.proj)), guns.length > 0);
+    for (const gun of mounted) if (!selfAimed.includes(gun)) make(gun, gun.hp || true);
+    this.selfAimed = selfAimed.length ? new OrbitSelfAimedGuns(this.shooter.world, u, selfAimed, (gun, target) => this.shootOwn(u, gun, target)) : null;
+    this.gunChoice = null;
+    this.launcherChoice = null;
     const groups = new Map();
     for (const g of guns) {
-      const key = g.proj.name + '|' + (g.damage || 0),
+      const key = g.proj.name + '|' + (g.damage || 0) + (g.ownRate ? '|' + g.w.hp + groups.size : ''),
         G = groups.get(key);
       if (!G) groups.set(key, { ...g, src: [g], si: 0 });
       else {
@@ -267,7 +287,7 @@ export class OrbitCockpit {
     this.ammo = this.ammoMax;
     this.ammoT = 0;
     let rate = 0;
-    for (const g of this.guns) rate += 1 / g.every;
+    for (const g of this.guns) if (!g.ownRate) rate += 1 / g.every;
     this.shotCost = rate > 0 ? 1 / (rate * ENERGY.secs) : 0;
   }
 
@@ -434,6 +454,10 @@ export class OrbitCockpit {
     this.lockStep(me, dt);
     for (const g of this.guns) g.cd -= dt;
     for (const g of this.gun2) g.cd -= dt;
+    if (this.selfAimed) {
+      const T = this.target;
+      this.selfAimed.step(dt, this.q, T && !T.dead ? T.u : null, () => this.enemies().map(seen => seen.u), this.wDelay);
+    }
     if (D && D.firing) this.shoot(u);
     if (this.fire2) {
       this.fire2 = false;
@@ -453,22 +477,27 @@ export class OrbitCockpit {
   shoot(u) {
     const w = this.shooter.world,
       me = this.me;
-    for (const G of this.guns) {
+    for (const G of this.armedGuns) {
       if (G.cd > 0) continue;
       const g = G.src[G.si];
       G.si = (G.si + 1) % G.src.length;
-      if (this.energy < this.shotCost) {
+      if (!G.ownRate && this.energy < this.shotCost) {
         if (!this.emptySaid) {
           this.emptySaid = true;
           this.tone('empty');
         }
-        break;
+        continue;
       }
-      this.emptySaid = false;
-      const every = G.every * this.wDelay;
-      G.cd = G.cd < -every ? every : G.cd + every;
-      this.energy -= this.shotCost;
-      this.energyWait = ENERGY.wait;
+      if (G.ownRate) {
+        G.pulsesLeft = (G.pulsesLeft || G.w.pulses) - 1;
+        G.wait = G.cd = G.pulsesLeft > 0 ? G.w.pulseDelay : G.w.recharge * this.wDelay;
+      } else {
+        this.emptySaid = false;
+        const every = G.every * this.wDelay;
+        G.cd = G.cd < -every ? every : G.cd + every;
+        this.energy -= this.shotCost;
+        this.energyWait = ENERGY.wait;
+      }
       const D = this.aimDistance(g);
       _f.copy(X).applyQuaternion(this.q);
       let at = null;
@@ -482,16 +511,31 @@ export class OrbitCockpit {
         if (ld < g.range * 1.1 && (lx * _f.x + ly * _f.y + lz * _f.z) / ld > Math.cos(ASSIST)) at = spot(L.x, L.y, L.z);
       }
       at ||= spot(me.x + _f.x * D, me.y + _f.y * D, me.z + _f.z * D);
-      g.shot.damage = (g.w.damage / RAPID) * this.dealt;
+      g.shot.damage = (G.ownRate ? g.w.damage : g.w.damage / RAPID) * this.dealt;
       this.muzzles(u, g);
       this.fired(u, g, w.fire(u, at, g.shot));
       this.flight.shake = Math.max(this.flight.shake || 0, 0.06);
     }
   }
 
+  // The keys that switch weapons, for a craft with more than one kind of guns or launchers.
+  get switchHint() {
+    const several = (weapons, kindOf) => new Set(weapons.map(kindOf)).size > 1;
+    return (several(this.guns, gunKind) ? 'Z switch guns, ' : '') + (several(this.gun2, launcherKind) ? 'N switch launcher, ' : '');
+  }
+
+  // One shot of a gun that aims itself. (The gun itself is fired, not a copy: other players' pages know it by that.)
+  shootOwn(u, gun, target) {
+    const w = this.shooter.world,
+      n = w.shots.length,
+      ok = this.fired(u, gun, w.fire(u, target, gun), n);
+    if (ok !== false && w.shots.length > n) w.shots[w.shots.length - 1].damage *= this.dealt;
+    return ok;
+  }
+
   shoot2(u) {
     const w = this.shooter.world,
-      g = this.gun2.find(x => x.cd <= 0) || null;
+      g = this.armedLaunchers.find(x => x.cd <= 0) || null;
     if (!g || this.ammo < 1) {
       this.tone('empty');
       if (this.gun2.length && this.ammo < 1) this.say('Reloading', COL.dim, 0.8);
@@ -570,7 +614,7 @@ export class OrbitCockpit {
     const code = e.code,
       k = code.replace(/^Key/, '');
     if (code === 'KeyQ' || code === 'KeyE' || code === 'KeyF') return 'hold';
-    if (e.repeat) return /^(Tab|Arrow|KeyT|KeyR|KeyX|KeyB|KeyV)/.test(code);
+    if (e.repeat) return /^(Tab|Arrow|KeyT|KeyR|KeyX|KeyB|KeyV|KeyZ|KeyN)/.test(code);
     if (code === 'Enter' || code === 'NumpadEnter') return 'exit';
     if (code === 'ArrowLeft') return this.power(0, e.shiftKey), true;
     if (code === 'ArrowUp') return this.power(1, e.shiftKey), true;
@@ -581,6 +625,8 @@ export class OrbitCockpit {
     if (k === 'T') return this.targetAtReticle(false), true;
     if (k === 'X') return this.countermeasure(), true;
     if (k === 'V') return true;
+    if (k === 'Z') return this.switchGuns(), true;
+    if (k === 'N') return this.switchLauncher(), true;
     if (k === 'B') {
       const f = this.flight;
       f.camDist = f.camDist > 1.3 ? 0.8 : f.camDist > 0.95 ? 1.6 : 1.05;

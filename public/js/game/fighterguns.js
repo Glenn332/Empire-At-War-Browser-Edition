@@ -5,23 +5,23 @@ import { modeAllows, modeDelay, rechargeDelay } from './firemodes.js';
 import { weaponFireSound } from './weaponswap.js';
 
 // How often (seconds) a turret without a target looks for one.
-const SEARCH_INTERVAL = 0.25;
+export const SEARCH_INTERVAL = 0.25;
 // A gun whose cone is wider than this (radians to one side) reaches behind the craft: it is a turret.
-const ALL_ROUND = Math.PI / 2 + 0.01;
+export const ALL_ROUND = Math.PI / 2 + 0.01;
 
 // What a gun may pick for itself: not what the battle keeps from opportunity fire, nor a projectile a script or an
 // ability placed as an object of its own (the carrier of a bonus, for example).
 const isFairTarget = enemy => !enemy.noOpportunity && !enemy.limbo && enemy.type.tag !== 'Projectile';
 
-const wrapAngle = angle => Math.atan2(Math.sin(angle), Math.cos(angle));
-const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+export const wrapAngle = angle => Math.atan2(Math.sin(angle), Math.cos(angle));
+export const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 const between = (low, high) => low + (high - low) * Math.random();
 
 export const isIonCannon = (hardpoint, projectile) =>
   hardpoint?.kind === 'HARD_POINT_WEAPON_ION_CANNON' || /(^|_)ion/i.test(projectile.name);
 
 export function gunKind(gun) {
-  if (isIonCannon(gun.hp, gun.proj)) return 'Ion cannons';
+  if (gun.ion) return 'Ion cannons';
   return /mass_?driver/i.test(gun.proj.name) ? 'Mass drivers' : 'Lasers';
 }
 
