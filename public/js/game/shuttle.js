@@ -857,6 +857,12 @@ export class ShuttleWaves {
     return !!this.room;
   }
 
+  // Whether this is the shuttle the player stands in or just left, whose outside is not drawn.
+  hides(unit) {
+    const shuttle = this.room ? this.room.F?.t : this.hideCraft?.craft;
+    return !!shuttle && shuttle.craft === unit;
+  }
+
   inRoom() {
     return !!this.room;
   }

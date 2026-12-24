@@ -5766,7 +5766,8 @@ export class LandGame {
     if (lens) this.camera.updateMatrixWorld();
     const frame = Math.floor(world.time * 30 + 1e-6);
     for (const u of world.units) {
-      if (u.dead || u.inside || u.scriptHidden || !u.holder) continue;
+      // (what the player sits in or looks out of stays out of view)
+      if (u.dead || u.inside || u.scriptHidden || !u.holder || this.shooter?.hides(u)) continue;
       const concealed = scripted && u.cloaked && !world.ally(u.side, this.me);
       const visible = !concealed && (!fogged || u.seen !== false);
       const fogAlpha = fogOpacity(u, visible, frame, this.me);

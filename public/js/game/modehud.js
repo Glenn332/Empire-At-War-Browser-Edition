@@ -24,7 +24,7 @@ class ModeDisplay {
   constructor(game) {
     this.game = game;
     this.shown = new Map();
-    // what a flight HUD of the mod reads (flighthud.js): values by name, and the marks on the battlefield
+    // what a HUD of the mod reads (flighthud.js, groundhud.js): values by name, and the marks on the battlefield
     this.values = new Map();
     this.markers = [];
     this.root = document.createElement('div');
@@ -119,9 +119,10 @@ class ModeDisplay {
     return found && !found.dead && ui.sees(found) ? { x: found.x, y: found.y, z: found.z || 0, half: halfOf(found) } : { x, y, z, half: 0 };
   }
 
-  // A flight HUD that draws these itself takes their place, and a scene has the screen to itself.
+  // A mod's HUD that draws these itself takes their place, and a scene has the screen to itself.
   makeRoom() {
-    const { deployScreen, flightHud: hud, scenes } = this.game.spaceShooter || {},
+    const { deployScreen, flightHud, scenes } = this.game.spaceShooter || {},
+      hud = flightHud || this.game.shooter?.groundHud,
       away = part => !!scenes?.hasScreen || !!deployScreen?.isShown || !!hud?.replaces(part);
     this.root.classList.toggle('no-texts', away('Mode_Texts'));
     this.root.classList.toggle('no-markers', away('Mode_Markers'));

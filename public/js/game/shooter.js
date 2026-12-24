@@ -41,6 +41,7 @@ import { poseOf } from './skybattle.js';
 import { OrbitLink, orbitalWanted, orbitalPlayable } from './orbitlink.js';
 import { NO_RULES } from './forcerules.js';
 import { NO_SCREENS } from './controlscreens.js';
+import { modesWith } from './gamemodes.js';
 
 // a seeded random source (the same numbers for the same seed on every screen)
 function seededRandom(seed) {
@@ -57,6 +58,7 @@ function seededRandom(seed) {
 // Company spawners and other unselectable script objects, by type: never soldiers.
 const DUMMY_TYPES = new WeakMap();
 // A soldier on foot: infantry, or anything that walks as infantry (droids some mods give only a Droid category).
+const POPUP_TIME = 1100; // milliseconds the points for a kill stay
 const soldier = u => !!u && (u.kind === 'INFANTRY' || (!!u.foot && !u.structure && !u.flies));
 // A type that fights on foot: walks as infantry and is not a turret walker (a crewed AT-PT or AT-MP).
 const walksFoot = t => !!t && /infantry/i.test(t.str('MovementClass')) && !turretWalker(t);
@@ -502,6 +504,9 @@ export const shooterWanted = setup =>
   !setup.spectate &&
   (new URLSearchParams(location.search).has('shooter') || !!setup.shooter);
 
+// for the HUD of a mod's own (groundsight.js)
+export { ALLY_TAGS, PLAYER_TAG, RADAR, soldier };
+
 export class Shooter {
   constructor(game) {
     this.game = game;
@@ -544,6 +549,10 @@ export class Shooter {
     this.blockers = [];
     this.blockersAt = -1;
     this.headUntil = 0;
+    // the HUD of a mod's own, in a mode that has one (groundhud.js), and the points shown lately for it
+    this.groundHud = null;
+    this.results = [];
+    this.isScoped = false;
     this.hurtMarks = [];
     this.bots = new Map();
     this.tactics = new GroundTactics(this);
@@ -709,6 +718,7 @@ export class Shooter {
     this.killUntil = 0;
     this.hooked = false;
     this.dom();
+    this.loadGroundHud().catch(error => console.warn(`Ground HUD: ${error.message}`));
     this.input();
     this.ov = new Overlord(this);
     this.waves = new ShuttleWaves(this);
@@ -4154,6 +4164,21 @@ export class Shooter {
     return msg;
   }
 
+  // What the instruments of a vehicle say: how far its gun is loaded (0 to 1) and the shots left in it, the speed in km/h
+  // and, for a craft, the height in metres.
+  vehicleReadings(v) {
+    const w = this.world,
+      wp = v.weapon || (v.guns && v.guns[0]),
+      mostShots = wp ? Math.max(1, wp.pulses || 1) : 0;
+    return {
+      ready: wp ? 1 - Math.max(0, Math.min(1, (wp.cooldown || 0) / Math.max(0.1, (wp.recharge || 1) * w.fireDelay(v)))) : 1,
+      speed: Math.round((v.flies ? this.A.v : v.v || 0) * 0.45),
+      height: v.flies ? Math.round((v.z - heightAt(w.terrain, v.x, v.y)) / 8) : null,
+      shots: !wp ? 0 : wp.left > 0 ? wp.left : (wp.cooldown || 0) <= 0 ? mostShots : 0,
+      mostShots
+    };
+  }
+
   drawVehicleHud(now) {
     const seat = this.rideQ || this.gunQ,
       v = seat ? seat.members[0] : null,
@@ -4164,13 +4189,9 @@ export class Shooter {
       return;
     }
     E.style.display = 'block';
-    const w = this.world,
-      hull = Math.max(0, Math.min(1, v.health / (v.maxHealth || 1))),
+    const hull = Math.max(0, Math.min(1, v.health / (v.maxHealth || 1))),
       sh = v.maxShield > 0 ? Math.max(0, Math.min(1, v.shield / v.maxShield)) : -1,
-      wp = v.weapon || (v.guns && v.guns[0]),
-      ready = wp ? 1 - Math.max(0, Math.min(1, (wp.cooldown || 0) / Math.max(0.1, (wp.recharge || 1) * w.fireDelay(v)))) : 1,
-      spd = Math.round((v.flies ? this.A.v : v.v || 0) * 0.45),
-      alt = v.flies ? Math.round((v.z - heightAt(w.terrain, v.x, v.y)) / 8) : null,
+      { ready, speed: spd, height: alt, shots: left, mostShots: max } = this.vehicleReadings(v),
       warn = this.vehicleWarning(v);
     this.vhN.textContent = `${this.nameOf(v.type)}${this.gunQ === seat ? '  -  gunner' : ''}`;
     this.vhHull.style.width = `${Math.round(hull * 100)}%`;
@@ -4179,9 +4200,7 @@ export class Shooter {
     if (sh >= 0) this.vhSh.style.width = `${Math.round(sh * 100)}%`;
     this.vhWp.style.width = `${Math.round(ready * 100)}%`;
     {
-      const max = wp ? Math.max(1, wp.pulses || 1) : 0,
-        left = !wp ? 0 : wp.left > 0 ? wp.left : (wp.cooldown || 0) <= 0 ? max : 0,
-        key = max + ':' + left;
+      const key = max + ':' + left;
       if (this.vhRdKey !== key) {
         this.vhRdKey = key;
         this.vhRd.innerHTML = max > 1 && max <= 12 ? Array.from({ length: max }, (_, i) => `<i class="${i < left ? 'on' : ''}"></i>`).join('') + `&nbsp;${left} / ${max}` : max ? `${left} / ${max}` : '';
@@ -4506,6 +4525,8 @@ export class Shooter {
   }
 
   popup(text, kind = '') {
+    const result = { text, kind, at: performance.now() };
+    this.results.push(result);
     const e = document.createElement('div');
     e.className = 'sh-pop' + (kind ? ' ' + kind : '');
     e.textContent = text;
@@ -4515,7 +4536,8 @@ export class Shooter {
     setTimeout(() => {
       e.remove();
       this.pops = Math.max(0, this.pops - 1);
-    }, 1100);
+      this.results.splice(this.results.indexOf(result), 1);
+    }, POPUP_TIME);
   }
 
   creditKill(u) {
@@ -5837,6 +5859,10 @@ export class Shooter {
       const r = w.route(p.x, p.y, q.x, q.y, 1);
       return !!(r && r.length);
     };
+    // the ground is only looked over when a post was cut off: that takes many times as long as asking for the ways, and
+    // this runs again for every wreck that comes to rest
+    const cutOff = ends.map(from => [from, goals.filter(goal => !reach(from, goal))]).filter(([, lost]) => lost.length);
+    if (!cutOff.length) return;
     const wet = T.water && T.water.on ? T.water.level : -Infinity,
       ok = new Uint8Array(W * W),
       pass = new Uint8Array(N * N),
@@ -5865,9 +5891,7 @@ export class Shooter {
       }
     const cellOf = p => Math.min(W - 1, Math.max(0, Math.floor(p.y / C))) * W + Math.min(W - 1, Math.max(0, Math.floor(p.x / C)));
     const opened = [];
-    for (const h of ends) {
-      const want = goals.filter(q => !reach(h, q));
-      if (!want.length) continue;
+    for (const [h, want] of cutOff) {
       const from = new Int32Array(W * W).fill(-1),
         start = cellOf(h),
         queue = [start];
@@ -9150,6 +9174,7 @@ export class Shooter {
       v = g.view;
     const P = this.P;
     this.realDt = real;
+    this.groundHud?.makeRoom();
     this.gamepad(real);
     // up in the space battle (see orbitlink.js): the land battle goes on undrawn and its deploy screen waits
     if (this.link?.inSpace) return;
@@ -9374,6 +9399,7 @@ export class Shooter {
       b.holder.visible = false;
       this.rig?.hideProps();
     }
+    this.isScoped = scoped;
     this.scopeEl.style.display = scoped ? 'block' : 'none';
     // the scope has its own crosshair
     this.cross.style.visibility = scoped ? 'hidden' : '';
@@ -9407,6 +9433,7 @@ export class Shooter {
     this.lastCam.clearance = seat?.flies ? Math.max(45, (seat.hitRadius || 0) * 3) : 22;
     this.drawHud();
     this.drawTags(cam);
+    this.groundHud?.drawOver();
   }
 
   pose(u, fp) {
@@ -9701,6 +9728,25 @@ export class Shooter {
     }
   }
 
+  async loadGroundHud() {
+    const [mode] = await modesWith('groundHud', this.game.setup);
+    if (!mode) return;
+    const { GroundHud } = await import('./groundhud.js'),
+      hud = await GroundHud.create(this, mode);
+    if (!this.disposed) this.groundHud = hud;
+    else hud?.dispose();
+  }
+
+  // Whether the view of the player leaves this unit out: the own shuttle from inside, and the own soldier in a scope.
+  hides(unit) {
+    return (this.isScoped && unit === this.body) || this.waves.hides(unit);
+  }
+
+  // Whether the game draws this part of its HUD, not a mod's own in its place.
+  drawsPart(part) {
+    return !this.groundHud?.replaces(part);
+  }
+
   dom() {
     const el = (tag, css, parent = document.body) => {
       const e = document.createElement(tag);
@@ -9718,6 +9764,7 @@ export class Shooter {
     this.hud = el('div', 'position:fixed;inset:0;pointer-events:none;z-index:40;display:none');
     this.hud.classList.add('sh-hud');
     this.cross = el('div', 'position:absolute;left:50%;top:50%;line-height:0', this.hud);
+    this.cross.className = 'sh-cross';
     this.vhud = el('div', '', this.hud);
     this.vhud.className = 'sh-vhud';
     this.vhud.style.display = 'none';
@@ -9784,6 +9831,7 @@ export class Shooter {
         this.hud
       )
     );
+    for (const arc of this.arcs) arc.className = 'sh-arc';
     this.bars = el('div', '', this.hud);
     this.bars.className = 'sh-me';
     this.name = el('div', '', this.bars);
@@ -9806,9 +9854,9 @@ export class Shooter {
     this.score = el('div', '', this.bars);
     this.score.className = 'sh-me-s sh-ui-label';
     this.hint = el('div', 'position:absolute;left:50%;top:62%;transform:translateX(-50%)', this.hud);
-    this.hint.className = 'sh-hudtext';
+    this.hint.className = 'sh-hudtext sh-hint';
     this.tip = el('div', 'position:absolute;left:50%;top:86px;transform:translateX(-50%);white-space:nowrap', this.hud);
-    this.tip.className = 'sh-hudtext';
+    this.tip.className = 'sh-hudtext sh-hint';
     this.credit = el('div', `position:absolute;right:28px;bottom:${28 + RADAR.size + 10}px;width:${RADAR.size}px;text-align:center`, this.hud);
     this.credit.className = 'sh-credit';
     this.radar = el(
@@ -9825,7 +9873,7 @@ export class Shooter {
     this.capT = this.cap.querySelector('.sh-cap-t');
     this.capBar = this.cap.querySelector('i');
     this.abil = el('div', 'position:absolute;left:22px;bottom:122px;line-height:18px', this.hud);
-    this.abil.className = 'sh-hudtext';
+    this.abil.className = 'sh-hudtext sh-abil';
     this.scoreEl = el('div', '');
     this.scoreEl.className = 'sh-board sh-panel';
     this.panel = el('div', '');
@@ -10273,6 +10321,12 @@ export class Shooter {
     return n ? iconUrl(n) : '';
   }
 
+  // How far from the middle of the screen a shot can go, in points of the screen.
+  get spreadOnScreen() {
+    const focal = innerHeight / 2 / Math.tan((this.game.camera.fov * Math.PI) / 360);
+    return this.rideQ ? 8 : Math.tan(this.spread) * focal;
+  }
+
   drawHud() {
     const b = this.body,
       now = performance.now(),
@@ -10308,10 +10362,7 @@ export class Shooter {
       this.markPath.style.stroke = now < this.killUntil ? '#ff4a32' : now < this.headUntil ? '#ffd23a' : '#ffffff';
       this.mark.classList.toggle('kill', now < this.killUntil);
     }
-    const cam = this.game.camera,
-      focal = innerHeight / 2 / Math.tan((cam.fov * Math.PI) / 360),
-      gap = ride ? 8 : Math.tan(this.spread) * focal;
-    this.drawReticle(gap);
+    if (this.drawsPart('Reticle')) this.drawReticle(this.spreadOnScreen);
     const marks = this.hurtMarks;
     for (let i = 0; i < this.arcs.length; i++) {
       const m = marks[i],
@@ -10329,7 +10380,7 @@ export class Shooter {
     this.drawAbilities();
     this.drawWeapon(now, u);
     this.drawVehicleHud(now);
-    this.drawCompass(u);
+    if (this.drawsPart('Compass')) this.drawCompass(u);
     this.drawFeed(now);
     if (!this.link && this.bigMap.style.display !== 'none' && now >= (this.bigAt || 0)) {
       this.bigAt = now + 100;
@@ -10338,7 +10389,7 @@ export class Shooter {
     this.drawCapture(u);
     if (now >= this.radarAt) {
       this.radarAt = now;
-      this.drawRadar(u);
+      if (this.drawsPart('Radar')) this.drawRadar(u);
       if (this.scoreEl.style.display === 'block') this.drawBoard();
     }
     const locked = document.pointerLockElement === this.canvas();
@@ -10384,7 +10435,8 @@ export class Shooter {
       at = cam.position,
       R = ALLY_TAGS.range;
     cam.updateMatrixWorld();
-    this.drawAimAids(x, cam, dpr);
+    if (this.drawsPart('Aim_Aids')) this.drawAimAids(x, cam, dpr);
+    if (!this.drawsPart('Marks')) return;
     for (const p of w.points) {
       if (!p.reinforce) continue;
       const d = Math.hypot(p.x - at.x, p.y - at.y),
@@ -10725,12 +10777,20 @@ export class Shooter {
     this.capBar.style.background = color;
   }
 
-  drawAbilities() {
+  // The abilities the player has a key for.
+  get shownAbilities() {
     const sq = this.rideQ || (this.body && this.body.squad);
-    const list = sq ? sq.abilities.filter(a => !/^(SELL|SPREAD_OUT)$/.test(a.def.kind)).slice(0, 3) : [];
-    const text = list
+    return sq ? sq.abilities.filter(a => !/^(SELL|SPREAD_OUT)$/.test(a.def.kind)).slice(0, 3) : [];
+  }
+
+  abilityName(state) {
+    return state.def.kind.replace(/_/g, ' ').toLowerCase().replace(/^./, c => c.toUpperCase());
+  }
+
+  drawAbilities() {
+    const text = this.shownAbilities
       .map((st, i) => {
-        const name = st.def.kind.replace(/_/g, ' ').toLowerCase().replace(/^./, c => c.toUpperCase());
+        const name = this.abilityName(st);
         const left = st.waitExit ? ' (in use)' : st.cooldown > 0 ? ` (${Math.ceil(st.cooldown)} s)` : st.active ? ' (on)' : '';
         return `${this.keyText('SHOOTER_ABILITY_' + (i + 1))}  ${name}${left}`;
       })
@@ -10926,6 +10986,8 @@ export class Shooter {
   }
 
   dispose() {
+    this.disposed = true;
+    this.groundHud?.dispose();
     this.link?.dispose();
     this.waves?.dispose();
     if (this.game.shotLooks) this.game.shotLooks.boost = null;
