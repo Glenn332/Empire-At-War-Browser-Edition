@@ -22,7 +22,7 @@ const ORDER_KEYS = [
 ];
 import { Pointers, tacticalPointer } from './pointers.js';
 import { Radar } from './radar.js';
-import { DoubleClick } from './doubleclick.js';
+import { DoubleClick, isSecondClick } from './doubleclick.js';
 import { showHand, formation, slotAt, stretched, laidOut, WHEEL_TURN } from './placehand.js';
 import { ArcView } from './directview.js';
 import { ChaseView } from './chaseview.js';
@@ -210,7 +210,7 @@ export class UI {
     this.hover = null;
     this.armed = null;
     this.armedUsers = null;
-    this.lastClick = { t: 0, type: null };
+    this.lastClick = null;
     this.hudTimer = 0;
     this.buildSig = '';
     this.selSig = '';
@@ -532,17 +532,19 @@ export class UI {
     } else {
       const hit = this.pick(d.x0, d.y0);
       const now = performance.now();
-      if (hit && hit.player === this.player && now - this.lastClick.t < 350 && this.lastClick.type === hit.type) {
+      const click = hit && { type: hit.type, unit: hit, x: d.x0, y: d.y0, time: now };
+      const twice = !!hit && hit.player === this.player && this.canSelect(hit) && isSecondClick(this.lastClick, click, e.detail);
+      if (twice) {
         const same = [];
         for (const s of this.world.selectables()) {
-          if (s.player !== this.player || s.type !== hit.type) continue;
+          if (s.player !== this.player || s.type !== hit.type || !this.canSelect(s)) continue;
           const p = this.screenOf(s);
           if (!p.behind && p.x >= 0 && p.x <= this.r.width && p.y >= 0 && p.y <= this.r.height) same.push(s);
         }
-        this.select(same, false);
+        this.select(same, d.shift);
       } else if (!hit) this.select([], d.shift);
       else if (this.canSelect(hit)) this.select([hit], d.shift);
-      this.lastClick = { t: now, type: hit ? hit.type : null };
+      this.lastClick = twice ? null : click;
     }
   }
 

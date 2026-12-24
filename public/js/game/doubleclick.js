@@ -3,6 +3,15 @@
 export const DOUBLE_CLICK_MS = 500;
 export const DOUBLE_CLICK_PX = 8;
 
+// True when `click` ({ type, unit, x, y, time }) follows `prev` closely enough to make a double-click on a unit in battle:
+// the same type, and either the very same unit (which may have moved) or about the same spot. `detail` is the event's
+// click count, which follows the system setting when that is slower than ours.
+export function isSecondClick(prev, click, detail = 1) {
+  if (!prev || prev.type !== click.type) return false;
+  if (prev.unit !== click.unit && Math.hypot(click.x - prev.x, click.y - prev.y) > DOUBLE_CLICK_PX) return false;
+  return detail >= 2 || click.time - prev.time <= DOUBLE_CLICK_MS;
+}
+
 export class DoubleClick {
   constructor() {
     this.last = null;

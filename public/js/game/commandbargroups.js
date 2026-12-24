@@ -151,3 +151,9 @@ export function slotClickSelection(entry) {
   if (sameType.length < entry.panel.length) return sameType;
   return slotUnits;
 }
+
+// What a double-click on a unit slot selects: every unit of its type (and owner) in the selection the bar showed
+// before the first click, on screen or not.
+export function slotDoubleClickSelection(entry) {
+  return entry.selection.filter(unit => !unit.dead && unit.type === entry.unit.type && unit.player === entry.unit.player);
+}

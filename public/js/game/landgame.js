@@ -54,7 +54,7 @@ import { RetreatCoordinator, createCountdownLabel, showRetreatLine, hasRetreatPr
 import { aiAbilities } from './landabilities.js';
 import { commandArmy } from './landai.js';
 import { LandGoals } from './landgoals.js';
-import { DoubleClick } from './doubleclick.js';
+import { DoubleClick, isSecondClick } from './doubleclick.js';
 import { Decals, scorch } from './landdecals.js';
 import {
   activateSpawners,
@@ -3397,10 +3397,12 @@ export class LandGame {
           built = u && u.padSite && u.padSite.mdu === u ? u.padSite.structure : null;
         if (built && !built.dead) u = built;
         const pad = !u && g ? ui.padAt(g.x, g.y) : null;
-        if (u && !u.dead && !u.squad.craft) {
-          const now = performance.now(),
-            twice = this.lastPick && now - this.lastPick.t < 400 && this.lastPick.type === u.squad.type && u.side === this.me && !u.structure;
-          this.lastPick = { t: now, type: u.squad.type };
+        const unit = u && !u.dead && !u.squad.craft ? u : null,
+          click =
+            unit && unit.side === this.me && !unit.structure ? { type: unit.squad.type, unit: unit.squad, x: cx, y: cy, time: performance.now() } : null,
+          twice = !!click && isSecondClick(this.lastPick, click, e.detail);
+        this.lastPick = twice ? null : click;
+        if (unit) {
           if (twice) {
             ui.select(
               this.ownSquads(q => q.type === u.squad.type && this.onScreen(q)),
