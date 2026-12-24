@@ -10,6 +10,7 @@ import { PilotHeat } from '../public/js/game/pilotheat.js';
 import { PilotMissiles } from '../public/js/game/pilotmissiles.js';
 import { ShipRun } from '../public/js/game/pilotruns.js';
 import { PilotSectors } from '../public/js/game/pilotsectors.js';
+import { seedSim } from '../public/js/game/simrandom.js';
 
 const near = (value, wanted, what) => assert(Math.abs(value - wanted) < 1e-6, `${what}: ${value} for ${wanted}`);
 
@@ -114,16 +115,14 @@ assert.equal(missilesOf(level()).missiles.holds(pilot(), shot, at(50)), false, '
 }
 {
   const { missiles, world } = missilesOf(level({ Missile_Pause_Random: 3 })),
-    craft = pilot(),
-    { random } = Math;
-  Math.random = () => 0.5;
+    craft = pilot();
   assert.equal(missiles.holds(craft, shot, at(500)), false);
   missiles.fired(craft);
+  seedSim(114); // the next draw is about a half
   world.time = 10;
   assert.equal(missiles.holds(craft, shot, at(500)), true, 'a little longer than its launcher takes');
   world.time = 11.6;
   assert.equal(missiles.holds(craft, shot, at(500)), false);
-  Math.random = random;
 }
 
 // ---- how far ahead of a person they aim ----
