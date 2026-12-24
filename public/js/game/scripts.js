@@ -24,7 +24,7 @@ const settable = (o, k) => {
   return true;
 };
 const NATIVES =
-  'Find_Hint Story_Event Create_Thread Find_Object_Type Find_All_Objects_Of_Type Find_Player Transition_Cinematic_Camera_Key Create_Generic_Object Lock_Controls Find_First_Object Spawn_Unit Set_Cinematic_Target_Key Set_Cinematic_Camera_Key Suspend_AI Fade_Screen_In Find_All_Objects_With_Hint Transition_Cinematic_Target_Key Add_Radar_Blip Find_Nearest Start_Cinematic_Camera End_Cinematic_Camera Start_Cinematic_Mode End_Cinematic_Mode Letter_Box_Out Fade_Screen_Out Letter_Box_In Remove_Radar_Blip Point_Camera_At Transition_To_Tactical_Camera EvaluatePerception Cancel_Fast_Forward FindTarget Allow_Localized_SFX Get_Story_Plot Get_Game_Mode FindDeadlyEnemy Create_Cinematic_Transport Assemble_Fleet Stop_All_Music Remove_All_Text Stop_All_Speech Cinematic_Zoom Resume_Mode_Based_Music Project_By_Unit_Range Weather_Audio_Pause Find_Marker FindPlanet Do_End_Cinematic_Cleanup Spawn_From_Reinforcement_Pool Promote_To_Space_Cinematic_Layer Set_Cinematic_Environment Play_Bink_Movie Find_Best_Local_Threat_Center Purge_Goals Reinforce_Unit Resume_Hyperspace_In Scroll_Camera_To Play_Music Enable_Distance_Fog Evaluate_In_Galactic_Context Stop_Bink_Movie Find_Nearest_Space_Field Start_Cinematic_Space_Retreat StringCompare Find_Path Zoom_Camera GiveDesireBonus Play_Lightning_Effect Is_Multiplayer_Mode Master_Volume_Restore Force_Weather Apply_Markup DumpCallStack Rotate_Camera_By WaitForStarbase EvaluateTypeList Add_Objective Get_Most_Defended_Position Remove_Planet_Highlight Add_Planet_Highlight Spawn_Special_Weapon MessagBox _MessagePopup _OuputDebug _ScriptMessage'.split(
+  'Find_Hint Story_Event Create_Thread Find_Object_Type Find_All_Objects_Of_Type Find_Player Transition_Cinematic_Camera_Key Create_Generic_Object Lock_Controls Find_First_Object Spawn_Unit Set_Cinematic_Target_Key Set_Cinematic_Camera_Key Suspend_AI Fade_Screen_In Find_All_Objects_With_Hint Transition_Cinematic_Target_Key Add_Radar_Blip Find_Nearest Start_Cinematic_Camera End_Cinematic_Camera Start_Cinematic_Mode End_Cinematic_Mode Letter_Box_Out Fade_Screen_Out Letter_Box_In Remove_Radar_Blip Set_Hint_At_Object Remove_Hint_At_Object Point_Camera_At Transition_To_Tactical_Camera EvaluatePerception Cancel_Fast_Forward FindTarget Allow_Localized_SFX Get_Story_Plot Get_Game_Mode FindDeadlyEnemy Create_Cinematic_Transport Assemble_Fleet Stop_All_Music Remove_All_Text Stop_All_Speech Cinematic_Zoom Resume_Mode_Based_Music Project_By_Unit_Range Weather_Audio_Pause Find_Marker FindPlanet Do_End_Cinematic_Cleanup Spawn_From_Reinforcement_Pool Promote_To_Space_Cinematic_Layer Set_Cinematic_Environment Play_Bink_Movie Find_Best_Local_Threat_Center Purge_Goals Reinforce_Unit Resume_Hyperspace_In Scroll_Camera_To Play_Music Enable_Distance_Fog Evaluate_In_Galactic_Context Stop_Bink_Movie Find_Nearest_Space_Field Start_Cinematic_Space_Retreat StringCompare Find_Path Zoom_Camera GiveDesireBonus Play_Lightning_Effect Is_Multiplayer_Mode Master_Volume_Restore Force_Weather Apply_Markup DumpCallStack Rotate_Camera_By WaitForStarbase EvaluateTypeList Add_Objective Get_Most_Defended_Position Remove_Planet_Highlight Add_Planet_Highlight Spawn_Special_Weapon MessagBox _MessagePopup _OuputDebug _ScriptMessage'.split(
     ' '
   );
 
@@ -512,7 +512,13 @@ export class ScriptHost {
     if (!w)
       this.wrapped.set(
         x,
-        (w = x.isPlayerObject ? this.playerWrap(x) : x.isTypeObject ? this.typeWrap(x) : this.isSoldier(x) ? this.soldierWrap(x) : this.unitWrap(x))
+        (w = x.isPlayerObject
+          ? this.playerWrap(x)
+          : x.isTypeObject
+            ? this.typeWrap(x)
+            : this.isSoldier(x)
+              ? this.soldierWrap(x)
+              : this.unitWrap(x))
       );
     return w;
   }
@@ -1632,7 +1638,11 @@ export class ScriptHost {
     // for story rewards: the wrapped objects of a type, in the order Find_All_Objects_Of_Type gives them
     this.objectsOfType = name => {
       const t = typeOf(name);
-      return t ? objects().filter(e => ofType(e, t)).map(e => this.wrap(e)) : [];
+      return t
+        ? objects()
+            .filter(e => ofType(e, t))
+            .map(e => this.wrap(e))
+        : [];
     };
     vm.global('Hide_Sub_Object', (o, hide, name) => {
       const e = this.of(o),
@@ -1670,6 +1680,31 @@ export class ScriptHost {
     });
     vm.global('Remove_Radar_Blip', name => {
       if (typeof name === 'string') this.game.world?.storyBlips?.delete(name);
+    });
+    vm.global('Set_Hint_At_Object', where => {
+      const obj = this.of(where),
+        at = this.at(where),
+        world = this.game.world;
+      if (!obj || !at || !world) return;
+      const keys = (this.hintBlipKeys ||= new WeakMap());
+      let key = keys.get(obj);
+      if (!key) {
+        this.hintBlipSeq = (this.hintBlipSeq || 0) + 1;
+        key = `hint_${this.hintBlipSeq}`;
+        keys.set(obj, key);
+      }
+      (world.storyBlips ||= new Map()).set(key, { obj });
+      this.effect('scriptHighlight', { unit: obj, on: true, z: 0, small: false });
+    });
+    vm.global('Remove_Hint_At_Object', where => {
+      const obj = this.of(where);
+      if (!obj) return;
+      const key = this.hintBlipKeys?.get(obj);
+      if (key) {
+        this.game.world?.storyBlips?.delete(key);
+        this.hintBlipKeys.delete(obj);
+      }
+      this.effect('scriptHighlight', { unit: obj, on: false, z: 0, small: false });
     });
     vm.global('Get_Game_Mode', () => (this.land ? 'Land' : 'Space'));
     vm.global('Set_New_Environment', n => {
@@ -1736,7 +1771,9 @@ export class ScriptHost {
     const localPlayer = () => {
       if (!this.game.setup?.net && !this.game.lockstepBattle) return this.game.human;
       const asked = String(this.game.setup?.linkedTactical?.player || '').toUpperCase();
-      return (asked && w.players.find(p => p.human && p.factionName.toUpperCase() === asked)) || w.players.find(p => p.human) || this.game.human;
+      return (
+        (asked && w.players.find(p => p.human && p.factionName.toUpperCase() === asked)) || w.players.find(p => p.human) || this.game.human
+      );
     };
     const findPlayer = (this.findPlayer = name => {
       const n = String(name || '').toUpperCase();
@@ -1776,7 +1813,14 @@ export class ScriptHost {
     vm.global('Find_All_Objects_Of_Type', (a, b) => {
       const p = playerOf(a),
         t = p ? null : typeOf(a),
-        cat = p && b ? String(b).toUpperCase().split('|').map(s => s.trim()).filter(Boolean) : null;
+        cat =
+          p && b
+            ? String(b)
+                .toUpperCase()
+                .split('|')
+                .map(s => s.trim())
+                .filter(Boolean)
+            : null;
       if (!p && !t && typeof a === 'string') {
         const of = playerOf(b);
         return objects()
@@ -1810,7 +1854,10 @@ export class ScriptHost {
       };
       if (this.game.spawnNow) {
         const e = t && at && p ? this.game.spawnNow(t, p, at, true) : null;
-        vm.push((Array.isArray(e) ? e : e ? [e] : []).map(x => this.wrap(x)), L);
+        vm.push(
+          (Array.isArray(e) ? e : e ? [e] : []).map(x => this.wrap(x)),
+          L
+        );
         return 1;
       }
       return whenArt(L, t, now);
@@ -1981,11 +2028,13 @@ export class ScriptHost {
           best = squad;
         }
       }
-      const unit = w.nearestUnit(from, candidate =>
-        !candidate.squad &&
-        !candidate.isPad &&
-        (candidate.selectable || (candidate.type.behaviors().has('UNIT_AI') && candidate.type.categories().size > 0)) &&
-        pred(candidate)
+      const unit = w.nearestUnit(
+        from,
+        candidate =>
+          !candidate.squad &&
+          !candidate.isPad &&
+          (candidate.selectable || (candidate.type.behaviors().has('UNIT_AI') && candidate.type.categories().size > 0)) &&
+          pred(candidate)
       );
       return unit && dist(unit, from) < bestDistance ? unit : best;
     };
@@ -2521,7 +2570,17 @@ export class ScriptHost {
       const type = e.scriptType || e.type,
         name = type.str('Lua_Script');
       if (!name || this.inert.has(type)) continue;
-      e.ownScript = this.add({ e, name, key: name.toUpperCase(), state: 'new', next: 0, prox: [], events: [], values: new Map(), exit: false });
+      e.ownScript = this.add({
+        e,
+        name,
+        key: name.toUpperCase(),
+        state: 'new',
+        next: 0,
+        prox: [],
+        events: [],
+        values: new Map(),
+        exit: false
+      });
     }
   }
 
@@ -2774,7 +2833,14 @@ export class ScriptHost {
       if (ms > 200) {
         const w = this.world,
           err = this.errors.get(inst.name) || this.errors.get(inst.name + ' (thread)'),
-          e = { script: inst.name, ms: Math.round(ms), time: Math.round(w.time), units: w.units.length, squads: w.squads ? w.squads.length : 0, error: err ? String(err).slice(0, 1500) : null };
+          e = {
+            script: inst.name,
+            ms: Math.round(ms),
+            time: Math.round(w.time),
+            units: w.units.length,
+            squads: w.squads ? w.squads.length : 0,
+            error: err ? String(err).slice(0, 1500) : null
+          };
         this.slow.push(e);
         if (this.slow.length > 20) this.slow.shift();
         console.warn('Slow script step', JSON.stringify(e));
@@ -2872,7 +2938,14 @@ export class ScriptHost {
       seen.add(key);
       this.errors.set(inst.name + ' (skipped ' + s.call + ')', s.text);
       console.error(
-        'Story script ' + inst.name + ': the call into ' + s.call + ' from ' + s.from + ' failed and was skipped, the script goes on: ' + s.text
+        'Story script ' +
+          inst.name +
+          ': the call into ' +
+          s.call +
+          ' from ' +
+          s.from +
+          ' failed and was skipped, the script goes on: ' +
+          s.text
       );
     }
   }
