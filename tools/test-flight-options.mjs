@@ -106,6 +106,8 @@ for (const formation of FORMATIONS) {
   places.push(new THREE.Vector3());
   for (const [index, place] of places.entries()) for (const other of places.slice(index + 1)) assert(place.distanceTo(other) > 30, `${formation} keeps its craft apart`);
 }
+const waiting = new WingOrders({ ...pilot, me: null });
+assert.equal(waiting.steer(mate, me, 120, 20, 1, 3, out).fire, null, 'wingmen of a pilot who has not sat down yet stay in formation');
 const copy = new WingOrders(pilot);
 wing.nextFormation();
 copy.take(wing.rows());

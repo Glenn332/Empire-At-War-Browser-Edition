@@ -114,9 +114,10 @@ export class WingOrders {
   }
 
   targetFor(index) {
-    const { target } = this.pilot;
-    if (this.order === 'Form_Up') return null;
-    if (this.order === 'Attack') return target && !target.dead && target.player.team !== this.pilot.me.player.team ? target : this.within(REACH.attack)[0] || null;
+    const { me, target } = this.pilot;
+    // (a craft that was just bought has its pilot before the pilot sits in it)
+    if (!me || this.order === 'Form_Up') return null;
+    if (this.order === 'Attack') return target && !target.dead && target.player.team !== me.player.team ? target : this.within(REACH.attack)[0] || null;
     if (this.order === 'Cover' || index === 0) return this.threat();
     const near = this.within(REACH.free);
     return near[(index - 1) % near.length] || null;
