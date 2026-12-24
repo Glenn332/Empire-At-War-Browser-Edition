@@ -687,7 +687,7 @@ export function textureBytes() {
 }
 
 export async function loadDDS(name) {
-  const buf = await fetchBinary('Data/Art/Textures/' + fileOf(name));
+  const buf = await fetchBinary('Data/Art/Textures/' + fileOf(name), { keep: false });
   if (!buf) return null;
   try {
     return await parseAnyTexture(buf);
