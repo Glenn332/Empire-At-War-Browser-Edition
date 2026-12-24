@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { lighting, gameEffectMaterial } from '../model.js';
 import { loadDDS, loadTexture } from '../dds.js';
+import { buildMips, mipsFit } from '../ddsmips.js';
 import { gfx } from '../gfx.js';
 import { loadModEffect, loadGameEffect, alphaBlendedEffect, CHANGING_VALUES } from '../d3d9/material.js';
 
@@ -178,10 +179,18 @@ function doubled(src, w) {
     }
   return out;
 }
+// A compressed picture with all its smaller sizes.
+function withSizes(dds) {
+  const kind = dds.format === THREE.RGBA_S3TC_DXT1_Format ? 1 : dds.format === THREE.RGBA_S3TC_DXT5_Format ? 5 : 0;
+  if (!kind || !mipsFit(dds.width, dds.height)) return dds;
+  return { ...dds, mipmaps: [dds.mipmaps[0], ...buildMips(dds.mipmaps[0].data, dds.width, dds.height, kind)] };
+}
 function layerChain(dds, flat) {
   const levels = Math.log2(TILE) + 1;
   let chain = null,
     w = 0;
+  // (one without smaller sizes gets them, or the ground would be plain grey a little way off)
+  if (dds && dds.compressed && dds.mipmaps.length === 1 && dds.width > 4) dds = withSizes(dds);
   const dxt1 = dds && dds.format === THREE.RGBA_S3TC_DXT1_Format,
     dxt5 = dds && dds.format === THREE.RGBA_S3TC_DXT5_Format;
   if (dds && dds.compressed && dds.width === dds.height && (dds.width & (dds.width - 1)) === 0 && (dxt1 || dxt5)) {
@@ -605,6 +614,64 @@ function effectGround(t, normals, effect, fogEffect, used) {
   return group;
 }
 
+// The material a map's ground is drawn with, for the layers `used` (their places in t.layers; a corner's `layers` count
+// from 0 along that list). fog: the fog of war over ground `side` wide.
+export async function groundMaterial(t, used, fog, side) {
+  const texU = [],
+    texV = [],
+    matDiffuse = [],
+    matSpecular = [];
+  for (let k = 0; k < SLOTS; k++) {
+    const L = t.layers[used[k]] || {},
+      [U, V] = texturePlanes(L);
+    texU.push(new THREE.Vector4(...U));
+    texV.push(new THREE.Vector4(...V));
+    matDiffuse.push(new THREE.Vector3(...(L.diffuse || [1, 1, 1])));
+    matSpecular.push(new THREE.Vector3(...(L.specular || [1, 1, 1])));
+  }
+  const files = await Promise.all(
+    used.map(i => Promise.all([loadDDS(t.layers[i].texture), t.layers[i].bump ? loadDDS(t.layers[i].bump) : null]))
+  );
+  const tex = arrayTexture(files.map(f => layerChain(f[0], [128, 128, 128, 0])));
+  const bump = arrayTexture(files.map(f => layerChain(f[1], [128, 128, 255, 255])));
+  const C = t.clouds || {},
+    cloudAt = new THREE.Vector3(0, 0, C.tile > 0 ? C.tile : 500);
+  return new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    vertexShader: VERT,
+    fragmentShader: FRAG,
+    uniforms: {
+      map: { value: tex },
+      bump: { value: bump },
+      texU: { value: texU },
+      texV: { value: texV },
+      matDiffuse: { value: matDiffuse },
+      matSpecular: { value: matSpecular },
+      clouds: { value: loadTexture(C.texture || '') },
+      cloudAt: { value: cloudAt },
+      fog: { value: fog },
+      side: { value: side },
+      detail: { value: 0 },
+      glowAt: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
+      glowTint: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
+      occAt: { value: Array.from({ length: 16 }, () => new THREE.Vector4()) },
+      sunDir: lighting.sunDir,
+      sunColor: lighting.sunColor,
+      fillDir: lighting.fillDir,
+      fillColor: lighting.fillColor,
+      fillDir2: lighting.fillDir2,
+      fillColor2: lighting.fillColor2,
+      ambient: lighting.ambient,
+      fogTint: lighting.fogTint,
+      fogRange: lighting.fogRange,
+      shadowMap: lighting.shadowMap,
+      shadowMatrix: lighting.shadowMatrix,
+      shadowOn: lighting.shadowOn,
+      shadowTexel: lighting.shadowTexel
+    }
+  });
+}
+
 export async function buildTerrain(t) {
   const n = t.size,
     h = t.heights;
@@ -679,59 +746,9 @@ export async function buildTerrain(t) {
   geo.setAttribute('shade', new THREE.BufferAttribute(sh, 1));
   geo.computeBoundingSphere();
 
-  const texU = [],
-    texV = [],
-    matDiffuse = [],
-    matSpecular = [];
-  for (let k = 0; k < SLOTS; k++) {
-    const L = t.layers[used[k]] || {},
-      [U, V] = texturePlanes(L);
-    texU.push(new THREE.Vector4(...U));
-    texV.push(new THREE.Vector4(...V));
-    matDiffuse.push(new THREE.Vector3(...(L.diffuse || [1, 1, 1])));
-    matSpecular.push(new THREE.Vector3(...(L.specular || [1, 1, 1])));
-  }
-  const files = await Promise.all(
-    used.map(i => Promise.all([loadDDS(t.layers[i].texture), t.layers[i].bump ? loadDDS(t.layers[i].bump) : null]))
-  );
-  const tex = arrayTexture(files.map(f => layerChain(f[0], [128, 128, 128, 0])));
-  const bump = arrayTexture(files.map(f => layerChain(f[1], [128, 128, 255, 255])));
-  const C = t.clouds || {},
-    cloudAt = new THREE.Vector3(0, 0, C.tile > 0 ? C.tile : 500);
-  const mat = new THREE.ShaderMaterial({
-    glslVersion: THREE.GLSL3,
-    vertexShader: VERT,
-    fragmentShader: FRAG,
-    uniforms: {
-      map: { value: tex },
-      bump: { value: bump },
-      texU: { value: texU },
-      texV: { value: texV },
-      matDiffuse: { value: matDiffuse },
-      matSpecular: { value: matSpecular },
-      clouds: { value: loadTexture(C.texture || '') },
-      cloudAt: { value: cloudAt },
-      fog: { value: fogTexture(t) },
-      side: { value: (n - 1) * CELL },
-      detail: { value: 0 },
-      glowAt: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
-      glowTint: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
-      occAt: { value: Array.from({ length: 16 }, () => new THREE.Vector4()) },
-      sunDir: lighting.sunDir,
-      sunColor: lighting.sunColor,
-      fillDir: lighting.fillDir,
-      fillColor: lighting.fillColor,
-      fillDir2: lighting.fillDir2,
-      fillColor2: lighting.fillColor2,
-      ambient: lighting.ambient,
-      fogTint: lighting.fogTint,
-      fogRange: lighting.fogRange,
-      shadowMap: lighting.shadowMap,
-      shadowMatrix: lighting.shadowMatrix,
-      shadowOn: lighting.shadowOn,
-      shadowTexel: lighting.shadowTexel
-    }
-  });
+  const mat = await groundMaterial(t, used, fogTexture(t), (n - 1) * CELL),
+    cloudAt = mat.uniforms.cloudAt.value,
+    C = t.clouds || {};
   lighting.cloudMap.value = mat.uniforms.clouds.value;
   lighting.cloudAt.value.copy(cloudAt);
   // (a mod's own terrain effect draws the ground; the apron round the map stays ours)
@@ -1025,13 +1042,11 @@ function effectWater(w, geo, effect, ripple, time, images) {
 
 const WATER_EFFECTS = { 1: 'Terrain/TerrainWater.fx', 2: 'Terrain/TerrainLava.fx', 3: 'Terrain/TerrainIce.fx' };
 
-export async function buildWater(t) {
-  const w = t.water;
-  if (!w || !w.mode) return null;
+// The surface of a map's water: the ground's own triangles wherever a corner lies under it, with how deep it is there.
+function waterSurface(t) {
   const n = t.size,
     h = t.heights,
-    level = w.level,
-    side = (n - 1) * CELL;
+    level = t.water.level;
   const pos = [],
     depth = [];
   for (let y = 0; y < n - 1; y++)
@@ -1065,6 +1080,17 @@ export async function buildWater(t) {
   geo.setAttribute('depth', new THREE.Float32BufferAttribute(depth, 1));
   geo.computeBoundingBox();
   geo.computeBoundingSphere();
+  return geo;
+}
+
+// surface: other triangles for it than those over the map's own ground (positions, and `depth` at each corner)
+export async function buildWater(t, surface = null) {
+  const w = t.water;
+  if (!w || !w.mode) return null;
+  const geo = surface || waterSurface(t);
+  if (!geo) return null;
+  const level = w.level,
+    side = (t.size - 1) * CELL;
   const file = name => (name ? (/\.\w+$/.test(name) ? name : name + '.tga') : '');
   const layer = i => {
     const r = w.ripples[i] || { tile: 150, turn: 0, speed: 0.05, heading: 0 };

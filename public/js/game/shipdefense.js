@@ -35,10 +35,14 @@ function setGuns(ship, given) {
   };
 }
 
+export function setLeastHull(unit, { Least_Hull }) {
+  if (Least_Hull !== undefined) unit.leastHull = between(asNumber(Least_Hull), 0, 1);
+}
+
 // Changes only what the table names.
 export function setDefense(ship, given) {
   const defense = (ship.defense ||= usualDefense());
-  if (given.Least_Hull !== undefined) ship.leastHull = between(asNumber(given.Least_Hull), 0, 1);
+  setLeastHull(ship, given);
   if (given.From_Craft !== undefined) defense.fromCraft = defense.fromBombers = portion(given.From_Craft, 1);
   if (given.From_Bombers !== undefined) defense.fromBombers = portion(given.From_Bombers, 1);
   if (given.Hull_Only !== undefined) defense.hullOnly = given.Hull_Only === true;
@@ -58,10 +62,13 @@ export function strengthenHardpoint(ship, number, times) {
   part.health *= by;
 }
 
-// The craft of these squadrons share the work of one strike: each uses its part up with so many missiles that hit.
+// The craft of these squadrons share the work of one strike: each uses its part up with so many missiles that hit. They
+// are flown as bombers, also those a game does not call bombers.
 export function setStrike(squadrons, given) {
   const craft = squadrons.flatMap(squadron => (squadron.isSquad ? squadron.fighters : [squadron])).filter(one => !one.dead),
     hits = Math.max(1, asNumber(given.Hits, 2));
+  for (const squadron of squadrons) if (squadron.isSquad) squadron.isBomber = true;
+  for (const one of craft) if (one.squad) one.squad.isBomber = true;
   for (const one of craft) one.strike = { left: 1 / craft.length, each: 1 / (craft.length * hits), other: portion(given.Other_Damage, 1), taken: portion(given.Damage_Taken, 1) };
 }
 

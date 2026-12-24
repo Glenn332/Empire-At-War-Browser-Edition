@@ -6,6 +6,7 @@
 // Places are in the ship's own frame and in halves of its length: Ahead of its middle, Beside its hull (Across: from its
 // middle line), and Above or Below its hull (Up: from its middle).
 import { hasLeapt } from './departure.js';
+import { isJumping } from './groundarrival.js';
 import { HYPER, LOGIC_FPS } from './sim.js';
 
 const MOST_VIEWS = 48,
@@ -119,7 +120,7 @@ function shortAt(frame) {
 // Where a ship is so many seconds from now, as { x, y, z, h }.
 export function placeIn(unit, seconds = 0) {
   const { hyper } = unit;
-  if (hyper) {
+  if (isJumping(unit)) {
     const short = shortAt(hyper.f + seconds * LOGIC_FPS);
     return { x: hyper.tx - Math.cos(hyper.h) * short, y: hyper.ty - Math.sin(hyper.h) * short, z: unit.z || 0, h: hyper.h };
   }

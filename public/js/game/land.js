@@ -1,3 +1,4 @@
+import { landModelName } from './landmodels.js';
 import * as THREE from 'three';
 import { revealApplies } from './fogreveal.js';
 import { topUpLandCredits, battlePopulationLifted, UNLIMITED_POPULATION } from './cheats.js';
@@ -102,23 +103,7 @@ export const animOverride = type => {
   return '';
 };
 
-// A variant can override the default model while retaining its parent terrain choices.
-const terrainModels = new WeakMap();
-export function landModelName(type, map) {
-  const fallback = type.str('Land_Model_Name');
-  if (!fallback || !map?.terrainType || !type.raw?.('Land_Terrain_Model_Mapping')) return fallback;
-  let models = terrainModels.get(type);
-  if (!models) {
-    models = new Map();
-    const mapping = type.list('Land_Terrain_Model_Mapping');
-    for (let i = 0; i + 1 < mapping.length; i += 2) {
-      const terrain = mapping[i].toUpperCase();
-      if (!models.has(terrain)) models.set(terrain, mapping[i + 1]);
-    }
-    terrainModels.set(type, models);
-  }
-  return models.get(map.terrainType.toUpperCase()) ?? fallback;
-}
+export { landModelName };
 
 export async function animOf(type, kind, index = 0, map) {
   const file = landModelName(type, map),

@@ -12,6 +12,7 @@ export const PILOT_VALUES = {
   Telegraph: [0.1, 0, 5], // the target is in its sights this long before it fires
   Sights: [9, 1, 45], // half the angle it fires within, in degrees
   Fire_Delay: [1, 0.2, 5], // factor for the pause between its shots
+  Craft_Aim_Error: [0, 0, 5], // how far it misjudges where a craft without a person will be, as a share of its way there
   Shot_Spread: [1, 0, 5], // factor for the spread of its shots at a person
   // where guns run hot, how hot it lets its own get before it rests them; 1: until they overheat, 0: its guns stay cool
   Gun_Rest: [0, 0, 1],
@@ -34,27 +35,37 @@ export const PILOT_VALUES = {
   Wingman_Missile_Chance: [1, 0, 1], // instead, for the wingmen of a person
   Missile_First: [0, 0, 60], // seconds until its first
   Missile_Least: [0, 0, 3000],
+  Missile_Reach: [0, 0, 20000], // from how far off, when that is farther than its launcher reaches
   // missiles of one side after the same craft at once (0: any number), and the seconds between two of them
   Missiles_On_Craft: [0, 0, 50],
   Missile_Gap_On_Craft: [0, 0, 60],
   Missiles_On_Person: [0, 0, 50],
   Missile_Gap_On_Person: [0, 0, 60],
   Torpedo_Least: [0, 0, 3000],
+  // a bomber sent at a ship: seconds it flies on after each run before it turns round for the next (0: it attacks as in
+  // every battle), and how far it swings to either side with an enemy behind it
+  Run_Break: [0, 0, 20],
+  Run_Swing: [0, 0, 2000],
   Help_Reaction: [0.9, 0, 20], // until it turns on whoever attacks its wingman
   Teamwork: [0.5, 0, 1], // the chance to come at a shared target from the side
   Drag: [0.4, 0, 1], // the chance to lead a pursuer past the guns of a friend
   Hunt_Strays: [0.5, 0, 1], // how much it prefers enemies who are alone or damaged
   Retreat_Odds: [2.5, 1, 100], // badly hurt, it falls back when this many times outnumbered
   Boost: [0.5, 0, 1], // the chance to boost when that helps
+  Ability_Chance: [0.6, 0, 1], // the chance that it uses an ability of <Pilot_Abilities> when it could help, twice a second
   Most_On_Person: [2, 1, 50], // how many go after one person
   Most_On_Person_With_Friends: [2, 1, 50],
   // against a craft flown by a person: shares of its speed and turning, and how it lets itself be chased
   Person_Speed: [1, 0.3, 1.5],
   Person_Turn: [1, 0.2, 1.5],
+  Person_Lead: [1, 0, 1], // how much of the person's own motion its shots are aimed ahead by
   Person_Break_Away: [1, 0, 5],
   Chase_Gap: [0, 0, 3000], // how far ahead of the person it tries to stay; 0: it does not care
   Chase_Turn: [0, 0, 1], // how hard it turns when it gets away in long slow turns; 0: it never does
-  Chase_Time: [4, 0, 60]
+  Chase_Time: [4, 0, 60],
+  // over land: how near the ground and what stands on it it flies when it goes low, and how often it looks for cover there
+  Ground_Room: [45, 5, 500],
+  Cover: [0, 0, 1]
 };
 
 const within = (value, [standard, least, most]) => (Number.isFinite(value) ? Math.min(most, Math.max(least, value)) : standard);

@@ -1,7 +1,9 @@
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { madeTypes } from './madetypes.js';
 import { db } from '../gamedata.js';
+import { spawnedType } from './groundbuildings.js';
 import { LEAVING_FLAG, takeDeparture } from './departure.js';
+import { refreshMods } from './abilities.js';
 import { applySideRows } from './shieldsides.js';
 import { buildListFor, Player, Team } from './sim.js';
 import { UNIT, SHOT, POINT, ABILITY, beamFromMessage } from './spacerecord.js';
@@ -601,7 +603,7 @@ export class SpaceMirror {
     w.time = m.time;
     if (m.roster) this.applyRoster(m.roster);
     for (const s of m.spawns) {
-      const ty = db.type(s.type),
+      const ty = spawnedType(w, s),
         owner = this.playerById(s.player, null);
       if (!ty || !owner || this.byW.has(s.wid)) continue;
       const en = w.spawn(ty, owner, s.x, s.y, s.heading, s.flight);
@@ -779,11 +781,14 @@ export class SpaceMirror {
       const u = lastUnit,
         st = u && u.abilities && u.abilities[A[o + 1]];
       if (!st) continue;
+      const wasActive = st.active;
       st.active = !!(A[o + 2] & 1);
       st.auto = !!(A[o + 2] & 2);
       st.timer = A[o + 3];
       st.cooldown = A[o + 4];
+      if (st.def.skill && st.active !== wasActive) refreshMods(u);
     }
+    w.pilotAbilities?.take(m.marks, id => this.byW.get(id), this.netOwn);
     for (const [id, credits, pop, popCap, popExtra, called, upgrades, bought, stats, bounty, locked, unlocked] of m.players) {
       const p = w.players.find(x => x.id === id);
       if (!p) continue;

@@ -16,6 +16,7 @@ import { startMarks } from './mapstarts.js';
 import { loadCampaignData } from './galaxy.js';
 import { contentNow } from '../content.js';
 import { controlModes, frontModes, runningMods } from './gamemodes.js';
+import { decideGround, watchGrounds } from './battlegrounds.js';
 import { tellPiloting } from './squadronpiloting.js';
 import { limitsMaps, loadMapSizes, mapFits } from './mapsizes.js';
 import { listingContent, listLocalPref, setListLocalPref, describeListing, detailLines } from './lobbycontent.js';
@@ -205,9 +206,12 @@ export function planetaryMapPicker(dialog, settings, official, custom, changed) 
   const battlefront = settings.type === 'planetary';
   const kind = battlefront ? 'battlefront' : 'orbitalRTS';
   const rowsFor = (catalog, other) => skirmishMapRows(kind, catalog, planetaryPairs(catalog, other), battlefront ? settings.battles : undefined);
-  const roomy = catalog => (limitsMaps(settings) ? { ...catalog, space: catalog.space.filter(map => mapFits(map, settings)) } : catalog);
-  const standardRows = rowsFor(roomy(official), custom);
-  const customRows = rowsFor(roomy(custom), official);
+  // the space maps the mode can be fought on, or the land maps it is fought over (battlegrounds.js)
+  const roomy = catalog => {
+    if (settings.groundMaps) return { ...catalog, space: settings.groundMaps };
+    return limitsMaps(settings) ? { ...catalog, space: catalog.space.filter(map => mapFits(map, settings)) } : catalog;
+  };
+  let standardRows, customRows;
   const lists = battlefront ? battlefrontLists : [{ id: 'IDC_STAGING_MAP_LIST', variant: 'orbital' }];
   const matches = row => row.file === settings.mapFile && row.spaceMap === settings.spaceMap;
   const choose = row => {
@@ -225,11 +229,15 @@ export function planetaryMapPicker(dialog, settings, official, custom, changed) 
     });
     if (!initial && different) changed();
   };
-  dialog.enable('IDC_SELECT_OFFICIAL_MAPS', !!standardRows.length);
-  dialog.enable('IDC_SELECT_CUSTOM_MAPS', !!customRows.length);
   dialog.on('IDC_SELECT_OFFICIAL_MAPS', () => fill(standardRows));
   dialog.on('IDC_SELECT_CUSTOM_MAPS', () => fill(customRows));
-  const refresh = () => fill(!standardRows.length || customRows.some(matches) ? customRows : standardRows, true);
+  const refresh = () => {
+    standardRows = rowsFor(roomy(official), custom);
+    customRows = rowsFor(roomy(custom), official);
+    dialog.enable('IDC_SELECT_OFFICIAL_MAPS', !!standardRows.length);
+    dialog.enable('IDC_SELECT_CUSTOM_MAPS', !!customRows.length);
+    fill(!standardRows.length || customRows.some(matches) ? customRows : standardRows, true);
+  };
   refresh();
   return refresh;
 }
@@ -1193,7 +1201,7 @@ async function openStaging(args) {
   const factionsFor = [factions[0], factions.find(f => f !== factions[0]) || factions[0]];
   for (let t = 2; t < MAX_TEAMS; t++) factionsFor.push(factions[t % factions.length]);
 
-  const isLand = m => landMaps.includes(m) || mapHeader(m)?.kind === 1;
+  const isLand = m => !st.groundMaps?.includes(m) && (landMaps.includes(m) || mapHeader(m)?.kind === 1);
   const mapPlayers = { get: m => mapHeader(m)?.players || 0 };
   const loadAllPlayers = Promise.resolve();
   const kindLabel = m => (isLand(m) ? T('TEXT_GAME_TYPE_TEAM_LAND', 'Land') : T('TEXT_GAME_TYPE_TEAM_SPACE', 'Space'));
@@ -1294,6 +1302,7 @@ async function openStaging(args) {
     if (left) return;
     left = true;
     clearInterval(beat);
+    stopWatching();
     net.close();
     dlg.close();
     if (why) alert(why);
@@ -1691,7 +1700,8 @@ async function openStaging(args) {
     net.broadcast({ k: 'start', setup, save });
     begin({ ...setup, restore: snap.mode === 'galactic' ? snap.galaxy : snap });
   };
-  let fillMaps = () => {};
+  let fillMaps = () => {},
+    stopWatching = () => {};
 
   const mine = () => slots.findIndex(s => s.kind === 'human' && s.peer === net.id);
   const previews = new Map();
@@ -1733,11 +1743,21 @@ async function openStaging(args) {
   for (const id of ['IDC_GAME_OPTIONS_CLIENT_DISPLAY_LEFT', 'IDC_GAME_OPTIONS_CLIENT_DISPLAY_RIGHT']) dlg.show(id, !host);
   if (!host) dlg.enable('IDC_SELECT_OPTIONS', false);
   if (paired) {
-    fillMaps = planetaryMapPicker(dlg, st, { land: landMaps, space: maps }, customMaps, () => {
+    const told = () => {
       dropSave();
       unready();
       publish();
-    });
+    };
+    delete st.groundMaps;
+    fillMaps = planetaryMapPicker(dlg, st, { land: landMaps, space: maps }, customMaps, told);
+    // a mode that can be fought over land maps shows those while its settings ask for it
+    const mode = st.rules && (await controlModes().catch(() => [])).find(({ id }) => id === st.rules);
+    if (mode?.ground)
+      stopWatching = watchGrounds(() => mode, groundMaps => {
+        st.groundMaps = groundMaps || undefined;
+        fillMaps();
+        told();
+      });
   } else if (host) {
     const byName = (a, b) => a.name.localeCompare(b.name);
     const row = m => ({
@@ -2230,6 +2250,7 @@ async function openStaging(args) {
     }
     if (setup.hotjoin) hotSeats = seatsFor(slots.map(s => ({ ...s, faction: st.teamFactions[s.team] })), setup.players, used);
     await tellPiloting(setup);
+    if (setup.spaceShooter) Object.assign(setup, await decideGround(setup));
     net.setListing(null);
     net.broadcast({ k: 'start', setup });
     begin(setup);
@@ -2245,6 +2266,7 @@ async function openStaging(args) {
     const hotJoin = hot ? { hot: { seats: hotSeats, version, data, st: stagingState, meta: kind !== 'lan' ? listingMeta() : null } } : {};
     if (host && !hot) net.lock(true);
     clearInterval(beat);
+    stopWatching();
     for (const off of offs) off();
     dlg.close();
     audio?.unlock?.();

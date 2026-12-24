@@ -67,6 +67,7 @@ assert(sparesHull(ship, { hp: { unit: ship, route: back } }) && !sparesHull(ship
 const strikers = [0, 1, 2, 3].map(() => ({ ...bomber, strike: null, dead: false })),
   squadron = { isSquad: true, fighters: strikers };
 setStrike([squadron], { Hits: 2, Other_Damage: 0.1, Damage_Taken: 1.5 });
+assert(squadron.isBomber, 'they fly as bombers');
 const goal = makeShip();
 setDefense(goal, { Least_Hull: 0, Strike_Share: 0.8 });
 let done = 0;
@@ -109,4 +110,7 @@ assert.deepEqual(about({ Goal: 1, Holds: false }, 0), { title: 'Raid at the Maw'
 assert.deepEqual(about({ Goal: 1, Holds: true }, 1, { map: 'Map' }), { title: 'Raid at Map', text: 'A Rebel ship is in deep space. Leave the Imperial base.' });
 assert.equal(about({ Goal: 1, Holds: false }, 1).text, 'Rebel craft have found us.');
 assert.equal(about({ Goal: 2, Holds: false }, 0), null, 'nothing to say leaves the screen as it is');
+const words = where => briefingFor({ modes: [{ id: 'Words', settings: {} }], teamFactions: ['REBEL', 'EMPIRE'], players: [{ human: true, team: 0 }] }, [{ id: 'Words', pages: [], briefings: { sides: [], titles: [], texts: [{ text: 'A base {on}.', when: [] }] } }], where, () => 0)?.text;
+assert.equal(words({ planet: 'The Maw' }), 'A base on the Maw.');
+assert.equal(words({ map: 'Map' }), 'A base on the planet below.');
 console.log('deep strike options ok');

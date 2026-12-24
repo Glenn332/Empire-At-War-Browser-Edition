@@ -8,7 +8,10 @@ import { shareOf } from './modshare.js';
 import { readTold, tellSettings } from './settingsview.js';
 import { controlRulesOf } from './controlrules.js';
 import { BoardingNet } from './boardingnet.js';
+import { BattleChat } from './battlechat.js';
+import { isMissile } from './craftcommander.js';
 import { db } from '../gamedata.js';
+import { siteOf, spawnedType } from './groundbuildings.js';
 import { NetSession, cleanName } from '../net.js';
 import { Unit, Squad } from './sim.js';
 import { BattlefrontStream } from './battlefrontstream.js';
@@ -135,6 +138,7 @@ export class SpaceNet extends PilotHost {
     this.feet = new Map();
     this.crew = new HangarCrew(this.world);
     this.boarding = new BoardingNet(this, new HangarCrew(this.world), FOOT);
+    this.chat = new BattleChat(this);
     this.remote = new Map();
     // buying craft: the accounts on the host, the desk on the other pages
     this.sales = null;
@@ -148,6 +152,9 @@ export class SpaceNet extends PilotHost {
     this.bolts = [];
     this.boltN = 0;
     this.offs = [];
+    // of a battle over land: how much of what was done to its ground the others know, and whom its guns followed then
+    this.groundSent = 0;
+    this.groundAims = '';
   }
 
   async start() {
@@ -281,7 +288,7 @@ export class SpaceNet extends PilotHost {
         r = damage.call(w, t, amount, o),
         lost = before - (t.health || 0) - (t.shield || 0);
       if (lost > 0 && fp && t !== from) this.sales.hit(fp.peer, t);
-      if (lost > 0 && fp && t !== from) this.session.send(fp.peer, { k: 'ss-hit', t: t.id, l: lost, s: sh > 0 ? 1 : 0 });
+      if (lost > 0 && fp && t !== from) this.session.send(fp.peer, { k: 'ss-hit', t: t.id, l: lost, s: sh > 0 ? 1 : 0, m: o.proj && isMissile(o.proj) ? 1 : 0 });
       if (lost > 0 && tp) this.session.send(tp.peer, { k: 'ss-hurt', l: lost, s: sh > 0 ? 1 : 0, f: from ? from.id : 0, x: o && o.x, y: o && o.y, z: o && o.z });
       return r;
     };
@@ -319,7 +326,7 @@ export class SpaceNet extends PilotHost {
       y: en.y,
       heading: en.heading || 0,
       fighters: en.isSquad ? en.fighters.map(f => f.id) : null,
-      flight: en.isSquad && this.world.conquestFleet ? { firstMember: en.fighters[0]?.member, flightSize: en.fighters.length } : en.scriptOrders ? { scriptOrders: true, asShip: en.asShip } : undefined
+      flight: en.isSquad && this.world.conquestFleet ? { firstMember: en.fighters[0]?.member, flightSize: en.fighters.length } : en.scriptOrders ? { scriptOrders: true, asShip: en.asShip, ...(en.building ? { building: en.building } : {}) } : undefined
     };
   }
 
@@ -372,6 +379,7 @@ export class SpaceNet extends PilotHost {
       this.gone.delete(from);
       this.battle.connect(from);
       const r = this.roster();
+      this.sendGround([from], 0);
       S.send(from, { k: 'ss-start', me: this.playerOf(from).id, time: w.time, ...r });
       this.screens.join(from);
       this.sales.join(from);
@@ -390,6 +398,7 @@ export class SpaceNet extends PilotHost {
     } else if (m.k === 'ss-buy') this.sales.ask(from, m);
     else if (m.k === 'ss-own') this.hearSettings(from, readTold(m.s));
     else if (m.k === 'ss-vote') this.game.spaceShooter?.scoreScreen?.next.countVote(from, m.i);
+    else if (m.k === 'ss-chat') this.chat.receive(from, m);
     else if (m.k === 'ss-free') this.free(from);
     else if (m.k === 'ss-pose') {
       const R = this.remote.get(from);
@@ -598,6 +607,7 @@ export class SpaceNet extends PilotHost {
         this.free(peer);
       }
     for (const R of this.remote.values()) R.fleetStep();
+    this.shareGround();
     if (this.steps % NET.hangar === 0) {
       this.sendHangars();
       this.sendPilots();
@@ -621,7 +631,35 @@ export class SpaceNet extends PilotHost {
     this.battle.publish(message.events);
   }
 
+  // What was done to the ground of a battle over land since the last step, and whom its guns follow.
+  shareGround() {
+    const site = this.world.ground?.site;
+    if (!site) return;
+    if (site.acts.length > this.groundSent) this.sendGround(this.peers, this.groundSent);
+    this.groundSent = site.acts.length;
+    const aims = site.aims(),
+      key = aims.join();
+    if (key === this.groundAims) return;
+    this.groundAims = key;
+    for (const peer of this.peers) this.session.send(peer, { k: 'ss-ground', aims });
+  }
+
+  // from: the first act to tell of; a page that joins gets them all.
+  sendGround(peers, from) {
+    const site = this.world.ground?.site;
+    if (site) for (const peer of peers) this.session.send(peer, { k: 'ss-ground', from, acts: site.acts.slice(from), aims: site.aims() });
+  }
+
   // ---- client ----
+
+  // The same on this page, in the same order.
+  hearGround({ from, acts, aims }) {
+    const { world, game } = this;
+    if (!world.ground) return;
+    const site = siteOf(world, { isHost: false, prepare: type => game.artFor?.(type), unitOf: id => this.mirror.byW.get(id) || null });
+    if (Array.isArray(acts)) for (const [index, act] of acts.entries()) if (from + index === site.acts.length && Array.isArray(act)) site.act(...act);
+    if (Array.isArray(aims)) site.takeAims(aims);
+  }
 
   hookClient() {
     const g = this.game;
@@ -660,6 +698,7 @@ export class SpaceNet extends PilotHost {
       s = g.spaceShooter;
     if (takeScreens(g, s, m) || this.desk?.receive(m) || s?.scoreScreen?.receive(m)) return;
     if (m.k === 'ss-interior') this.boarding.apply(m);
+    else if (m.k === 'ss-ground') this.hearGround(m);
     else if (m.k === 'ss-start') this.begin(m);
     else if (m.k === 'ss-took') {
       if (!m.ok && s && this.own === m.id) {
@@ -669,7 +708,7 @@ export class SpaceNet extends PilotHost {
       }
     } else if (m.k === 'ss-hit' && s) {
       const t = this.mirror.byW.get(m.t);
-      if (t) s.landed(t, m.l, !!m.s, { from: s.me });
+      if (t) s.landed(t, m.l, !!m.s, { from: s.me, isLaunched: !!m.m });
     } else if (m.k === 'ss-hurt' && s && s.me) {
       const from = m.f ? this.mirror.byW.get(m.f) : null;
       if (from) s.hurtBy = from;
@@ -684,6 +723,7 @@ export class SpaceNet extends PilotHost {
       }
     } else if (m.k === 'ss-hg') this.hangar(m);
     else if (m.k === 'ss-why' && s) s.announce(String(m.t || '').slice(0, 80), 'bad');
+    else if (m.k === 'ss-chat') this.chat.hear(m);
     else if (m.k === 'ss-feet' && Array.isArray(m.r)) this.crew.show(this.H, m.r.filter(r => Array.isArray(r)));
     else if (m.k === 'ss-who' && Array.isArray(m.w)) {
       this.boarding.showParked(m.parked || []);
@@ -791,7 +831,7 @@ export class SpaceNet extends PilotHost {
   place(s) {
     const w = this.world,
       mir = this.mirror,
-      ty = db.type(s.type),
+      ty = spawnedType(w, s),
       owner = w.players.find(p => p.id === s.player);
     if (!ty || !owner || mir.byW.has(s.wid)) return;
     const en = w.spawn(ty, owner, s.x, s.y, s.heading, s.flight);
@@ -1043,6 +1083,7 @@ export class SpaceNet extends PilotHost {
       s = g.spaceShooter;
     if (!this.started || !s) return;
     this.crew.step(real);
+    this.world.ground?.site?.step(real);
     this.sendFoot(s);
     this.boarding.update(real);
     if (this.ended && !g.over) {

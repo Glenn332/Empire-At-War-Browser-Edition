@@ -9,6 +9,7 @@ import { readBattleEffects, readBattleSounds, readStandIns, readVoices } from '.
 import { combinedRules, readBattleRules, readMapRules } from './battlerules.js';
 import { readBriefings } from './briefings.js';
 import { readMapObjects } from './mapobjects.js';
+import { readBattleGround, withKnownGrounds } from './groundfiles.js';
 
 const STORE = 'swr-mode-settings';
 const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
@@ -164,6 +165,10 @@ export function readGameModes(text) {
       typeCopies: node.val('Type_Copies').trim(),
       // the file with how well the computer pilots fly (pilotlevels.js)
       computerPilots: node.val('Computer_Pilots').trim(),
+      // the file with the abilities of its Heroes (abilityfile.js)
+      pilotAbilities: node.val('Pilot_Abilities').trim(),
+      // the file with the sounds it makes from tones (madesounds.js)
+      madeSounds: node.val('Made_Sounds').trim(),
       // the script that draws the HUD while a player flies one of its craft (flighthud.js)
       flightHud: node.val('Flight_HUD').trim(),
       // the script that draws the screen where a player chooses a craft (deployscreen.js)
@@ -190,6 +195,8 @@ export function readGameModes(text) {
       largestMap: parseFloat(node.val('Largest_Map')) || 0,
       // which objects of the map it shows, and how low its planets are (mapobjects.js)
       mapObjects: readMapObjects(node.child('Map_Objects')),
+      // the land maps it can be fought over (groundfiles.js), or null
+      ground: readBattleGround(node.child('Battle_Ground')),
       // changes units, teams and the map while the battle runs, so the battle runs on the page (see battleeditor.js)
       edits: yes(node.val('Edits_Battle')),
       ownMenu: readOwnMenu(node.child('Own_Menu'))
@@ -229,7 +236,7 @@ async function readFolder(folder, read) {
 
 let modes = null,
   scripts = null;
-export const gameModes = () => (modes ||= readFolder('MODES', readGameModes));
+export const gameModes = () => (modes ||= readFolder('MODES', readGameModes).then(withKnownGrounds));
 export const modScripts = () => (scripts ||= readFolder('MODSCRIPTS', readModScripts));
 
 // What is on: all but the entries of an embedded mod switched off on the start page.
@@ -287,13 +294,20 @@ export function modeSetup(mode) {
   return { id: mode.id, settings, ...(mode.edits ? { edits: true } : {}) };
 }
 
-// The entries of a battle with every setting that is left to chance (Random) decided.
-export async function withChoices(entries, random = Math.random) {
+// The entries of a battle with every setting that is left to chance (Random) decided. isOffered(mode, name, value): whether
+// chance may choose this value in this battle.
+export async function withChoices(entries, random = Math.random, isOffered = () => true) {
   const known = await gameModes();
   return entries.map(entry => {
-    const open = settingsOf(known.find(mode => mode.id === entry.id)).filter(setting => setting.random.length && entry.settings?.[setting.name] === 0);
+    const mode = known.find(({ id }) => id === entry.id),
+      open = settingsOf(mode).filter(setting => setting.random.length && entry.settings?.[setting.name] === 0);
     if (!open.length) return entry;
-    return { ...entry, settings: { ...entry.settings, ...Object.fromEntries(open.map(({ name, random: values }) => [name, values[Math.floor(random() * values.length)]])) } };
+    const choose = ({ name, random: all }) => {
+      const some = all.filter(value => isOffered(mode, name, value)),
+        values = some.length ? some : all;
+      return [name, values[Math.floor(random() * values.length)]];
+    };
+    return { ...entry, settings: { ...entry.settings, ...Object.fromEntries(open.map(choose)) } };
   });
 }
 
@@ -320,8 +334,8 @@ export const withFrontRules = setup => withRules(setup, 'fronts', setup.frontRul
 export const withControlRules = setup => withRules(setup, 'control', setup.controlRules || DEFAULT_CONTROL);
 
 // The modes of a battle in space with something of their own for its pilots: `cockpits`, `flightHud`, `deployScreen`,
-// `flightKeys`, `battleEffects`, `battleMusic`, `trueSizes`, `mapObjects`, `typeCopies`, `computerPilots`
-// or `voices`.
+// `flightKeys`, `battleEffects`, `battleMusic`, `trueSizes`, `mapObjects`, `typeCopies`, `computerPilots`,
+// `pilotAbilities`, `madeSounds` or `voices`.
 export async function modesWith(part, setup) {
   const chosen = new Set((await withControlRules(setup || {})).map(entry => entry.id));
   return (await gameModes()).filter(mode => mode.control && mode[part] && chosen.has(mode.id));

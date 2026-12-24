@@ -11,6 +11,9 @@ const FILLED = '#ff8a3d',
   UNIT_BAR_BELOW = 31;
 const shift = { left: '0', center: '-50%', right: '-100%' };
 
+// How far a unit reaches to each side of its middle.
+export const halfOf = ({ hitRadius, hitA, hitB }) => Math.max(hitRadius || 0, hitA || 0, hitB || 0);
+
 // The player at this machine, as elements and screens name the one they are for.
 export function viewerOf(game) {
   if (game.galactic) return String(game.me || '').toUpperCase();
@@ -113,7 +116,7 @@ class ModeDisplay {
   placeOf({ unit, x, y, z }) {
     const { ui } = this.game,
       found = unit !== undefined && ui?.sees && unitById(this.game, unit);
-    return found && !found.dead && ui.sees(found) ? { x: found.x, y: found.y, z: found.z || 0 } : { x, y, z };
+    return found && !found.dead && ui.sees(found) ? { x: found.x, y: found.y, z: found.z || 0, half: halfOf(found) } : { x, y, z, half: 0 };
   }
 
   // A flight HUD that draws these itself takes their place, and a scene has the screen to itself.

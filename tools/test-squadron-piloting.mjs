@@ -99,6 +99,7 @@ const plain = {
   paused: false,
   over: false,
   endScreen: null,
+  chatDlg: null,
   spaceShooter: null,
   squadronPiloting: null,
   observer: false,

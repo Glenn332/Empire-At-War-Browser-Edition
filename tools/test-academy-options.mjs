@@ -16,6 +16,11 @@ const { loadNote, saveNote } = await import('../public/js/game/pagenotes.js');
 const { ControlRules } = await import('../public/js/game/controlrules.js');
 const { CombatPilots } = await import('../public/js/game/combatpilots.js');
 const { clearMap } = await import('../public/js/game/fleetscript.js');
+const { flyBack } = await import('../public/js/game/flightreturn.js');
+const { setLeastHull } = await import('../public/js/game/shipdefense.js');
+const { aiUseAbilities } = await import('../public/js/game/abilities.js');
+const { World } = await import('../public/js/game/sim.js');
+const { seedSim, simRandom } = await import('../public/js/game/simrandom.js');
 
 const near = (value, wanted, what) => assert(Math.abs(value - wanted) < 1e-6, `${what}: ${value} for ${wanted}`);
 
@@ -163,5 +168,50 @@ const cleared = keep => {
 };
 assert(cleared(true) < cleared(false), 'nebulas and asteroids go only when asked');
 assert.equal(cleared(false), 3);
+
+// ---- put back after leaving the battle, the wingmen by the same way ----
+const flier = { x: 9000, y: 100, z: 50, heading: 0, pitch: 1, roll: 1 },
+  second = { x: 8900, y: 150, z: 40, heading: 0 },
+  hired = { x: 9100, y: 50, z: 60, heading: 0 },
+  lost = { x: 1, y: 2, z: 3, dead: true },
+  turned = [];
+flyBack({ me: flier, sq: { fighters: [flier, second, lost] }, director: { playerFlight: () => ({ members: [{ isSquad: true, fighters: [hired] }] }) }, faceTo: heading => turned.push(heading) }, { x: 1000, y: 0, z: 0, heading: 2 });
+assert.deepEqual([flier.x, flier.y, flier.z, flier.heading, flier.pitch], [1000, 0, 0, 2, 0]);
+assert.deepEqual([second.x, second.y, second.z], [900, 50, -10]);
+assert.deepEqual([hired.x, hired.y, hired.z], [1100, -50, 10]);
+assert.equal(lost.x, 1);
+assert.deepEqual(turned, [2]);
+
+// ---- a craft that keeps some of its hull, and its ability ----
+setLeastHull(craft, { Least_Hull: 0.5 });
+setLeastHull(craft, {});
+assert.equal(craft.leastHull, 0.5);
+let asked = 0;
+const able = { ...craft, get abilities() { asked++; return [{ def: {} }]; } };
+rules.setPilot(squadron, { level: 'EASY', keeps: true });
+const askedOf = () => {
+  asked = 0;
+  aiUseAbilities({ controlRules: rules, time: 0 }, able);
+  return asked;
+};
+const kept = askedOf();
+rules.setPilot(squadron, { level: 'EASY', keeps: false });
+assert(askedOf() > kept, 'it goes on to choose one only when it may');
+
+// ---- ships that are not mended ----
+const mends = (values, unit, heal) => World.prototype.mayRepair.call({ controlRules: values && { values } }, unit, heal),
+  own = { range: 0, cats: [] },
+  forShips = { range: 900, cats: ['CORVETTE', 'FRIGATE'] },
+  forCraft = { range: 900, cats: ['FIGHTER'] };
+for (const values of [null, { Ship_Repairs: 1 }]) assert(mends(values, {}, own) && mends(values, {}, forShips));
+const none = { Ship_Repairs: 0 };
+assert.deepEqual([mends(none, {}, own), mends(none, { isFighter: true }, own), mends(none, {}, forShips), mends(none, {}, forCraft)], [false, true, false, true]);
+assert.equal(rules.values.Ship_Repairs, 1);
+
+// ---- the same chance every time ----
+seedSim(1138);
+const first = [simRandom(), simRandom()];
+seedSim(1138);
+assert.deepEqual([simRandom(), simRandom()], first);
 
 console.log('academy options: ok');

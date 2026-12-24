@@ -39,6 +39,8 @@ export const RULES = {
   // the least a blaster of one craft takes from the bare hull of another, as a share of all its hull; 0: what the shot does
   Least_Hull_Hit: [0, 0, 1],
   Least_Hull_Hit_Bomber: [0, 0, 1],
+  // and from its shields while they are up, as a share of all they hold; ion guns do what they do
+  Least_Shield_Hit: [0, 0, 1],
   // a craft that flies into something is hurt by its speed, up to all it has at Crash_Speed times its top speed (0: a
   // crash alone rarely destroys it), and is always destroyed from Crash_Fatal times its top speed (0: never)
   Crash_Speed: [0, 0, 10],
@@ -54,6 +56,12 @@ export const RULES = {
   Damage_Per_Point: [0, 0, 100000],
   // 1: missiles and torpedoes of craft can be fired at anything, also at what the game's files keep them from
   Free_Missiles: [0, 0, 1],
+  // how fast the bolts of craft fly against the usual; bolts faster than so many units a second (0: any) then fly at the
+  // speed below, those of ion guns at the other one (boltspeeds.js)
+  Bolt_Pace: [1, 0.1, 10],
+  Bolt_Fastest: [0, 0, 100000],
+  Bolt_Speed: [330, 60, 10000],
+  Ion_Bolt_Speed: [750, 60, 10000],
   // missiles of craft that see only so many degrees to each side of their nose (missilesights.js), with how fast they turn,
   // in degrees a second, and fly; torpedoes only at craft. 0: they home and fly as in the game
   Missile_Cone: [0, 0, 180],
@@ -62,6 +70,13 @@ export const RULES = {
   Torpedo_Cone: [0, 0, 180],
   Torpedo_Turning: [38, 1, 720],
   Torpedo_Speed: [0, 0, 5000],
+  // the same for torpedoes of craft at ships, which always follow them
+  Torpedo_Ship_Turning: [140, 1, 720],
+  Torpedo_Ship_Speed: [0, 0, 5000],
+  // 0: ships with laser defence leave the missiles alone that craft fire at ships
+  Shoot_Down_Missiles: [1, 0, 1],
+  // 0: ships and stations do not mend themselves or each other by what the game gives them; the repair of craft stays
+  Ship_Repairs: [1, 0, 1],
   // the most seconds an ion hit stops the engines of a craft or slows it, whatever the game says
   Longest_Engine_Cut: [600, 0, 600],
   // seconds without a hit until the shield of a craft fills again
@@ -167,7 +182,8 @@ export class ControlRules {
     this.repairs = new Map();
     // the level the craft of a player fly at, by the player's number (combatpilots.js); only where the battle runs
     this.pilots = new Map();
-    // the same for single craft and squadrons a script chose: { level, passive, around, radius, speed }
+    // the same for single craft and squadrons a script chose: { level, passive, around, radius, speed, keeps }; keeps: they
+    // use no ability by themselves
     this.flyers = new WeakMap();
     // the parts of the battle the pairs of a player's pilots keep to: { places, reach } (pilotsectors.js)
     this.sectors = new Map();
@@ -406,13 +422,13 @@ export function controlObject(scripts) {
     },
     // how long the people of one player wait for their next craft; nil: as Respawn_Delay says
     Set_Respawn_Delay: (player, seconds) => rules().setRespawnDelay(playerId(player), seconds === undefined || seconds === null ? null : numberFor('Control.Set_Respawn_Delay', seconds)),
-    // the same for one squadron: { Level, Is_Passive, Around, Radius, Speed }, or false for the level of its side again
+    // the same for one squadron: { Level, Is_Passive, Around, Radius, Speed, Keeps_Abilities }, or false for the level of its side again
     Set_Pilot: (squadron, values) => {
       const craft = squadron?.__entity;
       if (!craft?.isSquad && !craft?.isFighter) throw new Error('Control.Set_Pilot needs a squadron of this battle');
-      const { Level, Is_Passive, Around, Radius, Speed } = values && typeof values === 'object' ? values : {},
+      const { Level, Is_Passive, Around, Radius, Speed, Keeps_Abilities } = values && typeof values === 'object' ? values : {},
         level = Level === undefined ? rules().pilots.get(craft.player.id) : String(Level).toUpperCase();
-      rules().setPilot(craft, values === false ? null : { level, passive: Is_Passive === true, around: Around?.__entity || (Around ? scripts.at(Around) : { x: craft.x, y: craft.y, z: 0 }), radius: within(Number.isFinite(Radius) ? Radius : 500, 100, 5000), speed: within(Number.isFinite(Speed) ? Speed : 1, 0.2, 2) });
+      rules().setPilot(craft, values === false ? null : { level, passive: Is_Passive === true, around: Around?.__entity || (Around ? scripts.at(Around) : { x: craft.x, y: craft.y, z: 0 }), radius: within(Number.isFinite(Radius) ? Radius : 500, 100, 5000), speed: within(Number.isFinite(Speed) ? Speed : 1, 0.2, 2), keeps: Keeps_Abilities === true });
     },
     // how many of the people in the game are not in the battle yet, because their pages are still loading
     Get_Loading_Players: () => loadingPlayers(scripts.game),

@@ -33,12 +33,16 @@ import { modesWith } from './gamemodes.js';
 import { battlefrontResolveAllowed, refusalText } from './battlefrontresolve.js';
 import { GunHeat } from './gunheat.js';
 import { AlternateFire, isIonGun } from './alternatefire.js';
+import { goRound, leavingOf } from './wingarrival.js';
 import { ORDERS, WingOrders } from './wingorders.js';
 import { RepairShips, isTorpedo } from './repairships.js';
 import { AutoTurrets } from './autoturrets.js';
 import { FlightFeel } from './flightfeel.js';
+import { flyBack } from './flightreturn.js';
 import { FlightScenes } from './flightscene.js';
 import { ComputerCrashes, crashShare, surfaceAt } from './crashes.js';
+import { boltSpeed } from './boltspeeds.js';
+import { crashOnGround, groundRules, meetGround, speedAfter, wayAfter } from './groundhits.js';
 import { setHit } from './craftfit.js';
 import { pilotName } from './abilitytext.js';
 import { Crews } from './crews.js';
@@ -551,6 +555,9 @@ const spotAt = (x, y, z) => ({
 // battlefield, see orbitcockpit.js)
 // What the keys of a mode's own layout can do besides the battle's own keys (flightkeys.js).
 const HOLDS = () => {};
+// the sounds of hits as <Hit_Sound> names them
+const HIT_KINDS = { shield: 'SHIELD', hit: 'HULL', kill: 'KILL' };
+
 const FLIGHT_COMMANDS = {
   Fine_Throttle_Up: shooter => shooter.nudgeThrottle(0.05),
   Fine_Throttle_Down: shooter => shooter.nudgeThrottle(-0.05),
@@ -571,7 +578,9 @@ const FLIGHT_COMMANDS = {
   Wing_Formation: shooter => shooter.changeWing('nextFormation'),
   Wing_Spacing: shooter => shooter.changeWing('nextSpacing'),
   S_Foils: shooter => shooter.abilityOf(({ def }) => def.kind === 'SPOILER_LOCK'),
-  Hero_Ability: shooter => (shooter.fliesHero ? shooter.abilityOf(({ def }) => def.kind !== 'SPOILER_LOCK') : undefined),
+  Hero_Ability: shooter => (shooter.heroSkills?.hasOwn ? shooter.heroSkills.press() : shooter.fliesHero ? shooter.abilityOf(({ def }) => def.kind !== 'SPOILER_LOCK') : undefined),
+  // (opened by the key itself, also before a craft is flown)
+  Chat: HOLDS,
   Land: shooter => (shooter.landPad(shooter.me) ? shooter.land() : undefined)
 };
 
@@ -742,6 +751,9 @@ export class SpaceShooter extends CraftCommander {
     // the keys of a mode's own (flightkeys.js), and what its rules can add to flying a craft
     this.flightKeys = null;
     this.combatPilots = null;
+    // the pilot's use of <Pilot_Abilities> (abilitypilot.js), and the sounds a mode makes itself (madesounds.js)
+    this.heroSkills = null;
+    this.madeSounds = null;
     // what the mode's script watches and locks of the controls (pilotscript.js)
     this.pilotWatch = null;
     this.gunHeat = new GunHeat();
@@ -751,6 +763,7 @@ export class SpaceShooter extends CraftCommander {
     this.autoTurrets = new AutoTurrets(this);
     // what a HUD of a mod's own says the pilot likes (flighthud.js)
     this.liking = { stick: 0, hits: 1 };
+    this.hitTones = null;
     this.feel = new FlightFeel(this);
     this.scenes = new FlightScenes(this);
     this.levelling = false;
@@ -758,8 +771,10 @@ export class SpaceShooter extends CraftCommander {
     this.hurtAt = -1e9;
     this.calmed = new Map();
     this.oobAt = 0;
+    this.insideCraft = null; // the craft that was away from the edge of the battle already
     this.oobBeep = 0;
     this.oobKill = false;
+    this.returnPlace = null; // where a pilot who left the battle is put back (flightreturn.js)
     this.pcol = new Map();
     this.ledger = new Map();
     this.tkHist = [];
@@ -809,6 +824,7 @@ export class SpaceShooter extends CraftCommander {
     this.loadScoreScreen().catch(error => console.warn(`Scoreboard: ${error.message}`));
     this.loadEffects().catch(error => console.warn(`Battle effects: ${error.message}`));
     this.loadMusic().catch(error => console.warn(`Battle music: ${error.message}`));
+    this.loadHeroSkills();
     this.loadSounds().catch(error => console.warn(`Battle sounds: ${error.message}`));
     this.loadPilots().catch(error => console.warn(`Computer pilots: ${error.message}`));
     this.loadVoices().catch(error => console.warn(`Voices: ${error.message}`));
@@ -881,6 +897,9 @@ export class SpaceShooter extends CraftCommander {
     const { setup } = this.game,
       rows = (await modesWith('standIns', setup)).flatMap(mode => mode.standIns),
       [mode] = await modesWith('battleSounds', setup);
+    const { loadMadeSounds } = await import('./madesounds.js');
+    this.madeSounds = await loadMadeSounds(setup, this.game.audio);
+    if (this.disposed) this.madeSounds?.dispose();
     if (rows.length) {
       const { addStandIns } = await import('./standinsounds.js');
       if (!this.disposed) this.removeStandIns = addStandIns(rows, this.game.audio);
@@ -888,7 +907,18 @@ export class SpaceShooter extends CraftCommander {
     if (mode) {
       const { BattleSounds } = await import('./battlesounds.js');
       if (!this.disposed) this.world.sounds = new BattleSounds(mode.battleSounds, this.world);
+      if (mode.battleSounds.hits.length) {
+        const { HitTones } = await import('./hittones.js');
+        this.hitTones = new HitTones(mode.battleSounds.hits, this.game.audio);
+      }
     }
+  }
+
+  async loadHeroSkills() {
+    const { pilotAbilities } = this.world;
+    if (!pilotAbilities) return;
+    const { AbilityPilot } = await import('./abilitypilot.js');
+    this.heroSkills = new AbilityPilot(this, pilotAbilities);
   }
 
   async loadPilots() {
@@ -939,7 +969,7 @@ export class SpaceShooter extends CraftCommander {
   // how far up and down a flown craft may go from the battle's plane (z), and how near the battle's edges it is
   // told to turn back (edge)
   get flightLimits() {
-    return { z: this.control.Flight_Height, edge: EDGE };
+    return { z: this.world.ground?.ceiling ?? this.control.Flight_Height, edge: EDGE };
   }
 
   hook() {
@@ -971,11 +1001,15 @@ export class SpaceShooter extends CraftCommander {
       const flip = from.mods.diminish !== false;
       if (flip) from.mods.diminish = false;
       const bare = this.leastHullHit(t, from, o),
-        hull = t.health;
+        shielded = this.leastShieldHit(t, o),
+        hull = t.health,
+        shield = t.shield;
       try {
-        const armor = dmg.call(w, t, amount * this.dogfightHarm(t, from, !!set), o);
+        const armor = dmg.call(w, t, amount * this.dogfightHarm(t, from, !!set || !!o.exact), o);
         const missing = bare * t.maxHealth - (hull - t.health);
         if (bare && !t.dead && hull > t.health && missing > 0) dmg.call(w, t, missing, { ...o, damageType: 'Damage_Default', proj: null, quiet: true });
+        const unspent = shielded * t.maxShield - (shield - t.shield);
+        if (shielded && t.shield > 0 && unspent > 0) dmg.call(w, t, unspent, { ...o, damageType: 'Damage_Default', proj: null, quiet: true, hull: false });
         return armor;
       } finally {
         if (flip) from.mods.diminish = true;
@@ -1007,6 +1041,8 @@ export class SpaceShooter extends CraftCommander {
     };
     w.evade = (u, top) => (this.combatPilots?.flies(u) ? this.combatPilots.steer(u, top) : this.evade(u, top));
     w.holdShot = (u, weapon, target) => !!this.combatPilots?.holdsShot(u, weapon, target);
+    w.leadShare = (u, target) => this.combatPilots?.leadShare(u, target) ?? 1;
+    w.aimError = (u, target, proj) => this.combatPilots?.aimError(u, target, proj) ?? 0;
     w.overDeck = u => u === this.me && this.kind === 'ship';
     const launch = w.launch;
     this.ownLaunch = own.call(w, 'launch') ? launch : null;
@@ -1067,12 +1103,46 @@ export class SpaceShooter extends CraftCommander {
     return craft.squad?.isBomber ? bomber || least : least;
   }
 
+  // And from shields that are up, as a share of all they hold (Least_Shield_Hit). Ion guns do what they do.
+  leastShieldHit(craft, options) {
+    const { Least_Shield_Hit: least } = this.control;
+    return least && craft.shield > 0 && options?.proj && categoryOf(options.proj) === CAT.LASER && !isIonGun(options.proj) ? least : 0;
+  }
+
   // What a crash at this speed does to a craft with this top speed.
   crashDamage(craft, speed, top) {
     const { Crash_Speed: deadly, Crash_Fatal: fatal, Fighter_Damage_Taken: taken } = this.control,
       harm = (craft.maxHealth + craft.maxShield) * crashShare(this.control, speed, speed / Math.max(1, top));
     // (pilots take less from everything; a mode's own shares are of what the craft really has)
     return deadly || fatal ? harm / Math.max(0.01, taken) : harm;
+  }
+
+  // The flown craft has flown into the ground, or into what stands on it (groundhits.js): it is left just off the surface
+  // and its nose and course go on along it.
+  meetsGround(craft, x, y, z, top) {
+    const { ground } = this.world,
+      met = meetGround(ground, craft, craft, { x, y, z });
+    if (!met) return null;
+    const speed = craft.speed,
+      into = speed * met.into,
+      way = wayAfter(_f.copy(X).applyQuaternion(this.q), met.normal, met.into < 0.42 ? 0.08 : 0.25);
+    this.q.premultiply(_q.setFromUnitVectors(_f, _v.set(way.x, way.y, way.z))).normalize();
+    craft.speed = speedAfter(speed, met.into, top);
+    this.sa = 0;
+    this.vel.copy(_v).multiplyScalar(craft.speed);
+    const share = crashOnGround(crashShare(groundRules(this.control, ground), into, into / Math.max(1, top)), met);
+    if (share > 0 && (met.isDome || this.warnings.crash <= this.world.time)) this.hurtByCrash(craft, ((craft.maxHealth + craft.maxShield) * share) / Math.max(0.01, this.control.Fighter_Damage_Taken));
+    return met;
+  }
+
+  hurtByCrash(craft, harm) {
+    const { world } = this;
+    this.warnings.crash = world.time + 1.2;
+    this.crashed = { name: 'the ground' };
+    this.say('Collision', COL.foe, 0.8);
+    world.damage(craft, harm, { damageType: 'Damage_Default', attacker: this.chaserOf(craft), x: craft.x, y: craft.y, z: craft.z });
+    this.crashed = null;
+    this.cam.shake = 1;
   }
 
   // How squarely a craft meets what it flies into, where a mode's crashes hurt by that; 1 for straight in.
@@ -1109,6 +1179,8 @@ export class SpaceShooter extends CraftCommander {
     else delete w.launch;
     w.evade = null;
     w.holdShot = null;
+    w.leadShare = null;
+    w.aimError = null;
     w.overDeck = null;
   }
 
@@ -1181,6 +1253,7 @@ export class SpaceShooter extends CraftCommander {
     const g = this.game;
     if (g.menus && g.menus.open) return;
     if (e.code === 'Escape' || /^F\d+$/.test(e.code)) return;
+    if (this.openChat(e)) return;
     if (this.toggleOrbitMap && this.state !== 'intro' && pressed(e, 'SHOOTER_MAP')) {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -1265,6 +1338,23 @@ export class SpaceShooter extends CraftCommander {
     this.press(e.code, e.shiftKey);
   }
 
+  // The key a mode has for chat works from the first launch screen on. Without other players it does nothing.
+  openChat(e) {
+    if (this.flightKeys?.of(e.code) !== 'Chat' || this.kind === 'ship' || this.state === 'intro') return false;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.repeat || !(this.game.spaceNet || this.game.lock)) return true;
+    this.keys.clear();
+    this.mouse.l = this.mouse.r = false;
+    this.game.openChat();
+    return true;
+  }
+
+  // While a line is typed the craft flies straight on.
+  get isChatting() {
+    return !!this.game.chatDlg;
+  }
+
   // The keys of the mode's own while a craft is flown.
   get layout() {
     return this.state === 'fly' && this.kind === 'fighter' ? this.flightKeys : null;
@@ -1323,6 +1413,7 @@ export class SpaceShooter extends CraftCommander {
     if (!this.inView(e)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
+    if (this.isChatting) return;
     if (!this.locks) {
       this.lockPointer();
       return;
@@ -1363,6 +1454,7 @@ export class SpaceShooter extends CraftCommander {
   }
 
   mouseMove(e) {
+    if (this.isChatting) return;
     if (!(this.flying || this.state === 'foot' || this.state === 'gun') || !this.locks) return;
     if (this.pad.active && Math.abs(e.movementX || 0) + Math.abs(e.movementY || 0) > 3) this.pad.active = false;
     this.mouse.dx += e.movementX || 0;
@@ -3250,7 +3342,7 @@ export class SpaceShooter extends CraftCommander {
         primary: prim,
         homing: isHoming(proj),
         bomb: isBomb(proj),
-        speed: Math.max(60, proj.num('Max_Speed', 20) * LOGIC_FPS),
+        speed: Math.max(60, boltSpeed(this.control, u, proj)),
         range: w.range || proj.num('Projectile_Max_Flight_Distance', 800),
         damage: w.damage,
         damageType: w.damageType,
@@ -3282,7 +3374,7 @@ export class SpaceShooter extends CraftCommander {
         primary: prim,
         homing: isHoming(proj),
         bomb: isBomb(proj),
-        speed: Math.max(60, proj.num('Max_Speed', 20) * LOGIC_FPS),
+        speed: Math.max(60, boltSpeed(this.control, u, proj)),
         range: hp.range || proj.num('Projectile_Max_Flight_Distance', 800),
         damage: hp.projDamage,
         damageType: hp.damageType,
@@ -4020,9 +4112,11 @@ export class SpaceShooter extends CraftCommander {
     this.card.innerHTML = `<h2>${foot ? 'On foot' : this.kind === 'ship' ? 'Captain controls' : 'Pilot controls'}</h2><table>${controls.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>`;
   }
 
-  // The sound of the pilot's own hits, for a rule or the pilot to switch off.
-  hitTone(kind) {
-    if (this.control.Hit_Sounds && this.liking.hits > 0) this.tone(kind, this.liking.hits);
+  // The sound of the pilot's own hits, for a rule or the pilot to switch off. isLaunched: by a missile or torpedo
+  hitTone(kind, isLaunched = false) {
+    if (!this.control.Hit_Sounds || !(this.liking.hits > 0)) return;
+    if (this.hitTones) this.hitTones.play(isLaunched ? 'TORPEDO' : HIT_KINDS[kind], this.liking.hits);
+    else this.tone(kind, this.liking.hits);
   }
 
   landed(t, lost, shield, o) {
@@ -4033,7 +4127,8 @@ export class SpaceShooter extends CraftCommander {
     if (this.kind === 'fighter' || t === this.target) {
       this.marks.push({ at: performance.now(), shield: shield && (t.shield || 0) > 0, big: lost > (t.maxHealth || 1) * 0.15 });
       if (this.marks.length > 6) this.marks.shift();
-      if (this.kind === 'fighter') this.hitTone(shield && (t.shield || 0) > 0 ? 'shield' : 'hit');
+      // (a mode's own sounds of a loss say it all)
+      if (this.kind === 'fighter' && !(this.hitTones && t.dead)) this.hitTone(shield && (t.shield || 0) > 0 ? 'shield' : 'hit', !!o?.isLaunched || (!!o?.proj && isMissile(o.proj)));
     }
   }
 
@@ -4213,7 +4308,7 @@ export class SpaceShooter extends CraftCommander {
     }
     const sweet = 1.12 - 0.5 * Math.abs(this.throttle - 0.45);
     const m = sweet * (this.drifting ? DRIFT.turn : this.boosting ? BOOST.turn : 1) * (u.ionUntil > w.time ? 0.35 : 1);
-    const turn = this.director.pilotTurn(u),
+    const turn = this.director.pilotTurn(u) * u.mods.turn,
       yawR = turn * m,
       pitchR = (F.lift > 0 ? Math.max(F.lift * 0.72, turn) : turn * 1.25) * m,
       rollR = clamp(F.roll * 0.5, 70 * DEG, 105 * DEG) * (u.ionUntil > w.time ? 0.35 : 1);
@@ -4233,7 +4328,7 @@ export class SpaceShooter extends CraftCommander {
     if (!this.bayFlight.carrier && !this.bayFlight.approach) this.sticky(u, dt);
     _f.copy(X).applyQuaternion(this.q);
     const { z: highest } = this.flightLimits;
-    if (Math.abs(u.z + _f.z * 50) > highest && Math.sign(_f.z) === Math.sign(u.z)) {
+    if (Math.abs(u.z + _f.z * 50) > highest && Math.sign(_f.z) === Math.sign(u.z) && !(w.ground && u.z < 0)) {
       _v.copy(Y).applyQuaternion(this.q);
       _q.setFromAxisAngle(_v, Math.sign(_f.z) * pitchR * 0.6 * dt);
       this.q.premultiply(_q).normalize();
@@ -4296,10 +4391,15 @@ export class SpaceShooter extends CraftCommander {
         if (u.dead) return;
       }
     } else this.bayFlight.finish(this.vel);
+    const onGround = w.ground && this.meetsGround(u, nx, ny, nz, top);
+    if (u.dead || !this.me) return;
+    if (onGround) ({ x: nx, y: ny, z: nz } = onGround);
     u.x = clamp(nx, w.min.x, w.max.x);
     u.y = clamp(ny, w.min.y, w.max.y);
-    u.z = clamp(nz, -highest, highest);
-    this.warnings.edge = u.x - w.min.x < EDGE || w.max.x - u.x < EDGE || u.y - w.min.y < EDGE || w.max.y - u.y < EDGE || Math.abs(u.z) > highest - 200;
+    u.z = clamp(nz, w.ground ? -Infinity : -highest, highest);
+    const isNearEdge = u.x - w.min.x < EDGE || w.max.x - u.x < EDGE || u.y - w.min.y < EDGE || w.max.y - u.y < EDGE || (w.ground ? u.z : Math.abs(u.z)) > highest - 200;
+    if (!isNearEdge) this.insideCraft = u;
+    this.warnings.edge = isNearEdge && !this.isComingIn(u);
     this.toEuler(u, this.q);
     u.syncObj();
     this.gunsStep(dt);
@@ -4404,7 +4504,7 @@ export class SpaceShooter extends CraftCommander {
   lockStep(u, dt) {
     const T = this.target;
     const g = this.armedLaunchers.find(x => x.homing);
-    if (!T || T.dead || !g) {
+    if (!T || T.dead || !g || this.heroSkills?.howHidden(T)) {
       this.lockT = 0;
       this.locked = false;
       return;
@@ -4584,7 +4684,14 @@ export class SpaceShooter extends CraftCommander {
     }
   }
 
+  // Where a wingman flies, how fast and at whom it fires.
   wing(u, lead, top, low, slot = -1) {
+    const order = this.wingOrder(u, lead, top, low, slot);
+    if (this.world.ground) goRound(u, lead, order);
+    return order;
+  }
+
+  wingOrder(u, lead, top, low, slot) {
     const out = this.wingOut,
       T = this.target && !this.target.dead ? this.target : null;
     if (this.control.Wing_Orders) {
@@ -4592,21 +4699,24 @@ export class SpaceShooter extends CraftCommander {
         joined = this.director.playerFlight()?.members.length || 0;
       return this.wingOrders.steer(u, lead, top, low, slot >= 0 ? mates + slot : Math.max(0, (u.member || 1) - 1), mates + joined, out);
     }
-    if (this.wingMode === 'attack' && T) {
+    const leaving = leavingOf(this.world, u, lead);
+    if (this.wingMode === 'attack' && T && !leaving?.isKept) {
       out.x = T.x;
       out.y = T.y;
       out.z = T.z || 0;
       const mf = this.world.flight(u).follow || 60,
         d2 = (T.x - u.x) ** 2 + (T.y - u.y) ** 2 + ((T.z || 0) - u.z) ** 2;
       out.v = d2 < mf * mf * 4 ? Math.max(low, T.speed || 0) : top;
-      out.k = 1;
+      out.k = leaving?.turn ?? 1;
       out.fire = T;
       return out;
     }
-    if (this.wingMode === 'attack') this.wingMode = 'form';
+    if (this.wingMode === 'attack' && !T) this.wingMode = 'form';
     const S = Math.max(sizeOf(lead), 14),
       ws = WSLOT[(slot >= 0 ? slot : Math.max(0, (u.member || 1) - 1)) % WSLOT.length];
-    _v.set(ws[0] * S - 20, ws[1] * S + Math.sign(ws[1]) * 40, ws[2] * S).applyQuaternion(this.q);
+    if (leaving?.isKept) _v.set(leaving.place.ahead, leaving.place.aside, leaving.place.up);
+    else _v.set(ws[0] * S - 20, ws[1] * S + Math.sign(ws[1]) * 40, ws[2] * S);
+    _v.applyQuaternion(this.q);
     _f.copy(X).applyQuaternion(this.q);
     const px = lead.x + _v.x,
       py = lead.y + _v.y,
@@ -4618,8 +4728,8 @@ export class SpaceShooter extends CraftCommander {
     const behind = (px - u.x) * _f.x + (py - u.y) * _f.y + (pz - u.z) * _f.z;
     const v = (lead.speed || 0) + clamp(behind * 1.3, -top * 0.5, top * 0.9);
     out.v = clamp(v, low * 0.5, top * 1.6);
-    out.k = out.v > top && top > 0 ? out.v / top : 1;
-    out.fire = T && (T.x - u.x) ** 2 + (T.y - u.y) ** 2 < 1600 * 1600 ? T : null;
+    out.k = (out.v > top && top > 0 ? out.v / top : 1) * (leaving?.turn ?? 1);
+    out.fire = T && !leaving?.isKept && (T.x - u.x) ** 2 + (T.y - u.y) ** 2 < 1600 * 1600 ? T : null;
     return out;
   }
 
@@ -4878,6 +4988,7 @@ export class SpaceShooter extends CraftCommander {
       return;
     }
     this.followDistantBattle();
+    this.madeSounds?.frame();
     this.scoreScreen?.frame();
     if (this.state === 'intro') {
       this.introStep(real);
@@ -4929,8 +5040,9 @@ export class SpaceShooter extends CraftCommander {
     if (u.dead) return;
     const paused = !!g.paused || !!(g.menus && g.menus.open);
     const c = this.ctl;
+    this.heroSkills?.step();
     this.pilotWatch?.hold();
-    if (this.scenes.isOn) this.letGoOfStick();
+    if (this.scenes.isOn || (this.isChatting && this.kind === 'fighter')) this.letGoOfStick();
     else if (this.kind === 'fighter') {
       const free = this.keys.has('KeyC');
       const dx = this.mouse.dx,
@@ -5102,6 +5214,11 @@ export class SpaceShooter extends CraftCommander {
     K.z = T.z || 0;
   }
 
+  // Over land craft start at the edge: nothing is wrong while one that was not inside yet flies towards the middle.
+  isComingIn(u) {
+    return !!this.world.ground && this.insideCraft !== u && u.x * this.vel.x + u.y * this.vel.y < 0;
+  }
+
   bounds(u, now) {
     const w = this.world;
     if (!this.warnings.edge) {
@@ -5119,10 +5236,21 @@ export class SpaceShooter extends CraftCommander {
     }
     if (left <= 0) {
       this.oobAt = 0;
+      if (this.returnPlace) return flyBack(this, this.returnPlace);
       this.oobKill = true;
       w.kill(u);
       this.oobKill = false;
     }
+  }
+
+  // Points the flown craft this way, level and at the speed it has.
+  faceTo(heading) {
+    this.fromEuler(heading, 0, 0, this.q);
+    this.qPrev.copy(this.q);
+    this.qShow.copy(this.q);
+    this.vel.copy(X).applyQuaternion(this.q).multiplyScalar(this.me.speed || 0);
+    this.av.p = this.av.y = this.av.r = 0;
+    this.stick.x = this.stick.y = 0;
   }
 
   drawBounds(g, W, H) {
@@ -5140,7 +5268,7 @@ export class SpaceShooter extends CraftCommander {
     g.fillText(String(Math.ceil(left)), W / 2, H * 0.3 + H * 0.08);
     g.font = `500 ${Math.round(H * 0.016)}px ${FONT}`;
     g.fillStyle = COL.dim;
-    g.fillText('Turn back or your craft is lost', W / 2, H * 0.3 + H * 0.11);
+    g.fillText(this.returnPlace ? 'Turn back or you go back to where you began' : 'Turn back or your craft is lost', W / 2, H * 0.3 + H * 0.11);
   }
 
   nearby(u, now) {
@@ -6793,6 +6921,7 @@ export class SpaceShooter extends CraftCommander {
     this.world.sounds?.dispose();
     this.world.sounds = null;
     this.removeStandIns?.();
+    this.madeSounds?.dispose();
     this.dropDistantBattle();
     this.calm(null);
     this.capitalBays.dispose();

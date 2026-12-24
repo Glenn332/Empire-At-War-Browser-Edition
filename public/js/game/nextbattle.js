@@ -2,6 +2,8 @@
 // votes for them and the start of the next battle with everyone who is still there. In multiplayer the host picks the
 // maps, counts the votes and starts; the other pages vote and follow.
 import { loadMapPreview, mapHeader, mapTitle, skirmishMaps } from '../ted.js';
+import { decideGround } from './battlegrounds.js';
+import { asksForGround, offeredGrounds } from './groundfiles.js';
 import { isDynamic } from './dynamicmap.js';
 import { loadMapSizes, mapFits } from './mapsizes.js';
 import { stageStart, startTogether, toMainMenu } from './transit.js';
@@ -36,6 +38,15 @@ async function pickMaps(played, mode, players) {
   return picked;
 }
 
+// Cards for a battle over the ground get a land map of the mode each, another than the one just played while there is one.
+export function withGrounds(cards, grounds, isOverGround, played) {
+  if (!grounds.length) return cards;
+  const others = grounds.filter(map => map.toUpperCase() !== String(played).toUpperCase()),
+    order = shuffled(others.length ? others : grounds);
+  let count = 0;
+  return cards.map(card => (isOverGround(card) ? { ...card, map: order[count++ % order.length] } : card));
+}
+
 // The value of the setting each card has a different one of, another than now first (Vary in <Score_Screen>).
 export function variedValues(setting, now, count) {
   if (!setting || setting.toggle) return [];
@@ -47,7 +58,7 @@ export function variedValues(setting, now, count) {
 
 // The setup of the next battle. swap: the players of two sides change places, and the sides keep their factions
 export function nextSetup(setup, card, { swap = false, vary = null, modeId = '', present = null } = {}) {
-  const { net, shooterNet, orbitalNet, restore, seed, benchmark, ...rest } = setup,
+  const { net, shooterNet, orbitalNet, restore, seed, benchmark, ground, ...rest } = setup,
     next = JSON.parse(JSON.stringify({ ...rest, benchmark: 0, mapFile: card.map }));
   if (next.dynamicMap && next.dynamicMap.file !== next.mapFile) delete next.dynamicMap;
   for (const player of next.players || []) {
@@ -108,11 +119,13 @@ export class NextBattle {
     this.timer = setInterval(() => this.second(), 1000);
     const { setup } = this.game,
       maps = await pickMaps(setup.mapFile, this.mode, setup.teamFactions?.length || 2).catch(() => [setup.mapFile]),
-      { vary, settings } = this.mode.scoreScreen,
-      now = setup.modes?.find(entry => entry.id === this.mode.id)?.settings?.[vary],
-      values = variedValues(settings.find(setting => setting.name === vary), now, maps.length);
+      grounds = (await offeredGrounds(this.mode)).map(ground => ground.map),
+      { vary, settings: offered } = this.mode.scoreScreen,
+      settings = setup.modes?.find(entry => entry.id === this.mode.id)?.settings,
+      values = variedValues(offered.find(setting => setting.name === vary), settings?.[vary], maps.length);
     if (this.started || this.disposed) return;
-    this.take(maps.map((map, index) => ({ map, ...(values.length ? { setting: values[index] } : {}) })));
+    const cards = maps.map((map, index) => ({ map, ...(values.length ? { setting: values[index] } : {}) }));
+    this.take(withGrounds(cards, grounds, card => asksForGround(this.mode, card.setting === undefined ? settings : { ...settings, [vary]: card.setting }), setup.mapFile));
     this.tell();
   }
 
@@ -198,13 +211,20 @@ export class NextBattle {
     this.started = true;
     clearInterval(this.timer);
     const { net, mode } = this,
-      options = { swap: !!net && this.swap, vary: mode.scoreScreen.vary, modeId: mode.id };
-    if (!net) return stageStart(nextSetup(this.game.setup, card, options));
-    options.present = net.peers;
+      options = { swap: !!net && this.swap, vary: mode.scoreScreen.vary, modeId: mode.id, present: net ? net.peers : null };
+    if (!mode.ground) return this.go(card, options);
+    decideGround(nextSetup(this.game.setup, card, options)).then(decided => this.go(card, options, decided));
+  }
+
+  // decided: what a battle over a ground adds to the setup, the same for every page
+  go(card, options, decided = null) {
+    const { net } = this,
+      next = setup => ({ ...nextSetup(setup, card, options), ...decided });
+    if (!net) return stageStart(next(this.game.setup));
     const { cfg, session } = net;
-    session.broadcast({ k: 'ss-go', setup: nextSetup(net.setupFor(), card, options) });
+    session.broadcast({ k: 'ss-go', setup: next(net.setupFor()) });
     this.seatsOf(cfg.hot, options.swap, card);
-    startTogether(session, { ...nextSetup(this.game.setup, card, options), spaceShooter: true }, { ...cfg, session, names: [...net.names] });
+    startTogether(session, { ...next(this.game.setup), spaceShooter: true }, { ...cfg, session, names: [...net.names] });
   }
 
   // The slots a game that can be joined keeps on offer, after its players changed sides.

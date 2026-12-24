@@ -2,6 +2,7 @@
 // they cover the pilot or attack the target. Runs where the battle runs: on the host for the players who joined.
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { LOGIC_FPS } from './sim.js';
+import { leavingOf } from './wingarrival.js';
 
 export const ORDERS = { Attack: 'attack my target', Cover: 'cover me', Form_Up: 'form up', Free: 'engage at will' };
 export const FORMATIONS = ['Sword', 'Daggers', 'Shield'];
@@ -125,9 +126,14 @@ export class WingOrders {
 
   // Where wingman `index` of `count` flies now, how fast, and at whom it fires.
   steer(unit, lead, top, low, index, count, out) {
-    const target = this.targetFor(index);
-    if (target) return this.chase(unit, target, top, low, out);
-    const place = this.placeOf(unit, index, count),
+    const leaving = leavingOf(this.pilot.world, unit, lead),
+      target = leaving?.isKept ? null : this.targetFor(index);
+    if (target) {
+      this.chase(unit, target, top, low, out);
+      if (leaving) out.k *= leaving.turn;
+      return out;
+    }
+    const place = this.placeOf(unit, index, count, leaving),
       { heading = 0, pitch = 0, roll = 0 } = lead;
     _turn.setFromAxisAngle(AXES.up, heading);
     _turn.multiply(_roll.setFromAxisAngle(AXES.across, -pitch));
@@ -143,7 +149,7 @@ export class WingOrders {
     out.y = y + _ahead.y * far;
     out.z = z + _ahead.z * far;
     out.v = clamp((lead.speed || 0) + clamp(behind * 1.3, -top * 0.5, top * 0.9), low * 0.5, top * 1.6);
-    out.k = out.v > top && top > 0 ? out.v / top : 1;
+    out.k = (out.v > top && top > 0 ? out.v / top : 1) * (leaving?.turn ?? 1);
     out.fire = null;
     return out;
   }
@@ -160,11 +166,17 @@ export class WingOrders {
   }
 
   // Wingmen glide from one place to the next when the formation changes.
-  placeOf(unit, index, count) {
+  placeOf(unit, index, count, leaving = null) {
+    if (leaving?.isKept) {
+      const { ahead, aside, up } = leaving.place,
+        kept = this.places.get(unit) || new THREE.Vector3();
+      this.places.set(unit, kept);
+      return kept.set(ahead, aside, up);
+    }
     const wanted = formationPlace(this.formation, index, count, _place).multiplyScalar(SPACINGS[this.spacing]);
-    if (this.formation === 'Daggers') wanted.z += WEAVE * Math.sin(this.pilot.world.time * 0.9 + index * 1.7);
+    if (this.formation === 'Daggers' && !leaving) wanted.z += WEAVE * Math.sin(this.pilot.world.time * 0.9 + index * 1.7);
     let place = this.places.get(unit);
     if (!place) this.places.set(unit, (place = wanted.clone()));
-    return place.lerp(wanted, Math.min(1, MORPH / LOGIC_FPS));
+    return place.lerp(wanted, Math.min(1, (leaving?.glide ?? MORPH) / LOGIC_FPS));
   }
 }

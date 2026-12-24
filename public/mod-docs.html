@@ -485,6 +485,8 @@
           <li><a href="#effects-and-music">Effects and music of your own</a></li>
           <li><a href="#distant-battle">A battle in the distance and voices</a></li>
           <li><a href="#true-sizes">Ships at their true size</a></li>
+          <li><a href="#battles-over-land">Battles over land</a></li>
+          <li><a href="#pilot-abilities">Abilities for pilots</a></li>
           <li><a href="#computer-pilots">Computer pilots</a></li>
           <li><a href="#moving-scenes">Moving scenes</a></li>
           <li><a href="#examples">Downloads</a></li>
@@ -755,7 +757,7 @@
             <code>Scoreboard</code>, <code>Wing_Switch</code>, <code>Wing_Attack</code>, <code>Wing_Cover</code>, <code>Wing_Form_Up</code>, 
             <code>Wing_Formation</code>, <code>Wing_Spacing</code>, <code>Ability_1</code>, <code>Ability_2</code>, 
             <code>Ability_3</code>, <code>Ability_4</code>, <code>S_Foils</code>, <code>Hero_Ability</code>, <code>Power_Engines</code>, 
-            <code>Power_Weapons</code>, <code>Power_Shields</code>, <code>Power_Balance</code>, <code>Land</code>, 
+            <code>Power_Weapons</code>, <code>Power_Shields</code>, <code>Power_Balance</code>, <code>Chat</code>, <code>Land</code>, 
             <code>Change_Craft</code></p>
         </section>
 
@@ -846,6 +848,37 @@
             Ships need more room then. <code>Fleet.Get_Hull_Size</code> tells your script how large each is, and the rule
             <code>Flight_Height</code> lets pilots fly higher. Everyone in a multiplayer battle gets the same sizes.
           </p>
+        </section>
+
+        <section id="battles-over-land">
+          <h2>Battles over land</h2>
+          <p>
+            A space mode with <code>&lt;Direct_Control&gt;</code> can be flown over the land maps of the game, with their hills,
+            water, trees and weather. Give your mode a setting for it, and name the value that asks for land with
+            <code>&lt;Battle_Ground File="My_Grounds" Setting="Place" Value="2" /&gt;</code>. The file lists the maps:
+          </p>
+          <div data-snippet="battle-ground"></div>
+          <p>
+            Craft crash into hills, trees and buildings, and shots stop there. Nobody jumps in: craft fly in over the edge and
+            fly away. Your script finds places for buildings and puts them there, with guns and shields:
+          </p>
+          <div data-snippet="battle-ground-script"></div>
+          <p>In multiplayer everyone gets the same land and the same buildings. Players do not have to download anything.</p>
+        </section>
+
+        <section id="pilot-abilities">
+          <h2>Abilities for pilots</h2>
+          <p>
+            In a mode with <code>&lt;Direct_Control&gt;</code> in space you can give Heroes abilities made for flying: hold a target, fire with the whole
+            squadron, hide, lay a cloud or drop a charge. Write
+            <code>&lt;Pilot_Abilities&gt;My_Abilities&lt;/Pilot_Abilities&gt;</code> in the XML of your mode, and describe what each does and who has it:
+          </p>
+          <div data-snippet="pilot-abilities"></div>
+          <p>
+            The abilities of the game itself do not change outside your mode. In a multiplayer battle the host decides what they do, and every player sees and
+            hears them. Sounds can come from the game, your mod, or a file of <code>&lt;Made_Sounds&gt;</code> that describes them in numbers:
+          </p>
+          <div data-snippet="made-sounds"></div>
         </section>
 
         <section id="computer-pilots">

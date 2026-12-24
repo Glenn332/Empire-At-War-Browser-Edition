@@ -65,6 +65,7 @@ const THREE = await import('../public/vendor/three/build/three.module.js');
 const { db, loadGameData } = await import('../public/js/gamedata.js');
 await loadGameData();
 const M = await import('../public/js/game/madetypes.js');
+const { dataFingerprint } = await import('../public/js/game/datafingerprint.js');
 const P = await import('../public/js/game/galacticproduction.js');
 const { loadCampaignData, startingGalaxy, snapshotGalaxy, applyGalaxy, stampIds } = await import('../public/js/game/galaxy.js');
 const { stepVisibility } = await import('../public/js/game/galacticfog.js');
@@ -256,7 +257,10 @@ assert.equal(await shots(-1), 0, 'and not at one to starboard');
 {
   const plain = { name: 'MARKED_ONE', base: restored.parent.name, text: 'Marked', tags: {}, parts: [], bones: [] };
   assert.match(M.readDefinition({ ...plain, mark: 'gold' }), /not a colour/);
+  // (someone who joins a battle under way has none of its made types, and is still let in)
+  const before = dataFingerprint();
   assert.equal(M.makeType(again, { ...plain, mark: '#ffcd3c' }), null);
+  assert.equal(dataFingerprint(), before);
   const marked = db.type('MARKED_ONE');
   assert.equal(marked.str('Icon_Name'), restored.parent.str('Icon_Name').trim() + '@ffcd3c');
   assert.ok(M.removeType(again, marked));

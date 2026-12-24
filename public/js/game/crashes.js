@@ -1,5 +1,7 @@
 // Craft that fly into something, for the rules of a mode: how much a crash takes by its speed into the surface, and
 // computer pilots that can crash as people do (Computer_Crashes). Off unless a mode asks.
+import { crashOnGround, groundRules, meetGround, speedAfter, wayAfter } from './groundhits.js';
+
 const LEAST_SPEED = 45; // slower into the surface than this a craft comes away unhurt
 const LEAST_SHARE = 0.06;
 const SAFE = 1.75; // seconds a craft has to get away before another crash hurts it
@@ -64,7 +66,9 @@ export class ComputerCrashes {
   // After every craft has moved: what one flown by the computer met on its way.
   step(craft) {
     const { shooter } = this;
-    if (!craft.isFighter || !shooter.control.Computer_Crashes || craft.pilot || craft === shooter.me || craft.hyper || craft.dead || craft.l1x === undefined || this.isArriving(craft)) return;
+    if (!craft.isFighter || craft.pilot || craft === shooter.me || craft.hyper || craft.dead || craft.l1x === undefined) return;
+    if (shooter.world.ground && this.meetsGround(craft, shooter.world.ground)) return;
+    if (!shooter.control.Computer_Crashes || this.isArriving(craft)) return;
     const { x, y } = craft,
       near = shooter.world.obstacleGrid?.get(Math.floor(x / 1024) * 65536 + Math.floor(y / 1024));
     if (!near?.length) return;
@@ -84,6 +88,26 @@ export class ComputerCrashes {
       }
     }
     if (into) this.crash(craft, into, from, to, met, way);
+  }
+
+  // The ground of a battle over land stops every craft (groundhits.js).
+  meetsGround(craft, ground) {
+    const met = meetGround(ground, craft, { x: craft.l1x, y: craft.l1y, z: craft.l1z || 0 }, { x: craft.x, y: craft.y, z: craft.z || 0 });
+    if (!met) return false;
+    const { speed } = craft,
+      top = Math.max(1, craft.maxSpeed),
+      flat = Math.cos(craft.pitch || 0),
+      way = wayAfter({ x: Math.cos(craft.heading) * flat, y: Math.sin(craft.heading) * flat, z: Math.sin(craft.pitch || 0) }, met.normal);
+    craft.x = met.x;
+    craft.y = met.y;
+    craft.z = met.z;
+    craft.heading = Math.atan2(way.y, way.x);
+    craft.pitch = Math.asin(clamp(way.z, -1, 1));
+    craft.speed = speedAfter(speed, met.into, top);
+    craft.syncObj?.();
+    const into = speed * met.into;
+    this.harm(craft, crashOnGround(crashShare(groundRules(this.shooter.control, ground), into, into / top), met), met.isDome);
+    return true;
   }
 
   isFar({ cull }, { x, y, z }) {
@@ -116,14 +140,14 @@ export class ComputerCrashes {
     craft.pitch = Math.asin(clamp(off.z, -1, 1));
     craft.speed = into < 0.35 ? speed * (1 - into * 0.15) : Math.min(speed, top * (0.45 - into * 0.25));
     craft.syncObj?.();
-    this.harm(craft, speed * into, top);
+    this.harm(craft, crashShare(this.shooter.control, speed * into, (speed * into) / top));
   }
 
-  harm(craft, speed, top) {
+  // Takes this share of all it has, unless it crashed just before.
+  harm(craft, share, isSure = false) {
     const { shooter, safeUntil } = this,
-      { world } = shooter,
-      share = crashShare(shooter.control, speed, speed / top);
-    if (!share || world.time < (safeUntil.get(craft) || 0)) return;
+      { world } = shooter;
+    if (!share || (!isSure && world.time < (safeUntil.get(craft) || 0))) return;
     safeUntil.set(craft, world.time + SAFE);
     this.count++;
     const by = this.causeOf(craft);

@@ -114,7 +114,7 @@ export class DeployScreen extends PageCanvas {
       { control, controlRules, offers } = shooter,
       type = craft.type,
       numbers = type && controlRules?.craft.ofType(type),
-      facts = type && craftFacts(type, numbers),
+      facts = type && craftFacts(type, numbers, shooter.world.pilotAbilities),
       { why, left } = craft.isOffer ? offers.check(craft) : {},
       strong = facts?.guns && !facts.weapon && (control.Ion_Shot > 0 && facts.ion ? 'Ion' : control.Linked_Shot > 0 ? 'Linked' : undefined);
     return {

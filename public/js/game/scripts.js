@@ -10,7 +10,7 @@ import { useAbility, recharge } from './abilities.js';
 import { orderMove, orderAttack, orderGuard, orderStop } from './orders.js';
 import { loadSpaceBrain, SpaceMind, target as mindTarget } from './spacebrain.js';
 import { Plans } from './aiplans.js';
-import { simRandom } from './simrandom.js';
+import { seedSim, simRandom } from './simrandom.js';
 import { namedSet } from './priorities.js';
 import { aidebug as D, who, group, targetOf, nameOf } from '../aidebug.js';
 import { installBattlePersistence } from './tacticalsave.js';
@@ -1718,7 +1718,9 @@ export class ScriptHost {
       __name: 'GameRandom',
       __call: (a, b) => Math.floor(a + simRandom() * (b - a + 1)),
       Free_Random: (a, b) => Math.floor(a + simRandom() * (b - a + 1)),
-      Get_Float: (a = 0, b = 1) => a + simRandom() * (b - a)
+      Get_Float: (a = 0, b = 1) => a + simRandom() * (b - a),
+      // the battle's chance starts again from this number, so that the same things happen every time
+      Set_Seed: seed => seedSim(Number(seed) >>> 0)
     });
     vm.global('GlobalValue', {
       __wrap: true,

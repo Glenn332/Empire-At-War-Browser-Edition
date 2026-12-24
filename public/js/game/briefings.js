@@ -39,7 +39,7 @@ function wordFor(briefings, faction) {
 }
 
 // {own} and {enemy} are the words for both sides, {an enemy} the same with its article, {near} "near Kuat" or "in deep
-// space", {place} the planet or else the map. A capital letter starts a sentence.
+// space", {on} "on Kuat" or "on the planet below", {place} the planet or else the map. A capital letter starts a sentence.
 function fill(text, words) {
   return text.replace(/\{([^}]+)\}/g, (all, name) => {
     const word = words[name.toLowerCase()];
@@ -61,7 +61,7 @@ export function briefingFor(setup, modes, { planet, map }, random = Math.random)
     const [own, other] = [team, 1 - team].map(index => wordFor(briefings, setup.teamFactions?.[index])),
       enemy = own && own === other ? 'rival ' + other : other || 'enemy',
       the = name => (name || '').replace(/^The /, 'the '),
-      words = { own: own || 'our', enemy, 'an enemy': article(enemy), near: planet ? 'near ' + the(planet) : 'in deep space', place: the(planet || map) };
+      words = { own: own || 'our', enemy, 'an enemy': article(enemy), near: planet ? 'near ' + the(planet) : 'in deep space', on: planet ? 'on ' + the(planet) : 'on the planet below', place: the(planet || map) };
     return { title: title && fill(title.text, words), text: texts.length ? fill(texts[Math.floor(random() * texts.length)].text, words) : '' };
   }
   return null;

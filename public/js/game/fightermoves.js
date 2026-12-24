@@ -17,8 +17,8 @@ export class FighterMoves {
   }
 
   // Called from a fighter's step once it knows where it wants to go.
-  request(unit, goalX, goalY, goalZ, goalZDefault, want, wantIfHit, turnFactor, loopAllowed, leader) {
-    const r = (unit.fstate.move ||= { goalX: 0, goalY: 0, goalZ: 0, goalZDefault: 0, want: 0, wantIfHit: 0, turnFactor: 1, loopAllowed: 1, leader: 0 });
+  request(unit, goalX, goalY, goalZ, goalZDefault, want, wantIfHit, turnFactor, loopAllowed, leader, leastZ = NaN) {
+    const r = (unit.fstate.move ||= { goalX: 0, goalY: 0, goalZ: 0, goalZDefault: 0, want: 0, wantIfHit: 0, turnFactor: 1, loopAllowed: 1, leader: 0, leastZ: NaN });
     r.goalX = goalX;
     r.goalY = goalY;
     r.goalZ = goalZ;
@@ -28,6 +28,7 @@ export class FighterMoves {
     r.turnFactor = turnFactor;
     r.loopAllowed = loopAllowed ? 1 : 0;
     r.leader = leader ? 1 : 0;
+    r.leastZ = leastZ;
     this.fighters.push(unit);
   }
 
@@ -183,7 +184,7 @@ export class FighterMoves {
       fi[row + F.PITCH] = u.pitch === undefined ? NaN : u.pitch;
       fi[row + F.ROLL] = u.roll === undefined ? NaN : u.roll;
       fi[row + F.SPEED] = u.speed;
-      fi[row + F.TURN_RATE] = u.turnRate;
+      fi[row + F.TURN_RATE] = u.turnRate * u.mods.turn;
       fi[row + F.ACCEL] = u.accel === undefined ? NaN : u.accel;
       fi[row + F.LIFT] = fly.lift * (w.liftScale || 1);
       fi[row + F.ROLL_RATE] = fly.roll * (w.rollScale || 1);
@@ -195,6 +196,7 @@ export class FighterMoves {
       fi[row + F.GOAL_Z_DEFAULT] = r.goalZDefault;
       fi[row + F.WANT] = r.want;
       fi[row + F.WANT_IF_HIT] = r.wantIfHit;
+      fi[row + F.LEAST_Z] = r.leastZ;
       fi[row + F.TURN_FACTOR] = r.turnFactor;
       fi[row + F.LOOP_ALLOWED] = w.noLoops ? 0 : r.loopAllowed;
       fi[row + F.LEADER] = r.leader;

@@ -17,6 +17,7 @@ const SPARKS = 5;
 const TRACER = { light: 1.45, wide: 0.0026, long: 0.013 };
 // any line thinner than this for each unit it is away is drawn as wide, but dimmer
 const LEAST_WIDE = 0.0014;
+const CLOSE = 200; // nearer to the eye than this, glows and trails get fainter, so that they do not blind a pilot
 const WARM = [1, 0.98, 0.94];
 const CORE = [1, 0.96, 1];
 const FLASH_CORE = [1, 0.97, 0.95];
@@ -119,9 +120,10 @@ export class ShotStyles {
       [r, g, b] = style.color;
     if (long > 1) bolts.add(shot.x - dx * long, shot.y - dy * long, shot.z - dz * long, shot.x, shot.y, shot.z, style.width, r, g, b);
     if (!style.glow) return;
-    const glow = style.glowColor;
-    sprites.add(shot.x, shot.y, shot.z, style.glow, glow[0], glow[1], glow[2], 1);
-    if (style.core) sprites.add(shot.x, shot.y, shot.z, style.core, CORE[0], CORE[1], CORE[2], 1.2);
+    const glow = style.glowColor,
+      seen = this.closeShare(shot.x, shot.y, shot.z);
+    sprites.add(shot.x, shot.y, shot.z, style.glow, glow[0], glow[1], glow[2], seen);
+    if (style.core) sprites.add(shot.x, shot.y, shot.z, style.core, CORE[0], CORE[1], CORE[2], 1.2 * seen);
   }
 
   firstSeen(shot, style, dx, dy, dz, flown) {
@@ -177,6 +179,10 @@ export class ShotStyles {
   away(x, y, z) {
     const { eye } = this.effects;
     return Math.hypot(x - eye.x, y - eye.y, z - eye.z);
+  }
+
+  closeShare(x, y, z) {
+    return Math.min(1, this.away(x, y, z) / CLOSE);
   }
 
   // One round with its front at (x, y, z), `flown` units from its gun. Far off it keeps a least size, so it stays in view.
@@ -266,8 +272,9 @@ export class ShotStyles {
         lapX = (lastX - x) * TRAIL_LAP,
         lapY = (lastY - y) * TRAIL_LAP,
         lapZ = (lastZ - z) * TRAIL_LAP,
-        fresh = 1 - old;
-      bolts.add(x - lapX, y - lapY, z - lapZ, lastX + lapX, lastY + lapY, lastZ + lapZ, width * (0.35 + 0.65 * fresh), color[0] * fresh, color[1] * fresh, color[2] * fresh);
+        fresh = 1 - old,
+        light = fresh * this.closeShare(x, y, z);
+      bolts.add(x - lapX, y - lapY, z - lapZ, lastX + lapX, lastY + lapY, lastZ + lapZ, width * (0.35 + 0.65 * fresh), color[0] * light, color[1] * light, color[2] * light);
       lastX = x;
       lastY = y;
       lastZ = z;

@@ -2,11 +2,16 @@
 // from missiles, shakes off whoever is behind it (pilotevasion.js), helps its wingman, falls back when it is lost and
 // chases targets of its own near its squadron's. Orders and long flights stay as they are in every battle. Runs where
 // the battle runs, so on the host for the players who joined.
+import { boltSpeed } from './boltspeeds.js';
+import { GroundFlight } from './groundflight.js';
 import { ahead, canFight, distance, PilotSenses } from './pilotsenses.js';
+import { PilotCover } from './pilotcover.js';
 import { Evasion } from './pilotevasion.js';
 import { PilotHeat } from './pilotheat.js';
 import { PilotMissiles } from './pilotmissiles.js';
+import { ShipRun } from './pilotruns.js';
 import { PilotSectors } from './pilotsectors.js';
+import { PilotSkills } from './pilotskills.js';
 import { isMissileGun } from './sim.js';
 
 const LOOK_EVERY = 0.22;
@@ -19,6 +24,7 @@ const PASS = { slash: 200, crowd: 145, turnBack: 520 };
 const STALEMATE = { within: 520, time: 4.5 };
 const LEAD_MOST = 1.8; // seconds
 const RUSH = { from: 1500, pace: 1.25 }; // a bomber still so far from the ship it was sent at flies there this much faster
+const RUN_HEIGHT = 190; // how far above or below a ship a bomber flies on after its run
 const CIRCLE_AHEAD = 0.6; // radians along its circle that a passive craft flies towards
 const PATROL = 0.35; // a pair without an enemy circles its part of the battle this share of its reach from the middle
 const CIRCLE = 950; // how far from a person those wait who may not attack yet
@@ -63,9 +69,12 @@ class Pilot {
     this.retreat = 0;
     this.retreatTo = null;
     this.retreatAt = 0;
+    this.run = null; // its attack on a ship (pilotruns.js)
+    this.follower = null; // who is behind it meanwhile
     this.dodged = new WeakSet();
     this.odds = { friends: 0, enemies: 0, sheltered: false };
     this.evasion = new Evasion();
+    this.cover = null; // what it thinks of the land under it (pilotcover.js)
     this.since = crew.world.time;
   }
 
@@ -120,7 +129,10 @@ export class CombatPilots {
     this.missiles = new PilotMissiles(this);
     this.heat = new PilotHeat(this);
     this.sectors = new PilotSectors(this);
-    this.order = { x: 0, y: 0, z: 0, v: 0, k: 1, fire: null };
+    this.skills = this.world.pilotAbilities ? new PilotSkills(this) : null;
+    // low: how near the ground and what stands on it the craft may fly, 0 to stay clear of all of it
+    this.order = { x: 0, y: 0, z: 0, v: 0, k: 1, fire: null, low: 0 };
+    this.cover = null; // from the first look at a battle over land
   }
 
   // The level the script chose for the craft of a player; those of a player without one fly as they always do.
@@ -162,6 +174,19 @@ export class CombatPilots {
     else this.heat.fired(craft);
   }
 
+  // How far ahead of a craft another without a person aims, as a share of the way it moves until the shot is there.
+  leadShare(craft, target) {
+    return this.isPerson(target) && !this.isPerson(craft) ? (this.levelOf(craft)?.Person_Lead ?? 1) : 1;
+  }
+
+  // How far a shot at a craft without a person is aimed ahead of or behind where that will be, as a share of the way it
+  // moves until then.
+  aimError(craft, target, proj) {
+    if (this.isPerson(target) || this.isPerson(craft) || isMissileGun((proj.asGun ??= { proj }))) return 0;
+    const most = this.levelOf(craft)?.Craft_Aim_Error || 0;
+    return most && most * 2 * (Math.random() + Math.random() - 1);
+  }
+
   // Factor for the spread of a craft's shots at a person.
   spreadOf(craft) {
     return this.levelOf(craft)?.Shot_Spread ?? 1;
@@ -179,14 +204,23 @@ export class CombatPilots {
     pilot.level = level;
     pilot.top = top;
     if (craft.fstate.fireDelay !== level.Fire_Delay) craft.fstate.fireDelay = level.Fire_Delay;
+    if (craft.fstate.missileReach !== level.Missile_Reach) craft.fstate.missileReach = level.Missile_Reach;
     this.feel(pilot, seconds);
     this.dodge(pilot);
     pilot.lookIn -= seconds;
     if (pilot.lookIn <= 0) {
       pilot.lookIn += LOOK_EVERY;
       this.look(pilot);
+      this.skills?.consider(pilot);
     }
-    return this.asChosen(pilot, this.decide(pilot, seconds));
+    const order = this.asChosen(pilot, this.decide(pilot, seconds));
+    if (order && this.world.ground) this.overLand().guide(pilot, order);
+    return order;
+  }
+
+  overLand() {
+    const { world } = this;
+    return (this.cover ||= new PilotCover(world, (world.groundFlight ||= new GroundFlight(world))));
   }
 
   // A passive craft circles its place while nobody is behind it; any other flies as it decided, at the pace it was given.
@@ -211,6 +245,28 @@ export class CombatPilots {
     order.z = (craft.z || 0) + clamp((ship.z || 0) - (craft.z || 0), -400, 400);
     order.v = top * RUSH.pace;
     return order;
+  }
+
+  attackShip(pilot, ship, seconds) {
+    const { craft, level, top } = pilot,
+      run = (pilot.run ||= new ShipRun());
+    return run.fly(
+      craft,
+      ship,
+      {
+        seconds,
+        time: pilot.now,
+        top,
+        place: Math.max(0, this.crews.of(craft).indexOf(craft)),
+        follower: canFight(craft, pilot.follower) ? pilot.follower : null,
+        strafe: this.world.flight(craft).strafe,
+        turnRoom: RUN_HEIGHT,
+        breakTime: level.Run_Break,
+        swing: level.Run_Swing,
+        isOverLand: !!this.world.ground
+      },
+      this.order
+    );
   }
 
   circle({ craft, top, level }, { around, radius }) {
@@ -243,6 +299,7 @@ export class CombatPilots {
     if (pilot.target) return this.chase(pilot, pilot.target, seconds);
     if (canFight(craft, pilot.waitsFor)) return this.wait(pilot, pilot.waitsFor);
     const ship = this.shipFor(craft);
+    if (ship && pilot.level.Run_Break) return this.attackShip(pilot, ship, seconds);
     if (ship && distance(craft, ship) > RUSH.from) return this.rush(pilot, ship);
     const sector = this.sectors.of(craft);
     return sector ? this.circle(pilot, { around: sector.place, radius: sector.reach * PATROL }) : null;
@@ -257,8 +314,11 @@ export class CombatPilots {
   bounded(pilot, enemy) {
     const { order } = this,
       { level, craft } = pilot,
-      most = this.shooter.flightLimits.z * 0.6;
-    order.z = clamp(order.z, Math.min(-most, craft.z || 0), Math.max(most, craft.z || 0));
+      { ground } = this.world,
+      // (over land its height above that is seen to by groundflight.js)
+      most = ground ? ground.ceiling : this.shooter.flightLimits.z * 0.6,
+      least = ground ? ground.lowest : -most;
+    order.z = clamp(order.z, Math.min(least, craft.z || 0), Math.max(most, craft.z || 0));
     if (enemy && this.isPerson(enemy)) {
       order.v *= level.Person_Speed;
       order.k *= level.Person_Turn;
@@ -305,6 +365,7 @@ export class CombatPilots {
       strikes = squadron?.mode === 'combat' && squadron.target && !squadron.target.dead && !squadron.target.isSquad && !squadron.target.isFighter,
       onRun = !!this.shipFor(craft) || (!!squadron?.isBomber && !!strikes);
     const behind = onRun ? null : this.senses.tail(craft) || (pilot.now - pilot.hitAt < 1.2 && canFight(craft, pilot.hitBy) && ahead(craft, pilot.hitBy) < 0.2 ? pilot.hitBy : null);
+    pilot.follower = onRun && level.Run_Swing ? this.senses.tail(craft) : null;
     pilot.behindFor = behind && behind === pilot.behind ? pilot.behindFor + LOOK_EVERY : 0;
     pilot.behind = behind;
     if (behind && !evasion.flying && evasion.pause <= 0 && pilot.behindFor >= level.Reaction) {
@@ -506,7 +567,8 @@ export class CombatPilots {
   }
 
   shotSpeed(craft) {
-    return (craft.weapon?.proj?.num('Max_Speed', 20) || 20) * 30;
+    const proj = craft.weapon?.proj;
+    return (proj && boltSpeed(this.world.controlRules?.values, craft, proj)) || 600;
   }
 
   // From above or below, and the second of a pair from the side.

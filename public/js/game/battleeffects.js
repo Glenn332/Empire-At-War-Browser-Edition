@@ -155,8 +155,31 @@ const SOUND_READERS = {
 const readHeatSounds = node =>
   node.all('Heat_Sound').map(row => ({ when: words(row.attrs.When), sounds: names(row.attrs.Sound), volume: number(row, 'Volume', 100) / 100, every: number(row, 'Every', 0) }));
 
+// What the pilot hears when the own shots hit something (hittones.js).
+const WAVES = ['sine', 'triangle', 'square', 'sawtooth', 'noise'];
+const readHitSounds = node =>
+  node.all('Hit_Sound').map(row => ({
+    when: words(row.attrs.When),
+    every: number(row, 'Every', 0),
+    within: number(row, 'Within', 0),
+    softer: Math.min(1, number(row, 'Softer', 1)),
+    softest: Math.min(1, number(row, 'Softest', 0)),
+    drift: Math.min(0.5, number(row, 'Drift', 0)),
+    tones: row.all('Tone').map(tone => {
+      const from = number(tone, 'From', 1000, 20);
+      return {
+        wave: WAVES.find(wave => wave === (tone.attrs.Wave || '').trim().toLowerCase()) || 'sine',
+        from,
+        to: number(tone, 'To', from, 20),
+        after: Math.min(5, number(tone, 'After', 0)),
+        time: Math.min(5, number(tone, 'Time', 0.05, 0.01)),
+        volume: Math.min(100, number(tone, 'Volume', 10)) / 100
+      };
+    })
+  }));
+
 export function readBattleSounds(node) {
   if (!node) return null;
   const read = kind => (node.child(kind) ? SOUND_READERS[kind](node.child(kind)) : null);
-  return { heights: isYes(node, 'Heights'), guns: read('Guns'), shipPitch: read('Ship_Pitch'), jumps: read('Jumps'), ends: read('End_Lines'), heat: readHeatSounds(node) };
+  return { heights: isYes(node, 'Heights'), guns: read('Guns'), shipPitch: read('Ship_Pitch'), jumps: read('Jumps'), ends: read('End_Lines'), heat: readHeatSounds(node), hits: readHitSounds(node) };
 }

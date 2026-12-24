@@ -43,7 +43,7 @@ export class FlightMap {
       { ui } = game;
     this.radar.events = ui.radar.events;
     this.radar.seeAll = ui.radar.seeAll;
-    this.radar.draw(this.canvas, ui, passed * (game.paused ? 0 : game.speed || 1));
+    this.radar.draw(this.canvas, ui, passed * (game.paused ? 0 : game.speed || 1), this.shooter.r.groundView?.picture);
   }
 
   dispose() {

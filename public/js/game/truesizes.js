@@ -5,6 +5,7 @@ import { fetchText } from '../vfs.js';
 import { parseXML } from '../xml.js';
 import { db } from '../gamedata.js';
 import { buildModel, getModelData } from '../model.js';
+import { isLandBuilding } from './landmodels.js';
 
 const REACHES = { Length: 'y', Width: 'x', Height: 'z' }; // a model's nose points along y
 const MOST_GROWTH = 5;
@@ -74,7 +75,7 @@ export class TrueSizes {
     if (this.scales.has(type)) return this.scales.get(type);
     const file = type.str('Space_Model_Name'),
       data = file && getModelData(file);
-    if (!data) return 0;
+    if (!data || isLandBuilding(type)) return 0;
     const { box } = buildModel(data, { headless: true }),
       isCraft = type.behaviors().has('FIGHTER_LOCOMOTOR') && !this.lengths.has(type.name.toUpperCase()),
       scale = isCraft ? this.craftScale(type, file, box) : this.shipScale(type, box);

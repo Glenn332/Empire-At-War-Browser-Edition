@@ -8,8 +8,9 @@ import { buildModel, getModelData } from '../model.js';
 import { asNumber } from './scriptdisplay.js';
 import { screensOf } from './controlscreens.js';
 import { jumpOut, setCourse, startDuel, takeAway } from './shipcourse.js';
+import { isStillOutside } from './groundarrival.js';
 import { cutPower, ramState, startFall, startRam } from './shipram.js';
-import { setDefense, setStrike, strengthenHardpoint, strikeSpent } from './shipdefense.js';
+import { setDefense, setLeastHull, setStrike, strengthenHardpoint, strikeSpent } from './shipdefense.js';
 import { scaleIn } from './sim.js';
 import { simRandom } from './simrandom.js';
 
@@ -234,7 +235,7 @@ export function fleetObject(scripts) {
     },
     // the craft of a squadron nobody has seen yet, still far off in their jump, never come
     Call_Off: squadron => {
-      for (const unit of leaversOf(squadron)) if (!unit.dead && unit.hyper && !unit.hyper.shown) takeAway(world, unit);
+      for (const unit of leaversOf(squadron)) if (!unit.dead && unit.hyper && (!unit.hyper.shown || isStillOutside(unit))) takeAway(world, unit);
     },
     // who flies a squadron: 0 for the player of this page, the number of one who joined, or nil when no person does
     Get_Person: squadron => {
@@ -271,7 +272,13 @@ export function fleetObject(scripts) {
       if (screens) screens.set('fires', { ...screens.fires, [unit.id]: Math.min(1, Math.max(0, asNumber(amount))) });
     },
     // how much of what hits a ship it brought in counts, and what its guns do; changes only what the table names
-    Set_Defense: (ship, options) => setDefense(shipOf(ship), tableOf(options)),
+    // (craft take only Least_Hull)
+    Set_Defense: (ship, options) => {
+      const target = ship?.__entity,
+        given = tableOf(options);
+      if (target?.isSquad || target?.isFighter) for (const craft of target.isSquad ? target.fighters : [target]) setLeastHull(craft, given);
+      else setDefense(shipOf(ship), given);
+    },
     Strengthen_Hardpoint: (ship, number, times) => strengthenHardpoint(shipOf(ship), number, times),
     // the fighters or bombers of a squadron it brought in, which soon fly on their own
     Get_Craft: squadron => {

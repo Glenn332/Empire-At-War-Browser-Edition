@@ -128,4 +128,33 @@ function ringBatch(max) {
   assert.equal(r.geos.get(geo.attributes.position).get('position,uv').data, null);
 }
 
+// the values of a material go out when they change, compared by their bits, and once a frame at most
+{
+  const { r, stats } = fakeRenderer(),
+    material = { glow: 0.5 },
+    f32 = new Float32Array(4),
+    state = {
+      fam: { block: { size: 16, fill: ({ glow }, out) => out.set([1, 2, 3, glow]) } },
+      block: { buffer: r.device.createBuffer({ size: 16 }), f32, bits: new Uint32Array(f32.buffer), sent: null, frame: -1 }
+    },
+    draw = frame => {
+      r.frameNo = frame;
+      r.fillBlock(state, material);
+      return stats.writes;
+    };
+  assert.equal(draw(1), 1, 'the first time they are sent');
+  assert.equal(draw(1), 1, 'once a frame');
+  assert.equal(draw(2), 1, 'unchanged values are not sent again');
+  material.glow = 0;
+  assert.equal(draw(3), 2);
+  material.glow = -0;
+  assert.equal(draw(4), 3, 'minus zero is another value');
+  material.glow = NaN;
+  assert.equal(draw(5), 4);
+  assert.equal(draw(6), 4, 'and no number stays no number');
+  material.glow = 0.25;
+  draw(7);
+  assert.deepEqual([...state.block.buffer.mem], [1, 2, 3, 0.25]);
+}
+
 console.log('gpu vertex upload ok');

@@ -103,7 +103,11 @@ const trueSizes = source('truesizes.js');
 const pilotLevels = source('pilotlevels.js');
 const mapObjects = source('mapobjects.js');
 const typeCopies = source('typecopies.js');
+const pilotAbilities = source('abilityfile.js');
+const madeSounds = source('madesounds.js');
 const cluster = source('missilecluster.js');
+const [groundLook] = source('groundlook.js').split('// The look in a file');
+const groundFiles = source('groundfiles.js');
 const ruleReaders = ['battlerules.js', 'shieldsides.js'].map(source).join('\n');
 const read = [
   ...[...ruleReaders.matchAll(/const (?:MAP_)?READERS = \{([^}]*)\}/g)].flatMap(([, readers]) => found(readers, /([A-Z]\w+):/g)),
@@ -126,6 +130,17 @@ const read = [
   ...found(pilotLevels, /^  ([A-Z]\w+): \[/gm),
   ...found(pilotLevels, /attrs\.([A-Z]\w+)/g),
   ...found(pilotLevels, /(?:child|all)\('([A-Z]\w+)'/g),
+  ...found(pilotAbilities, /^  ([A-Z]\w+): \[/gm),
+  ...[...pilotAbilities.matchAll(/const (?:USE_)?FLAGS = \[([^\]]*)\]/g)].flatMap(([, flags]) => found(flags, /'(\w+)'/g)),
+  ...found(pilotAbilities, /attrs\.([A-Z]\w+)/g),
+  ...found(pilotAbilities.match(/const \{([^}]*)\} = node\.attrs/)[1], /([A-Z]\w+):/g),
+  ...found(pilotAbilities, /color\(node, '(\w+)'/g),
+  ...found(pilotAbilities, /(?:child|all)\('([A-Z]\w+)'/g),
+  ...found(pilotAbilities, /rowsOf\(node, '([A-Z]\w+)'/g),
+  ...found(madeSounds.match(/TONE_VALUES = \{([^}]*)\}/)[1], /^  ([A-Z]\w+): /gm),
+  ...found(madeSounds, /attrs\.([A-Z]\w+)/g),
+  ...found(madeSounds.match(/const \{([^}]*)\} = node\.attrs/)[1], /([A-Z]\w+):/g),
+  ...found(madeSounds, /(?:child|all)\('([A-Z]\w+)'/g),
   ...found(mapObjects, /attrs\.([A-Z]\w+)/g),
   ...found(mapObjects.match(/const KINDS = \[([^\]]*)\]/)[1], /'(\w+)'/g),
   ...found(typeCopies, /(?:child|all)\('([A-Z]\w+)'/g),
@@ -133,12 +148,23 @@ const read = [
   ...found(source('abilitytext.js'), /attrs\?\.(Own_\w+)/g),
   ...found(source('abilities.js'), /'(Unit_Ability|Shield_\w*ill\w*)'/g),
   ...found(cluster, /(?:num|val)\('([A-Z]\w+)'/g),
+  ...found(groundLook, /attrs\.([A-Z]\w+)/g),
+  ...found(groundLook, /(?:child|all)\('([A-Z]\w+)'/g),
+  ...found(groundLook, /(?:number|file)\(\w+, '([A-Z]\w+)'/g),
+  'Ground_Look',
+  ...found(groundFiles, /^  ([A-Z]\w+): \[/gm),
+  ...found(groundFiles, /attrs\.([A-Z]\w+)/g),
+  ...found(groundFiles, /(?:child|all)\('([A-Z]\w+)'/g),
+  ...found(groundFiles.match(/const \{([^}]*)\} = node\?\.attrs/)[1], /([A-Z]\w+):/g),
   ...found(trueSizes, /attrs\.([A-Z]\w+)/g),
   ...found(trueSizes, /(?:child|all)\('([A-Z]\w+)'/g),
   ...found(trueSizes, /number\(\w+, '([A-Z]\w+)'/g),
   ...found(trueSizes.match(/const REACHES = \{([^}]*)\}/)[1], /([A-Z]\w+):/g)
 ].filter(name => !['Game_Modes', 'Mod_Scripts'].includes(name));
 same(words, read, 'the XML tags and attributes');
+const abilityRow = start => quoted(docs.TAGS.find(tag => tag.name === 'Pilot_Abilities').rows.find(([code]) => code.startsWith(start))[1]);
+same(abilityRow('Act='), found(pilotAbilities.match(/const ACTS = \[([^\]]*)\]/)[1], /'(\w+)'/g), 'what abilities do');
+same(abilityRow('<Look').filter(word => word !== 'Size' && word !== 'Blast').map(word => word.toUpperCase()), found(source('abilitylooks.js').split('const LOOKS = {')[1], /^  ([A-Z]+)\(/gm), 'their looks');
 const settings = docs.TAGS.find(tag => tag.name === 'Setting').rows;
 const formats = quoted(settings.find(([code]) => code.startsWith('Format'))[1]).map(name => name.toLowerCase());
 same(formats, found(parser, /case '(\w+)':/g), 'the formats');

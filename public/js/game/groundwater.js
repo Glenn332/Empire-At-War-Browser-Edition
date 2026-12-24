@@ -1,0 +1,264 @@
+// The water of a battle over land, flown low over and seen from close by: it mirrors strongly across its surface and
+// little straight down, where its bed shows and goes dark with depth. Its waves and colours are the map's. Lava, ice and
+// water drawn by a mod's own effect stay as the land game has them (terrain.js), over this battle's ground.
+import * as THREE from 'three';
+import { loadTexture } from '../dds.js';
+import { gfx } from '../gfx.js';
+import { lighting } from '../model.js';
+import { loadModEffect } from '../d3d9/material.js';
+import { buildWater } from './terrain.js';
+import { waterMaterials } from './groundmaterials.js';
+
+const PIECE = 2400; // how wide the pieces of the surface are
+const EDGE = 5; // how deep it is where all of it is there: it fades in over this
+const CRAFT_FAR = 1500, // a craft is mirrored this near to the eye
+  CRAFT_HIGH = 500; // and this low over the water
+const NO_PICTURE = 'w_water_fallback_blue';
+
+const textureFile = name => (name ? (/\.\w+$/.test(name) ? name : name + '.tga') : '');
+
+// The squares of the ground with a corner under water, in pieces: for each its corners (triangle by triangle) and how
+// deep it is there.
+export function waterPieces({ xs, ys, columns, rows, heights }, level) {
+  const pieces = new Map();
+  for (let row = 0; row < rows - 1; row++)
+    for (let column = 0; column < columns - 1; column++) {
+      const at = row * columns + column;
+      if (Math.min(heights[at], heights[at + 1], heights[at + columns], heights[at + columns + 1]) >= level) continue;
+      const key = Math.floor(xs[column] / PIECE) + '|' + Math.floor(ys[row] / PIECE);
+      let piece = pieces.get(key);
+      if (!piece) pieces.set(key, (piece = { position: [], depth: [] }));
+      for (const corner of [at, at + 1, at + columns + 1, at, at + columns + 1, at + columns]) {
+        piece.position.push(xs[corner % columns], ys[(corner / columns) | 0], level);
+        piece.depth.push(level - heights[corner]);
+      }
+    }
+  return [...pieces.values()];
+}
+
+function geometryOf({ position, depth }) {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  geometry.setAttribute('depth', new THREE.Float32BufferAttribute(depth, 1));
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+// The scene as the water mirrors it.
+class Mirror {
+  constructor(level) {
+    this.level = level;
+    // (with a depth picture of its own: only then is the near plane laid along the water on WebGPU too)
+    this.target = new THREE.WebGLRenderTarget(4, 4, { depthBuffer: true, depthTexture: new THREE.DepthTexture(4, 4) });
+    this.target.texture.minFilter = this.target.texture.magFilter = THREE.LinearFilter;
+    this.target.texture.colorSpace = THREE.NoColorSpace;
+    this.eye = new THREE.PerspectiveCamera();
+    this.plain = this.eye.userData.plain = new THREE.Matrix4();
+    this.matrix = new THREE.Matrix4();
+  }
+
+  sizeTo(renderer, share) {
+    renderer.getDrawingBufferSize(size);
+    const width = Math.max(4, Math.floor(size.x * share)),
+      height = Math.max(4, Math.floor(size.y * share));
+    if (this.target.width !== width || this.target.height !== height) this.target.setSize(width, height);
+  }
+
+  // Puts the eye where the camera's mirrored one is.
+  place(camera, skyFar) {
+    const { eye, level, matrix, plain } = this;
+    from.setFromMatrixPosition(camera.matrixWorld);
+    toward.set(0, 0, -1).transformDirection(camera.matrixWorld).add(from);
+    eye.up.set(0, 1, 0).transformDirection(camera.matrixWorld);
+    eye.up.z *= -1;
+    eye.position.set(from.x, from.y, 2 * level - from.z);
+    eye.lookAt(toward.x, toward.y, 2 * level - toward.z);
+    eye.near = camera.near;
+    eye.far = camera.far;
+    eye.updateMatrixWorld();
+    eye.projectionMatrix.copy(camera.projectionMatrix);
+    // (the sky can stand further off than the camera sees)
+    const far = Math.max(camera.far, skyFar + from.length()),
+      { near } = camera;
+    plain.copy(camera.projectionMatrix);
+    plain.elements[10] = -(far + near) / (far - near);
+    plain.elements[14] = (-2 * far * near) / (far - near);
+    matrix.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(eye.projectionMatrix).multiply(eye.matrixWorldInverse);
+    this.cutAtWater();
+  }
+
+  // Lays the near plane along the water, so that nothing under it is mirrored.
+  cutAtWater() {
+    const { eye, level } = this,
+      { elements } = eye.projectionMatrix;
+    plane.setFromNormalAndCoplanarPoint(upward, from.set(0, 0, level)).applyMatrix4(eye.matrixWorldInverse);
+    cut.set(plane.normal.x, plane.normal.y, plane.normal.z, plane.constant);
+    corner.set((Math.sign(cut.x) + elements[8]) / elements[0], (Math.sign(cut.y) + elements[9]) / elements[5], -1, (1 + elements[10]) / elements[14]);
+    cut.multiplyScalar(2 / cut.dot(corner));
+    elements[2] = cut.x;
+    elements[6] = cut.y;
+    elements[10] = cut.z + 1 + 0.00002;
+    elements[14] = cut.w;
+    eye.projectionMatrixInverse.copy(eye.projectionMatrix).invert();
+  }
+
+  draw(renderer, draw) {
+    const before = renderer.getRenderTarget();
+    renderer.setRenderTarget(this.target);
+    renderer.state.buffers.depth.setMask(true);
+    renderer.clear();
+    draw(this.eye);
+    renderer.setRenderTarget(before);
+  }
+
+  dispose() {
+    this.target.depthTexture.dispose();
+    this.target.dispose();
+  }
+}
+
+const size = new THREE.Vector2(),
+  from = new THREE.Vector3(),
+  toward = new THREE.Vector3(),
+  upward = new THREE.Vector3(0, 0, 1),
+  plane = new THREE.Plane(),
+  cut = new THREE.Vector4(),
+  corner = new THREE.Vector4(),
+  viewed = new THREE.Matrix4(),
+  frustum = new THREE.Frustum();
+
+export class GroundWater {
+  // isDetailed(): whether this player wants it mirrored at full size every frame, craft too
+  constructor(ground, isDetailed = () => true) {
+    this.ground = ground;
+    this.isDetailed = isDetailed;
+    this.root = new THREE.Group();
+    this.root.name = 'BattleWater';
+    this.time = { value: 0 };
+    this.mirror = null;
+    this.materials = [];
+    this.sheet = null; // the land game's, for lava, ice and a mod's own water
+    this.odd = false;
+  }
+
+  async load() {
+    const { ground } = this,
+      water = ground.map.terrain.water;
+    if (ground.water === null || !water?.mode) return this;
+    const isPlain = water.mode === 1 && !(await loadModEffect('Terrain/TerrainWater.fx', gfx.shader | 0));
+    if (isPlain) this.makePlain(water);
+    else await this.makeSheet(water);
+    return this;
+  }
+
+  makePlain(map) {
+    const ripple = map.ripples[0] || { tile: 150, turn: 0, speed: 0.05, heading: 0 },
+      tint = new THREE.Vector3(...map.tint),
+      // (many maps name the picture of their waves here, which is no picture of water)
+      picture = map.textures[1] && !/bump/i.test(map.textures[1]) ? map.textures[1] : NO_PICTURE,
+      ambient = lighting.ambient.value,
+      sun = lighting.sunColor.value,
+      light = new THREE.Vector3(ambient.r + sun.r * 0.4, ambient.g + sun.g * 0.4, ambient.b + sun.b * 0.4);
+    this.mirror = new Mirror(this.ground.water);
+    const { bed, top } = waterMaterials({
+      mirror: this.mirror.matrix,
+      glass: this.mirror.target.texture,
+      shore: new THREE.Vector2(map.fade > 0 ? 1 / (map.fade * 2) : 0.1, 1 / EDGE),
+      tint,
+      sheen: tint.clone().lerp(new THREE.Vector3(1, 1, 1), 0.65),
+      body: tint.clone().multiply(light).multiplyScalar(0.85),
+      bump: loadTexture(textureFile(map.textures[0])),
+      own: loadTexture(textureFile(picture)),
+      wave: new THREE.Vector4(ripple.tile > 0 ? ripple.tile : 150, ripple.turn, ripple.speed, ripple.heading),
+      bend: map.bend * 0.02 * 200,
+      time: this.time
+    });
+    this.materials = [bed, top];
+    this.layPieces();
+  }
+
+  layPieces() {
+    for (const geometry of new Set(this.root.children.map(mesh => mesh.geometry))) geometry.dispose();
+    this.root.clear();
+    for (const piece of waterPieces(this.ground.far, this.ground.water)) {
+      const geometry = geometryOf(piece);
+      this.materials.forEach((material, i) => {
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.renderOrder = 1 + i * 0.1;
+        mesh.matrixAutoUpdate = false;
+        this.root.add(mesh);
+      });
+    }
+  }
+
+  // The land game's own, over the whole of this ground at once.
+  async makeSheet(water) {
+    const all = { position: [], depth: [] };
+    for (const piece of waterPieces(this.ground.far, this.ground.water)) {
+      for (const value of piece.position) all.position.push(value);
+      for (const value of piece.depth) all.depth.push(value);
+    }
+    if (!all.position.length) return;
+    const white = new THREE.DataTexture(new Uint8Array([255]), 1, 1, THREE.RedFormat);
+    white.needsUpdate = true;
+    this.white = white;
+    this.sheet = await buildWater({ size: 2, fog: white, water: { ...water, level: this.ground.water, fade: (water.fade || 10) * 2 } }, geometryOf(all));
+    if (this.sheet) this.root.add(this.sheet);
+  }
+
+  followLevels() {
+    if (this.mirror) this.layPieces();
+  }
+
+  step(seconds) {
+    this.time.value = (this.time.value + seconds) % 36000;
+    this.sheet?.userData.tick(seconds);
+  }
+
+  isSeen(camera) {
+    if (camera.matrixWorld.elements[14] <= this.ground.water) return false;
+    frustum.setFromProjectionMatrix(viewed.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    return this.root.children.some(mesh => frustum.intersectsBox(mesh.geometry.boundingBox));
+  }
+
+  // Draws what the water mirrors. units: those of the battle; draw(eye, craft): draws the sky, the land and those craft
+  reflect(renderer, camera, skyFar, units, draw) {
+    if (this.sheet) {
+      this.root.visible = false;
+      this.sheet.userData.mirror(renderer, camera, eye => draw(eye, []));
+      this.root.visible = true;
+      return;
+    }
+    if (!this.mirror || !this.isSeen(camera)) {
+      this.odd = false;
+      return;
+    }
+    const isDetailed = this.isDetailed();
+    this.odd = !this.odd;
+    if (!isDetailed && !this.odd) return;
+    const craft = isDetailed ? units.filter(unit => this.mirrors(unit, camera)) : [];
+    this.mirror.sizeTo(renderer, isDetailed ? 1 : 0.5);
+    this.mirror.place(camera, skyFar);
+    this.root.visible = false;
+    this.mirror.draw(renderer, eye => draw(eye, craft));
+    this.root.visible = true;
+  }
+
+  mirrors(unit, { matrixWorld: { elements } }) {
+    return unit.isFighter && !unit.dead && !!unit.obj && unit.z < this.ground.water + CRAFT_HIGH && Math.hypot(unit.x - elements[12], unit.y - elements[13]) < CRAFT_FAR;
+  }
+
+  dispose() {
+    this.mirror?.dispose();
+    this.white?.dispose();
+    const gone = new Set();
+    this.root.traverse(part => {
+      if (!part.isMesh) return;
+      gone.add(part.geometry);
+      gone.add(part.material);
+      part.material.uniforms?.reflection?.value?.dispose?.();
+    });
+    for (const thing of gone) thing.dispose();
+  }
+}

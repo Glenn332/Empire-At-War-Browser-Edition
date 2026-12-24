@@ -114,7 +114,7 @@ export class SquadronLink {
     const other = id => (id ? mirror.byW.get(id) || null : null);
     if (message.k === 'ss-hit') {
       const target = other(message.t);
-      if (target) shooter.landed(target, message.l, !!message.s, { from: shooter.me });
+      if (target) shooter.landed(target, message.l, !!message.s, { from: shooter.me, isLaunched: !!message.m });
     } else if (message.k === 'ss-hurt') {
       const from = other(message.f);
       if (from) shooter.hurtBy = from;

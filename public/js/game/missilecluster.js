@@ -32,7 +32,8 @@ function isAhead(craft, { x, y, z, far }, least) {
   return along > least * far;
 }
 
-function targetsOf(world, craft, { range, least, targets }) {
+// The craft ahead a cluster goes for, the nearest first.
+export function clusterTargets(world, craft, { range, least, targets }) {
   return world.units
     .filter(other => other.isFighter && !other.dead && !other.hyper && !other.cloaked && other.player.id >= 0 && other.player.team !== craft.player.team && !world.jammed(other))
     .map(other => ({ other, way: wayTo(craft, other) }))
@@ -52,12 +53,16 @@ function fireOne(world, craft, target, cluster, number) {
   world.launch(cluster.shot, craft, target, null, craft.x, craft.y, craft.z, cluster.shot.str('Damage_Type'), new Map(), { aimed, damage: cluster.damage / missileShareAtCraft(craft) });
 }
 
-export function fireMissileCluster(world, craft, node) {
-  const cluster = readCluster(node),
-    targets = targetsOf(world, craft, cluster);
+// cluster: its shot, count, how many go for each target, the gap between them in seconds and the damage to craft
+export function fireCluster(world, craft, cluster, targets) {
   if (!cluster.shot) return;
   for (let number = 0; number < Math.min(cluster.count, targets.length * cluster.each); number++) {
     const target = targets[number % targets.length];
     world.delayed(number * cluster.gap, craft.x, craft.y, craft.z, () => fireOne(world, craft, target, cluster, number));
   }
+}
+
+export function fireMissileCluster(world, craft, node) {
+  const cluster = readCluster(node);
+  fireCluster(world, craft, cluster, clusterTargets(world, craft, cluster));
 }

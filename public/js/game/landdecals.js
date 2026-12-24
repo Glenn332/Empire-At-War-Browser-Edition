@@ -81,7 +81,7 @@ export function groundKind(world, x, y) {
 
 const _v = new THREE.Vector3();
 
-class DecalBatch {
+export class DecalBatch {
   constructor(world, scene, colored = false) {
     this.world = world;
     const geo = new THREE.PlaneGeometry(1, 1);

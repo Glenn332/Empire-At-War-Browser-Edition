@@ -23,6 +23,37 @@ export function collisionOf(model) {
   return meshSet(model, cache, mesh => mesh.collision && !/shield/i.test(mesh.name));
 }
 
+// Meshes that are drawn as light or shade, or only for a moment.
+const UNSOLID = /shadow|_shd_|girder|(^|[\s_-])(lights?|blast|stealth|flash)($|[\s_\-\d])/i;
+const drawnCaches = [];
+// A model that stands on the ground, solid as it is drawn. state: which of its damaged states, 0 for the whole one.
+export function drawnSolidOf(model, state = 0) {
+  return meshSet(model, (drawnCaches[state] ||= new WeakMap()), mesh => {
+    const name = mesh.name || '',
+      ofState = /_ALT(\d+)/i.exec(name);
+    return !mesh.hidden && !UNSOLID.test(name) && (!ofState || +ofState[1] === state);
+  });
+}
+
+// The way the triangle of a hit (contact.triangle) faces, towards where the step came from.
+export function facingOf({ T }, triangle, dx, dy, dz, out) {
+  const at = triangle * 9,
+    ax = T[at + 3] - T[at],
+    ay = T[at + 4] - T[at + 1],
+    az = T[at + 5] - T[at + 2],
+    bx = T[at + 6] - T[at],
+    by = T[at + 7] - T[at + 1],
+    bz = T[at + 8] - T[at + 2];
+  out.x = ay * bz - az * by;
+  out.y = az * bx - ax * bz;
+  out.z = ax * by - ay * bx;
+  const side = (out.x * dx + out.y * dy + out.z * dz > 0 ? -1 : 1) / (Math.hypot(out.x, out.y, out.z) || 1);
+  out.x *= side;
+  out.y *= side;
+  out.z *= side;
+  return out;
+}
+
 function meshSet(model, store, keep) {
   if (!model) return null;
   if (store.has(model)) return store.get(model);
@@ -277,6 +308,7 @@ export function meshHit(C, ox, oy, oz, dx, dy, dz, contact = null) {
       }
     }
   }
+  if (contact && best <= 1) contact.triangle = bestTriangle;
   if (contact && best <= 1 && C.ranges) {
     for (const range of C.ranges) {
       if (bestTriangle < range.end) {

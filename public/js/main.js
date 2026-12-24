@@ -70,6 +70,7 @@ import { ControlScreens } from './game/controlscreens.js';
 import { ControlRules } from './game/controlrules.js';
 import { nameRanks, reinforcementArrived } from './game/shiprecords.js';
 import { nameArrival, noteArrival } from './game/reservechoice.js';
+import { decideGround, layGround } from './game/battlegrounds.js';
 import { addModScripts, gameModes, modeSetup, modesWith, withChoices, withControlRules } from './game/gamemodes.js';
 import { BattleEditor, editsBattle } from './game/battleeditor.js';
 import { isDynamic, dynamicMaps, warmDynamicMaps, dynamicMapStation } from './game/dynamicmap.js';
@@ -340,19 +341,22 @@ class Game {
   }
 
   async startBattle() {
-    const { mapFile, credits, popCap, teamFactions } = this.setup;
+    const { credits, popCap, teamFactions } = this.setup,
+      spaceShooter = spaceShooterWanted(this.setup);
     if (this.setup.net && !this.setup.attract) this.stopBeacon = loadBeacon(this.setup.net);
     $('lobby').classList.add('hidden');
     if (!this.setup.attract) showSplash();
     progress('Loading map', 0);
-    const map = await loadMap(mapFile, { teams: teamFactions.length, instant: !!this.setup.instant, packed: this.setup.dynamicMap });
-    useMadeTypes([...(this.setup.campaign?.galaxy?.madeTypes || []), ...(spaceShooterWanted(this.setup) ? await typeCopiesOf(this.setup) : [])]);
+    if (spaceShooter && this.setup.shooterNet?.role !== 'client' && !this.setup.ground) Object.assign(this.setup, await decideGround(this.setup));
+    const { mapFile, ground } = this.setup;
+    let map = await loadMap(mapFile, { teams: teamFactions.length, instant: !!this.setup.instant, packed: this.setup.dynamicMap });
+    useMadeTypes([...(this.setup.campaign?.galaxy?.madeTypes || []), ...(spaceShooter ? await typeCopiesOf(this.setup) : [])]);
+    if (spaceShooter && ground) map = await layGround(map, ground);
     ensureMissionPlayers(this.setup, map);
     startEnvironment(map, this.setup);
     audio.useAudioMode('Space');
     this.map = map;
     Game.loading = this;
-    const spaceShooter = spaceShooterWanted(this.setup);
     if (spaceShooter && this.setup.shooterNet?.role !== 'client') this.setup.modes = await withChoices(await withControlRules(this.setup));
     await this.showLoading(map);
     await addModScripts(this.setup, 'space');
@@ -519,6 +523,8 @@ class Game {
       world.controlRules = new ControlRules();
     }
     if (spaceShooter) await this.useTrueSizes(world);
+    if (spaceShooter) await this.usePilotAbilities(world);
+    if (world.ground) await this.showGround(world);
     this.mapObjects = spaceShooter ? await this.shownMapObjects() : null;
     // in multiplayer the host's Fighter size counts for everyone: hits are worked out on the host
     if (spaceShooter) world.craftScale = Math.max(1, Math.min(4, +(this.setup.craftScale ?? spaceCfg.size) || 1));
@@ -982,6 +988,22 @@ class Game {
     if (!mode) return;
     const { loadTrueSizes } = await import('./game/truesizes.js');
     world.trueSizes = await loadTrueSizes(mode, world);
+  }
+
+  // A battle over land: everything drawn and heard of its ground.
+  async showGround(world) {
+    const [[mode], { GroundView }, { loadGroundLook }, { settingReader }] = await Promise.all([modesWith('ground', this.setup), import('./game/groundview.js'), import('./game/groundlook.js'), import('./game/settingsview.js')]),
+      look = await loadGroundLook(mode?.ground.file || ''),
+      read = mode && look.waterSetting ? settingReader(mode, this.setup) : () => true,
+      view = new GroundView(this.renderer, world.ground, { world, audio, look, pilot: () => this.spaceShooter?.me || null, isWaterDetailed: () => read(look.waterSetting) !== false });
+    this.renderer.groundView = await view.load();
+  }
+
+  async usePilotAbilities(world) {
+    if (!(await modesWith('pilotAbilities', this.setup)).length) return;
+    const [{ loadPilotAbilities }, { PilotAbilities }] = await Promise.all([import('./game/abilityfile.js'), import('./game/pilotabilities.js')]),
+      file = await loadPilotAbilities(this.setup);
+    if (file) world.pilotAbilities = new PilotAbilities(world, file);
   }
 
   // Which objects of the map the mode shows, or null for all of them.
@@ -2247,7 +2269,7 @@ class Game {
       if (e.key === 'Enter') {
         e.preventDefault();
         if (box.value.trim()) this.audio.play('GUI_Common_Chat_Send');
-        this.lock?.say(box.value, team);
+        (this.lock || this.spaceNet?.chat)?.say(box.value, team);
         close();
       } else if (e.key === 'Escape') {
         e.preventDefault();
@@ -2720,6 +2742,7 @@ class Game {
       const star = cine.on && cine.subject && !cine.subject.dead ? cine.subject : null;
       const focus = star && star.type.str('SFXEvent_Engine_Cinematic_Focus_Loop');
       if (focus && !this.paused) em.push({ id: 'cine', event: focus, x: audio.listener.x, y: audio.listener.y });
+      if (!this.paused) this.renderer.groundView?.addSounds(em, audio.listener);
       audio.setLoops(em);
     }
     diag.lap('sound');

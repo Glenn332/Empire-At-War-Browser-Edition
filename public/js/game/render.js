@@ -24,6 +24,7 @@ import { SuperLaserBeams } from './superlaserbeam.js';
 import { BoltFeed, boltTint, clearBolts, extraFxOn, useGrade } from './extrafx.js';
 import { unitOut, unitIn } from './sim.js';
 import { WreckView } from './wreckview.js';
+import { isJumping } from './groundarrival.js';
 import { releaseRenderer } from '../rendererrelease.js';
 
 const DEG = Math.PI / 180;
@@ -764,6 +765,8 @@ export class Renderer {
     this.flightEffects = null;
     // the battle in the distance of a mode's own (distantview.js)
     this.distantBattle = null;
+    // the ground of a battle over land (groundview.js); null in every other battle
+    this.groundView = null;
     // the ship a scene looks at: its engines glow as soon as it is out of hyperspace, before it has come to rest
     this.sceneShip = null;
     this.shotStamp = 0;
@@ -791,6 +794,8 @@ export class Renderer {
 
   dispose(keep = false) {
     removeEventListener('resize', this.onResize);
+    this.groundView?.dispose();
+    this.groundView = null;
     this.fxParticles?.dispose();
     this.instances?.jobs?.stop();
     this.post.resize(1, 1);
@@ -850,7 +855,7 @@ export class Renderer {
       const r = u.visualRadius * 0.7;
       if (px * px + py * py + pz * pz - t * t < r * r) return true;
     }
-    return false;
+    return !!this.groundView?.blocksSun(o, d);
   }
 
   darken(u) {
@@ -1024,11 +1029,33 @@ export class Renderer {
   // A ship off screen still has to be posed and drawn into the shadow map when its shadow can land
   // inside the shadow camera's square; ships farther away cast nothing that can be seen.
   // Squadron fighters cast no shadow: they are small, many and move every step.
+  // Over land each of them casts one on the ground close by.
   castsShadowInView(unit) {
-    if (!unit.casters || !this.shadowsOn || unit.squad) return false;
+    if (!unit.casters || !this.shadowsOn) return false;
+    if (this.groundView) return this.groundView.shadows.reachesUnit(unit);
+    if (unit.squad) return false;
     const rig = this.rig,
       reach = shadowHalfExtent(rig.dist) * SHADOW_CASTER_REACH + (unit.visualRadius || 0);
     return (unit.x - rig.x) ** 2 + (unit.y - rig.y) ** 2 <= reach * reach;
+  }
+
+  // Points the camera of the shadow map at what the battle's camera looks at.
+  aimShadows(world, cam) {
+    const rig = this.rig,
+      half = shadowHalfExtent(rig.dist),
+      far = half * 4,
+      dir = lighting.sunDir.value;
+    cam.left = cam.bottom = -half;
+    cam.right = cam.top = half;
+    cam.near = Math.max(1, far - half * 1.5);
+    cam.far = far + half * 1.5;
+    cam.position.set(rig.x + dir.x * far, rig.y + dir.y * far, dir.z * far);
+    cam.up.set(0, 0, 1);
+    cam.lookAt(rig.x, rig.y, 0);
+    cam.updateProjectionMatrix();
+    cam.updateMatrixWorld();
+    fitShadowToView(this.camera, cam, rig.x, rig.y, 0, half);
+    if (world) this.coverShadowedUnits(world, cam, rig.x, rig.y, half);
   }
 
   updateShadows(world, r = this.renderer) {
@@ -1069,22 +1096,9 @@ export class Renderer {
       lighting.shadowTexel.value = 1 / size;
     }
     lighting.shadowOn.value = 1;
-    const rig = this.rig,
-      cam = sh.camera,
-      half = shadowHalfExtent(rig.dist),
-      far = half * 4;
-    const dir = lighting.sunDir.value;
-    cam.left = cam.bottom = -half;
-    cam.right = cam.top = half;
-    cam.near = Math.max(1, far - half * 1.5);
-    cam.far = far + half * 1.5;
-    cam.position.set(rig.x + dir.x * far, rig.y + dir.y * far, dir.z * far);
-    cam.up.set(0, 0, 1);
-    cam.lookAt(rig.x, rig.y, 0);
-    cam.updateProjectionMatrix();
-    cam.updateMatrixWorld();
-    fitShadowToView(this.camera, cam, rig.x, rig.y, 0, half);
-    if (world) this.coverShadowedUnits(world, cam, rig.x, rig.y, half);
+    const cam = sh.camera;
+    if (this.groundView) this.groundView.shadows.aim(sh, this.camera);
+    else this.aimShadows(world, cam);
     lighting.shadowMatrix.value.copy(sh.bias).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse);
     const batches = sh.batches;
     for (const b of batches.values()) b.n = 0;
@@ -1161,7 +1175,7 @@ export class Renderer {
   }
 
   setEnvironment(env) {
-    if (!env) return;
+    if (!env || this.groundView) return;
     for (const s of this.skydomes) this.bgScene.remove(s.root);
     this.skydomes = [];
     this.skyFar = 0;
@@ -1658,7 +1672,7 @@ export class Renderer {
         f.vz = u.speed * sp;
         return (
           u.obj.visible &&
-          (!u.hyper || (u === this.sceneShip && u.hyper.shown)) &&
+          (!isJumping(u) || (u === this.sceneShip && u.hyper.shown)) &&
           (!px.engine || u.engineAlive()) &&
           (!px.turbo || u.turboOn()) &&
           (!px.plain || !u.turboOn()) &&
@@ -1677,6 +1691,7 @@ export class Renderer {
 
   explosion(x, y, z, size, big = false, file = '') {
     if (x === undefined) return;
+    this.groundView?.blasted(x, y, z, size);
     if (extraFxOn()) {
       const list = (this.blasts ||= []);
       list.push({ x, y, z, r: Math.max(SPACE_BOLT.blastMin, size * SPACE_BOLT.blastScale), until: performance.now() + SPACE_BOLT.blastTime * 1000 });
@@ -1759,7 +1774,7 @@ export class Renderer {
         return false;
       }
       placeAttached(f, u, local);
-      return !u.hyper && (!u.obj || u.obj.visible !== false);
+      return !isJumping(u) && (!u.obj || u.obj.visible !== false);
     });
   }
 
@@ -1803,6 +1818,7 @@ export class Renderer {
   hit(x, y, z, size, file = '', minimumDetail = -1, shotName = '', growth = 1) {
     this.flightEffects?.hitFlash(file, x, y, z);
     if (x === undefined || gfx.particle <= minimumDetail) return;
+    this.groundView?.struck(x, y, z);
     if (this.flightEffects?.strike(x, y, z, shotName, false, growth)) return;
     if (file && this.fxParticles.systems.length < 450 && this.fxParticles.state(file) === 'ready') {
       this.fxParticles.burst(file, x, y, z);
@@ -1818,6 +1834,7 @@ export class Renderer {
   shieldHit(x, y, z, target, file = '', minimumDetail = -1, shotName = '', growth = 1) {
     this.flightEffects?.hitFlash(file, x, y, z);
     if (x === undefined || gfx.particle <= minimumDetail) return;
+    this.groundView?.struck(x, y, z);
     if (this.flightEffects?.strike(x, y, z, shotName, true, growth)) return;
     if (file && this.fxParticles.systems.length < 450 && this.fxParticles.state(file) === 'ready') {
       this.fxParticles.burst(file, x, y, z);
@@ -1999,6 +2016,7 @@ export class Renderer {
       if (this.chase && this.chase.active) this.chase.frame(this.camera, this.rig.x, this.rig.y, 0);
     }
     this.planetaryFlight?.pose(true);
+    this.groundView?.keepCamera(this.camera.position, dt);
     this.camera.updateMatrixWorld();
     const cam = this.camera;
 
@@ -2235,10 +2253,10 @@ export class Renderer {
         if (u.hyper && !effects?.lights(u)) this.darken(u);
         effects?.unit(u, sp, bolts);
         if (u.engineMeshes.length) {
-          const on = !u.hyper && (u.retreatFlight || u.speed > u.maxSpeed * 0.08) && u.engineAlive();
+          const on = !isJumping(u) && (u.retreatFlight || u.speed > u.maxSpeed * 0.08) && u.engineAlive();
           for (const m of u.engineMeshes) if (m.visible !== on) m.visible = on;
         }
-        if (u.isMobile && !u.hyper && u.engineGlows.length) {
+        if (u.isMobile && !isJumping(u) && u.engineGlows.length) {
           const thrust = u.retreatFlight ? 1 : 0.55 + 0.45 * Math.min(1, u.speed / (u.maxSpeed || 1));
           const V = u.view || u,
             c = Math.cos(V.heading),
@@ -2331,7 +2349,10 @@ export class Renderer {
     if (pulls.length || this.tractor) (this.tractor ||= new TractorBeams(this.scene)).update(dt || 0, pulls, cam);
     if (superLasers.length || this.superLasers) (this.superLasers ||= new SuperLaserBeams(this.scene)).update(superLasers, cam);
     effects?.end();
-    if (world) this.distantBattle?.step(dt || 0);
+    if (world) {
+      this.distantBattle?.step(dt || 0);
+      this.groundView?.step(dt || 0);
+    }
     sp.end();
     bolts.end();
     pills.end();
@@ -2374,6 +2395,7 @@ export class Renderer {
     this.updateShadows(world, r);
     diag.lap('shadows');
     refreshModEffects();
+    if (world) this.groundView?.drawMirrors(r);
     const post = this.post;
     post.r = r;
     useGrade(post, !!world && extraFxOn());

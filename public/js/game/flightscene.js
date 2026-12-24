@@ -3,6 +3,7 @@
 // (Draw_Scene and Draw_Arrival, see flighthud.js); without one a scene has black bars with its title.
 import * as THREE from 'three';
 import { unitById } from './battleids.js';
+import { arrivalBlack } from './groundarrival.js';
 import { HYPER, LOGIC_FPS } from './sim.js';
 import { cameraAt, craftOf, Follower, halfOf, isHidden, lensFor, planShot, planWide } from './sceneshots.js';
 import { releaseAt } from './releaseshot.js';
@@ -31,6 +32,7 @@ export class FlightScenes {
     this.shooter = shooter;
     this.scene = null;
     this.riding = null;
+    this.rideFrom = 0; // when the pilot's way in over a ground began
     this.look = null;
     // the shot the camera is in now: { plan, ship, beyond, began, until }
     this.shot = null;
@@ -272,6 +274,7 @@ export class FlightScenes {
       this.riding = null;
       this.giveBack();
     }
+    if (riding && riding !== this.riding) this.rideFrom = seconds();
     this.riding = riding;
   }
 
@@ -376,11 +379,20 @@ export class FlightScenes {
     };
   }
 
+  // Over the ground of a planet the pilot sees their craft come in, up out of black.
+  drawFlyIn(g, width, height) {
+    const black = arrivalBlack(seconds() - this.rideFrom);
+    if (black <= 0) return;
+    g.fillStyle = `rgba(0, 0, 0, ${black})`;
+    g.fillRect(0, 0, width, height);
+  }
+
   // True when a scene or a ride has the screen.
   draw(g, width, height) {
     const hud = this.shooter.flightHud;
     if (this.riding && !this.scene) {
-      hud?.drawArrival(g, width, height);
+      if (this.riding.world.ground) this.drawFlyIn(g, width, height);
+      else hud?.drawArrival(g, width, height);
       return true;
     }
     if (!this.scene) return false;

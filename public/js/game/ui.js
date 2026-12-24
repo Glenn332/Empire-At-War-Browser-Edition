@@ -2665,6 +2665,6 @@ export class UI {
     const now = performance.now(),
       dt = Math.min(0.5, (now - (this.radarAt || now)) / 1000);
     this.radarAt = now;
-    this.radar.draw($('minimap'), this, dt * (this.game.paused ? 0 : this.game.speed || 1));
+    this.radar.draw($('minimap'), this, dt * (this.game.paused ? 0 : this.game.speed || 1), this.r.groundView?.picture);
   }
 }

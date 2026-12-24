@@ -4,6 +4,7 @@
 // pages only show them and ask (craftsales.js).
 import { db } from '../gamedata.js';
 import { turretOf } from './autoturrets.js';
+import { besidePilot } from './groundarrival.js';
 import { unitTypeOf } from './hangar.js';
 
 const ARRIVING_KEEP = 0.5;
@@ -132,6 +133,7 @@ export class CraftBuyer {
       squad = at && world.spawn(offer.type, player, at.x, at.y, at.h, { hyperspace: true });
     if (!squad) return false;
     if (at.z !== undefined) director.liftTo(squad, at.z);
+    if (world.ground) besidePilot(squad);
     this.spent += offer.price;
     if (offer.most < Infinity) this.stock.limited.push({ offer, squad });
     // (the player's before it arrives, so nobody splits it up or sends it off)

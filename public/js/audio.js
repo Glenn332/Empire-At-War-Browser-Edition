@@ -73,6 +73,8 @@ export class Audio {
     // heard from its own height, and what gives the event that is heard in place of another
     this.heights = false;
     this.standIn = null;
+    // sounds a mode makes itself (madesounds.js), or null
+    this.madeSounds = null;
     // recordings that could not be loaded, which are not picked again
     this.unloadable = new Set();
     this.headphones = storedHeadphones();
@@ -257,6 +259,7 @@ export class Audio {
     this.heightAt = null;
     this.heights = false;
     this.standIn = null;
+    this.madeSounds = null;
     this.ear.placed = false;
   }
 
@@ -297,6 +300,8 @@ export class Audio {
   }
 
   async buffer(file, language = activeLanguage) {
+    const made = this.madeSounds?.buffer(file);
+    if (made) return made;
     const key = file.toUpperCase() + '|language=' + language;
     let p = this.buffers.get(key);
     if (!p) {
@@ -623,7 +628,7 @@ export class Audio {
       const ev = c.event && db.sfx.get(c.event.toUpperCase());
       if (!ev) continue;
       const h = this.hear(ev.num('Volume_Saturation_Distance', 400), c.x, c.y, this.heightOf(c.unit));
-      const level = this.ducked((ev.num('Max_Volume', 80) / 100) * this.sfxVolume) * 0.55,
+      const level = this.ducked((ev.num('Max_Volume', 80) / 100) * this.sfxVolume) * 0.55 * (c.volume ?? 1),
         gain = level * h.gain;
       if (gain > 0.012) scored.push({ c, ev, gain, level, pan: h.pan });
     }
@@ -947,6 +952,15 @@ export class Audio {
     this.masterVolume = v;
     if (this.master) this.master.gain.value = v;
     if (this.music) this.music.volume = this.musicLevel();
+  }
+  // The battle falls silent for a moment.
+  hush(seconds, share = 0.06) {
+    if (!this.master) return;
+    const { gain } = this.master,
+      { currentTime } = this.ctx;
+    gain.cancelScheduledValues(currentTime);
+    gain.setTargetAtTime(this.masterVolume * share, currentTime, 0.03);
+    gain.setTargetAtTime(this.masterVolume, currentTime + seconds, 0.01);
   }
   stopMusic() {
     if (this.music) {

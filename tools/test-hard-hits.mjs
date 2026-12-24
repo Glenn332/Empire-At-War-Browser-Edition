@@ -5,9 +5,9 @@ import { ControlRules } from '../public/js/game/controlrules.js';
 import { CAT, categoryOf } from '../public/js/game/projflight.js';
 import { SpaceShooter } from '../public/js/game/spaceshooter.js';
 
-const { crashDamage, leastHullHit, chaserOf } = SpaceShooter.prototype;
+const { crashDamage, leastHullHit, leastShieldHit, chaserOf } = SpaceShooter.prototype;
 const usual = new ControlRules().values;
-const deadly = { ...usual, Least_Hull_Hit: 0.3, Least_Hull_Hit_Bomber: 0.2, Crash_Speed: 2, Crash_Fatal: 1.5, Fighter_Damage_Taken: 0.5 };
+const deadly = { ...usual, Least_Hull_Hit: 0.3, Least_Hull_Hit_Bomber: 0.2, Least_Shield_Hit: 0.2, Crash_Speed: 2, Crash_Fatal: 1.5, Fighter_Damage_Taken: 0.5 };
 const near = (value, wanted, what) => assert(Math.abs(value - wanted) < 1e-6, `${what}: ${value} for ${wanted}`);
 
 // ---- crashes ----
@@ -44,4 +44,11 @@ assert.equal(least(deadly, craft, laser), 0.3);
 assert.equal(least(deadly, { ...craft, squad: { isBomber: true } }, laser), 0.2);
 assert.equal(least(deadly, craft, rocket), 0);
 assert.equal(least(deadly, { ...craft, shield: 5 }, laser), 0, 'shields first');
+const leastOfShield = (control, target, proj) => leastShieldHit.call({ control }, target, { proj });
+const ion = { ...laser, num: name => (name === 'Projectile_Ion_Stun_Duration' ? 1 : 0) };
+assert.equal(leastOfShield(usual, { ...craft, shield: 5 }, laser), 0);
+assert.equal(leastOfShield(deadly, { ...craft, shield: 5 }, laser), 0.2);
+assert.equal(leastOfShield(deadly, craft, laser), 0, 'shields are down');
+assert.equal(leastOfShield(deadly, { ...craft, shield: 5 }, ion), 0, 'ion guns do what they do');
+assert.equal(leastOfShield(deadly, { ...craft, shield: 5 }, rocket), 0);
 console.log('hard hits ok');

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { Audio } from '../public/js/audio.js';
 import { ObjType, db } from '../public/js/gamedata.js';
 import { BattleSounds } from '../public/js/game/battlesounds.js';
+import { HitTones } from '../public/js/game/hittones.js';
 import { readGameModes } from '../public/js/game/gamemodes.js';
 import { flyCourse, jumpOut } from '../public/js/game/shipcourse.js';
 import { addStandIns } from '../public/js/game/standinsounds.js';
@@ -37,6 +38,8 @@ const [full, plain] = readGameModes(`<Game_Modes>
       <Ship_Pitch Length="240" Change="0.09" Range="0.7 1.12" Events="Turbo_Fire" />
       <Jumps Length="22" Leaving="Leap" />
       <Heat_Sound When="Hot" Sound="Nobody_Has_This Beep" Volume="50" Every="20" /><Heat_Sound When="Ready" Sound="Nobody_Has_This" />
+      <Hit_Sound When="Shield Hull" Every="0.1" Within="0.5" Softer="0.5" Softest="0.4"><Tone Wave="Sine" From="2000" To="1000" Time="0.1" Volume="50" /></Hit_Sound>
+      <Hit_Sound When="Kill"><Tone Wave="Noise" From="2000" To="1000" After="0.2" Time="0.1" Volume="50" /><Tone Wave="Bell" /></Hit_Sound>
       <End_Lines Match_Result="Yes"><End_Line Factions="REBEL" Won="Own_Won" Lost="Own_Lost" /></End_Lines>
     </Battle_Sounds>
   </Game_Mode>
@@ -44,6 +47,40 @@ const [full, plain] = readGameModes(`<Game_Modes>
 </Game_Modes>`);
 assert.equal(plain.battleSounds, null);
 assert.deepEqual(plain.standIns, []);
+
+// ---- the pilot's own hits ----
+{
+  const { hits } = full.battleSounds;
+  assert.equal(hits[1].tones[1].wave, 'sine', 'an unknown wave');
+  const played = [];
+  const param = () => ({ value: 0, setValueAtTime() {}, linearRampToValueAtTime(value) { this.top = value; }, exponentialRampToValueAtTime() {} });
+  const node = more => ({ connect() {}, start(at) { played.push(at); }, stop() {}, frequency: param(), Q: param(), ...more });
+  const gains = [];
+  const context = {
+    currentTime: 5,
+    sampleRate: 100,
+    createGain: () => (gains.push(node({ gain: param() })), gains.at(-1)),
+    createOscillator: () => node(),
+    createBufferSource: () => node(),
+    createBiquadFilter: () => node(),
+    createBuffer: (channels, length) => ({ getChannelData: () => new Float32Array(length) })
+  };
+  const tones = new HitTones(hits, { ctx: context, master: {}, sfxVolume: 0.5 });
+  const top = () => gains.at(-1).gain.top;
+  assert(tones.play('HULL', 1, 10));
+  assert.equal(top(), 0.25);
+  assert(!tones.play('SHIELD', 1, 10.05), 'too soon');
+  assert(tones.play('SHIELD', 1, 10.2));
+  assert.equal(top(), 0.125, 'softer after another');
+  assert(tones.play('SHIELD', 1, 10.4));
+  assert.equal(top(), 0.1, 'not softer than Softest');
+  assert(tones.play('SHIELD', 2, 12));
+  assert.equal(top(), 0.5, 'loud again after a pause');
+  assert(tones.play('KILL', 1, 12.01), 'a loss is always heard');
+  assert.deepEqual(played.slice(-2), [5.2, 5]);
+  assert(!tones.play('TORPEDO', 1, 20), 'no row for it');
+  assert(!new HitTones(hits, {}).play('KILL'), 'before there is sound');
+}
 
 // ---- stand-ins ----
 db.types.set('ONLY_HERE', new ObjType('SpaceUnit', 'ONLY_HERE'));

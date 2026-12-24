@@ -2,9 +2,10 @@
 // their craft, which of their controls work, and which craft they sit in. For training and missions of one player. In a
 // multiplayer battle the script runs on the host's computer, so there it is the host.
 import { db } from '../gamedata.js';
-import { parseAbilities } from './abilities.js';
+import { abilitiesOfSquadron } from './abilities.js';
 import { pilotName } from './abilitytext.js';
 import { FLIGHT_ACTIONS } from './flightkeys.js';
+import { wingOf } from './flightreturn.js';
 import { AIM, codeOf, PilotWatch } from './pilotwatch.js';
 import { asNumber } from './scriptdisplay.js';
 import { spaceHullHealth } from './sim.js';
@@ -34,15 +35,10 @@ const abilityRow = def => ({
   Is_S_Foils: def.kind === S_FOILS
 });
 
-export function craftRow(type) {
-  const craft = db.type(type.list('Squadron_Units')[0] || '') || type,
-    kinds = new Map();
-  for (const def of [type, craft].flatMap(each => parseAbilities(each))) if (!kinds.has(def.kind)) kinds.set(def.kind, abilityRow(def));
-  return { Hull: spaceHullHealth(craft, 0), Shield: craft.num('Shield_Points', 0), Speed: craft.num('Max_Speed', 0), Abilities: [...kinds.values()] };
+export function craftRow(type, heroes) {
+  const craft = db.type(type.list('Squadron_Units')[0] || '') || type;
+  return { Hull: spaceHullHealth(craft, 0), Shield: craft.num('Shield_Points', 0), Speed: craft.num('Max_Speed', 0), Abilities: abilitiesOfSquadron(type, craft, heroes).map(abilityRow) };
 }
-
-// Who flies with the pilot: the rest of the squadron, and the craft that fly as wingmen.
-const matesOf = ({ director, sq, me }) => ({ fighters: (sq?.fighters || []).filter(fighter => fighter !== me), flight: director.playerFlight()?.members || [] });
 
 function sFoilsOf(craft) {
   const foils = craft.abilities?.find(({ def }) => def.kind === S_FOILS);
@@ -62,6 +58,7 @@ export function pilotState(shooter, watch, wrap) {
     Z: me.z || 0,
     Facing: (me.heading || 0) * DEGREES,
     Throttle: shooter.throttle,
+    Is_In_Cockpit: !!shooter.cockpit?.wanted && !!shooter.cockpit.cockpit,
     Heat: shooter.control.Gun_Heat > 0 ? shooter.gunHeat.heat : 1 - shooter.energy,
     Turned: { ...watch.turned },
     Rolled: { ...watch.rolled },
@@ -74,7 +71,7 @@ export function pilotState(shooter, watch, wrap) {
     Weapon: armedLaunchers.length ? { Left: Math.floor(shooter.ammo), Most: shooter.ammoMax, Fired: watch.weaponsFired, Needs_Lock: !!armedLaunchers[0].homing && shooter.needsLock(armedLaunchers[0]) } : undefined,
     Strong_Shot: alternate.kind,
     Strong_Shots: watch.strongShots,
-    Wingmen: Object.values(matesOf(shooter)).flat().length,
+    Wingmen: Object.values(wingOf(shooter)).flat().length,
     Wing_Order: wingOrders.order,
     Wing_Formation: wingOrders.formation,
     Wing_Spacing: wingOrders.spacing,
@@ -126,6 +123,11 @@ export function pilotObject(scripts) {
       if (shooter.me) shooter.leave();
       else if (shooter.state === 'dead') shooter.openDeploy();
     },
+    // where the craft goes back to when the pilot has been outside the battle for too long, instead of being lost; nil: it is
+    Set_Return: (where, facing) => {
+      const place = where ? scripts.at(where) : null;
+      flown().returnPlace = place && { x: place.x, y: place.y, z: place.z || 0, heading: asNumber(facing) / DEGREES };
+    },
     Rearm: amount => flown().rearm(Math.max(0, asNumber(amount, 99))),
     // an order of the rule Wing_Orders, without a word on the screen
     Order_Wing: order => {
@@ -137,13 +139,13 @@ export function pilotObject(scripts) {
     },
     // the wingmen fly along and do not shoot
     Hold_Wing_Fire: hold => {
-      const { fighters, flight } = matesOf(flown());
+      const { fighters, flight } = wingOf(flown());
       for (const fighter of [...fighters, ...flight.flatMap(mate => mate.fighters)]) fighter.holdFire = hold !== false;
     },
     // takes the rest of the pilot's squadron out of the battle, which is no loss
     Dismiss_Wingmen: () => {
       const shooter = flown(),
-        { fighters, flight } = matesOf(shooter);
+        { fighters, flight } = wingOf(shooter);
       for (const mate of [...flight]) {
         shooter.director.release(mate);
         fighters.push(...mate.fighters.splice(0));
@@ -154,7 +156,7 @@ export function pilotObject(scripts) {
       world.recountPop();
     },
     // the hull, shield, speed and abilities of a type of craft
-    Get_Craft: type => craftRow(typeOf(type)),
+    Get_Craft: type => craftRow(typeOf(type), world.pilotAbilities),
     __missing: scripts.absent('Pilot')
   };
 }

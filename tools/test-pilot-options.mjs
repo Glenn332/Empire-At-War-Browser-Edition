@@ -1,12 +1,14 @@
 // What a mode can ask of its computer pilots besides how well they fly: crashes, when they fire missiles, and parts of
 // the battle for each pair. All of it off unless a mode asks.
 import assert from 'node:assert/strict';
+import { CombatPilots } from '../public/js/game/combatpilots.js';
 import { ControlRules } from '../public/js/game/controlrules.js';
 import { ComputerCrashes, crashShare, surfaceAt } from '../public/js/game/crashes.js';
 import { Crews } from '../public/js/game/crews.js';
 import { PILOT_VALUES } from '../public/js/game/pilotlevels.js';
 import { PilotHeat } from '../public/js/game/pilotheat.js';
 import { PilotMissiles } from '../public/js/game/pilotmissiles.js';
+import { ShipRun } from '../public/js/game/pilotruns.js';
 import { PilotSectors } from '../public/js/game/pilotsectors.js';
 
 const near = (value, wanted, what) => assert(Math.abs(value - wanted) < 1e-6, `${what}: ${value} for ${wanted}`);
@@ -124,6 +126,16 @@ assert.equal(missilesOf(level()).missiles.holds(pilot(), shot, at(50)), false, '
   Math.random = random;
 }
 
+// ---- how far ahead of a person they aim ----
+{
+  const pilots = { levelOf: () => level({ Person_Lead: 0.6 }), isPerson: craft => !!craft.pilot },
+    share = (craft, target) => CombatPilots.prototype.leadShare.call(pilots, craft, target);
+  assert.equal(share({}, { pilot: {} }), 0.6);
+  assert.equal(share({}, {}), 1, 'all of it at other computer pilots');
+  assert.equal(share({ pilot: {} }, { pilot: {} }), 1, 'and a person aims alone');
+  assert.equal(level({}).Person_Lead, 1);
+}
+
 // ---- guns that run hot ----
 {
   const control = new ControlRules(),
@@ -198,4 +210,33 @@ assert.equal(missilesOf(level()).missiles.holds(pilot(), shot, at(50)), false, '
   assert.equal(engineCut.call(asked, { isFighter: true }, 50), 4);
   assert.equal(engineCut.call(asked, {}, 50), 50, 'ships stay stopped as long as ever');
 }
+// ---- runs at a ship, aim and reach: off unless a level asks ----
+for (const name of ['Run_Break', 'Run_Swing', 'Craft_Aim_Error', 'Missile_Reach']) assert.equal(PILOT_VALUES[name][0], 0, name);
+{
+  const run = new ShipRun(),
+    goal = { x: 0, y: 0, z: 0, hitRadius: 100 },
+    craft = { id: 1, x: -2500, y: 0, z: 0, heading: 0, speed: 150, fstate: {}, squad: null },
+    ways = { seconds: 0.1, time: 0, top: 150, place: 0, follower: null, strafe: 0, turnRoom: 190, breakTime: 2.9, swing: 0 },
+    order = () => ({ x: 0, y: 0, z: 0, v: 0, fire: null });
+  let given = run.fly(craft, goal, ways, order());
+  assert.equal(given.fire, goal, 'it fires all the way in');
+  assert(given.v > 150, 'and hurries while it is far off');
+  craft.x = -200;
+  given = run.fly(craft, goal, ways, order());
+  assert(run.isPast && given.fire === null, 'near the hull it breaks away');
+  craft.x = 900;
+  given = run.fly(craft, goal, { ...ways, seconds: 4 }, order());
+  assert(!run.isPast && given.fire === goal, 'far enough past the ship it comes back');
+}
+{
+  const pilots = Object.create(CombatPilots.prototype),
+    laser = { proj: null, name: 'Laser', str: () => 'LASER' };
+  pilots.isPerson = craft => !!craft.pilot;
+  pilots.levelOf = () => ({ Craft_Aim_Error: 0 });
+  assert.equal(pilots.aimError({}, {}, laser), 0);
+  pilots.levelOf = () => ({ Craft_Aim_Error: 0.6 });
+  for (let each = 0; each < 50; each++) assert(Math.abs(pilots.aimError({}, {}, laser)) <= 1.2);
+  assert.equal(pilots.aimError({}, { pilot: {} }, laser), 0, 'shots at people have their own rules');
+}
+
 console.log('pilot options ok');

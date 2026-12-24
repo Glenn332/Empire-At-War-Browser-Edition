@@ -4,6 +4,7 @@
 import { pilotName } from './abilitytext.js';
 import * as THREE from 'three';
 import { unitById } from './battleids.js';
+import { halfOf } from './modehud.js';
 import { keyName, keysOf } from './keybinds.js';
 import { FIGHTER } from './spaceshooter.js';
 import { standardKeyOf } from './flightkeys.js';
@@ -21,6 +22,7 @@ const _point = new THREE.Vector3(),
   _hardpoint = new THREE.Vector3(),
   _aim = new THREE.Vector3();
 const share = (value, most) => (most > 0 ? Math.min(1, Math.max(0, value / most)) : 0);
+const hexOf = parts => '#' + parts.map(part => Math.round(Math.min(1, part) * 255).toString(16).padStart(2, '0')).join('');
 const age = at => (performance.now() - at) / 1000;
 const pretty = name => String(name || '').replace(/_/g, ' ').toLowerCase().replace(/^\w/, letter => letter.toUpperCase());
 
@@ -51,6 +53,12 @@ export class FlightSight {
       Is_Ahead: true,
       ...toward
     };
+  }
+
+  // How far something reaches to each side of its middle on the screen; half: the same in units.
+  reachOf(half, distance) {
+    const { camera, height } = this.shooter.r;
+    return half > 0 ? ((half / Math.max(half, distance)) * camera.projectionMatrix.elements[5] * height) / 2 : 0;
   }
 
   // Whether the cockpit's instruments are at this point of the screen.
@@ -143,9 +151,11 @@ export class FlightSight {
   target() {
     const { target, armedLaunchers: gun2, armedGuns: guns } = this.shooter;
     if (!target || target.dead) return undefined;
+    const Distance = this.distance(target);
     return {
       ...this.screenOf(target.x, target.y, target.z || 0),
-      Distance: this.distance(target),
+      Distance,
+      Reach: this.reachOf(halfOf(target), Distance),
       Lead: this.lead(guns),
       Weapon_Lead: this.lead(gun2),
       Hardpoints: target.isFighter ? [] : this.hardpoints(target)
@@ -156,8 +166,9 @@ export class FlightSight {
   markers() {
     const { modeDisplay } = this.shooter.game;
     return (modeDisplay?.markers || []).map(marker => {
-      const place = modeDisplay.placeOf(marker);
-      return { ...this.screenOf(place.x, place.y, place.z), Distance: this.distance(place), Text: marker.text, Color: marker.color, Is_Edge: !!marker.edge };
+      const place = modeDisplay.placeOf(marker),
+        Distance = this.distance(place);
+      return { ...this.screenOf(place.x, place.y, place.z), Distance, Reach: this.reachOf(place.half, Distance), Text: marker.text, Color: marker.color, Is_Edge: !!marker.edge };
     });
   }
 
@@ -206,13 +217,23 @@ export class FlightSight {
   }
 
   abilities() {
-    return (this.shooter.ent.abilities || []).slice(0, 4).map(({ def, active, cooldown }, index) => ({
-      Name: pilotName(def),
-      Kind: def.kind,
+    const { ent, heroSkills } = this.shooter;
+    return (ent.abilities || []).slice(0, 4).map((state, index) => ({
+      Name: pilotName(state.def),
+      Kind: state.def.kind,
       Key: String(index + 1),
-      Is_Active: !!active,
-      Wait: Math.max(0, cooldown || 0)
+      Is_Active: !!state.active,
+      Wait: Math.max(0, state.cooldown || 0),
+      ...(state.def.skill ? heroSkills?.statusOf(state) : undefined)
     }));
+  }
+
+  // What an ability of an enemy does to the pilot's craft now, in a mode with <Pilot_Abilities>.
+  threat() {
+    const threat = this.shooter.heroSkills?.threat();
+    if (!threat) return undefined;
+    const { warning, name, user, seconds, far } = threat;
+    return { Name: name, Text: warning.text || name, Way_Out: warning.wayOut, Color: hexOf(warning.color), Screen: warning.screen || undefined, Seconds: seconds, Distance: far ?? undefined, From: { Distance: this.distance(user), ...this.screenOf(user.x, user.y, user.z || 0) } };
   }
 
   controls() {
@@ -254,8 +275,10 @@ export class FlightSight {
       Get_News: () => this.news(),
       Get_Message: () => this.message(),
       Get_Abilities: () => this.abilities(),
+      Get_Threat: () => this.threat(),
       Get_Controls: () => this.controls(),
       Get_Key: action => this.key(action),
+      Is_Over_Land: () => !!shooter.world.ground,
       Has_Instruments: (x, y) => this.hasInstruments(+x || 0, +y || 0)
     };
   }

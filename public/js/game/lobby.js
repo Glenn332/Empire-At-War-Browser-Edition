@@ -6,6 +6,7 @@ import { startMarks } from './mapstarts.js';
 import { PALETTE, ROWS, slotWindow, rowsOf } from './slotrows.js';
 import { leaveTo } from '../leaveguard.js';
 import { embeddedOn } from '../embedded.js';
+import { watchGrounds } from './battlegrounds.js';
 import { controlModes, frontModes, modeSetup, offeredModes } from './gamemodes.js';
 import { limitsMaps, loadMapSizes, mapFits } from './mapsizes.js';
 import { DYNAMIC_SIZES, isDynamic, dynamicSize, resizeDynamic, liveMaps, seedBar, dockSeedBar } from './dynamicmap.js';
@@ -255,6 +256,9 @@ export async function openLobby({
     if (note) note.textContent = 'Battles with more than two teams are played on a Dynamic Map.';
     return true;
   };
+  // the land maps the chosen mode fights over in space as it is set now, or null
+  let groundMaps = null,
+    stopWatching = () => {};
   const fillMaps = () => {
     const officialAvailable = st.kind === 'orbitalRTS' ? officialPairs.size :
       st.kind === 'battlefront' ? official.land.length || official.space.length : official[st.mode].length;
@@ -268,7 +272,7 @@ export async function openLobby({
     for (const { id } of skirmishLists) dlg.show(id, split);
     const rows = skirmishMapRows(st.kind, {
       land: listFor(st.custom, 'land'),
-      space: listFor(st.custom, 'space').filter(map => mapFits(map, room))
+      space: (split && groundMaps) || listFor(st.custom, 'space').filter(map => mapFits(map, room))
     }, st.custom ? customPairs : officialPairs, split ? controlling()?.battles : undefined);
     const choose = row => {
       st.mode = row.mode;
@@ -313,6 +317,11 @@ export async function openLobby({
   st.rules = (paired.find(mode => mode.id === st.rules) || paired[0])?.id;
   const controlling = () => controlled.find(mode => mode.id === st.control) || controlled[0];
   st.control = controlling()?.id;
+  if (controlled.some(mode => mode.ground))
+    stopWatching = watchGrounds(() => (st.kind === 'battlefront' ? controlling() : null), maps => {
+      groundMaps = maps;
+      fillMaps();
+    });
   const kindRow = row => (row.rules ? row.key + ':' + row.rules : row.key);
   dlg
     .list('IDC_GAME_TYPE_LIST', kinds.map(row => ({ ...row, key: kindRow(row), kind: row.key })), row => {
@@ -473,6 +482,7 @@ export async function openLobby({
   dlg.on('IDC_CANCEL_BUTTON', () => {
     remember();
     if (cancel) {
+      stopWatching();
       dlg.close();
       cancel();
     } else leaveTo('./');
@@ -503,6 +513,7 @@ export async function openLobby({
     for (const p of players) p.team = used.indexOf(p.team);
     remember();
     const modes = await chosenModes(st);
+    stopWatching();
     dlg.close();
     start({
       ...(modes.length ? { modes } : {}),

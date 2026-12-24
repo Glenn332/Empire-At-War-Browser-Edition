@@ -51,6 +51,7 @@ export const FLIGHT_ACTIONS = {
   Power_Weapons: ['ArrowUp', 'Power to the weapons'],
   Power_Shields: ['ArrowRight', 'Power to the shields'],
   Power_Balance: ['ArrowDown', 'Balance the power'],
+  Chat: ['Chat', 'Chat with the other players'],
   Land: ['Land', 'Land on a free pad'],
   Change_Craft: ['Enter', 'Change craft']
 };

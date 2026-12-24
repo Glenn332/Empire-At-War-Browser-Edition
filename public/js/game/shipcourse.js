@@ -2,6 +2,7 @@
 // of their own, through whatever the game would steer around, or round it when the script asks for that
 // (shipsteering.js), into another ship (shipram.js), and out of the battle by hyperspace.
 import { cutPower, driftOn, fall, flyRam } from './shipram.js';
+import { flyAway } from './groundarrival.js';
 import { clearWay, isJumpClear, steer } from './shipsteering.js';
 import { simRandom } from './simrandom.js';
 
@@ -40,6 +41,11 @@ export function setCourse(ship, { x, y, z, speed, steers = false, bank = 0, duel
 // Sends a ship out of the battle. It is no loss for its side. findsWay: it turns to where it hits nothing first.
 // time: seconds until it leaps; wait: seconds before it begins to leave.
 export function jumpOut(ship, { findsWay = false, time = ship.isFighter ? CRAFT_SPOOL : SPOOL, wait = 0 } = {}) {
+  // (over the ground of a planet it flies away)
+  if (ship.world?.ground) {
+    if (!ship.hyper) flyAway(ship, wait);
+    return;
+  }
   const course = (ship.scriptCourse ||= { x: ship.x, y: ship.y, z: ship.z, speed: ship.maxSpeed, leaving: -1 });
   if (course.leaving >= 0) return;
   Object.assign(course, { leaving: 0, ram: null, powerless: false, falling: null, steers: false, spool: time, wait, way: findsWay ? { heading: null, lookAt: 0 } : null });

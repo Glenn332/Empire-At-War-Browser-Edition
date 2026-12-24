@@ -1,7 +1,8 @@
 // Missiles that follow only what is ahead of them, for modes that ask for it (Missile_Cone, Torpedo_Cone).
 import assert from 'node:assert/strict';
 import { ControlRules } from '../public/js/game/controlrules.js';
-import { keepInSight, sightOf } from '../public/js/game/missilesights.js';
+import { boltSpeed } from '../public/js/game/boltspeeds.js';
+import { keepInSight, sightOf, torpedoAtShip } from '../public/js/game/missilesights.js';
 
 const proj = name => ({ name, str: () => 'MISSILE' });
 const missile = proj('Proj_Concussion_Missile'),
@@ -42,4 +43,29 @@ world.found = null;
 fired = shot({ ...ahead, free: true });
 keepInSight(world, fired);
 assert.equal(fired.target, null, 'a place is no target');
+// ---- torpedoes at ships ----
+const bomber = { ...craft, squad: { isBomber: true } };
+assert.equal(torpedoAtShip(standard.values, craft, torpedo, ship), null, 'they fly as in the game without the rule');
+assert(sightOf(asked.values, bomber, missile, ship), 'without it a missile of a bomber sees like any other');
+asked.set('Torpedo_Ship_Speed', 380);
+asked.set('Torpedo_Ship_Turning', 180);
+assert.deepEqual(torpedoAtShip(asked.values, craft, torpedo, ship), { speed: 380, turn: Math.PI });
+assert.equal(torpedoAtShip(asked.values, craft, torpedo, craft), null, 'not at craft');
+assert.equal(torpedoAtShip(asked.values, craft, missile, ship), null, 'not the missile of a fighter');
+assert.equal(torpedoAtShip(asked.values, bomber, missile, ship).speed, 380, 'whatever a bomber fires at a ship');
+assert.equal(sightOf(asked.values, bomber, missile, ship), null, 'which follows it to the end');
+
+// ---- bolts ----
+const gun = (name, speed) => ({ name, str: () => 'LASER', num: () => speed });
+const slow = gun('Proj_Laser_Red', 10),
+  fast = gun('Proj_Laser_Green', 80),
+  ion = gun('Proj_Ion_Cannon', 80);
+assert.equal(boltSpeed(undefined, craft, fast), 2400);
+assert.equal(boltSpeed(standard.values, craft, fast), 2400, 'as in the game without the rules');
+for (const [name, value] of Object.entries({ Bolt_Pace: 1.5, Bolt_Fastest: 750, Bolt_Speed: 330, Ion_Bolt_Speed: 600 })) asked.set(name, value);
+assert.equal(boltSpeed(asked.values, craft, slow), 450);
+assert.equal(boltSpeed(asked.values, craft, fast), 495, 'too fast to dodge');
+assert.equal(boltSpeed(asked.values, craft, ion), 900);
+assert.equal(boltSpeed(asked.values, ship, fast), 2400, 'the guns of ships stay');
+assert.equal(boltSpeed(asked.values, craft, { ...missile, num: () => 20 }), 600, 'and so do missiles');
 console.log('missile sights ok');

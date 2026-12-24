@@ -5,9 +5,11 @@ import * as THREE from 'three';
 import { loadTexture } from '../dds.js';
 import { lighting } from '../model.js';
 import { rowFor } from './battleeffects.js';
+import { AbilityLooks } from './abilitylooks.js';
 import { BattleFlak } from './battleflak.js';
 import { hasLeapt } from './departure.js';
 import { boltTint } from './extrafx.js';
+import { isJumping } from './groundarrival.js';
 import { HullFires } from './hullfires.js';
 import { HullTones } from './hulltones.js';
 import { isLeaving, JumpingHulls } from './jumpinghull.js';
@@ -72,6 +74,8 @@ export class FlightEffects {
     if (effects.picture) this.takePicture(effects.picture);
     this.styles = ShotStyles.wanted(effects.Shots) ? new ShotStyles(this, effects.Shots) : null;
     this.effectSizes = new Map();
+    // what the abilities of <Pilot_Abilities> look like, in a mode with them
+    this.abilityLooks = shooter.world.pilotAbilities ? new AbilityLooks(this) : null;
     this.hullTones = effects.Hull_Tones ? new HullTones(effects.Hull_Tones) : null;
     this.warm();
   }
@@ -96,6 +100,7 @@ export class FlightEffects {
     this.burning.clear();
     this.hullFires?.dispose();
     this.hullTones?.dispose();
+    this.abilityLooks?.dispose();
     if (!this.batch) return;
     this.renderer.scene.remove(this.batch.mesh);
     this.batch.mesh.geometry.dispose();
@@ -122,6 +127,7 @@ export class FlightEffects {
       this.jumpingHulls?.end(this.dt, this.renderer.sprites);
     }
     this.styles?.end(this.renderer.sprites, this.renderer.bolts);
+    if (this.world) this.abilityLooks?.draw(this.world, this.dt);
     this.drawDust();
     this.drawThreads();
     this.batch?.end();
@@ -284,7 +290,7 @@ export class FlightEffects {
 
   unit(unit, sprites, bolts) {
     this.hullTones?.unit(unit);
-    if (unit.hyper || isLeaving(unit)) {
+    if (isJumping(unit) || isLeaving(unit)) {
       this.jump(unit, sprites);
       return;
     }

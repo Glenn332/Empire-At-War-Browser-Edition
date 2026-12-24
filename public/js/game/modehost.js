@@ -7,6 +7,7 @@ import { controlHudFunctions, deployObject } from './controlscreens.js';
 import { editorObjects } from './editorscript.js';
 import { boardingObject, consolesFrom, hangarsObject, mixFrom } from './hangarscript.js';
 import { fleetObject } from './fleetscript.js';
+import { groundObject } from './groundscript.js';
 import { frontName, frontsObject } from './frontscript.js';
 import { gameModes, modScripts, settingsOf } from './gamemodes.js';
 import { playerValue } from './settingsview.js';
@@ -378,7 +379,7 @@ export class ModeHost {
       End_Battle: player => this.endBattle(playerOf(player)),
       __missing: scripts.absent('Battle')
     };
-    return { Battle, Ships: shipsObject(scripts), ...this.display.objects(inst, inst.mode.control ? controlHudFunctions(scripts) : {}), ...(inst.mode.fronts ? { Fronts: frontsObject(scripts) } : {}), ...(inst.mode.control ? { Reinforcements: reinforcementsObject(scripts), Fleet: fleetObject(scripts), Orders: ordersObject(scripts), Control: controlObject(scripts), Pilot: pilotObject(scripts), Hangars: hangarsObject(scripts), Boarding: boardingObject(scripts), Deploy: deployObject(scripts) } : {}), ...(inst.mode.edits ? editorObjects(scripts, inst, (...call) => this.finish(...call)) : {}) };
+    return { Battle, Ships: shipsObject(scripts), ...this.display.objects(inst, inst.mode.control ? controlHudFunctions(scripts) : {}), ...(inst.mode.fronts ? { Fronts: frontsObject(scripts) } : {}), ...(inst.mode.control ? { Reinforcements: reinforcementsObject(scripts), Fleet: fleetObject(scripts), Ground: groundObject(scripts), Orders: ordersObject(scripts), Control: controlObject(scripts), Pilot: pilotObject(scripts), Hangars: hangarsObject(scripts), Boarding: boardingObject(scripts), Deploy: deployObject(scripts) } : {}), ...(inst.mode.edits ? editorObjects(scripts, inst, (...call) => this.finish(...call)) : {}) };
   }
 
   everyone() {

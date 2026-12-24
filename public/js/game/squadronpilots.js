@@ -4,6 +4,7 @@
 // same way. All times are the battle's own, so a recorded battle plays them back alike.
 import { ControlRules } from './controlrules.js';
 import { PilotHost, RemotePilot } from './remotepilot.js';
+import { isMissile } from './craftcommander.js';
 
 // seconds of battle without a word from the page until the squadron is the battle's again
 const SILENCE = 10;
@@ -140,7 +141,7 @@ export class SquadronPilots extends PilotHost {
       before = (target.health || 0) + shield,
       result = this.harm(target, amount * this.factor(target, from, flown), options, from, damage),
       lost = before - (target.health || 0) - (target.shield || 0);
-    if (lost > 0 && shooter) this.tell(shooter.peer, { k: 'ss-hit', t: target.id, l: lost, s: shield > 0 });
+    if (lost > 0 && shooter) this.tell(shooter.peer, { k: 'ss-hit', t: target.id, l: lost, s: shield > 0, m: !!options?.proj && isMissile(options.proj) });
     if (lost > 0 && flown) this.tell(flown.peer, { k: 'ss-hurt', l: lost, s: shield > 0, f: from?.id || 0, x: options?.x, y: options?.y, z: options?.z });
     return result;
   }

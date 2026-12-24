@@ -6,6 +6,7 @@ import { AlternateBudget } from './alternatefire.js';
 import { controlRulesOf } from './controlrules.js';
 import { CraftCommander, VOLLEY, isBomb, isHoming } from './craftcommander.js';
 import { shotDamage } from './sim.js';
+import { goRound, leavingOf } from './wingarrival.js';
 import { WingOrders } from './wingorders.js';
 
 export const leadOf = e => (e && e.isSquad ? e.fighters[0] : e);
@@ -223,23 +224,31 @@ export class RemotePilot extends CraftCommander {
 
   // Wingmen keep station behind and beside the player's craft, and join the player's target.
   wing(u, lead, top, low, slot = -1) {
+    const order = this.wingOrder(u, lead, top, low, slot);
+    if (this.net.world.ground) goRound(u, lead, order);
+    return order;
+  }
+
+  wingOrder(u, lead, top, low, slot) {
     if (this.control.Wing_Orders) {
       const mates = Math.max(0, (this.ent?.isSquad ? this.ent.fighters.length : 1) - 1);
       return this.wingOrders.steer(u, lead, top, low, slot >= 0 ? mates + slot : Math.max(0, (u.member || 1) - 1), Math.max(mates, 1), this.out);
     }
-    const o = this.out,
+    const leaving = leavingOf(this.net.world, u, lead),
+      o = this.out,
       i = slot >= 0 ? slot : Math.max(0, (u.member || 1) - 1),
       side = i % 2 ? -1 : 1,
       back = 45 + 35 * Math.floor(i / 2),
       c = Math.cos(lead.heading),
       s = Math.sin(lead.heading);
-    o.x = lead.x - c * back - s * side * 40;
-    o.y = lead.y - s * back + c * side * 40;
-    o.z = (lead.z || 0) + 6 * side;
+    const { ahead, aside, up } = leaving?.isKept ? leaving.place : { ahead: -back, aside: side * 40, up: 6 * side };
+    o.x = lead.x + c * ahead - s * aside;
+    o.y = lead.y + s * ahead + c * aside;
+    o.z = (lead.z || 0) + up;
     o.v = Math.max(low, Math.min(top, lead.speed * 1.05));
-    o.k = 1;
+    o.k = leaving?.turn ?? 1;
     const T = this.target;
-    o.fire = T && !T.dead ? T : null;
+    o.fire = T && !T.dead && !leaving?.isKept ? T : null;
     return o;
   }
 
@@ -392,7 +401,7 @@ export class PilotHost {
     } else if (m.a === 'hurt' && m.d > 0) {
       const u = R.me,
         { Crash_Speed: deadly, Crash_Fatal: fatal, Fighter_Damage_Taken: taken } = R.control,
-        most = deadly || fatal ? 1.01 / Math.max(0.01, taken) : 0.5;
+        most = deadly || fatal || w.ground ? 1.01 / Math.max(0.01, taken) : 0.5;
       w.damage(u, Math.min(+m.d, (u.maxHealth + (u.maxShield || 0)) * most), { damageType: 'Damage_Default', attacker: null, x: u.x, y: u.y, z: u.z });
     }
   }

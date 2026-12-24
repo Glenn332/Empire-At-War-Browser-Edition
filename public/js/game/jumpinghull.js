@@ -17,7 +17,7 @@ const clamp01 = value => Math.min(1, Math.max(0, value));
 
 const lengthOf = unit => Math.max(6, 2 * (unit.hitA || unit.visualRadius || 20));
 
-export const isLeaving = unit => !unit.hyper && (hasLeapt(unit) || (!unit.isFighter && unit.speed >= LEAVING_SPEED));
+export const isLeaving = unit => !unit.hyper && !unit.world?.ground && (hasLeapt(unit) || (!unit.isFighter && unit.speed >= LEAVING_SPEED));
 
 // How much farther along its way a hull is drawn, at a frame after it is first seen or since it left.
 export function wayLeft(length, frame) {
