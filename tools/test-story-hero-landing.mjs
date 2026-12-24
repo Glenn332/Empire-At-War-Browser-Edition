@@ -31,7 +31,7 @@ const types = new Map(
 );
 db.types = types;
 db.type = name => types.get(String(name).toUpperCase()) || null;
-db.faction = name => (['Us', 'Them'].includes(name) ? { name } : null);
+db.faction = name => (['Us', 'Them'].includes(name) ? { name, list: () => [] } : null);
 db.constants = { num: (_, d) => d, bool: (_, d) => d, str: () => '', list: () => [] };
 
 // Drops the fleet's companies on the planet and returns [first wave, reinforcements].
