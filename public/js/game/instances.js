@@ -191,6 +191,8 @@ export class Instances {
     im.frustumCulled = false;
     im.matrixAutoUpdate = false;
     im.renderOrder = p.order;
+    // A solid part shows its outside only: the game's ship shaders leave culling on, just MeshShield turns it off
+    if (!p.skinned && !p.mat.transparent && p.mat.side === THREE.DoubleSide) im.drawSide = THREE.FrontSide;
     im.count = 0;
     im.visible = false;
     if (old) {

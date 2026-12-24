@@ -536,7 +536,7 @@ export class GPURenderer {
         const sides =
           m.transparent === true && m.side === THREE.DoubleSide && m.forceSinglePass === false
             ? [THREE.BackSide, THREE.FrontSide]
-            : [m.side];
+            : [o.drawSide ?? m.side];
         for (const side of sides) {
           const pipe = this.pipeline(S, m, !!o.isInstancedMesh, side, o.matrixWorld.determinant() < 0, T);
           for (const t of S.fam.textures(m)) if (t) this.sent(t);
@@ -1157,7 +1157,7 @@ export class GPURenderer {
     if (material.transparent === true && material.side === THREE.DoubleSide && material.forceSinglePass === false) {
       this.draw(object, geometry, material, group, THREE.BackSide);
       this.draw(object, geometry, material, group, THREE.FrontSide);
-    } else this.draw(object, geometry, material, group, material.side);
+    } else this.draw(object, geometry, material, group, object.drawSide ?? material.side);
     object.onAfterRender(this, scene, camera, geometry, material, group);
   }
 
@@ -1379,7 +1379,7 @@ export class GPURenderer {
     for (let k = i; k < j; k++) {
       const { object, geometry, material } = O[k];
       if (!object.layers.test(camera.layers)) continue;
-      const r = this.prepare(object, geometry, material, null, material.side, ctx);
+      const r = this.prepare(object, geometry, material, null, object.drawSide ?? material.side, ctx);
       if (!r) continue;
       let c = recs[n];
       if (!c) recs[n] = c = { vb: [], vo: [] };
