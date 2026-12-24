@@ -265,9 +265,21 @@ function gameMode(game) {
   return 'menu';
 }
 
+function scriptErrorEntries(game) {
+  const errors = game?.scripts?.host?.errors;
+  if (!errors) return [];
+  try {
+    const raw = typeof errors.entries === 'function' && !Array.isArray(errors) ? [...errors.entries()] : Object.entries(errors);
+    return raw.slice(0, 50).map(([name, error]) => [String(name), String(error)]);
+  } catch {
+    return [];
+  }
+}
+
 function gameState(game) {
   if (!game || game.setup?.attract) return { mode: 'menu' };
   const world = game.world;
+  const scriptErrors = scriptErrorEntries(game);
   const players = (world?.players || []).map(player => ({
     id: player.id,
     name: player.name,
@@ -288,7 +300,8 @@ function gameState(game) {
     squads: world?.squads ? world.squads.filter(squad => !squad.dead).length : undefined,
     players: players.length ? players : undefined,
     battleWorker: !!game.mirror?.worker,
-    openDialogs: document.querySelectorAll('.dlg-veil').length
+    openDialogs: document.querySelectorAll('.dlg-veil').length,
+    ...(scriptErrors.length ? { scriptErrors: Object.fromEntries(scriptErrors) } : {})
   };
 }
 
@@ -563,7 +576,10 @@ function summaryText({ created, game, system, app, content, multiplayer, picture
     ...performanceLines(performanceReport, performanceWarnings(performanceReport, system, app?.power), profileResult),
     '',
     'Last warnings and errors:',
-    ...(problemLines(25).length ? problemLines(25) : ['  none'])
+    ...(problemLines(25).length ? problemLines(25) : ['  none']),
+    ...(scriptErrorEntries(game).length
+      ? ['', 'Script errors:', ...scriptErrorEntries(game).slice(0, 25).map(([name, error]) => `  ${name}: ${error.split('\n')[0]}`)]
+      : [])
   ];
   return lines.join('\n') + '\n';
 }
