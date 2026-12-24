@@ -14,18 +14,28 @@ export const battleHostile = (owner, other) => enemy(owner, other);
 const raiding = f => f.units.length > 0 && f.units.every(u => u.raiding);
 const defenderOf = (g, planet, attacker, skip = () => false) => {
   const other = g.fleets.find(
-    b => b.planet === planet.index && !b.leg && b.units.some(u => !u.dead) && !hidden(b) && !skip(b) && key(b.owner) !== key(attacker) && enemy(attacker, b.owner)
+    b =>
+      b.planet === planet.index &&
+      !b.leg &&
+      b.units.some(u => !u.dead) &&
+      !hidden(b) &&
+      !skip(b) &&
+      key(b.owner) !== key(attacker) &&
+      enemy(attacker, b.owner)
   );
   if (other) return other.owner;
   // with three or more factions in orbit, an ally of the attacker is never its opponent
   const owner = planet.station && (planet.spaceLevel || 0) > 0 ? planet.stationOwner || planet.owner : null;
   return owner && key(owner) !== key(attacker) && enemy(owner, attacker) ? owner : null;
 };
+const pairKey = (attacker, defender) => [key(attacker), key(defender)].sort().join('|');
 export class GalacticBattles {
   constructor(game) {
     this.game = game;
     this.dirty = new Set(game.galaxy.planets.map(p => p.index));
     this.attackers = new Map();
+    // the pairs that already fought at a planet where others still have to, by planet index
+    this.settledPairs = new Map();
     this.history = [];
     this.galacticRandom = game.story?.galacticRandom ?? new GalacticRandom(game.setup?.seed);
   }
@@ -71,6 +81,8 @@ export class GalacticBattles {
       const owners = this.attackers.get(p) || [];
       owners.push(fleet.owner);
       this.attackers.set(p, owners);
+      const settled = this.settledPairs.get(p);
+      if (settled) for (const pair of settled) if (pair.split('|').includes(key(fleet.owner))) settled.delete(pair);
     }
   }
   roster(p, owner, space, records = null) {
@@ -317,6 +329,14 @@ export class GalacticBattles {
     this.space(p, owner, enemyOwner);
     return this.game.ai.plans.block({ k: 'true' });
   }
+  // As in the original game, each pair of enemies in orbit has its own battle: the others at the planet, such as an
+  // ally that came to help, fight once the one that just started is over.
+  awaitOthers(p, fought, owners) {
+    this.settledPairs.set(p, fought);
+    this.dirty.add(p);
+    if (owners.length) this.attackers.set(p, owners);
+    else this.attackers.delete(p);
+  }
   update() {
     const game = this.game,
       g = game.galaxy;
@@ -328,7 +348,9 @@ export class GalacticBattles {
       if (r.mode === 'space' || options.invasionIds) {
         this.dirty.delete(r.p);
         if (this.engage(r.p, r.attacker, r.defender, r.mode, options)) {
-          this.attackers.delete(r.p);
+          if (r.mode === 'space')
+            this.awaitOthers(r.p, new Set([pairKey(r.attacker, r.defender)]), (this.attackers.get(r.p) || []).slice(1));
+          else this.attackers.delete(r.p);
           return;
         }
         this.dirty.add(r.p);
@@ -336,12 +358,14 @@ export class GalacticBattles {
     }
     if (!game.busy) for (const f of g.fleets) for (const u of f.units) if (u.raiding) delete u.raiding;
     for (const p of [...this.dirty]) {
+      if (game.busy && this.settledPairs.has(p)) continue;
       this.dirty.delete(p);
       const planet = g.planets[p];
       if (!planet) continue;
       const owners = this.attackers.get(p) || [],
-        fought = new Set();
+        fought = this.settledPairs.get(p) || new Set();
       this.attackers.delete(p);
+      this.settledPairs.delete(p);
       for (;;) {
         let pair = null;
         const preferred = owners.shift(),
@@ -349,18 +373,18 @@ export class GalacticBattles {
           fleets = preferred ? [...orbit.filter(f => f.owner === preferred), ...orbit.filter(f => f.owner !== preferred)] : orbit;
         for (const a of fleets) {
           if (raiding(a) || hidden(a)) continue;
-          const paired = other => [key(a.owner), key(other)].sort().join('|');
           if (!conflictAt(g, p, a.owner, a)) continue;
           const defender = defenderOf(g, planet, a.owner, b => raiding(b));
-          if (defender && !fought.has(paired(defender))) {
+          if (defender && !fought.has(pairKey(a.owner, defender))) {
             pair = [a.owner, defender];
-            fought.add(paired(defender));
+            fought.add(pairKey(a.owner, defender));
             break;
           }
         }
         if (!pair) break;
         if (pair.some(f => game.isHuman(f))) {
-          if (!this.engage(p, ...pair)) {
+          if (this.engage(p, ...pair)) this.awaitOthers(p, fought, owners);
+          else {
             this.dirty.add(p);
             if (preferred) this.attackers.set(p, [preferred, ...owners]);
           }

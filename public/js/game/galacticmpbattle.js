@@ -69,6 +69,7 @@ export function checkedResult(galaxy, b, r, part = null) {
   for (const [list, side] of [
     [cb.attacker?.units, 0],
     [cb.defender?.units, 1],
+    ...(cb.defender?.allies || []).map(ally => [ally.units, 1]),
     [land ? cb.defender?.structures : cb.defender?.orbital, 1]
   ])
     for (const u of list || []) roster.set(String(u.gid), { side, type: typeOf(u.type) });
@@ -129,7 +130,7 @@ export function checkedResult(galaxy, b, r, part = null) {
   }
   if (r.credits && typeof r.credits === 'object') {
     out.credits = {};
-    for (const side of sides) {
+    for (const side of [...sides, ...(cb.defender?.allies || []).map(ally => ally.faction)]) {
       const id = key(side),
         t = cb.treasury?.[id],
         v = r.credits[id];
@@ -257,7 +258,7 @@ export class MpBattles {
   }
 
   humansOf(b) {
-    return [b.attacker, b.defender].filter(f => this.game.isHuman(f));
+    return [b.attacker, b.defender, ...(b.allies || [])].filter(f => this.game.isHuman(f));
   }
 
   begin(b) {
@@ -435,7 +436,7 @@ export class MpBattles {
     const g = this.game.galaxy,
       planet = g.planets[b.p],
       name = db.t(planet?.type.str('Text_ID')) || planet?.name || '';
-    return `${b.humans.map(f => this.game.playerName(f)).join(' and ')} ${b.humans.length > 1 ? 'are' : 'is'} fighting at ${name}. The galaxy waits until the battle is over.`;
+    return `${new Intl.ListFormat('en', { type: 'conjunction' }).format(b.humans.map(f => this.game.playerName(f)))} ${b.humans.length > 1 ? 'are' : 'is'} fighting at ${name}. The galaxy waits until the battle is over.`;
   }
 
   returned(result) {

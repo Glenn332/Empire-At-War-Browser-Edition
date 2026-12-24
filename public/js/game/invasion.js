@@ -5,7 +5,7 @@ import { changeController, surfaceReachable } from './galacticpolitics.js';
 import { retreatDestination } from './fleetretreat.js';
 import { orderMove } from './fleets.js';
 import { unitNameField } from './unitnames.js';
-import { hidden } from './galacticrelation.js';
+import { hidden, allied, hostileTo } from './galacticrelation.js';
 import { battleGid } from './battleunits.js';
 
 export const carriedCompany = u => u.carries || (forceKind(u.type) === 'company' ? u.type : null);
@@ -23,12 +23,7 @@ export const spaceBattleType = record => {
   const company = carriedCompany(record);
   return (company && companySpaceForm(company)) || tacticalTransportType(record);
 };
-const hostile = (owner, other) =>
-  !!other &&
-  !!db
-    .faction(owner)
-    ?.list('Enemies')
-    .some(n => n.toUpperCase() === other.toUpperCase());
+const hostile = (owner, other) => !!other && hostileTo(owner, other);
 const restrictions = new WeakMap(),
   masks = new WeakMap();
 let landListener = null;
@@ -62,7 +57,7 @@ export function planetAllowsCompany(pl, type) {
 
 export function embarkGround(g, p, owner, { records = null, fleet = null, slot, fresh = false } = {}) {
   const pl = g.planets[p];
-  if (!pl || pl.owner !== owner) return null;
+  if (!pl) return null;
   if (slot !== undefined && (!Number.isInteger(slot) || slot < 0 || slot > 2)) return null;
   if (fleet && (!g.fleets.includes(fleet) || fleet.planet !== p || fleet.owner !== owner || fleet.leg)) return null;
   const selected = records === null ? null : new Set(records);
@@ -110,7 +105,7 @@ export function canLand(g, fleet, p, { raid = false, story = false } = {}) {
   return (
     !!pl &&
     !pl.background &&
-    (pl.owner === fleet.owner || story || pl.invasionEnabled !== false) &&
+    (allied(fleet.owner, pl.owner) || story || pl.invasionEnabled !== false) &&
     surfaceReachable(pl) &&
     fleet.planet === p &&
     !fleet.leg &&
@@ -123,9 +118,11 @@ export function canLand(g, fleet, p, { raid = false, story = false } = {}) {
   );
 }
 
+// Lands on the fleet owner's own planet or an ally's. The troops stay their owner's and share the planet's room with
+// the troops already there.
 export function landFriendly(g, fleet, p, { records = null, raid = false } = {}) {
   const pl = g.planets[p];
-  if (!canLand(g, fleet, p, { raid }) || pl.owner !== fleet.owner) return false;
+  if (!canLand(g, fleet, p, { raid }) || !allied(fleet.owner, pl.owner)) return false;
   const selected = records === null ? null : new Set(records);
   let room = Math.max(0, db.constants.num('Max_Ground_Forces_On_Planet', 10) - pl.garrison.length),
     landed = false;
@@ -191,9 +188,11 @@ export function applyInvasionResult(g, r, gids = null) {
     });
   });
   g.fleets = g.fleets.filter(f => f.units.length);
-  // a defending unit that was not in the battle (no id) is not lost with it
+  // a defending unit that was not in the battle (no id) is not lost with it, nor are an ally's troops when the battle
+  // was resolved without them
   const retain = (u, id) => {
-    const keep = won ? u.owner === attacker : u.owner !== defender || id === undefined || alive.has(id);
+    const fought = u.owner === defender || (!!gids && u.owner !== attacker),
+      keep = won ? u.owner === attacker : !fought || id === undefined || alive.has(id);
     if (!keep) u.dead = true;
     return keep;
   };

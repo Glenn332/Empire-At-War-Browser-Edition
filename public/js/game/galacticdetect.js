@@ -3,15 +3,10 @@ import { simRandom } from './simrandom.js';
 import { strategicStealth } from './galacticfog.js';
 import { scheduleHeroRespawn, abilityRespawnTime } from './galacticherorespawn.js';
 import { clearSiphon } from './galacticcorruption.js';
+import { allied } from './galacticrelation.js';
 
 const key = s => String(s || '').toUpperCase();
 const yes = v => /^(yes|true|1)$/i.test(String(v ?? '').trim());
-const allied = (a, b) =>
-  key(a) === key(b) ||
-  !!db
-    .faction(a)
-    ?.list('Allies')
-    .some(n => key(n) === key(b));
 
 const memberCache = new WeakMap(),
   abilityCache = new WeakMap();

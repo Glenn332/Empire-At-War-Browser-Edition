@@ -2,14 +2,9 @@ import { db } from '../gamedata.js';
 import { bountyValue, roundAway } from './bounty.js';
 import { adjustCredits } from './galacticeconomy.js';
 import { ownerChanged } from './galacticcorruption.js';
+import { allied } from './galacticrelation.js';
 
 const key = s => String(s || '').toUpperCase();
-const friendly = (a, b) =>
-  key(a) === key(b) ||
-  !!db
-    .faction(a)
-    ?.list('Allies')
-    .some(n => key(n) === key(b));
 
 export function ownerCorruption(planet, oldOwner, newOwner, g) {
   ownerChanged({ galaxy: g }, planet, oldOwner, newOwner);
@@ -20,7 +15,7 @@ export function galacticBounty(game, record, planet, owner, killer) {
     story = game.story;
   if (story && story.bountyOn === false) return 0;
   const player = killer && g.players.find(p => key(p.faction) === key(killer));
-  if (!player || !planet || friendly(owner, killer)) return 0;
+  if (!player || !planet || allied(owner, killer)) return 0;
   const benefits = f => !!db.faction(f)?.bool('Benefits_From_Corruption');
   let paid = false;
   if (benefits(killer)) paid = (planet.currentCorruption ?? -1) === 3;

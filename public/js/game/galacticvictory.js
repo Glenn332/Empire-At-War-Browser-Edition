@@ -1,6 +1,7 @@
 import { db } from '../gamedata.js';
 import { isHumanFaction } from './galaxy.js';
 import { scheduleHeroRespawn, stepHeroRespawns } from './galacticherorespawn.js';
+import { allied as declaredAllied, hostileTo } from './galacticrelation.js';
 const key = x => String(x || '').toUpperCase();
 export const GALACTIC_VICTORIES = [
   'Galactic_All_Planets_Controlled',
@@ -15,19 +16,8 @@ export const GALACTIC_VICTORIES = [
   'Galactic_Control_Named_Planets',
   'Galactic_Cycles_Elapsed'
 ];
-export const allied = (a, b) =>
-  !!b &&
-  (key(a) === key(b) ||
-    !!db
-      .faction(a)
-      ?.list('Allies')
-      .some(n => key(n) === key(b)));
-const enemy = (a, b) =>
-  !!b &&
-  !!db
-    .faction(a)
-    ?.list('Enemies')
-    .some(n => key(n) === key(b));
+export const allied = (a, b) => !!b && declaredAllied(a, b);
+const enemy = (a, b) => !!b && hostileTo(a, b);
 export const currentOwner = p => p.politicalOwner ?? p.owner;
 export const targetOwner = p => p.politicalTargetOwner ?? p.owner;
 export const campaignPlanet = p => !!p.owner && (p.type ? p.type.list('Behavior').some(n => key(n) === 'PLANET') : !p.background);

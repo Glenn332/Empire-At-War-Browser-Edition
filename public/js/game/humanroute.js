@@ -1,18 +1,13 @@
 import { db } from '../gamedata.js';
 import { strategicStealth, VIS } from './galacticfog.js';
 import { fleetsTeleport } from './cheats.js';
+import { allied } from './galacticrelation.js';
 
 const key = s =>
   String(s || '')
     .trim()
     .toUpperCase();
 const same = (a, b) => !!a && !!b && key(a) === key(b);
-export const allied = (a, b) =>
-  same(a, b) ||
-  !!db
-    .faction(a)
-    ?.list('Allies')
-    .some(n => same(n, b));
 const strength = p => (db.faction(p.politicalOwner ?? p.owner)?.bool('Is_Neutral') ? 0 : (p.politicalValue ?? 1));
 
 export function hostilePresence(galaxy, planet, owner, v = galaxy.visibility?.planets?.[planet.index]) {

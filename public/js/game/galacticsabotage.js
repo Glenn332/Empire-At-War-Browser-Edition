@@ -3,6 +3,7 @@ import { simRandom } from './simrandom.js';
 import { db } from '../gamedata.js';
 import { adjustCredits } from './galacticeconomy.js';
 import { scheduleHeroRespawn, abilityRespawnTime } from './galacticherorespawn.js';
+import { allied } from './galacticrelation.js';
 
 const key = s =>
   String(s || '')
@@ -11,12 +12,6 @@ const key = s =>
 const same = (a, b) => key(a) === key(b);
 const yes = s => /^(yes|true|1)$/i.test(String(s || '').trim());
 const main = f => ['REBEL', 'EMPIRE', 'UNDERWORLD'].includes(key(f));
-const friendly = (a, b) =>
-  same(a, b) ||
-  !!db
-    .faction(a)
-    ?.list('Allies')
-    .some(n => same(n, b));
 const round = x => (x < 0 ? -Math.round(-x) : Math.round(x));
 const live = list => list.filter(u => !u.dead);
 const groundLevel = planet => Math.min(5, live(planet.groundStructures).length);
@@ -45,7 +40,7 @@ export function sabotageOptions(ability, planet, owner) {
 
 export function canSabotageWith(game, actor, planet, ability) {
   const ctrl = controllerOf(planet);
-  return !!ctrl && !planet.background && !friendly(actor.owner, ctrl) && sabotageOptions(ability, planet, actor.owner).length > 0;
+  return !!ctrl && !planet.background && !allied(actor.owner, ctrl) && sabotageOptions(ability, planet, actor.owner).length > 0;
 }
 
 const playerOf = (g, f) => g.players.find(p => same(p.faction, f));

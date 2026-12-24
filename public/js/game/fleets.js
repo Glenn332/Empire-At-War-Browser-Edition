@@ -2,7 +2,7 @@ import { db } from '../gamedata.js';
 import { isHumanFaction } from './galaxy.js';
 import { bribeRun, payBribes, hudQuote, passByBribe, canBribe } from './galacticbribe.js';
 import { humanRoute } from './humanroute.js';
-import { conflictAt } from './galacticrelation.js';
+import { conflictAt, allied } from './galacticrelation.js';
 import { aiRoute, hopBlocked } from './airoute.js';
 import { fleetsTeleport } from './cheats.js';
 
@@ -153,15 +153,7 @@ function piracyTariff(galaxy, fleet, from) {
   const origin = galaxy.planets[from];
   if ((origin.currentCorruption ?? -1) !== 1) return;
   const ben = galaxy.players.find(p => db.faction(p.faction)?.bool('Benefits_From_Corruption'));
-  if (
-    !ben ||
-    ben.faction === fleet.owner ||
-    db
-      .faction(ben.faction)
-      ?.list('Allies')
-      .some(n => n.toUpperCase() === String(fleet.owner).toUpperCase())
-  )
-    return;
+  if (!ben || allied(ben.faction, fleet.owner)) return;
   const value = fleet.units.reduce((sum, u) => sum + (u.carries || u.type).num('Piracy_Value_Credits', 0), 0);
   if (value > 0) origin.piracy = (origin.piracy || 0) + value;
 }

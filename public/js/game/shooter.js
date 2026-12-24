@@ -36,6 +36,7 @@ import { LaserBatch } from './laser.js';
 import { groundKind } from './landdecals.js';
 import { Wrecks, WRECK } from './landwreck.js';
 import { poseOf } from './skybattle.js';
+import { defendingForces } from './campaignland.js';
 import { OrbitLink, orbitalWanted, orbitalPlayable } from './orbitlink.js';
 
 // a seeded random source (the same numbers for the same seed on every screen)
@@ -1362,7 +1363,7 @@ export class Shooter {
       cb = this.game.setup.campaign,
       book = this.game.invasionBook;
     if (!C || C.ready || !cb || !book || book.pending) return;
-    for (const force of [cb.attacker, cb.defender]) {
+    for (const force of [cb.attacker, ...defendingForces(cb)]) {
       for (const record of force.units || []) this.addCompanyPool(record.gid, db.type(record.type), force.side);
     }
     // A company supplies either Battlefront respawns or a whole RTS drop.
@@ -1571,11 +1572,13 @@ export class Shooter {
     const C = this.conquest,
       cb = this.game.setup.campaign;
     if (!C?.ready || winner === null || winner === undefined) return false;
-    const loser = winner === cb.attacker.side ? cb.defender.side : cb.attacker.side;
-    if (this.world.planetary?.cutOff(loser)) return false;
-    if (this.game.invasionBook?.vehicles?.nextDrop(loser)) return true;
-    for (const P of C.pools.values()) if (P.side === loser && P.lives > P.alive && this.points(loser).length) return true;
-    return false;
+    const losers = (winner === cb.attacker.side ? defendingForces(cb) : [cb.attacker]).map(force => force.side);
+    return losers.some(loser => {
+      if (this.world.planetary?.cutOff(loser)) return false;
+      if (this.game.invasionBook?.vehicles?.nextDrop(loser)) return true;
+      for (const P of C.pools.values()) if (P.side === loser && P.lives > P.alive && this.points(loser).length) return true;
+      return false;
+    });
   }
 
   conquestOutcome(out) {

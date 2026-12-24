@@ -7,6 +7,7 @@ import { adjustCredits } from './galacticeconomy.js';
 import { strategicStealth } from './galacticfog.js';
 import { planetMaxStarbase, planetMaxGroundSlots } from './planetstats.js';
 import { viewedStructureNames } from './galacticviews.js';
+import { allied } from './galacticrelation.js';
 
 const mobile = t => ['company', 'starship', 'squadron'].includes(forceKind(t));
 export const techAdvance = t => t.num('Build_Advances_Tech_Level', 0);
@@ -109,13 +110,7 @@ export function populationCap(g, owner) {
   let cap = ownedTypes(g, owner).reduce(capacity, db.faction(owner)?.num('Base_Population_Capacity', 0) || 0);
   if (g.humans?.length)
     for (const p of g.players || [])
-      if (
-        !same(p.faction, owner) &&
-        db
-          .faction(p.faction)
-          ?.list('Allies')
-          .some(n => same(n, owner))
-      )
+      if (!same(p.faction, owner) && allied(p.faction, owner))
         cap = ownedTypes(g, p.faction).reduce(capacity, cap);
   return cap;
 }

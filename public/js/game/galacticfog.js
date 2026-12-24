@@ -3,6 +3,7 @@ import { planetIncome } from './galacticeconomy.js';
 import { spyMask } from './galacticspy.js';
 import { planetCreditValue } from './planetstats.js';
 import { abilityEnabled, overrideState } from './abilityoverride.js';
+import { allied } from './galacticrelation.js';
 
 export const VIS = Object.freeze({
   OWNER: 1,
@@ -123,14 +124,8 @@ export function strategicStealth(u, owner = u.owner) {
   const type = u.carries || u.type;
   return overridden() && owner ? cloaked(type, owner) : effects(type).stealth;
 }
-const alliedTo = (a, b) =>
-  same(a, b) ||
-  !!db
-    .faction(a)
-    ?.list('Allies')
-    .some(n => same(n, b));
 export function unitVisible(g, u, viewer, p, { ground = false, structure = false, owner = u.owner } = {}) {
-  if (g.observer || alliedTo(owner, viewer)) return true;
+  if (g.observer || allied(owner, viewer)) return true;
   const v = intelligence(g, p),
     mask = v?.mask || 0,
     corrupted = (p.currentCorruption ?? -1) !== -1 && !!db.faction(viewer)?.bool('Benefits_From_Corruption');

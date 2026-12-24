@@ -1,6 +1,7 @@
 import { embarkGround, landFriendly } from './invasion.js';
 import { db } from '../gamedata.js';
 import { isHumanFaction } from './galaxy.js';
+import { allied } from './galacticrelation.js';
 
 export const pathfinderCell = () => '0000';
 export const pathfinderAuto = () => Math.trunc(db.constants?.num('Pathfinder_Slot_Index', 999) ?? 999) === -1;
@@ -48,7 +49,7 @@ export function dropOverviewUnits(game, source, target) {
     return !!fleet;
   }
   if (source.kind !== 'fleet' || !source.fleet || source.fleet.owner !== owner) return false;
-  if (p.owner === owner) return landFriendly(g, source.fleet, p.index, { records: source.records });
+  if (allied(owner, p.owner)) return landFriendly(g, source.fleet, p.index, { records: source.records });
   return !!game.land(source.fleet, p.index, { records: source.records });
 }
 export function reachableFleetPlanets(g, from) {

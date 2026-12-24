@@ -1,6 +1,7 @@
 import { db } from '../gamedata.js';
 import { forceKind } from './galaxy.js';
 import { shipOwner } from './galacticowner.js';
+import { allied, hostileTo } from './galacticrelation.js';
 const KEYS = new Map(),
   key = x => {
     if (typeof x !== 'string') return String(x || '').toUpperCase();
@@ -13,8 +14,6 @@ const KEYS = new Map(),
   },
   spawnCache = new WeakMap(),
   categoryCache = new WeakMap(),
-  relationCache = new WeakMap(),
-  relationMemo = new Map(),
   powerCache = new WeakMap();
 function members(type) {
   const company = type.list('Company_Units'),
@@ -73,30 +72,7 @@ export function startingSpawns(type, tech, exact = false) {
   return out;
 }
 export function factionRelated(owner, other, friendly) {
-  let row = relationMemo.get(owner);
-  if (!row) {
-    row = new Map();
-    relationMemo.set(owner, row);
-  }
-  let r = row.get(other);
-  if (r === undefined) {
-    const faction = db.faction(owner);
-    r = 4;
-    if (faction) {
-      let relations = relationCache.get(faction);
-      if (!relations) {
-        relations = {
-          allies: new Set([key(owner), ...faction.list('Allies').map(key)]),
-          enemies: new Set(faction.list('Enemies').map(key))
-        };
-        relationCache.set(faction, relations);
-      }
-      if (relations.allies.has(key(other))) r |= 1;
-      if (relations.enemies.has(key(other))) r |= 2;
-    }
-    row.set(other, r);
-  }
-  return !!(r & (friendly ? 1 : 2));
+  return !!owner && (friendly ? allied(owner, other) : hostileTo(owner, other));
 }
 export function orbitBlockaded(g, p) {
   if (!p) return false;

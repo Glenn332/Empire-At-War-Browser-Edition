@@ -1689,6 +1689,7 @@ export class GalacticPlanning {
     );
     if (!target || !fleet || !canLand(g, fleet, target.index)) return undefined;
     if (target.owner === owner) return this.land(force);
+    if (this.friendly(owner, target.owner)) return undefined;
     this.tally('invasions');
     const former = target.owner;
     if (D.on) this.dbg('attack', inst, 'invades ' + target.name + ' (held by ' + former + ') with ' + group(force.units));

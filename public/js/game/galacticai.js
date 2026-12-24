@@ -11,7 +11,7 @@ import { GalacticForces, strategicPower } from './galacticforces.js';
 import { GalacticFreeStore } from './galacticfreestore.js';
 import { groundLevel, aiProductionBlock, strategicPrerequisite } from './galacticproduction.js';
 import { planetIncome, playerIncome, fiscalCycleSeconds, orbitFleets } from './galacticeconomy.js';
-import { relation } from './galacticrelation.js';
+import { relation, allied } from './galacticrelation.js';
 import { blackMarketItems } from './blackmarket.js';
 import { antiStealth } from './galacticdetect.js';
 import { planetCreditValue, planetMaxStarbase, planetMaxGroundSlots, planetRevealed } from './planetstats.js';
@@ -229,13 +229,7 @@ export function galacticTargetMatches(game, player, planet, bits) {
   if (key(planet.owner) === key(player.faction)) return !!(bits & 1);
   const faction = db.faction(planet.owner);
   if (faction?.bool('Is_Neutral')) return !!(bits & 4);
-  if (
-    db
-      .faction(player.faction)
-      ?.list('Allies')
-      .some(n => key(n) === key(planet.owner))
-  )
-    return false;
+  if (allied(player.faction, planet.owner)) return false;
   return !!(bits & 2);
 }
 

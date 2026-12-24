@@ -12,7 +12,7 @@ import { canOpenPlanetInfo } from './planetinfodata.js';
 import { dropOverviewUnits, pathfinderCell, pathfinderAuto } from './fleetmanagement.js';
 import { orders } from './galacticnet.js';
 import { canSell, sellPrice } from './galacticsell.js';
-import { allied } from './humanroute.js';
+import { allied } from './galacticrelation.js';
 import { Pointers } from './pointers.js';
 import { surfaceReachable } from './galacticpolitics.js';
 
@@ -22,7 +22,7 @@ export function overviewContents(g, p) {
   const v = p && intelligence(g, p),
     open = !!p && surfaceReachable(p),
     viewer = g.visibility?.viewer;
-  const ground = open && v?.groundCount ? p.garrison.filter(u => allied(u.owner, p.owner)).map(u => (unitVisible(g, u, viewer, p, { ground: true }) ? u : null)) : [];
+  const ground = open ? p.garrison.filter(u => (v?.groundCount ? allied(u.owner, p.owner) : u.owner === viewer)).map(u => (unitVisible(g, u, viewer, p, { ground: true }) ? u : null)) : [];
   const structures = open && v?.groundLevel ? p.groundStructures.map(u => (unitVisible(g, u, viewer, p, { ground: true, structure: true }) ? u : null)) : [];
   const here = p ? g.fleets.filter(f => f.planet === p.index && !f.leg && f.units.length) : [];
   const fleets = [],

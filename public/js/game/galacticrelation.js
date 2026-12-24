@@ -7,11 +7,15 @@ const key = s =>
     .toUpperCase();
 
 const relations = new Map(),
-  UNSET = -1;
+  UNSET = -1,
+  ALLIED = 1,
+  HOSTILE = 2,
+  pairs = new Map();
 let overrides = new Map();
 export function setDiplomacy(table) {
   overrides = new Map(Object.entries(table || {}));
   relations.clear();
+  pairs.clear();
 }
 export function diplomacy(a, b) {
   return overrides.get(key(a) + '|' + key(b));
@@ -46,6 +50,33 @@ function relationOf(a, b) {
   return undefined;
 }
 export const enemy = (a, b) => relation(a, b) === 1;
+
+// What one faction declares about another: the alliance or war a script made during the campaign, or else the lists
+// in the faction data.
+function declared(a, b) {
+  let row = pairs.get(a);
+  if (!row) {
+    row = new Map();
+    pairs.set(a, row);
+  }
+  let bits = row.get(b);
+  if (bits === undefined) {
+    const set = diplomacy(a, b),
+      faction = db.faction(a),
+      lists = tag => !!faction?.list(tag).some(n => key(n) === key(b));
+    if (key(a) === key(b)) bits = ALLIED;
+    else if (set !== undefined) bits = set === 0 ? ALLIED : set === 1 ? HOSTILE : 0;
+    else bits = (lists('Allies') ? ALLIED : 0) | (lists('Enemies') ? HOSTILE : 0);
+    row.set(b, bits);
+  }
+  return bits;
+}
+export function allied(a, b) {
+  return !!(declared(a, b) & ALLIED);
+}
+export function hostileTo(a, b) {
+  return !!(declared(a, b) & HOSTILE);
+}
 
 export const hidden = fleet => fleet.units.length > 0 && fleet.units.every(u => strategicStealth(u, fleet.owner));
 const live = fleet => fleet.units.some(u => !u.dead);

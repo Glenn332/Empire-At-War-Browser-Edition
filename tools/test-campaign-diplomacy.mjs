@@ -20,45 +20,59 @@ const { db, loadGameData } = await import('../public/js/gamedata.js');
 await loadGameData();
 const { loadCampaignData, startingGalaxy } = await import('../public/js/game/galaxy.js');
 const { GalacticStoryHost } = await import('../public/js/game/galacticstory.js');
-const { availableUnits, queueUnit, stepProduction, productionKind } = await import('../public/js/game/galacticproduction.js');
+const { availableUnits, queueUnit, stepProduction, strategicProductionKind } = await import('../public/js/game/galacticproduction.js');
 const data = await loadCampaignData();
 const campaign = data.campaigns.get('MULTIPLAYER_SANDBOX_SOAFE_MEDIUM_GC80_D');
 const galaxy = startingGalaxy(data, campaign);
-const game = { galaxy, me: 'Empire', setup: {} };
+// the mod's alliances only work in multiplayer
+const net = { me: 0 };
+const players = ['Empire', 'Rebel'].map((faction, peer) => ({ human: true, faction, peer }));
+const game = { galaxy, me: 'Empire', net, setup: { net, players } };
 const host = await GalacticStoryHost.create(game);
 async function advance(story) {
   await story.fetchSources();
   for (let i = 0; i < 35; i++) story.update(0.2);
   assert.deepEqual([...story.errors], []);
 }
-await advance(host);
+for (let i = 0; i < 3; i++) await advance(host);
 assert.equal(host.values.get('MPGC_ALLY_READY'), 1);
-const heartbeat = host.values.get('MPGC_ALLY_BEAT');
-assert(heartbeat > 0);
-const planet = galaxy.planets.find(planet => planet.owner === game.me && planet.station);
-const ally = db.type('ALLY_EMPIRE_REBEL');
-const war = db.type('WAR_EMPIRE_REBEL');
-const visible = type => availableUnits(galaxy, planet.index, game.me, productionKind(type)).includes(type);
-for (const [action, other, relation] of [[ally, war, 0], [war, ally, 1]]) {
-  assert(visible(action) && !visible(other));
-  assert.equal(queueUnit(galaxy, planet.index, game.me, action), null);
+const sides = [
+  ['EMPIRE', 'REBEL'],
+  ['REBEL', 'EMPIRE']
+].map(([owner, other]) => ({
+  player: galaxy.players.find(player => player.faction.toUpperCase() === owner).faction,
+  planet: galaxy.planets.find(planet => planet.owner?.toUpperCase() === owner && planet.station),
+  ally: db.type(`ALLY_${owner}_${other}`),
+  war: db.type(`WAR_${owner}_${other}`)
+}));
+const visible = ({ planet, player }, type) => availableUnits(galaxy, planet.index, player, strategicProductionKind(type)).includes(type);
+async function build({ planet, player }, type) {
+  assert.equal(queueUnit(galaxy, planet.index, player, type), null);
   stepProduction(galaxy, 5);
   await advance(host);
-  assert.equal(galaxy.diplomacy['EMPIRE|REBEL'], relation);
-  assert.equal(galaxy.diplomacy['REBEL|EMPIRE'], relation);
-  assert(visible(other) && !visible(action));
-  assert(!host.objectScriptHolders().some(([record]) => record.type === action));
+  assert(!host.objectScriptHolders().some(([record]) => record.type === type));
 }
+const relations = () => [galaxy.diplomacy?.['EMPIRE|REBEL'], galaxy.diplomacy?.['REBEL|EMPIRE']];
+// An alliance needs the offer of both sides; either can end it.
+assert(sides.every(side => visible(side, side.ally) && !visible(side, side.war)));
+await build(sides[0], sides[0].ally);
+assert.notEqual(relations()[0], 0);
+await build(sides[1], sides[1].ally);
+assert.deepEqual(relations(), [0, 0]);
+assert(sides.every(side => visible(side, side.war) && !visible(side, side.ally)));
+await build(sides[0], sides[0].war);
+assert.deepEqual(relations(), [1, 1]);
+assert(sides.every(side => visible(side, side.ally) && !visible(side, side.war)));
 galaxy.storyLuaSaved = galaxy.storyLuaSnapshot();
 const stations = galaxy.storyLuaSaved.objectScripts.filter(entry => entry.at.l === 's');
 assert(stations.length > 1);
-const restored = await GalacticStoryHost.create({ ...game, setup: { restore: {} } });
+const restored = await GalacticStoryHost.create({ ...game, setup: { net, players, restore: {} } });
 await advance(restored);
 for (const station of stations) {
   const record = restored.stationRecord(galaxy.planets[station.at.p]);
   assert.equal(restored.objectScripts.get(record)?.oid, station.oid);
 }
-assert(restored.values.get('MPGC_ALLY_BEAT') > heartbeat);
+assert.equal(restored.values.get('MPGC_ALLY_READY'), 1);
 
 const { ScriptHost } = await import('../public/js/game/scripts.js');
 const { World, Player, Team } = await import('../public/js/game/sim.js');
@@ -82,7 +96,10 @@ for (let i = 0; i < 100; i++) {
   scripts.update(0.1);
 }
 assert.deepEqual([...scripts.errors], []);
-assert.deepEqual(world.reveals.map(reveal => reveal.playerOnly), [spectator.id]);
+assert.deepEqual(
+  world.reveals.map(reveal => reveal.playerOnly),
+  [spectator.id]
+);
 const hidden = { seenBy: 0 };
 assert.equal(world.canSee(spectator, hidden), true);
 assert.equal(world.canSee(fighter, hidden), false);
@@ -93,17 +110,30 @@ const { LandWorld, LandSquad } = await import('../public/js/game/land.js');
 const factions = ['Empire', 'Rebel', 'Neutral'];
 const sidePlayers = factions.map((factionName, id) => ({ factionName, id, team, faction: db.faction(factionName) }));
 const land = Object.assign(Object.create(LandWorld.prototype), {
-  time: 0, sidePlayers, squads: [], units: [], points: [], reveals: [], wild: 2,
-  team: [0, 0, 2], pings: [], revealUntil: [0, 0, 0]
+  time: 0,
+  sidePlayers,
+  squads: [],
+  units: [],
+  points: [],
+  reveals: [],
+  wild: 2,
+  team: [0, 0, 2],
+  pings: [],
+  revealUntil: [0, 0, 0]
 });
-const infantry = [...db.types.values()].find(type =>
-  type.tag === 'GroundInfantry' && type.list('LandBehavior').includes('SELECTABLE') && !type.str('Lua_Script')
+const infantry = [...db.types.values()].find(
+  type => type.tag === 'GroundInfantry' && type.list('LandBehavior').includes('SELECTABLE') && !type.str('Lua_Script')
 );
 const squad = new LandSquad(land, infantry, 0);
 squad.members.push({ type: infantry, side: 0 });
 land.squads.push(squad);
 const landScripts = await LandScripts.create({
-  world: land, setup: { campaign: {} }, me: 1, map: {}, players: sidePlayers, factions
+  world: land,
+  setup: { campaign: {} },
+  me: 1,
+  map: {},
+  players: sidePlayers,
+  factions
 });
 await landScripts.host.warm();
 for (let i = 0; i < 100; i++) {

@@ -14,6 +14,7 @@ export function rosterUnitIds(campaign) {
   };
   add(campaign?.attacker?.units);
   add(campaign?.defender?.units);
+  for (const ally of campaign?.defender?.allies || []) add(ally.units);
   add(campaign?.defender?.structures);
   add(campaign?.defender?.orbital);
   return ids;

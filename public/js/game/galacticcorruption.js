@@ -7,6 +7,7 @@ import { scheduleHeroRespawn, abilityRespawnTime } from './galacticherorespawn.j
 import { intelligence } from './galacticfog.js';
 import { vigilant } from './galacticslicer.js';
 import { raiseGround } from './invasion.js';
+import { allied } from './galacticrelation.js';
 
 const key = s =>
   String(s || '')
@@ -28,12 +29,6 @@ export const corruptionOf = planet => planet.currentCorruption ?? -1;
 export const corrupted = planet => corruptionOf(planet) !== -1;
 export const beneficiary = g => g.players.find(p => benefits(p.faction));
 const same = (a, b) => key(a) === key(b);
-const allied = (a, b) =>
-  same(a, b) ||
-  !!db
-    .faction(a)
-    ?.list('Allies')
-    .some(n => same(n, b));
 
 export function choicesOf(planetType) {
   const out = [];

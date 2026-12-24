@@ -1,4 +1,3 @@
-import { allied as routeAllied } from './humanroute.js';
 import { db } from '../gamedata.js';
 import { setComponentText } from './componenttext.js';
 import { snapNativeText } from '../nativefont.js';
@@ -8,6 +7,7 @@ import { battleHostile } from './galacticbattles.js';
 import { openDialog } from './dialogs.js';
 import { intelligence, VIS } from './galacticfog.js';
 import { fleetsVisibleAt } from './orbitpanes.js';
+import { allied } from './galacticrelation.js';
 
 const key = x => String(x || '').toUpperCase();
 export const PENDING_SHELLS = ['PENDING_BATTLE_SHELL', 'STORY_PENDING_BATTLE_SHELL'];
@@ -353,12 +353,7 @@ export class PendingBattle {
       .filter(f => f.planet === request.p && !f.leg && key(f.owner) === key(owner))
       .flatMap(f => f.units.filter(u => !u.dead));
     if (request.mode !== 'land') return { units, count: units.length };
-    const friendly = u =>
-      key(u.owner) === key(request.defender) ||
-      !!db
-        .faction(request.defender)
-        ?.list('Allies')
-        .some(n => key(n) === key(u.owner));
+    const friendly = u => allied(request.defender, u.owner);
     const surface = [...planet.garrison, ...(planet.groundStructures || [])].filter(u => !u.dead && friendly(u) === defender);
     const landing = defender ? [] : (request.options.records || []).filter(u => !u.dead);
     const ground = [...surface.filter(u => planet.garrison.includes(u)), ...landing];
@@ -536,7 +531,7 @@ export class PendingBattle {
         const kept = u.station ? result.sides[i].stations.has(u) && result.sides[i].stations.get(u) : result.sides[i].alive.has(u);
         if (kept) continue;
         const owner = u.owner ?? [attacker, defender][i],
-          at = key(owner) === key(me) ? 0 : !routeAllied(owner, me) ? 1 : -1;
+          at = key(owner) === key(me) ? 0 : !allied(owner, me) ? 1 : -1;
         if (at < 0) continue;
         lost[at].set(u.original, (lost[at].get(u.original) || 0) + 1);
         dead[at].push(u.original);
@@ -580,12 +575,7 @@ export class PendingBattle {
     const me = fighting ? local : attacker;
     const { yours, enemy, mine, theirs } = this.losses(outcome, attacker, defender, me);
     const winnerIndex = outcome.result.winner,
-      won =
-        key([attacker, defender][winnerIndex]) === key(me) ||
-        !!db
-          .faction(me)
-          ?.list('Allies')
-          ?.some(n => key(n) === key([attacker, defender][winnerIndex]));
+      won = allied(me, [attacker, defender][winnerIndex]);
     const log = game.galacticLog,
       red = [255, 24, 39];
     const token = (text, ...values) => values.reduce((s, v, i) => s.replace('##' + i, v), text);

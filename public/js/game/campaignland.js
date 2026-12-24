@@ -59,6 +59,10 @@ function rememberVehicles(book, gid, squad) {
   if (previous) book.companies.set(gid, previous.concat(book.companies.get(gid)));
 }
 
+// The forces on the defending side: the planet's owner, and each ally with troops on the planet, who fights beside the
+// owner with an own side of the battle.
+export const defendingForces = campaign => [campaign.defender, ...(campaign.defender.allies || [])];
+
 export function vehicleReserves(world, book, battle) {
   const shooter = world.shooter;
   const reinforce = world.reinforce.bind(world);
@@ -108,13 +112,13 @@ export function vehicleReserves(world, book, battle) {
     if (world.beaten.has(world.team[side]) || world.reinforcementsOff?.has(world.factions[side].toUpperCase())) return;
     const entry = book.waiting.find(record => record.side === side && record.vehicles?.length);
     if (!entry || !shooter.vehicleRoom(side)) return;
-    const location = shooter.points(side).find(point => side === battle.defender.side ||
+    const location = shooter.points(side).find(point => side !== battle.attacker.side ||
       !world.cantReinforce(side, entry.type.name, point.x, point.y));
     if (location) return { entry, location };
   }
 
   function fill() {
-    for (const { side } of [battle.attacker, battle.defender]) {
+    for (const { side } of [battle.attacker, ...defendingForces(battle)]) {
       const drop = nextDrop(side);
       if (drop) deploy(drop.entry, drop.location).catch(error => console.warn('Vehicle deployment failed', error));
     }
@@ -180,7 +184,7 @@ export async function placeLandInvasion(w, map, cb) {
     planetType: db.type(cb.planetType),
     anchors: { ...(entry ? { [a.side]: entry } : {}), ...(defend ? { [d.side]: defend } : {}) },
     contained: new Map(),
-    names: recordNames([...(a.units || []), ...(d.units || []), ...(d.structures || [])])
+    names: recordNames([...(a.units || []), ...defendingForces(cb).flatMap(force => force.units || []), ...(d.structures || [])])
   };
   book.persistent = new Map();
   book.records = [];
@@ -287,18 +291,19 @@ export async function placeLandInvasion(w, map, cb) {
       w.carryBonuses?.(t, null, [], side);
     }
   };
-  for (let i = 0; i < d.units.length; i++) {
-    const r = d.units[i],
+  const garrison = defendingForces(cb).flatMap(force => force.units.map(record => ({ record, side: force.side })));
+  for (let i = 0; i < garrison.length; i++) {
+    const { record: r, side } = garrison[i],
       t = db.type(r.type);
     if (!defend) {
       book.absent.push(r.gid);
       continue;
     }
     if (t && staysInTransport(t)) {
-      stay(r, t, d.side);
+      stay(r, t, side);
       continue;
     }
-    await spawn(r, d.side, savedCompanyMarker(map, r.markerId) || defs[i % defs.length]);
+    await spawn(r, side, savedCompanyMarker(map, r.markerId) || defs[i % defs.length]);
   }
   const preventer = w.units.find(
     u => !u.dead && u.side !== a.side && u.type.behaviors().has('DUMMY_GROUND_STRUCTURE') && u.type.num('Reinforcement_Prevention_Radius', 0) !== 0
@@ -399,7 +404,7 @@ export async function placeLandInvasion(w, map, cb) {
 }
 
 export function restoreSheltered(w, book, cb, saved) {
-  const types = new Map([...(cb.defender?.units || []), ...(cb.attacker?.units || [])].map(r => [r.gid, db.type(r.type)])),
+  const types = new Map([...(cb.defender ? defendingForces(cb).flatMap(force => force.units || []) : []), ...(cb.attacker?.units || [])].map(r => [r.gid, db.type(r.type)])),
     was = book.contained || new Map(),
     now = new Map(saved.filter(([, home]) => home && !home.dead)),
     stale = new Set([...was].filter(([gid, home]) => now.get(gid) !== home).map(([, home]) => home));
@@ -439,7 +444,7 @@ export function invasionWinner(w, book, cb) {
         (squad.forming || squad.arriving || scriptStarting(squad) || squad.members.some(unit => !unit.dead && relevant(unit.type)))
     ) || w.transports.some(transport => transport.side === side && transport.stage === 'land' && !transport.craft.dead);
   if (!present(cb.attacker.side)) return cb.defender.side;
-  if (!present(cb.defender.side)) return cb.attacker.side;
+  if (!defendingForces(cb).some(force => present(force.side))) return cb.attacker.side;
   if (
     db.constants.bool('Land_Base_Destruction_Forces_Retreat') &&
     cb.defender.structures.length &&
@@ -554,7 +559,7 @@ export function landInvasionResult(w, book, cb, winnerSide) {
   const ids = [
     ...reserves,
     ...consolidatedCompanies(deployed, companies, untouched, cb.attacker.side),
-    ...consolidatedCompanies(cb.defender.units, companies, untouched, cb.defender.side)
+    ...defendingForces(cb).flatMap(force => consolidatedCompanies(force.units, companies, untouched, force.side))
   ];
   for (const id of book.absent) if (id.startsWith('s:')) ids.push(id);
   for (const [id, objects] of book.structures)

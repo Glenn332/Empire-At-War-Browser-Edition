@@ -49,7 +49,7 @@ import { battleUnits, battleGid } from './battleunits.js';
 import { orderMove, stepFleets, LOGIC_FPS, baseSpeed, blocks, bribeQuote, pullIn } from './fleets.js';
 import { canBribe } from './galacticbribe.js';
 import { reachableFleetPlanets, transferFleetUnits, dropOverviewUnits, aiPathfinder } from './fleetmanagement.js';
-import { humanReach, allied as routeAllied } from './humanroute.js';
+import { humanReach } from './humanroute.js';
 import { iconCanvasRect, iconAtlas, drawIcon, atlasLayer, tintCanvas } from '../icons.js';
 import { loadHudAssets } from './hud.js';
 import { GalacticBar, loadGalacticHudAssets } from './galactichud.js';
@@ -60,7 +60,7 @@ import { stepCorruption, executeCorruption, choicesOf } from './galacticcorrupti
 import { CorruptionVisuals } from './corruptionvisuals.js';
 import { slotFor, activateSlot, isHero, SLOTS } from './abilityslots.js';
 import { isRaidForce, raidCapable, RAID_SLOT } from './raid.js';
-import { relation, hidden } from './galacticrelation.js';
+import { relation, hidden, allied } from './galacticrelation.js';
 import { orbitPanes } from './orbitpanes.js';
 import { TooltipGate } from './tooltipgate.js';
 import { Pointers } from './pointers.js';
@@ -1184,12 +1184,6 @@ export class GalacticGame {
       b = connectionOwner(g, g.planets[r.b]),
       f = a && db.faction(a);
     const line = this.data.lines.get(String(r.type.str('Visible_Line_Name') || 'Default').toUpperCase()) || this.data.lines.get('DEFAULT');
-    const allied = (owner, viewer) =>
-      owner?.toUpperCase() === viewer?.toUpperCase() ||
-      db
-        .faction(owner)
-        ?.list('Allies')
-        .some(n => n.toUpperCase() === viewer?.toUpperCase());
     const simplified = this.simplifiedFactionColors ?? this.setup.simplifiedFactionColors ?? false;
     let style = routeStyle(a, b, f, db.constants, this.me, simplified, allied);
     if (!line?.sub('Settings_For_Faction').some(n => n.attrs.Name?.toUpperCase() === style.toUpperCase()))
@@ -1789,7 +1783,7 @@ export class GalacticGame {
     for (const p of this.galaxy.planets) {
       const v = intelligence(this.galaxy, p);
       if (p.background || p.destroyed || !v?.discovered || !p.type.bool('Planet_Surface_Accessible', true)) continue;
-      const units = v.groundCount ? p.garrison.filter(u => u.owner === p.owner) : [];
+      const units = v.groundCount ? p.garrison.filter(u => allied(u.owner, p.owner)) : p.garrison.filter(u => u.owner === this.me);
       const target = this.dragFleet?.planet === p.index && canLand(this.galaxy, this.dragFleet, p.index);
       if (!units.length && !target) continue;
       const point = this.overlayPoint(p.pos, 0, this.groundComp.offset[1], ui);
@@ -2005,7 +1999,7 @@ export class GalacticGame {
       }
       if (e.button !== 0 || this.busy) return;
       const ground = this.pickStack(this.lastSurfaceSpots, e.clientX, e.clientY);
-      if (ground && !routeAllied(this.galaxy.planets[ground.p].owner, this.me)) this.audio?.play('GUI_Bad_Sound');
+      if (ground && !allied(this.galaxy.planets[ground.p].owner, this.me)) this.audio?.play('GUI_Bad_Sound');
       else if (ground) {
         this.dragGround = ground.p;
         this.dragReach = reachableFleetPlanets(this.galaxy, ground.p);
@@ -2101,7 +2095,7 @@ export class GalacticGame {
         const click = !!this.stackDown && !this.stackMoved && Math.hypot(e.clientX - this.stackDown.x, e.clientY - this.stackDown.y) <= 12;
         this.stackDown = null;
         const combine = this.fleetCombine !== false,
-          ownSurface = !overRadar && surface && f.planet === surface.p && routeAllied(this.galaxy.planets[surface.p].owner, f.owner),
+          ownSurface = !overRadar && surface && f.planet === surface.p && allied(this.galaxy.planets[surface.p].owner, f.owner),
           sameOrbit = !overRadar && orbit && f.planet === orbit.p && !!orbit.f && orbit.f !== f;
         if (click && !this.inputBlocked('TUTORIAL_CLICK_PLANET')) this.select(f.planet);
         else if (!combine && !special && (ownSurface || sameOrbit)) this.audio?.play('GUI_Bad_Sound');
@@ -3264,6 +3258,7 @@ export class GalacticGame {
       fade: C.num('GMC_Battle_Fade_Time', 0.75)
     };
     if (this.orbitalWanted(this.battle)) this.orbitalForces(this.battle);
+    else if (mode === 'land' && !options.linked) this.battle.allies = this.garrisonAllies(planet, attacker, defender);
     this.select(-1);
     if (this.mpBattles) this.mpBattles.begin(this.battle);
     if (!this.fadeEl) {
@@ -3314,7 +3309,7 @@ export class GalacticGame {
 
   tacticalTreasury(b) {
     const out = {};
-    for (const side of [b.attacker, b.defender]) {
+    for (const side of [b.attacker, b.defender, ...(b.allies || [])]) {
       const player = this.galaxy.players.find(p => p.faction === side);
       if (!player) continue;
       const id = String(side).toUpperCase(),
@@ -3375,7 +3370,14 @@ export class GalacticGame {
         difficulty: this.setup.difficulty || 'medium',
         aiPlayerType: this.battleAIPlayerType(computerFaction)
       };
-    if (!this.net || !(b.humans || []).length) return [human, cpu];
+    // an ally's troops on the planet fight on the defender's team, led by their own player
+    const allies = b.allies || [];
+    if (!this.net || !(b.humans || []).length)
+      return [
+        human,
+        cpu,
+        ...allies.map(faction => ({ ...cpu, team: 1, faction, aiPlayerType: this.battleAIPlayerType(faction) }))
+      ];
     const side = (f, team) =>
       this.isHuman(f)
         ? { human: true, team, auto: true, color: team ? '#e0352b' : '#3686f2', faction: f }
@@ -3388,7 +3390,7 @@ export class GalacticGame {
             aiPlayerType: this.battleAIPlayerType(f),
             faction: f
           };
-    return [side(b.attacker, 0), side(b.defender, 1)];
+    return [side(b.attacker, 0), side(b.defender, 1), ...allies.map(faction => side(faction, 1))];
   }
 
   // Combine an incoming fleet battle with an invasion only when the two sides
@@ -3627,7 +3629,7 @@ export class GalacticGame {
         );
         const lost = gid => gid !== undefined && !alive.has(gid);
         pl.garrison.forEach((u, i) => {
-          if (u.owner === defender && lost(battleGid(gids, u, 'g:' + i))) dead.push([u, defender, attacker]);
+          if ((gids ? u.owner !== attacker : u.owner === defender) && lost(battleGid(gids, u, 'g:' + i))) dead.push([u, u.owner, attacker]);
         });
         pl.groundStructures.forEach((u, i) => {
           if (u.owner === defender && lost(battleGid(gids, u, 's:' + i))) dead.push([u, defender, attacker]);
@@ -3810,7 +3812,7 @@ export class GalacticGame {
       owner = fleet.owner,
       former = pl.owner;
     if (this.over || !canLand(g, fleet, p, { raid: true })) return false;
-    if (former === owner) return landFriendly(g, fleet, p, { records: units, raid: true });
+    if (allied(owner, former)) return landFriendly(g, fleet, p, { records: units, raid: true });
     if (!pl.garrison.length && !pl.groundStructures.length) {
       const ids = invasionForces(g, p, owner)
         .filter(({ gid }) => {
@@ -3838,7 +3840,8 @@ export class GalacticGame {
         return chosen.includes(this.galaxy.fleets[fi].units[ui]);
       });
     if (!troops.length) return false;
-    if (pl.owner !== fleet.owner) {
+    const friendly = allied(fleet.owner, pl.owner);
+    if (!friendly) {
       const records = troops.map(({ gid }) => {
           const [fi, ui] = gid.split(':').map(Number);
           return this.galaxy.fleets[fi].units[ui];
@@ -3851,8 +3854,8 @@ export class GalacticGame {
         return linked === 'linked';
       }
     }
-    if (pl.owner !== fleet.owner && this.story?.invasionBounced?.(pl)) return false;
-    if (pl.owner !== fleet.owner) {
+    if (!friendly && this.story?.invasionBounced?.(pl)) return false;
+    if (!friendly) {
       if (!pl.garrison.length && !pl.groundStructures.length) {
         // An undefended planet changes hands at once, as in the original game: no battle to load and no reload of the
         // galaxy, which would show the loading screen for every capture.
@@ -3879,6 +3882,12 @@ export class GalacticGame {
     return changed;
   }
 
+  // Everyone else with troops on an invaded planet: they defend it beside its owner.
+  garrisonAllies(planet, attacker, defender) {
+    const owners = new Set(planet.garrison.filter(u => !u.dead).map(u => u.owner));
+    return this.galaxy.players.map(p => p.faction).filter(faction => owners.has(faction) && faction !== attacker && faction !== defender);
+  }
+
   landBattleSetup() {
     const g = this.galaxy,
       b = this.battle,
@@ -3894,6 +3903,10 @@ export class GalacticGame {
     delete g.storyFogOff;
     const snap = snapshotGalaxy(g);
     snap.view = this.viewSnap(pl.pos[0], pl.pos[1]);
+    const garrisonOf = owner =>
+      pl.garrison.flatMap((u, i) =>
+        u.owner === owner ? [{ gid: 'g:' + i, nid: u.nid, type: u.type.name, markerId: u.markerId ?? -1, ...unitNameField(u) }] : []
+      );
     return {
       mode: 'land',
       shooter: !!(g.battleModes?.land || g.battleModes?.orbital) && !g.battleModes?.rts,
@@ -3938,9 +3951,8 @@ export class GalacticGame {
         },
         defender: {
           side: myTeam === 0 ? 1 : 0,
-          units: pl.garrison.flatMap((u, i) =>
-            u.owner === b.defender ? [{ gid: 'g:' + i, nid: u.nid, type: u.type.name, markerId: u.markerId ?? -1, ...unitNameField(u) }] : []
-          ),
+          units: garrisonOf(b.defender),
+          ...(b.allies?.length ? { allies: b.allies.map((faction, index) => ({ faction, side: index + 2, units: garrisonOf(faction) })) } : {}),
           tacticalStructures: (pl.tacticalStructures || []).map(u => ({
             type: u.type.name,
             owner: u.owner,
@@ -4743,7 +4755,7 @@ export class GalacticGame {
           if (f.landOn === p) {
             delete f.landOn;
             const planet = this.galaxy.planets[p];
-            if (!this.busy && planet && routeAllied(planet.owner, f.owner) && !blocks(this.galaxy, p, f.owner, f) && there.units.length)
+            if (!this.busy && planet && allied(planet.owner, f.owner) && !blocks(this.galaxy, p, f.owner, f) && there.units.length)
               this.asFaction(f.owner, () => this.land(there, p)); // every machine lands it, not just the owner's
           }
           if (raid) this.raidLanding(raid, p);

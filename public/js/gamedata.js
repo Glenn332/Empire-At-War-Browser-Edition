@@ -196,6 +196,19 @@ export const typeHasProperty = (t, name) =>
       .map(x => x.trim().toUpperCase())
       .filter(Boolean)
   )).has(String(name).trim().toUpperCase());
+// Whether any object type in the loaded data carries a property, so a script's filter text can be told apart from a
+// category or a type name.
+let usedProperties = null;
+export function isPropertyList(names) {
+  if (!usedProperties) {
+    usedProperties = new Set();
+    for (const type of db.types.values()) {
+      typeHasProperty(type, '');
+      for (const name of type._props) usedProperties.add(name);
+    }
+  }
+  return names.length > 0 && names.every(name => usedProperties.has(name.toUpperCase()));
+}
 export function selectionBoxColors(faction) {
   const c = db.constants,
     pick = c.bool('Use_Neutral_UI_Color', false) ? c.str('Neutral_UI_Color') : db.faction(faction || '')?.str('Color'),

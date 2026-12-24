@@ -1,18 +1,13 @@
 import { db } from '../gamedata.js';
 import { carriedCompany, planetAllowsCompany } from './invasion.js';
 import { surfaceReachable } from './galacticpolitics.js';
+import { allied } from './galacticrelation.js';
 
 const key = s =>
   String(s || '')
     .trim()
     .toUpperCase();
 const same = (a, b) => key(a) === key(b);
-const friendly = (a, b) =>
-  same(a, b) ||
-  !!db
-    .faction(a)
-    ?.list('Allies')
-    .some(n => same(n, b));
 const names = tag =>
   String(db.constants.str(tag) || '')
     .split(/[|,\s]+/)
@@ -58,7 +53,7 @@ export function isRaidForce(fleet) {
 export function raidCapable(galaxy, fleet, p) {
   const planet = galaxy.planets[p];
   if (!planet || planet.background || !surfaceReachable(planet) || fleet.planet === p || !isRaidForce(fleet)) return false;
-  if (planet.owner && friendly(fleet.owner, planet.owner)) return false;
+  if (planet.owner && allied(fleet.owner, planet.owner)) return false;
   return fleet.units.every(u => {
     const company = carriedCompany(u);
     return !company || planetAllowsCompany(planet, company);

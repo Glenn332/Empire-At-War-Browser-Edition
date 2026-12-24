@@ -8,6 +8,7 @@ import { canSlice } from './galacticslicer.js';
 import { canBlackMarket } from './blackmarket.js';
 import { canSabotageWith } from './galacticsabotage.js';
 import { canSpy } from './galacticspy.js';
+import { allied } from './galacticrelation.js';
 
 const key = s =>
   String(s || '')
@@ -97,13 +98,6 @@ export const SLOTS = [
   }
 ];
 
-const friendly = (a, b) =>
-  same(a, b) ||
-  !!db
-    .faction(a)
-    ?.list('Allies')
-    .some(n => same(n, b));
-
 function canSiphon(game, actor, planet) {
   const owner = planet.politicalOwner ?? planet.owner,
     main = f => ['REBEL', 'EMPIRE', 'UNDERWORLD'].includes(key(f));
@@ -112,10 +106,7 @@ function canSiphon(game, actor, planet) {
     main(owner) &&
     main(actor.owner) &&
     !same(owner, actor.owner) &&
-    !db
-      .faction(actor.owner)
-      ?.list('Allies')
-      .some(n => same(n, owner)) &&
+    !allied(actor.owner, owner) &&
     !planet.destroyed &&
     !(planet.creditSiphonOwner && planet.creditSiphonOwner !== -1)
   );

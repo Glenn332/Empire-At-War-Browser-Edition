@@ -6,6 +6,7 @@ import { parseXML } from '../xml.js';
 import { adjustCredits } from './galacticeconomy.js';
 import { scheduleHeroRespawn } from './galacticherorespawn.js';
 import { techFactor } from './planetabilities.js';
+import { allied } from './galacticrelation.js';
 
 const key = s =>
   String(s || '')
@@ -144,10 +145,7 @@ export function canBlackMarket(game, actor, planet) {
     (planet.currentCorruption ?? -1) === 6 &&
     !!db.faction(planet.owner)?.bool('Is_Playable') &&
     key(seller) !== key(actor.owner) &&
-    !db
-      .faction(actor.owner)
-      ?.list('Allies')
-      .some(n => key(n) === key(seller))
+    !allied(actor.owner, seller)
   );
 }
 
@@ -162,10 +160,7 @@ export function activateBlackMarket(game, actor, planet, ability) {
     !db.faction(planet.owner)?.bool('Is_Playable') ||
     !items ||
     key(seller) === key(owner) ||
-    db
-      .faction(owner)
-      ?.list('Allies')
-      .some(n => key(n) === key(seller))
+    allied(owner, seller)
   )
     return false;
   const respawn = rollRespawn(g, player, ability),

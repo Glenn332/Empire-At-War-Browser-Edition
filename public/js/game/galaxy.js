@@ -4,7 +4,7 @@ import { parseXML } from '../xml.js';
 import { advisorHintFlags } from './advisorhints.js';
 import { retreatDisabledList, setRetreatDisabledList } from './retreat.js';
 import { strategicStealth } from './galacticfog.js';
-import { setDiplomacy } from './galacticrelation.js';
+import { setDiplomacy, allied } from './galacticrelation.js';
 import { overrideState } from './abilityoverride.js';
 import { unlockBelowTech } from './galacticproduction.js';
 import { presenceController, stationaryFleetsByPlanet, surfaceReachable } from './galacticpolitics.js';
@@ -124,7 +124,7 @@ export function placeStartingForce(p, owner, type, fleets, depth = 0, seen = new
       f =>
         f.planet === planetIndexOf(p) &&
         !f.leg &&
-        !startAllied(f.owner, owner) &&
+        !allied(f.owner, owner) &&
         f.units.some(u => !u.dead && !strategicStealth(u, f.owner))
     );
     const orbit = units.some(u => u.bool('Always_Spawn_In_Orbit')) && (strategicStealth({ type }) || !hostile);
@@ -165,13 +165,6 @@ export function replaceFirstFleet(g, p) {
   g.fleets.push(moving);
   return moving;
 }
-const startAllied = (a, b) =>
-  String(a || '').toUpperCase() === String(b || '').toUpperCase() ||
-  !!db
-    .faction(a)
-    ?.list('Allies')
-    .some(n => n.toUpperCase() === String(b || '').toUpperCase());
-
 export function startingGalaxy(data, campaign) {
   setDiplomacy(null);
   const c = campaign;

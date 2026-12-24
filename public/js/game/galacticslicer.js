@@ -4,6 +4,7 @@ import { db } from '../gamedata.js';
 import { adjustCredits } from './galacticeconomy.js';
 import { scheduleHeroRespawn } from './galacticherorespawn.js';
 import { setTechLevel, groundLevel, raiseTech, engineRoll } from './galacticproduction.js';
+import { allied } from './galacticrelation.js';
 
 const key = s =>
   String(s || '')
@@ -11,12 +12,6 @@ const key = s =>
     .toUpperCase();
 const same = (a, b) => key(a) === key(b);
 const main = f => ['REBEL', 'EMPIRE', 'UNDERWORLD'].includes(key(f));
-const allied = (a, b) =>
-  same(a, b) ||
-  !!db
-    .faction(a)
-    ?.list('Allies')
-    .some(n => same(n, b));
 
 export function curve(
   text,
