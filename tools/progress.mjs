@@ -1006,6 +1006,11 @@ const GROUPS = [
         'Our own extension. A space mode of a mod with Direct_Control can name a script that draws its own HUD while a player flies a craft, in the cockpit and from behind. The HUD of the game makes room, apart from the parts the script keeps, and comes back if the script has an error. A battle script hands it texts and numbers with HUD.Set_Value, also to players who joined. It can keep a map of the battle in the corner. Without such a mode nothing of it is loaded, so Battlefront keeps its HUD. In a cockpit without a HUD of its own, power, abilities and countermeasures are two small lines under the reticle.'
       ],
       [
+        'A ground HUD from mods',
+        P,
+        'Our own extension. A land mode of a mod with Direct_Control can name a script (Ground_HUD) that draws its own crosshair and HUD while a player is on foot or drives. The HUD of the game makes room, apart from the parts the script keeps, and comes back if the script has an error. Without such a mode nothing of it is loaded, so Battlefront keeps its HUD. Open: not played in a vehicle, through a scope or in multiplayer.'
+      ],
+      [
         'Ways of flying from mods',
         P,
         'Our own extension. A space mode of a mod with Direct_Control can ask for guns that overheat, a charged shot for craft without missiles, wing orders with three formations and spacings, ships that repair and rearm the pilots near them, a ride through hyperspace, scenes with bars and a title, a longer ending, a deploy screen drawn by its own Lua, a number of missiles for each craft, and keys and controller buttons of its own. It can take away the power split and countermeasures. Its HUD gets to know of ion hits, hard turns and new contacts. All of it is off until a mod asks, so Battlefront plays as before. The host decides damage, repairs and scenes in multiplayer.'

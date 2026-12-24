@@ -45,7 +45,7 @@ function callbacks() {
 
 function objects() {
   return docs.OBJECTS.map(object => {
-    const node = block('lua-' + (object.id || object.name), object.name, paragraph(object.intro), entries(object.rows, object.name + '.'));
+    const node = block('lua-' + (object.id || object.name), object.title || object.name, paragraph(object.intro), entries(object.rows, object.name + '.'));
     if (object.needs) node.firstChild.append(' ', made('span', 'needs', 'needs ' + object.needs));
     if (object.fields) node.append(made('h4', '', object.fields.title), entries(object.fields.rows));
     return node;

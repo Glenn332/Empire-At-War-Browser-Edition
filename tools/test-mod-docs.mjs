@@ -55,10 +55,16 @@ same(view.rows.map(nameOf), functionsOf(new FlightHud({}, 'NONE', await loadFeng
 same(deployScreen.rows.map(nameOf), functionsOf(DeployScreen.prototype.object.call({ shooter: {} })), 'Deploy_Screen');
 same(scoreScreen.rows.map(nameOf), functionsOf(ScoreScreen.prototype.object.call({ shooter: {} })), 'Score_Screen');
 same(view.fields.rows.flatMap(([names]) => names.split(', ')), FLIGHT_PARTS, 'the parts of the HUD');
+const { GroundHud, GROUND_PARTS } = await import('../public/js/game/groundhud.js');
+const { soldierObject } = await import('../public/js/game/groundsight.js');
+const [soldier, landView] = ['Soldier', 'View-on-land'].map(id => docs.OBJECTS.find(object => (object.id || object.name) === id));
+same(soldier.rows.map(nameOf), functionsOf(soldierObject({})), 'Soldier');
+same(landView.rows.map(nameOf), functionsOf(new GroundHud({}, 'NONE', await loadFengari(), new Map()).view), 'View on land');
+same(landView.fields.rows.flatMap(([names]) => names.split(', ')), GROUND_PARTS, 'the parts of the HUD on land');
 const { BattleMusic } = await import('../public/js/game/battlemusic.js');
 const music = docs.OBJECTS.find(object => object.name === 'Music');
 same(music.rows.map(nameOf), functionsOf(BattleMusic.prototype.object.call({})), 'Music');
-for (const object of docs.OBJECTS.filter(object => ![music, galaxyObject, typesObject, deployment, descriptions, flight, pen, view, deployScreen, scoreScreen].includes(object))) {
+for (const object of docs.OBJECTS.filter(object => ![music, galaxyObject, typesObject, deployment, descriptions, flight, pen, view, soldier, landView, deployScreen, scoreScreen].includes(object))) {
   const real = objectsWith(TAG_OF[object.needs])[object.name];
   assert(real, `${object.name} is there with ${object.needs || 'every mode'}`);
   assert(!object.needs || object.id || !objectsWith({})[object.name], `${object.name} needs ${object.needs}`);
@@ -88,7 +94,7 @@ for (const row of docs.PLANET_FUNCTIONS) assert(planetPart.includes(`${nameOf(ro
 const callers = ['modehost.js', 'battleeditor.js', 'groundcommand.js', 'spacefleet.js', 'galaxyscripts.js', 'galacticstory.js', 'galactic.js', 'deployment.js', 'descriptionhost.js', 'menus.js'].map(source).join('\n');
 same(
   docs.CALLBACKS.flatMap(group => group.rows.map(nameOf)),
-  ['Definitions', 'Draw_Screen', ...found(source('battlemusic.js'), /call\('(\w+)'/g), ...found(source('flighthud.js') + source('deployscreen.js') + source('scorescreen.js'), /'(Draw_\w+)'/g), ...found(source('deployscreen.js') + source('pagecanvas.js'), /'(On_[A-Z]\w+)'/g), ...found(callers, /'(On_[A-Z]\w+)'/g)],
+  ['Definitions', 'Draw_Screen', ...found(source('battlemusic.js'), /call\('(\w+)'/g), ...found(source('scripthud.js') + source('flighthud.js') + source('deployscreen.js') + source('scorescreen.js'), /'(Draw_\w+)'/g), ...found(source('deployscreen.js') + source('pagecanvas.js'), /'(On_[A-Z]\w+)'/g), ...found(callers, /'(On_[A-Z]\w+)'/g)],
   'the callbacks'
 );
 

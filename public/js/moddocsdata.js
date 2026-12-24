@@ -143,6 +143,7 @@ export const TAGS = [
       ['<Briefings>', 'With `<Direct_Control>` in space: what the loading screen says. Each `<Title When="...">` and `<Briefing When="...">` holds a text. The first title and one of the texts that fit are shown. `When="Target=1 Team=2 | Target=2"` names values of settings and the player\'s team, 1 or 2; `|` separates lists of which one has to fit. `<Side Factions="EMPIRE" Word="Imperial" />` gives the word for a side, with a `Marker` only in the game that has that type. In a text `{own}` and `{enemy}` are those words, `{an enemy}` has its article, `{near}` is "near Kuat" or "in deep space", `{on}` is "on Kuat" or "on the planet below" and `{place}` the planet or the map. `{Own}` starts a sentence.'],
       ['<Cockpits>', 'With `<Direct_Control>` in space: the file with the cockpits players can fly from, from `Data/XML/Cockpits` and without `.xml`. See Cockpits.'],
       ['<Flight_HUD>', 'With `<Direct_Control>` in space: the script that draws your own HUD while a player flies a craft, from `Data/Scripts` and without `.lua`: `Flight_HUD/My_HUD`. See A HUD of your own.'],
+      ['<Ground_HUD>', 'With `<Direct_Control>` on land: the script that draws your own HUD while a player fights on foot or in a vehicle, from `Data/Scripts` and without `.lua`: `Ground_HUD/My_HUD`. See A HUD of your own on land.'],
       ['<Deploy_Screen>', 'With `<Direct_Control>` in space: the script that draws your own screen where a player chooses a craft, from `Data/Scripts` and without `.lua`: `Deploy_Screen/My_Hangar`. See A deploy screen of your own.'],
       ['<Score_Screen Countdown="20" Vary="Target">', 'With `<Direct_Control>` in space: the script that draws your own scoreboard and the choice of the next map, from `Data/Scripts` and without `.lua`: `Score_Screen/My_Scores`. `Countdown` is how many seconds players have to choose, 20 when left out. `Vary` names a number setting of your mode that each map on offer gets another value of, from 1 up. See A scoreboard of your own.'],
       ['<Battle_Effects>', 'With `<Direct_Control>` in space: explosions, shots, engine glow and other effects of your own. See Effects and music of your own.'],
@@ -842,6 +843,70 @@ export const OBJECTS = [
         ['Map', 'The map of the battle in the corner at the bottom left, in the look of the faction. It is not over a scene or while the HUD is hidden.'],
         ['Hurt, Results, Kill_Feed, Warnings', 'Where hits came from, points, losses and warnings.'],
         ['Reinforcements, Announcements, Controls', 'Reinforcements on their way, announcements, and the list of controls.'],
+        ['Mode_Texts, Mode_Markers', 'The texts and bars of your battle script, and its marks.']
+      ]
+    }
+  },
+  {
+    name: 'Soldier',
+    needs: 'Ground_HUD',
+    intro: 'What a HUD of your own on land knows about its player, on foot or in a vehicle.',
+    rows: [
+      ['Get_State()', 'A table with how the player is doing. See below.'],
+      ['Get_Contacts(range)', 'Who the radar shows, up to 900 away, as seen from above: `Ahead` and `Right` of the player, `Kind` ("Soldier", "Vehicle", "Aircraft" or "Structure"), `Is_Enemy` and `Is_Wild` for animals and natives.']
+    ],
+    fields: {
+      title: 'What Soldier.Get_State tells',
+      rows: [
+        ['Name, Type, Side', 'The name of the unit on the screen, its type and its faction.'],
+        ['Health, Shield, Has_Shield', 'Shares from 0 to 1, and whether it has a shield. `Health_Points` is the health as a number.'],
+        ['Is_Hero, Is_Healing, Is_Crouching', 'Whether the player is a hero, is being healed or crouches.'],
+        ['Weapon', 'The weapon in hand: `Name`, `Is_Ready` and `Kind`. "Heat" also has `Heat` from 0 to 1 and `Is_Overheated`. "Rounds" has `Rounds`, `Most_Rounds` and `Reload_Left` in seconds. The third kind is "Melee". With grenades there are `Grenades` and `Most_Grenades`.'],
+        ['Vehicle', 'Nil on foot. Otherwise `Name`, `Type`, `Health`, `Shield`, `Has_Shield`, `Is_Gunner`, `Is_Aircraft`, `Is_Boosting`, `Speed` in km/h, `Height` in metres for aircraft, `Ready` (how far its gun is loaded, 0 to 1), `Shots`, `Most_Shots` and `Warning`, a text such as "MISSILE INCOMING".'],
+        ['Kills, Deaths, Score', 'What the player did so far.'],
+        ['Reinforcements, Credits', 'What the side has left. A battle has one of the two.'],
+        ['Heading, Time', 'Where the player looks, in radians, and the seconds of the battle.']
+      ]
+    }
+  },
+  {
+    name: 'View',
+    id: 'View-on-land',
+    title: 'View on land',
+    needs: 'Ground_HUD',
+    intro: 'What the player sees, for a HUD of your own on land. Places are written as for a HUD in space: `X` and `Y` in points of the screen, `On_Screen`, `Is_Ahead`, and `Toward_X` and `Toward_Y`. Distances are those of the map; the HUD of the game shows an eighth of them as metres.',
+    rows: [
+      ['Keep_Part(part, on)', 'Keeps a part of the HUD of the game, or with `false` leaves it out again. All are left out at first. See below.'],
+      ['Get_Aim()', 'The crosshair: `X` and `Y`, `Spread`, how many points beside it a shot can go, `On` ("Enemy", "Friend" or nil), `Is_Zoomed`, `Is_Scoped` while the player looks through a scope, and `Has_Pad` with a controller.'],
+      ['Get_Units(range)', 'Who the player can see on the screen, up to 80 and the nearest first: `X` and `Y` above the head, `Distance`, `Name`, `Kind`, `Is_Enemy`, `Is_Target`, `Health`, `Shield`, `Has_Shield`, and `Pilot`, the name of a player. It reaches as far as the marks of the game do.'],
+      ['Get_Target()', 'Who the crosshair is on or was a moment ago, or nil: a place with `Distance`, `Reach` to each side on the screen, `Name`, `Kind`, `Is_Enemy`, `Health`, `Shield` and `Has_Shield`.'],
+      ['Get_Lock()', 'The vehicle a rocket launcher locks on to, or nil: a place with `Distance`, `Reach`, `Share` from 0 to 1 and `Is_Locked`.'],
+      ['Get_Points()', 'The points to capture: places with `Distance`, `Letter`, `Owner` and `Taken_By` ("Friend", "Enemy" or nil), `Progress` from 0 to 1, `Is_Fought_Over`, and `Is_Inside` when the player is there.'],
+      ['Get_Markers()', 'The marks of your battle script (`HUD.Marker`): places with `Distance`, `Reach`, `Text`, `Color` and `Is_Edge`.'],
+      ['Get_Value(name)', 'A value your battle script gave with `HUD.Set_Value`, or nil.'],
+      ['Get_Setting(name)', 'The value of one of your settings. A personal one is as this player has it now.'],
+      ['Get_Hurts()', 'The last hits on the player: `Age` in seconds, and `Toward_X` and `Toward_Y`, the way they came from as seen from above, with up for ahead.'],
+      ['Get_Hits()', 'The last hit of the player, as a list of one or none: `Age`, `Is_Kill` and `Is_Head`.'],
+      ['Get_Results()', 'The points the player just got: `Text`, `Is_Kill` and `Age`.'],
+      ['Get_Feed()', 'Who fell near the player: `Killer`, `Killer_Is_Enemy`, `Victim`, `Victim_Is_Enemy`, `Is_Own` and `Age`.'],
+      ['Get_News()', 'The announcements: `Text`, `Tone` and `Age`.'],
+      ['Get_Hint()', 'What the player can do here, such as "E: get in AT-ST", or nil.'],
+      ['Get_Message()', 'The short message to the player, or nil.'],
+      ['Get_Abilities()', 'Up to three abilities: `Name`, `Kind`, `Key`, `Is_Active` and `Wait` in seconds.'],
+      ['Get_Key(action)', 'The key a player has for one of the key settings, such as `"SHOOTER_GRENADE"`, or nil.'],
+      ['Play_Sound(name)', 'Plays a sound of the game or your mod for this player alone.']
+    ],
+    fields: {
+      title: 'The parts of View.Keep_Part on land',
+      rows: [
+        ['Reticle', 'The crosshair and the marks of a hit. For a crosshair of your own, leave it out and draw yours at `View.Get_Aim()`.'],
+        ['Scope', 'The dark edge and the lines of a scope. Without it the view still zooms in.'],
+        ['Aim_Aids', 'The arcs of grenades and artillery, and the brackets of a rocket lock.'],
+        ['Marks', 'The marks on friends, players and the points to capture.'],
+        ['Status, Weapon, Vehicle, Abilities', 'The panels of the player, the weapon, the vehicle and the abilities.'],
+        ['Radar, Compass, Target, Capture', 'The radar, the compass, the panel of the target and the bar of the point the player is at.'],
+        ['Hurt, Damage, Results, Kill_Feed', 'Where hits came from, the numbers of damage done, points and losses.'],
+        ['Reinforcements, Announcements, Hints, Controls', 'What each side has left, announcements, what the player can do here and the key for the list of controls.'],
         ['Mode_Texts, Mode_Markers', 'The texts and bars of your battle script, and its marks.']
       ]
     }
@@ -1837,6 +1902,35 @@ function Draw_Panels(Pen)
 	if wave then
 		Pen.Write("Wave " .. wave, 0, -16, 16)
 	end
+end`
+  },
+  'ground-hud': {
+    title: 'Data/Scripts/Ground_HUD/My_HUD.lua',
+    code: `View.Keep_Part("Marks")
+View.Keep_Part("Aim_Aids")
+View.Keep_Part("Scope")
+View.Keep_Part("Hints")
+
+function Draw_HUD(Pen)
+	local aim = View.Get_Aim()
+	if aim.Is_Scoped then
+		return
+	end
+	local gap = math.max(6, aim.Spread)
+	Pen.Set_Color(aim.On == "Enemy" and "#ff5544" or "#ffb02e")
+	Pen.Set_Line_Width(2)
+	Pen.Draw_Circle(aim.X, aim.Y, gap)
+	Pen.Fill_Circle(aim.X, aim.Y, 1.5)
+end
+
+function Draw_Panels(Pen)
+	local state = Soldier.Get_State()
+	Pen.Move(24, Pen.Get_Height() - 80)
+	Pen.Set_Color("rgba(0, 0, 0, 0.6)")
+	Pen.Fill_Box(0, 0, 240, 56)
+	Pen.Set_Color("#ffb02e")
+	Pen.Write(state.Name, 12, 18, 16, "left", 216)
+	Pen.Fill_Box(12, 36, 216 * (state.Vehicle or state).Health, 8)
 end`
   },
   'battle-effects': {
