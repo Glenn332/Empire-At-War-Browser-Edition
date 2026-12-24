@@ -106,6 +106,20 @@ export class GalacticBar extends CommandBar {
       node.classList.toggle('htop', !!m && m.origin.y >= y);
     }
   }
+  // Whether a screen point is on the bar: its solid art, or a build or queue slot. An empty slot has no button, and the
+  // art can be see-through there.
+  onBar(cx, cy) {
+    if (this.solidAt(cx, cy)) return true;
+    const S = this.solid,
+      r = this.plate.getBoundingClientRect();
+    if (!S || !r.width) return false;
+    const x = ((cx - r.left) / r.width) * S.plateW,
+      y = S.H - ((cy - r.top) / r.height) * S.plateH;
+    return [...this.slots, ...this.queueSlots].some(b => {
+      const s = this.rect(b.dataset.control);
+      return !!s && x >= s.x && x < s.x + s.w && y >= s.y && y < s.y + s.h;
+    });
+  }
   refreshLanguage() {
     for (const node of this.root.querySelectorAll('[data-control]')) {
       const id = this.comp(node.dataset.control)?.val('Tooltip_Text').trim().split(/\s+/)[0];
