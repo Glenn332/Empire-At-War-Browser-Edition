@@ -9,6 +9,8 @@ const key = s =>
     .toUpperCase();
 export const STORY_SAVE_VERSION = 1;
 
+const modScript = (host, id) => (host.mods)?.running.find(inst => inst.mode.id === id);
+
 export function installPersistence(host) {
   const persist = (host.persist = new LuaPersist(host.vm));
   persist.checkCode = () => joinedGame(host.game?.setup);
@@ -21,11 +23,19 @@ export function installPersistence(host) {
     return o ? o.kind + ':' + o.i : undefined;
   };
   persist.hooks.boundTable = name => {
-    const [kind, i] = name.split(':'),
-      inst =
-        kind === 'oenv' || kind === 'oloaded'
-          ? [...(host.objectScripts?.values() || [])].find(o => o && o.oid === +i)
-          : host.instances[+i];
+    const colon = name.indexOf(':'),
+      kind = name.slice(0, colon),
+      i = name.slice(colon + 1);
+    if (kind === 'menv' || kind === 'mloaded') {
+      const script = modScript(host, i);
+      if (script?.env == null) return null;
+      const env = persist.refValue(script.env).value;
+      return kind === 'menv' ? env : host.vm.envInfo.get(env)?.loaded;
+    }
+    const inst =
+      kind === 'oenv' || kind === 'oloaded'
+        ? [...(host.objectScripts?.values() || [])].find(o => o && o.oid === +i)
+        : host.instances[+i];
     if (kind === 'oenv' || kind === 'oloaded') {
       if (!inst || inst.env == null) return null;
       const env = persist.refValue(inst.env).value;
@@ -106,6 +116,7 @@ export function locate(host, record) {
 }
 
 function describeObject(host, o) {
+  if (o.__inst?.mode) return { k: 'mod', i: o.__inst.mode.id, w: o.__hostName };
   if (o.__inst) return o.__inst.oid !== undefined && !host.instances.includes(o.__inst) ? { k: 'oinst', i: o.__inst.oid, w: o.__hostName } : { k: 'inst', i: host.instances.indexOf(o.__inst), w: o.__hostName };
   if (o.__plotRef) return { k: 'plot', n: o.__plotRef.name, o: o.__plotRef.owner };
   if (o.__eventRef) return { k: 'ev', n: o.__eventRef.plot.name, o: o.__eventRef.plot.owner, e: o.__eventRef.name };
@@ -134,7 +145,7 @@ function describeObject(host, o) {
       to: o.__moveBlock.to,
       born: o.__moveBlock.born
     };
-  if (o.__type) return { k: 'ty', n: o.__type.name };
+  if (o.__type) return { k: db.hardpoint(o.__type.name) === o.__type ? 'hp' : 'ty', n: o.__type.name };
   if (o.__faction !== undefined) return { k: 'pc', n: o.__faction };
   if (o.__pos) return { k: 'ps', x: o.x, y: o.y, z: o.z };
   if (o.__dist) {
@@ -219,6 +230,8 @@ function resolveObject(host, d) {
   switch (d.k) {
     case 'inst':
       return host.instances[d.i]?.hostValues?.[d.w];
+    case 'mod':
+      return modScript(host, d.i)?.hostValues?.[d.w];
     case 'oinst':
       return [...(host.objectScripts?.values() || [])].find(o => o && o.oid === d.i)?.hostValues?.[d.w];
     case 'plot':
@@ -234,6 +247,8 @@ function resolveObject(host, d) {
       return host.planet(g.planets[d.i]);
     case 'ty':
       return host.type(db.type(d.n));
+    case 'hp':
+      return host.type(db.hardpoint(d.n));
     case 'pc':
       return host.player(d.n);
     case 'ps':
@@ -275,6 +290,66 @@ function resolveObject(host, d) {
   return undefined;
 }
 
+// One script with all it keeps, written into a save session, and the way back.
+export function writeInstance(s, persist, inst) {
+  const th = t =>
+    t && {
+      co: s.enc({ type: 8, value: t.co }),
+      started: !!t.started,
+      id: t.id ?? null,
+      arg: s.js(t.arg),
+      values: t.values ? s.js(t.values) : null
+    };
+  return {
+    name: inst.name,
+    key: inst.key,
+    scoring: !!inst.scoring,
+    state: inst.state,
+    next: inst.next,
+    exit: !!inst.exit,
+    initialized: !!inst.initialized,
+    starts: inst.starts,
+    rate: inst.rate ?? null,
+    tags: inst.tags.slice(),
+    history: inst.history.slice(),
+    needs: inst.needs.slice(),
+    initialCallbacks: s.js(inst.initialCallbacks ?? null),
+    plot: inst.plot ? { name: inst.plot.name, owner: inst.plot.owner } : null,
+    ...(inst.side ? { side: inst.side } : {}),
+    params: s.js(inst.params),
+    values: s.js(inst.values),
+    env: inst.env == null ? null : s.enc(persist.refValue(inst.env)),
+    thread: th(inst.thread),
+    threads: inst.threads.map(th),
+    events: inst.events.map(e => ({ fn: s.js(e.fn ?? null), params: s.js(e.params), release: !!e.release }))
+  };
+}
+
+export function fillInstance(persist, restored, si, inst) {
+  inst.initialCallbacks = restored.js(si.initialCallbacks) || undefined;
+  inst.params = restored.js(si.params);
+  inst.values = restored.js(si.values);
+  const thread = t => {
+    if (!t) return null;
+    const tv = restored.value(t.co);
+    return {
+      co: tv.value,
+      ref: persist.newRef(tv),
+      started: t.started,
+      ...(t.id !== null ? { id: t.id } : {}),
+      arg: restored.js(t.arg),
+      ...(t.values ? { values: restored.js(t.values) } : {})
+    };
+  };
+  inst.thread = thread(si.thread);
+  inst.threads = si.threads.map(thread);
+  inst.events = si.events.map(e => ({
+    ...(restored.js(e.fn) ? { fn: restored.js(e.fn) } : {}),
+    params: restored.js(e.params),
+    ...(e.release ? { release: true } : {})
+  }));
+}
+
 export function saveStory(host) {
   const vm = host.vm,
     persist = host.persist;
@@ -299,39 +374,7 @@ function saveStoryPlaced(host) {
 function writeStory(host, objects) {
   const persist = host.persist;
   const s = persist.begin();
-  const planInst = inst => {
-    const th = t =>
-      t && {
-        co: s.enc({ type: 8, value: t.co }),
-        started: !!t.started,
-        id: t.id ?? null,
-        arg: s.js(t.arg),
-        values: t.values ? s.js(t.values) : null
-      };
-    return {
-      name: inst.name,
-      key: inst.key,
-      scoring: !!inst.scoring,
-      state: inst.state,
-      next: inst.next,
-      exit: !!inst.exit,
-      initialized: !!inst.initialized,
-      starts: inst.starts,
-      rate: inst.rate ?? null,
-      tags: inst.tags.slice(),
-      history: inst.history.slice(),
-      needs: inst.needs.slice(),
-      initialCallbacks: s.js(inst.initialCallbacks ?? null),
-      plot: inst.plot ? { name: inst.plot.name, owner: inst.plot.owner } : null,
-      ...(inst.side ? { side: inst.side } : {}),
-      params: s.js(inst.params),
-      values: s.js(inst.values),
-      env: inst.env == null ? null : s.enc(persist.refValue(inst.env)),
-      thread: th(inst.thread),
-      threads: inst.threads.map(th),
-      events: inst.events.map(e => ({ fn: s.js(e.fn ?? null), params: s.js(e.params), release: !!e.release }))
-    };
-  };
+  const planInst = inst => writeInstance(s, persist, inst);
   const out = {
     v: STORY_SAVE_VERSION,
     time: host.time,
@@ -393,6 +436,7 @@ function writeStory(host, objects) {
     objectScripts: objects.map(([at, inst]) => (inst ? { at, oid: inst.oid, ...planInst(inst) } : { at, none: 1 }))
   };
   out.lua = s.end();
+  if (host.mods) out.mods = host.mods.save();
   return out;
 }
 
@@ -483,30 +527,7 @@ export async function restoreStory(host, data) {
     objects.push([so, inst]);
   }
   const restored = persist.restore(data.lua);
-  const fill = (si, inst) => {
-    inst.initialCallbacks = restored.js(si.initialCallbacks) || undefined;
-    inst.params = restored.js(si.params);
-    inst.values = restored.js(si.values);
-    const thread = t => {
-      if (!t) return null;
-      const tv = restored.value(t.co);
-      return {
-        co: tv.value,
-        ref: persist.newRef(tv),
-        started: t.started,
-        ...(t.id !== null ? { id: t.id } : {}),
-        arg: restored.js(t.arg),
-        ...(t.values ? { values: restored.js(t.values) } : {})
-      };
-    };
-    inst.thread = thread(si.thread);
-    inst.threads = si.threads.map(thread);
-    inst.events = si.events.map(e => ({
-      ...(restored.js(e.fn) ? { fn: restored.js(e.fn) } : {}),
-      params: restored.js(e.params),
-      ...(e.release ? { release: true } : {})
-    }));
-  };
+  const fill = (si, inst) => fillInstance(persist, restored, si, inst);
   data.instances.forEach((si, i) => fill(si, host.instances[i]));
   for (const [so, inst] of objects) fill(so, inst);
   for (const [holder, lost] of orphans) {

@@ -1,6 +1,7 @@
 import { encyclopediaHeader, encyclopediaLines, classColumns } from './encyclopedialayout.js';
 export { encyclopediaLines };
 import { db } from '../gamedata.js';
+import { describeType, linesBelow, loadDescriptions } from './descriptions.js';
 import { fontFamily } from '../fonts.js';
 import { componentFont, loadComponentFont, paintNativeText } from '../nativefont.js';
 import { iconUrl, iconCanvasRect, iconAtlas, drawIcon } from '../icons.js';
@@ -21,9 +22,13 @@ const pair = (c, k, fallback) =>
 const token = (c, k) => c?.val(k).trim().split(/\s+/)[0] || '';
 const color = a => `rgba(${a.slice(0, 3).join(',')},${(a[3] ?? 255) / 255})`;
 
+const ABOUT_TINT = [255, 215, 56, 255];
+
 export class GalacticEncyclopedia {
   constructor(game, data, prefix = 'ENCYCLOPEDIA_') {
     this.game = game;
+    loadDescriptions();
+    this.about = [];
     this.comps = data.comps;
     this.prefix = prefix;
     this.rows = [];
@@ -117,7 +122,8 @@ export class GalacticEncyclopedia {
       }
     );
   }
-  async showType(type, droid = true, cost) {
+  // `about` are lines on the unit that is pointed at, above the description of its type
+  async showType(type, droid = true, cost, about = []) {
     // A type with no name text and no description has nothing to show (mods hide helper objects this way, such as the
     // Thrawns Revenge popup activator), so no popup instead of one titled with the internal type name.
     if (!type.str('Text_ID').trim() && !type.list('Encyclopedia_Text').some(id => id.trim())) {
@@ -125,6 +131,7 @@ export class GalacticEncyclopedia {
       return;
     }
     this.type = type;
+    this.about = about;
     const generation = ++this.generation,
       abilities = encyclopediaAbilityIcons(type);
     await this.warm([
@@ -179,7 +186,12 @@ export class GalacticEncyclopedia {
       }
     }
     items.push(this.image('e_line.tga', width / 2 - padding, 0, { end: true }));
-    for (const id of [...type.list('Encyclopedia_Text'), ...type.list('Hero_Ability')]) items.push(...this.text(db.t(id)));
+    for (const line of about) items.push(...this.text(line, 'ENCYCLOPEDIA_TEXT', { tint: ABOUT_TINT }));
+    const tech = this.game.galaxy?.players.find(player => player.faction === this.game.me)?.tech,
+      described = describeType(type, tech) || type.list('Encyclopedia_Text').map(id => db.t(id)),
+      below = linesBelow(type, tech);
+    if (described.length && below.length) below.unshift(' ');
+    for (const line of [...described, ...below, ...type.list('Hero_Ability').map(id => db.t(id))]) items.push(...this.text(line));
     const groups = [type.list('Encyclopedia_Good_Against'), type.list('Encyclopedia_Vulnerable_To')];
     if (groups.some(g => g.length)) {
       items.push(this.image('e_line2.tga', Math.trunc(width / 2 - padding) - padding, 0, { end: true }));
@@ -505,7 +517,7 @@ export class GalacticEncyclopedia {
   async refreshLanguage() {
     if (!this.linkedRoot.hidden || this.linkedBuilding) await this.paintLinked(++this.linkedGeneration);
     if (this.root.hidden) return;
-    if (this.type) await this.showType(this.type, this.droid);
+    if (this.type) await this.showType(this.type, this.droid, undefined, this.about);
     else this.paint();
   }
   linked(text, x, y) {

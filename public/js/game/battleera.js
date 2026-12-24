@@ -10,7 +10,7 @@ export function battleEra(value) {
 export function eraSelector(className, value, change, placement = null) {
   const select = document.createElement('select');
   select.className = className;
-  const label = placement === 'sandbox' ? 'Unit era' : placement === 'instant' ? 'Add ships' : 'Battle era';
+  const label = placement === 'instant' ? 'Add ships' : 'Battle era';
   select.setAttribute('aria-label', placement === 'instant' ? 'Era for new ships' : label);
   select.title = placement
     ? 'Choose an era for the next units you add. Existing units keep their selections.'

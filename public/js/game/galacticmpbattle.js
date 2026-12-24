@@ -1,4 +1,6 @@
 import { db } from '../gamedata.js';
+import { checkedKept } from './shiprecords.js';
+import { checkedCaptured } from './capturedships.js';
 import { startStrategicMusic } from './galacticmusic.js';
 import { isTacticalSuperweapon } from './tacticalsuperweapon.js';
 import { linkedTacticalSetup, linkedMapLoaded, finishLinkedTactical } from './linktactical.js';
@@ -82,7 +84,9 @@ export function checkedResult(galaxy, b, r, part = null) {
     winner: r.winner,
     alive: [...new Set(list(r.alive).filter(id => typeof id === 'string' && roster.has(id)))].sort(),
     // which galactic unit each roster entry is comes from the setup, never from the report
-    unitIds: rosterUnitIds(cb)
+    unitIds: rosterUnitIds(cb),
+    ...(r.kept ? { kept: checkedKept(r.kept, roster) } : {}),
+    ...(r.captured && !land ? { captured: checkedCaptured(r.captured, roster, sides) } : {})
   };
   if (Number.isInteger(r.victoryType)) out.victoryType = r.victoryType;
   const pl = galaxy.planets[b.p];
@@ -180,7 +184,7 @@ export function checkedResult(galaxy, b, r, part = null) {
   return out;
 }
 
-// An Orbital Battlefront's result (see orbitgc.js): its surface battle's part, checked as a land battle's, and its
+// An Orbital Battlefront's result (see fronts.js): its surface battle's part, checked as a land battle's, and its
 // space battle's when that was decided, checked as a space battle's.
 function checkedOrbital(galaxy, b, r) {
   if (!r || typeof r !== 'object' || r.mode !== 'orbital') return null;
@@ -269,6 +273,7 @@ export class MpBattles {
     b.humans = humans;
     if (b.linked) this.linkedSetup(b);
     else b.setup = b.mode === 'land' && !b.orbital ? game.landBattleSetup() : game.battleSetup();
+    if (game.shipRules) b.setup.hostRules = game.shipRules;
     // (an Orbital Battlefront: the land battle's setup, carrying its space battle's, see galactic.js)
     const space = b.setup.campaign?.orbital?.space || null;
     if (game.setup.cheats === true) for (const s of [b.setup, space]) if (s) s.cheats = true;

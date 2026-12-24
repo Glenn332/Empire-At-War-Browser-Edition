@@ -5,6 +5,7 @@
 // slot's player now played by the one who took it.
 
 import { helloRefusal } from './mathcheck.js';
+import { dataFingerprint } from './datafingerprint.js';
 import { cleanName } from '../net.js';
 
 const LISTING_EVERY = 30000,
@@ -80,6 +81,15 @@ export class HotJoin {
     this.game = game;
     this.binding = binding;
     this.session.relaunching = false;
+    if (!this.open) this.reopen();
+  }
+
+  // The next battle of the same players: the slots are on offer again.
+  reopen() {
+    this.open = true;
+    this.session.lock(false);
+    this.list();
+    this.listTimer = setInterval(() => this.list(), LISTING_EVERY);
   }
 
   taken() {
@@ -213,9 +223,8 @@ export class HotJoin {
 // data, and until then is heard for nothing else and never offered the host's address. seat(peer) gives a player who
 // got in their place in the battle (drop-in rooms play on the host's side).
 export function connectDropIn(S, room, name, seat) {
-  S.on('message', async (from, m) => {
+  S.on('message', (from, m) => {
     if (m?.k !== 'hello' || S.admitted.has(from)) return;
-    const { dataFingerprint } = await import('./multiplayer.js');
     const refusal = helloRefusal(m, dataFingerprint());
     if (!refusal) {
       S.admit(from);

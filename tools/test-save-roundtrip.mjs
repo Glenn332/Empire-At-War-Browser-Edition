@@ -44,6 +44,21 @@ const json = v => JSON.parse(JSON.stringify(v));
   assert.deepEqual(land, { cd: 1 }, 'a land member hidden by an ability is not saved as hidden');
 }
 
+// a conquest battle turns the names of its units into types; its save keeps the names, and one written without is repaired
+{
+  const { campaignRestart, upgrade } = await import('../public/js/game/savegame.js');
+  const type = db.type('Acclamator_Assault_Ship'),
+    saved = { format: 'sw-revival-save', version: 2, campaign: { setup: { mode: 'space', campaign: { attacker: { units: [{ gid: '0:0', type: type.name }] }, defender: { units: [] } } } } };
+  const again = campaignRestart(saved);
+  again.campaign.attacker.units[0].type = type;
+  again.campaign.attacker.units = [];
+  assert.deepEqual(saved.campaign.setup.campaign.attacker.units, [{ gid: '0:0', type: type.name }]);
+  assert.equal(again.restore, saved);
+  const spoiled = json(saved);
+  spoiled.campaign.setup.campaign.attacker.units[0].type = { name: type.name, props: {} };
+  assert.deepEqual(upgrade(spoiled), saved);
+}
+
 const data = await loadCampaignData();
 const campaign = data.campaigns.get('SANDBOX_EQUAL_FOOTING_EMPIRE');
 assert(campaign);

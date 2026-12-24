@@ -1,4 +1,5 @@
 import { availableOnMap } from './orbitalorders.js';
+import { controlRulesOf } from './controlrules.js';
 
 // Markers are collected by the map painters so picking uses exactly the positions
 // and visibility of the last displayed frame, even when the other battle is hidden.
@@ -100,7 +101,9 @@ export class OrbitMapControls {
     if (land.world.time < land.readyAt || space?.lift || space?.seatAsk) return false;
     if ((this.space || this.link.inSpace) && space?.state === 'dead') return false;
     if (this.link.inSpace && !['deploy', 'command', 'fly', 'foot', 'gun'].includes(space.state)) return false;
-    return this.space ? land.spaceOffered() && !space.passenger : land.ov.takeable(unit);
+    const rules = controlRulesOf((this.space ? space : land)?.world);
+    if (this.space) return land.spaceOffered() && !space.passenger && rules.allows('Take_Over') && rules.allowsCraft(unit);
+    return land.ov.takeable(unit) && rules.allowsUnit(unit);
   }
 
   hostId(unit) {

@@ -76,7 +76,7 @@ export function parseMapHeader(buffer) {
 }
 const mapHeaders = new Map();
 const mapDirs = new Map();
-const mapPath = name => (mapDirs.get(String(name).toUpperCase()) || 'Data/Art/Maps/') + name;
+export const mapPath = name => (mapDirs.get(String(name).toUpperCase()) || 'Data/Art/Maps/') + name;
 export function loadMapHeader(name) {
   const key = name.toUpperCase();
   if (!mapHeaders.has(key))

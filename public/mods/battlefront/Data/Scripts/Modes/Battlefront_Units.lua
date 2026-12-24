@@ -1,0 +1,191 @@
+-- Which units fight: what a side sends to replace its losses, which role a soldier has and what a hero asks.
+-- How many units a side may have is in the mode's XML (Force_Limits).
+
+-- Land: the share of losses that come back as a vehicle, and of the soldiers that are specialists.
+local VEHICLES = 0.12
+local SPECIALISTS = 0.2
+-- Soldiers up to this many times the price of the cheapest are the basic troopers.
+local BASIC_PRICE = 1.6
+-- A melee soldier rarely gets across open ground, so few of them are sent.
+local MELEE_RANGE, MELEE_WEIGHT = 80, 0.15
+-- Light, medium and heavy vehicles by price, and how often each is sent.
+local LIGHT, MEDIUM = 300, 800
+local TIERS = { 0.6, 0.3, 0.1 }
+-- The tiers to look in when the wanted one is empty, the nearest first.
+local NEAREST = { 0, -1, 1, -2, 2 }
+
+-- A soldier is a scout or heavy when it is this many times better than the usual soldier of its side.
+local SCOUT_RANGE, HEAVY_HEALTH, HEAVY_FIREPOWER = 1.25, 1.6, 1.8
+
+local HERO_COST = 1500
+-- The shares of its health a hero loses every second and gains with a kill.
+local HERO_DRAIN, HERO_REGAIN = 1 / 150, 0.08
+
+-- Space: a side whose fleet is worth less than this share of the largest enemy fleet sends its bigger ships.
+local BEHIND = 0.85
+local CHEAPEST_SHIP = 200
+
+function Set_Hero_Rules()
+	-- In a conquest the hero was paid for on the galaxy map.
+	Reinforcements.Set_Hero_Cost(Battle.Is_Conquest() and 0 or HERO_COST)
+	Reinforcements.Set_Hero_Health(HERO_DRAIN, HERO_REGAIN)
+end
+
+-- One of these places in the list of choices, the heavier ones more often.
+local function Draw(places, weight_of)
+	local total, weights = 0, {}
+	for i, place in ipairs(places) do
+		weights[i] = weight_of(place)
+		total = total + weights[i]
+	end
+	local at = GameRandom.Get_Float() * total
+	for i, place in ipairs(places) do
+		at = at - weights[i]
+		if at <= 0 then
+			return place
+		end
+	end
+	return places[table.getn(places)]
+end
+
+local function Any_Of(places)
+	return places[GameRandom(1, table.getn(places))]
+end
+
+local function Is_Melee(choice)
+	return choice.Range < MELEE_RANGE
+end
+
+local function Without_Melee(places, choices)
+	local ranged = {}
+	for _, place in ipairs(places) do
+		if not Is_Melee(choices[place]) then
+			table.insert(ranged, place)
+		end
+	end
+	return table.getn(ranged) > 0 and ranged or places
+end
+
+-- A specialist now and then, otherwise a basic trooper. The cheaper ones come more often.
+local function Choose_Soldier(soldiers, choices)
+	soldiers = Without_Melee(soldiers, choices)
+	local cheapest = choices[soldiers[1]].Cost
+	for _, place in ipairs(soldiers) do
+		cheapest = math.min(cheapest, choices[place].Cost)
+	end
+	local basic, special = {}, {}
+	for _, place in ipairs(soldiers) do
+		local is_basic = choices[place].Cost <= math.max(cheapest * BASIC_PRICE, cheapest + 10)
+		table.insert(is_basic and basic or special, place)
+	end
+	special = Without_Melee(special, choices)
+	local from = basic
+	if table.getn(special) > 0 and GameRandom.Get_Float() < SPECIALISTS then
+		from = special
+	end
+	return Draw(from, function(place)
+		return (Is_Melee(choices[place]) and MELEE_WEIGHT or 1) / math.sqrt(choices[place].Cost + 20)
+	end)
+end
+
+-- In a conquest the companies with the most soldiers left send the next one.
+local function Choose_From_Companies(soldiers, choices)
+	return Draw(soldiers, function(place)
+		local choice = choices[place]
+		return math.max(0.1, choice.Reserve or 0) * (Is_Melee(choice) and MELEE_WEIGHT or 1)
+	end)
+end
+
+local function Choose_Vehicle(vehicles, choices)
+	local tiers = { {}, {}, {} }
+	for _, place in ipairs(vehicles) do
+		local cost = choices[place].Cost
+		table.insert(tiers[cost <= LIGHT and 1 or cost <= MEDIUM and 2 or 3], place)
+	end
+	local wanted = Draw({ 1, 2, 3 }, function(tier) return TIERS[tier] end)
+	for _, step in ipairs(NEAREST) do
+		local tier = tiers[wanted + step]
+		if tier and table.getn(tier) > 0 then
+			return Any_Of(tier)
+		end
+	end
+end
+
+local function Is_Behind(player)
+	local largest = 0
+	for _, other in pairs(Teams()) do
+		if not other.Is_Ally(player) then
+			largest = math.max(largest, Reinforcements.Get_Fleet_Value(other))
+		end
+	end
+	return Reinforcements.Get_Fleet_Value(player) < largest * BEHIND
+end
+
+-- A side that is behind sends one of the dearer half of its ships, any other mostly the cheap ones.
+local function Choose_Ship(player, choices)
+	local ships = {}
+	for place in ipairs(choices) do
+		table.insert(ships, place)
+	end
+	local function cost(place) return math.max(CHEAPEST_SHIP, choices[place].Cost) end
+	if not Is_Behind(player) then
+		return Draw(ships, function(place) return 1 / math.sqrt(cost(place)) end)
+	end
+	table.sort(ships, function(a, b) return cost(a) < cost(b) end)
+	local dearer = {}
+	for i, place in ipairs(ships) do
+		if i > math.floor(table.getn(ships) / 2) then
+			table.insert(dearer, place)
+		end
+	end
+	return Draw(dearer, function(place) return math.sqrt(cost(place)) end)
+end
+
+function On_Choose_Unit(player, choices)
+	if not Battle.Is_Land() then
+		return Choose_Ship(player, choices)
+	end
+	local soldiers, vehicles, companies = {}, {}, false
+	for place, choice in ipairs(choices) do
+		table.insert(choice.Kind == "Vehicle" and vehicles or soldiers, place)
+		companies = companies or choice.Reserve ~= nil
+	end
+	if table.getn(vehicles) > 0 and GameRandom.Get_Float() < VEHICLES then
+		return Choose_Vehicle(vehicles, choices)
+	end
+	if companies then
+		return Choose_From_Companies(soldiers, choices)
+	end
+	return Choose_Soldier(soldiers, choices)
+end
+
+-- The middle one of the values above a lowest, 0 when there is none.
+local function Usual(soldiers, field, lowest)
+	local values = {}
+	for _, soldier in ipairs(soldiers) do
+		if soldier[field] > lowest then
+			table.insert(values, soldier[field])
+		end
+	end
+	table.sort(values)
+	return values[math.floor((table.getn(values) + 1) / 2)] or 0
+end
+
+function On_Choose_Role(soldier, soldiers)
+	if soldier.Launcher then
+		return "Rocket"
+	end
+	if table.getn(soldiers) < 2 then
+		return "Trooper"
+	end
+	local function stands_out(field, times, lowest)
+		return soldier[field] > 0 and soldier[field] >= Usual(soldiers, field, lowest) * times
+	end
+	if stands_out("Range", SCOUT_RANGE, MELEE_RANGE) then
+		return "Scout"
+	end
+	if stands_out("Health", HEAVY_HEALTH, 0) or stands_out("Firepower", HEAVY_FIREPOWER, 0) then
+		return "Heavy"
+	end
+	return "Trooper"
+end

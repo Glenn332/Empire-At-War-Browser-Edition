@@ -1,4 +1,5 @@
 import '../detmath.js';
+import { useMadeTypes } from './madetypes.js';
 import './workeroverlay.js';
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { loadGameData, db } from '../gamedata.js';
@@ -31,6 +32,7 @@ import { loadSpaceBrain } from './spacebrain.js';
 import { placeSpecialWeapons, specialWeaponSource } from './superweapon.js';
 import { InstantRules } from './instantrules.js';
 import { campaignBattle } from './spacecampaignworker.js';
+import { addBattlePilots } from './battlepilots.js';
 
 keepPositionsOnly();
 
@@ -143,6 +145,7 @@ async function setUp(m, events) {
     t = n;
   };
   await prepareData(m);
+  useMadeTypes(m.madeTypes);
   lap('data');
   const map = m.map
     ? { ...m.map, objects: m.map.objects.map(o => ({ ...o, type: db.type(o.type) })).filter(o => o.type) }
@@ -176,11 +179,17 @@ async function setUp(m, events) {
   const w = new World({
     battleEra: m.setup?.battleEra,
     carrierFighters: m.setup?.carrierFighters,
+    battleRules: m.setup?.battleRules,
     scene: new THREE.Scene(),
     fx: events ? keeper('fx', events) : nothing,
     audio: events ? keeper('audio', events) : nothing,
     map
   });
+  if (w.battleRules?.squadronPiloting) {
+    const { SquadronPilots } = await import('./squadronpilots.js');
+    w.squadronPilots = new SquadronPilots(w, w.battleRules.squadronPiloting);
+  }
+  await addBattlePilots(w);
   w.modelOpts = { headless: true };
   w.artReady = () => true;
   w.onEvent = () => {};
@@ -346,6 +355,11 @@ async function minds(w, m, map, events, thing, refs) {
     human: w.viewer,
     ais: [],
     message: tell('message'),
+    modeHud: tell('modeHud'),
+    modeMessage: tell('modeMessage'),
+    // sent at once, not with the next step: a panel also answers while the battle is paused
+    modeScreen: (...screen) => postMessage({ k: 'modeScreen', screen }),
+    unitNamed: tell('unitNamed'),
     setEnvironmentIndex: tell('setEnvironmentIndex'),
     startCinematicRetreat: tell('startCinematicRetreat')
   };
@@ -512,6 +526,7 @@ async function run(m) {
     const [pid, input] = entry;
     if (pid !== -1) return false;
     if (input.k === 'direct') applyDirect(w, input.id, input.m);
+    else if (input.k === 'mode') w.scripts?.modes?.input(input.id, input.n, input.values, input.player);
     else if (input.k === 'rules') w.tacticalRules = setTacticalRules(input.rules);
     else if (input.k === 'viewer') w.viewer = w.players.find(p => p.id === input.id) || null;
     return true;
@@ -678,6 +693,8 @@ async function run(m) {
       stepInput({ k: 'viewer', id: c.id }, () => (w.viewer = w.players.find(p => p.id === c.id) || null));
     } else if (c.k === 'story') campaign?.input(c);
     else if (c.k === 'direct') stepInput({ k: 'direct', id: c.id, m: c.m }, () => applyDirect(w, c.id, c.m));
+    else if (c.k === 'mode')
+      stepInput({ k: 'mode', id: c.id, n: c.n, values: c.values, player: c.player }, () => w.scripts?.modes?.input(c.id, c.n, c.values, c.player));
     else if (c.k === 'ping') {
       postMessage({
         k: 'pong',

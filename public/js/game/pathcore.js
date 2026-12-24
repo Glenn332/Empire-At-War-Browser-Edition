@@ -1,3 +1,5 @@
+import { wrecksInTheWay } from './wreckroute.js';
+
 const MOVING = 1,
   STILL = 2,
   FIELD = 4;
@@ -543,7 +545,9 @@ export class PathCore {
     let touchedKinds = 0;
     for (const field of hazards) if (touches(u.x, u.y, field) || touches(gx, gy, field)) touchedKinds |= kindOf(field);
     this.avoidedFor = u;
-    return (this.avoidedFields = touchedKinds ? hazards.filter(field => !(kindOf(field) & touchedKinds)) : hazards);
+    const avoided = touchedKinds ? hazards.filter(field => !(kindOf(field) & touchedKinds)) : hazards,
+      wrecks = wrecksInTheWay(this.world.wreckCircles, u, reach);
+    return (this.avoidedFields = wrecks.length ? avoided.concat(wrecks) : avoided);
   }
 
   // The fields that are hazards to the unit, in field order. Without a fly-through order they depend only on
@@ -669,6 +673,7 @@ export class PathCore {
       if (holds(u.x, u.y, field.x, field.y, field.r + q.r) || holds(gx, gy, field.x, field.y, field.r + q.r)) droppedKinds |= fieldKind(field);
     for (const field of hazards)
       if (!(fieldKind(field) & droppedKinds)) obstacles.push({ x: field.x, y: field.y, hard: field.r + q.r, padded: 0 });
+    for (const wreck of wrecksInTheWay(this.world.wreckCircles, u, q.r)) obstacles.push({ x: wreck.x, y: wreck.y, hard: wreck.r + q.r, padded: 0 });
     return obstacles;
   }
 

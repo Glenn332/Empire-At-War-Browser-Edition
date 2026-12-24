@@ -49,6 +49,8 @@ import { flashSpawned, tutorialFx } from './tutorialrewards.js';
 import { planetCreditValue, planetMaxStarbase, planetMaxGroundSlots, planetRevealed } from './planetstats.js';
 import { generatedPlotSave, restoreGeneratedPlot } from './randomstory.js';
 import { changeGalacticOwner, shipOwner } from './galacticowner.js';
+import { GalaxyScripts } from './galaxyscripts.js';
+import { typeFacts } from './typescripts.js';
 
 const SIDE_LIVE = new Set([
   'Find_Player',
@@ -182,7 +184,13 @@ export function campaignStoryPlots(game) {
 }
 
 export class GalacticStoryHost extends StoryPlots {
-  static async create(game, { warm = true } = {}) {
+  static async create(game, options) {
+    const host = await GalacticStoryHost.createStory(game, options);
+    if (host) await GalaxyScripts.create(host, game.galaxy.storyLuaSaved?.mods, options?.modScripts);
+    return host;
+  }
+
+  static async createStory(game, { warm = true } = {}) {
     const restoring = !!game.setup?.restore;
     const files = [
       ...(await simulationFiles('SCRIPTS\\\\.*\\.LUA$')),
@@ -275,6 +283,8 @@ export class GalacticStoryHost extends StoryPlots {
     this.objectWrappers = new WeakMap();
     this.fleetWrappers = new WeakMap();
     this.objectScripts = new Map();
+    // the galaxy scripts of the mods that are on
+    this.mods = null;
     this.popup = game.neutralizePopup ||= NeutralizeShell.available(game) ? new NeutralizeShell(game) : new GalacticNeutralizePopup(game);
     if (viewer) return;
     game.galaxy.storySnapshot = () => this.combatSnapshot();
@@ -678,8 +688,8 @@ export class GalacticStoryHost extends StoryPlots {
     if (this.recording && !this.sideContext) this.recording.displays.push(deliver);
   }
 
-  addScript(name, scoring = false) {
-    const inst = {
+  newInstance(name, scoring = false) {
+    return {
       name,
       key: moduleKey(name),
       scoring,
@@ -699,6 +709,10 @@ export class GalacticStoryHost extends StoryPlots {
       actor: null,
       actorKey: null
     };
+  }
+
+  addScript(name, scoring = false) {
+    const inst = this.newInstance(name, scoring);
     this.instances.push(inst);
     this.source(inst.key);
     return inst;
@@ -1138,14 +1152,7 @@ export class GalacticStoryHost extends StoryPlots {
         __wrap: true,
         __type: t,
         __name: t.name,
-        Is_Valid: () => true,
-        Get_Name: () => key(t.name),
-        Get_Combat_Rating: () => strategicPower(t),
-        Get_Score_Cost_Credits: () => t.num('Score_Cost_Credits'),
-        Get_Build_Cost: () => t.num('Build_Cost_Credits'),
-        Get_Tech_Level: () => t.num('Tech_Level', 0),
-        Is_Hero: () => t.bool('Is_Named_Hero') || t.bool('Is_Generic_Hero'),
-        Get_Base_Level: () => t.num('Base_Level', 0),
+        ...typeFacts(t),
         Is_Build_Locked: player => {
           const p = this.game.galaxy.players.find(x => key(x.faction) === key(player?.__faction));
           if (!p) return false;
@@ -1782,6 +1789,8 @@ export class GalacticStoryHost extends StoryPlots {
     if (result) {
       if (planet) result.__object.planet = planet;
       if (owner) result.__object.owner = owner;
+      // a refit gives a ship another type
+      if (result.__object.record === record) result.__object.type = record.carries || record.type;
       return result;
     }
     const object =
@@ -2121,6 +2130,7 @@ export class GalacticStoryHost extends StoryPlots {
   }
   fleetEntered(fleet, planet) {
     const { live, object } = this.fleetArrival(fleet, planet);
+    this.mods?.tell('On_Fleet_Arrived', this.planet(planet), this.player(fleet.owner), fleet.units.map(record => this.object(record, planet, shipOwner(record, fleet))));
     this.signalArrival('STORY_ENTER', planet, object);
     for (const hero of this.fleetHeroes(live)) this.signalHero('STORY_MOVE', hero, planet);
   }
@@ -2458,6 +2468,7 @@ export class GalacticStoryHost extends StoryPlots {
       object = wrapper.__object;
     object.finalBlowOwner = killer || this.neutralOwner();
     this.scoringCall('Galactic_Unit_Destroyed_Event', wrapper, this.player(object.finalBlowOwner));
+    this.mods?.tell('On_Unit_Killed', wrapper, killer ? this.player(killer) : undefined, this.planet(planet));
     const after = () => {
       destroyStory(this, record.type, record.carries || record.type, planet);
       this.game.victory?.heroKilled(record, planet, owner, object.finalBlowOwner);
@@ -2482,8 +2493,9 @@ export class GalacticStoryHost extends StoryPlots {
     battleClassSummary(this, planet, owners);
     return null;
   }
-  battleFinished(planet, owners, sides, winner, space) {
+  battleFinished(planet, owners, sides, winner, space, context, ships) {
     battleStory(this, planet, owners, sides, winner, space);
+    if (planet && owners[winner]) this.mods?.battleDecided(planet, owners[winner], owners[1 - winner], space, ships);
   }
   stationChanged(planet, oldType, newType, killer) {
     if (oldType === newType) return;
@@ -2513,6 +2525,7 @@ export class GalacticStoryHost extends StoryPlots {
     conquerStory(this, planet);
     politicalControlStory(this, planet);
     this.scoringCall('Galactic_Planet_Faction_Change', this.planet(planet), this.player(planet.owner), this.player(oldOwner));
+    this.mods?.tell('On_Planet_Captured', this.planet(planet), this.ownerPlayer(planet.owner), this.ownerPlayer(oldOwner));
     this.game.victory?.ownershipChanged();
     this.objectCache = null;
     this.reasonCache.clear();
@@ -2916,7 +2929,7 @@ export class GalacticStoryHost extends StoryPlots {
         Is_Thread_Active: id => inst.threads.some(t => t.id === id)
       }
     };
-    if (extra) Object.assign(values, extra);
+    Object.assign(values, extra, inst.extraValues);
     for (const k of Object.keys(values))
       if (values[k] && values[k].__wrap) {
         values[k].__inst = inst;
@@ -2928,7 +2941,9 @@ export class GalacticStoryHost extends StoryPlots {
       object = this.persist.refValue(env).value,
       info = vm.envInfo.get(object);
     const owner =
-      index >= 0
+      inst.mode
+        ? ['menv', 'mloaded', inst.mode.id]
+        : index >= 0
         ? ['env', 'loaded', index]
         : inst.plan && inst.id !== undefined
           ? ['penv', 'ploaded', inst.id]
@@ -3113,6 +3128,7 @@ export class GalacticStoryHost extends StoryPlots {
     } finally {
       this.running = false;
     }
+    this.mods?.update(step);
     if (this.loadRequest) {
       const request = this.loadRequest;
       this.loadRequest = null;
@@ -3296,6 +3312,7 @@ export class GalacticStoryHost extends StoryPlots {
   dispose() {
     this.disposed = true;
     this.popup.close();
+    this.mods?.dispose();
     for (const inst of this.instances) this.drop(inst);
     for (const inst of this.objectScripts?.values() || []) if (inst) this.drop(inst);
     this.objectScripts?.clear();

@@ -533,7 +533,7 @@ export const STAGE_TEXTURES = Symbol('stage textures');
 // The CPU side of one material: its register tables, refreshed when the scene's lights change. A constant program
 // that runs in the shader gets its CPU inputs at the plan's inputBase in the same table.
 export function constantTables(compiled, params, teamColor, lighting, clock) {
-  const tables = { vertex: new Float32Array(MAX_REGISTERS * 4), pixel: new Float32Array(MAX_REGISTERS * 4), signature: NaN };
+  const tables = { vertex: new Float32Array(MAX_REGISTERS * 4), pixel: new Float32Array(MAX_REGISTERS * 4), signature: NaN, fillTone: 1 };
   const stages = [compiled.vertex, compiled.pixel].map(plan => ({
     plan,
     table: tables[plan.stage],
@@ -544,7 +544,9 @@ export function constantTables(compiled, params, teamColor, lighting, clock) {
     for (const { constant, parameter, semantic } of entries) {
       if (perDrawSemantic(semantic)) continue;
       const value = (semantic && frameValue(frameOf(lighting), semantic, clock.value)) || materialValue(parameter, constant, params, teamColor);
-      packConstant(shapeOf(parameter, constant), value, constant, table);
+      // (a hull toned by a mod takes less of the softer lights too: game/hulltones.js)
+      const toned = tables.fillTone !== 1 && /^SPH_LIGHT/.test(semantic) ? value.map(part => part * tables.fillTone) : value;
+      packConstant(shapeOf(parameter, constant), toned, constant, table);
     }
   };
   tables.refresh = () => {
@@ -1513,6 +1515,10 @@ export function effectUniforms(compiled, params, teamColor, vertexColor, lightin
     refresh() {
       tables.refresh();
       for (const [uniform, current] of scene) uniform.value = current();
+    },
+    toneFill(share) {
+      tables.fillTone = share;
+      tables.signature = NaN;
     }
   };
   state.refresh();

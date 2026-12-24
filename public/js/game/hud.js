@@ -1,4 +1,5 @@
 import { fastForwardToggle } from './galacticspeed.js';
+import { describeType, linesBelow, loadDescriptions } from './descriptions.js';
 import { db, loadFileList } from '../gamedata.js';
 import { fetchText, fetchBinary } from '../vfs.js';
 import { BinkPlayer } from '../bink.js';
@@ -22,6 +23,7 @@ import { playerSpecial } from './superweapon.js';
 import { SuperLaserSwitch } from './superlaserswitch.js';
 import { withKey, keysOf, keyName, onBindingsChange, tacticalKeys } from './keybinds.js';
 import { TooltipGate } from './tooltipgate.js';
+import { offerReserve } from './reservechoice.js';
 import { loadBarSkins, textureKey, decodeSkinIcons } from './barskins.js';
 
 const BAR_H = 330,
@@ -568,6 +570,7 @@ export const exactViewport = () => ({
 export class CommandBar {
   constructor(game, ui, data) {
     this.game = game;
+    loadDescriptions();
     this.ui = ui;
     this.world = game.world;
     this.player = game.human;
@@ -1645,7 +1648,10 @@ export class CommandBar {
   }
 
   showInfo(type, { builder = null, pinned = false, flagship = false, unitName = '' } = {}) {
-    const key = type.name + '|' + (builder ? builder.id : '') + (flagship ? '|flagship' : '') + (unitName ? '|' + unitName : '');
+    const tech = (builder?.player || this.player)?.techLevel,
+      written = describeType(type, tech)?.join('\n'),
+      below = linesBelow(type, tech).join('\n'),
+      key = type.name + '|' + (builder ? builder.id : '') + (flagship ? '|flagship' : '') + (unitName ? '|' + unitName : '') + (written ? '|' + written : '') + (below ? '|' + below : '');
     this.infoPinned = pinned;
     const box = this.info;
     if (this.infoKey === key) {
@@ -1667,12 +1673,14 @@ export class CommandBar {
     const craft = db.type(type.list('Squadron_Units')[0]);
     const name = (craft && db.t(craft.str('Text_ID'))) || db.t(src('Text_ID').str('Text_ID')) || type.name.replace(/_/g, ' ');
     const cls = db.t(src('Encyclopedia_Unit_Class').str('Encyclopedia_Unit_Class'));
-    const text = src('Encyclopedia_Text')
-      .list('Encyclopedia_Text')
-      .map(id => db.text.get(id.toUpperCase()))
-      .filter(s => s !== undefined)
-      .join('\n')
-      .replace(/\\n/g, '\n');
+    const ownText = () =>
+      src('Encyclopedia_Text')
+        .list('Encyclopedia_Text')
+        .map(id => db.text.get(id.toUpperCase()))
+        .filter(s => s !== undefined)
+        .join('\n')
+        .replace(/\\n/g, '\n');
+    const text = [written || ownText(), below].filter(Boolean).join('\n \n');
     const icons = k =>
       src(k)
         .list(k)
@@ -2710,6 +2718,7 @@ export class CommandBar {
       s.style.setProperty('--over', css(iconAdditiveUrl('i_button_unit_frame_select.tga')));
       s.innerHTML = `<span>${n > 1 ? n : ''}</span>`;
       s.onmouseenter = () => this.tipOn('rein' + i, t);
+      offerReserve(this.ui, s, t, full(t));
       if (full(t)) {
         // The slot's Disabled_Texture_Name is drawn over the icon, as the original does.
         const slot = `r_${String(r).padStart(2, '0')}${String(c).padStart(2, '0')}`;

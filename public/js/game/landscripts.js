@@ -542,6 +542,18 @@ export class LandScripts {
         ];
       },
       cmd: s.cmd(),
+      modeHud: elements => game.modeHud(elements),
+      modeScreen: (...screen) => game.modeScreen(...screen),
+      get editor() {
+        return game.editor;
+      },
+      get fronts() {
+        return game.fronts;
+      },
+      get shooter() {
+        return game.shooter;
+      },
+      modeMessage: (...line) => game.modeMessage(...line),
       perceive: (p, name, e) => s.perceive(p, name, e),
       spawnNow: (t, p, at, all) => s.spawnNow(t, p, at, all),
       reinforceAt: (type, player, at, obeyZones) => s.reinforceAt(type, player, at, obeyZones),

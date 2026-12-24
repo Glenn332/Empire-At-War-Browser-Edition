@@ -380,7 +380,8 @@ input[type='range'] {
   top: max(42px, 5.5vh, var(--portrait-bottom, 0px));
   /* Leave the scaled production sidebar clear. */
   right: min(6vh, 4.5vw);
-  z-index: 110;
+  /* over the HUD, under the windows of mods and dialogs */
+  z-index: 39;
   pointer-events: none;
   text-align: right;
   font-size: clamp(13px, 1.65vh, 20px);
@@ -1786,7 +1787,7 @@ body:not(.original-hud) .heroframe {
   cursor: none;
   --cursor-hidden: 1;
 }
-.shooter-on #hud > *:not(#bench),
+.shooter-on #hud > *:not(#bench):not(.mode-hud),
 .shooter-on #buildTag,
 .shooter-on .objective-panel {
   display: none !important;
@@ -2412,6 +2413,12 @@ body.attract #buildTag {
   background: center/100% 100% no-repeat;
   pointer-events: none;
 }
+.galactic-radar-borders {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
 .galactic-radar-flash {
   position: absolute;
   z-index: 1;
@@ -2818,4 +2825,61 @@ body.attract #buildTag {
   width: min(43vw, 72vh);
   height: min(43vw, 72vh);
   display: block;
+}
+
+/* What a game mode's script puts on the screen (js/game/modehud.js) */
+.mode-hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  contain: strict;
+  z-index: 4;
+  font-size: clamp(12px, 1.7vh, 26px);
+  color: #ffe9a8;
+  text-shadow: 0 1px 2px #000, 0 0 3px #000;
+}
+.mode-hud > div {
+  position: absolute;
+  white-space: pre;
+  contain: layout style;
+}
+.mode-hud.no-texts > :is(.mode-hud-text, .mode-hud-bar),
+.mode-hud.no-markers > .mode-hud-marker {
+  display: none;
+}
+.mode-hud-marker {
+  left: 0;
+  top: 0;
+}
+.mode-hud-unitbar {
+  left: 0;
+  top: 0;
+  padding: 3px;
+  background: rgba(0, 0, 0, 0.75);
+  color: #fff;
+  font: bold 11px 'Segoe UI', sans-serif;
+  text-align: center;
+  text-shadow: none;
+}
+.mode-hud-unitbar > div {
+  display: flex;
+  gap: 2px;
+  width: 94px;
+  height: 5px;
+  margin: 0 auto 3px;
+}
+.mode-hud-unitbar i {
+  flex: 1;
+  background: #3a5a78;
+}
+.mode-hud-bar {
+  height: 0.6em;
+  background: rgba(0, 0, 0, 0.6);
+  border: 1px solid rgba(255, 233, 168, 0.55);
+}
+.mode-hud-bar > div {
+  height: 100%;
+  background-color: #ffda66;
+  transform-origin: left;
 }

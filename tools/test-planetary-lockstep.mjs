@@ -104,7 +104,7 @@ try {
   assert.notEqual(host.hashState(), guest.hashState());
   for (const game of peers) {
     const link = game.orbitalRTS;
-    link.orbit = game === host;
+    link.fronts.space = { side: 0 };
     await tick(game);
     assert.ok(game.world.time > link.world.time);
   }

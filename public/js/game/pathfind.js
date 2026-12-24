@@ -233,6 +233,7 @@ export class Pathfinder extends PathCore {
       max: { x: w.max.x, y: w.max.y },
       scell: SCELL,
       fields: w.fields.map(f => ({ x: f.x, y: f.y, r: f.r, asteroid: !!f.asteroid, ion: !!f.ion })),
+      wrecks: w.wreckCircles,
       still: this.still.map(e => ({ id: e.o.id, x: e.x, y: e.y, dx: e.dx, dy: e.dy, ext: e.ext, layer: e.layer, structure: e.structure })),
       tracks: this.tracking().map(r => ({
         id: r.o.id,

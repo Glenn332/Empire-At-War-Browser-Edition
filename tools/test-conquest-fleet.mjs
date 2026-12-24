@@ -14,7 +14,11 @@ globalThis.fetch = async input => {
 };
 const { db, loadGameData } = await import('../public/js/gamedata.js');
 await loadGameData();
+const { ForceRules } = await import('../public/js/game/forcerules.js');
+const { ControlScreens } = await import('../public/js/game/controlscreens.js');
+const { ControlRules } = await import('../public/js/game/controlrules.js');
 const { ConquestFleet, SpaceDirector } = await import('../public/js/game/spacefleet.js');
+const { Crews } = await import('../public/js/game/crews.js');
 const { placeCampaignBattle, battleResult, splitForCap } = await import('../public/js/game/campaignbattle.js');
 const { World, Team, Player, modelsForType } = await import('../public/js/game/sim.js');
 const { preloadModels } = await import('../public/js/model.js');
@@ -29,6 +33,7 @@ const fleets = [
 const models = new Set();
 for (const type of [...types, ...fleets.flat()]) modelsForType(type, null, models, new Set());
 await preloadModels([...models].filter(Boolean));
+const rules = new ForceRules();
 function makeWorld() {
   const battle = new World({ scene: new Scene(), fx: {}, audio: { playFor() {} }, map });
   battle.modelOpts = { headless: true };
@@ -36,12 +41,28 @@ function makeWorld() {
   battle.fog = false;
   battle.campaign = true;
   battle.conquestFleet = new ConquestFleet(battle);
+  battle.forceRules = rules;
+  battle.controlScreens = new ControlScreens();
+  battle.controlRules = new ControlRules();
   return battle;
 }
 
 const world = makeWorld();
-globalThis.spaceShooterShips = 0;
-globalThis.spaceShooterCapitals = 0;
+
+// ---- a ship that a mod flies the way it flies fighters, brought in as a ship ----
+{
+  const battle = makeWorld(),
+    player = battle.addPlayer(new Player(0, battle.addTeam(new Team(0, 'Rebel')), { credits: 0 })),
+    corvette = Object.create(db.type('Corellian_Corvette'));
+  corvette.behaviors = () => new Set(['FIGHTER_LOCOMOTOR', 'SELECTABLE']);
+  assert.ok(battle.spawn(corvette, player, 0, 0).isSquad);
+  const ship = battle.spawn(corvette, player, 0, 0, 0, { scriptOrders: true, asShip: true });
+  assert.deepEqual([!!ship.isSquad, ship.isFighter, ship.isMobile, ship.asShip, ship.scriptOrders], [false, false, true, true, true]);
+  assert.ok(battle.spawn(types[0], player, 0, 0, 0, { asShip: true }).isSquad, 'a squadron stays one');
+}
+
+rules.setLimit('Frigate', 0);
+rules.setLimit('Capital', 0);
 const sides = ['Rebel', 'Empire'].map((faction, index) => {
   const team = world.addTeam(new Team(index, faction));
   const player = world.addPlayer(new Player(index, team, { credits: 0 }));
@@ -54,7 +75,7 @@ book.called = new Map([[0, []], [1, []]]);
 world.onEvent = (kind, event) => {
   if (kind === 'built') book.called.get(event.player.team.id).push(event.entity);
 };
-const director = new SpaceDirector({ world, game: { setup: { campaign }, campaignBook: book } });
+const director = new SpaceDirector({ world, crews: new Crews(), game: { setup: { campaign }, campaignBook: book } });
 world.time = 0.6;
 director.step(0.6);
 const active = player => world.units.filter(unit => unit.player === player && !unit.dead && unit.isFighter);
@@ -136,7 +157,7 @@ const ordinary = world.spawn(types[0], player, 0, 0, 0);
 assert.equal(ordinary.fighters.length, types[0].list('Squadron_Units').length);
 console.log('PASS: both conquest fleets cap individual fighters and refill from their own reserves');
 
-globalThis.spaceShooterCap = 10;
+rules.setLimit('Fighter', 10);
 const mixed = makeWorld();
 const rosters = fleets.map(([capital, frigate, corvette], index) => {
   const team = mixed.addTeam(new Team(index, index ? 'Empire' : 'Rebel'));
@@ -207,10 +228,10 @@ for (const owner of combined.players) {
   for (let attempt = 0; attempt < 8 && owner.reinforcements.includes(corvette); attempt++) fill();
   assert.ok(combined.units.some(unit => unit.type === corvette && unit.player === owner));
   assert.equal(fighters(), 10);
-  globalThis.spaceShooterCap = 15;
+  rules.setLimit('Fighter', 15);
   for (let attempt = 0; attempt < 8 && fighters() < 15; attempt++) fill();
   assert.equal(fighters(), 15);
-  globalThis.spaceShooterCap = 10;
+  rules.setLimit('Fighter', 10);
 }
 console.log('PASS: full fighter rosters allow warships through and respond to slider increases');
 
@@ -218,8 +239,11 @@ const skirmish = makeWorld();
 skirmish.campaign = false;
 skirmish.conquestFleet = null;
 const skirmishDirector = new SpaceDirector({ world: skirmish, game: { setup: {} } });
-assert.equal(skirmishDirector.cap, 10);
+skirmishDirector.init();
+const skirmishSides = [...skirmishDirector.sides.values()];
+assert(skirmishSides.every(side => skirmishDirector.fighterCap(side) === 10));
+const before = skirmish.units.length;
 skirmishDirector.navy();
-assert.equal(skirmishDirector.shipCap, 0);
+assert.equal(skirmish.units.length, before);
 assert.equal(typeof skirmish.carrierGate, 'function');
 console.log('PASS: Battlefront skirmishes retain the selected fighter and warship limits');

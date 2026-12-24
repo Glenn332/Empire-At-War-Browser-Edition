@@ -172,6 +172,7 @@ export class Lockstep {
     this.galactic = game.galactic === true || game.setup.mode === 'galactic';
     this.cheatsEnabled = game.setup.cheats === true;
     this.turnUsage = new Map();
+    this.modShares = new Map();
     this.watchers = (net.spectators || []).filter(p => !this.playerOf.has(p));
     this.watcherNames = new Map(this.watchers.map((p, i) => [p, game.setup.spectatorNames?.[i] || 'Spectator']));
     this.myChat = this.chatId(this.me);
@@ -215,6 +216,28 @@ export class Lockstep {
     if (this.host) {
       for (const p of this.peers) if (!lobby.links.has(p)) this.dropped(p);
     } else if (!lobby.links.has(0) || (lobby.closing && !lobby.roomless)) this.lost = true;
+  }
+
+  // What the host's mod scripts show goes to the other players over this connection. A battle on land and in space has a
+  // part for each front.
+  shareMods(share, front = 'main') {
+    share.connect({
+      host: this.host,
+      seat: peer => this.seatOf(peer),
+      // on the galaxy map the people who play one faction together are told apart
+      person: peer => (this.galactic ? this.playerOf.get(peer) : undefined),
+      send: (peer, message) => {
+        if (!this.closed && !this.gone.has(peer)) this.tx(peer, { ...message, front });
+      }
+    });
+    this.modShares.set(front, share);
+    for (const peer of this.loaded) if (peer !== 0) share.join(peer);
+  }
+
+  // The player a person plays, as scripts name them, or undefined for someone who only watches.
+  seatOf(peer) {
+    const pid = this.playerOf.get(peer);
+    return this.galactic && pid !== undefined ? String(this.game.setup.players[pid].faction).toUpperCase() : pid;
   }
 
   tx(peer, m) {
@@ -463,6 +486,10 @@ export class Lockstep {
       return;
     }
     if (TAGGED.has(m.k) && (m.e | 0) !== this.epoch) return;
+    if (m.k.startsWith('mod')) {
+      if (m.e === this.epoch && !this.gone.has(from)) this.modShares.get(m.front)?.receive(from, m);
+      return;
+    }
     if (this.tacticalStream && m.k.startsWith('battle')) {
       if (m.e === this.epoch && !this.gone.has(from)) this.tacticalStream.receive(from, m);
       return;
@@ -486,6 +513,7 @@ export class Lockstep {
           return;
         }
         this.loaded.add(from);
+        for (const share of this.modShares.values()) share.join(from);
         if (this.started) this.tx(from, { k: 'go', spaceUnavailable: this.spaceUnavailable });
         else {
           if (this.game.orbitalRTS && m.spaceUnavailable) this.spaceUnavailable = true;

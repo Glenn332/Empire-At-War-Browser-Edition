@@ -84,9 +84,9 @@ export class FighterDecisions {
   // slots, and it is not dogfighting another squadron (that changes the shared dogfight grid and other fighters).
   fitsKernel(s, group) {
     if (group.length !== s.fighters.length) return false;
-    // Battlefront mode steers fighters through hooks the kernel does not run.
+    // Battlefront mode steers fighters through hooks the kernel does not run, and so does the land under a battle.
     const w = this.world;
-    if (s.pilot || w.flightWing || w.evade || w.detour) return false;
+    if (s.pilot || w.flightWing || w.evade || w.detour || w.ground) return false;
     for (const f of s.fighters) if (f.pilot) return false;
     for (const f of s.fighters) if (f.dead || !f.slot || !f.fstate) return false;
     const mode = s.mode || 'idle',
@@ -167,7 +167,7 @@ export class FighterDecisions {
         f[fr + DF.HEADING] = u.heading;
         f[fr + DF.PITCH] = u.pitch === undefined ? NaN : u.pitch;
         f[fr + DF.SPEED] = u.speed;
-        f[fr + DF.TURN_RATE] = u.turnRate;
+        f[fr + DF.TURN_RATE] = u.turnRate * u.mods.turn;
         f[fr + DF.MIN_SPEED] = u.minSpeed;
         f[fr + DF.MAX_SPEED] = u.maxSpeed;
         f[fr + DF.OWN] = u.bonus.speed * u.mods.speed * w.pursuit(u);

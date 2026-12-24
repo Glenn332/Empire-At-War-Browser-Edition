@@ -78,7 +78,9 @@ const game = {
       calls.push(['visible', n, on]);
     },
     text() {},
-    place() {},
+    place(name, offset) {
+      calls.push(['place', name, ...offset]);
+    },
     play() {},
     ready: async () => {},
     shells: new Map([
@@ -94,6 +96,17 @@ const game = {
 const pending = new PendingBattle(game),
   request = { p: 0, attacker: 'Rebel', defender: 'Empire', mode: 'space', options: {} };
 assert.equal(pending.single(request), false, 'Auto-Resolve is offered by default');
+{
+  pending.request = request;
+  pending.name = 'PENDING_BATTLE_SHELL';
+  for (const [width, height, top] of [[900, 1200, 2048 / 3], [1600, 900, 384]]) {
+    Object.assign(globalThis, { innerWidth: width, innerHeight: height });
+    pending.resize();
+    assert.deepEqual(calls.pop(), ['place', pending.name, 0, top], 'the prompt stays at the top of a window that changed its shape');
+  }
+  Object.assign(globalThis, { innerWidth: 1024, innerHeight: 768 });
+  pending.request = null;
+}
 {
   const mission = { planet: request.p, mode: request.mode, pending: false };
   game.pauseGalactic(true);

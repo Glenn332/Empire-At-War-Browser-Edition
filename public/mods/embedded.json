@@ -1,0 +1,56 @@
+[
+  {
+    "id": "battlefront",
+    "folder": "Battlefront",
+    "name": "Battlefront",
+    "summary": "Fight as a soldier, pilot or hero on land and in space, with tickets and command posts.",
+    "version": "1.0.0",
+    "order": 1,
+    "files": [
+      "Data/Scripts/Modes/Battlefront.lua",
+      "Data/Scripts/Modes/Battlefront_Control.lua",
+      "Data/Scripts/Modes/Battlefront_Fleet.lua",
+      "Data/Scripts/Modes/Battlefront_Hangars.lua",
+      "Data/Scripts/Modes/Battlefront_Land.lua",
+      "Data/Scripts/Modes/Battlefront_Screens.lua",
+      "Data/Scripts/Modes/Battlefront_Space.lua",
+      "Data/Scripts/Modes/Battlefront_Squads.lua",
+      "Data/Scripts/Modes/Battlefront_Units.lua",
+      "Data/XML/Modes/Battlefront.xml",
+      "modinfo.json"
+    ]
+  },
+  {
+    "id": "planetary",
+    "folder": "Planetary",
+    "name": "Planetary",
+    "summary": "Command the land and the space battle of one planet at the same time.",
+    "version": "1.0.0",
+    "order": 2,
+    "files": [
+      "Data/Scripts/Modes/Planetary.lua",
+      "Data/Scripts/Modes/Planetary_Conquest.lua",
+      "Data/Scripts/Modes/Planetary_Skirmish.lua",
+      "Data/XML/Modes/Planetary.xml",
+      "modinfo.json"
+    ]
+  },
+  {
+    "id": "sandbox",
+    "folder": "Sandbox",
+    "name": "Sandbox",
+    "summary": "Place any unit for any team, switch sides and edit unit values.",
+    "version": "1.0.0",
+    "order": 3,
+    "files": [
+      "Data/Scripts/Modes/Sandbox.lua",
+      "Data/Scripts/Modes/Sandbox_Battle.lua",
+      "Data/Scripts/Modes/Sandbox_Place.lua",
+      "Data/Scripts/Modes/Sandbox_Stats.lua",
+      "Data/Scripts/Modes/Sandbox_Teams.lua",
+      "Data/Scripts/Modes/Sandbox_Units.lua",
+      "Data/XML/Modes/Sandbox.xml",
+      "modinfo.json"
+    ]
+  }
+]

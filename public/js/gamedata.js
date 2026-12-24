@@ -293,6 +293,7 @@ export function skirmishFactions() {
 
 export const db = {
   types: new Map(),
+  made: new Set(), // the names of the types made while the game runs, which are in none of its files
   typesByCrc: new Map(),
   hardpoints: new Map(),
   factions: new Map(),
@@ -309,6 +310,13 @@ export const db = {
   addType(t) {
     const key = t.name.toUpperCase();
     this.types.set(key, t);
+    this.made.add(key);
+    for (const n of typeNames.keys()) if (n.trim().toUpperCase() === key) typeNames.delete(n);
+  },
+  removeType(name) {
+    const key = name.toUpperCase();
+    this.types.delete(key);
+    this.made.delete(key);
     for (const n of typeNames.keys()) if (n.trim().toUpperCase() === key) typeNames.delete(n);
   },
   hardpoint(name) {

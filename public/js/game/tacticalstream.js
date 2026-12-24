@@ -6,6 +6,11 @@ import { CampaignPublisher, CampaignSubscriber } from './campaignstream.js';
 const outgoing = { campaignState: 'battleState', campaignRefresh: 'battleRefresh', campaignAck: 'battleAck' };
 const incoming = Object.fromEntries(Object.entries(outgoing).map(([name, wire]) => [wire, name]));
 
+// 15 updates a second. The battle steps 30 times a second, so an update falls due just as a step ends: one that ends
+// a little early still sends it instead of leaving it to the step after.
+const INTERVAL = 1000 / 15,
+  EARLY = 12;
+
 export class TacticalStream {
   constructor(lock, view) {
     this.lock = lock;
@@ -105,9 +110,10 @@ export class TacticalStream {
     if (!publisher || !lock.started || lock.closed || lock.resyncing || !this.view.available()) return;
     const { paused, speed, over } = lock.game;
     const stopped = !!(paused || over);
-    if (now < this.next && this.stopped === stopped) return;
+    if (now < this.next - EARLY && this.stopped === stopped) return;
+    const onTime = !stopped && this.stopped === false && Math.abs(now - this.next) < INTERVAL;
     this.stopped = stopped;
-    this.next = now + (stopped ? 250 : 1000 / 15);
+    this.next = onTime ? this.next + INTERVAL : now + (stopped ? 250 : INTERVAL);
     const peers = lock.peers.filter(peer => !lock.gone.has(peer));
     const ready = peers.filter(peer => {
       const connection = publisher.connections.get(peer);

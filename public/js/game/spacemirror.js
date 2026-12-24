@@ -1,5 +1,10 @@
 import * as THREE from '../../vendor/three/build/three.module.js';
+import { madeTypes } from './madetypes.js';
 import { db } from '../gamedata.js';
+import { spawnedType } from './groundbuildings.js';
+import { LEAVING_FLAG, takeDeparture } from './departure.js';
+import { refreshMods } from './abilities.js';
+import { applySideRows } from './shieldsides.js';
 import { buildListFor, Player, Team } from './sim.js';
 import { UNIT, SHOT, POINT, ABILITY, beamFromMessage } from './spacerecord.js';
 import { battleSnapshot } from './spaceprobe.js';
@@ -44,6 +49,9 @@ export class SpaceMirror {
     this.toW = new WeakMap();
     this.shots = new Map();
     this.queue = [];
+    // where the movement of the last record shown began, and how far apart records have been coming
+    this.from = 0;
+    this.spacing = 0;
     this.ready = false;
     this.lastAt = 0;
     this.stats = { records: 0, applyMs: 0, events: 0, failed: 0, stepMs: 0 };
@@ -86,6 +94,7 @@ export class SpaceMirror {
         this.arrivedAt = performance.now();
         if (game.lock) this.lockStepped(m);
       } else if (m.k === 'held') this.heldFor = m.why;
+      else if (m.k === 'modeScreen') game.modeScreen(...m.screen);
       else if (m.k === 'log') console[m.level === 'warn' ? 'warn' : 'error']('[battle thread] ' + m.text);
       else if (m.k === 'pong') {
         const s = this.saves.get('p' + m.id);
@@ -139,6 +148,7 @@ export class SpaceMirror {
     this.worker.postMessage({
       ...start,
       k: 'run',
+      madeTypes: madeTypes(),
       base: new URL('.', location.href).href,
       nojobs: new URLSearchParams(location.search).has('nojobs')
     });
@@ -330,8 +340,10 @@ export class SpaceMirror {
       now = performance.now(),
       // records come once a step from the battle thread; a network host sends one every few steps (spacenet.js)
       TICK = this.tick || BASE_TICK,
-      LAG = 1.5 * TICK,
-      LAG_MAX = 6 * TICK;
+      // a network host's records may lie further apart than it means to send them, so the drawing waits longer for them
+      spacing = this.tick ? Math.max(TICK, this.spacing) : TICK,
+      LAG = 1.5 * spacing,
+      LAG_MAX = 6 * spacing;
     if (!Q.length && this.shown === undefined) return;
     // real is capped for the simulation; drawing follows the wall clock so slow frames do not fall behind
     const gap = this.playedAt === undefined ? 0 : now - this.playedAt,
@@ -361,13 +373,16 @@ export class SpaceMirror {
       idle = !held && Q.length && now - (this.arrivedAt || now) > Math.max(500, (4000 * TICK) / Math.max(pace, 0.01));
     if (idle) this.clock = newest;
     else if (lag > LAG_MAX) this.clock = newest - LAG;
-    else this.clock += dt * pace * (1 + Math.max(-0.5, Math.min(0.5, (lag - LAG) / (4 * TICK))));
+    else this.clock += dt * pace * (1 + Math.max(-0.5, Math.min(0.5, (lag - LAG) / (4 * spacing))));
     if (this.clock > newest) this.clock = newest;
-    if (Q.length && Q[0].time - TICK <= this.clock + 1e-6) {
+    const due = () => Q.length && this.startOf(Q[0], TICK) <= this.clock + 1e-6;
+    if (due()) {
       const t = performance.now();
       let n = 0;
-      while (Q.length && Q[0].time - TICK <= this.clock + 1e-6) {
+      while (due()) {
         const m = Q.shift();
+        this.from = this.startOf(m, TICK);
+        this.spacing += (Math.min(m.time - this.from, 6 * TICK) - this.spacing) * 0.2;
         g.settle();
         this.apply(m);
         g.remember();
@@ -395,7 +410,13 @@ export class SpaceMirror {
         );
       }
     } else this.silent = false;
-    g.present(this.shown === undefined ? 0 : Math.max(0, Math.min(1, (this.clock - this.shown + TICK) / TICK)));
+    g.present(this.shown === undefined ? 0 : Math.max(0, Math.min(1, (this.clock - this.from) / Math.max(1e-6, this.shown - this.from))));
+  }
+
+  // The time a record's movement starts at. A record of a network host covers all the time since the one before it,
+  // however many steps that was; the battle thread sends one for every step.
+  startOf(record, tick) {
+    return this.tick && this.shown !== undefined ? Math.min(this.shown, record.time) : record.time - tick;
   }
 
   lockFrame(real) {
@@ -582,7 +603,7 @@ export class SpaceMirror {
     w.time = m.time;
     if (m.roster) this.applyRoster(m.roster);
     for (const s of m.spawns) {
-      const ty = db.type(s.type),
+      const ty = spawnedType(w, s),
         owner = this.playerById(s.player, null);
       if (!ty || !owner || this.byW.has(s.wid)) continue;
       const en = w.spawn(ty, owner, s.x, s.y, s.heading, s.flight);
@@ -627,6 +648,8 @@ export class SpaceMirror {
         }
       }
     }
+    if (m.wrecks) this.game.world.wrecks = m.wrecks;
+    applySideRows(m.sides, id => this.byW.get(id));
     const U = m.units,
       seen = new Set(),
       seeAll = this.game.reveal && w.viewer ? w.viewer.bit : 0;
@@ -686,6 +709,7 @@ export class SpaceMirror {
         e.hyper = null;
         e.obj.scale.setScalar(e.scale || 1);
       }
+      if (e.departs || flags & LEAVING_FLAG) takeDeparture(e, flags, U[o + 12]);
       e.cloaked = !!(flags & 8);
       if (flags & 32) e.flip = true;
       e.seenBy = U[o + 13] | seeAll;
@@ -759,11 +783,14 @@ export class SpaceMirror {
       const u = lastUnit,
         st = u && u.abilities && u.abilities[A[o + 1]];
       if (!st) continue;
+      const wasActive = st.active;
       st.active = !!(A[o + 2] & 1);
       st.auto = !!(A[o + 2] & 2);
       st.timer = A[o + 3];
       st.cooldown = A[o + 4];
+      if (st.def.skill && st.active !== wasActive) refreshMods(u);
     }
+    w.pilotAbilities?.take(m.marks, id => this.byW.get(id), this.netOwn);
     for (const [id, credits, pop, popCap, popExtra, called, upgrades, bought, stats, bounty, locked, unlocked] of m.players) {
       const p = w.players.find(x => x.id === id);
       if (!p) continue;
@@ -860,7 +887,10 @@ export class SpaceMirror {
           age: 0,
           hidden: false,
           fxs: null,
-          fxSeen: 0
+          fxSeen: 0,
+          style: null,
+          track: null,
+          look: null
         });
     }
     const S = m.shots,

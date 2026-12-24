@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<Mod_Scripts>
+	<Mod_Script Name="Spoils_Of_War">
+		<Text>Spoils of War</Text>
+		<Galaxy_Script>Mods/Spoils_Of_War</Galaxy_Script>
+		<Tweaks_Page Name="Spoils of War">
+			<Group Name="For each captured planet">
+				<Setting Name="Reward" Label="Credits at once" Type="Slider" Min="500" Max="5000" Step="250" Default="1500" />
+				<Setting Name="Tribute" Label="Tribute each cycle" Type="Slider" Min="25" Max="500" Step="25" Default="100" />
+			</Group>
+			<Note>Tribute you already receive stays as it was.</Note>
+		</Tweaks_Page>
+	</Mod_Script>
+</Mod_Scripts>

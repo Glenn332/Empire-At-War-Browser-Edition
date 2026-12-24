@@ -428,10 +428,11 @@ export class GalacticBar extends CommandBar {
         c = this.comp(name),
         m = this.shell.get(name.toUpperCase());
       const state = this.tabDisabled(kind) ? 'disabled' : kind === this.tab ? 'selected' : this.tabHover === kind ? 'over' : 'normal';
+      // a tab without a picture of its own for a state keeps its usual one
       const prop =
         state === 'disabled' && c?.val('Disabled_Texture_Name')
           ? 'Disabled_Texture_Name'
-          : state === 'selected'
+          : state === 'selected' && c?.val('Selected_Texture_Name')?.trim()
           ? 'Selected_Texture_Name'
           : state === 'over' && c?.val('Mouse_Over_Texture_Name')
             ? 'Mouse_Over_Texture_Name'

@@ -1,6 +1,8 @@
 // Steps the benchmark space battle (play.html?benchmark=N) without a page and reports what a step costs.
 //   node tools/bench-space.mjs --mod <dir> --ships 400 --steps 900
 //   node --cpu-prof tools/bench-space.mjs ...      a profile of the battle steps
+//   --scripts            also runs the battle's Lua scripts and reports their share
+//   --modes A,B          with these game modes on (Data/XML/Modes)
 // There are no job threads here, so the parts the battle thread hands to them run inline.
 import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
@@ -15,9 +17,11 @@ const mod = arg('--mod', process.env.SWR_TEST_MOD || null),
   shipsPerSide = +arg('--ships', 400),
   steps = +arg('--steps', 900),
   warmUpSteps = +arg('--skip', 300),
-  factions = arg('--factions', 'Empire,Rebel').split(',');
+  factions = arg('--factions', 'Empire,Rebel').split(','),
+  modes = (arg('--modes', '') || '').split(',').filter(Boolean),
+  withScripts = modes.length > 0 || process.argv.includes('--scripts');
 
-const archive = openGame(fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url)), mod ? [mod] : []);
+const archive = openGame(fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url)), mod ? mod.split(",") : []);
 globalThis.fetch = async input => {
   const path = String(input);
   if (path.startsWith('file:')) {
@@ -111,10 +115,36 @@ world.viewer = world.players[0];
 world.recountPop();
 await world.paths.deterministic?.();
 
+let scripts = null,
+  hudUpdates = 0,
+  hudElements = 0;
+if (withScripts) {
+  const { ScriptHost } = await import('../public/js/game/scripts.js');
+  const game = {
+    world,
+    land: false,
+    map,
+    setup: { mapFile: mapName, modes: modes.map(id => ({ id: id.toUpperCase(), settings: {} })) },
+    human: world.viewer,
+    ais: [],
+    message() {},
+    modeHud: elements => {
+      hudUpdates++;
+      hudElements = elements.length;
+    }
+  };
+  scripts = await ScriptHost.create(game);
+  game.scripts = world.scripts = scripts;
+  await scripts.prime();
+  await scripts.compileAll(3000);
+}
+
 const recorder = new SpaceRecorder(world);
 const mean = values => values.reduce((sum, value) => sum + value, 0) / Math.max(1, values.length);
 const stepMs = [],
   recordMs = [],
+  scriptMs = [],
+  modeMs = [],
   parts = {};
 // the battle's state every hundred steps, folded into one number: two runs that print the same played the same battle
 let peakUnits = 0,
@@ -134,6 +164,12 @@ for (let step = 0; step < steps; step++) {
   world.updateSome(Infinity);
   world.updateEnd();
   const stepped = performance.now();
+  if (scripts?.modes) {
+    scripts.modes.update();
+    if (step >= warmUpSteps) modeMs.push(performance.now() - stepped);
+  }
+  scripts?.update(TICK);
+  const scripted = performance.now();
   recorder.write();
   const recorded = performance.now();
   noted += events.length;
@@ -141,7 +177,8 @@ for (let step = 0; step < steps; step++) {
   spawns.length = 0;
   if (step >= warmUpSteps) {
     stepMs.push(stepped - from);
-    recordMs.push(recorded - stepped);
+    scriptMs.push(scripted - stepped);
+    recordMs.push(recorded - scripted);
     for (const part in world.stepTimes) parts[part] = (parts[part] || 0) + world.stepTimes[part];
   }
   for (const part in world.stepTimes) world.stepTimes[part] = 0;
@@ -161,6 +198,14 @@ console.log(
 console.log(
   `  step ${mean(stepMs).toFixed(2)} ms, record ${mean(recordMs).toFixed(2)} ms, ${Math.round(noted / steps)} effects and sounds a step, waited on routes ${waited} times, battle ${played.toString(16)}`
 );
+if (scripts) {
+  const slowest = values => [...values].sort((a, b) => a - b)[Math.floor(values.length * 0.99)] || 0;
+  console.log(
+    `  scripts ${mean(scriptMs).toFixed(3)} ms` +
+      (modeMs.length ? `, of that modes ${mean(modeMs).toFixed(3)} ms (99% under ${slowest(modeMs).toFixed(2)}), ${hudUpdates} HUD updates of ${hudElements} elements` : '')
+  );
+  for (const [name, error] of scripts.errors) console.log(`  ${name}: ${String(error).split('\n')[0]}`);
+}
 console.log(
   '  ' +
     Object.entries(parts)

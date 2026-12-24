@@ -87,6 +87,10 @@ try {
   client.net.lock.command({ c: 'select', p: 0 });
   await deliver();
   assert.deepEqual(host.net.lock.collected, [[1, { c: 'select', p: 0 }]]);
+  assert.equal(client.shipRules, null);
+  host.shipRules = { ranks: { levels: [{ name: 'Green', experience: 0 }] } };
+  await publish(500);
+  assert.deepEqual(client.shipRules, host.shipRules, 'the rules of the mods of the host count for everyone');
   client.galaxy.time = 5000;
   await publish(62000);
   assert.equal(client.galaxy.time, 60);

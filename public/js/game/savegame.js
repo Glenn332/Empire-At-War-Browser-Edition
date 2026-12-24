@@ -9,6 +9,10 @@ import { snapshotGalaxy } from './galaxy.js';
 import { trySaveBattleScripts, scriptFlags, applyScriptFlags } from './tacticalsave.js';
 import { SpecialWeapon } from './superweapon.js';
 import { isPlainObject } from './plainobject.js';
+import { restoreWrecks, savedWrecks } from './wrecks.js';
+import { restoreCaptured } from './shipcontrol.js';
+import { keptField, setRank } from './shiprecords.js';
+import { unitNameField } from './unitnames.js';
 
 export const SAVE_VERSION = 2;
 export const MODES = ['space', 'land', 'galactic'];
@@ -81,6 +85,22 @@ export function campaignSetup(game) {
   return out;
 }
 
+// The setup a saved conquest battle starts again with. The battle turns the names of its units into types, so it gets
+// lists of its own: the save still goes to the battle thread as it was written.
+export function campaignRestart(save) {
+  const { setup } = save.campaign,
+    { campaign } = setup;
+  if (!campaign?.attacker || !campaign.defender) return { ...setup, restore: save };
+  const own = side => ({ ...side, units: side.units?.map(unit => ({ ...unit })) });
+  return { ...setup, campaign: { ...campaign, attacker: own(campaign.attacker), defender: own(campaign.defender) }, restore: save };
+}
+
+// Conquest battles saved a second time once had whole types in place of the names of their units.
+function nameUnits(campaign) {
+  for (const side of [campaign?.attacker, campaign?.defender])
+    for (const unit of side?.units || []) if (typeof unit.type?.name === 'string') unit.type = unit.type.name;
+}
+
 function spaceCampaign(game, ref) {
   const book = game.campaignBook,
     gone = e => ({ dead: true, retreated: !!e.retreated });
@@ -93,7 +113,10 @@ function spaceCampaign(game, ref) {
         gid: u.gid,
         type: u.type.name,
         team: u.team,
-        ...(u.companyType ? { companyType: u.companyType.name || u.companyType } : {})
+        ...(u.companyType ? { companyType: u.companyType.name || u.companyType } : {}),
+        ...keptField(u),
+        ...(game.world.battleRules?.chooseReinforcements ? unitNameField(u) : {}),
+        ...(u.arrived ? { arrived: u.arrived } : {})
       })),
       absent: book.absent.slice(),
       station: book.station ? (!book.station.dead && ref(book.station)) || gone(book.station) : null,
@@ -166,6 +189,8 @@ function spaceSnapshot(game, name) {
       y = u.hyper ? u.hyper.ty : u.y;
     const o = { x: r1(x), y: r1(y), z: r1(u.z), h: +u.heading.toFixed(3), hu: r1(u.health), sh: r1(u.shield) };
     if (u.hardpoints.length) o.hps = u.hardpoints.map(h => (h.alive ? r1(h.health) : -1));
+    if (u.earned !== null) o.rank = [u.shipRank, u.earned];
+    if (u.shieldSides) o.shs = u.shieldSides.left.map(r1);
     if (u.energy) o.en = [r1(u.energy.value), +u.energy.tick.toFixed(3)];
     const fl = scriptFlags(u);
     if (fl) o.fl = fl;
@@ -293,12 +318,12 @@ function spaceSnapshot(game, name) {
       popCap: setup.popCap,
       fog: setup.fog,
       battleEra: setup.battleEra,
-      carrierFighters: game.sandbox ? w.carrierFighters : setup.carrierFighters,
+      carrierFighters: game.editor ? w.carrierFighters : setup.carrierFighters,
       ...(setup.spectate ? { spectate: true } : {}),
       teamFactions: setup.teamFactions.slice(),
       players,
-      // a sandbox battle loads as a sandbox again
-      ...(game.sandbox ? game.sandbox.setupForSave(players) : {})
+      ...(setup.modes ? { modes: setup.modes } : {}),
+      ...(game.editor ? game.editor.setupForSave(players) : {})
     },
     mode: 'space',
     summary: {
@@ -311,6 +336,7 @@ function spaceSnapshot(game, name) {
     battle: {
       kind: 'space',
       time: r1(w.time),
+      wrecks: savedWrecks(w),
       environment: game.map.activeEnvironment,
       speed: game.speed,
       camera: { x: r1(R.rig.x), y: r1(R.rig.y), dist: r1(R.rig.dist), yaw: +R.rig.yaw.toFixed(3), pitch: +R.rig.pitch.toFixed(3) },
@@ -322,7 +348,7 @@ function spaceSnapshot(game, name) {
         ...(p.manualSpan ? { manual: [p.manualStart, p.manualSpan] } : {})
       })),
       entities: ents.map(e => (e.isSquad ? squad(e) : unit(e))),
-      ...(game.sandbox ? { sandbox: game.sandbox.saveState(ref) } : {}),
+      ...(game.editor ? { editor: game.editor.saveState(ref) } : {}),
       ...(w.carried && w.carried.length
         ? { carried: w.carried.map(c => ({ p: c.owner.id, type: c.type.name, company: c.company.name })) }
         : {}),
@@ -429,7 +455,18 @@ export function upgrade(s) {
     s.summary = { mode: 'space', ...(s.summary || {}) };
     s.version = 2;
   }
+  nameUnits(s.campaign?.setup?.campaign);
   return s;
+}
+
+// Saves of Sandbox battles from before it was a mod: the same battle, with the mode and the editor's state under their
+// names of today.
+export function withEditorState(save) {
+  const teams = save?.setup?.sandbox;
+  if (!teams || save.setup.emptyBattle) return save;
+  const { sandbox: _, ...setup } = save.setup,
+    { sandbox: editor, ...battle } = save.battle || {};
+  return { ...save, setup: { ...setup, emptyBattle: teams, modes: [{ id: 'SANDBOX', settings: {}, edits: true }] }, battle: { ...battle, editor } };
 }
 
 export function validate(s) {
@@ -506,6 +543,11 @@ export function restore(game, save) {
     if (o.hu !== undefined) u.health = Math.max(1, Math.min(u.maxHealth, o.hu));
     else if (legacy) u.health = Math.max(1, Math.min(u.maxHealth, u.hpDriven ? u.maxHealth * u.hardpointShare() : o.hp * k));
     if (o.sh !== undefined) u.shield = Math.max(0, Math.min(u.maxShield, o.sh));
+    if (o.rank && u.world.battleRules?.ranks?.levels[o.rank[0]]) {
+      u.earned = o.rank[1];
+      if (o.rank[0] > 0) setRank(u.world, u, o.rank[0]);
+    }
+    if (o.shs?.length === 4 && u.shieldSides) u.shieldSides.left = o.shs.map((left, side) => Math.max(0, Math.min(u.shieldSides.most[side], left)));
     if (o.en && u.energy) {
       u.energy.value = Math.max(0, Math.min(u.energy.cap, o.en[0]));
       u.energy.tick = o.en[1] || 0;
@@ -755,6 +797,8 @@ export function restore(game, save) {
       return [sw];
     });
   w.time = snap.time || 0;
+  restoreWrecks(w, snap.wrecks);
+  restoreCaptured(w);
   w.recountPop();
   w.updateVisibility();
   return { refs, missing: [...new Set(missing)] };

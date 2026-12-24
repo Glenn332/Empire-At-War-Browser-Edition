@@ -27,6 +27,7 @@ import {
 } from './instantbattle.js';
 import { SPECTATOR_TEAM, listingNote } from './lobby.js';
 import { cleanName, rateGate, CHAT_BURST, CHAT_RATE } from '../net.js';
+import { tellPiloting } from './squadronpiloting.js';
 import { paintCrest } from './spectator.js';
 
 // chat lines from each joiner, a few at once and then one every two seconds
@@ -1051,6 +1052,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
         }
         error.textContent = '';
       }
+      await tellPiloting(setup);
       net.setListing(null);
       if (!hot) net.lock(true);
       net.broadcast({ k: 'start', setup });

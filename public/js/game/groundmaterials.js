@@ -1,0 +1,230 @@
+// The materials of a battle over land (groundview.js) that the land game has none of its own for: water seen from close
+// by, grass that turns to the eye, dust, the shadow under a craft and the dome of a shield. gpu/programs-ground.js has
+// the same programs for WebGPU, found by the name of the material: change both together.
+import * as THREE from 'three';
+import { lighting } from '../model.js';
+
+const lights = names => Object.fromEntries(names.map(name => [name, lighting[name]]));
+const DAYLIGHT = ['sunDir', 'sunColor', 'fillDir', 'fillColor', 'fillDir2', 'fillColor2', 'ambient', 'fogTint', 'fogRange'],
+  SHADOW = ['shadowMap', 'shadowMatrix', 'shadowOn', 'shadowTexel'];
+
+const HAZE = `
+  uniform vec3 fogTint; uniform vec2 fogRange;
+  float clearTo(vec3 place) { return fogRange.y > 0.0 ? clamp((fogRange.y - distance(cameraPosition, place)) / max(1.0, fogRange.y - fogRange.x), 0.0, 1.0) : 1.0; }`;
+
+// ---- water ----
+
+const WATER_VERTEX = `
+  attribute float depth;
+  uniform mat4 mirror;
+  varying vec3 vPlace; varying vec4 vMirror; varying float vDepth;
+  void main() { vPlace = position; vDepth = depth; vMirror = mirror * vec4(position, 1.0); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+// shore: how fast it gets deep, and one over the depth at which its edge has faded in
+const WATER_COMMON = `
+  uniform vec2 shore;
+  varying vec3 vPlace; varying vec4 vMirror; varying float vDepth;
+  ${HAZE}
+  float covered() { return smoothstep(0.0, 1.0, vDepth * shore.y) * clearTo(vPlace); }
+  float mirrored(float facing) { return 0.32 + 0.64 * pow(1.0 - facing, 3.0); }
+  float deepness() { return 1.0 - exp(-1.3 * shore.x * max(vDepth, 0.0)); }`;
+// what lies under the water: tinted, and darker the deeper it is
+const WATER_BED = `
+  uniform vec3 tint;
+  ${WATER_COMMON}
+  void main() {
+    float facing = clamp(normalize(cameraPosition - vPlace).z, 0.0, 1.0), deep = deepness();
+    vec3 bed = mix(vec3(1.0), tint, 0.4 + 0.6 * deep) * (1.0 - 0.93 * deep) * (1.0 - mirrored(facing));
+    gl_FragColor = vec4(mix(vec3(1.0), bed, covered()), 1.0);
+  }`;
+// what its surface adds: what it mirrors, its own colour and the glitter of the sun
+const WATER_TOP = `
+  uniform sampler2D bump, glass, own; uniform vec3 sheen, body, sunDir, sunColor; uniform vec4 wave; uniform float time, bend;
+  ${WATER_COMMON}
+  vec2 slide(vec4 ripple, float aside) {
+    vec2 across = vec2(vPlace.x * cos(ripple.y) + vPlace.y * sin(ripple.y), vPlace.y * cos(ripple.y)) / ripple.x;
+    return across + ripple.z * time * vec2(cos(ripple.w + aside), sin(ripple.w + aside));
+  }
+  vec2 slope(vec4 ripple, float one, float other) { return (texture2D(bump, slide(ripple, one)).xy + texture2D(bump, slide(ripple, other)).xy - 1.0) * 2.0; }
+  void main() {
+    vec3 toEye = cameraPosition - vPlace; float away = length(toEye); toEye /= away;
+    vec2 waves = slope(wave, -0.7853982, 0.7853982);
+    vec2 ripples = slope(vec4(wave.x * 0.21, wave.y + 0.9, wave.z * 2.3, wave.w + 0.5), -1.1, 0.8) / (1.0 + away * away / 810000.0);
+    vec3 up = normalize(vec3(waves * 0.09 + ripples * 0.13, 1.0));
+    float share = mirrored(clamp(dot(up, toEye), 0.0, 1.0));
+    vec3 seen = texture2D(glass, clamp((vMirror.xy + (waves + ripples * 0.7) * bend) / vMirror.w, 0.002, 0.998)).rgb;
+    float glint = max(dot(up, normalize(toEye + sunDir)), 0.0);
+    // (no glitter where a hill stands before the sun: what is mirrored there is dark)
+    vec3 glitter = sunColor * (pow(glint, 900.0) * 2.2 + pow(glint, 120.0) * 0.16) * smoothstep(0.12, 0.45, dot(seen, vec3(0.333)));
+    vec3 depths = body * texture2D(own, slide(vec4(wave.x * 6.0, wave.yzw), 0.0)).rgb * deepness() * (1.0 - share);
+    gl_FragColor = vec4((seen * sheen * share + depths + glitter) * covered(), 1.0);
+  }`;
+
+export function waterMaterials({ mirror, glass, shore, tint, sheen, body, bump, own, wave, bend, time }) {
+  const make = (name, fragmentShader, uniforms, blendSrc, blendDst) =>
+    new THREE.ShaderMaterial({
+      name, vertexShader: WATER_VERTEX, fragmentShader,
+      uniforms: { mirror: { value: mirror }, shore: { value: shore }, ...lights(['fogTint', 'fogRange']), ...uniforms },
+      transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc, blendDst
+    });
+  return {
+    bed: make('groundWaterBed', WATER_BED, { tint: { value: tint } }, THREE.ZeroFactor, THREE.SrcColorFactor),
+    top: make(
+      'groundWaterTop', WATER_TOP,
+      { ...lights(['sunDir', 'sunColor']), bump: { value: bump }, glass: { value: glass }, own: { value: own }, sheen: { value: sheen }, body: { value: body }, wave: { value: wave }, bend: { value: bend }, time },
+      THREE.OneFactor, THREE.OneFactor
+    )
+  };
+}
+
+// ---- grass ----
+
+// position: the middle of a blade's foot; leaf: how far beside it and over it a corner is, and how the blade is turned
+// from the eye; ground (for each plant): the colour of the ground under it and how light it lies there
+const GRASS_VERTEX = `
+  attribute vec3 leaf; attribute vec4 ground;
+  varying vec2 vUv; varying vec3 vPlace; varying float vUp; varying vec4 vGround;
+  void main() {
+    vec3 foot = (instanceMatrix * vec4(position, 1.0)).xyz, toEye = cameraPosition - foot;
+    float size = length(instanceMatrix[0].xyz), above = clamp(toEye.z / max(length(toEye), 0.01), 0.0, 1.0), turn = leaf.z;
+    vec2 way = toEye.xy / max(length(toEye.xy), 0.01);
+    way = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * way;
+    // (seen from above it leans away, so that there is still something of it to see)
+    vec3 up = normalize(vec3(-way * above * 1.2, 1.0 - 0.4 * above));
+    vPlace = foot + (vec3(-way.y, way.x, 0.0) * leaf.x + up * leaf.y) * size;
+    vUp = clamp(leaf.y / 10.0, 0.0, 1.0); vUv = uv; vGround = ground;
+    gl_Position = projectionMatrix * viewMatrix * vec4(vPlace, 1.0);
+  }`;
+const GRASS_FRAGMENT = `
+  uniform sampler2D map; uniform float bright;
+  uniform vec3 sunDir, sunColor, fillDir, fillColor, fillDir2, fillColor2, ambient;
+  uniform highp sampler2DShadow shadowMap; uniform mat4 shadowMatrix; uniform float shadowOn, shadowTexel;
+  varying vec2 vUv; varying vec3 vPlace; varying float vUp; varying vec4 vGround;
+  ${HAZE}
+  float sunlit(vec3 place) {
+    if (shadowOn < 0.5) return 1.0;
+    vec3 at = (shadowMatrix * vec4(place + vec3(0.0, 0.0, 3.0), 1.0)).xyz;
+    if (min(at.x, at.y) < 0.0 || max(at.x, max(at.y, at.z)) > 1.0) return 1.0;
+    vec2 edge = min(at.xy, 1.0 - at.xy);
+    return mix(1.0, mix(0.5, 1.0, texture(shadowMap, vec3(at.xy, at.z - 0.0015))), smoothstep(0.0, 0.05, min(edge.x, edge.y)));
+  }
+  void main() {
+    vec4 picture = texture2D(map, vUv);
+    float alpha = picture.a * smoothstep(0.0, 0.25, vUp);
+    if (alpha < 0.2) discard;
+    // (it goes over into the colour of the ground at its foot and far off, and is no brighter on snow)
+    vec3 own = picture.rgb * bright * min(dot(vGround.rgb, vec3(0.299, 0.587, 0.114)), 0.62);
+    float ownShare = (0.3 + 0.55 * vUp) * (1.0 - 0.6 * smoothstep(700.0, 3200.0, distance(cameraPosition, vPlace)));
+    vec3 light = ambient + fillColor * max(fillDir.z, 0.0) + fillColor2 * max(fillDir2.z, 0.0) + sunColor * max(sunDir.z, 0.0);
+    vec3 color = mix(vGround.rgb, own, ownShare) * (0.78 + 0.34 * vUp) * light * sunlit(vPlace) * vGround.a;
+    gl_FragColor = vec4(mix(fogTint, color, clearTo(vPlace)), alpha);
+  }`;
+
+export function grassMaterial(map, bright) {
+  return new THREE.ShaderMaterial({
+    name: 'groundGrass', vertexShader: GRASS_VERTEX, fragmentShader: GRASS_FRAGMENT,
+    uniforms: { map: { value: map }, bright: { value: bright }, ...lights([...DAYLIGHT, ...SHADOW]) },
+    side: THREE.DoubleSide, transparent: true, depthWrite: true
+  });
+}
+
+// ---- dust, spray and smoke ----
+
+// center: place and size; tint: colour and how thick; look: its turn, its picture's place in the sheet of 4 by 2, and 1 for
+// one that lies flat on the water
+const PUFF_VERTEX = `
+  attribute vec4 center, tint, look;
+  varying vec2 vUv; varying vec4 vTint; varying vec3 vPlace;
+  void main() {
+    float c = cos(look.x), s = sin(look.x);
+    vUv = (look.yz + position.xy * 0.48 + 0.5) / vec2(4.0, 2.0); vTint = tint; vPlace = center.xyz;
+    vec2 corner = mat2(c, s, -s, c) * position.xy * center.w;
+    vec4 seen = viewMatrix * vec4(center.xyz + vec3(corner * look.w, 0.0), 1.0);
+    seen.xy += corner * (1.0 - look.w);
+    gl_Position = projectionMatrix * seen;
+  }`;
+const PUFF_FRAGMENT = `
+  uniform sampler2D map;
+  varying vec2 vUv; varying vec4 vTint; varying vec3 vPlace;
+  ${HAZE}
+  void main() {
+    vec4 picture = texture2D(map, vUv);
+    gl_FragColor = vec4(mix(fogTint, vTint.rgb * picture.rgb, clearTo(vPlace)), vTint.a * picture.a);
+  }`;
+
+export function puffMaterial(map) {
+  return new THREE.ShaderMaterial({
+    name: 'groundPuff', vertexShader: PUFF_VERTEX, fragmentShader: PUFF_FRAGMENT,
+    uniforms: { map: { value: map }, ...lights(['fogTint', 'fogRange']) },
+    transparent: true, depthWrite: false
+  });
+}
+
+// ---- the plain shadow under a craft, where shadows are off ----
+
+const BLOT_VERTEX = `
+  attribute float dark;
+  varying vec2 vUv; varying float vDark;
+  void main() { vUv = uv; vDark = dark; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+const BLOT_FRAGMENT = `
+  uniform sampler2D map;
+  varying vec2 vUv; varying float vDark;
+  void main() { gl_FragColor = vec4(0.0, 0.0, 0.0, texture2D(map, vUv).a * vDark); }`;
+
+export function blotMaterial(map) {
+  return new THREE.ShaderMaterial({
+    name: 'groundBlot', vertexShader: BLOT_VERTEX, fragmentShader: BLOT_FRAGMENT, uniforms: { map: { value: map } },
+    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4
+  });
+}
+
+// ---- the dome of a shield ----
+
+// look: seconds, how much of it is up, how weak the shield is, and how far it is in falling
+// blows: where it was last hit (a way from its middle) and how long ago as a share, 1 for none
+export const DOME_BLOWS = 6;
+const DOME_VERTEX = `
+  varying vec3 vWay, vPlace; varying vec2 vUv; varying float vFoot;
+  void main() {
+    vec4 place = modelMatrix * vec4(position, 1.0);
+    vWay = position; vPlace = place.xyz; vUv = uv; vFoot = position.z;
+    gl_Position = projectionMatrix * viewMatrix * place;
+  }`;
+const DOME_FRAGMENT = `
+  uniform sampler2D map, bend; uniform vec3 tint; uniform vec4 look, blowA, blowB, blowC, blowD, blowE, blowF;
+  varying vec3 vWay, vPlace; varying vec2 vUv; varying float vFoot;
+  ${HAZE}
+  float ring(vec4 blow, vec3 way) {
+    if (blow.w >= 1.0) return 0.0;
+    float away = acos(clamp(dot(way, blow.xyz), -1.0, 1.0)), off = (away - 0.05 - 0.4 * blow.w) * 22.0;
+    return (1.0 - blow.w) * (exp(-off * off) + 0.9 * exp(-away * away * 60.0) * (1.0 - blow.w));
+  }
+  void main() {
+    vec3 way = normalize(vWay), toEye = normalize(cameraPosition - vPlace);
+    float rim = pow(1.0 - abs(dot(way, toEye)), 2.5);
+    vec2 shift = (texture2D(bend, vUv * 3.0 + vec2(0.02, 0.03) * look.x).xy - 0.5) * 0.12;
+    float web = dot(texture2D(map, vUv * vec2(8.0, 4.0) + shift + vec2(0.0, 0.015) * look.x).rgb, vec3(0.333));
+    float hits = ring(blowA, way) + ring(blowB, way) + ring(blowC, way) + ring(blowD, way) + ring(blowE, way) + ring(blowF, way);
+    float foot = exp(-abs(vFoot) * 26.0);
+    // (a weak one flickers; one that falls burns away from its top down)
+    float flicker = 1.0 - look.z * 0.45 * (0.5 + 0.5 * sin(look.x * 17.0 + way.z * 9.0));
+    float front = 1.0 - look.w * 1.15 - way.z;
+    float left = look.w > 0.0 ? smoothstep(0.0, 0.08, front + web * 0.15) : 1.0;
+    float burning = look.w > 0.0 ? exp(-front * front * 196.0) : 0.0;
+    float strong = (0.05 + 0.45 * rim + web * (0.10 + 0.35 * rim) + 0.5 * foot + hits * (0.55 + 0.6 * web)) * flicker * look.y * left + burning * look.y;
+    vec3 color = mix(tint, vec3(1.0), clamp(hits * 0.45 + burning * 0.6, 0.0, 0.8)) * strong * clearTo(vPlace);
+    gl_FragColor = vec4(color, min(0.55, strong * 0.35) * clearTo(vPlace));
+  }`;
+
+export const BLOW_NAMES = ['blowA', 'blowB', 'blowC', 'blowD', 'blowE', 'blowF'];
+export function domeMaterial({ map, bend, tint }) {
+  return new THREE.ShaderMaterial({
+    name: 'groundDome', vertexShader: DOME_VERTEX, fragmentShader: DOME_FRAGMENT,
+    uniforms: {
+      map: { value: map }, bend: { value: bend }, tint: { value: tint }, look: { value: new THREE.Vector4(0, 1, 0, 0) },
+      ...Object.fromEntries(BLOW_NAMES.map(name => [name, { value: new THREE.Vector4(0, 0, 1, 1) }])),
+      ...lights(['fogTint', 'fogRange'])
+    },
+    side: THREE.DoubleSide, transparent: true, depthWrite: false,
+    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor
+  });
+}

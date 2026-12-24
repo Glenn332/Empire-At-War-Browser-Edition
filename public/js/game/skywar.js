@@ -11,6 +11,7 @@ import { boltLights } from '../model.js';
 import { boltTint } from './extrafx.js';
 import { Wrecks, crumple } from './landwreck.js';
 import { SkyBattle } from './skybattle.js';
+import { intact, attachParts } from './shipdisplay.js';
 import { orbitalWanted, orbitalPlayable } from './orbitlink.js';
 
 // The war in the sky over a Battlefront battle.
@@ -182,31 +183,6 @@ function laserOf(t) {
     any ||= P;
   }
   return any;
-}
-
-// An intact ship: the hull's battle-damage parts (blast marks, exposed girders), the shield and the shadow shell
-// (a rough hull used only to cast shadows) stay hidden, as in space battles.
-function intact(inst) {
-  for (const [name, mesh] of inst.meshByName || []) if (/BLAST|GIRDER|SHADOW|COLLISION/i.test(name) || /^SHIELD$/i.test(name)) mesh.visible = false;
-  return inst;
-}
-
-// The parts a ship's hardpoints bolt onto its hull (turret batteries, shield generators, engine blocks), as space
-// battles attach them; without them a hull looks stripped.
-function attachParts(inst, type, color) {
-  for (const name of type.list('HardPoints')) {
-    const h = db.hardpoint(name),
-      file = h && h.str('Model_To_Attach'),
-      bone = file && inst.bone ? inst.bone(h.str('Attachment_Bone')) : null;
-    if (!bone) continue;
-    loadModel(file, { teamColor: color })
-      .then(a => {
-        if (!a || !a.root) return;
-        bone.add(intact(a).root);
-        bone.updateMatrixWorld(true);
-      })
-      .catch(() => {});
-  }
 }
 
 // A ship's engine effects (visible engine proxies, as space battles pick them); a ship with none shows its engine

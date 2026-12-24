@@ -14,8 +14,12 @@ await loadGameData();
 const { startingGalaxy, loadCampaignData, forceKind, snapshotGalaxy, applyGalaxy } = await import('../public/js/game/galaxy.js');
 const { GalacticGame } = await import('../public/js/game/galactic.js');
 const { GalacticBattles } = await import('../public/js/game/galacticbattles.js');
-const { OrbitGC } = await import('../public/js/game/orbitgc.js');
+const { Fronts } = await import('../public/js/game/fronts.js');
+const { frontRules } = await import('./front-rules.mjs');
 const { Shooter } = await import('../public/js/game/shooter.js');
+const { ForceRules } = await import('../public/js/game/forcerules.js');
+const { ControlScreens } = await import('../public/js/game/controlscreens.js');
+const { ControlRules } = await import('../public/js/game/controlrules.js');
 const { ShuttleWaves } = await import('../public/js/game/shuttle.js');
 const { productionMenu, orderCompany } = await import('../public/js/game/planetarydeploy.js');
 const { CompanyFlights, OrbitDrops } = await import('../public/js/game/orbitdrops.js');
@@ -55,18 +59,21 @@ const attacker = factions[0].name;
 const defender = factions.find(faction => faction.list('Enemies').some(name => name.toUpperCase() === attacker.toUpperCase())).name;
 const sides = [attacker, defender];
 
+const withRules = await frontRules();
 function tactical(space, land, first, player) {
   const world = Object.assign(Object.create(LandWorld.prototype), { ready: [[company], [company]], units: [], transports: [], squads: [] });
-  const battle = { sides, attacker: { side: 0, units: [{}] }, defender: { side: 1 } };
+  const battle = { sides, orbital: {}, attacker: { side: 0, units: [{}] }, defender: { side: 1 } };
   const results = [];
-  const game = { world, setup: { campaign: battle }, me: player, teams: [0, 1], end: won => results.push(won) };
+  const said = [];
+  const game = withRules({ world, setup: { campaign: battle }, me: player, myTeam: player, teams: [0, 1], end: won => results.push(won), message: text => said.push(text) });
   const link = { game };
-  const campaign = new OrbitGC(link);
+  const campaign = new Fronts(link);
   const orbit = () => campaign.spaceDecided({ winner: space });
   const ground = () => campaign.surfaceDecided(land === 'attacker' ? 0 : 1);
   const [begin, finish] = first === 'space' ? [orbit, ground] : [ground, orbit];
   begin();
   assert.equal(results.length, 0);
+  assert.equal(said.length, 1);
   assert.match(campaign.label(first, campaign[first === 'space' ? 'space' : 'surface']), /Victory|Defeat/);
   if (first === 'space' && space === 'defender') {
     assert.equal(world.ready[0].length, 0);
@@ -84,6 +91,14 @@ function tactical(space, land, first, player) {
   finish();
   assert.deepEqual(results, [player === 0 ? space === 'attacker' || land === 'attacker' : land === 'defender']);
   assert.equal(game.landWinner, land === 'attacker' ? 0 : 1);
+  assert.equal(said.length, 2);
+  const titles = {
+    'attacker attacker': ['Victory: planet taken', 'Defeat: planet lost'],
+    'attacker defender': ['Space victory · Invasion repelled', 'Planet held · Orbit lost'],
+    'defender attacker': ['Planet captured · Enemy blockade', 'Planet lost · Orbit held'],
+    'defender defender': ['Defeat: space battle lost', 'Victory: orbit held']
+  };
+  assert.equal(campaign.title, titles[space + ' ' + land][player]);
 }
 
 function strategic(space, land) {
@@ -185,7 +200,7 @@ assert(factoryWorld.productionOptions(factory, 1).length > factoryWorld.producti
 // Use the Battlefront controller with real company and factory data, without rendering.
 function battlefrontFixture(orbital = true) {
   const world = Object.assign(Object.create(LandWorld.prototype), {
-    team: [0, 1], factions: sides, campaign: true, planetaryDefender: 1,
+    team: [0, 1], factions: sides, campaign: true, planetaryDefender: 1, forceRules: new ForceRules(), controlScreens: new ControlScreens(), controlRules: new ControlRules(),
     units: [], transports: [], squads: [], ready: [[], []], beaten: new Set(), time: 100,
     credits: [10000, 10000], owned: [new Set(), new Set(types.map(type => type.name))],
     queues: sides.map(() => ({ units: [], upgrades: [] })), mods: [{ build: 1 }, { build: 1 }],
@@ -193,7 +208,7 @@ function battlefrontFixture(orbital = true) {
   });
   const book = { companies: new Map(), waiting: [], trained: [], pending: 0 };
   const battle = { orbital: orbital ? {} : null, attacker: { side: 0, units: [] }, defender: { side: 1, units: [] } };
-  const game = { world, me: 0, teams: [0, 1], factions: sides, setup: { campaign: battle }, invasionBook: book, end(won) { this.won = won; } };
+  const game = withRules({ world, me: 0, myTeam: 0, teams: [0, 1], factions: sides, setup: { campaign: battle }, invasionBook: book, end(won) { this.won = won; } });
   const shooter = Object.assign(Object.create(Shooter.prototype), {
     game, world, me: 0, crewed: new Set(), tickets: [0, 0], spawningN: [0, 0],
     sizes: new Map(), madeBy: new Map(), sizedBy: new Set(), dummyOf: new Map(),
@@ -216,7 +231,7 @@ function battlefrontFixture(orbital = true) {
   assert.equal(book.waiting.length, 2);
   if (!orbital) return { shooter, world, game, infantry };
   const link = { game, shooter, inSpace: false, ready: true, goSpace() { this.inSpace = true; }, goSurface() { this.inSpace = false; } };
-  link.gc = new OrbitGC(link);
+  link.fronts = new Fronts(link);
   link.companies = new CompanyFlights(link);
   shooter.link = link;
   return { shooter, world, game, link, infantry };
@@ -225,7 +240,7 @@ function battlefrontFixture(orbital = true) {
 // A GC vehicle company larger than the available slots lands in several loads.
 for (const orbital of [false, true]) {
   const { shooter, world, game } = battlefrontFixture(orbital);
-  const battle = game.setup.campaign;
+  const battle = game.setup.campaign, rules = world.forceRules;
   const book = Object.assign(game.invasionBook, { transports: new Map(), absent: [], structures: new Map() });
   const company = types.find(type => type.has('Company_Units') && type.list('Company_Units').length >= 2 &&
     type.list('Company_Units').length === shooter.vehicleMembers(type).length &&
@@ -251,7 +266,7 @@ for (const orbital of [false, true]) {
   const reserves = vehicleReserves(world, book, battle);
   book.vehicles = reserves;
   assert.equal(shooter.vehicleCap(), 6);
-  globalThis.shooterVehicles = 1;
+  rules.setLimit('Vehicle', 1);
   const add = (force, gid) => {
     const record = { gid, type: company.name };
     force.units.push(record);
@@ -287,7 +302,7 @@ for (const orbital of [false, true]) {
   assert.equal(world.transports.length, 1, 'no reinforcements through a blockade');
   assert.equal(book.companies.get('defending').length, 2);
   assert.equal(shooter.vehicleRoom(1), 0);
-  globalThis.shooterVehicles = 31;
+  rules.setLimit('Vehicle', -1);
   assert.equal(shooter.vehicleCap(), Infinity);
   world.planetary = null;
   reserves.fill();
@@ -301,20 +316,19 @@ for (const orbital of [false, true]) {
   world.garrisons = new Map([[building, { entries: [entry], timer: 0 }]]);
   world.uncountedCompanies = new Set();
   world.garrisonBusy = 0;
-  globalThis.shooterVehicles = size - 1;
+  rules.setLimit('Vehicle', size - 1);
   await tickGarrisons(world, true);
   assert.equal(entry.remaining, 1);
   assert.equal(entry.out.length, 0);
-  globalThis.shooterVehicles = size;
+  rules.setLimit('Vehicle', size);
   world.time += 60;
   await tickGarrisons(world);
   assert.equal(entry.partial.vehicles.length, size - 1);
-  globalThis.shooterVehicles = 31;
+  rules.setLimit('Vehicle', -1);
   world.time += 60;
   await tickGarrisons(world);
   assert.equal(entry.remaining, 0);
   assert.equal(entry.out[0].length, size);
-  delete globalThis.shooterVehicles;
 }
 
 for (const orbital of [false, true]) {
@@ -322,7 +336,8 @@ for (const orbital of [false, true]) {
   const vehicle = types.find(type => type.has('Company_Units') && shooter.leafTypes(type).some(member =>
     member.tag === 'GroundVehicle') && shooter.sizeOf(type) === 0);
   assert(vehicle);
-  globalThis.shooterCap = 10;
+  const rules = world.forceRules;
+  rules.setLimit('Soldier', 10);
   world.points = [];
   world.reinforcementPointAt = () => true;
   world.nearestOpen = () => ({ x: 0, y: 0 });
@@ -349,11 +364,10 @@ for (const orbital of [false, true]) {
   }
   shooter.respawnBots();
   assert.deepEqual(shooter.respawns, [[], []]);
-  globalThis.shooterCap = 15;
+  rules.setLimit('Soldier', 15);
   world.transports.push({ side: 0, stage: 'land', typeName: vehicle.name });
   shooter.respawnBots();
   assert.deepEqual(shooter.respawns.map(queue => queue.length), [5, 5]);
-  delete globalThis.shooterCap;
 }
 
 {
@@ -367,25 +381,19 @@ for (const orbital of [false, true]) {
   world.transports.push(transport);
   world.orbitalLaunch(transport);
   assert(transport.inOrbit);
-  link.gc.spaceDecided({ winner: 'defender' });
+  link.fronts.spaceDecided({ winner: 'defender' });
   assert(transport.recalled && !transport.inOrbit);
   assert(cancelled);
   assert.equal(shooter.tickets[0], 1);
-  shooter.standSince = new Map([[0, -10000]]);
-  shooter.lastStand();
-  assert(!world.beaten.has(0), 'the last soldier is not removed by the last stand timer');
+  assert(world.planetary.cutOff(0), 'the rules of Battlefront leave a landing force cut off from orbit alone');
   assert.deepEqual(shooter.conquestClasses(0), []);
   assert(!shooter.conquestHolds(1));
   assert.equal(await shooter.rideBody({ members: [{}], crew: {} }, 0, null), null);
-  const lives = shooter.conquest.pools.get('0:1').lives;
-  world.points = [{ side: 1 }];
-  shooter.bleed();
-  assert.equal(shooter.conquest.pools.get('0:1').lives, lives);
   const initial = shooter.tickets[1];
   shooter.trainCompany('local:0', infantry, 1);
   game.invasionBook.trained.push({ gid: 'local:0', type: infantry.name });
   assert(shooter.tickets[1] > initial);
-  link.gc.surfaceDecided(0);
+  link.fronts.surfaceDecided(0);
   assert(game.won);
   assert.match(shooter.endTitle, /blockade/);
   const result = { alive: [], reserves: ['0:0', '0:1'] };
@@ -397,7 +405,7 @@ for (const orbital of [false, true]) {
 
 {
   const { world, game, shooter, link } = battlefrontFixture();
-  link.gc.spaceDecided({ winner: 'attacker' });
+  link.fronts.spaceDecided({ winner: 'attacker' });
   const building = { structure: true, type: factory, side: 1, builds: world.productionOptions(factory, 1) };
   world.units.push(building);
   const menu = productionMenu(world, 1);
@@ -412,16 +420,16 @@ for (const orbital of [false, true]) {
   assert(orderCompany(world, 1, offer.name));
   shooter.income(60);
   assert.equal(world.credits[1], menu.credits - offer.cost);
-  link.gc.surfaceDecided(1);
+  link.fronts.surfaceDecided(1);
   assert(game.won);
   assert.match(shooter.endTitle, /Space victory/);
 }
 
 {
   const { link, game, shooter } = battlefrontFixture();
-  link.gc.surfaceDecided(1);
+  link.fronts.surfaceDecided(1);
   assert(link.inSpace && !game.over);
-  link.gc.spaceDecided({ winner: 'attacker' });
+  link.fronts.spaceDecided({ winner: 'attacker' });
   assert(!link.inSpace && game.won);
   assert.match(shooter.endTitle, /Space victory/);
 }
@@ -430,8 +438,8 @@ for (const orbit of ['attacker', 'defender']) for (const ground of [0, 1]) {
   for (const first of ['space', 'land']) for (const player of [0, 1]) {
     const { game, link, shooter } = battlefrontFixture();
     game.me = shooter.me = player;
-    const spaceBattle = () => link.gc.spaceDecided({ winner: orbit });
-    const landBattle = () => link.gc.surfaceDecided(ground);
+    const spaceBattle = () => link.fronts.spaceDecided({ winner: orbit });
+    const landBattle = () => link.fronts.surfaceDecided(ground);
     const [begin, finish] = first === 'space' ? [spaceBattle, landBattle] : [landBattle, spaceBattle];
     begin();
     assert.equal(game.won, undefined);

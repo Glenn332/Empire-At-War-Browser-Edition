@@ -36,6 +36,10 @@ export function execute(world, player, cmd) {
   switch (cmd.c) {
     case 'cheat':
       return spaceCheat(world, player, cmd, own());
+    case 'pilot':
+      if (!world.squadronPilots) return { why: 'Squadrons cannot be flown in this battle' };
+      world.squadronPilots.order(player, cmd);
+      return {};
     case 'move': {
       const mine = own().filter(s => s.isSquad || s.isMobile || s.hasWeapons);
       endHunt(world, mine);
@@ -165,7 +169,10 @@ export function execute(world, player, cmd) {
       if (!type) return {};
       const x = clampX(cmd.x),
         y = clampY(cmd.y);
+      // the ship of that type the player picked (reservechoice.js)
+      world.pickedShip = cmd.ship ?? null;
       const why = world.deployReinforcement(player, type, x, y, num(cmd.h));
+      world.pickedShip = null;
       return why ? { why } : {};
     }
     case 'special': {

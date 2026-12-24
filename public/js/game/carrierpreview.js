@@ -5,7 +5,7 @@ import { activeLanguage } from '../language.js';
 import { answerWorkerFile } from '../vfs.js';
 import { scriptedLoadout, spaceLoadout } from './battleera.js';
 import { createdTeam, isFighterFlight } from './sim.js';
-import { labelOf } from './sandboxroster.js';
+import { labelOf } from './objectcatalogue.js';
 
 export function fighterCounts(groups, resolveIcon = iconUrl) {
   const flights = new Map();

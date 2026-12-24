@@ -17,8 +17,7 @@ import { OrbitEntry } from './orbitentry.js';
 import { OrbitCockpit } from './orbitcockpit.js';
 import { OrbitMaps } from './orbitmaps.js';
 import { OrbitDogfight } from './orbitdogfight.js';
-import { OrbitGC } from './orbitgc.js';
-import { OrbitSkirmish } from './orbitskirmish.js';
+import { Fronts } from './fronts.js';
 import { CompanyFlights } from './orbitdrops.js';
 import * as THREE from 'three';
 import { heightAt } from './terrain.js';
@@ -85,10 +84,9 @@ export class OrbitLink {
     this.cockpit = new OrbitCockpit(this);
     this.maps = new OrbitMaps(this);
     this.dogfight = new OrbitDogfight(this);
-    // (a galactic conquest battle: the two decided together, see orbitgc.js)
-    this.gc = shooter.game.setup.campaign?.orbital ? new OrbitGC(this) : null;
-    this.skirmish = this.gc ? null : new OrbitSkirmish(this);
-    if (this.gc && this.host) this.companies = new CompanyFlights(this);
+    // (who won each battle, and what follows from it)
+    this.fronts = new Fronts(this);
+    if (this.fronts.conquest && this.host) this.companies = new CompanyFlights(this);
     this.watching = false;
     this.colors = new Map();
     // the craft flown down from the space battle keep its colours
@@ -103,16 +101,12 @@ export class OrbitLink {
         T = shooter.world?.terrain;
       return cam && T ? Math.max(1, (cam.position.z - heightAt(T, cam.position.x, cam.position.y)) / FOG.clear) : 1;
     };
-    if (this.gc && !this.game.shooterNet && !this.game.setup.net) {
+    if (this.fronts.conquest && !this.game.shooterNet && !this.game.setup.net) {
       this.spaceReady = new Promise(resolve => {
         this.loaded = resolve;
       });
     }
     this.open();
-  }
-
-  get fronts() {
-    return this.gc || this.skirmish;
   }
 
   // whether this page runs what passes between the two battles (alone, or the multiplayer host)
@@ -158,6 +152,7 @@ export class OrbitLink {
     this.spaceSetup = setup.campaign?.orbital?.space || (setup.spaceMap ? {
       mode: 'space', mapFile: setup.spaceMap, direct: true, spaceShooter: true,
       players: setup.players, teamFactions: setup.teamFactions, credits: setup.credits, popCap: setup.popCap, fog: false,
+      controlRules: setup.controlRules,
       ...(setup.orbitalNet ? { seed: setup.seed, craftScale: setup.craftScale, spaceWorker: false } : {})
     } : null);
     const frame = document.createElement('iframe');
@@ -221,8 +216,8 @@ export class OrbitLink {
     if (!this.lib) this.reachModules();
     clearTimeout(this.timer);
     this.loaded?.();
-    if (this.skirmish?.space) space.orbitalWin = this.skirmish.space;
-    if (this.fronts?.surface && !this.fronts.space) this.goSpace();
+    if (this.fronts.space) this.fronts.stopSpace();
+    this.fronts.follow();
   }
 
   // The space game's own data, orders, troop bay, models and lights, for what the land battle puts into its battle (drop ships and
@@ -345,7 +340,7 @@ export class OrbitLink {
     this.maps.frame();
     if (this.companies && !this.transfersReady) {
       const sky = this.shooter.sky?.space;
-      if ((sky?.drops && this.lib) || this.failed || sky?.failed || this.gc.space) {
+      if ((sky?.drops && this.lib) || this.failed || sky?.failed || this.fronts.space) {
         this.transfersReady = true;
         this.companies.connect(sky?.drops || null);
         this.shooter.waves.launchPending();
@@ -391,7 +386,7 @@ export class OrbitLink {
     this.cockpit.dispose();
     this.maps.dispose();
     this.dogfight.dispose();
-    this.gc?.dispose();
+    this.fronts.dispose();
     if (this.shooter.world?.colorOver) this.shooter.world.colorOver = null;
     if (this.game.fogLift) this.game.fogLift = null;
     if (this.game.netType) this.game.netType = null;

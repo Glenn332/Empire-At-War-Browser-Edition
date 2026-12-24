@@ -5,7 +5,6 @@ export const skySettings = [
   ['Frigates', 'Frigates and corvettes', 3, 4],
   ['Capitals', 'Capital ships', 1, 2]
 ].map(([name, label, initial, max]) => ({
-  id: 'IDC_TWEAK_SKY_' + name.toUpperCase(),
   input: 'optSky' + name,
   flag: 'sky' + name,
   key: 'swr-sky-' + name.toLowerCase(),

@@ -372,7 +372,7 @@ if (station) {
   world.launch = () => true;
   const pilot = Object.assign(Object.create(SpaceShooter.prototype), {
     world, me: fighter, ctl: { fire: true }, energy: 1, stats: { shots: 0 }, cam: { shake: 0 },
-    q: new THREE.Quaternion(), r: {}
+    q: new THREE.Quaternion(), r: {}, alternate: { step() {}, leavesOut: () => false }
   });
   pilot.buildGuns();
   pilot.fighterGuns(fighter, DT);

@@ -49,6 +49,64 @@ let atlas = null,
   pixels = null;
 const urls = new Map();
 
+// ---- marked icons: MY_ICON.TGA@FFCD3C is MY_ICON.TGA with a diamond of that colour in its corner ----
+// The copy is made when something first asks for it, and kept in rows added under the game's own icons.
+const MARKED = /^(.+)@([0-9A-F]{6})$/;
+const MARK_SHARE = 0.17;
+const SMALLEST_MARK = 4;
+const ADDED_ROWS = 256;
+const ROOM = 2;
+let shelf = null;
+
+export const markedIconName = (name, color) => name.trim() + '@' + color.slice(1);
+
+function drawMark(at, color) {
+  const size = Math.max(SMALLEST_MARK, Math.round(Math.min(at.w, at.h) * MARK_SHARE)),
+    middle = size + 1,
+    rgb = [0, 2, 4].map(from => parseInt(color.slice(from, from + 2), 16));
+  for (let y = 0; y < Math.min(at.h, 2 * middle); y++)
+    for (let x = 0; x < Math.min(at.w, 2 * middle); x++) {
+      const away = Math.abs(x - middle) + Math.abs(y - middle);
+      if (away > size) continue;
+      // a dark edge keeps it readable on any picture
+      pixels.data.set([...(away === size ? [0, 0, 0] : rgb), 255], ((at.y + y) * pixels.width + at.x + x) * 4);
+    }
+}
+
+function addRows(height) {
+  const data = new Uint8ClampedArray(pixels.width * height * 4);
+  data.set(pixels.data);
+  pixels = new ImageData(data, pixels.width, height);
+  // the same canvas, for those who already hold it
+  atlas.height = height;
+  atlas.getContext('2d').putImageData(pixels, 0, 0);
+}
+
+function markedRect(key) {
+  const [, name, color] = MARKED.exec(key) || [],
+    from = name && rects.get(name);
+  if (!from || !pixels || from.w > pixels.width) return undefined;
+  shelf ||= { x: 0, y: pixels.height, height: 0 };
+  if (shelf.x + from.w > pixels.width) shelf = { x: 0, y: shelf.y + shelf.height + ROOM, height: 0 };
+  const at = { x: shelf.x, y: shelf.y, w: from.w, h: from.h };
+  shelf.x += from.w + ROOM;
+  shelf.height = Math.max(shelf.height, from.h);
+  if (at.y + at.h > pixels.height) addRows(at.y + at.h + ADDED_ROWS);
+  for (let y = 0; y < at.h; y++) {
+    const start = ((from.y + y) * pixels.width + from.x) * 4;
+    pixels.data.copyWithin(((at.y + y) * pixels.width + at.x) * 4, start, start + at.w * 4);
+  }
+  drawMark(at, color);
+  atlas.getContext('2d').putImageData(pixels, 0, 0, at.x, at.y, at.w, at.h);
+  rects.set(key, at);
+  return at;
+}
+
+const rectOf = name => {
+  const key = name.trim().toUpperCase();
+  return rects.get(key) || markedRect(key);
+};
+
 export async function loadIcons() {
   const [mtd, tga] = await Promise.all([
     fetchBinary('Data/Art/Textures/MT_CommandBar.mtd', { keep: false }),
@@ -100,7 +158,7 @@ export function iconUrl(name) {
   if (!name || !atlas) return '';
   const key = name.trim().toUpperCase();
   if (urls.has(key)) return urls.get(key);
-  const r = rects.get(key);
+  const r = rectOf(key);
   let url = '';
   if (r) {
     const src = pixels.data,
@@ -123,7 +181,7 @@ export function iconAdditiveUrl(name, tint = null) {
     t = tint && tint.slice(0, 3).some(v => v !== 1) ? tint.slice(0, 3) : null;
   const cacheKey = key + '|+' + (t ? t.join(',') : '');
   if (urls.has(cacheKey)) return urls.get(cacheKey);
-  const r = rects.get(key);
+  const r = rectOf(key);
   let url = '';
   if (r) {
     const src = pixels.data,
@@ -155,7 +213,7 @@ const opaque = new Map();
 export function iconOpaque(name) {
   const key = name ? name.trim().toUpperCase() : '';
   if (opaque.has(key)) return opaque.get(key);
-  const r = rects.get(key);
+  const r = rectOf(key);
   if (!r || !pixels) return false;
   let solid = 0;
   for (let y = 0; y < r.h; y++) for (let x = 0; x < r.w; x++) if (pixels.data[((r.y + y) * pixels.width + r.x + x) * 4 + 3] >= 250) solid++;
@@ -171,7 +229,7 @@ export function iconOpaque(name) {
 // engine's sampler. Shrinking averages several such samples per pixel instead of skipping texels. Returns
 // { canvas, x, y } to draw unscaled at whole pixels, or null when the atlas pixels aren't there.
 export function atlasLayer(name, x, y, w, h, tint = null) {
-  const r = name ? rects.get(name.trim().toUpperCase()) : null;
+  const r = name ? rectOf(name) : null;
   if (!r || !pixels) return null;
   return sampleLayer(pixels, r, x, y, w, h, tint);
 }
@@ -276,7 +334,7 @@ export function cssRgb(ctx, color) {
 }
 
 export function iconCanvasRect(name) {
-  return name ? rects.get(name.trim().toUpperCase()) : null;
+  return name ? rectOf(name) : null;
 }
 export function iconAtlas() {
   return atlas;

@@ -6,13 +6,13 @@ import { TacticalStream } from './tacticalstream.js';
 // Worker records can contain method calls. Only allow presentation calls over the wire.
 const effects = new Set([
   'world.onEvent', 'unit.playAnim', 'unit.restPose', 'speech.replace', 'speech.enqueue',
-  'movies.play', 'movies.stop', 'ui.refresh', 'audio.play', 'audio.playAt', 'audio.playFor',
+  'movies.play', 'movies.stop', 'ui.refresh', 'audio.play', 'audio.playAt', 'audio.playFor', 'audio.playFrom',
   'audio.setPlaylist', 'audio.stopMusic',
   ...'abilityFx attachFx deathClone endDetail explosion flash floatText hit made shield shieldHit sound unitFlash'.split(' ').map(name => 'fx.' + name),
-  ...('message setEnvironmentIndex startCinematicRetreat retreatCameraStart retreatCameraFrame retreatCameraEnd retreatLine ' +
+  ...('message unitNamed setEnvironmentIndex startCinematicRetreat retreatCameraStart retreatCameraFrame retreatCameraEnd retreatLine ' +
     'superweaponCamera showScreenText playScriptMovie stopScriptMovie toggleStorySummary storyCameraAxis cinematicCall ' +
     'tacticalReplacement superweaponHUDReset superweaponMusic superweaponTargetGone campaignWinner campaignFinished ' +
-    'storyState storyGoalOpened storyGoalsChanged superweaponState retreatActive').split(' ').map(name => 'game.' + name)
+    'storyState storyGoalOpened storyGoalsChanged superweaponState retreatActive shipArrived').split(' ').map(name => 'game.' + name)
 ]);
 export const allowed = event => Array.isArray(event) && Array.isArray(event[2]) && effects.has(event[0] + '.' + event[1]);
 
@@ -43,6 +43,7 @@ export class SpaceState {
     this.tick++;
     this.latest = record;
     if (record.roster) this.roster = record.roster;
+    if (record.wrecks) this.wrecks = record.wrecks;
     for (const spawn of record.spawns) this.spawns.set(spawn.wid, spawn);
     for (const entry of record.props || []) this.props.set(entry[0], entry);
     for (const shot of record.fresh) this.projectiles.set(shot.id, shot);
@@ -55,7 +56,7 @@ export class SpaceState {
   }
 
   capture() {
-    const { units, shots, beams, players, queues, pads, teams, state, time } = this.latest;
+    const { units, shots, beams, sides, marks, players, queues, pads, teams, state, time } = this.latest;
     const live = new Set();
     for (let offset = 0; offset < units.length; offset += UNIT) live.add(units[offset]);
     trim(this.props, live);
@@ -67,7 +68,7 @@ export class SpaceState {
     for (const id of this.projectiles.keys()) if (!flying.has(id)) this.projectiles.delete(id);
     return {
       ids: this.ids, time, units: Array.from(units, value => Number.isFinite(value) ? value : null),
-      shots: Array.from(shots), beams: beams || [], players, queues, pads, teams, state,
+      shots: Array.from(shots), beams: beams || [], ...(sides ? { sides } : {}), ...(marks ? { marks } : {}), ...(this.wrecks ? { wrecks: this.wrecks } : {}), players, queues, pads, teams, state,
       props: [...this.props.values()], roster: this.roster || null,
       fresh: [...this.projectiles.values()], spawns: [...this.spawns.values()],
       points: [...this.points.values()].flat(), abilities: [...this.abilities.values()].flat()

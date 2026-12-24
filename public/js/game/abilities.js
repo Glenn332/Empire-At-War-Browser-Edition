@@ -1,10 +1,12 @@
 import { db, particleFile } from '../gamedata.js';
+import { baseOf } from './madetypes.js';
 import { abilityLocked } from './blackmarket.js';
 import { powerSwitchedOff } from './battlepowers.js';
 import { swapped } from './weaponswap.js';
 import { simRandom } from './simrandom.js';
 import { MOD } from './combatmods.js';
 import { abilityText } from './abilitytext.js';
+import { fireMissileCluster } from './missilecluster.js';
 import { getALA, animName } from '../ala.js';
 
 // A squadron starts or stops an ability on every fighter in the same step; the activation sound is one per command, not one
@@ -71,7 +73,8 @@ const SELF = new Set([
   'SENSOR_JAMMING',
   'STEALTH',
   'FULL_SALVO',
-  'DEPLOY_SQUAD'
+  'DEPLOY_SQUAD',
+  'MISSILE_CLUSTER'
 ]);
 const TOGGLE = new Set(['HUNT', 'SPOILER_LOCK', 'INTERDICT', 'LURE', 'MISSILE_SHIELD', 'SWAP_WEAPONS']);
 
@@ -193,7 +196,9 @@ export function parseAbilities(type) {
       }
       const target = TARGET[kind] || 'none',
         blast = blastOf(ab, kind, target);
-      if (!mods.size && target === 'none' && !SELF.has(kind) && !blast) continue;
+      const shieldFill = ab.num('Shield_Fill', 0),
+        shieldRefill = ab.num('Shield_Refill_Per_Second', 0);
+      if (!mods.size && target === 'none' && !SELF.has(kind) && !blast && !shieldFill && !shieldRefill) continue;
       const spec = namedSpec(type, ab.val('GUI_Activated_Ability_Name'));
       const sn = (k, d = 0) => (spec ? spec.num(k, d) : d);
       let duration = ab.num('Expiration_Seconds', 0);
@@ -210,7 +215,7 @@ export function parseAbilities(type) {
       else if (kind === 'LUCKY_SHOT' || kind === 'DEPLOY_SQUAD') duration = 0;
       else if (kind === 'SUPER_LASER') duration = sn('Fire_Frame', 60) / 30 + (duration || 2);
       const shot = kind === 'LUCKY_SHOT' ? db.type(ab.val('Projectile_Types_Override')) : null;
-      const { label, description } = abilityText(ab, kind, LABELS[kind] || kind.toLowerCase().replace(/_/g, ' '));
+      const { label, description, ownName } = abilityText(ab, kind, LABELS[kind] || kind.toLowerCase().replace(/_/g, ' '));
       out.push({
         kind,
         mods,
@@ -251,7 +256,11 @@ export function parseAbilities(type) {
               ? specList(spec, 'Owner_Particle_Bone_Name')
               : specList(ab, 'Owner_Attachment_Bone'),
         label,
-        description
+        description,
+        ownName,
+        // of a mod: the share of the shields it brings back at once, and in each second it lasts
+        shieldFill,
+        shieldRefill
       });
     }
   }
@@ -298,6 +307,13 @@ export function autoSpecials(type) {
   return out;
 }
 
+// The abilities of a type of squadron and its craft, one of each kind. heroes: what a mode gives them (pilotabilities.js)
+export function abilitiesOfSquadron(type, craft, heroes = null) {
+  const all = [type, craft].flatMap(each => parseAbilities(each)),
+    own = all.filter((ability, index) => all.findIndex(other => other.kind === ability.kind) === index);
+  return heroes ? heroes.definitionsFor(type, own) : own;
+}
+
 export function attachAbilities(unit, defs, passive = []) {
   const p = unit.player,
     auto = !!(p && (p.human ? (p.autofire ?? (unit.world && unit.world.autofire)) : p.id >= 0));
@@ -324,6 +340,7 @@ export function refreshMods(u) {
   m.energyRegen = 1;
   m.energyInterval = 1;
   m.speed = 1;
+  m.turn = 1;
   m.damageTaken = 1;
   m.damageDealt = 1;
   m.diminish = true;
@@ -338,18 +355,20 @@ export function refreshMods(u) {
     m.energyRegen *= g.get('ENERGY_REGEN_MULTIPLIER') ?? 1;
     m.energyInterval *= g.get('ENERGY_REGEN_INTERVAL_MULTIPLIER') ?? 1;
     m.speed *= g.get('SPEED_MULTIPLIER') ?? 1;
+    m.turn *= g.get('TURN_RATE_MULTIPLIER') ?? 1;
     m.damageTaken *= g.get('TAKE_DAMAGE_MULTIPLIER') ?? 1;
     if (st.def.immobile) m.speed = 0;
     if (st.def.kind === 'BLAST' && st.data && st.data.fired) m.damageDealt *= st.def.spec ? st.def.spec.num('Damage_Multiplier', 5) : 5;
   }
   for (const s of u.statuses) {
     m.speed *= s.speed ?? 1;
+    m.turn *= s.turn ?? 1;
     m.damageTaken *= s.damageTaken ?? 1;
     m.damageDealt *= s.damageDealt ?? 1;
     m.weaponDelay *= s.weaponDelay ?? 1;
     m.shieldRegen *= s.shieldRegen ?? 1;
   }
-  u.cloaked = u.abilities.some(st => st.active && st.def.kind === 'STEALTH');
+  u.cloaked = u.abilities.some(st => st.active && (st.def.kind === 'STEALTH' || st.def.skill?.Hides));
 }
 
 export function addStatus(world, u, s) {
@@ -383,7 +402,7 @@ function validTarget(def, target) {
     .toUpperCase()
     .split(/[\s,]+/)
     .filter(Boolean);
-  const name = target.type.name.toUpperCase();
+  const name = baseOf(target.type).name.toUpperCase();
   if (excluded.includes(name)) return false;
   if (!cats.length || cats.includes('ALL') || types.includes(name)) return true;
   const tc = target.type.categories();
@@ -396,6 +415,7 @@ export function useAbility(world, e, kind, on = true, target = null, approach = 
   const st0 = lead.abilities.find(s => s.def.kind === kind);
   if (!st0) return 'No such ability';
   const def = st0.def;
+  if (on && world.pilotAbilities?.isOff(def)) return 'Not available';
   if (on && abilityLocked(world.campaign, def, world.marketOf(lead))) return 'Must be bought on the Black Market';
   if (on && world.powerOverrides && [e.type, lead.type].some(t => powerSwitchedOff(world, lead.player?.factionName, t, def))) return 'Not available';
   if (on) {
@@ -408,6 +428,8 @@ export function useAbility(world, e, kind, on = true, target = null, approach = 
       return 'The gravity well is destroyed';
     if (kind === 'TRACTOR_BEAM' && !tractorReady(lead)) return 'The tractor beam is destroyed';
     if (st0.cooldown > 0) return `Recharging (${Math.ceil(st0.cooldown)}s)`;
+    const why = def.skill && world.pilotAbilities.refusal(lead, st0, target);
+    if (why) return why;
     if (def.target === 'unit') {
       let t = target && target.isSquad ? target.fighters[0] : target;
       if (!t || t.dead || t.x === undefined || !t.type) return 'Select an enemy target';
@@ -469,6 +491,10 @@ function retarget(u, st, target) {
   if ((kind === 'ENERGY_WEAPON' || kind === 'LEECH_SHIELDS') && !u.squad) u.target = target;
 }
 
+function fillShields(u, share) {
+  if (u.shield < u.maxShield) u.shield = Math.min(u.maxShield, u.shield + share * u.maxShield);
+}
+
 function start(world, u, st, target) {
   const def = st.def,
     kind = def.kind;
@@ -487,7 +513,18 @@ function start(world, u, st, target) {
   }
 
   if (kind === 'SWAP_WEAPONS') swapWeapon(u);
+  if (def.shieldFill) fillShields(u, def.shieldFill);
+  // one of a mode's own does what its file says (pilotabilities.js)
+  if (def.skill) {
+    refreshMods(u);
+    world.pilotAbilities.start(u, st, target);
+    sound(world, u, def.sfxOn);
+    return;
+  }
   switch (kind) {
+    case 'MISSILE_CLUSTER':
+      fireMissileCluster(world, u, def.node);
+      break;
     case 'CLUSTER_BOMB': {
       const bomb = db.type(def.spec?.val('Bomb_Type') || 'Proj_Cluster_Bomb');
       if (!bomb) break;
@@ -637,6 +674,7 @@ function stop(world, u, st) {
     t.statuses = t.statuses.filter(s => !(s.kind === 'TRACTOR' && s.source === u));
     refreshMods(t);
   }
+  if (def.skill) world.pilotAbilities.stop(u, st);
   st.data = null;
   refreshMods(u);
   if (def.kind === 'SPOILER_LOCK') u.playAnim('UNDEPLOY', { reverses: 'DEPLOY' });
@@ -657,7 +695,7 @@ export function tickAbilities(world, u, dt) {
         continue;
       }
       if (s.shieldDps && u.shield > 0) u.shield = Math.max(0, u.shield - s.shieldDps * dt);
-      if (s.dps) world.damage(u, s.dps * dt, { damageType: 'Damage_Default', attacker: s.owner || null, shields: false, quiet: true });
+      if (s.dps) world.damage(u, s.dps * dt, { damageType: s.damageType || 'Damage_Default', attacker: s.owner || null, shields: false, quiet: true });
       if (u.dead) return;
       if (s.sparks && simRandom() < dt * 6)
         world.fx.hit(u.x + rand(-1, 1) * u.hitRadius * 0.6, u.y + rand(-1, 1) * u.hitRadius * 0.6, u.z + u.height * 0.3, 8);
@@ -689,7 +727,10 @@ export function tickAbilities(world, u, dt) {
       d = st.data || (st.data = {});
     d.t = (d.t || 0) + dt;
     const tgt = d.target && d.target.type ? d.target : null;
-    switch (def.kind) {
+    if (def.shieldRefill) fillShields(u, def.shieldRefill * dt);
+    if (def.skill) world.pilotAbilities.tick(u, st);
+    if (!st.active) continue;
+    switch (def.skill ? '' : def.kind) {
       case 'BARRAGE': {
         const proj = db.type(def.node.val('Projectile_Types_Override'));
         const radius = def.node.num('Targeting_Fire_Inaccuracy_Fixed_Radius_Override', 320);
@@ -804,6 +845,7 @@ export function tickAbilities(world, u, dt) {
             if ((p.x - unitX) ** 2 + (p.y - unitY) ** 2 + ((p.z || 0) - unitZ) ** 2 > reach) continue;
           }
           if (!p.owner || p.owner.team === team) continue;
+          if (world.controlRules?.values.Shoot_Down_Missiles === 0 && p.from?.isFighter && p.target && !p.target.isFighter) continue;
           if (kinds.length ? !(p.def && kinds.includes((p.def.upperCategory ??= p.def.str('Projectile_Category').trim().toUpperCase()))) : !p.missile)
             continue;
           if ((p.flown || 0) <= gone) continue;
@@ -1007,6 +1049,8 @@ function blastUseful(world, lead, proj) {
 export function aiUseAbilities(world, e, onlyAuto = false) {
   const lead = posOf(e);
   if (!lead || !lead.abilities || !lead.abilities.length) return;
+  // (a script keeps some craft from it: Control.Set_Pilot)
+  if (world.controlRules?.flyers?.get(lead.squad || lead)?.keeps) return;
   // Area abilities go off around their owner and need no attack target.
   for (const st of lead.abilities) {
     const def = st.def;

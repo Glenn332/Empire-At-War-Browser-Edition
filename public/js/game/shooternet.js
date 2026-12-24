@@ -1,3 +1,5 @@
+import { NO_SCREENS, ScreenSender, takeScreens } from './controlscreens.js';
+import { shareOf } from './modshare.js';
 import { BattlefrontStream } from './battlefrontstream.js';
 import { orderCompany, productionMenu } from './planetarydeploy.js';
 import { mapOrder } from './orbitalorders.js';
@@ -33,6 +35,7 @@ export class ShooterNet {
     this.peers = new Set();
     this.mapReadyAt = new Map();
     this.rosterState = {};
+    this.screens = null;
     this.events = [];
     this.snapAt = 0;
     this.track = new Map();
@@ -69,6 +72,8 @@ export class ShooterNet {
         this.snapshot(snapshot);
       }
     });
+    const share = shareOf(this.game);
+    share.connect({ host: this.role === 'host', seat: peer => this.sideOf(peer), send: (peer, message) => S.send(peer, message) });
     if (this.role === 'host') {
       if (!this.cfg.session)
         await connectDropIn(S, this.cfg.room, this.cfg.name || 'Host', peer => {
@@ -76,10 +81,11 @@ export class ShooterNet {
           if (p && !p.peers?.includes(peer)) p.peers = [...(p.peers || []), peer];
         });
       this.hookHost();
-      S.on('message', (from, message) => { if (!this.battle.receive(from, message)) this.hostMessage(from, message); });
+      S.on('message', (from, message) => { if (!this.battle.receive(from, message) && !share.receive(from, message)) this.hostMessage(from, message); });
       S.on('join', (p, name) => this.names.set(p, cleanName(name, 'Player ' + p)));
       S.on('leave', p => {
         this.peers.delete(p);
+        share.leave(p);
         this.mapReadyAt.delete(p);
         this.release(p);
         this.stats.delete(p);
@@ -89,7 +95,7 @@ export class ShooterNet {
       this.hookClient();
       if (this.game.setup.hotjoin) leaveWithBattle(this.game, S);
       S.on('message', (from, m) => {
-        if (!this.battle.receive(from, m)) this.clientMessage(m);
+        if (!this.battle.receive(from, m) && !share.receive(from, m)) this.clientMessage(m);
       });
       S.on('closed', () => {
         const g = this.game;
@@ -106,6 +112,12 @@ export class ShooterNet {
         else S.send(0, { k: 'sh-ready' });
       }, READY.every * 1000);
     }
+  }
+
+  // The side a person plays, or undefined for someone who only watches.
+  sideOf(peer) {
+    const side = this.game.players.findIndex(player => player.human && (player.peer === peer || player.peers?.includes(peer)));
+    return side < 0 ? undefined : side;
   }
 
   peerName(p) {
@@ -140,7 +152,12 @@ export class ShooterNet {
     };
   }
 
+  announce(player, text, tone, detail) {
+    if (this.role === 'host') this.screens?.announce(this.peers, player, text, tone, detail);
+  }
+
   hookHost() {
+    this.screens = new ScreenSender(this.world.controlScreens || NO_SCREENS, (peer, message) => this.session.send(peer, message), this.world.controlRules);
     const w = this.world,
       spawn = w.spawn;
     w.spawn = (...a) => {
@@ -243,6 +260,8 @@ export class ShooterNet {
       }
       const sky = this.game.shooter?.sky?.space;
       this.session.send(from, { k: 'sh-all', t: this.world.time, r: roster, p: this.pointsRec(), cr: this.game.shooter?.craterList() || [], ...(this.skyInfo ? { sky: this.skyInfo, wk: sky?.ready ? sky.poses() : [] } : {}) });
+      this.screens.join(from);
+      shareOf(this.game).join(from);
       this.peers.add(from);
       this.battle.connect(from);
     }
@@ -251,7 +270,7 @@ export class ShooterNet {
   async deployFor(from, m) {
     const sh = this.game.shooter;
     const notify = info => this.session.send(from, { k: 'sh-q', r: m.r, ...info });
-    const u = sh ? await sh.remoteDeploy(from, String(m.c || ''), +m.x, +m.y, +m.v || 0, notify, String(m.u || '')) : null;
+    const u = sh && (!m.v || sh.mayTake('Vehicle')) ? await sh.remoteDeploy(from, String(m.c || ''), +m.x, +m.y, +m.v || 0, notify, String(m.u || '')) : null;
     if (u) sh.names.set(u, this.peerName(from));
     this.session.send(from, { k: 'sh-you', id: u ? this.idOf(u) : 0, r: m.r });
   }
@@ -451,6 +470,7 @@ export class ShooterNet {
   }
 
   hostStep() {
+    this.screens?.step(this.peers);
     const w = this.world,
       ending = this.game.over && !this.endSent;
     if (!this.peers.size || (w.time < this.snapAt && !ending)) return;
@@ -498,6 +518,7 @@ export class ShooterNet {
         roster.withdrawing = this.game.landRetreat?.active?.player ?? -1;
         this.productionState = productionMenu(w, w.planetaryDefender);
       }
+      if (sh) roster.fr = sh.netRules();
       const cl = sh?.netClassRows();
       if (cl) roster.cl = cl;
       const dm = sh?.netDummyRows();
@@ -544,6 +565,7 @@ export class ShooterNet {
 
   clientMessage(m) {
     if (!m || typeof m.k !== 'string') return;
+    if (takeScreens(this.game, this.game.shooter, m)) return;
     if (m.k === 'sh-map-result' && this.mapRequest?.request === m.r) this.mapRequest?.finish(m.result);
     else if (m.k === 'sh-all') this.loadingRoster = this.roster(m);
     else if (m.k === 'sh-you' && this.wantYou && this.wantYou.r === m.r) {
@@ -695,9 +717,9 @@ export class ShooterNet {
     if (this.clock === null) this.clock = m.t - SNAP.delay;
     const sh = this.game.shooter;
     if (sh && Array.isArray(m.T)) {
-      sh.tickets = m.T.map(v => +v || 0);
-      if (+m.TS > 0) sh.ticketStart = +m.TS;
+      sh.takeTickets(m.T, +m.TS);
     }
+    if (m.fr) sh?.rules.takeNet(m.fr);
     if (m.production) this.production = m.production;
     if (Number.isInteger(m.withdrawing)) this.withdrawing = m.withdrawing;
     if (m.cl && typeof m.cl === 'object') this.netClasses = m.cl;
@@ -865,13 +887,12 @@ export class ShooterNet {
       if (g.over) return;
       w.winner = ev[1] < 0 ? undefined : ev[1];
       w.loser = ev[2] < 0 ? undefined : ev[2];
-      // (an Orbital Battlefront's player wins as their side's part went, see orbitgc.js)
-      g.end(g.orbitalWon?.() ?? w.winner === g.myTeam);
-    } else if (ev[0] === 'front') {
-      if ((ev[1] === 'surface' || ev[1] === 'space') && Number.isInteger(ev[2]))
-        this.game.shooter?.link?.skirmish?.decide(ev[1], ev[2]);
-    } else if (ev[0] === 'orb') {
-      if (typeof ev[1] === 'string') this.game.orbitalTold?.(ev[1]);
+      // (an Orbital Battlefront's player wins as their side's part went, see fronts.js)
+      g.end(g.fronts?.won ?? w.winner === g.myTeam);
+    } else if (ev[0] === 'fronts') {
+      this.game.fronts?.apply(ev[1]);
+    } else if (ev[0] === 'note') {
+      this.game.fronts?.show(ev.slice(1));
     } else if (ev[0] === 'gone') {
       const u = this.byId.get(ev[1]);
       if (u && !u.gone) this.remove(u);

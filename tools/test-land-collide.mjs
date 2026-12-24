@@ -348,7 +348,7 @@ function stoppedContact(teamLayer, stationaryLayer, helperLayer) {
   helperType.props.set('space_layer', [helperLayer]);
   helper.type = helperType;
   soldier.slot = true;
-  soldier.squad.box = { teamType, x: soldier.x, y: soldier.y, heading: 0, path: [], hl: 15, hs: 15, max: 30 };
+  soldier.squad.box = { teamType, x: soldier.x, y: soldier.y, heading: 0, path: [], hl: 15, hs: 15, max: 30, turnTo: null, meets: [] };
   for (let frame = 0; frame < 12; frame++) {
     tickCollisions(world);
     if (helper.path.length || soldier.squad.box.path.length) return true;

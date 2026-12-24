@@ -28,6 +28,7 @@ function saveable(g) {
     !s.attract &&
     !s.benchmark &&
     !s.net &&
+    !g.netClient &&
     !s.linkedTactical &&
     window.parent === window
   );

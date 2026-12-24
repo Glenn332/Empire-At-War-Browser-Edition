@@ -16,6 +16,7 @@ import { parseXML } from '../xml.js';
 import { gfx, pixelRatio, shadowSize, shadowReach, gammaOn } from '../gfx.js';
 import { cinematicOpacity } from './tacticalcameradata.js';
 import { fogOpacity } from './fogfade.js';
+import { dimSky } from './mapskies.js';
 import { Instances, mulInto } from './instances.js';
 import { fitShadowToView } from './shadowfit.js';
 import { ShotModels, shotEffectFrame, startShotIdle } from './shotmodels.js';
@@ -24,6 +25,8 @@ import { TractorBeams } from './tractorbeam.js';
 import { SuperLaserBeams } from './superlaserbeam.js';
 import { BoltFeed, boltTint, clearBolts, extraFxOn, useGrade } from './extrafx.js';
 import { unitOut, unitIn } from './sim.js';
+import { WreckView } from './wreckview.js';
+import { isJumping } from './groundarrival.js';
 import { releaseRenderer } from '../rendererrelease.js';
 
 const DEG = Math.PI / 180;
@@ -43,7 +46,7 @@ function canvasTexture(size, draw) {
   return t;
 }
 
-const glowTex = () =>
+export const glowTex = () =>
   canvasTexture(128, (g, s) => {
     const grd = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
     grd.addColorStop(0, 'rgba(255,255,255,1)');
@@ -54,7 +57,7 @@ const glowTex = () =>
     g.fillRect(0, 0, s, s);
   });
 
-const boltTex = () =>
+export const boltTex = () =>
   canvasTexture(64, (g, s) => {
     const img = g.createImageData(s, s);
     for (let y = 0; y < s; y++)
@@ -72,7 +75,7 @@ const boltTex = () =>
     g.putImageData(img, 0, 0);
   });
 
-class SpriteBatch {
+export class SpriteBatch {
   constructor(max, texture) {
     this.max = max;
     this.count = 0;
@@ -125,7 +128,7 @@ class SpriteBatch {
   }
 }
 
-class BoltBatch {
+export class BoltBatch {
   constructor(max, texture) {
     this.max = max;
     this.count = 0;
@@ -609,7 +612,7 @@ export class SelectionRings {
       .map(v => parseFloat(v) / 255);
     // the picture is drawn without color conversion, so the faction's RGBA goes in as it is
     this.color = rgba.length >= 3 && rgba.every(Number.isFinite) ? new THREE.Color(rgba[0], rgba[1], rgba[2]) : new THREE.Color(1, 1, 1);
-    // Set by the sandbox, where teams are not tied to factions: every ring is drawn in its owner's team colour.
+    // Set by the battle editor, where teams are not tied to factions: every ring is drawn in its owner's team colour.
     this.tintFor = null;
   }
   get ok() {
@@ -774,12 +777,21 @@ export class Renderer {
     this.kites = new LaserBatch(4000, true);
     this.shotModels = new ShotModels(this.scene);
     this.shotFx = [];
+    // the look a mode gives a battle up close (flighteffects.js); null in every other battle
+    this.flightEffects = null;
+    // the battle in the distance of a mode's own (distantview.js)
+    this.distantBattle = null;
+    // the ground of a battle over land (groundview.js); null in every other battle
+    this.groundView = null;
+    // the ship a scene looks at: its engines glow as soon as it is out of hyperspace, before it has come to rest
+    this.sceneShip = null;
     this.shotStamp = 0;
     this.scene.add(this.sprites.mesh, this.bolts.mesh, this.pills.mesh, this.kites.mesh);
     this.fxParticles = new ParticleManager(this.scene);
     this.post = new PostFX(this.renderer);
     this.fxParticles.heatScene = this.post.heatScene;
     this.clones = [];
+    this.wreckView = null;
     this.fog = null;
     this.idlers = [];
     this.sceneryBillboards = [];
@@ -798,6 +810,8 @@ export class Renderer {
 
   dispose(keep = false) {
     removeEventListener('resize', this.onResize);
+    this.groundView?.dispose();
+    this.groundView = null;
     this.fxParticles?.dispose();
     this.instances?.jobs?.stop();
     this.post.resize(1, 1);
@@ -857,12 +871,13 @@ export class Renderer {
       const r = u.visualRadius * 0.7;
       if (px * px + py * py + pz * pz - t * t < r * r) return true;
     }
-    return false;
+    return !!this.groundView?.blocksSun(o, d);
   }
 
   darken(u) {
     if (u.darkHooked) return;
     u.darkHooked = true;
+    const lit = () => !!this.flightEffects?.lights(u);
     const dark = new THREE.Vector4(0, 0, 0, 0);
     u.obj.traverse(o => {
       const m = o.material;
@@ -871,7 +886,7 @@ export class Renderer {
         after = o.onAfterRender;
       o.onBeforeRender = function (...a) {
         before.apply(this, a);
-        if (u.hyper) {
+        if (u.hyper && !lit()) {
           dark.w = Math.max(0, Math.min(1, u.hyper.dark ?? 1));
           this.material.uniforms.tint.value = dark;
           this.material.uniformsNeedUpdate = true;
@@ -1030,11 +1045,33 @@ export class Renderer {
   // A ship off screen still has to be posed and drawn into the shadow map when its shadow can land
   // inside the shadow camera's square; ships farther away cast nothing that can be seen.
   // Squadron fighters cast no shadow: they are small, many and move every step.
+  // Over land each of them casts one on the ground close by.
   castsShadowInView(unit) {
-    if (!unit.casters || !this.shadowsOn || unit.squad) return false;
+    if (!unit.casters || !this.shadowsOn) return false;
+    if (this.groundView) return this.groundView.shadows.reachesUnit(unit);
+    if (unit.squad) return false;
     const rig = this.rig,
       reach = shadowHalfExtent(rig.dist) * SHADOW_CASTER_REACH + (unit.visualRadius || 0);
     return (unit.x - rig.x) ** 2 + (unit.y - rig.y) ** 2 <= reach * reach;
+  }
+
+  // Points the camera of the shadow map at what the battle's camera looks at.
+  aimShadows(world, cam) {
+    const rig = this.rig,
+      half = shadowHalfExtent(rig.dist),
+      far = half * 4,
+      dir = lighting.sunDir.value;
+    cam.left = cam.bottom = -half;
+    cam.right = cam.top = half;
+    cam.near = Math.max(1, far - half * 1.5);
+    cam.far = far + half * 1.5;
+    cam.position.set(rig.x + dir.x * far, rig.y + dir.y * far, dir.z * far);
+    cam.up.set(0, 0, 1);
+    cam.lookAt(rig.x, rig.y, 0);
+    cam.updateProjectionMatrix();
+    cam.updateMatrixWorld();
+    fitShadowToView(this.camera, cam, rig.x, rig.y, 0, half);
+    if (world) this.coverShadowedUnits(world, cam, rig.x, rig.y, half);
   }
 
   updateShadows(world, r = this.renderer) {
@@ -1075,22 +1112,9 @@ export class Renderer {
       lighting.shadowTexel.value = 1 / size;
     }
     lighting.shadowOn.value = 1;
-    const rig = this.rig,
-      cam = sh.camera,
-      half = shadowHalfExtent(rig.dist),
-      far = half * 4;
-    const dir = lighting.sunDir.value;
-    cam.left = cam.bottom = -half;
-    cam.right = cam.top = half;
-    cam.near = Math.max(1, far - half * 1.5);
-    cam.far = far + half * 1.5;
-    cam.position.set(rig.x + dir.x * far, rig.y + dir.y * far, dir.z * far);
-    cam.up.set(0, 0, 1);
-    cam.lookAt(rig.x, rig.y, 0);
-    cam.updateProjectionMatrix();
-    cam.updateMatrixWorld();
-    fitShadowToView(this.camera, cam, rig.x, rig.y, 0, half);
-    if (world) this.coverShadowedUnits(world, cam, rig.x, rig.y, half);
+    const cam = sh.camera;
+    if (this.groundView) this.groundView.shadows.aim(sh, this.camera);
+    else this.aimShadows(world, cam);
     lighting.shadowMatrix.value.copy(sh.bias).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse);
     const batches = sh.batches;
     for (const b of batches.values()) b.n = 0;
@@ -1167,7 +1191,7 @@ export class Renderer {
   }
 
   setEnvironment(env) {
-    if (!env) return;
+    if (!env || this.groundView) return;
     for (const s of this.skydomes) this.bgScene.remove(s.root);
     this.skydomes = [];
     this.skyFar = 0;
@@ -1203,6 +1227,7 @@ export class Renderer {
         o.material.depthTest = false;
         o.material.depthWrite = false;
         o.frustumCulled = false;
+        if (env.skyBrightness?.sky === t) dimSky(o.material, env.skyBrightness.brightness);
       });
       inst.root.updateMatrixWorld(true);
       inst.root.traverse(o => {
@@ -1429,7 +1454,7 @@ export class Renderer {
     const per = type.num('Death_Persistence_Duration', 0),
       limit = spin ? T : per < 0 ? Infinity : (anim ? anim.duration : 0) + per + (end ? 0 : type.num('Death_Fade_Time', 0));
     const kept = spin || ((!!anim || !type.bool('Remove_Upon_Death')) && limit > 0);
-    if (!kept || !data || !u.obj.visible || this.clones.length >= 24) {
+    if (!kept || !data || !u.obj.visible || this.clones.length - (this.wreckView ? this.wreckView.drawn : 0) >= 24) {
       if (rolled) this.explosion(u.x, u.y, u.z, size, false, boom);
       if (end && u.obj.visible) this.explosion(u.x, u.y, u.z, size, false, this.particleOf(end));
       return;
@@ -1439,7 +1464,7 @@ export class Renderer {
     u.syncObj();
     holder.position.copy(u.obj.position);
     holder.quaternion.copy(u.obj.quaternion);
-    holder.scale.setScalar(type === u.type ? u.scale : type.num('Scale_Factor', u.scale));
+    holder.scale.setScalar(type === u.type ? u.scale : u.world?.trueSizes?.scaleOf(type) || type.num('Scale_Factor', u.scale));
     holder.add(inst.root);
     for (const [name, mesh] of inst.meshByName) if (/BLAST/.test(name)) mesh.visible = true;
     this.scene.add(holder);
@@ -1658,13 +1683,13 @@ export class Renderer {
         f.roll = ro;
         f.pitch = pi;
         // An effect on the model's bones is as large as the model (Scale_Factor).
-        f.scale = u.scale || 1;
+        f.scale = (u.scale || 1) * (this.flightEffects?.effectSize(px.name) ?? 1);
         f.vx = c * u.speed * cp;
         f.vy = s * u.speed * cp;
         f.vz = u.speed * sp;
         return (
           u.obj.visible &&
-          !u.hyper &&
+          (!isJumping(u) || (u === this.sceneShip && u.hyper.shown)) &&
           (!px.engine || u.engineAlive()) &&
           (!px.turbo || u.turboOn()) &&
           (!px.plain || !u.turboOn()) &&
@@ -1683,13 +1708,15 @@ export class Renderer {
 
   explosion(x, y, z, size, big = false, file = '') {
     if (x === undefined) return;
+    this.groundView?.blasted(x, y, z, size);
     if (extraFxOn()) {
       const list = (this.blasts ||= []);
       list.push({ x, y, z, r: Math.max(SPACE_BOLT.blastMin, size * SPACE_BOLT.blastScale), until: performance.now() + SPACE_BOLT.blastTime * 1000 });
       if (list.length > 12) list.shift();
     }
-    if (file && this.fxParticles.state(file) === 'ready') {
-      this.fxParticles.burst(file, x, y, z);
+    const made = !!file && this.fxParticles.state(file) === 'ready';
+    if (made || this.flightEffects?.explosion(x, y, z, size, big)) {
+      if (made) this.fxParticles.burst(file, x, y, z);
       this.spawnParticle(x, y, z, 0, 0, 0, size * 1.2, size * 1.5, 0.22, 1, 0.9, 0.7, 1.1);
       if (big)
         this.rig.shake = Math.min(40, this.rig.shake + size * 0.05 * Math.min(1, 2500 / (Math.hypot(x - this.rig.x, y - this.rig.y) + 1)));
@@ -1764,7 +1791,7 @@ export class Renderer {
         return false;
       }
       placeAttached(f, u, local);
-      return !u.hyper && (!u.obj || u.obj.visible !== false);
+      return !isJumping(u) && (!u.obj || u.obj.visible !== false);
     });
   }
 
@@ -1803,8 +1830,13 @@ export class Renderer {
     });
   }
 
-  hit(x, y, z, size, file = '', minimumDetail = -1) {
+  // shotName: the kind of shot, for a mode that shows where heavy ones land
+  // and growth how much larger than usual the ship that fired it is (truesizes.js), 0 for a shot of a craft
+  hit(x, y, z, size, file = '', minimumDetail = -1, shotName = '', growth = 1) {
+    this.flightEffects?.hitFlash(file, x, y, z);
     if (x === undefined || gfx.particle <= minimumDetail) return;
+    this.groundView?.struck(x, y, z);
+    if (this.flightEffects?.strike(x, y, z, shotName, false, growth)) return;
     if (file && this.fxParticles.systems.length < 450 && this.fxParticles.state(file) === 'ready') {
       this.fxParticles.burst(file, x, y, z);
       return;
@@ -1816,8 +1848,11 @@ export class Renderer {
     }
   }
 
-  shieldHit(x, y, z, target, file = '', minimumDetail = -1) {
+  shieldHit(x, y, z, target, file = '', minimumDetail = -1, shotName = '', growth = 1) {
+    this.flightEffects?.hitFlash(file, x, y, z);
     if (x === undefined || gfx.particle <= minimumDetail) return;
+    this.groundView?.struck(x, y, z);
+    if (this.flightEffects?.strike(x, y, z, shotName, true, growth)) return;
     if (file && this.fxParticles.systems.length < 450 && this.fxParticles.state(file) === 'ready') {
       this.fxParticles.burst(file, x, y, z);
       return;
@@ -1998,6 +2033,7 @@ export class Renderer {
       if (this.chase && this.chase.active) this.chase.frame(this.camera, this.rig.x, this.rig.y, 0);
     }
     this.planetaryFlight?.pose(true);
+    this.groundView?.keepCamera(this.camera.position, dt);
     this.camera.updateMatrixWorld();
     const cam = this.camera;
 
@@ -2040,8 +2076,11 @@ export class Renderer {
       pu.zScale.value = C.num('Laser_Beam_Z_Scale_Factor', 8);
       ku.zScale.value = C.num('Laser_Kite_Z_Scale_Factor', 1.2);
     }
+    const effects = world ? this.flightEffects : null;
+    effects?.begin(world, dt);
     const laser = (p, inv) => {
-      const L = LaserBatch.lookOf(p.def);
+      if (effects?.shot(p, inv)) return;
+      const L = LaserBatch.lookOf(effects ? effects.lookOf(p) : p.def);
       (L.kite ? kites : pills).add(p.x, p.y, p.z, p.vx * inv, p.vy * inv, p.vz * inv, p.length, p.width, L);
     };
     const lit = world && extraFxOn() ? (this.boltFeed ||= new BoltFeed()) : null,
@@ -2124,16 +2163,24 @@ export class Renderer {
             cand.push(c);
           }
         }
+        if (effects?.styled(p, sp, bolts, lit)) continue;
         if (!(P._cr ??= P.num('Projectile_Custom_Render', 0)) && !(P._sm ??= P.str('Space_Model_Name'))) continue;
         const inv = p.speed > 0 ? 1 / p.speed : 0;
         const look = this.shotModels.lookOf(p.def);
+        effects?.gunFlash(p, inv, sp, lit);
+        if (look && effects?.isThin(p, look)) {
+          p.fxs = NO_FX;
+          effects.shot(p, inv, true);
+          continue;
+        }
+        const hidden = !!effects && p.missile && effects.missile(p, sp, look);
         if (look) {
           if (p.fxs === null) {
             startShotIdle(p, p.def, look);
             p.fxs = look.proxies.length ? this.startShotFx(p, look) : NO_FX;
           }
           const parts = this.shotModels.partsAt(look, p);
-          if (parts.length) this.shotModels.add(parts, p.def._shotModel.scale, p.x, p.y, p.z, p.vx * inv, p.vy * inv, p.vz * inv);
+          if (parts.length && !hidden) this.shotModels.add(parts, p.def._shotModel.scale, p.x, p.y, p.z, p.vx * inv, p.vy * inv, p.vz * inv);
         } else if (p.missile && p.def.num('Projectile_Custom_Render', 0) > 0) {
           laser(p, inv);
         } else if (p.missile) {
@@ -2155,7 +2202,7 @@ export class Renderer {
           if (k >= cap) continue;
           used.set(c.hi, k + 1);
           const p = c.p,
-            t = boltTint(p.def, p.r, p.g, p.b);
+            t = effects?.styles ? effects.tintOf(p) : boltTint(p.def, p.r, p.g, p.b);
           lit.add(p.x, p.y, p.z, c.reach, t[0], t[1], t[2], SPACE_BOLT.power / Math.sqrt(zk), 1, c.prio);
           if (++n >= lit.slots) break;
         }
@@ -2180,7 +2227,7 @@ export class Renderer {
         // (a transport this screen's player rides in, as the troop bay round them: see orbitdrops.js and orbitride.js)
         const visible = spaceModelVisible(u, viewer, this.scriptedCamera, fullSight);
         // Riding, script hiding and construction hide the model independently of fog.
-        const fogAlpha = u.scriptHidden || u.ridden ? 0 : fogOpacity(u, visible, frame, viewer);
+        const fogAlpha = u.scriptHidden || u.ridden || u.flownInside ? 0 : fogOpacity(u, visible, frame, viewer);
         const opacity = this.cinematicLens && fogAlpha >= 0.025
           ? fogAlpha * cinematicOpacity(u, cam, this.cinematicLens) : fogAlpha;
         let seen = fogAlpha >= 0.025 && opacity > 0;
@@ -2220,12 +2267,13 @@ export class Renderer {
           const on = !!u.abilities?.some(s => s.active && s.def.kind === 'DEFEND');
           if (u.shieldMesh.visible !== on) u.shieldMesh.visible = on;
         }
-        if (u.hyper) this.darken(u);
+        if (u.hyper && !effects?.lights(u)) this.darken(u);
+        effects?.unit(u, sp, bolts);
         if (u.engineMeshes.length) {
-          const on = !u.hyper && (u.retreatFlight || u.speed > u.maxSpeed * 0.08) && u.engineAlive();
+          const on = !isJumping(u) && (u.retreatFlight || u.speed > u.maxSpeed * 0.08) && u.engineAlive();
           for (const m of u.engineMeshes) if (m.visible !== on) m.visible = on;
         }
-        if (u.isMobile && !u.hyper && u.engineGlows.length) {
+        if (u.isMobile && !isJumping(u) && u.engineGlows.length) {
           const thrust = u.retreatFlight ? 1 : 0.55 + 0.45 * Math.min(1, u.speed / (u.maxSpeed || 1));
           const V = u.view || u,
             c = Math.cos(V.heading),
@@ -2273,6 +2321,7 @@ export class Renderer {
     }
     for (const a of this.idlers) a.step(dt);
     for (const inst of this.sceneryBillboards) updateBillboards(inst, cam);
+    if (world?.wrecks) (this.wreckView ||= new WreckView(this)).update(world);
     if (this.clones.length) this.updateClones(dt);
     const pulls = (this.pulls ||= []),
       superLasers = (this.superLaserList ||= []);
@@ -2316,6 +2365,11 @@ export class Renderer {
     else clearBolts();
     if (pulls.length || this.tractor) (this.tractor ||= new TractorBeams(this.scene)).update(dt || 0, pulls, cam);
     if (superLasers.length || this.superLasers) (this.superLasers ||= new SuperLaserBeams(this.scene)).update(superLasers, cam);
+    effects?.end();
+    if (world) {
+      this.distantBattle?.step(dt || 0);
+      this.groundView?.step(dt || 0);
+    }
     sp.end();
     bolts.end();
     pills.end();
@@ -2358,6 +2412,7 @@ export class Renderer {
     this.updateShadows(world, r);
     diag.lap('shadows');
     refreshModEffects();
+    if (world) this.groundView?.drawMirrors(r);
     const post = this.post;
     post.r = r;
     useGrade(post, !!world && extraFxOn());
@@ -2387,7 +2442,7 @@ export class Renderer {
     } else r.render(this.scene, cam);
     diag.lap('draw');
     if (offscreen) post.end(cam);
-    if (post.flare) post.drawFlare(cam, this.sunPoint(cam), this.sunBlocked(world, cam), dt || 0.016);
+    if (post.flare && !cam.userData.shipInterior) post.drawFlare(cam, this.sunPoint(cam), this.sunBlocked(world, cam), dt || 0.016);
     if (r.endFrame) r.endFrame();
     diag.lap('post');
   }

@@ -79,6 +79,11 @@ function validCheat(command, galaxy) {
   }
 }
 
+// What a commander who flies a craft may send, a few in one order; the battle checks what each does (squadronpilots.js).
+const pilotMessages = new Set(['ss-take', 'ss-free', 'ss-pose', 'ss-aim', 'ss-l', 'ss-do']);
+const MOST_PILOT_MESSAGES = 32;
+const validPilot = ({ who, say }) => Number.isSafeInteger(who) && Array.isArray(say) && say.length <= MOST_PILOT_MESSAGES && say.every(message => record(message) && pilotMessages.has(message.k));
+
 function tacticalOrder(command, land) {
   if (
     !optionalNumber(command.x) ||
@@ -117,11 +122,13 @@ function tacticalOrder(command, land) {
       );
     case 'cancel':
       return text(command.q) && optionalIndex(command.i) && (land || Number.isSafeInteger(command.b));
+    case 'pilot':
+      return !land && validPilot(command);
     case 'repair':
     case 'special':
       return !land && Number.isSafeInteger(command.t);
     case 'reinforce':
-      if (!text(command.type)) return false;
+      if (!text(command.type) || (command.ship !== undefined && !text(command.ship))) return false;
       return Number.isFinite(command.x) && Number.isFinite(command.y);
     case 'bomb':
     case 'orbital':

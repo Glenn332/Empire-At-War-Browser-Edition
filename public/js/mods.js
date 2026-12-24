@@ -559,9 +559,11 @@ export async function addModArchive(file, progress = () => {}, signal) {
   const { storeTar, tarTree, fileStream } = await import('./pack.js');
   const dir = await modDir(),
     name = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.tar`;
+  const { isZip, zipAsTar } = await import('./ziparchive.js');
+  const source = (await isZip(file)) ? await zipAsTar(file) : { stream: fileStream(file), total: file.size };
   const { handle, paths } = await storeTar(
-    fileStream(file),
-    file.size,
+    source.stream,
+    source.total,
     dir,
     name,
     (fraction, count, last, lowSpace) => progress(`copying ${Math.round(fraction * 100)}% · ${count.toLocaleString()} files${lowSpace ? ' · low storage' : ''}`),
@@ -577,7 +579,7 @@ export async function addModArchive(file, progress = () => {}, signal) {
       const m = /^((?:[^/]+\/)*?)data\//.exec(p);
       if (m && (base === null || m[1].length < base.length)) base = m[1];
     }
-    if (base === null) throw new Error("This archive has no Data folder in it: make the .tar of the mod's own folder.");
+    if (base === null) throw new Error("This archive has no Data folder in it: pack the mod's own folder.");
     const tar = await handle.getFile(),
       root = await tarTree(tar, paths, base, signal);
     const found = await scan(root, progress, signal);
@@ -591,7 +593,7 @@ export async function addModArchive(file, progress = () => {}, signal) {
     const folder = folderOf(paths, base),
       info = (await infoName(root)) || (await workshopNames([folder || '']))[folder];
     const mod = {
-      name: info || folder || file.name.replace(/\.(tar(\.gz)?|tgz|gz)$/i, ''),
+      name: info || folder || file.name.replace(/\.(tar(\.gz)?|tgz|gz|zip)$/i, ''),
       named: !!info,
       on: true,
       archive: { file: name, size: tar.size, entries },

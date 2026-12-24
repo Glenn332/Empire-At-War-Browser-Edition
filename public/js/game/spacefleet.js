@@ -1,9 +1,12 @@
-import { ticketLimit } from './battlefronttickets.js';
 import { db } from '../gamedata.js';
 import { isSquadronType, createdTeam, spacePop, isCompanyType, isUpgradeType, buildListFor, sizeClass, buildCost } from './sim.js';
 import { Hangar, unitTypeOf, Walker, crewOf, Launcher } from './hangar.js';
 import { autoCombatant } from './galacticautoresolve.js';
 import { reserveCombatants, skirmishWinner } from './battlefrontresolve.js';
+import { controlRulesOf } from './controlrules.js';
+import { fitCraft } from './craftfit.js';
+import { NO_RULES } from './forcerules.js';
+import { rosterOf } from './fleetroster.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const PACE = { speed: 0.6, turn: 0.55, lift: 0.6, roll: 0.5, pilot: 0.72 };
@@ -18,24 +21,19 @@ const FILL = { every: 0.6, out: 260 };
 const FLIGHT = { size: 4, reach: 1400, keep: 2600, every: 1 };
 const FORCE = { size: 3, reach: 2800, keep: 5000, every: 2 };
 const SHIPS = new Set(['CORVETTE', 'FRIGATE', 'CAPITAL', 'SUPER']);
-const COST = { CORVETTE: 3, FRIGATE: 6, CAPITAL: 12, SUPER: 25 };
 // Warships: both sides keep the same number active. The side behind is refilled first, one ship a pass, and the
 // shared goal follows the bigger side (when the side's AI buys extra) up to `over` above the cap.
-const NAVY = { every: 4, refresh: 30, ahead: 2, even: 0.85, over: 2 };
+const NAVY = { every: 4, refresh: 30, ahead: 2, over: 2 };
 // Two warship pools with their own per-side numbers: frigates (corvettes and frigates) and capital ships (capital
 // and super capital). Each keeps both sides even on its own. Capitals come from what the side's stations could
 // build two levels up, or from any of its station levels when none is in reach yet.
-// Warships led by the director fight what they meet: a ship whose target is farther than `far` turns on an
-// enemy warship or armed station within `near`; leaders prefer ships over stations (a station counts as `station`
-// times farther) and attack-move toward a station beyond `move` instead of flying straight at it.
-const ENGAGE = { far: 2500, near: 1800, station: 1.8, move: 3500, short: 1200 };
 const POOLS = [
-  { key: 'frigate', classes: new Set(['CORVETTE', 'FRIGATE']), cap: C => C.ships, wide: false },
-  { key: 'capital', classes: new Set(['CAPITAL', 'SUPER']), cap: C => C.capitals, wide: true }
+  { key: 'frigate', kind: 'Frigate', classes: new Set(['CORVETTE', 'FRIGATE']), wide: false },
+  { key: 'capital', kind: 'Capital', classes: new Set(['CAPITAL', 'SUPER']), wide: true }
 ];
 let BASES = null;
 // A fighter or bomber (or a squadron of them): the craft the director keeps at the quota and the player flies.
-const craftType = t => {
+export const craftType = t => {
   const m = unitTypeOf(t);
   if (!m || !m.behaviors().has('FIGHTER_LOCOMOTOR')) return false;
   const c = sizeClass(m);
@@ -47,8 +45,8 @@ const fightersIn = t => {
   if (isSquadronType(t)) return Math.max(1, t.list('Squadron_Units').length);
   return t.behaviors().has('FIGHTER_LOCOMOTOR') ? 1 : 0;
 };
-const basesOf = () => (BASES ||= [...db.types.values()].filter(t => t.tag.toLowerCase() === 'starbase'));
-const shipType = t => {
+export const basesOf = () => (BASES ||= [...db.types.values()].filter(t => t.tag.toLowerCase() === 'starbase'));
+export const shipType = t => {
   if (isSquadronType(t) || isCompanyType(t) || isUpgradeType(t) || t.bool('Is_Named_Hero')) return false;
   const c = t.categories ? t.categories() : null;
   if (c && (c.has('SPACEHERO') || c.has('HERO'))) return false;
@@ -56,8 +54,8 @@ const shipType = t => {
   return !b.has('FIGHTER_LOCOMOTOR') && (b.has('STARSHIP_LOCOMOTOR') || b.has('SIMPLE_SPACE_LOCOMOTOR'));
 };
 const ALT = { pitch: (15 * Math.PI) / 180, rate: (6 * Math.PI) / 180, look: 800, deck: 140, range: 1000, near: 25 };
-const WAVE = { every: 15, first: 3, gap: 0.35, run: 5.5, tall: 0.15, keep: 2 };
-const SEND = { idle: 3, again: 10, reach: 1500, ship: 6, shipAgain: 20 };
+// How the crew of a hangar runs to its craft; when craft leave and which are rules of the mode (Control, On_Stock_Hangar).
+const WAVE = { gap: 0.35, run: 5.5, tall: 0.15 };
 const SAVING = 'Saving for the next station level';
 const OK_WHY = new Set([null, 'Not enough credits', 'Population cap reached', 'Build queue full', 'Limit reached', SAVING]);
 // An upgrade that takes the station up a level or raises the side's tech level.
@@ -100,13 +98,8 @@ export const isDecor = u => {
   return decor && !(u.garrison && u.garrison.length) && !(u.buildList && u.buildList.length);
 };
 
-const fighterLimit = () => Math.round(clamp(+globalThis.spaceShooterCap || 50, 10, 150));
-export const fleetCfg = () => ({
-  cap: fighterLimit(),
-  ships: Math.round(clamp(globalThis.spaceShooterShips ?? 4, 0, 20)),
-  capitals: Math.round(clamp(globalThis.spaceShooterCapitals ?? 2, 0, 10)),
-  tickets: Math.round(clamp(+globalThis.spaceShooterTickets || 1200, 100, ticketLimit))
-});
+const rulesOf = world => world.forceRules || NO_RULES;
+const fighterLimit = (world, team) => rulesOf(world).limit('Fighter', team.id);
 
 function activeFighters(world, team) {
   let count = 0;
@@ -137,7 +130,7 @@ export class ConquestFleet {
   }
 
   room(team) {
-    return fighterLimit() - activeFighters(this.world, team);
+    return fighterLimit(this.world, team) - activeFighters(this.world, team);
   }
 
   placement(team) {
@@ -236,13 +229,16 @@ export class SpaceDirector {
     this.game = shooter.game;
     this.w = shooter.world;
     this.conquest = !!this.game.setup?.campaign;
-    const settings = this.conquest ? null : fleetCfg();
-    this.cap = settings?.cap;
-    this.shipCap = settings?.ships;
     this.navyAt = 0;
-    this.ticketStart = settings?.tickets ?? 0;
+    // what the mode's script gives each team before the sides are known (reinforcements.js)
+    this.granted = new Map();
+    this.started = new Map();
+    // which craft a team flies and where they arrive, when the script says (fleetscript.js)
+    this.ordered = new Map();
+    this.arrivals = new Map();
     this.sides = null;
     this.paced = new WeakSet();
+    this.fittedVersion = 0; // of the craft numbers of the mode
     this.baseTurn = new WeakMap();
     this.baseSpeed = new WeakMap();
     this.speedK = this.speedSetting();
@@ -250,13 +246,18 @@ export class SpaceDirector {
     this.forces = [];
     this.flightOf = new WeakMap();
     this.forceOf = new WeakMap();
+    // what the mode's script is told about at the moment, by its number
+    this.told = { groups: new Map(), ships: new Map(), targets: new Map() };
     this.splitAt = 0;
     this.flightAt = 0;
     this.forceAt = 0;
     this.fillAt = 0;
     this.w.flightWing = (u, s, top, low) => this.flightWing(u, s, top, low);
     this.w.altitude = (u, dt) => this.altitude(u, dt);
-    this.w.keepOut = (u, dt) => this.keepOut(u, dt);
+    this.w.keepOut = (u, dt) => {
+      this.keepOut(u, dt);
+      this.s.computerCrashes?.step(u);
+    };
     this.w.turnWeight = (u, turn, left, rate, dt) => this.turnWeight(u, turn, left, rate, dt);
     this.w.orderGate = (u, order) => this.orderGate(u, order);
     // Galactic conquest battles are fought with the fleets that came: no tickets, no fighters or warships made from
@@ -280,40 +281,39 @@ export class SpaceDirector {
     for (const p of w.players) {
       if (p.id < 0 || p.team.mapSide) continue;
       let S = sides.get(p.team);
-      if (!S) sides.set(p.team, (S = { team: p.team, players: [], tickets: this.ticketStart, types: [], next: 0, sent: 0, field: 0, full: false, ships: [], seen: [], shipsAt: -1e9, navyFull: false }));
+      if (!S) sides.set(p.team, (S = { team: p.team, players: [], tickets: this.granted.get(p.team) ?? 0, own: [], craft: [], types: [], mixed: false, next: 0, sent: 0, field: 0, full: false, ships: [], seen: [], shipsAt: -1e9, rulesAt: 0, navyFull: false }));
       S.players.push(p);
     }
     // Only fighter and bomber craft fill the quota and the hangar. Some mods garrison their stations with
     // corvettes or frigates (Halo's UNSC station launches Bucklers and Stalwarts), which stay the station's own.
-    const add = (S, t, n = 1) => {
-      if (!t || !craftType(t)) return;
-      for (let i = 0; i < n; i++) S.types.push(t);
+    const add = (S, t) => {
+      if (t && craftType(t)) S.own.push(t);
     };
     for (const u of w.units) {
       const S = !u.dead && sides.get(u.player.team);
       if (!S || !u.garrison || !u.garrison.length) continue;
-      for (const g of u.garrison) add(S, g.type, g.type.bool('Is_Bomber') ? 1 : 2);
+      for (const g of u.garrison) add(S, g.type);
     }
     for (const q of w.squads) {
       const S = !q.dead && sides.get(q.player.team);
-      if (S && !S.types.includes(q.type)) add(S, q.type, q.isBomber ? 1 : 2);
+      if (S && !S.own.includes(q.type)) add(S, q.type);
     }
-    for (const S of sides.values()) S.own = S.types.slice();
-    // Skirmish: every fighter and bomber the side's stations can build right now joins the mix (see craftTypes).
-    if (!this.conquest) for (const S of sides.values()) S.types = this.craftTypes(S);
+    // Skirmish: every fighter and bomber the side's stations can build right now joins them (see craftTypes).
+    for (const S of sides.values()) S.craft = this.conquest ? S.own.slice() : this.craftTypes(S);
     // A side whose station launches no craft and can build none yet gets the squadrons its station family builds.
     for (const S of sides.values()) {
-      if (S.types.length) continue;
+      if (S.craft.length) continue;
       for (const u of w.units) {
         if (u.dead || !u.isStation || u.player.team !== S.team) continue;
         const pre = u.type.name.replace(/\d+$/, ''),
           p = S.players.includes(u.player) ? u.player : S.players[0];
         for (const b of basesOf()) {
           if (b.name.replace(/\d+$/, '') !== pre) continue;
-          for (const t of buildListFor(b, p.factionName)) if (isSquadronType(t) && !S.types.includes(t)) add(S, t, t.bool('Is_Bomber') ? 1 : 2);
+          for (const t of buildListFor(b, p.factionName)) if (isSquadronType(t) && craftType(t) && !S.craft.includes(t)) S.craft.push(t);
         }
       }
     }
+    for (const S of sides.values()) this.mix(S);
     for (const u of w.units) {
       const S = !u.dead && sides.get(u.player.team);
       if (S && u.isMobile && !u.isFighter && SHIPS.has(u.sizeClass) && u.hasWeapons && shipType(u.type) && !S.seen.includes(u.type)) S.seen.push(u.type);
@@ -324,9 +324,62 @@ export class SpaceDirector {
     else for (const S of sides.values()) this.openHangar(S);
   }
 
+  // A team's tickets, for the mode's script. A conquest counts its ships and craft instead (countCraft).
+  reserve(team) {
+    return (this.sides ? this.sides.get(team)?.tickets : this.granted.get(team)) ?? 0;
+  }
+
+  grant(team, amount) {
+    if (this.conquest) return;
+    this.granted.set(team, Math.max(0, amount));
+    this.started.set(team, Math.max(this.started.get(team) ?? 0, amount));
+    const side = this.sides?.get(team);
+    if (side) side.tickets = this.granted.get(team);
+  }
+
+  // What the faction of a player can field in the game that runs, for the script of a mode.
+  rosterOf(player) {
+    return rosterOf(player);
+  }
+
+  orderCraft(team, types) {
+    this.ordered.set(team, types);
+    const side = this.sides?.get(team);
+    if (side) {
+      side.craft = this.craftTypes(side);
+      this.mix(side);
+      this.stockFrom(side);
+    }
+  }
+
+  orderArrival(team, place) {
+    this.arrivals.set(team, place);
+  }
+
+  // Craft that come in at a height fly at it until they have an enemy.
+  liftTo(craft, height) {
+    if (craft.isSquad) craft.flightHeight = height;
+    for (const fighter of craft.isSquad ? craft.fighters : [craft]) fighter.z = height;
+  }
+
+  // A place for a craft to come out of hyperspace.
+  arrivalOf(team) {
+    const place = this.arrivals.get(team);
+    if (!place) return this.sides?.has(team) ? this.entry(this.sides.get(team)) : null;
+    const { min, max } = this.w,
+      aside = (Math.random() - 0.5) * place.spread;
+    return { x: clamp(place.x - Math.sin(place.h) * aside, min.x + 200, max.x - 200), y: clamp(place.y + Math.cos(place.h) * aside, min.y + 200, max.y - 200), h: place.h, z: place.z };
+  }
+
+  // Craft or a warship came in for a side: the script decides what that costs. Until a side has filled its ranks once
+  // its craft are no replacements.
+  reportReinforced(S, sizeClass, count) {
+    this.game.scripts?.modes?.reinforced(S.players[0], sizeClass, count, S.full);
+  }
+
   openHangar(S) {
     const w = this.w,
-      st = w.units.find(u => !u.dead && u.isStation && u.player.team === S.team && u.hardpoints.some(h => h.kind === 'HARD_POINT_FIGHTER_BAY'));
+      st = w.units.find(u => !u.dead && u.isStation && !u.scriptOrders && u.player.team === S.team && u.hardpoints.some(h => h.kind === 'HARD_POINT_FIGHTER_BAY'));
     if (!st || !S.types.length) return null;
     let F = 0;
     for (const u of w.units)
@@ -339,7 +392,7 @@ export class SpaceDirector {
     H.order = S.types.map(unitTypeOf);
     H.squads = S.types;
     H.next = 0;
-    H.nextWave = w.time + WAVE.first;
+    H.nextWave = w.time + controlRulesOf(w).values.First_Launch;
     H.crew = [];
     H.side = S;
     for (let i = 0; i < H.slots.length; i++) H.stock(i, H.order[H.next++ % H.order.length]);
@@ -347,11 +400,23 @@ export class SpaceDirector {
     return H;
   }
 
-  // The side's craft mix: what its stations launch and the squadrons it started with, plus every fighter and
-  // bomber its builders can build right now. Fighters count twice and bombers once, as in the station garrisons.
+  // The order in which a side's craft come: the mode's script makes the list, and may name a craft more than once.
+  askMix(S) {
+    return (S.craft.length && this.game.scripts?.modes?.stockHangar(S.players[0], S.craft)) || null;
+  }
+
+  mix(S, mix = this.askMix(S)) {
+    S.mixed = !!mix;
+    S.types = mix || S.craft;
+    S.next = 0;
+  }
+
+  // The craft of a side: what its stations launch and the squadrons it started with, plus every fighter and bomber
+  // its builders can build right now. A station that launches a craft from several bays has it on the list as often.
   // A type whose prerequisites are missing or whose tech is not reached yet stays out until the station gets there.
   // Mods often have a garrison squadron and a buildable squadron of the same craft; that craft counts once.
   craftTypes(S) {
+    if (this.ordered.has(S.team)) return this.ordered.get(S.team).filter(t => this.allows(S, t));
     const w = this.w,
       out = S.own.slice(),
       seen = new Set(out.map(unitTypeOf));
@@ -362,27 +427,43 @@ export class SpaceDirector {
         for (const t of w.buildOptions(u, p)) {
           if (!craftType(t) || seen.has(unitTypeOf(t)) || !CRAFT_OK.has(w.cantBuild(u, t, p))) continue;
           seen.add(unitTypeOf(t));
-          for (let i = t.bool('Is_Bomber') ? 1 : 2; i > 0; i--) out.push(t);
+          out.push(t);
         }
       }
     }
-    return out;
+    return out.filter(t => this.allows(S, t));
   }
 
-  // Rebuilds each side's craft mix when its stations upgrade or new craft become available; the hangar picks the
-  // new mix up for the pads it restocks next.
+  // Makes each side's list again when its stations upgrade or new craft become available, and as long as no script
+  // has answered.
   refreshCrafts() {
     for (const S of this.sides.values()) {
       const next = this.craftTypes(S);
-      if (!next.length || (next.length === S.types.length && next.every((t, i) => t === S.types[i]))) continue;
-      S.types = next;
-      S.next = 0;
-      const H = this.hangarOf(S.team);
-      if (H) {
-        H.order = next.map(unitTypeOf);
-        H.squads = next;
-      } else this.openHangar(S);
+      if (!next.length) continue;
+      const same = next.length === S.craft.length && next.every((t, i) => t === S.craft[i]);
+      if (same && S.mixed) continue;
+      S.craft = next;
+      const mix = this.askMix(S);
+      if (same && !mix) continue;
+      this.mix(S, mix);
+      this.stockFrom(S);
     }
+  }
+
+  restock(team) {
+    const S = this.sides?.get(team);
+    if (!S?.craft.length) return;
+    this.mix(S);
+    this.stockFrom(S);
+  }
+
+  // The hangar fills its next pads from the side's list.
+  stockFrom(S) {
+    const H = this.hangarOf(S.team);
+    if (H) {
+      H.order = S.types.map(unitTypeOf);
+      H.squads = S.types;
+    } else if (!this.conquest) this.openHangar(S);
   }
 
   waves(real) {
@@ -394,8 +475,9 @@ export class SpaceDirector {
       if (!H) continue;
       H.tick(dt);
       if (w.time >= H.nextWave && !this.game.paused) {
-        H.nextWave += WAVE.every;
-        if (H.nextWave < w.time) H.nextWave = w.time + WAVE.every;
+        const { Launch_Delay } = controlRulesOf(w).values;
+        H.nextWave += Launch_Delay;
+        if (H.nextWave < w.time) H.nextWave = w.time + Launch_Delay;
         this.wave(H.side, H);
       }
       if (!this.game.paused) this.walkCrew(H, dt);
@@ -408,7 +490,7 @@ export class SpaceDirector {
       if (!sl.type && !sl.busy && !sl.loading) H.stock(i, H.order[H.next++ % H.order.length]);
     }
     if (this.s && this.s.onWave) this.s.onWave(H);
-    let need = this.cap - this.count(S) - H.crew.length;
+    let need = this.fighterCap(S) - this.count(S) - H.crew.length;
     if (S.full && S.tickets <= 0) need = 0;
     if (!S.full) need = Math.max(need, 2);
     if (need <= 0) return;
@@ -420,7 +502,7 @@ export class SpaceDirector {
         .map((sl, i) => [sl, i])
         .filter(([, i]) => H.ready(i))
         .sort((a, b) => (a[0].x - door.x) ** 2 + (a[0].y - door.y) ** 2 - ((b[0].x - door.x) ** 2 + (b[0].y - door.y) ** 2));
-    const keep = this.s && this.s.wantsPad && this.s.wantsPad(H) ? WAVE.keep : 0;
+    const keep = this.s && this.s.wantsPad && this.s.wantsPad(H) ? controlRulesOf(this.w).values.Pads_Kept : 0;
     free.slice(keep, keep + need).forEach(([sl, i], k) => {
       const c = { i, sl, walker: new Walker(H.group, crew, P, color), x: door.x, y: door.y + (k % 3 - 1) * P * 0.8, tx: sl.x - H.F * 0.55, ty: sl.y, delay: k * WAVE.gap, P, face: 0 };
       c.walker.show(false);
@@ -476,7 +558,7 @@ export class SpaceDirector {
       f.z = at.z;
       f.speed = 0;
     }
-    if (S.full) S.tickets = Math.max(0, S.tickets - 1);
+    this.reportReinforced(S, 'FIGHTER', 1);
     S.sent++;
     new Launcher(H, slot, q, (sq, u) => {
       // Restock the pad as soon as the craft is out, so it is ready for the next wave.
@@ -530,7 +612,6 @@ export class SpaceDirector {
     if (w.time - (this.outAt || 0) >= 1) {
       this.outAt = w.time;
       if (this.conquest) this.countCraft();
-      else this.outOfTickets();
     }
     const k = this.speedSetting();
     if (k !== this.speedK) this.respeed(k);
@@ -567,6 +648,7 @@ export class SpaceDirector {
   }
 
   pace() {
+    this.fitLate();
     for (const u of this.w.units) {
       if (this.paced.has(u)) continue;
       this.paced.add(u);
@@ -574,9 +656,12 @@ export class SpaceDirector {
         if (u.targetableUnit && !u.dead && isDecor(u)) u.targetableUnit = false;
         continue;
       }
-      this.baseTurn.set(u, u.turnRate);
+      const numbers = this.w.controlRules?.craft.of(u),
+        fit = numbers && fitCraft(u, numbers);
+      if (fit) this.givePace(u, fit);
+      this.baseTurn.set(u, fit?.turn ? fit.turn / PACE.pilot : u.turnRate);
       this.payCarrier(u);
-      this.armour(u);
+      if (!numbers?.Hull) this.armour(u);
       if (u.fstate) {
         const k = clamp((this.s && this.s.cfg ? this.s.cfg.skill ?? 0.5 : 0.5), 0, 1),
           ace = SKILL.ace[0] + (SKILL.ace[1] - SKILL.ace[0]) * k,
@@ -594,6 +679,40 @@ export class SpaceDirector {
       const q = u.squad;
       if (q) q.speed = Math.min(...q.fighters.map(f => f.maxSpeed));
     }
+  }
+
+  // Craft that were here before the numbers of their mode were: on the page of a joined player those come by message.
+  fitLate() {
+    const known = this.w.controlRules?.craft;
+    if (!known || known.version === this.fittedVersion) return;
+    this.fittedVersion = known.version;
+    for (const craft of this.w.units) {
+      const numbers = craft.isFighter && !craft.numbers && this.paced.has(craft) ? known.of(craft) : null;
+      if (!numbers) continue;
+      const { speed, turn } = fitCraft(craft, numbers),
+        base = this.baseSpeed.get(craft);
+      if (speed && base?.max > 0) {
+        const change = speed / PACE.speed / base.max;
+        base.max *= change;
+        base.min *= change;
+        craft.maxSpeed = base.max * PACE.speed * this.speedK;
+        craft.minSpeed = base.min * PACE.speed * this.speedK;
+      }
+      if (turn) {
+        this.baseTurn.set(craft, turn / PACE.pilot);
+        craft.turnRate = turn;
+      }
+    }
+  }
+
+  // The speed and turning a mode gave a craft are those it flies with in the end.
+  givePace(u, { speed, turn }) {
+    if (speed && u.maxSpeed > 0) {
+      const change = speed / PACE.speed / u.maxSpeed;
+      u.maxSpeed *= change;
+      u.minSpeed *= change;
+    }
+    if (turn) u.turnRate = turn / PACE.turn;
   }
 
   // The Fighter speed setting (1 = our pace) scales every fighter's top and minimum speed, at once for those
@@ -659,21 +778,11 @@ export class SpaceDirector {
     }
   }
 
-  // A side with no tickets left and nothing flying (no fighters, no warships) loses, as long as another side
-  // still has a craft or ship alive; with both empty at once the stations decide as in a normal battle.
-  outOfTickets() {
-    const w = this.w;
-    if (this.game.over || w.winner) return;
-    const flying = new Map();
-    for (const u of w.units) {
-      if (u.dead || u.player.id < 0 || !u.isMobile || u.isStation || isDecor(u)) continue;
-      flying.set(u.player.team, (flying.get(u.player.team) || 0) + 1);
-    }
-    for (const S of this.sides.values()) {
-      if (S.tickets > 0 || S.team.defeated || flying.get(S.team)) continue;
-      const others = [...this.sides.values()].some(O => O !== S && !O.team.defeated && flying.get(O.team));
-      if (others) w.checkVictory(S.team);
-    }
+  // A team's craft and ships still in the fight.
+  flying(team) {
+    let count = 0;
+    for (const u of this.w.units) if (!u.dead && u.player.team === team && u.player.id >= 0 && u.isMobile && !u.isStation && !isDecor(u)) count++;
+    return count;
   }
 
   // Fighters without shields get extra hull equal to the average shield of the shielded fighter types in the
@@ -702,13 +811,22 @@ export class SpaceDirector {
     if (extra > 0) u.rescaleHealth((u.maxHealth + extra) / u.maxHealth);
   }
 
+  fighterCap(S) {
+    return fighterLimit(this.w, S.team);
+  }
+
+  // Whether the mode lets a side send this craft or ship.
+  allows(S, type) {
+    return rulesOf(this.w).allows(S.team.id, type, unitTypeOf(type));
+  }
+
   // A fighter launched by a carrier costs its side a ticket like any other replacement, once the side has filled
   // its quota; the director's own launches and arrivals are paid where they happen (paid squads).
   payCarrier(u) {
     const q = u.squad;
     if (this.conquest || !q || !q.carrier || q.paid || !this.sides) return;
     const S = this.sides.get(u.player.team);
-    if (S && S.full) S.tickets = Math.max(0, S.tickets - 1);
+    if (S) this.reportReinforced(S, 'FIGHTER', 1);
   }
 
   pilotTurn(u) {
@@ -722,6 +840,7 @@ export class SpaceDirector {
     for (let i = 0, n = list.length; i < n; i++) {
       const q = list[i];
       if (q.dead || q.fighters.length < 2 || q.pilot || q.hyper || q.fighters.some(f => f.hyper || f.dead)) continue;
+      this.s.crews.of(q.fighters[0]);
       w.splitSquad(q);
     }
   }
@@ -751,16 +870,16 @@ export class SpaceDirector {
     const w = this.w,
       human = this.game.human;
     for (const S of this.sides.values()) {
-      this.cap = fleetCfg().cap;
+      const cap = this.fighterCap(S);
       S.field = this.count(S);
-      if (S.field >= this.cap) S.full = true;
+      if (S.field >= cap) S.full = true;
       // With a hangar the waves replace losses; only a gap bigger than one hangar-load arrives by hyperspace.
       const H = this.hangarOf(S.team);
-      if (S.full && H && this.cap - S.field <= H.slots.length) continue;
-      if (S.field >= this.cap || (S.full && S.tickets <= 0) || !S.types.length) continue;
+      if (S.full && H && cap - S.field <= H.slots.length) continue;
+      if (S.field >= cap || (S.full && S.tickets <= 0) || !S.types.length) continue;
       const type = S.types[S.next++ % S.types.length],
         player = S.players.includes(human) ? human : S.players.find(p => !p.dead && p.id >= 0) || S.players[0],
-        src = this.source(S);
+        src = this.arrivals.has(S.team) ? null : this.source(S);
       let q = null;
       if (src) {
         let bay = null;
@@ -779,13 +898,16 @@ export class SpaceDirector {
           q.setOrder({ kind: 'move', x: clamp(p.x + Math.cos(h) * out, w.min.x, w.max.x), y: clamp(p.y + Math.sin(h) * out, w.min.y, w.max.y) });
         }
       } else {
-        const at = this.entry(S);
+        const at = this.arrivalOf(S.team);
         if (at) q = w.spawn(type, player, at.x, at.y, at.h, { hyperspace: true });
+        if (q && at.z !== undefined) this.liftTo(q, at.z);
       }
       if (q) {
         q.paid = true;
+        // craft a mode's script chose take orders from it, not from the computer player's own plans
+        if (this.ordered.has(S.team)) q.noAI = true;
         const n = q.isSquad ? q.fighters.length : 1;
-        if (S.full) S.tickets = Math.max(0, S.tickets - n);
+        this.reportReinforced(S, 'FIGHTER', n);
         S.sent += n;
         S.field += n;
       }
@@ -828,55 +950,51 @@ export class SpaceDirector {
   }
 
   navy() {
-    const C = fleetCfg();
-    this.shipCap = C.ships + C.capitals;
-    for (const P of POOLS) this.navyPool(P, P.cap(C));
+    for (const P of POOLS) this.navyPool(P);
   }
 
-  navyPool(P, cap) {
-    if (!cap) return;
+  navyPool(P) {
     const w = this.w,
       human = this.game.human,
+      rules = rulesOf(w),
+      caps = new Map([...this.sides.values()].map(S => [S, rules.limit(P.kind, S.team.id)])),
+      // sides with the same limit are kept level; a mode can also give them fleets of different sizes
+      level = new Set(caps.values()).size === 1,
       counts = new Map();
     for (const S of this.sides.values()) counts.set(S, this.warships(S.team, P.classes));
     const ns = [...counts.values()],
-      least = Math.min(...ns),
-      goal = Math.min(cap + NAVY.over, Math.max(cap, ...ns));
+      least = Math.min(...ns);
     for (const S of this.sides.values()) {
-      const n = counts.get(S);
+      const n = counts.get(S),
+        cap = caps.get(S),
+        goal = level ? Math.min(cap + NAVY.over, Math.max(cap, ...ns)) : cap;
+      if (!cap) continue;
       if (P.key === 'frigate' && n >= cap) S.navyFull = true;
-      if (n >= goal || n > least || S.tickets <= 0) continue;
-      if (w.time - S.shipsAt > NAVY.refresh) {
+      if (n >= goal || (level && n > least) || S.tickets <= 0) continue;
+      if (w.time - S.shipsAt > NAVY.refresh || S.rulesAt !== rules.version) {
         S.shipsAt = w.time;
+        S.rulesAt = rules.version;
         S.ships = this.shipTypes(S);
         S.pools = {};
       }
       const pools = (S.pools ||= {});
-      let list = (pools[P.key] ||= S.ships.filter(t => P.classes.has(sizeClass(t))));
-      if (!list.length && P.wide) list = pools[P.key] = this.anyLevel(S, P.classes);
+      let list = (pools[P.key] ||= S.ships.filter(t => P.classes.has(sizeClass(t)) && this.allows(S, t)));
+      if (!list.length && P.wide) list = pools[P.key] = this.anyLevel(S, P.classes).filter(t => this.allows(S, t));
       if (!list.length) continue;
-      const cost = t => Math.max(200, t.num('Build_Cost_Credits', 1000)),
-        ours = this.fleetValue(S.team);
-      let theirs = 0;
-      for (const O of this.sides.values()) if (O !== S) theirs = Math.max(theirs, this.fleetValue(O.team));
-      const behind = ours < theirs * NAVY.even,
-        sorted = [...list].sort((a, b) => cost(a) - cost(b)),
-        pool = behind && sorted.length > 1 ? sorted.slice(Math.floor(sorted.length / 2)) : sorted,
-        weight = t => (behind ? Math.sqrt(cost(t)) : 1 / Math.sqrt(cost(t))),
-        total = pool.reduce((a, t) => a + weight(t), 0);
-      let r = Math.random() * total,
-        type = pool[0];
-      for (const t of pool)
-        if ((r -= weight(t)) <= 0) {
-          type = t;
-          break;
-        }
+      const type = this.chooseShip(S, P.kind, list);
       const player = S.players.includes(human) ? human : S.players.find(p => !p.dead && p.id >= 0) || S.players[0],
         at = this.entry(S);
       if (!at) continue;
       const u = w.spawn(type, player, at.x, at.y, at.h, { hyperspace: true });
-      if (u) S.tickets = Math.max(0, S.tickets - (COST[u.sizeClass] || 4));
+      if (u) this.reportReinforced(S, u.sizeClass, 1);
     }
+  }
+
+  // The warship a side brings in next: the mode's script chooses, else any of them.
+  chooseShip(S, kind, types) {
+    const choices = types.map(type => ({ Type: type, Kind: kind, Cost: type.num('Build_Cost_Credits', 1000) })),
+      chosen = this.game.scripts?.modes?.chooseUnit(S.players[0], choices) ?? -1;
+    return types[chosen] || types[Math.floor(Math.random() * types.length)];
   }
 
   // Every ship of these classes the side's station family can build at any level (heroes excluded).
@@ -908,43 +1026,79 @@ export class SpaceDirector {
     return v;
   }
 
-  dispatch(F) {
-    const L = F.lead,
-      lu = L.fighters[0],
-      w = this.w;
-    if (!lu || L.pilot) return;
-    if (L.mode === 'combat' || (F.prey && !F.prey.dead && L.order && L.order.kind === 'attack' && L.order.target === F.prey)) {
-      if (L.mode === 'combat') F.calm = w.time;
-      if (L.mode === 'combat' || w.time - (F.sent ?? -1e9) < SEND.again * 3) return;
+  // Asks the mode's script what the flights led by the AI do next (On_Command_Flights, scriptorders.js).
+  commandFlights() {
+    const flights = new Map(),
+      now = this.w.time;
+    for (const F of this.flights) {
+      const L = F.lead,
+        u = L.fighters[0];
+      if (!u || L.pilot) continue;
+      const fighting = L.mode === 'combat',
+        chasing = !!F.prey && !F.prey.dead && L.order?.kind === 'attack' && L.order.target === F.prey;
+      if (fighting) F.calm = now;
+      F.calm ??= now;
+      this.told.groups.set(u.id, F);
+      const own = flights.get(L.player) || flights.set(L.player, []).get(L.player);
+      own.push({ Id: u.id, X: u.x, Y: u.y, Size: F.members.length + 1, Bombers: !!F.bomber, Fighting: fighting, Chasing: chasing, Calm: now - F.calm, Since_Order: now - (F.sent ?? -1e9) });
     }
-    F.calm ??= w.time;
-    if (w.time - F.calm < SEND.idle || w.time - (F.sent ?? -1e9) < SEND.again) return;
-    let best = null,
-      bd = Infinity;
-    for (const o of w.units) {
-      if (o.dead || o.hyper || o.player.id < 0 || o.player.team === L.player.team || !o.targetableUnit || isDecor(o)) continue;
-      if (F.bomber ? o.isFighter : !o.isFighter && !o.isMobile) continue;
-      const d = (o.x - lu.x) ** 2 + (o.y - lu.y) ** 2;
-      if (d < bd) {
-        bd = d;
-        best = o;
-      }
+    this.command('On_Command_Flights', flights);
+  }
+
+  command(name, groups) {
+    const modes = this.game.scripts?.modes,
+      targets = new Map();
+    for (const [player, own] of groups) {
+      if (!targets.has(player.team)) targets.set(player.team, this.targetsOf(player.team));
+      modes?.command(name, player, own, targets.get(player.team));
     }
-    if (!best && !F.bomber)
-      for (const o of w.units) {
-        if (o.dead || o.hyper || o.player.id < 0 || o.player.team === L.player.team || !o.targetableUnit || isDecor(o)) continue;
-        const d = (o.x - lu.x) ** 2 + (o.y - lu.y) ** 2;
-        if (d < bd) {
-          bd = d;
-          best = o;
-        }
-      }
-    if (!best) return;
-    F.sent = w.time;
-    F.calm = w.time;
-    const T = best.isFighter && best.squad ? best.squad : best;
-    F.prey = T;
-    L.setOrder({ kind: 'attack', target: T });
+    this.told.groups.clear();
+    this.told.ships.clear();
+    this.told.targets.clear();
+  }
+
+  // Every enemy a team could attack, as its script sees it.
+  targetsOf(team) {
+    const out = [];
+    for (const o of this.w.units) {
+      if (o.dead || o.hyper || o.player.id < 0 || o.player.team === team || !o.targetableUnit || isDecor(o)) continue;
+      this.told.targets.set(o.id, o);
+      const Kind = o.isFighter ? 'Fighter' : o.isPad ? 'Pad' : o.isMobile ? 'Warship' : o.isStation ? 'Station' : 'Structure';
+      out.push({ Id: o.id, X: o.x, Y: o.y, Kind, Armed: !!o.hasWeapons, Bomber: !!o.squad?.isBomber, Person: !!o.pilot || o === this.s.me, Type: this.game.scripts?.type(o.type) });
+    }
+    return out;
+  }
+
+  // The orders of the script (scriptorders.js), by the numbers it was told.
+  toldOf(kind, id) {
+    const found = this.told[kind].get(id);
+    if (!found) throw new Error('no such ' + (kind === 'targets' ? 'target' : kind === 'ships' ? 'warship' : 'flight or group'));
+    return found;
+  }
+
+  sendGroup(id, order) {
+    const F = this.toldOf('groups', id);
+    F.sent = F.calm = this.w.time;
+    F.prey = F.lead.isSquad ? order.target : undefined;
+    F.lead.setOrder(order);
+  }
+
+  orderAttack(id, target) {
+    const unit = this.toldOf('targets', target);
+    this.sendGroup(id, { kind: 'attack', target: unit.isFighter && unit.squad ? unit.squad : unit });
+  }
+
+  orderMove(id, x, y) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('Orders.Attack_Move needs a place on the map');
+    this.sendGroup(id, { kind: 'attackmove', x, y });
+  }
+
+  orderShip(id, target) {
+    const ship = this.toldOf('ships', id),
+      unit = this.toldOf('targets', target);
+    this.bypass = true;
+    ship.setOrder({ kind: 'attack', target: unit.isFighter && unit.squad ? unit.squad : unit, held: !!ship.tfHeld });
+    this.bypass = false;
   }
 
   entry(S) {
@@ -1099,10 +1253,8 @@ export class SpaceDirector {
         this.flightOf.set(q, F);
       }
     }
-    for (const F of Fs) {
-      this.dispatch(F);
-      this.sync(F);
-    }
+    this.commandFlights();
+    for (const F of Fs) this.sync(F);
   }
 
   sync(F) {
@@ -1110,7 +1262,7 @@ export class SpaceDirector {
       sh = this.s,
       playerLed = !!L.pilot;
     let T = null;
-    if (playerLed) T = sh.wingMode === 'attack' && sh.target && !sh.target.dead ? sh.target : null;
+    if (playerLed) T = sh.control.Wing_Orders ? sh.wingOrders.targetFor(1) : sh.wingMode === 'attack' && sh.target && !sh.target.dead ? sh.target : null;
     else if (L.order && L.order.kind === 'attack' && L.order.target && !L.order.target.dead) T = L.order.target;
     else if (L.mode === 'combat' && L.target && !L.target.dead) T = L.target;
     if (T && T.isFighter && T.squad) T = T.squad;
@@ -1159,6 +1311,7 @@ export class SpaceDirector {
       !u.dead &&
       !u.hyper &&
       !u.suspended &&
+      !u.scriptOrders &&
       u.isMobile &&
       !u.isFighter &&
       !u.squad &&
@@ -1227,8 +1380,7 @@ export class SpaceDirector {
         this.forceOf.set(u, F);
       }
     }
-    for (const F of Fs) this.sendForce(F);
-    this.engageNear();
+    this.commandWarships();
     for (const F of Fs) {
       const L = F.lead;
       let T = L.order && L.order.kind === 'attack' && L.order.target && !L.order.target.dead ? L.order.target : null;
@@ -1257,63 +1409,28 @@ export class SpaceDirector {
     } else this.freeShip(e);
   }
 
-  sendForce(F) {
-    const L = F.lead,
-      w = this.w,
-      O = L.order,
-      busy = O && O.kind === 'attack' && O.target && !O.target.dead && !O.target.isFighter && !O.target.isSquad;
-    if (busy) {
-      F.calm = w.time;
-      return;
+  // The same for the groups of warships (On_Command_Warships).
+  commandWarships() {
+    const groups = new Map(),
+      now = this.w.time;
+    for (const F of this.forces) {
+      const L = F.lead,
+        target = L.order?.kind === 'attack' ? L.order.target : null,
+        fighting = !!target && !target.dead && !target.isFighter && !target.isSquad;
+      if (fighting) F.calm = now;
+      F.calm ??= now;
+      const ships = [L, ...F.members].filter(u => this.shipOk(u));
+      for (const u of ships) this.told.ships.set(u.id, u);
+      this.told.groups.set(L.id, F);
+      const own = groups.get(L.player) || groups.set(L.player, []).get(L.player);
+      own.push({ Id: L.id, X: L.x, Y: L.y, Fighting: fighting, Calm: now - F.calm, Since_Order: now - (F.sent ?? -1e9), Ships: ships.map(u => this.describeShip(u)) });
     }
-    F.calm ??= w.time;
-    if (w.time - F.calm < SEND.ship || w.time - (F.sent ?? -1e9) < SEND.shipAgain) return;
-    let best = null,
-      bd = Infinity;
-    for (const o of w.units) {
-      if (o.dead || o.hyper || o.player.id < 0 || o.player.team === L.player.team || !o.targetableUnit || o.isFighter || o.isPad || isDecor(o)) continue;
-      if (!o.isMobile && !o.isStation && !o.hasWeapons) continue;
-      const d = Math.hypot(o.x - L.x, o.y - L.y) * (o.isMobile ? 1 : ENGAGE.station);
-      if (d < bd) {
-        bd = d;
-        best = o;
-      }
-    }
-    if (!best) return;
-    F.sent = w.time;
-    F.calm = w.time;
-    const far = Math.hypot(best.x - L.x, best.y - L.y);
-    if (!best.isMobile && far > ENGAGE.move) {
-      const k = (far - ENGAGE.short) / far;
-      L.setOrder({ kind: 'attackmove', x: L.x + (best.x - L.x) * k, y: L.y + (best.y - L.y) * k });
-    } else L.setOrder({ kind: 'attack', target: best });
+    this.command('On_Command_Warships', groups);
   }
 
-  // Task-force ships chasing something far away turn on an enemy warship or armed station close by.
-  engageNear() {
-    const w = this.w;
-    for (const F of this.forces)
-      for (const u of [F.lead, ...F.members]) {
-        if (!this.shipOk(u)) continue;
-        const o = u.order,
-          T = o && o.kind === 'attack' && o.target && !o.target.dead ? o.target : null;
-        if (!T || (T.x - u.x) ** 2 + (T.y - u.y) ** 2 <= ENGAGE.far * ENGAGE.far) continue;
-        let best = null,
-          bd = ENGAGE.near * ENGAGE.near;
-        for (const e of w.units) {
-          if (e.dead || e.hyper || e.player.id < 0 || e.player.team === u.player.team || !e.targetableUnit || e.isFighter || e.isPad || isDecor(e)) continue;
-          if (!e.isMobile && !e.hasWeapons) continue;
-          const d = (e.x - u.x) ** 2 + (e.y - u.y) ** 2;
-          if (d < bd) {
-            bd = d;
-            best = e;
-          }
-        }
-        if (!best) continue;
-        this.bypass = true;
-        u.setOrder({ kind: 'attack', target: best, held: !!u.tfHeld });
-        this.bypass = false;
-      }
+  describeShip(u) {
+    const target = u.order?.kind === 'attack' && u.order.target && !u.order.target.dead ? u.order.target : null;
+    return { Id: u.id, X: u.x, Y: u.y, Type: this.game.scripts?.type(u.type), Target_Distance: target ? Math.hypot(target.x - u.x, target.y - u.y) : undefined };
   }
 
   // Carriers launch their squadrons only while their side is under the fighter quota, so a fleet with carriers
@@ -1325,7 +1442,7 @@ export class SpaceDirector {
     // Mods fly squadrons of up to 16 fighters, so the whole next squadron has to fit under the quota.
     let n = 1;
     for (const g of u.garrison || []) if (g.live.length < g.want && g.remaining !== 0) n = Math.max(n, fightersIn(g.type));
-    return this.count(S) + n <= (this.cap || fleetCfg().cap);
+    return this.count(S) + n <= this.fighterCap(S);
   }
 
   // The sides' AIs buy and bring in fighter squadrons only while the whole squadron fits under the quota; the
@@ -1337,7 +1454,7 @@ export class SpaceDirector {
     if (S.saveFor && !raisesLevel(type)) return SAVING;
     const n = fightersIn(type);
     if (!n) return null;
-    return this.count(S) + n > (this.cap || fleetCfg().cap) ? 'Fighter quota reached' : null;
+    return this.count(S) + n > this.fighterCap(S) ? 'Fighter quota reached' : null;
   }
 
   // Each side climbs its station levels: the next upgrade that raises the station or the tech level is bought as

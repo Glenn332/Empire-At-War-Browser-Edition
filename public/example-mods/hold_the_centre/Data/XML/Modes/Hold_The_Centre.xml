@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<Game_Modes>
+	<Game_Mode Name="Hold_The_Centre">
+		<Text>Hold the Centre</Text>
+		<Description>Hold the middle of the map with more units than the enemy. The first side to reach the target wins.</Description>
+		<Lua_Script>Modes/Hold_The_Centre</Lua_Script>
+		<Battles>Space Land</Battles>
+		<Tweaks_Page Name="Hold the Centre">
+			<Group Name="Rules">
+				<Setting Name="Target" Label="Seconds to hold" Type="Slider" Min="30" Max="600" Step="10" Default="120" Format="Seconds" />
+				<Setting Name="Radius_Space" Label="Circle in space" Type="Slider" Min="500" Max="4000" Step="100" Default="1500" />
+				<Setting Name="Radius_Land" Label="Circle on land" Type="Slider" Min="100" Max="800" Step="20" Default="300" />
+			</Group>
+			<Note>Applies to new battles.</Note>
+		</Tweaks_Page>
+	</Game_Mode>
+</Game_Modes>

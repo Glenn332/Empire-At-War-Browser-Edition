@@ -1654,12 +1654,16 @@ export class GPURenderer {
         entries.push({ binding: e.binding + 1, resource: this.sampler(list[i], views[i].levels) });
     });
     if (fam.block) {
-      if (!S.block)
+      if (!S.block) {
+        const f32 = new Float32Array(fam.block.size / 4);
         S.block = {
           buffer: this.device.createBuffer({ size: fam.block.size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
-          f32: new Float32Array(fam.block.size / 4),
+          f32,
+          bits: new Uint32Array(f32.buffer),
+          sent: null,
           frame: -1
         };
+      }
       entries.push({ binding: fam.layout.find(e => e.buffer).binding, resource: { buffer: S.block.buffer } });
       this.fillBlock(S, m);
     }
@@ -1669,11 +1673,16 @@ export class GPURenderer {
     return S.group;
   }
 
+  // The values of most materials stay the same from frame to frame: only changed ones are sent.
   fillBlock(S, m) {
-    if (S.block.frame === this.frameNo) return;
-    S.block.frame = this.frameNo;
-    S.fam.block.fill(m, S.block.f32);
-    this.device.queue.writeBuffer(S.block.buffer, 0, S.block.f32);
+    const { block } = S;
+    if (block.frame === this.frameNo) return;
+    block.frame = this.frameNo;
+    S.fam.block.fill(m, block.f32);
+    if (block.sent && sameBits(block.bits, block.sent)) return;
+    if (block.sent) block.sent.set(block.bits);
+    else block.sent = block.bits.slice();
+    this.device.queue.writeBuffer(block.buffer, 0, block.f32);
   }
 
   geometryOf(pipe, geometry) {
@@ -2100,6 +2109,12 @@ export class GPURenderer {
     return s;
   }
 }
+
+// Compared as bits, so that -0 and values that are no numbers count as what they are.
+const sameBits = (now, before) => {
+  for (let i = 0; i < now.length; i++) if (now[i] !== before[i]) return false;
+  return true;
+};
 
 const sameList = (a, b) => {
   if (!a || a.length !== b.length) return false;

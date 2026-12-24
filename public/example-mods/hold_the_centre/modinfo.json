@@ -1,0 +1,5 @@
+{
+  "name": "Hold the Centre",
+  "summary": "A small example game mode: the first side to hold the middle of the map long enough wins.",
+  "version": "1.0.0"
+}

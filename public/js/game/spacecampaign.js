@@ -7,6 +7,8 @@ import { db } from '../gamedata.js';
 import { RetreatCoordinator, hasRetreatPrevention } from './retreat.js';
 import { isTacticalSuperweapon } from './tacticalsuperweapon.js';
 import { sideBeaten, battleResult, spaceVictoryRelevant } from './campaignbattle.js';
+import { isHeld, leftBehind } from './shipcontrol.js';
+import { stepLateFleets } from './latefleets.js';
 import { plainGlobalValues } from './globalvalues.js';
 import { resolveTactical, spaceRosters } from './tacticalautoresolve.js';
 
@@ -23,6 +25,7 @@ export function spaceRetreat(game, cb) {
         !e.isStation &&
         !e.underConstruction &&
         !e.hyper &&
+        !isHeld(e) &&
         // a squadron's own type usually has no Hyperspace tag, its fighters do: it leaves with them
         (e.type?.bool('Hyperspace') ||
           !!e.squad?.type?.bool('Hyperspace') ||
@@ -102,7 +105,7 @@ export function spaceRetreat(game, cb) {
     released: e => {
       const u = e.fighters?.[0] || e,
         sfx = e.type?.str('SFXEvent_Retreat_Engines_Jump').trim() || e.player?.faction?.str('SFXEvent_Exit_Into_Hyperspace').trim();
-      if (sfx) game.audio.play(sfx, u.x, u.y);
+      if (sfx) game.audio.play(sfx, u.x, u.y, undefined, w.sounds?.jumpOf(u));
     },
     explode: p => {
       const st = p.station;
@@ -131,7 +134,12 @@ export function spaceRetreat(game, cb) {
 
 // Both scripted jumps and player retreats remove the ship from combat. Only a
 // loss should remove its campaign record when the battle ends.
+// A ship a script holds has not flown along, and gets away now unless the script says otherwise.
 function finishRetreatFlight(world, entity, lost) {
+  if (isHeld(entity)) {
+    if (leftBehind(world, entity)) return;
+    lost = false;
+  }
   if (!lost) entity.retreated = true;
   if (entity.isSquad || entity.fighters) entity.dead = true;
   else world.removeUnit(entity);
@@ -164,7 +172,7 @@ export function stepCinematicJumps(game, dt) {
       for (const u of e.fighters || [e]) u.retreatFlight = true;
       const sfx = e.type?.str('SFXEvent_Retreat_Engines_Jump').trim() || e.player?.faction?.str('SFXEvent_Exit_Into_Hyperspace').trim(),
         u0 = e.fighters?.[0] || e;
-      if (sfx) game.audio.play(sfx, u0.x, u0.y);
+      if (sfx) game.audio.play(sfx, u0.x, u0.y, undefined, w.sounds?.jumpOf(u0));
     }
     if (!e.isSquad && !e.fighters) {
       const h = e.heading || 0,
@@ -208,6 +216,7 @@ export function autoResolveBattle(game, player) {
   const loser = w.players.find(p => p.id >= 0 && p.team === w.teams[lost]);
   if (loser && game.retreat.canRetreat(loser) !== 0) {
     for (const c of rosters[1 - winner]) lose(c.entity);
+    for (const ship of w.shipsTaken || []) if (ship.player.team === w.teams[lost]) lose(ship);
     return true;
   }
   if (!sideBeaten(w, w.teams[lost])) game.tacticalVictory.request(w.teams[won], 12, 210);
@@ -273,6 +282,7 @@ export function campaignCheck(game) {
 // One battle step of the campaign victory check. Returns the outcome once the battle is decided.
 export function campaignVictoryStep(game) {
   if (!game.campaignBook || game.over) return null;
+  stepLateFleets(game);
   const result = game.tacticalVictory.update(game.world.tacticalSuperweapons.disableDepth, () => campaignCheck(game));
   if (!result) return null;
   game.world.winner = result.team;

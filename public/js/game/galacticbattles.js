@@ -1,5 +1,8 @@
+import { joinNearby } from './latefleets.js';
+import { resolvedBattle } from './battlereport.js';
 import { retreatOrbit } from './fleetretreat.js';
 import { db } from '../gamedata.js';
+import { keepAfterAutoBattle, usesRecords } from './shiprecords.js';
 import { GalacticRandom } from './galacticrandom.js';
 import { autoCombatant, resolveAutoBattle, overrunSide, landBomber } from './galacticautoresolve.js';
 import { carriedCompany, canLand, invasionForces, applyInvasionResult } from './invasion.js';
@@ -126,6 +129,7 @@ export class GalacticBattles {
         galacticRandom: this.galacticRandom,
         bombardment: space ? null : landBomber(this.game.galaxy, p, attacker)
       });
+    if (space && usesRecords(this.game.shipRules)) this.game.shipsPromoted(keepAfterAutoBattle(result, this.game.shipRules));
     planet[space ? 'lastSpaceConflict' : 'lastGroundConflict'] = this.game.galaxy.time;
     const player = this.game.galaxy.players.find(p => key(p.faction) === key(defender));
     if (player) player[space ? 'lastSpaceDefense' : 'lastGroundDefense'] = this.game.galaxy.time;
@@ -147,7 +151,9 @@ export class GalacticBattles {
     return { sides, result, row, context };
   }
   finish(planet, sides, result, row, context) {
-    this.game.story?.battleFinished(planet, [row.attacker, row.defender], sides, result.winner, row.mode === 'space', context);
+    const space = row.mode === 'space',
+      ships = space && this.game.story?.mods ? resolvedBattle(sides, result) : undefined;
+    this.game.story?.battleFinished(planet, [row.attacker, row.defender], sides, result.winner, space, context, ships);
     this.game.ai.plans.conflict?.(planet, [row.attacker, row.defender], row.mode === 'space', false);
     if (result.superweaponDestroyed) this.game.victory?.declareCondition?.(3, [row.attacker, row.defender][result.winner], 5);
   }
@@ -155,6 +161,7 @@ export class GalacticBattles {
     retreatOrbit(this.game.galaxy, planetIndex, owner);
   }
   space(p, attacker, defender) {
+    joinNearby(this.game, p, [attacker, defender]);
     const g = this.game.galaxy,
       planet = g.planets[p],
       { sides, result, row, context } = this.resolve(p, attacker, defender, true);

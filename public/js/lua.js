@@ -44,6 +44,9 @@ const plainObject = v => {
   return p === Object.prototype || p === null;
 };
 
+// How many tables inside each other a function gets from a script, unless it has a __deepestTable of its own.
+const DEEPEST_TABLE = 6;
+
 export class LuaRef {
   constructor(vm, ref) {
     this.vm = vm;
@@ -84,6 +87,17 @@ table.foreach = function(t, f) for k, v in pairs(t) do local r = f(k, v) if r ~=
 table.foreachi = function(t, f) for i = 1, #t do local r = f(i, t[i]) if r ~= nil then return r end end end
 string.gfind = string.gmatch
 math.mod = math.fmod
+math.atan2 = function(y, x) return math.atan(y, x) end
+math.pow = function(x, y) return x ^ y end
+math.log10 = function(x) return math.log(x, 10) end
+math.ldexp = function(x, e) return x * 2.0 ^ e end
+math.frexp = function(x)
+  if x == 0 or x ~= x or x == math.huge or x == -math.huge then return x, 0 end
+  local size, e = math.abs(x), 0
+  while size >= 1 do size, e = size / 2, e + 1 end
+  while size < 0.5 do size, e = size * 2, e - 1 end
+  return x < 0 and -size or size, e
+end
 -- (Lua 5.0's unpack goes by the table's n where it has one: the arg table of a vararg function keeps its nils)
 unpack = function(t, i, j) return table.unpack(t, i or 1, j or (type(t) == "table" and rawget(t, "n")) or #t) end
 loadstring = load
@@ -293,7 +307,7 @@ export class LuaVM {
   fn(f, key, obj) {
     return this.guard(L => {
       const args = [];
-      for (let i = 1, n = this.lua.lua_gettop(L); i <= n; i++) args.push(this.get(i, L));
+      for (let i = 1, n = this.lua.lua_gettop(L); i <= n; i++) args.push(f.__deepestTable ? this.get(i, L, 0, f.__deepestTable, []) : this.get(i, L));
       const hook = this.callHook,
         run = hook ? () => hook(key || f.__luaName || f.name, obj, args, f) : () => f(...args);
       if (!luaTrace.on) return this.ret(run(), L);
@@ -401,7 +415,9 @@ export class LuaVM {
     }
   }
 
-  get(i, L = this.L, depth = 0) {
+  // Tables come along down to `deepest` levels. `path` has the tables this one is in, for functions that ask for more
+  // levels than usual: a table inside itself is left out.
+  get(i, L = this.L, depth = 0, deepest = DEEPEST_TABLE, path = null) {
     const lua = this.lua;
     switch (lua.lua_type(L, i)) {
       case lua.LUA_TNIL:
@@ -422,7 +438,11 @@ export class LuaVM {
         return r;
       }
       case lua.LUA_TTABLE: {
-        if (depth > 6) return undefined;
+        if (depth > deepest) return undefined;
+        const own = path && lua.lua_topointer(L, i);
+        if (own && path.includes(own)) return undefined;
+        const within = own ? [...path, own] : null;
+        if (own) lua.lua_checkstack(L, 4);
         const at = lua.lua_absindex(L, i),
           obj = {};
         let n = 0,
@@ -437,11 +457,11 @@ export class LuaVM {
             key = kt === lua.LUA_TNUMBER ? lua.lua_tonumber(L, -2) : kt === lua.LUA_TSTRING ? lua.lua_tojsstring(L, -2) : null;
           if (key !== null) {
             // a table key named __proto__ is kept as data, never made the record's prototype
-            if (key === '__proto__') Object.defineProperty(obj, key, { value: this.get(-1, L, depth + 1), enumerable: true, writable: true, configurable: true });
-            else obj[key] = this.get(-1, L, depth + 1);
+            if (key === '__proto__') Object.defineProperty(obj, key, { value: this.get(-1, L, depth + 1, deepest, within), enumerable: true, writable: true, configurable: true });
+            else obj[key] = this.get(-1, L, depth + 1, deepest, within);
             n++;
             if (typeof key !== 'number') list = false;
-          } else (other ||= []).push(this.get(-1, L, depth + 1));
+          } else (other ||= []).push(this.get(-1, L, depth + 1, deepest, within));
           lua.lua_pop(L, 1);
         }
         if (other) {
@@ -767,6 +787,15 @@ export class LuaVM {
       return msg;
     }
     return null;
+  }
+  // Whether a script has a function of this name.
+  defines(env, name) {
+    const { lua, L } = this;
+    lua.lua_rawgeti(L, lua.LUA_REGISTRYINDEX, env);
+    lua.lua_getfield(L, -1, this.str(name));
+    const found = lua.lua_type(L, -1) === lua.LUA_TFUNCTION;
+    lua.lua_pop(L, 2);
+    return found;
   }
   call(env, name, ...args) {
     const { lua, L } = this;

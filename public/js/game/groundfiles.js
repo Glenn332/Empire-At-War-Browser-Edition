@@ -1,0 +1,137 @@
+// The land maps a mode's battles in space can be fought over: <Battle_Ground File="..." Setting="..." Value="..."/> in a
+// game mode names a file of Data/XML/Grounds and the value of one of the mode's settings that asks for it. The file lists
+// the maps and how the ground is made of them. Only maps the game that runs has are offered, and without any of them the
+// setting does not have that value.
+import { fetchText } from '../vfs.js';
+import { parseXML } from '../xml.js';
+import { db } from '../gamedata.js';
+import { loadMapHeader, skirmishMaps } from '../ted.js';
+
+// The attributes of <Grounds>, or of one <Ground>, and the numbers of the ground they set: name, least, most.
+const NUMBERS = {
+  Spread: ['spread', 0.5, 6],
+  Height: ['height', 0.1, 6],
+  Widest: ['widest', 2000, 24000],
+  Half: ['half', 1000, 12000],
+  Cell: ['cell', 20, 200],
+  Margin: ['margin', 1000, 10000],
+  Reach: ['reach', 10000, 200000],
+  Ceiling: ['ceiling', 200, 10000],
+  Clear: ['clearance', 0, 1000],
+  Look: ['look', 0, 1000],
+  Deadly: ['deadly', 0.01, 10],
+  Steepest: ['steepest', 0.2, 20],
+  Mountains: ['mountains', 0, 10000],
+  More_Plants: ['morePlants', 0, 10],
+  Most_Things: ['mostThings', 0, 40000],
+  Fly_Over: ['flyOver', 0, 2000]
+};
+const isNo = text => /^\s*(no|false|0)\s*$/i.test(text || '');
+
+export function readBattleGround(node) {
+  const { File: file = '', Setting: setting = '', Value: value } = node?.attrs || {};
+  if (!file.trim() || !setting || !Number.isFinite(parseFloat(value))) return null;
+  return { file: file.trim(), setting, value: parseFloat(value) };
+}
+
+function readNumbers({ attrs }) {
+  const numbers = {};
+  for (const [attribute, [name, least, most]] of Object.entries(NUMBERS)) {
+    const value = parseFloat(attrs[attribute]);
+    if (Number.isFinite(value)) numbers[name] = Math.min(most, Math.max(least, value));
+  }
+  if (attrs.Buildings !== undefined) numbers.keepsBuildings = !isNo(attrs.Buildings);
+  return numbers;
+}
+
+const wordsOf = text => (text || '').split(/[\s,|]+/).filter(Boolean);
+
+// Two numbers in order, or null.
+function rangeOf(text) {
+  const [from, to] = wordsOf(text).map(Number);
+  return Number.isFinite(from) && to > from ? [from, to] : null;
+}
+
+// The <City> of a <Ground>: how the city on the map goes on (groundcity.js). Heights and places are those of the map.
+function readCity(node) {
+  if (!node) return {};
+  const { attrs } = node,
+    names = text => wordsOf(text).map(word => word.toUpperCase());
+  return {
+    city: {
+      level: parseFloat(attrs.Level) || 0,
+      lots: rangeOf(attrs.Lots),
+      open: parseFloat(attrs.Open) || 0,
+      avenue: rangeOf(attrs.Avenue),
+      quays: rangeOf(attrs.Quays),
+      canal: rangeOf(attrs.Canal),
+      towers: names(attrs.Towers),
+      lines: names(attrs.Lines),
+      wall: attrs.Wall || '',
+      onWalls: wordsOf(attrs.On_Walls)
+    }
+  };
+}
+
+const mapFile = name => name.trim().replace(/\.ted$/i, '') + '.TED';
+
+export function readGroundFile(text) {
+  const root = parseXML(text).child('Grounds');
+  if (!root) return { grounds: [], notWith: [] };
+  const shared = readNumbers(root);
+  return {
+    notWith: wordsOf(root.attrs.Not_With),
+    grounds: root.all('Ground').filter(row => row.attrs.Map).map(row => ({ map: mapFile(row.attrs.Map), name: row.attrs.Name || '', isOffered: !isNo(row.attrs.Offered), numbers: { ...shared, ...readNumbers(row), ...readCity(row.child('City')) } }))
+  };
+}
+
+const files = new Map();
+
+async function loadGrounds(file) {
+  const text = await fetchText(`DATA/XML/GROUNDS/${file.toUpperCase()}.XML`).catch(() => null);
+  if (!text) return [];
+  const { grounds, notWith } = readGroundFile(text);
+  if (notWith.some(type => db.type(type))) return [];
+  // the maps a player can choose for a battle on land, under the name their file has
+  const { land, custom } = await skirmishMaps(),
+    known = new Map([...land, ...custom.land].map(name => [name.toUpperCase(), name])),
+    found = [];
+  for (const ground of grounds) {
+    const map = known.get(ground.map.toUpperCase());
+    if (map) found.push({ ...ground, map });
+    else if (!ground.isOffered && (await loadMapHeader(ground.map))?.kind === 1) found.push(ground);
+  }
+  return found;
+}
+
+// The grounds of a mode that this game has: { map, name, isOffered, numbers }.
+export function groundsOf(mode) {
+  if (!mode?.ground) return Promise.resolve([]);
+  const key = mode.ground.file.toUpperCase();
+  if (!files.has(key)) files.set(key, loadGrounds(key));
+  return files.get(key);
+}
+
+export const offeredGrounds = async mode => (await groundsOf(mode)).filter(ground => ground.isOffered);
+
+// Whether settings of a mode ask for a battle over the ground.
+export const asksForGround = (mode, settings) => !!mode?.ground && settings?.[mode.ground.setting] === mode.ground.value;
+
+// Takes the value that asks for a ground out of a setting. The settings are the mode's own, read from its file.
+function withoutValue(setting, value) {
+  setting.random = setting.random.filter(chance => chance !== value);
+  if (setting.maximum !== value || setting.minimum >= value) return;
+  setting.maximum = value - setting.step;
+  if (setting.choices.length) setting.choices.pop();
+}
+
+// Modes just read, without the choice of a ground where this game has no map for it.
+export async function withKnownGrounds(modes) {
+  for (const mode of modes) {
+    if (!mode.ground || (await offeredGrounds(mode)).length) continue;
+    const { setting: name, value } = mode.ground,
+      settings = [...mode.pages.flatMap(page => page.groups.flatMap(group => group.settings)), ...(mode.scoreScreen?.settings || [])];
+    for (const setting of settings) if (setting.name === name && !setting.info && !setting.toggle) withoutValue(setting, value);
+  }
+  return modes;
+}

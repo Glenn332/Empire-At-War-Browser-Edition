@@ -1,5 +1,6 @@
 import { db, isCategoryList } from '../gamedata.js';
 import { buildCost, isUpgradeType } from './sim.js';
+import { baseOf } from './madetypes.js';
 import { fetchText } from '../vfs.js';
 import { simRandom } from './simrandom.js';
 import { zonePaths, zoneThreat } from './landzones.js';
@@ -98,9 +99,12 @@ const adjustKey = (faction, difficulty) => String(faction || '').toUpperCase() +
 function fits(e, spec) {
   const u = lead(e);
   if (!u) return false;
-  if (spec.not && spec.not.length && (spec.not.includes(e.type) || spec.not.includes(u.type))) return false;
+  // a variant of a type counts as that type
+  const own = baseOf(e.type),
+    unit = baseOf(u.type);
+  if (spec.not && spec.not.length && (spec.not.includes(own) || spec.not.includes(unit))) return false;
   if (spec.types) {
-    if (spec.types.includes(e.type) || spec.types.includes(u.type)) return true;
+    if (spec.types.includes(own) || spec.types.includes(unit)) return true;
     const is = (e.isTypes ||= new Set(
       [
         ...(e.members || e.fighters || []).map(m => m.type),
@@ -671,7 +675,7 @@ export class Plans {
         u = lead(e);
       a = cs.map(c => {
         const en = table.get(c),
-          w = en.types.get(e.type) ?? (u ? en.types.get(u.type) : undefined);
+          w = en.types.get(baseOf(e.type)) ?? (u ? en.types.get(baseOf(u.type)) : undefined);
         if (w !== undefined) return w;
         let n = 0,
           sum = 0,

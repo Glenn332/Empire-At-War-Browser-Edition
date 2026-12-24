@@ -1,5 +1,5 @@
-import { landTickets, spaceTickets, ticketPosition } from './battlefronttickets.js';
-import { skySettings } from './skysettings.js';
+import { ticketPosition } from './battlefronttickets.js';
+import { modeTweakPages, pausePage, settingValue, storeSetting } from './gamemodes.js';
 import { expansion } from '../edition.js';
 import { movieSubtitles, setMovieSubtitles } from './subtitles.js';
 import { db } from '../gamedata.js';
@@ -48,6 +48,7 @@ import {
 
 const T = (id, fallback) => db.t(id) || fallback;
 const $ = id => document.getElementById(id);
+const QUIT_AGAIN = 20000; // ms within which quitting again skips what a mode's script would show
 
 function setInput(id, value) {
   const el = $(id);
@@ -61,8 +62,6 @@ function setInput(id, value) {
     el.dispatchEvent(new Event('change'));
   }
 }
-
-const formatTickets = value => value.toLocaleString('en-US');
 
 const TWEAK_PAGES = [
   {
@@ -125,109 +124,6 @@ const TWEAK_PAGES = [
         ]
       }
     ]
-  },
-  {
-    name: 'Planetary',
-    groups: [
-      {
-        title: 'RTS camera',
-        settings: [
-          { id: 'IDC_TWEAK_PLANETARY_FLIGHT', input: 'optPlanetaryFlight', label: 'Fly through clouds when switching between land and space' }
-        ]
-      }
-    ]
-  },
-  {
-    name: 'Tickets',
-    section: 'Battlefront',
-    groups: [
-      {
-        title: 'Starting tickets per team',
-        settings: [
-          { id: 'IDC_TWEAK_SHOOTER_TICKETS', input: 'optShooterTickets', label: 'Land tickets', values: landTickets, show: formatTickets },
-          { id: 'IDC_TWEAK_SPACE_TICKETS', input: 'optSpaceTickets', label: 'Space tickets', values: spaceTickets, show: formatTickets }
-        ]
-      }
-    ],
-    notes: [
-      'Applies to new Battlefront skirmishes.',
-      'Planetary uses both ticket pools.',
-      'Galactic Conquest uses your campaign forces.'
-    ]
-  },
-  {
-    name: 'Land',
-    groups: [
-      {
-        title: 'Ground forces',
-        settings: [
-          { id: 'IDC_TWEAK_SHOOTER_CAP', input: 'optShooterCap', label: 'Soldiers per side', min: 10, max: 200, step: 5, show: String },
-          { id: 'IDC_TWEAK_SHOOTER_VEHICLES', input: 'optShooterVehicles', label: 'Vehicles per side', min: 1, max: 31, step: 1, extraWidth: 36, show: value => value === 31 ? 'Unlimited' : String(value) },
-          { id: 'IDC_TWEAK_SHOOTER_CONQUEST', input: 'optShooterConquest', label: 'Conquest tickets per soldier', min: 10, max: 50, step: 5, show: value => `${(value / 10).toFixed(1)}x` },
-          { id: 'IDC_TWEAK_SHOOTER_OVERLORD', input: 'optShooterOverlord', label: 'Overlord mode' }
-        ]
-      },
-      {
-        title: 'Camera effects',
-        settings: [
-          { id: 'IDC_TWEAK_SHOOTER_FOCUS', input: 'optShooterFocus', label: 'Aim focus blur', min: 0, max: 100, step: 5, show: value => (value > 0 ? `${value}%` : 'Off') },
-          { id: 'IDC_TWEAK_SHOOTER_BLUR', input: 'optShooterBlur', label: 'Motion blur', min: 0, max: 100, step: 5, show: value => (value > 0 ? `${value}%` : 'Off') }
-        ]
-      }
-    ]
-  },
-  {
-    name: 'Land sky',
-    groups: [{ title: 'Land skirmish only · per side', settings: skySettings }],
-    notes: [
-      'Set all four to Off for clear skies.',
-      'Warships share the available map edges.',
-      'Conquest and Planetary use their own fleets.'
-    ]
-  },
-  {
-    name: 'Space',
-    groups: [
-      {
-        title: 'Fleets',
-        settings: [
-          { id: 'IDC_TWEAK_SPACE_CAP', input: 'optSpaceCap', label: 'Fighters per side', min: 10, max: 150, step: 5, show: String },
-          { id: 'IDC_TWEAK_SPACE_SHIPS', input: 'optSpaceShips', label: 'Frigates (skirmish)', min: 0, max: 20, step: 1, show: value => (value > 0 ? String(value) : 'Off') },
-          { id: 'IDC_TWEAK_SPACE_CAPITALS', input: 'optSpaceCapitals', label: 'Capitals (skirmish)', min: 0, max: 10, step: 1, show: value => (value > 0 ? String(value) : 'Off') },
-          { id: 'IDC_TWEAK_SPACE_OVERLORD', input: 'optSpaceOverlord', label: 'Overlord mode' }
-        ]
-      },
-      {
-        title: 'Fighters',
-        settings: [
-          { id: 'IDC_TWEAK_SPACE_SPEED', input: 'optSpaceSpeed', label: 'Fighter speed', min: 50, max: 200, step: 5, show: value => `${value}%` },
-          { id: 'IDC_TWEAK_SPACE_SIZE', input: 'optSpaceSize', label: 'Fighter size', min: 100, max: 400, step: 25, show: value => `${(value / 100).toFixed(2)}x` },
-          { id: 'IDC_TWEAK_SPACE_SKILL', input: 'optSpaceSkill', label: 'Enemy pilot skill', min: 0, max: 100, step: 10, show: value => `${value}%` }
-        ]
-      }
-    ]
-  },
-  {
-    name: 'Flight controls',
-    groups: [
-      {
-        title: 'Piloting',
-        settings: [
-          { id: 'IDC_TWEAK_SPACE_SENS', input: 'optSpaceSens', label: 'Mouse sensitivity', min: 30, max: 250, step: 5, show: value => `${(value / 100).toFixed(2)}x` },
-          { id: 'IDC_TWEAK_SPACE_CENTRE', input: 'optSpaceCentre', label: 'Stick centring', min: 0, max: 30, step: 1, show: value => (value ? (value / 10).toFixed(1) : 'Off') },
-          { id: 'IDC_TWEAK_SPACE_CAM', input: 'optSpaceCam', label: 'Camera distance', min: 60, max: 200, step: 5, show: value => `${(value / 100).toFixed(2)}x` },
-          { id: 'IDC_TWEAK_SPACE_INVERT', input: 'optSpaceInvert', label: 'Invert mouse' },
-          { id: 'IDC_TWEAK_SPACE_ROLL', input: 'optSpaceRoll', label: 'Roll with horizontal mouse movement' }
-        ]
-      },
-      {
-        title: 'Targeting',
-        settings: [
-          { id: 'IDC_TWEAK_SPACE_ASSIST', input: 'optSpaceAssist', label: 'Aim assist' },
-          { id: 'IDC_TWEAK_SPACE_STICKY', input: 'optSpaceSticky', label: 'Sticky aim strength', min: 0, max: 200, step: 10, show: value => (value ? `${value}%` : 'Off') }
-        ]
-      }
-    ]
   }
 ];
 
@@ -262,19 +158,40 @@ function keyboardGrid(def) {
   };
 }
 
-function bindTweak(dialog, setting) {
+// A line of a mod: what its script says now, else the words of the row.
+function showInfo(dialog, { id, label, info }, texts) {
+  dialog.setText(id + '_LABEL', label);
+  dialog.setText(id + '_VALUE', String(texts?.get(info.name) ?? info.text));
+}
+
+// The row of a mod can go further or finer than the setting of the game it changes. The input then does too, or it would
+// not keep the value; data-kept is the one that was stored, which the input may have cut to its own range.
+export function widenInput(input, { min, max, step }) {
+  if (input?.type !== 'range' || !Number.isFinite(min)) return;
+  const isWider = min < +input.min || max > +input.max || step < +input.step;
+  if (!isWider) return;
+  input.min = Math.min(min, +input.min);
+  input.max = Math.max(max, +input.max);
+  input.step = Math.min(step, +input.step || 1);
+  if (input.dataset.kept) input.value = input.dataset.kept;
+}
+
+function bindTweak(dialog, setting, texts) {
+  if (setting.info) return showInfo(dialog, setting, texts);
   const { id, label, min, max, step, show } = setting;
   const input = setting.input && $(setting.input);
-  const tip = setting.input ? input?.parentElement?.title : 'Higher limits keep more smoke and sparks visible in large battles, at a cost in frame rate.';
+  const own = setting.setting;
+  if (setting.input) widenInput(input, setting);
+  const tip = setting.tip || (own ? '' : setting.input ? input?.parentElement?.title : 'Higher limits keep more smoke and sparks visible in large battles, at a cost in frame rate.');
   if (tip) dialog.ctl(id).title = tip;
   if (!show) {
     dialog.setText(id, label, '#fff5db');
-    dialog.check(id, !!input?.checked, checked => setInput(setting.input, checked));
+    dialog.check(id, own ? settingValue(own) : !!input?.checked, checked => (own ? storeSetting(own, checked) : setInput(setting.input, checked)));
     return;
   }
   dialog.setText(id + '_LABEL', label);
   if (tip) dialog.ctl(id + '_LABEL').title = tip;
-  const current = setting.input ? Number(input?.value ?? min) : particleCap();
+  const current = own ? settingValue(own) : setting.input ? Number(input?.value ?? min) : particleCap();
   const display = value => dialog.setText(id + '_VALUE', show(value));
   display(current);
   const values = setting.values;
@@ -285,7 +202,10 @@ function bindTweak(dialog, setting) {
     fraction => {
       const index = Math.round(fraction * steps);
       const value = values ? values[index] : min + index * step;
-      if (setting.input) {
+      if (own) {
+        storeSetting(own, value);
+        display(value);
+      } else if (setting.input) {
         setInput(setting.input, value);
         display(value);
       } else display(setParticleCap(value));
@@ -305,7 +225,10 @@ function tweakPage(page, index) {
       if (setting.app && !inApp()) continue;
       settings.push(setting);
       const { id } = setting;
-      if (setting.show) {
+      if (setting.info) {
+        const extra = Math.min(200, setting.extraWidth || 0);
+        controls.push({ kind: 'LTEXT', id: id + '_LABEL', x: 265, y: y + 4, w: 270 - extra, h: 22 }, { kind: 'RTEXT', id: id + '_VALUE', x: 540 - extra, y: y + 4, w: 180 + extra, h: 22 });
+      } else if (setting.show) {
         const extra = setting.extraWidth || 0;
         controls.push(
           { kind: 'LTEXT', id: id + '_LABEL', x: 265, y: y + 4, w: 220, h: 22 },
@@ -321,7 +244,60 @@ function tweakPage(page, index) {
     controls.push({ kind: 'LTEXT', id: 'IDC_TWEAK_NOTE_' + index + '_' + controls.length, note, x: 265, y, w: 450, h: 22 });
     y += 24;
   }
-  return { ...page, button: 'IDC_TWEAK_PAGE_' + index, controls, settings };
+  return { ...page, button: 'IDC_TWEAK_PAGE_' + index, scroll: 'IDC_TWEAK_SCROLL_' + index, controls, settings };
+}
+
+const scrollBar = (id, x, y, h) => ({ kind: 'CONTROL', text: '', id, cls: 'msctls_trackbar32', style: 'TBS_VERT', x, y, w: 14, h });
+const TWEAK_ROW = 31;
+const tweakList = { left: 26, right: 244, top: 53, bottom: 394 };
+const tweakPanel = { left: 246, right: 739, top: 58, bottom: 388 };
+
+// Scrolls a column of a dialog's controls with the wheel, anywhere over it, and with the game's own scroll bar. The bar
+// only shows when the rows do not fit; active says whether this column is the one on screen.
+function scrollRows(dialog, bar, rows, area, active = () => true) {
+  const lowest = Math.max(area.top, ...rows.map(row => row.y + row.h)),
+    most = Math.ceil((lowest - area.bottom) / TWEAK_ROW);
+  dialog.scroll(bar, most, step => {
+    const scale = dialog.el.offsetWidth / dialog.def.w,
+      moved = step * TWEAK_ROW;
+    for (const row of rows) {
+      const control = dialog.ctl(row.id);
+      if (!control) continue;
+      const y = row.y - moved;
+      control.style.transform = `translateY(${-moved * scale}px)`;
+      control.style.visibility = y < area.top || y + row.h > area.bottom ? 'hidden' : '';
+    }
+  });
+  if (most <= 0) return false;
+  for (const row of rows) if (row.y + row.h > area.bottom) dialog.ctl(row.id).style.visibility = 'hidden';
+  dialog.el.addEventListener(
+    'wheel',
+    event => {
+      const control = dialog.ctl(bar);
+      if (!active() || control.contains(event.target)) return;
+      const box = dialog.el.getBoundingClientRect(),
+        scale = box.width / dialog.def.w,
+        x = (event.clientX - box.left) / scale,
+        y = (event.clientY - box.top) / scale;
+      if (x < area.left || x > area.right || y < area.top || y > area.bottom) return;
+      control.dispatchEvent(new WheelEvent('wheel', { deltaY: event.deltaY, cancelable: true }));
+    },
+    { passive: true }
+  );
+  return true;
+}
+
+// The pause menu with a row more, below Options, for the page of settings a mode of a mod has there.
+async function roomForButton() {
+  const def = (await loadDialogs()).dialogs.get('IDD_GAME_OPTIONS_DIALOG'),
+    placeOf = id => def.controls.find(control => control.id === id),
+    options = placeOf('IDC_INGAME_OPTIONS'),
+    row = options.y - placeOf('IDC_LOAD_GAME').y;
+  return {
+    size: { w: def.w, h: def.h + row },
+    extra: [{ ...options, id: 'IDC_SWR_MODE_PAGE', y: options.y + row }],
+    adjust: control => (control.id !== 'IDC_SWR_MODE_PAGE' && control.y > options.y ? { ...control, y: control.y + row } : undefined)
+  };
 }
 
 export class Menus {
@@ -331,6 +307,7 @@ export class Menus {
     this.listening = false;
     this.wasPaused = false;
     this.pauseHeld = false;
+    this.quitAt = -Infinity;
     this.ready = loadDialogs()
       .then(d => !!(d && d.dialogs.has('IDD_GAME_OPTIONS_DIALOG')))
       .catch(() => false);
@@ -391,7 +368,8 @@ export class Menus {
   async main() {
     const g = this.game,
       wasPaused = g.paused,
-      dlg = await this.push('IDD_GAME_OPTIONS_DIALOG');
+      page = g.over ? null : await pausePage(g.setup).catch(() => null),
+      dlg = await this.push('IDD_GAME_OPTIONS_DIALOG', page ? await roomForButton() : undefined);
     if (!dlg) return false;
     this.wasPaused = wasPaused;
     this.pauseHeld = true;
@@ -405,14 +383,19 @@ export class Menus {
     dlg.on('IDC_SAVE_GAME', () => this.save());
     dlg.on('IDC_LOAD_GAME', () => (rehost ? this.confirm('Bring every player back to the game setup?', () => rehost()) : this.load()));
     dlg.on('IDC_INGAME_OPTIONS', () => this.options());
-    dlg.on('IDC_GAME_OPTIONS_QUIT', () => this.confirm(T('TEXT_QUIT_SURE', 'Quit Current Game?'), () => toMainMenu()));
+    dlg.on('IDC_GAME_OPTIONS_QUIT', () => this.confirm(T('TEXT_QUIT_SURE', 'Quit Current Game?'), () => this.quit()));
     dlg.on('IDC_GAME_OPTIONS_RESUME', () => this.pop());
+    if (page) {
+      dlg.setText('IDC_SWR_MODE_PAGE', page.name);
+      dlg.on('IDC_SWR_MODE_PAGE', () => this.tweaks(page.name));
+    }
     // One extra button in the gap above Quit, made from Resume: the battle report once a battle is over, and auto
     // resolve during a Battlefront battle that offers it.
     const extraButton = (id, label, onClick) => {
       const px = (cid, k) => parseFloat(dlg.ctl(cid)?.style[k]) || 0,
         h = px('IDC_GAME_OPTIONS_RESUME', 'height'),
-        above = px('IDC_INGAME_OPTIONS', 'top') + px('IDC_INGAME_OPTIONS', 'height'),
+        last = page ? 'IDC_SWR_MODE_PAGE' : 'IDC_INGAME_OPTIONS',
+        above = px(last, 'top') + px(last, 'height'),
         below = px('IDC_GAME_OPTIONS_QUIT', 'top'),
         y = below - above >= h + 8 ? (above + below - h) / 2 : px('IDC_GAME_OPTIONS_RESUME', 'top') + h + 8;
       if (!dlg.clone('IDC_GAME_OPTIONS_RESUME', id, null, y)) return;
@@ -437,6 +420,17 @@ export class Menus {
       );
     }
     return true;
+  }
+
+  // A mode's script can have something to show first (On_Quit). Who quits again soon after does so, so nobody is
+  // kept in a battle.
+  quit() {
+    const { game } = this,
+      now = performance.now(),
+      isFirst = now - this.quitAt > QUIT_AGAIN;
+    this.quitAt = now;
+    if (!game.over && isFirst && game.scripts?.modes?.ask?.('On_Quit')) return this.closeAll();
+    toMainMenu();
   }
 
   async confirm(question, yes) {
@@ -1046,18 +1040,23 @@ export class Menus {
     });
   }
 
-  async tweaks() {
-    const pages = TWEAK_PAGES.map(tweakPage);
+  // first: the name of the page to begin with
+  async tweaks(first) {
+    const pages = [...TWEAK_PAGES, ...(await modeTweakPages().catch(() => []))].map(tweakPage);
     const extra = [{ kind: 'GROUPBOX', id: 'IDC_TWEAK_PANEL', x: 245, y: 45, w: 495, h: 348 }];
     let y = 54;
+    const list = [];
     for (const page of pages) {
       if (page.section) {
+        list.push({ id: page.button + '_TITLE', y: y + 7, h: 22 });
         extra.push({ kind: 'CTEXT', id: page.button + '_TITLE', text: page.section, x: 26, y: y + 7, w: 200, h: 22 });
         y += 31;
       }
-      extra.push({ kind: 'PUSHBUTTON', id: page.button, x: 26, y, w: 200, h: 23 }, ...page.controls);
+      list.push({ id: page.button, y, h: 23 });
+      extra.push({ kind: 'PUSHBUTTON', id: page.button, x: 26, y, w: 200, h: 23 }, ...page.controls, scrollBar(page.scroll, 722, 58, 330));
       y += 30;
     }
+    extra.push(scrollBar('IDC_TWEAK_SCROLL_LIST', 229, 54, 339));
     const width = 765;
     const dialog = await this.push('IDD_IN_GAME_OPTIONS_DIALOG', {
       size: { w: width, h: 458 },
@@ -1076,12 +1075,15 @@ export class Menus {
       if (control.text) dialog.setText(control.id, control.text.toUpperCase(), highlight);
       if (control.note) dialog.setText(control.id, control.note);
     }
+    let current = pages[0];
     const select = selected => {
+      current = selected;
       for (const page of pages) {
         const active = page === selected;
         dialog.ctl(page.button).setAttribute('aria-pressed', String(active));
         dialog.setText(page.button, page.name, active ? '#19160c' : null);
         for (const control of page.controls) dialog.show(control.id, active);
+        dialog.show(page.scroll, active && page.scrolls);
       }
     };
     for (const page of pages) {
@@ -1095,9 +1097,11 @@ export class Menus {
         button.click();
       });
       dialog.on(page.button, () => select(page));
-      for (const setting of page.settings) bindTweak(dialog, setting);
+      for (const setting of page.settings) bindTweak(dialog, setting, this.game?.modeDisplay?.values);
+      page.scrolls = scrollRows(dialog, page.scroll, page.controls, tweakPanel, () => current === page);
     }
-    select(pages[0]);
+    select(pages.find(page => page.name === first) || pages[0]);
+    scrollRows(dialog, 'IDC_TWEAK_SCROLL_LIST', list, tweakList);
     dialog.on('IDC_OK_IN_GAME', () => this.pop());
   }
 

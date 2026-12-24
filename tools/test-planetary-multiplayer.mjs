@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { Fronts } from '../public/js/game/fronts.js';
 import { Shooter } from '../public/js/game/shooter.js';
 import { ShooterNet } from '../public/js/game/shooternet.js';
 import { SpaceNet } from '../public/js/game/spacenet.js';
@@ -154,7 +155,8 @@ const fleet = space.spaceNet = new SpaceNet(space, { role: 'host' });
 fleet.peers = host.peers;
 const pilot = space.spaceShooter = { game: space, world: orbit, director: { claim() {} }, isDecor: () => false };
 pilot.ov = new SpaceOverlord(pilot, false);
-land.link = { ready: true, space };
+land.link = { ready: true, space, game: land.game };
+land.link.fronts = new Fronts(land.link);
 const ship = {
   id: 92, type: { str: () => '' }, x: 0, y: 0, isMobile: true, player: owner, statuses: [], abilities: [], mods: {}, order: { kind: 'idle' },
   setOrder(order) { this.order = order; }
@@ -214,12 +216,12 @@ assert.equal(ship.pilot.peer, 1);
 assert.equal(await clients.get(2).requestMapUnit(true, ship.id), null);
 assert.ok(await client.requestMapUnit(false, firstId));
 assert.equal(ship.pilot, null);
-land.link.gc = { surface: 'defender', space: 'attacker' };
+Object.assign(land.link.fronts, { surface: { side: 1 }, space: { side: 0 } });
 assert.equal(await client.requestMapUnit(false, client.ids.get(second)), null);
 assert.equal(await client.requestMapUnit(true, ship.id), null);
 assert.equal(land.remotes.get(1), host.byId.get(firstId));
 
-land.link.gc = null;
+Object.assign(land.link.fronts, { surface: null, space: null });
 host.release(1);
 assert.equal(host.byId.get(firstId).squad.selectable, undefined);
 assert.equal(host.byId.get(firstId).remote, null);

@@ -1,0 +1,117 @@
+// The daylight, haze and sky of a battle over land: the map's own, a little lighter than the land game has it where the
+// sun does not reach, because craft fly right past what is in the shade.
+import * as THREE from 'three';
+import { lighting, loadModel, setPlanetEnvironment } from '../model.js';
+import { loadALO } from '../alo.js';
+import { skyMaterial } from './terrain.js';
+import { landModelName } from './landmodels.js';
+
+const PLAIN_HAZE = [0.75, 0.8, 0.85];
+const wayOf = light => new THREE.Vector3(...light.dir).normalize();
+const radians = degrees => (degrees * Math.PI) / 180;
+
+export function hazeColor(environment) {
+  return environment?.fog?.color || PLAIN_HAZE;
+}
+
+// What light there is all round: at least `dimmest`, with some of the sky's colour in it.
+export function daylightAround(environment, dimmest) {
+  const own = Math.max(...environment.ambient, 0.01),
+    sky = environment.fog?.color || [1, 1, 1],
+    palest = Math.max(...sky, 0.01);
+  return environment.ambient.map((value, i) => Math.max(value, dimmest * (0.4 + (0.2 * value) / own + (0.4 * sky[i]) / palest)));
+}
+
+export function setGroundLight(environment, look) {
+  lighting.fogTint.value.setRGB(...hazeColor(environment));
+  lighting.fogRange.value.set(...look.haze);
+  if (!environment?.lights) return;
+  setPlanetEnvironment(environment);
+  const [sun, first, second] = environment.lights,
+    ambient = daylightAround(environment, look.dimmest);
+  lighting.sunDir.value.copy(wayOf(sun));
+  lighting.sunColor.value.setRGB(...sun.color.map(value => value * look.sun));
+  lighting.sunSpecular.value.setRGB(...(sun.specular || [1, 1, 1]).map(value => value * 2 * (sun.intensity ?? 0.5)));
+  lighting.fillDir.value.copy(wayOf(first).add(wayOf(second)).normalize());
+  lighting.fillColor.value.setRGB(...first.color.map((value, i) => (value + second.color[i]) * 0.8));
+  lighting.fillColor2.value.setRGB(0, 0, 0);
+  lighting.fillWrap.value = 0;
+  lighting.ambient.value.setRGB(...ambient);
+  lighting.shadowTint.value.setRGB(-1, -1, -1);
+  // (the map's lights as its own effects take them)
+  lighting.mapLights.value = {
+    lights: environment.lights.map(light => ({ direction: wayOf(light).toArray(), color: [...light.color], specular: [...(light.specular || [1, 1, 1])] })),
+    ambient: [...ambient]
+  };
+}
+
+// The map's sky in place of the stars.
+export class GroundSky {
+  constructor(renderer) {
+    this.renderer = renderer;
+    this.steps = [];
+    this.materials = [];
+  }
+
+  async load(map) {
+    const { environment } = map;
+    for (const type of environment?.landSkies || []) {
+      const name = landModelName(type, map),
+        [sky, data] = await Promise.all([loadModel(name).catch(() => null), loadALO(name).catch(() => null)]);
+      if (!sky) continue;
+      const [tilt, turn] = environment.skyAngles?.[type.name.toUpperCase()] || [0, 0];
+      sky.root.scale.setScalar(type.num('Scale_Factor', 1));
+      sky.root.quaternion.setFromEuler(new THREE.Euler(radians(tilt), 0, radians(turn), 'ZYX')).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2));
+      this.dress(sky, data);
+      this.hang(sky);
+      return;
+    }
+  }
+
+  // Domes are drawn with the land's sky material, which goes over into the haze at the horizon (some mods draw theirs as
+  // stars, which would hide it); all else keeps its own. None of it has depth: it is behind everything.
+  dress(sky, data) {
+    const domes = new Map((data?.meshes || []).filter(mesh => /skydome|starfield/i.test(mesh.subs[0]?.material.shader || '')).map(mesh => [mesh.name.toUpperCase(), mesh.subs[0].material.params]));
+    for (const [name, node] of sky.meshByName)
+      node.traverse(part => {
+        if (!part.isMesh) return;
+        const params = domes.get(name);
+        if (params) {
+          part.material = skyMaterial(params);
+          this.steps.push(part.material.userData.tick);
+        } else {
+          const source = part.material;
+          part.material = source.clone();
+          for (const [key, uniform] of Object.entries(source.uniforms || {})) if (uniform.value?.isTexture) part.material.uniforms[key].value = uniform.value;
+          part.material.depthTest = part.material.depthWrite = false;
+        }
+        part.frustumCulled = false;
+        this.materials.push(part.material);
+      });
+  }
+
+  hang(sky) {
+    const { renderer } = this;
+    for (const other of renderer.skydomes) renderer.bgScene.remove(other.root);
+    renderer.skydomes = [sky];
+    renderer.skyFar = 0;
+    renderer.sunMesh = undefined; // (looked for again)
+    sky.root.updateMatrixWorld(true);
+    sky.root.traverse(part => {
+      if (!part.isMesh || !part.geometry) return;
+      if (!part.geometry.boundingSphere) part.geometry.computeBoundingSphere();
+      const { center, radius } = part.geometry.boundingSphere,
+        away = center.clone().applyMatrix4(part.matrixWorld).length();
+      renderer.skyFar = Math.max(renderer.skyFar, (away + radius * part.matrixWorld.getMaxScaleOnAxis()) * 1.05);
+    });
+    renderer.bgScene.add(sky.root);
+  }
+
+  step(seconds) {
+    for (const step of this.steps) step(seconds);
+  }
+
+  dispose() {
+    for (const material of this.materials) material.dispose();
+  }
+}

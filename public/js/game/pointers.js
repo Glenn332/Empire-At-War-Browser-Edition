@@ -131,6 +131,9 @@ export function tacticalPointer(f) {
   if (f.direct) return f.direct === 'in' ? 'POINTER_ATTACK' : 'POINTER_NORMAL';
   if (f.box) return 'POINTER_DRAG_SELECT_MODE';
   const a = f.armed;
+  // An empty build pad shows the build pointer whatever is selected, also while an attack move or a guard order is
+  // armed, as in the original game. pad is a function, so the pad is looked for only when it decides the pointer.
+  if ((!a || a === 'attackmove' || a === 'guard') && !f.placing && f.pad?.()) return 'POINTER_TACTICAL_BUILD';
   if (a && a.startsWith('ability:'))
     return (
       'POINTER_TARGET_SPECIAL_ABILITY_TO_' +

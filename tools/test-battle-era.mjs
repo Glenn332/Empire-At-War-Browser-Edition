@@ -6,7 +6,7 @@ import { applyEraGlobals, battleEra, spaceLoadout, unitGlobal } from '../public/
 import { armyCost, canAdd, fleetPick, pickEra, pickName } from '../public/js/game/instantbattle.js';
 import { isFighterFlight, World } from '../public/js/game/sim.js';
 import { sideTech } from '../public/js/game/landgarrison.js';
-import { sandboxSetup } from '../public/js/game/sandboxmenu.js';
+import { emptyBattleSetup } from '../public/js/game/modesetup.js';
 
 function unitType(name, properties = {}) {
   const type = new ObjType('SpaceUnit', name);
@@ -50,8 +50,9 @@ assert.equal(globals.get('COUNCIL_HOST'), 'BLUE');
 assert.equal(globals.get('CURRENT_ERA'), 7);
 assert.equal(globals.get('REGIME_INDEX'), 7);
 
-for (const mode of ['space', 'land']) {
-  const setup = sandboxSetup({ mode, factions: ['Blue', 'Red'], battleEra: 3 });
+const editing = { id: 'EDITING', edits: true, pages: [], ownMenu: { teams: 6, active: 2, credits: 10000, lines: [] } };
+for (const field of ['space', 'land']) {
+  const setup = emptyBattleSetup({ mode: editing, field, factions: ['Blue', 'Red'], battleEra: 3 });
   assert.equal(setup.battleEra, undefined);
 }
 assert.equal(sideTech({ battleEra: 7 }, 0), 5);
@@ -90,8 +91,8 @@ const later = spaceLoadout(hangar, player, 3);
 assert.deepEqual(fighterCounts([...later, ...later], name => name === 'WingIcon' ? '' : name),
   [{ name: 'Wing', icon: 'CraftIcon', size: 2, count: 4, reserve: 6 }]);
 assert.equal(fighterCounts(spaceLoadout(hangar, player, 7))[0].reserve, Infinity);
-assert.equal(sandboxSetup({ mode: 'space', factions: ['Blue'] }).fog, false);
-assert.equal(sandboxSetup({ mode: 'space', factions: ['Blue'] }).carrierFighters, true);
+assert.equal(emptyBattleSetup({ mode: editing, field: 'space', factions: ['Blue'] }).fog, false);
+assert.equal(emptyBattleSetup({ mode: editing, field: 'space', factions: ['Blue'] }).carrierFighters, true);
 
 // A mixed loadout with no launch bay places its escort immediately. Switching
 // fighters back on must not place that escort twice or spend the reserve early.

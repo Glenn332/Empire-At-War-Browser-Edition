@@ -1,6 +1,7 @@
 import { db } from '../gamedata.js';
 import { LuaPersist, joinedGame } from '../luapersist.js';
 import { readForce } from './aiplans.js';
+import { ModeHost } from './modehost.js';
 
 export const SCRIPTS_SAVE_VERSION = 1;
 const key = s =>
@@ -14,12 +15,14 @@ const FLAGS = [
   ['invulnerable', 'inv'],
   ['holdFire', 'hf'],
   ['suspended', 'sus'],
+  ['captured', 'cap'],
   ['scriptHidden', 'hid']
 ];
 
 export function scriptFlags(u, time = 0, keepHidden = true) {
   const o = {};
   for (const [k, s] of FLAGS) if (u[k] && (keepHidden || s !== 'hid')) o[s] = 1;
+  if (u.captured && u.capturedName) o.capn = u.capturedName;
   if (u.scriptNoAI !== undefined) o.nai = Number(u.scriptNoAI);
   if (u.noGarrison !== undefined) o.noGarrison = u.noGarrison;
   if (u.scriptSelectable === false) o.sel = 0;
@@ -31,6 +34,7 @@ export function scriptFlags(u, time = 0, keepHidden = true) {
 export function applyScriptFlags(u, o) {
   if (!u || !o) return;
   for (const [k, s] of FLAGS) if (o[s]) u[k] = true;
+  if (o.cap && typeof o.capn === 'string') u.capturedName = o.capn;
   if (o.noGarrison !== undefined) u.noGarrison = o.noGarrison;
   if (o.nai !== undefined) u.noAI = u.scriptNoAI = !!o.nai;
   if (o.sel === 0) u.selectable = u.scriptSelectable = false;
@@ -103,6 +107,7 @@ function describe(host, o) {
   const B = host.persistence.names;
   if (!B) return undefined;
   if (o.__inst && o.__hostName) return { k: 'iv', s: o.__inst.sid, w: o.__hostName };
+  if (o.__prop) return { k: 'gone', t: o.__prop.type?.name || '' };
   if (o.__entity) {
     const r = B.ref(o.__entity);
     return r ? { k: 'e', r } : { k: 'gone', t: o.__entity.type?.name || '' };
@@ -310,7 +315,7 @@ export function saveBattleScripts(game, ref) {
     const instances = [];
     for (const inst of host.instances) {
       if (inst.state === 'over') continue;
-      const kind = inst === host.scoring ? 'scoring' : inst.story ? 'story' : inst.fs ? 'fs' : inst.plan ? 'plan' : 'object';
+      const kind = inst === host.scoring ? 'scoring' : inst.story ? 'story' : inst.mode ? 'mode' : inst.fs ? 'fs' : inst.plan ? 'plan' : 'object';
       const o = { sid: inst.sid, kind, name: inst.name, key: inst.key, state: inst.state };
       if (kind === 'object') {
         o.e = inst.e ? ref(inst.e) : null;
@@ -318,6 +323,7 @@ export function saveBattleScripts(game, ref) {
       }
       if (kind === 'story') o.plot = inst.plot ? { name: inst.plot.name, owner: inst.plot.owner } : null;
       if (kind === 'fs') o.player = B.players.indexOf(inst.player);
+      if (kind === 'mode') o.mode = host.modes.save(inst);
       if (kind === 'plan') o.plan = savePlan(B, s, inst);
       if (inst.state === 'run')
         Object.assign(o, {
@@ -585,7 +591,8 @@ export function restoreBattleScripts(game, data, ref, thing) {
           mainAt: 0,
           restored: true
         };
-      } else if (si.kind === 'plan') inst = makePlan(B, host, si);
+      } else if (si.kind === 'mode') inst = (host.modes ||= new ModeHost(host)).restored(si.mode);
+      else if (si.kind === 'plan') inst = makePlan(B, host, si);
       else {
         const e = thing(si.e);
         if (!e) continue;
@@ -620,6 +627,8 @@ export function restoreBattleScripts(game, data, ref, thing) {
       ...made.map(([i]) => i),
       ...[...fresh].filter(i => i.state !== 'over' && !(i.story && made.some(([m]) => m.plot === i.plot)))
     ];
+    // a mod script the save does not know keeps clear of the numbers in the save
+    for (const inst of fresh) if (inst.mode) inst.sid = ++host.sids;
     host.plans.live = made.map(([i]) => i).filter(i => i.plan);
     for (const [inst, si] of made) if (si.kind === 'plan') finishPlan(B, host, inst, si);
     for (const r of data.reveals || []) {
@@ -655,6 +664,8 @@ export function restoreBattleScripts(game, data, ref, thing) {
         .filter(p => p.of);
       if (si.kind === 'plan' && si.plan.flags) inst.flags = restored.js(si.plan.flags);
     }
+    for (const [inst] of made) if (inst.standIn) host.drop(inst);
+    host.instances = host.instances.filter(inst => !inst.standIn);
     host.values = restored.js(data.values) || new Map();
     host.told = restored.js(data.told) || [];
     if (data.locks?.length) {

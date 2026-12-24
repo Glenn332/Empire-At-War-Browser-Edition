@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { heightAt } from './terrain.js';
 import { AIR } from './shooter.js';
+import { controlRulesOf } from './controlrules.js';
 
 // Orbital Battlefront: a fighter flown down from the space battle (see orbitcraft.js) flies over the battlefield the
 // way it flew up there, the player's hands on the same controls: the mouse a stick that turns the nose (and eases
@@ -8,14 +9,14 @@ import { AIR } from './shooter.js';
 // that refills; the craft goes where its nose points, at its own turn, climb and roll rates from the space battle,
 // the camera behind it turning with it. The battlefield adds a floor (the nose pulled up short of the ground) and the
 // fliers' ceiling (where holding the nose up takes it back up to the space battle).
-// STICK: the mouse to stick (per pixel), its ease back to the middle (per second) and dead middle; BOOST: the boost's
-// speed (times full), how much less it turns, its meter's drain and refill (per second); SPEED: how quickly the
+// STICK: the mouse to stick (per pixel), its ease back to the middle (per second) and dead middle; BOOST: how
+// much less it turns while boosting (the script has the boost's speed, drain and refill, controlrules.js); SPEED: how quickly the
 // craft gathers speed (times its full speed per second) and loses it; CAM: the camera's distance behind (times the
 // craft's size), its height over it, how far ahead it looks, how quickly it follows the craft's turns, its field of
 // view (degrees, wider boosting and with speed) and how quickly a shake settles; FLOOR: how many
 // seconds of flight short of the ground the nose is pulled up, and how hard (times the craft's climb rate)
 export const STICK = { gain: 0.0024, back: 1.1, dead: 0.035 };
-const BOOST = { mult: 1.75, turn: 0.72, drain: 0.34, fill: 0.13 };
+const BOOST = { turn: 0.72 };
 const SPEED = { gain: 0.5, lose: 0.8, grip: 5, entrySeconds: 2.5 };
 const CAM = { back: 4.3, up: 1.15, ahead: 18, look: 0.62, follow: 9, size: 14, pull: 0.28, fov: 68, boostFov: 12, speedFov: 3, settle: 2.2, focus: 5 };
 const FLOOR = { ahead: 0.9, pull: 0.9 };
@@ -156,7 +157,8 @@ export class SpaceFlight {
       A = shooter.A,
       T = w.terrain,
       side = (w.n - 1) * 20,
-      c = this.ctl;
+      c = this.ctl,
+      rules = controlRulesOf(w).values;
     if (this.at !== null && w.time - this.at > 0.5) this.fresh(u);
     this.at = w.time;
     // its rates, as in space: easier to turn at middling throttle, less so boosting
@@ -184,9 +186,9 @@ export class SpaceFlight {
     if (!c.boost || this.meter <= 0.02) this.boosting = false;
     let want = top * (this.lo + (1 - this.lo) * this.throttle);
     if (this.boosting) {
-      want = top * BOOST.mult;
-      this.meter = Math.max(0, this.meter - BOOST.drain * dt);
-    } else this.meter = Math.min(1, this.meter + BOOST.fill * dt);
+      want = top * rules.Boost_Speed;
+      this.meter = Math.max(0, this.meter - rules.Boost_Drain * dt);
+    } else this.meter = Math.min(1, this.meter + rules.Boost_Refill * dt);
     want *= this.descentSpeedFactor;
     if (this.entryTime < 1) {
       this.entryTime = Math.min(1, this.entryTime + dt / SPEED.entrySeconds);

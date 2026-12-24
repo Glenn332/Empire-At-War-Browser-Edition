@@ -5,6 +5,7 @@
 // table, retreat refusals, casualties taken back to the galaxy); a skirmish only needs the winner.
 import { autoCombatant } from './galacticautoresolve.js';
 import { strategicPower } from './galacticforces.js';
+import { beatTeam } from './reinforcements.js';
 import { resolveTactical } from './tacticalautoresolve.js';
 
 const fround = Math.fround;
@@ -13,7 +14,7 @@ const fround = Math.fround;
 // allows it there, and single-player skirmishes. Multiplayer skirmishes never do.
 export function battlefrontResolveAllowed(game) {
   const setup = game.setup || {};
-  if (setup.benchmark || setup.attract || game.sandbox || game.observer || game.spectator || setup.shooterNet?.spectator) return false;
+  if (setup.benchmark || setup.attract || game.setup.emptyBattle || game.observer || game.spectator || setup.shooterNet?.spectator) return false;
   if (setup.campaign) return !!setup.campaign.autoResolve?.allowed && !setup.campaign.linked;
   return !setup.shooterNet && !setup.net;
 }
@@ -137,7 +138,7 @@ export function resolveLandSkirmish(shooter, side) {
   for (const [team, sides] of teams) {
     if (team === winner) continue;
     if (tickets) for (const s of sides) shooter.setTickets(s, 0);
-    shooter.beat(w.team[sides[0]]);
+    beatTeam(w, w.team[sides[0]]);
   }
   return true;
 }

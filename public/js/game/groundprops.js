@@ -1,0 +1,279 @@
+// What stands on the ground of a battle over land: trees, rocks, grass and buildings. All of one kind in one tile of the
+// map is drawn as one, as far as it is tall enough to be seen, and tall things far off in a simpler shape.
+import * as THREE from 'three';
+import { loadModel } from '../model.js';
+import { bladesOf, grassMaterialOf, isFlowerPicture, turnedLeaves } from './groundplants.js';
+
+const TILE = 1600;
+// how far off a kind is seen, by the height of its tallest: below the first number, as far as the second
+const SEEN = [
+  [12, 2200],
+  [40, 5200],
+  [Infinity, 12000]
+];
+const SKYLINE_SEEN = 17000; // how far off the towers of a city past the battle are seen
+const CITY_SIMPLER_FROM = 1600; // a city has thousands of tall things
+const SIMPLER_FROM = 3400, // tall things with many triangles are drawn simpler from here
+  SIMPLER_ABOVE = 60, // when they are at least this tall
+  MANY_CORNERS = 900, // and have this many corners
+  SIMPLER_STEPS = [4, 4, 9], // how many steps are left of them across, along and up
+  MOST_LEAVES = 800; // and the most triangles of a tree there
+// The leaves of trees are cut out of their picture where it is half clear. Far off, what is left of that is a mean of leaf
+// and gap, and few dots would pass: trees came apart into flickering dashes. There less is cut.
+const THIN_FROM = 2500,
+  THIN_CUT = 0.08;
+const HIDDEN = /COLLISION|SHADOW|STEALTH/i,
+  TREE = /(?<!s)tree|palm|maple|(?<!s)pine|canopy/i;
+
+export const seenFrom = tall => SEEN.find(([below]) => tall < below)[1];
+
+// The triangles left when all corners in one step of the box round a shape are one corner.
+export function simplerIndex(geometry, steps = SIMPLER_STEPS) {
+  if (!geometry.boundingBox) geometry.computeBoundingBox();
+  const { position } = geometry.attributes,
+    { min, max } = geometry.boundingBox,
+    low = min.toArray(),
+    wide = max.toArray().map((value, axis) => value - low[axis] || 1),
+    firstIn = new Map(),
+    known = new Set(),
+    left = [];
+  const cornerFor = corner => {
+    const step = [position.getX(corner), position.getY(corner), position.getZ(corner)].reduce((sum, value, axis) => sum * 32 + Math.round(((value - low[axis]) / wide[axis]) * steps[axis]), 0);
+    if (!firstIn.has(step)) firstIn.set(step, corner);
+    return firstIn.get(step);
+  };
+  const { index } = geometry,
+    count = index ? index.count : position.count;
+  for (let at = 0; at + 2 < count; at += 3) {
+    const triangle = [0, 1, 2].map(i => cornerFor(index ? index.getX(at + i) : at + i)),
+      key = [...triangle].sort((one, other) => one - other).join();
+    if (new Set(triangle).size < 3 || known.has(key)) continue;
+    known.add(key);
+    left.push(...triangle);
+  }
+  return left;
+}
+
+// The triangles of a tree's largest pieces, no more than so many: its small twigs and leaves are left out.
+export function largestPieces(geometry, most = MOST_LEAVES) {
+  const { position } = geometry.attributes,
+    { index } = geometry,
+    count = index ? index.count : position.count,
+    corner = at => (index ? index.getX(at) : at),
+    leader = Array.from({ length: position.count }, (_, i) => i),
+    from = new THREE.Vector3(),
+    one = new THREE.Vector3(),
+    other = new THREE.Vector3();
+  const leaderOf = start => {
+    let at = start;
+    while (leader[at] !== at) at = leader[at] = leader[leader[at]];
+    return at;
+  };
+  for (let at = 0; at + 2 < count; at += 3) for (const next of [1, 2]) leader[leaderOf(corner(at + next))] = leaderOf(corner(at));
+  const pieces = new Map();
+  for (let at = 0; at + 2 < count; at += 3) {
+    const triangle = [0, 1, 2].map(i => corner(at + i)),
+      key = leaderOf(triangle[0]);
+    let piece = pieces.get(key);
+    if (!piece) pieces.set(key, (piece = { area: 0, triangles: [] }));
+    from.fromBufferAttribute(position, triangle[0]);
+    one.fromBufferAttribute(position, triangle[1]).sub(from);
+    other.fromBufferAttribute(position, triangle[2]).sub(from);
+    piece.area += one.cross(other).length();
+    piece.triangles.push(...triangle);
+  }
+  const left = [];
+  for (const { triangles } of [...pieces.values()].sort((first, second) => second.area - first.area)) if (left.length + triangles.length <= most * 3) left.push(...triangles);
+  return left;
+}
+
+function farLeaves(material) {
+  const cut = material.uniforms?.alphaRef;
+  if (!(cut?.value > THIN_CUT)) return null;
+  const far = material.clone();
+  // (its light and pictures are the same ones, not copies)
+  far.uniforms = { ...material.uniforms, alphaRef: { value: THIN_CUT } };
+  far.userData = material.userData;
+  return far;
+}
+
+export const kindKey = (model, state) => `${model}|${state || 0}`;
+
+const isShown = part => {
+  for (let node = part; node; node = node.parent) if (node.visible === false || HIDDEN.test(node.name || '')) return false;
+  return true;
+};
+
+export class GroundProps {
+  // moves(model): whether things of that model are drawn one by one elsewhere (groundlife.js)
+  constructor(ground, colors, moves = () => false) {
+    this.ground = ground;
+    this.colors = colors;
+    this.moves = moves;
+    this.root = new THREE.Group();
+    this.root.name = 'BattleProps';
+    this.kinds = new Map(); // by model file and damaged state: its parts, or null
+    this.tiles = new Map();
+    this.gone = []; // what tiles made anew had, freed at the end: other tiles draw from the same corners
+    this.version = -1;
+    this.changes = 0; // how often the tiles were looked over
+  }
+
+  async load() {
+    await Promise.all(this.ground.things.map(({ model, state }) => this.loadKind(model, state)));
+    this.follow();
+    return this;
+  }
+
+  async loadKind(name, state = 0) {
+    const key = kindKey(name, state);
+    if (this.kinds.has(key)) return;
+    this.kinds.set(key, null);
+    const model = await loadModel(name, state ? { alt: state } : undefined).catch(() => null);
+    if (!model) return;
+    const pictures = model.model.meshes.flatMap(mesh => mesh.subs).map(sub => sub.material),
+      kind = { parts: [], isTree: TREE.test(name), isFlower: false };
+    model.root.updateMatrixWorld(true);
+    const meshes = [];
+    model.root.traverse(part => {
+      if (part.isMesh && !Array.isArray(part.material) && isShown(part)) meshes.push(part);
+    });
+    for (const mesh of meshes) kind.parts.push(await this.partOf(mesh, pictures));
+    if (pictures.length && pictures.every(picture => /grass/i.test(picture?.shader || ''))) kind.isFlower = (await Promise.all(pictures.map(picture => isFlowerPicture(picture.params?.BaseTexture)))).some(Boolean);
+    this.kinds.set(key, kind);
+    // (one put there during the battle shows as soon as it is loaded)
+    this.version = -1;
+  }
+
+  // One mesh of a model as it is drawn here: grass as blades, bushes with their leaves turned about, all else as it is.
+  async partOf(mesh, pictures) {
+    const { geometry, material } = mesh;
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    const part = { base: geometry, geometry, material, matrix: mesh.matrixWorld.clone(), tall: geometry.boundingBox.max.z - geometry.boundingBox.min.z, isGrass: false, isPlant: false, far: null, simple: undefined };
+    if (!material.transparent || material.userData.additive) return part;
+    const name = pictures.map(picture => picture?.params?.BaseTexture).find(Boolean),
+      map = material.uniforms?.map?.value,
+      blades = name && map ? bladesOf(geometry) : null;
+    if (blades) return { ...part, geometry: blades, material: await grassMaterialOf(name, map), isGrass: true, isPlant: true };
+    const leaves = turnedLeaves(geometry);
+    return leaves ? { ...part, geometry: leaves, isPlant: true } : part;
+  }
+
+  // After things were put on the ground or taken off it, or moved with it: the tiles that differ are made anew.
+  follow() {
+    if (this.version === this.ground.version) return;
+    this.version = this.ground.version;
+    this.changes++;
+    const wanted = new Map();
+    for (const thing of this.ground.things) {
+      if (!thing.state && this.moves(thing.model)) continue;
+      const name = kindKey(thing.model, thing.state),
+        kind = this.kinds.get(name);
+      if (kind === undefined) this.loadKind(thing.model, thing.state).catch(error => console.warn('thing on the ground', error));
+      if (!kind || (kind.isFlower && this.colors.isInSnow(thing.x, thing.y))) continue;
+      const column = Math.floor(thing.x / TILE),
+        row = Math.floor(thing.y / TILE),
+        key = `${name}|${column}|${row}`;
+      let tile = wanted.get(key);
+      if (!tile) wanted.set(key, (tile = { kind, column, row, things: [] }));
+      tile.things.push(thing);
+    }
+    for (const [key, tile] of this.tiles) if (!wanted.has(key)) this.dropTile(key, tile);
+    for (const [key, tile] of wanted) {
+      const stamp = tile.things.map(thing => `${thing.x.toFixed(1)},${thing.y.toFixed(1)},${thing.z.toFixed(1)}`).join('|'),
+        before = this.tiles.get(key);
+      if (before?.stamp === stamp) continue;
+      if (before) this.dropTile(key, before);
+      this.tiles.set(key, this.makeTile({ ...tile, stamp }));
+    }
+  }
+
+  dropTile(key, tile) {
+    this.tiles.delete(key);
+    for (const { mesh } of tile.drawn) {
+      this.root.remove(mesh);
+      this.gone.push(mesh);
+    }
+  }
+
+  makeTile({ kind, column, row, things, stamp }) {
+    const { city } = this.ground,
+      simplerFrom = city ? CITY_SIMPLER_FROM : SIMPLER_FROM,
+      scale = Math.max(...things.map(thing => thing.scale || 1)),
+      tall = Math.max(0, ...kind.parts.map(part => part.tall * scale)),
+      tile = { stamp, x: (column + 0.5) * TILE, y: (row + 0.5) * TILE, tall, reach: city && things.some(thing => thing.isFar) ? SKYLINE_SEEN : seenFrom(tall), drawn: [] };
+    for (const part of kind.parts) {
+      const isSimpler = tall >= SIMPLER_ABOVE && !part.isPlant && part.geometry.attributes.position.count >= MANY_CORNERS * (kind.isTree ? 2 : 1),
+        full = this.meshOf(part, part.geometry, things);
+      if (kind.isTree && part.far === null) part.far = farLeaves(part.material) || false;
+      tile.drawn.push({ mesh: full, near: -Infinity, reach: isSimpler ? simplerFrom : tile.reach, material: part.material, far: kind.isTree ? part.far || null : null });
+      if (!isSimpler) continue;
+      part.simple ??= this.simpler(part.geometry, kind.isTree ? largestPieces : simplerIndex);
+      if (part.simple) tile.drawn.push({ mesh: this.meshOf(part, part.simple, things), near: simplerFrom, reach: tile.reach, material: part.material, far: kind.isTree ? part.far || null : null });
+      else tile.drawn.at(-1).reach = tile.reach;
+    }
+    return tile;
+  }
+
+  simpler(geometry, indexOf) {
+    const index = indexOf(geometry);
+    if (!index.length) return false;
+    const simple = new THREE.BufferGeometry();
+    for (const [name, attribute] of Object.entries(geometry.attributes)) simple.setAttribute(name, attribute);
+    simple.setIndex(index);
+    simple.boundingBox = geometry.boundingBox;
+    return simple;
+  }
+
+  meshOf(part, source, things) {
+    const geometry = new THREE.BufferGeometry();
+    for (const [name, attribute] of Object.entries(source.attributes)) geometry.setAttribute(name, attribute);
+    geometry.setIndex(source.index);
+    geometry.boundingBox = source.boundingBox;
+    if (part.isGrass) geometry.setAttribute('ground', new THREE.InstancedBufferAttribute(Float32Array.from(things.flatMap(thing => this.colors.lookAt(thing.x, thing.y))), 4));
+    // (the materials of models take a tint for each: none)
+    else geometry.setAttribute('instanceTint', new THREE.InstancedBufferAttribute(new Float32Array(things.length * 4), 4));
+    const mesh = new THREE.InstancedMesh(geometry, part.material, things.length);
+    things.forEach((thing, i) => mesh.setMatrixAt(i, place.fromArray(thing.matrix).multiply(part.matrix)));
+    mesh.computeBoundingSphere();
+    mesh.matrixAutoUpdate = false;
+    mesh.visible = false;
+    mesh.userData.isPlant = part.isPlant;
+    this.root.add(mesh);
+    return mesh;
+  }
+
+  // Shows what is near enough to the eye.
+  show(eye) {
+    for (const tile of this.tiles.values()) {
+      const away = Math.hypot(tile.x - eye.x, tile.y - eye.y) - TILE * 0.7;
+      for (const { mesh, near, reach, material, far } of tile.drawn) {
+        mesh.visible = away >= near && away < reach;
+        if (far) mesh.material = away > THIN_FROM ? far : material;
+      }
+    }
+  }
+
+  // What throws a shadow: everything but grass and low bushes.
+  *casters() {
+    for (const tile of this.tiles.values()) if (tile.tall > 12) for (const { mesh, near } of tile.drawn) if (near < 0 && !mesh.userData.isPlant) yield mesh;
+  }
+
+  dispose() {
+    for (const { drawn } of this.tiles.values()) for (const { mesh } of drawn) this.gone.push(mesh);
+    for (const mesh of this.gone) {
+      mesh.geometry.dispose();
+      mesh.dispose();
+    }
+    for (const kind of this.kinds.values())
+      for (const part of kind?.parts || []) {
+        part.base.dispose();
+        part.geometry.dispose();
+        if (part.simple) part.simple.dispose();
+        if (part.far) part.far.dispose();
+        if (part.isGrass) part.material.dispose();
+      }
+  }
+}
+
+const place = new THREE.Matrix4();

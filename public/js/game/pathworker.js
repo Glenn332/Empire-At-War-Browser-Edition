@@ -19,6 +19,7 @@ function world(m) {
   w.min = m.min;
   w.max = m.max;
   w.fields = m.fields;
+  w.wreckCircles = m.wrecks;
   core.still.length = 0;
   for (const l of core.cells.values()) l.length = 0;
   for (const e of m.still) {

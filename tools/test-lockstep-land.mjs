@@ -140,7 +140,8 @@ console.info = () => {};
 const errorOut = console.error;
 console.error = (...x) => errorOut(...x.map(v => (v && v.stack) || v));
 globalThis.window = globalThis;
-globalThis.document = nothing;
+// the page has no settings of its own, so every one keeps its default
+globalThis.document = new Proxy(nothing, { get: (t, k) => (k === 'getElementById' ? id => (/^opt/.test(id) ? null : nothing) : nothing[k]) });
 globalThis.location = { search: '?nomenu&nowarm', href: 'http://localhost/play.html', pathname: '/play.html' };
 globalThis.requestAnimationFrame = () => 0;
 globalThis.cancelAnimationFrame = () => {};

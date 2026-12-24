@@ -238,4 +238,109 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f }
 }`
 });
 
-families.push(sprites, beams, ringCut, spaceFog, bright, blur, combine, flare);
+function bayProgram(through) {
+  return simple({
+    name: through ? 'throughDeck' : 'bayPortal',
+    match: material => !!material.userData?.bayPortal && !!material.defines?.THROUGH_DECK === through,
+    textures: ['map'],
+    vertex: () => [
+      ['position', 3, 0],
+      ['uv', 2, 1],
+      ['aColor', 3, 2]
+    ],
+    code: () => `
+struct VIn { @location(0) position: vec3f, @location(1) uv: vec2f, @location(2) tint: vec3f }
+struct VOut {
+  @builtin(position) pos: vec4f,
+  @location(0) eye: vec3f, @location(1) local: vec3f, @location(2) tile: vec2f, @location(3) tint: vec3f
+}
+@vertex fn vs(i: VIn) -> VOut {
+  var o: VOut;
+  let basis = mat3x3f(D.modelView[0].xyz, D.modelView[1].xyz, D.modelView[2].xyz);
+  o.eye = -(D.modelView[3].xyz * basis) / dot(basis[0], basis[0]);
+  o.local = i.position;
+  o.tile = i.uv;
+  o.tint = i.tint;
+  ${
+    through
+      ? 'o.pos = glDepth(P.proj * D.modelView * vec4f(i.position, 1.0));'
+      : `let shift = max(0.0, -i.position.z - 0.105) * 0.94 / max(0.001, o.eye.z + 0.105);
+  o.pos = glDepth(P.proj * D.modelView * vec4f(i.position + o.eye * shift, 1.0 + shift));`
+  }
+  return o;
+}
+@fragment fn fs(v: VOut) -> @location(0) vec4f {
+  var surface = textureSample(mapT, mapS, v.tile).rgb * v.tint;
+  ${
+    through
+      ? '{ let haze = 0.035;'
+      : `if (v.eye.z <= -0.045) { discard; }
+  if (v.local.z < -0.105) {
+    let p = abs(mix(v.eye.xy, v.local.xy, (v.eye.z + 0.105) / (v.eye.z - v.local.z)));
+    let edge = min(min(0.92 - p.x, 0.4232 - p.y), 1.2328 - p.x - p.y);
+    if (edge < 0.0) { discard; }
+    let haze = 0.022 + 0.22 * exp(-edge * 29.0) + 0.028 * abs(v.local.z);`
+  }
+    let lamp = abs(fract((-v.local.z - 0.2) / 0.49 + 0.5) - 0.5);
+    let strip = abs(fract(v.local.x / 0.28 + 0.5) - 0.5);
+    let arch = exp(-lamp * 7.0) * smoothstep(0.05, 0.4, v.local.y);
+    let reflection = exp(-strip * 6.0) * exp(-lamp * 4.0) * smoothstep(0.37, 0.39, -v.local.y);
+    let side = smoothstep(0.69, 0.89, abs(v.local.x)) * exp(-lamp * 5.0);
+    surface *= 0.74 + 0.26 * cos(lamp * 6.283);
+    surface += vec3f(0.18, 0.55, 1.0) * haze + vec3f(0.62, 0.8, 1.0) * (0.32 * arch + 0.19 * reflection + 0.15 * side);
+  }
+  return vec4f(surface, 1.0);
+}`
+  });
+}
+
+const compartment = simple({
+  name: 'compartment',
+  match: material => !!material.userData?.compartment,
+  textures: ['map'],
+  vertex: () => [
+    ['position', 3, 0],
+    ['uv', 2, 1],
+    ['color', 3, 2]
+  ],
+  code: () => `
+struct VIn { @location(0) position: vec3f, @location(1) uv: vec2f, @location(2) tint: vec3f }
+struct VOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) tint: vec3f }
+@vertex fn vs(i: VIn) -> VOut {
+  var o: VOut;
+  o.pos = glDepth(P.proj * D.modelView * vec4f(i.position, 1.0));
+  o.uv = i.uv;
+  o.tint = i.tint;
+  return o;
+}
+@fragment fn fs(v: VOut) -> @location(0) vec4f {
+  return vec4f(textureSample(mapT, mapS, v.uv).rgb * v.tint, 1.0);
+}`
+});
+
+compartment.textures = material => [material.map];
+
+const bayField = simple({
+  name: 'bayField',
+  match: material => !!material.userData?.bayField,
+  params: [['time', 'f']],
+  vertex: () => [['position', 3, 0]],
+  code: () => `
+struct VOut { @builtin(position) pos: vec4f, @location(0) field: vec2f }
+@vertex fn vs(@location(0) position: vec3f) -> VOut {
+  return VOut(glDepth(P.proj * D.modelView * vec4f(position, 1.0)), position.xy / 0.948);
+}
+@fragment fn fs(v: VOut) -> @location(0) vec4f {
+  let p = abs(v.field);
+  let edge = max(0.0, min(min(1.0 - p.x, 0.46 - p.y), (1.34 - p.x - p.y) * 0.7071));
+  let ripple = sin(v.field.x * 17.0 + D.time * 1.3) + sin(v.field.x * 31.0 - D.time);
+  let band = 0.5 + 0.5 * cos(v.field.y * 22.0 - D.time * 2.4 + ripple * 0.25);
+  let lines = sin(v.field.y * 340.0 + ripple + D.time * 3.0) * (1.0 - smoothstep(0.003, 0.015, fwidth(v.field.y)));
+  let glow = exp(-edge * 13.0) * (0.38 + 0.10 * band);
+  let veil = 0.064 + 0.028 * band + 0.012 * lines;
+  let light = vec3f(0.06, 0.43, 1.0) * (veil + glow) + vec3f(0.46, 0.9, 1.0) * (exp(-edge * 115.0) + 0.19 * exp(-abs(edge - 0.053) * 125.0));
+  return vec4f(light, 1.0);
+}`
+});
+
+families.push(compartment, bayField, bayProgram(true), bayProgram(false), sprites, beams, ringCut, spaceFog, bright, blur, combine, flare);

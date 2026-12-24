@@ -1,5 +1,6 @@
 import { execute } from './commands.js';
 import { executeLand } from './landcommands.js';
+import { controlRulesOf } from './controlrules.js';
 
 // The same rules apply to the displayed markers and to the host's live units.
 export function availableOnMap(shooter, unit, space, owner) {
@@ -25,14 +26,14 @@ export function mapOrder(network, peer, message) {
   const link = land?.link;
   const space = message.space;
   if (!link || link.gone || game.over || !game.setup.orbitalNet || !network.peers.has(peer) || typeof space !== 'boolean') return null;
-  const fronts = link.gc || link.skirmish;
+  const { fronts } = link;
   if (space ? !link.ready || fronts?.space || link.space.orbitalWin : fronts?.surface) return null;
   const side = game.players.findIndex(player => (player.human && player.peer === peer) || player.peers?.includes(peer));
   if (side < 0 || game.setup.spectators?.includes(peer)) return null;
   const fleet = link.space?.spaceNet;
   const shooter = space ? link.space.spaceShooter : land;
   const owner = space ? fleet?.seatOf(peer) : side;
-  if (space && (!owner || !fleet.peers.has(peer) || (link.gc && !link.gc.spaceOpen(side)))) return null;
+  if (space && (!owner || !fleet.peers.has(peer) || !fronts.canEnterSpace(side))) return null;
   const resolve = id => {
     if (!Number.isSafeInteger(id)) return null;
     const entity = space ? fleet.find(id) : network.byId.get(id);
@@ -68,7 +69,9 @@ export function mapOrder(network, peer, message) {
   const unit = resolve(message.id);
   if (!unit) return null;
   if (space) {
-    const entity = unit.squad || unit;
+    const entity = unit.squad || unit,
+      rules = controlRulesOf(shooter.world);
+    if (!rules.allows('Take_Over') || !rules.allowsCraft(entity)) return null;
     shooter.ov.unhold(entity);
     fleet.take(peer, entity);
     land.ov.remoteFree(peer);

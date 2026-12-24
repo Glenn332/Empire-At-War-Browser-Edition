@@ -23,9 +23,9 @@ export const lockstepBattle = game => !!(game?.setup?.net || game?.lockstepBattl
 const atoi = s => parseInt(String(s ?? '').trim(), 10) || 0;
 const present = s => s !== undefined && s !== null && String(s).trim().length > 0;
 export class TacticalStoryHost extends StoryPlots {
-  static async create(game, scripts, { restoring = false } = {}) {
+  // page: the parts that need a page (tacticalstorypage.js), given where there is one
+  static async create(game, scripts, { restoring = false, page = null } = {}) {
     if (!game.tacticalCampaign && game.setup.campaign?.galaxy) game.tacticalCampaign = await TacticalCampaign.create(game);
-    const page = typeof document !== 'undefined' ? await import('./tacticalstorypage.js') : null;
     const host = (game.tacticalStory = new TacticalStoryHost(game, scripts));
     host.page = page;
     page?.installTacticalNotices(game);

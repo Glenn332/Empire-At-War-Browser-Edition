@@ -1,3 +1,4 @@
+import { landModelName } from './landmodels.js';
 import * as THREE from 'three';
 import { revealApplies } from './fogreveal.js';
 import { topUpLandCredits, battlePopulationLifted, UNLIMITED_POPULATION } from './cheats.js';
@@ -32,7 +33,7 @@ import { diminishedHit, normalDamage } from './diminishing.js';
 import { setOf, priorityOf } from './priorities.js';
 import { swapMode } from './weaponswap.js';
 import { fireNum, startingWeapon, thrownReach, fixedMuzzle } from './weaponswap.js';
-import { tickCollisions, resetCollideIds, collisionClass, terrainRound } from './landcollide.js';
+import { tickCollisions, resetCollideIds, collisionClass, stepRound, terrainRound } from './landcollide.js';
 import { ScriptProjectile } from './landprojectiles.js';
 import { isSpawner } from './landgarrison.js';
 import { battleEra } from './battleera.js';
@@ -102,25 +103,9 @@ export const animOverride = type => {
   return '';
 };
 
-// A variant can override the default model while retaining its parent terrain choices.
-const terrainModels = new WeakMap();
-export function landModelName(type, map) {
-  const fallback = type.str('Land_Model_Name');
-  if (!fallback || !map?.terrainType || !type.raw?.('Land_Terrain_Model_Mapping')) return fallback;
-  let models = terrainModels.get(type);
-  if (!models) {
-    models = new Map();
-    const mapping = type.list('Land_Terrain_Model_Mapping');
-    for (let i = 0; i + 1 < mapping.length; i += 2) {
-      const terrain = mapping[i].toUpperCase();
-      if (!models.has(terrain)) models.set(terrain, mapping[i + 1]);
-    }
-    terrainModels.set(type, models);
-  }
-  return models.get(map.terrainType.toUpperCase()) ?? fallback;
-}
+export { landModelName };
 
-async function animOf(type, kind, index = 0, map) {
+export async function animOf(type, kind, index = 0, map) {
   const file = landModelName(type, map),
     over = animOverride(type);
   const base = file.replace(/\.alo$/i, '');
@@ -473,8 +458,7 @@ function seatGunsOnTurret(unit, holder) {
     };
   for (const gun of unit.guns) gun.onHead = !gun.turret && gun.muzzles.some(muzzle => underTurret(muzzle.bone));
   const headGun = unit.guns.find(gun => gun.onHead),
-    best =
-      headGun && !turret.barrel && turret.lift > 0 ? liftOf(holder, turret.bone, headGun.muzzles[0].bone, turret.pitchAxis) : null;
+    best = headGun && !turret.barrel && turret.lift > 0 ? liftOf(holder, turret.bone, headGun.muzzles[0].bone, turret.pitchAxis) : null;
   if (best && Math.abs(best.dz) > 0.05) {
     turret.selfPitch = true;
     turret.pitchAxis = best.i;
@@ -876,7 +860,8 @@ function hasCombatBehavior(type) {
 }
 
 function withinProjectileArea(unit, center, radius) {
-  const x = center.x - unit.x, y = center.y - unit.y;
+  const x = center.x - unit.x,
+    y = center.y - unit.y;
   if (x * x + y * y <= radius * radius) return true;
   const bounds = unit.inst?.box;
   if (!bounds || bounds.isEmpty()) return false;
@@ -884,7 +869,9 @@ function withinProjectileArea(unit, center, radius) {
   if (!(scale > 0)) return false;
   const span = Math.max(-bounds.min.x, bounds.max.x) + Math.max(-bounds.min.y, bounds.max.y);
   if (Math.max(Math.abs(x), Math.abs(y)) > radius + span * scale) return false;
-  const angle = unit.heading + FACING, cosine = Math.cos(angle), sine = Math.sin(angle);
+  const angle = unit.heading + FACING,
+    cosine = Math.cos(angle),
+    sine = Math.sin(angle);
   const local = _ms0.set(x * cosine + y * sine, y * cosine - x * sine, center.z - unit.z);
   return bounds.distanceToPoint(local.divideScalar(scale)) * scale <= radius;
 }
@@ -1004,7 +991,8 @@ export class LandSquad {
     if (this.foe && this.foe.members.length) return { kind: 'attack', target: this.foe };
     // a squad on guard has its orders even while it stands still: scripts (Has_Active_Orders), the free store and the
     // computer player leave it at its post
-    if (this.post && !this.pending && !this.busy) return { kind: 'guard', x: this.post.x, y: this.post.y, target: this.post.follow || null };
+    if (this.post && !this.pending && !this.busy)
+      return { kind: 'guard', x: this.post.x, y: this.post.y, target: this.post.follow || null };
     // a move whose plan failed keeps its order and plans again every 2 s (moveTry): the squad is still moving, so a
     // computer plan does not take it as arrived and give it its next order
     return this.pending || this.busy || this.moveTry || this.members.some(u => u.path && u.path.length) ? { kind: 'move' } : IDLE_ORDER;
@@ -1140,8 +1128,22 @@ const landingModel = (craft, variant) =>
   craft.str('Land_Model_Name') || (variant && variant !== craft ? variant.str('Land_Model_Name') : '');
 
 function companyMembers(type) {
-  return type.has('Company_Units') ? type.list('Company_Units').map(name => db.type(name)).filter(Boolean) : [type];
+  return type.has('Company_Units')
+    ? type
+        .list('Company_Units')
+        .map(name => db.type(name))
+        .filter(Boolean)
+    : [type];
 }
+
+// How many members each squad of a company gets, from its <Squad_Sizes>, or null: then each squad gets Max_Squad_Size.
+export function squadSizes(type, members) {
+  if (!type.has('Squad_Sizes')) return null;
+  const sizes = type.list('Squad_Sizes').map(Number),
+    total = sizes.reduce((sum, size) => sum + size, 0);
+  return total === members && sizes.every(size => Number.isInteger(size) && size > 0) ? sizes : null;
+}
+const seatsOf = sizes => sizes.flatMap((size, gi) => Array.from({ length: size }, (none, i) => ({ gi, i, inGroup: size })));
 
 export const isHeroCompany = t =>
   /hero/i.test(t.tag) ||
@@ -1187,6 +1189,8 @@ export class LandWorld {
   constructor(map, scene, { factions = ['Empire', 'Rebel'], teams = null, credits = 6000, popCap = 0 } = {}) {
     this.map = map;
     this.shooter = null;
+    // a mod's battle rule: a vehicle turns until its longest-ranged gun reaches (battlerules.js)
+    this.hullFollowsMainGun = false;
     this.terrain = map.terrain;
     this.scene = scene;
     this.n = this.terrain.size;
@@ -1241,10 +1245,7 @@ export class LandWorld {
     // engine does: pairs sorted by count, linear between them, 0 past either end, truncated. A faction without the
     // table keeps the old default of 10.
     this.popLimits = this.factions.map(f => {
-      const caps = (db.faction(f)?.str('Land_Skirmish_Unit_Cap_By_Player_Count') || '')
-          .split(/[s,]+/)
-          .filter(Boolean)
-          .map(Number),
+      const caps = (db.faction(f)?.str('Land_Skirmish_Unit_Cap_By_Player_Count') || '').split(/[s,]+/).filter(Boolean).map(Number),
         pairs = [];
       for (let i = 0; i + 1 < caps.length; i += 2) pairs.push([caps[i], caps[i + 1]]);
       pairs.sort((p, q) => p[0] - q[0]);
@@ -1458,7 +1459,11 @@ export class LandWorld {
     for (let i = 0; i < h.defs.length; i++) {
       const d = h.defs[i];
       if (u === h.host && !d.self) continue;
-      if ((d.initially === false || this.powerOverrides) && !powerOn(this, this.factions[h.side], h.type.name, d.name, d.initially !== false)) continue;
+      if (
+        (d.initially === false || this.powerOverrides) &&
+        !powerOn(this, this.factions[h.side], h.type.name, d.name, d.initially !== false)
+      )
+        continue;
       if (!bonusTypeFits(d, u.type)) continue;
       if (!bonusOwnerFits(d, u.side >= 0 ? this.factions[u.side] : '', this.ally(h.side, u.side))) continue;
       for (const [t, v] of d.mods) {
@@ -1617,7 +1622,8 @@ export class LandWorld {
     const T = this.team[side];
     if (T === undefined || e.side < 0 || this.team[e.side] === T) return true;
     if (!(e.type._fogs ??= /\b(HIDE_WHEN_FOGGED|TEAM)\b/i.test(e.type.str('LandBehavior') + ' ' + e.type.str('Behavior')))) return true;
-    if (!e.cloaked && this.reveals?.length && this.reveals.some(reveal => reveal.playerOnly === side && this.revealLive(reveal))) return true;
+    if (!e.cloaked && this.reveals?.length && this.reveals.some(reveal => reveal.playerOnly === side && this.revealLive(reveal)))
+      return true;
     if (this.sightDirty) this.teamSight();
     const v = e.vis && e.vis.get(T);
     if (!v) return false;
@@ -1657,7 +1663,8 @@ export class LandWorld {
         if (p.side >= 0 && this.team[p.side] === T)
           eyes.push([p.x, p.y, (p.sight ??= p.type.num('Land_FOW_Reveal_Range', 250)) ** 2, p.z + 30]);
       for (const p of this.pings) if (this.team[p.side] === T) eyes.push([p.x, p.y, p.r ** 2, 1e6]);
-      for (const r of this.reveals) if (r.playerOnly === undefined && this.revealLive(r) && r.team.id === T) eyes.push([r.x, r.y, r.r * r.r, 1e6]);
+      for (const r of this.reveals)
+        if (r.playerOnly === undefined && this.revealLive(r) && r.team.id === T) eyes.push([r.x, r.y, r.r * r.r, 1e6]);
       const g = (this.eyeGrid = gridEyes(this.eyeGrid, eyes));
       for (const u of this.units) {
         if (u.dead || this.team[u.side] === T || u.cloaked) continue;
@@ -2449,7 +2456,8 @@ export class LandWorld {
       const material = node.isMesh && node.material;
       if (!material || !material.uniforms || !material.uniforms.colorization || !material.defines || !material.defines.COLORIZE) return;
       const copy = material.clone();
-      for (const key in material.uniforms) if (material.uniforms[key].value && material.uniforms[key].value.isTexture) copy.uniforms[key].value = material.uniforms[key].value;
+      for (const key in material.uniforms)
+        if (material.uniforms[key].value && material.uniforms[key].value.isTexture) copy.uniforms[key].value = material.uniforms[key].value;
       node.material = copy;
       point.paint.push(copy);
     });
@@ -2800,7 +2808,8 @@ export class LandWorld {
     if (memo.by[side] !== undefined) return memo.by[side];
     let capacity = db.faction(this.factions[side])?.num('Base_Population_Capacity', 0) || 0;
     for (const p of this.points) if (p.side >= 0 && this.ally(p.side, side)) capacity += p.cap;
-    for (const u of this.units) if (!u.dead && u.side >= 0 && this.ally(u.side, side)) capacity += u.type.num('Additional_Population_Capacity', 0);
+    for (const u of this.units)
+      if (!u.dead && u.side >= 0 && this.ally(u.side, side)) capacity += u.type.num('Additional_Population_Capacity', 0);
     return (memo.by[side] = Math.min(this.popLimits[side] ?? 10, capacity));
   }
   popUsed(side) {
@@ -2848,14 +2857,19 @@ export class LandWorld {
   }
 
   reinforcementPointAt(side, x, y) {
-    return this.points.find(point =>
-      point.reinforce && point.side >= 0 && this.ally(point.side, side) && Math.hypot(point.x - x, point.y - y) <= point.enable
+    return this.points.find(
+      point => point.reinforce && point.side >= 0 && this.ally(point.side, side) && Math.hypot(point.x - x, point.y - y) <= point.enable
     );
   }
 
   reinforcementBlocked(side, x, y) {
-    return this.units.some(unit =>
-      unit.structure && !unit.dead && unit.noReinforce > 0 && !this.ally(unit.side, side) && Math.hypot(unit.x - x, unit.y - y) <= unit.noReinforce
+    return this.units.some(
+      unit =>
+        unit.structure &&
+        !unit.dead &&
+        unit.noReinforce > 0 &&
+        !this.ally(unit.side, side) &&
+        Math.hypot(unit.x - x, unit.y - y) <= unit.noReinforce
     );
   }
 
@@ -2966,7 +2980,9 @@ export class LandWorld {
       scale: o.scale || 1,
       options,
       structure: null,
-      building: null
+      building: null,
+      padHolder: null,
+      padBox: null
     };
     this.sites.push(site);
     const file = site.pad ? landModelName(site.pad, this.map) : '';
@@ -2990,6 +3006,7 @@ export class LandWorld {
           holder.scale.setScalar(site.pad.num('Scale_Factor', 1) * site.scale);
           holder.visible = !site.structure;
           site.padHolder = holder;
+          site.padBox = inst.box;
           holder.userData.casts = true;
           this.scene.add(holder);
         })
@@ -3294,7 +3311,11 @@ export class LandWorld {
       });
     }
     if (idleAnimation)
-      u.anim = new AnimState(model, idleAnimation, { loop: true, time: simRandom() * idleAnimation.duration, speed: type.num('Idle_Anim_00_Rate_Mod', 1) });
+      u.anim = new AnimState(model, idleAnimation, {
+        loop: true,
+        time: simRandom() * idleAnimation.duration,
+        speed: type.num('Idle_Anim_00_Rate_Mod', 1)
+      });
     else if (buildAnimation) {
       new AnimState(model, buildAnimation).seek(1);
       model.syncFromBones();
@@ -3440,7 +3461,10 @@ export class LandWorld {
         return 'Already bought';
       return null;
     }
-    if (this.popPlanned(side) + this.popOf(type, side) > this.popCap(side) && !(this.shooter?.conquest && this.shooter.passesFieldCap(type)))
+    if (
+      this.popPlanned(side) + this.popOf(type, side) > this.popCap(side) &&
+      !(this.shooter?.conquest && this.shooter.passesFieldCap(type))
+    )
       return this.shooter ? 'Too many units on the field' : 'Population limit reached - hold more reinforcement points';
     return null;
   }
@@ -3559,15 +3583,19 @@ export class LandWorld {
 
   alignToGround(holder, position, length, width, yaw) {
     const { x, y, z, heading } = position;
-    const cosine = Math.cos(heading), sine = Math.sin(heading);
-    const forward = length / 2, lateral = width / 2;
+    const cosine = Math.cos(heading),
+      sine = Math.sin(heading);
+    const forward = length / 2,
+      lateral = width / 2;
     const terrain = this.terrain;
-    const rise = forward > 0
-      ? heightAt(terrain, x + cosine * forward, y + sine * forward) - heightAt(terrain, x - cosine * forward, y - sine * forward)
-      : 0;
-    const bank = lateral > 0
-      ? heightAt(terrain, x - sine * lateral, y + cosine * lateral) - heightAt(terrain, x + sine * lateral, y - cosine * lateral)
-      : 0;
+    const rise =
+      forward > 0
+        ? heightAt(terrain, x + cosine * forward, y + sine * forward) - heightAt(terrain, x - cosine * forward, y - sine * forward)
+        : 0;
+    const bank =
+      lateral > 0
+        ? heightAt(terrain, x - sine * lateral, y + cosine * lateral) - heightAt(terrain, x + sine * lateral, y - cosine * lateral)
+        : 0;
     const slope = forward > 0 ? rise / length : 0;
     const crossSlope = lateral > 0 ? bank / width : 0;
     _up.set(-(slope * cosine - crossSlope * sine), -(slope * sine + crossSlope * cosine), 1).normalize();
@@ -4148,7 +4176,10 @@ export class LandWorld {
         const name = o.type.name.toUpperCase();
         if (h.excluded.includes(name)) continue;
         if (h.cats.length || h.types.length) {
-          const mask = (o.type._catMask ??= o.type.str('CategoryMask').toUpperCase().split(/[\s|,]+/));
+          const mask = (o.type._catMask ??= o.type
+            .str('CategoryMask')
+            .toUpperCase()
+            .split(/[\s|,]+/));
           if (!h.cats.some(c => mask.includes(c)) && !h.types.includes(name)) continue;
         }
         if (all) all.push(o);
@@ -4221,7 +4252,13 @@ export class LandWorld {
         continue;
       }
       // a map structure of the wild side (neutral or hostile) earns for no one
-      if (u.income && u.side < this.wild && !this.shooter && !(u.income.skirmish && this.campaign) && (u.income.timer += dt) >= u.income.every) {
+      if (
+        u.income &&
+        u.side < this.wild &&
+        !this.shooter &&
+        !(u.income.skirmish && this.campaign) &&
+        (u.income.timer += dt) >= u.income.every
+      ) {
         u.income.timer -= u.income.every;
         for (const [s, part] of this.incomeShares(u)) {
           const g = u.income.value * part * this.incomeMod(u, s) * this.mods[s].credit;
@@ -4437,9 +4474,10 @@ export class LandWorld {
 
   companyLandingSpot(side, x, y, kinds) {
     const requested = { x, y };
-    const occupied = (px, py) => this.transports.some(other =>
-      !other.craft.dead && other.stage !== 'leave' && Math.hypot(other.x - px, other.y - py) < LANDING_CLEARANCE
-    );
+    const occupied = (px, py) =>
+      this.transports.some(
+        other => !other.craft.dead && other.stage !== 'leave' && Math.hypot(other.x - px, other.y - py) < LANDING_CLEARANCE
+      );
     if (!occupied(x, y)) return requested;
     const point = this.reinforcementPointAt(side, x, y);
     if (!point) return requested;
@@ -4458,9 +4496,15 @@ export class LandWorld {
         const px = x + radius * Math.cos(angle);
         const py = y + radius * Math.sin(angle);
         if (Math.hypot(px - point.x, py - point.y) > point.enable || !this.inPlay(px, py) || occupied(px, py)) continue;
-        if (!this.isOpen(px, py, need) || !this.sameZone(origin.x, origin.y, px, py, need) || this.reinforcementBlocked(side, px, py)) continue;
-        if (this.units.some(unit => !unit.dead && !unit.inside && !unit.flies &&
-          Math.hypot(unit.x - px, unit.y - py) < TRANSPORT_RADIUS + (unit.hitRadius || 0))) continue;
+        if (!this.isOpen(px, py, need) || !this.sameZone(origin.x, origin.y, px, py, need) || this.reinforcementBlocked(side, px, py))
+          continue;
+        if (
+          this.units.some(
+            unit =>
+              !unit.dead && !unit.inside && !unit.flies && Math.hypot(unit.x - px, unit.y - py) < TRANSPORT_RADIUS + (unit.hitRadius || 0)
+          )
+        )
+          continue;
         return { x: px, y: py };
       }
     }
@@ -4468,9 +4512,13 @@ export class LandWorld {
   }
 
   transportNear(transport) {
-    return this.transports.some(other =>
-      other !== transport && !other.craft.dead && (other.landing || other.stage === 'unload') &&
-      other.stage !== 'leave' && Math.hypot(other.x - transport.x, other.y - transport.y) < LANDING_CLEARANCE
+    return this.transports.some(
+      other =>
+        other !== transport &&
+        !other.craft.dead &&
+        (other.landing || other.stage === 'unload') &&
+        other.stage !== 'leave' &&
+        Math.hypot(other.x - transport.x, other.y - transport.y) < LANDING_CLEARANCE
     );
   }
   holdInTransport(t, q) {
@@ -4612,17 +4660,24 @@ export class LandWorld {
     const solo = !!this.shooter && !saved && kinds.length > 1;
     const max = saved ? 0 : solo ? 1 : type.num('Max_Squad_Size', 0),
       per = max > 0 ? max : Math.max(1, pack),
-      packs = pack ? Math.ceil(pack / per) : 0,
+      sizes = saved || solo ? null : squadSizes(type, pack),
+      seats = sizes && seatsOf(sizes),
+      packs = sizes ? sizes.length : pack ? Math.ceil(pack / per) : 0,
       groups = Math.max(1, packs + alone);
     const company = ++COMPANY_ID,
-      squads = Array.from({ length: groups }, () => new LandSquad(this, type, side, { company, forming: true, unitEra: battleEra(unitEra) }));
+      squads = Array.from(
+        { length: groups },
+        () => new LandSquad(this, type, side, { company, forming: true, unitEra: battleEra(unitEra) })
+      );
     this.spawning = squads;
     const slots = [];
     for (let n = 0, p = 0, a = 0; n < kinds.length; n++)
       slots.push(
         lone[n]
           ? { gi: packs + a++, i: 0, inGroup: 1 }
-          : { gi: Math.floor(p / per), i: p % per, inGroup: Math.min(per, pack - Math.floor(p++ / per) * per) }
+          : seats
+            ? seats[p++]
+            : { gi: Math.floor(p / per), i: p % per, inGroup: Math.min(per, pack - Math.floor(p++ / per) * per) }
       );
     // How many members each squad gets once its models load, for scripts that count a squad right after spawning it.
     for (const s of slots) squads[s.gi].expected = (squads[s.gi].expected || 0) + 1;
@@ -4990,10 +5045,7 @@ export class LandWorld {
             !hasCombatBehavior(type) &&
             squad.members.every(
               member =>
-                !member.weapon &&
-                !member.guns?.length &&
-                !member.type.bool('Is_Valid_Target', true) &&
-                !hasCombatBehavior(member.type)
+                !member.weapon && !member.guns?.length && !member.type.bool('Is_Valid_Target', true) && !hasCombatBehavior(member.type)
             )
           )
             squad.loose = true;
@@ -6130,7 +6182,8 @@ export class LandWorld {
     const clone = clones.length ? any(clones) : null,
       deathType = clone || unit.type;
     unit.deathClone = clone;
-    if (unit.side >= 0 && unit.squad?.type && reversedModifiers(unit.squad.type)) this.lostSources.add(unit.side + '|' + unit.squad.type.name);
+    if (unit.side >= 0 && unit.squad?.type && reversedModifiers(unit.squad.type))
+      this.lostSources.add(unit.side + '|' + unit.squad.type.name);
     // Guests receive the survivors selected by the host as regular spawns.
     if (!this.puppet) this.spawnSurvivors(unit);
     if (clone && !unit.structure && clone.bool('Death_Clone_Is_Obstacle')) this.blockWreck(unit, clone);
@@ -6280,7 +6333,8 @@ export class LandWorld {
       if (!inStunRange && !inModifierRange) continue;
       const behaviors = type.str('Behavior') + ' ' + type.str('LandBehavior');
       if (
-        inStunRange && /\bSTUNNABLE\b/i.test(behaviors) &&
+        inStunRange &&
+        /\bSTUNNABLE\b/i.test(behaviors) &&
         (victims.includes(type.name.toUpperCase()) || categories.some(category => type.categories().has(category)))
       ) {
         unit.stunUntil = this.time + frames / LOGIC_FPS;
@@ -6761,7 +6815,11 @@ export class LandWorld {
         c = Math.cos(u.heading),
         s = Math.sin(u.heading),
         under = heightAt(this.terrain, u.x, u.y),
-        want = Math.max(under, heightAt(this.terrain, u.x + c * S.ahead, u.y + s * S.ahead), heightAt(this.terrain, u.x + c * S.ahead * 2, u.y + s * S.ahead * 2)),
+        want = Math.max(
+          under,
+          heightAt(this.terrain, u.x + c * S.ahead, u.y + s * S.ahead),
+          heightAt(this.terrain, u.x + c * S.ahead * 2, u.y + s * S.ahead * 2)
+        ),
         from = A.ground ?? want;
       A.ground = Math.max(under, from + (want - from) * Math.min(1, dt * S.follow));
       rise = A.ground + A.alt - (from + was);
@@ -7177,7 +7235,10 @@ export class LandWorld {
     let hidden = null,
       hideG = null,
       seen = false,
-      face = null;
+      face = null,
+      farthestStuck = 0,
+      farthestReaching = 0,
+      mainGunFace = null;
     const own = u.squad.direct && !(this.shooter && this.shooter.artyOf(u.squad)) ? u.squad.direct : null,
       foe = u.squad.foe && u.squad.foe.members.length ? u.squad.foe : null;
     for (const g of u.guns) {
@@ -7247,7 +7308,13 @@ export class LandWorld {
           let off = rel - T.yaw;
           off = Math.atan2(Math.sin(off), Math.cos(off));
           if (Math.abs(off) > Math.max(0.12, Math.min(g.cone / 2, 0.3))) {
-            if (!D && face === null && Math.abs(rel) > T.extent / 2) face = rel;
+            const outOfArc = Math.abs(rel) > T.extent / 2;
+            if (!D && face === null && outOfArc) face = rel;
+            if (!outOfArc) farthestReaching = Math.max(farthestReaching, g.range);
+            else if (!D && g.range > farthestStuck) {
+              farthestStuck = g.range;
+              mainGunFace = rel;
+            }
             g.target = t;
             g.left = 0;
             continue;
@@ -7269,10 +7336,14 @@ export class LandWorld {
         continue;
       }
       seen = true;
+      farthestReaching = Math.max(farthestReaching, g.range);
       if (this.shooter && !this.shooter.footGun(u, t, dt)) continue;
       this.burst(u, t, g, dt);
     }
-    if (face !== null && !seen && this.headTurns(u)) {
+    // guns of the same range on both flanks would turn it back and forth: one of them reaching is enough
+    const followsMainGun = this.hullFollowsMainGun && farthestStuck > farthestReaching;
+    if (followsMainGun) face = mainGunFace;
+    if (face !== null && (!seen || followsMainGun) && this.headTurns(u)) {
       const step = u.turn * dt;
       u.heading += Math.abs(face) <= step ? face : Math.sign(face) * step;
     }
@@ -8010,7 +8081,11 @@ export class LandWorld {
       jig: T.num('MaxJiggleDistance', 0),
       started: null,
       hl: 0,
-      hs: 0
+      hs: 0,
+      // the facing a squad that has arrived still turns to
+      turnTo: null,
+      // the squads and soldiers it steps round, filled by tickCollisions()
+      meets: []
     });
     this.layout(q, box, box.heading);
     if (keepPositions) {
@@ -8168,7 +8243,8 @@ export class LandWorld {
       const q = b.q,
         m = q.box;
       m.path = way;
-      m.face = m.heading;
+      // it stays facing the way it walked
+      m.face = null;
       m.stall = 0;
       for (const u of q.members) u.path = [(u.slotPt ||= { x: u.x, y: u.y })];
       const end = way[way.length - 1];
@@ -8210,6 +8286,7 @@ export class LandWorld {
         box.x = sx / live;
         box.y = sy / live;
         box.lay = null;
+        box.turnTo = null;
       }
       if (box.lay === null || box.n !== live || box.k !== (q.spread || 1) || Math.cos(box.heading - box.lay) <= 0.99)
         this.layout(q, box, box.heading);
@@ -8217,8 +8294,10 @@ export class LandWorld {
       const p = box.path[0];
       if (!p) {
         box.speed = 0;
+        this.turnStandingTeam(box, dt);
         continue;
       }
+      box.turnTo = null;
       if (box.started !== box.path) {
         box.started = box.path;
         const most = db.constants.num('Max_Move_Frame_Delay', 6);
@@ -8243,21 +8322,6 @@ export class LandWorld {
             continue;
           }
           box.path[0] = { x: box.x + (dx / len) * keep, y: box.y + (dy / len) * keep };
-        }
-        // nearFp holds each neighbour's soft footprint beside it: teamWalk() asks for it once per walker and tick
-        const near = box.near || (box.near = []),
-          fps = box.nearFp || (box.nearFp = []),
-          reach = box.slack + 45;
-        near.length = fps.length = 0;
-        for (const o of this.squads) {
-          if (o === q || o.structure || !o.members.length) continue;
-          const ob = o.box || o.members[0];
-          if (!o.members[0].foot || (ob.x - box.x) ** 2 + (ob.y - box.y) ** 2 > (reach + (o.box ? o.box.slack : 10)) ** 2) continue;
-          for (const u of o.members)
-            if (!u.dead && !u.inside && !u.flies) {
-              near.push(u);
-              fps.push((u.fp ??= u.type.num('Custom_Soft_Footprint_Radius', 0) || 3));
-            }
         }
       }
       const dx = p.x - box.x,
@@ -8308,11 +8372,22 @@ export class LandWorld {
         box.path.shift();
         if (!box.path.length) {
           box.speed = 0;
-          if (box.face !== null && box.face !== undefined) box.heading = box.face;
+          box.turnTo = box.face ?? null;
           box.face = null;
         }
       }
     }
+  }
+
+  // A squad that has arrived turns to the facing it was ordered to at its own rate.
+  turnStandingTeam(box, dt) {
+    if (box.turnTo === null) return;
+    const off = Math.atan2(Math.sin(box.turnTo - box.heading), Math.cos(box.turnTo - box.heading)),
+      step = box.turn * dt;
+    if (Math.abs(off) <= step || !(step > 0)) {
+      box.heading = box.turnTo;
+      box.turnTo = null;
+    } else box.heading += Math.sign(off) * step;
   }
 
   blocked(u, to) {
@@ -8345,8 +8420,7 @@ export class LandWorld {
   teamWalk(u, box, dt) {
     const c = Math.cos(box.heading),
       s = Math.sin(box.heading),
-      j = u.jig,
-      t = u.type;
+      j = u.jig;
     const lx = u.slot.x + j.x,
       ly = u.slot.y + j.y,
       pt = (u.slotPt ||= { x: 0, y: 0 });
@@ -8374,42 +8448,18 @@ export class LandWorld {
       wantV = Math.abs(ex) <= 1 ? ts : ex > 0 ? ts + (own - ts) * Math.min(1, ex / 10) : ts * (1 - Math.min(1, -ex / 10) ** 2);
       if (u.startAt > this.time) wantV = 0;
       const f = Math.min(0.5, Math.abs(ey) / 10),
-        sg = Math.sign(ey);
-      wantH = Math.atan2(s * (1 - f) + c * sg * f, c * (1 - f) - s * sg * f);
-      const near = box.near;
-      if (near && near.length && v > 0.5) {
-        const hx = Math.cos(wantH),
-          hy = Math.sin(wantH),
-          lx2 = -hy,
-          ly2 = hx,
-          mine = (u.fp ??= t.num('Custom_Soft_Footprint_Radius', 0) || 3);
-        const fps = box.nearFp || [],
-          ux = u.x,
-          uy = u.y;
-        let ax = 0,
-          ay = 0;
-        for (let i = 0; i < near.length; i++) {
-          const o = near[i],
-            ox = o.x - ux,
-            oy = o.y - uy,
-            R = (mine + (fps[i] ?? (o.fp ??= o.type.num('Custom_Soft_Footprint_Radius', 0) || 3))) * 1.3,
-            d2 = ox * ox + oy * oy;
-          if (d2 >= R * R || o.dead) continue;
-          if ((o.v || 0) > 1 && Math.cos(o.heading - u.heading) > 0.5) continue;
-          const wgt = 1 - Math.sqrt(d2) / R,
-            side = lx2 * ox + ly2 * oy < 0 ? 1 : -1;
-          const open = k2 => this.isOpen(u.x + lx2 * k2 * 25, u.y + ly2 * k2 * 25, (u.need & ~3) | 1);
-          const go2 = open(side) ? side : open(-side) ? -side : 0;
-          ax += lx2 * go2 * wgt;
-          ay += ly2 * go2 * wgt;
-        }
-        if (ax || ay) {
-          const k2 = Math.min(1, v / Math.max(1, own));
-          wantH = Math.atan2(hy + ay * k2, hx + ax * k2);
-        }
-      }
+        sg = Math.sign(ey),
+        courseX = c * (1 - f) - s * sg * f,
+        courseY = s * (1 - f) + c * sg * f,
+        push = box.meets.length && v > 0 ? stepRound(this, u, box.meets, courseX, courseY, Math.min(1, v / Math.max(1, own))) : null;
+      wantH = push ? Math.atan2(courseY + push.y, courseX + push.x) : Math.atan2(courseY, courseX);
       u.back = false;
       u.wallAt = null;
+    } else if (box.turnTo !== null) {
+      // the squad turns to its final facing: everyone turns with it, and walks to his place once it has turned
+      wantH = box.heading;
+      wantV = 0;
+      u.back = false;
     } else {
       const d = Math.hypot(dx, dy),
         held = u.wallAt && Math.abs(u.wallAt.x - pt.x) < 1 && Math.abs(u.wallAt.y - pt.y) < 1;

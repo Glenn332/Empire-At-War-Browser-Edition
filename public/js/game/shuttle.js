@@ -347,7 +347,7 @@ export class ShuttleWaves {
   // The drops through a full space battle overhead (see orbitdrops.js), on the page that runs the battle (alone, or
   // a multiplayer Orbital Battlefront's host), else null.
   hostDrops() {
-    if (this.sh.link?.skirmish?.space) return null;
+    if (this.sh.link?.fronts.space && !this.sh.link.fronts.conquest) return null;
     const N = this.sh.game.shooterNet;
     return (!N || N.role === 'host') && !this.sh.netClient ? this.sh.sky?.space?.drops || null : null;
   }
@@ -525,7 +525,7 @@ export class ShuttleWaves {
     let q = null;
     try {
       if (e.who === 'bot') {
-        if (sh.conquest && !e.car && sh.popUsed(side) >= sh.fieldCap()) {
+        if (sh.conquest && !e.car && sh.popUsed(side) >= sh.fieldCap(side)) {
           this.settle(e, null);
           return null;
         }
@@ -586,7 +586,7 @@ export class ShuttleWaves {
       return;
     }
     const link = this.sh.link;
-    if (link?.companies && !link.transfersReady && !link.gc.space && F.side === link.gc.attacker) {
+    if (link?.companies && !link.transfersReady && !link.fronts.space && F.side === link.fronts.attacker) {
       F.waitingForOrbit = this.sh.world.time + hold;
       return;
     }
@@ -855,6 +855,12 @@ export class ShuttleWaves {
 
   riding() {
     return !!this.room;
+  }
+
+  // Whether this is the shuttle the player stands in or just left, whose outside is not drawn.
+  hides(unit) {
+    const shuttle = this.room ? this.room.F?.t : this.hideCraft?.craft;
+    return !!shuttle && shuttle.craft === unit;
   }
 
   inRoom() {

@@ -113,6 +113,7 @@ export class Shot {
     this.homing = made.homing;
     this.turn = made.turn;
     this.scan = made.scan;
+    this.sight = made.sight || null; // what a missile can follow (missilesights.js)
     this.width = made.width;
     this.length = made.length;
     this.fx = made.fx;
@@ -124,6 +125,10 @@ export class Shot {
     this.end = made.end;
     this.fxs = null;
     this.fxSeen = 0;
+    // how a mod's row draws it, what is drawn after it, and the kind of shot it looks like (shotstyles.js)
+    this.style = null;
+    this.track = null;
+    this.look = null;
     this.hitDone = false;
     store.id[row] = made.id;
     store.x[row] = made.x;

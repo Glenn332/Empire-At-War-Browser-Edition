@@ -84,6 +84,19 @@ function advance(unit, frame) {
   game.stepDeathModels();
 }
 
+// A vehicle that has nothing for its end but the emitters of its model.
+async function silentDeath(name, tags = {}) {
+  events.length = effects.length = 0;
+  const type = Object.create(db.type(name)),
+    holder = new THREE.Group(),
+    instance = await loadModel(type.str('Land_Model_Name'));
+  type.list = key => tags[key] || (/^Death_/.test(key) ? [] : db.type(name).list(key));
+  holder.add(instance.root);
+  const unit = landUnit({ type, holder, inst: instance, x: 10, y: 20, z: 2, heading: 0, dead: true, died: world.time, lastDamage: 'Damage_Normal', anims: {} });
+  game.trackDeathModel(unit, false);
+  return unit;
+}
+
 async function checkParticles(unit) {
   assert.ok(events.length);
   for (const name of new Set(events.map(event => event.name))) assert.ok(await loadParticles(name), name);
@@ -94,6 +107,12 @@ async function checkParticles(unit) {
 }
 
 if (!mod) {
+  const burning = await silentDeath('HAV_Juggernaut');
+  assert.deepEqual([...new Set(events.map(event => event.name))], ['P_EXPLOSION_MED01'], 'the blasts of the model and not its dust');
+  await checkParticles(burning);
+  await silentDeath('HAV_Juggernaut', { Death_Explosions: ['Large_Explosion_Land'] });
+  assert.equal(events.length, 0, 'a type with an explosion of its own keeps just that');
+
   const walker = await death('AT_ST_Walker', 'Damage_Normal', 'AT_ST_Walker_Death_Clone_00');
   advance(walker, 26);
   assert.ok(!events.some(event => event.name === 'P_ATST_DIE'));

@@ -1,5 +1,6 @@
 import { spaceTickets, ticketPosition } from './battlefronttickets.js';
 import { iconUrl } from '../icons.js';
+import { unitTypeOf } from './hangar.js';
 
 const FONT = 'Bahnschrift, "DIN Alternate", Rajdhani, "Segoe UI", system-ui, sans-serif';
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -8,20 +9,13 @@ const leadOf = e => (e && e.isSquad ? e.fighters[0] : e);
 const OWN = '#7cc7ff',
   FOE = '#ff7a64',
   HUD = '#eef3f8';
-const TIPS = [
-  'Tip: target an enemy with T or Tab, then follow the lead pip - the aim pulls onto it for the last bit.',
-  'Tip: hold Space in a fighter to drift and swing the nose round without losing speed.',
-  'Tip: the arrow keys route power between engines, weapons and shields; tap twice for all.',
-  'Tip: as a captain, Shift with A or D rolls the ship to bring other batteries to bear.',
-  'Tip: as a captain, V fires every weapon that bears at once.',
-  'Tip: G sends your wingmen or nearby ships after your target.',
-  'Tip: leaving the battle area starts a 10 second countdown.'
-];
 
 // The land Battlefront menus' look: glass panels with a light top line, spaced capital headings, outlined
 // buttons with a solid primary, toggle switches, filled sliders, slim stat bars and clean tables.
 export const MENU_CSS = `
 .ss-deploy { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; pointer-events: none; font: 600 12px ${FONT}; color: #eef3f8; background: radial-gradient(ellipse at center, rgba(2,4,8,.35), rgba(2,4,8,.7)); }
+.ss-replaced { background: none; } .ss-replaced > .ss-dep { display: none; }
+.ss-own { display: none; } .ss-replaced > .ss-own { display: block; position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: auto; }
 .ss-frame { pointer-events: auto; position: relative; display: flex; flex-direction: column; max-height: 94vh; padding: 20px 24px; box-sizing: border-box; color: #eef3f8; font-family: ${FONT}; background: linear-gradient(180deg, rgba(14,20,28,.94), rgba(6,10,16,.92)); border-top: 2px solid #eef3f8; box-shadow: 0 24px 60px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.06); scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.3) transparent; }
 .ss-frame.ss-dep { width: min(1180px, 96vw); }
 .ss-head { display: flex; align-items: baseline; justify-content: space-between; gap: 20px; padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid rgba(255,255,255,.1); }
@@ -109,7 +103,7 @@ const tag = (cls, html = '') => {
 export function buildDeploy(ss) {
   const d = (ss.deploy = tag('ss-deploy hidden'));
   d.innerHTML = `<div class="ss-frame ss-dep"><div class="ss-head"><div class="ss-title">Deploy</div><div class="ss-subt"></div></div>
-    <div class="ss-body"><div class="ss-mapbox"><canvas class="ss-map" width="440" height="440"></canvas><div class="ss-hint">Click one of your ships on the map, or pick a craft on the right</div></div>
+    <div class="ss-body"><div class="ss-mapbox"><canvas class="ss-map" width="440" height="440"></canvas><div class="ss-hint"></div></div>
     <div class="ss-side"><div class="ss-list"></div><div class="ss-info"></div><div class="ss-tip"></div></div></div>
     <div class="ss-bar2"><div class="ss-keys"></div><button class="ss-btn ss-retb hidden">Retreat</button><button class="ss-btn ss-setb">Settings</button><button class="ss-btn go ss-launch" disabled>Launch</button></div></div>`;
   document.body.appendChild(d);
@@ -120,6 +114,8 @@ export function buildDeploy(ss) {
     ret.classList.remove('hidden');
     ret.onclick = () => g.retreatClicked && g.retreatClicked();
   }
+  ss.titleEl = d.querySelector('.ss-title');
+  ss.hintEl = d.querySelector('.ss-hint');
   ss.listEl = d.querySelector('.ss-list');
   ss.subEl = d.querySelector('.ss-subt');
   ss.scoreEl = d.querySelector('.ss-keys');
@@ -129,7 +125,7 @@ export function buildDeploy(ss) {
   ss.launchBtn = d.querySelector('.ss-launch');
   ss.launchBtn.onclick = () => ss.launch();
   d.querySelector('.ss-setb').onclick = () => openSettings(ss);
-  ss.tipEl.textContent = TIPS[Math.floor(Math.random() * TIPS.length)];
+  ss.tipNumber = Math.floor(Math.random() * 1000);
   ss.listEl.addEventListener('click', e => {
     const it = e.target.closest('.ss-ship');
     const c = it && ss.cands[+it.dataset.i];
@@ -181,21 +177,32 @@ const statsOf = e => {
   return { hull: L.maxHealth || 0, shield: L.maxShield || 0, guns, speed: L.maxSpeed || 0 };
 };
 
+// A craft that can be bought (craftoffers.js): why it cannot be had now, else its price.
+const craftOf = offer => unitTypeOf(offer.type) || offer.type;
+const offerNote = (ss, offer) => ss.offers.refusal(offer) || (offer.price ? `${offer.price} points` : ss.screens.label('Free'));
+
 export function refreshDeploy(ss, all) {
   const tk = ss.tickets(),
     sd = ss.sides();
-  const conquest = !!(ss.director && ss.director.conquest);
-  ss.subEl.textContent = `${sd.ours.join(' + ')}${tk ? `  ·  ${tk.ours} ${conquest ? 'craft left' : 'tickets'}` : ''}`;
+  const { screens } = ss;
+  if (ss.screensDrawn !== screens.version) {
+    ss.screensDrawn = screens.version;
+    ss.listSig = '';
+    ss.titleEl.textContent = screens.label('Title');
+    ss.hintEl.textContent = screens.label('Map_Hint');
+    ss.tipEl.textContent = screens.tip(ss.tipNumber, 0);
+  }
+  ss.subEl.textContent = `${sd.ours.join(' + ')}${tk ? `  ·  ${screens.label('Amount', { amount: tk.ours })}` : ''}`;
   const ww = ss.waitWave && ss.director.waveIn(ss.game.human.team);
   ss.launchBtn.textContent = ss.waitWave ? `Next wave ${Math.ceil(ww || 0)}s` : 'Launch';
   const S = ss.score;
-  ss.scoreEl.textContent = `Press Enter or Launch  ·  score ${S.points}, ${S.kills} kills, ${S.assists} assists`;
+  ss.scoreEl.textContent = `${screens.label('Ready')}  ·  score ${S.points}${ss.offers.mine ? ` (${ss.offers.points} to spend)` : ''}, ${S.kills} kills, ${S.assists} assists`;
   drawMap(ss);
-  const sig = all.map(e => e.id + ':' + Math.round(ss.healthOf(e) * 20) + ':' + (ss.typeCount.get(e.type) || 0)).join(',') + '|' + (ss.pick ? ss.pick.id : '');
+  const sig = all.map(e => e.id + ':' + Math.round(ss.healthOf(e) * 20) + ':' + (ss.typeCount.get(e.type) || 0) + (e.isOffer ? ':' + ss.offers.refusal(e) : '')).join(',') + '|' + (ss.pick ? ss.pick.id : '');
   if (sig === ss.listSig) return;
   ss.listSig = sig;
   if (!all.length) {
-    ss.listEl.innerHTML = '<div class="ss-empty">None of your ships is ready.<br>More launch from your station and arrive by hyperspace - one will be ready soon.</div>';
+    ss.listEl.innerHTML = `<div class="ss-empty">${screens.label('Empty').split('\n').map(esc).join('<br>')}</div>`;
     ss.infoEl.innerHTML = '';
     ss.launchBtn.disabled = true;
     return;
@@ -207,9 +214,9 @@ export function refreshDeploy(ss, all) {
     html += `<div class="ss-label">${esc(label)}</div><div class="ss-ships">`;
     for (const [e, i] of list) {
       const L = leadOf(e),
-        icon = iconUrl(e.type.str('Icon_Name')) || iconUrl(L.type.str('Icon_Name')),
+        icon = iconUrl(e.type.str('Icon_Name')) || iconUrl((e.isOffer ? craftOf(e) : L.type).str('Icon_Name')),
         hp = ss.healthOf(e),
-        n = e.isSeat ? `${e.hardpoints.length} guns` : e.isHangar ? `${e.ready} craft ready` : e.isSquad ? (e.fighters.length > 1 ? `${e.fighters.length} craft` : `${ss.typeCount.get(e.type) || 1} ready`) : 'Captain';
+        n = e.isOffer ? offerNote(ss, e) : e.isSeat ? `${e.hardpoints.length} guns` : e.isHangar ? `${e.ready} craft ready` : e.isSquad ? (e.fighters.length > 1 ? `${e.fighters.length} craft` : `${ss.typeCount.get(e.type) || 1} ready`) : 'Captain';
       html += `<div class="ss-ship${e === ss.pick ? ' on' : ''}" data-i="${i}">${icon ? `<img src="${icon}">` : '<div class="ss-noimg"></div>'}<div class="ss-nm">${esc(e.name)}</div><div class="ss-tg">${esc(n)}</div><div class="ss-hb"><i style="width:${Math.round(hp * 100)}%;background:${hp < 0.3 ? FOE : '#eef3f8'}"></i></div></div>`;
     }
     html += '</div>';
@@ -219,6 +226,12 @@ export function refreshDeploy(ss, all) {
   const e = ss.pick;
   if (!e) {
     ss.infoEl.innerHTML = '';
+    return;
+  }
+  if (e.isOffer) {
+    const icon = iconUrl(e.type.str('Icon_Name')) || iconUrl(craftOf(e).str('Icon_Name'));
+    ss.infoEl.innerHTML = `${icon ? `<img src="${icon}">` : '<div class="ss-noimg"></div>'}<div style="flex:1;min-width:0"><div class="ss-iname">${esc(e.name)}</div><div class="ss-irole">${[e.kind, offerNote(ss, e), ...(e.notes || [])].map(esc).join(' · ')}</div><div class="ss-tip">${esc(e.text)}</div></div>`;
+    ss.launchBtn.disabled = !!ss.offers.refusal(e);
     return;
   }
   if (e.isHangar) {
@@ -356,7 +369,7 @@ const syncPage = (id, value) => {
   const el = document.getElementById(id);
   if (!el) return;
   if (el.type === 'checkbox') el.checked = !!value;
-  else el.value = value;
+  else el.value = el.dataset.kept = value;
 };
 
 export function openSettings(ss) {
@@ -458,7 +471,8 @@ export function showEnd(ss, won, next) {
     el = (ss.endEl = tag('ss-end')),
     mmss = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`,
     sd = ss.sides(),
-    tk = ss.tickets(),
+    counted = ss.screens.shows('Reinforcements'),
+    tk = counted ? ss.tickets() : null,
     acc = st.shots ? Math.min(100, Math.round((st.hits / st.shots) * 100)) : null,
     aw = [];
   if (S.kills >= 5) aw.push(['Ace', `${S.kills} kills in one battle`]);
@@ -470,7 +484,7 @@ export function showEnd(ss, won, next) {
   if (st.bestStreak >= 8) aw.push(['Unstoppable', `${st.bestStreak} kills in one life`]);
   if (st.fighters >= 10) aw.push(['Fighter screen', `${st.fighters} fighters and bombers downed`]);
   el.innerHTML = `<div class="ss-frame ss-endbox"><div class="ss-head"><div class="ss-title"></div><div class="ss-subt"></div></div>
-    <div class="ss-endbody"><div><div class="ss-label">${ss.director && ss.director.conquest ? 'Fleet strength' : 'Tickets'}</div><canvas width="440" height="200"></canvas><div class="ss-you"></div></div>
+    <div class="ss-endbody"><div><div class="ss-label"${counted ? '' : ' hidden'}>${esc(ss.screens.label('Reinforcements'))}</div><canvas width="440" height="200"${counted ? '' : ' style="display:none"'}></canvas><div class="ss-you"></div></div>
     <div><div class="ss-label">Top pilots and captains</div><table class="ss-tbl"></table><div class="ss-label" style="margin-top:12px">Awards</div><div class="ss-aw"></div></div></div>
     <div class="ss-bar2"><div class="ss-keys">Press A on a controller or Continue</div><button class="ss-btn go">Continue</button></div></div>`;
   const T = el.querySelector('.ss-title');

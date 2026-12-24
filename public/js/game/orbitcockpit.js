@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { db } from '../gamedata.js';
 import { SpaceShooter, FIGHTER } from './spaceshooter.js';
+import { controlRulesOf } from './controlrules.js';
 import { gunKind, isIonCannon, launcherKind } from './fighterguns.js';
 import { OrbitSelfAimedGuns, selfAimedGuns } from './orbitguns.js';
 
@@ -150,6 +151,8 @@ export class OrbitCockpit {
     this.oobAt = 0;
     this.help = true;
     this.passenger = false;
+    // (scenes of a mode are shown by the space battle)
+    this.scenes = { draw: () => false };
     this.kind = 'fighter';
     this.state = 'fly';
     this.pad = { active: false, focus: false };
@@ -237,7 +240,7 @@ export class OrbitCockpit {
           prim = !isMissile(proj),
           hardpoint = w.hp ? db.hardpoint(w.hp) : null,
           ion = prim && isIonCannon(hardpoint && { kind: hardpoint.str('Type').trim().toUpperCase() }, proj),
-          ownRate = ion && !!w.hp,
+          ownRate = ion && !!w.hp && !!this.control.Ion_Fire_Rate,
           cycle = Math.max(0.12, w.recharge + (w.pulses - 1) * (w.pulseDelay || 0)),
           shot = Object.create(w),
           range = hp ? w.range : Math.min(reach, proj.num('Projectile_Max_Flight_Distance', 600));
@@ -265,7 +268,7 @@ export class OrbitCockpit {
     for (const w of u.weapons || []) if (w && (isMissile(w.proj) || w === u.weapon)) make(w, null);
     // (a craft's only forward hardpoint gun is its weapon in the land battle, but not in its list of weapons)
     const mounted = [...(u.weapon?.hp ? [u.weapon] : []), ...(u.guns || [])].filter(gun => gun.proj),
-      selfAimed = selfAimedGuns(u, mounted.filter(gun => !isMissile(gun.proj)), guns.length > 0);
+      selfAimed = this.control.Self_Aimed_Guns ? selfAimedGuns(u, mounted.filter(gun => !isMissile(gun.proj)), guns.length > 0) : [];
     for (const gun of mounted) if (!selfAimed.includes(gun)) make(gun, gun.hp || true);
     this.selfAimed = selfAimed.length ? new OrbitSelfAimedGuns(this.shooter.world, u, selfAimed, (gun, target) => this.shootOwn(u, gun, target)) : null;
     this.gunChoice = null;
@@ -386,6 +389,18 @@ export class OrbitCockpit {
 
   drawFeed(context, width, height) {
     SpaceShooter.prototype.drawFeed.call(this, context, width, height, 1 - this.flight.orbitalLight);
+  }
+
+  get screens() {
+    return this.shooter.screens;
+  }
+
+  get controlRules() {
+    return controlRulesOf(this.shooter.world);
+  }
+
+  get control() {
+    return this.controlRules.values;
   }
 
   tickets() {
@@ -518,8 +533,15 @@ export class OrbitCockpit {
     }
   }
 
+  // (over land the guns always run on their charge, also in a mode where they overheat in space)
+  get gunsReady() {
+    const guns = this.armedGuns;
+    return (guns.length > 0 && guns.every(gun => gun.ownRate)) || this.energy >= this.shotCost;
+  }
+
   // The keys that switch weapons, for a craft with more than one kind of guns or launchers.
   get switchHint() {
+    if (!this.control.Weapon_Choice) return '';
     const several = (weapons, kindOf) => new Set(weapons.map(kindOf)).size > 1;
     return (several(this.guns, gunKind) ? 'Z switch guns, ' : '') + (several(this.gun2, launcherKind) ? 'N switch launcher, ' : '');
   }
@@ -594,7 +616,7 @@ export class OrbitCockpit {
       this.tone('empty');
       return;
     }
-    this.cm = CM.every;
+    this.cm = this.control.Countermeasure_Delay;
     let n = 0;
     for (const s of this.shooter.world.shots)
       if (s.target === this.v) {

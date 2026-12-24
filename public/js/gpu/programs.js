@@ -764,17 +764,18 @@ const particles = {
   params() {}
 };
 
-const basicCode = (map, instanced, opaque) =>
+const basicCode = (map, instanced, opaque, colors) =>
   PASS_WGSL +
   `
 struct Draw { model: mat4x4f, modelView: mat4x4f, diffuse: vec4f, uv0: vec4f, uv1: vec4f, uv2: vec4f }
 @group(1) @binding(0) var mapT: texture_2d<f32>;
 @group(1) @binding(1) var mapS: sampler;
 @group(2) @binding(0) var<uniform> D: Draw;
-struct VIn { @location(0) position: vec3f, ${map ? '@location(1) uv: vec2f,' : ''} ${instanced ? '@location(8) im0: vec4f, @location(9) im1: vec4f, @location(10) im2: vec4f, @location(11) im3: vec4f,' : ''} }
-struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f }
+struct VIn { @location(0) position: vec3f, ${map ? '@location(1) uv: vec2f,' : ''} ${colors ? '@location(2) color: vec4f,' : ''} ${instanced ? '@location(8) im0: vec4f, @location(9) im1: vec4f, @location(10) im2: vec4f, @location(11) im3: vec4f,' : ''} }
+struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f ${colors ? ', @location(1) color: vec4f' : ''} }
 @vertex fn vs(i: VIn) -> VOut {
   var o: VOut;
+  ${colors ? 'o.color = i.color;' : ''}
   ${map ? 'o.vUv = (mat3x3f(D.uv0.xyz, D.uv1.xyz, D.uv2.xyz) * vec3f(i.uv, 1.0)).xy;' : 'o.vUv = vec2f(0.0);'}
   var mv = vec4f(i.position, 1.0);
   ${instanced ? 'mv = mat4x4f(i.im0, i.im1, i.im2, i.im3) * mv;' : ''}
@@ -785,6 +786,7 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f }
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
   var c = D.diffuse;
   ${map ? 'c *= textureSample(mapT, mapS, v.vUv);' : ''}
+  ${colors ? 'c *= v.color;' : ''}
   ${opaque ? 'c.a = 1.0;' : ''}
   return c;
 }`;
@@ -793,7 +795,8 @@ const basic = {
   name: 'basic',
   match: m =>
     m.isMeshBasicMaterial &&
-    !m.vertexColors &&
+    // (the rooms inside ships have a program of their own, programs-space.js)
+    !m.userData.compartment &&
     !m.alphaMap &&
     !m.envMap &&
     !m.lightMap &&
@@ -801,15 +804,10 @@ const basic = {
     !m.specularMap &&
     !m.alphaTest &&
     !m.wireframe,
-  key: (m, instanced) => 'basic|' + (m.map ? 'M' : '') + (instanced ? 'I' : '') + (basicOpaque(m) ? 'O' : ''),
-  code: (m, instanced) => basicCode(!!m.map, instanced, basicOpaque(m)),
+  key: (m, instanced) => 'basic|' + (m.map ? 'M' : '') + (instanced ? 'I' : '') + (basicOpaque(m) ? 'O' : '') + (m.vertexColors ? 'C' : ''),
+  code: (m, instanced) => basicCode(!!m.map, instanced, basicOpaque(m), m.vertexColors),
   attributes: (m, instanced) => ({
-    vertex: m.map
-      ? [
-          ['position', 3, 0],
-          ['uv', 2, 1]
-        ]
-      : [['position', 3, 0]],
+    vertex: [['position', 3, 0], ...(m.map ? [['uv', 2, 1]] : []), ...(m.vertexColors ? [['color', 4, 2]] : [])],
     instance: instanced ? [['instanceMatrix', 16, 8]] : []
   }),
   layout: texBinding(0),

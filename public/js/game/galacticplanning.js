@@ -1,4 +1,5 @@
 import { loadTerrainEffectiveness } from './landtables.js';
+import { baseOf, isMade } from './madetypes.js';
 import { typesPresent } from './evaluatetypelist.js';
 import { simRandom } from './simrandom.js';
 import { db, isCategoryList } from '../gamedata.js';
@@ -120,7 +121,8 @@ function baseLevels(type) {
   return out;
 }
 function fits(type, spec) {
-  return !spec.excluded.includes(type) && (spec.types ? spec.types.includes(type) : spec.cats.some(c => strategicCategories(type).has(c)));
+  const base = baseOf(type);
+  return !spec.excluded.includes(base) && (spec.types ? spec.types.includes(base) : spec.cats.some(c => strategicCategories(type).has(c)));
 }
 const lineFits = new WeakMap(),
   producible = new WeakMap();
@@ -521,8 +523,10 @@ export class GalacticPlanning {
     } finally {
       this.vm.free(defaults.env);
     }
+    // plans ask for the types of the XML; a variant is built when a script answers with it (orderedType)
     for (const type of db.types.values())
       if (
+        !isMade(type) &&
         strategicProductionKind(type) &&
         (['company', 'starship', 'squadron', 'ground structure', 'orbital structure', 'station'].includes(forceKind(type)) ||
           type.num('Build_Advances_Tech_Level', 0) > 0) &&
@@ -1010,7 +1014,8 @@ export class GalacticPlanning {
       });
     const factor = (e, category) => {
       const weights = table.get(category);
-      if (weights.types.has(e.type)) return weights.types.get(e.type);
+      const base = baseOf(e.type);
+      if (weights.types.has(base)) return weights.types.get(base);
       let n = 0,
         sum = 0,
         one = false;
@@ -1724,6 +1729,11 @@ export class GalacticPlanning {
       this.game.battles?.engage(target.index, owner, former, 'land', { records: force.units });
     return this.block({ k: 'engage', force, p: target, former, owner });
   }
+  orderedType(planet, type) {
+    const other = this.game.story?.mods?.ordered(planet, planet.owner, type) ?? type;
+    const usable = other !== type && baseOf(other) === baseOf(type) && !aiProductionBlock(this.game.galaxy, planet.index, planet.owner, other);
+    return usable ? other : type;
+  }
   dispatch() {
     const g = this.game.galaxy,
       now = g.time;
@@ -1755,7 +1765,7 @@ export class GalacticPlanning {
           }
         }
         if (!best) continue;
-        const q = queueAIProduction(g, p.index, p.owner, best.type, best.inst.ai.adjustment);
+        const q = queueAIProduction(g, p.index, p.owner, this.orderedType(p, best.type), best.inst.ai.adjustment);
         if (!q) continue;
         best.queue = q;
         this.queueJobs.set(q, best);

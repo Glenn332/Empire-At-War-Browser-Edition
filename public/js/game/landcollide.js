@@ -154,7 +154,10 @@ function gather(W) {
     b.path = u.path;
     b.side = u.side;
     b.v = u.v || 0;
-    b.max = u.rooted || u.suspended || u.stunUntil > W.time ? 0 : (u.squad.formSpeed ? Math.min(u.speed, u.squad.formSpeed.v) : u.speed) * W.paceOf(u);
+    b.max =
+      u.rooted || u.suspended || u.stunUntil > W.time
+        ? 0
+        : (u.squad.formSpeed ? Math.min(u.speed, u.squad.formSpeed.v) : u.speed) * W.paceOf(u);
     b.min = b.max * Math.min(1, (u.minFrac ??= u.type.num('Min_Speed', 0) / (u.type.num('Max_Speed', 0) || 1)));
     b.moving = b.path.length > 0 && b.max > 0;
     b.need = u.need || 2;
@@ -923,7 +926,7 @@ function roundFrom(W, c, s, m, near, flags, T, mode) {
     if (t >= 0) L = t + rm;
   }
   if (mode === 3) L += 40;
-  const linked = o => W.colls.some(k => k.kind !== 'ss' && ((k.a === s && k.b === o) || (k.b === s && k.a === o)));
+  const linked = o => W.colls.some(k => k.kind !== 'ss' && k.kind !== 'foot' && ((k.a === s && k.b === o) || (k.b === s && k.a === o)));
   const grow = Math.min(s.hx, s.hy) + 0.5,
     extra = Math.max(0, s.expand);
   const at = { s: Math.max(c.cursor || 0, L + 2), ring: null };
@@ -1322,6 +1325,120 @@ function classifyMS(W, c, bodies, T) {
   c.state = MS.LATER;
 }
 
+// Two parties on foot that will meet, or null. Standing soldiers are stepped round, and so is a squad that comes the
+// other way or crosses. Of two that head the same way the rear one slows down behind the other.
+const STEP_MOVING = 1,
+  STEP_STANDING = 2;
+function meetOnFoot(a, b, T) {
+  const meeting = { kind: 'foot', a, b, standing: !b.moving, step: 0, ahead: null, rear: null };
+  if (!b.moving) {
+    if (runsInto(a, b, a.max * Math.max(T, a.mpi)) < 0) return null;
+    meeting.step = STEP_STANDING;
+    return meeting;
+  }
+  if (!willMeet(a, b, T)) return null;
+  const linked = a.form && a.form === b.form,
+    sameWay = linked ? !passesThrough(a, b) : relation(a, b) >= 0x10;
+  if (!sameWay) {
+    meeting.step = STEP_MOVING;
+    return meeting;
+  }
+  const aLeads = aheadOf(a, b) < aheadOf(b, a);
+  meeting.ahead = aLeads ? a : b;
+  meeting.rear = aLeads ? b : a;
+  return meeting;
+}
+
+// How far the other one is in front of this one, along this one's own heading.
+function aheadOf(body, other) {
+  return cosH(body) * (other.x - body.x) + sinH(body) * (other.y - body.y);
+}
+
+// In one formation, a squad that stands behind the other but has its place in front of it passes through.
+function passesThrough(a, b) {
+  if (!a.path.length || !b.path.length) return false;
+  const goalA = a.path[a.path.length - 1],
+    goalB = b.path[b.path.length - 1],
+    lead = cosH(a) * (goalA.x - goalB.x) + sinH(a) * (goalA.y - goalB.y);
+  return lead > 0 ? aheadOf(b, a) < -0.001 : lead < 0 && aheadOf(a, b) < -0.001;
+}
+
+// Keeps a meeting on foot up to date. False once the two are past each other or no longer meet.
+function tickOnFoot(c, look, T) {
+  const { a, b } = c;
+  if (!a.moving) return false;
+  const again = look && c.step !== STEP_MOVING;
+  if (again || c.standing === b.moving) {
+    const now = meetOnFoot(a, b, T);
+    if (!now) return false;
+    Object.assign(c, now);
+  }
+  if (!c.standing) {
+    const past = -1.3 * (radius(a) + radius(b));
+    if (aheadOf(a, b) < past || aheadOf(b, a) < past) return false;
+  }
+  if (c.rear) c.rear.cap = Math.min(c.rear.cap, laneSpeed(c.rear, c.ahead, T));
+  return true;
+}
+
+function noteWhoToStepRound(W) {
+  for (const c of W.colls) {
+    if (c.kind !== 'foot' || !c.step) continue;
+    if (c.a.q) c.a.q.box.meets.push({ who: c.b, weight: c.step });
+    if (c.b.q && c.b.moving) c.b.q.box.meets.push({ who: c.a, weight: c.step });
+  }
+}
+
+const softRadius = u => (u.fp ??= u.type.num('Custom_Soft_Footprint_Radius', 0) || 3);
+// how far ahead the ground has to be open for a step aside
+const STEP_ROOM = 25;
+
+// The step aside that takes a soldier round everyone his squad meets, or null. (cx, cy) is his course and pace the
+// share of his full speed he walks at.
+export function stepRound(W, u, meets, cx, cy, pace) {
+  const need = (u.need & ~3) | 1,
+    open = (dx, dy) => W.clear(u.x, u.y, u.x + dx * STEP_ROOM, u.y + dy * STEP_ROOM, need);
+  let steps = null,
+    lead = null;
+  for (const { who, weight } of meets) {
+    if (Math.hypot(who.x - u.x, who.y - u.y) > who.r + STEP_ROOM) continue;
+    const step = { x: 0, y: 0, weight };
+    if (who.q) {
+      for (const other of who.q.members) if (!other.dead && !other.inside) addStep(W, u, other, cx, cy, need, step);
+    } else addStep(W, u, who.u, cx, cy, need, step);
+    const size = Math.hypot(step.x, step.y);
+    if (!size || !open(step.x / size, step.y / size)) continue;
+    step.x *= pace;
+    step.y *= pace;
+    if (!open(cx + step.x, cy + step.y)) continue;
+    (steps ||= []).push(step);
+    if (!lead || weight > lead.weight || (weight === lead.weight && Math.hypot(step.x, step.y) > Math.hypot(lead.x, lead.y))) lead = step;
+  }
+  if (!lead) return null;
+  let x = 0,
+    y = 0;
+  // a step that goes against the leading one is left out
+  for (const step of steps)
+    if (step === lead || step.x * lead.x + step.y * lead.y >= -0.5) {
+      x += step.x;
+      y += step.y;
+    }
+  return { x, y };
+}
+
+function addStep(W, u, other, cx, cy, need, step) {
+  const dx = other.x - u.x,
+    dy = other.y - u.y,
+    reach = 1.3 * (softRadius(u) + softRadius(other)),
+    near = 1 - Math.hypot(dx, dy) / reach;
+  if (!(near > 0)) return;
+  const onRight = cx * dy - cy * dx < 0,
+    beside = side => W.clear(other.x, other.y, other.x - cy * side * reach, other.y + cx * side * reach, need);
+  const side = onRight && beside(1) ? 1 : beside(-1) ? -1 : 0;
+  step.x -= cy * side * near;
+  step.y += cx * side * near;
+}
+
 function overlapCoef(a, b) {
   const dx = b.x - a.x,
     dy = b.y - a.y,
@@ -1573,7 +1690,10 @@ export function tickCollisions(W) {
   if (!(W.dynUsed >= 0) || W.cframe % Math.max(1, db.constants.num('DynamicLandQuotaResetInterval', 5)) === 0) W.dynUsed = 0;
   for (const b of W.ccBodies || []) {
     if (b.u) b.u.ccCap = Infinity;
-    else b.q.ccCap = Infinity;
+    else {
+      b.q.ccCap = Infinity;
+      if (b.q.box) b.q.box.meets.length = 0;
+    }
   }
   const bodies = (W.ccBodies = gather(W));
   if (!W.colls) W.colls = [];
@@ -1618,6 +1738,8 @@ export function tickCollisions(W) {
           if (c.state === MM.RESOLVED) continue;
         }
       }
+    } else if (c.kind === 'foot') {
+      if (!tickOnFoot(c, look, T)) continue;
     } else if (c.kind === 'ss') {
       tickStopped(W, c, bodies);
       if (c.state === SS.DONE || c.state === SS.GONE) continue;
@@ -1674,7 +1796,7 @@ export function tickCollisions(W) {
             c = { kind: 'ss', a, b, state: SS.START, clock: W.time + 1, mover: null, spot: null };
             tickStopped(W, c, bodies);
             if (c.state === SS.DONE || c.state === SS.GONE) c = null;
-          } else if (a.cls <= 6 && b.cls <= 6 && !b.fixed) continue;
+          } else if (a.cls <= 6 && b.cls <= 6 && !b.fixed) c = meetOnFoot(a, b, T);
           else if (b.moving) {
             const crushEither = crushes(W, a, b) || crushes(W, b, a);
             if (willMeet(a, b, T + (crushEither ? 1.5 : 0))) {
@@ -1707,6 +1829,7 @@ export function tickCollisions(W) {
       if (!(Math.cos(M.h) * (S.x - M.x) + Math.sin(M.h) * (S.y - M.y) < -0.001)) M.cap = 0;
     }
   }
+  noteWhoToStepRound(W);
   for (const b of bodies) {
     if (b.u) b.u.ccCap = b.cap;
     else b.q.ccCap = b.cap;
