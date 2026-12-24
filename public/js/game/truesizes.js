@@ -74,7 +74,8 @@ export class TrueSizes {
       data = file && getModelData(file);
     if (!data) return 0;
     const { box } = buildModel(data, { headless: true }),
-      scale = type.behaviors().has('FIGHTER_LOCOMOTOR') ? this.craftScale(type, file, box) : this.shipScale(type, box);
+      isCraft = type.behaviors().has('FIGHTER_LOCOMOTOR') && !this.lengths.has(type.name.toUpperCase()),
+      scale = isCraft ? this.craftScale(type, file, box) : this.shipScale(type, box);
     this.scales.set(type, scale);
     return scale;
   }

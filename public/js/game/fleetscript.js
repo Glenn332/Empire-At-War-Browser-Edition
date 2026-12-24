@@ -179,7 +179,7 @@ export function fleetObject(scripts) {
         place = placeOf(where),
         given = options && typeof options === 'object' ? options : {};
       if (!wanted) throw new Error('Fleet.Bring_In: there is no such type');
-      const unit = world.spawn(wanted, owner, place.x, place.y, asNumber(given.Facing) * DEGREES, { scriptOrders: true, flightSize: given.Craft > 0 ? Math.round(given.Craft) : undefined });
+      const unit = world.spawn(wanted, owner, place.x, place.y, asNumber(given.Facing) * DEGREES, { scriptOrders: true, asShip: given.As_Ship === true, flightSize: given.Craft > 0 ? Math.round(given.Craft) : undefined });
       if (!unit) return undefined;
       // (the loss of a station decides nothing unless the script says so)
       if (owner.team.station === unit) owner.team.station = null;
@@ -284,6 +284,8 @@ export function fleetObject(scripts) {
         found = shipOf(ship).hardpoints.filter(({ kind }) => String(kind || '').toUpperCase().includes(wanted));
       return { Working: found.filter(({ alive }) => alive).length, All: found.length };
     },
+    // what the faction of a player can field in space in the game that runs
+    Get_Roster: player => directed().rosterOf(playerOf(player)),
     // the craft of one type in a squadron, 1 for a ship
     Get_Size: type => {
       const known = typeOf(type);

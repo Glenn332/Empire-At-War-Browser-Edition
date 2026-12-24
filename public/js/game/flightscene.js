@@ -285,7 +285,8 @@ export class FlightScenes {
       unit = scene.subject || (Number.isInteger(scene.at?.unit) ? unitById(shooter.game, scene.at.unit) : scene.at ? null : shooter.biggest(true));
     shooter.r.sceneShip = unit;
     if (unit && !unit.dead) return { x: unit.x, y: unit.y, z: unit.z || 0, size: Math.max(120, unit.hitRadius || 0) };
-    return this.look.last || (scene.at && { x: scene.at.x, y: scene.at.y, z: scene.at.z || 0, size: (scene.size || USUAL_PLACE) / 2 });
+    // (a joined page may not have the ship yet)
+    return this.look.last || (Number.isFinite(scene.at?.x) ? { x: scene.at.x, y: scene.at.y, z: scene.at.z || 0, size: (scene.size || USUAL_PLACE) / 2 } : null);
   }
 
   // The shot of the scene, or a slow turn round its subject.

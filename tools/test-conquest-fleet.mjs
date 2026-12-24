@@ -48,6 +48,19 @@ function makeWorld() {
 }
 
 const world = makeWorld();
+
+// ---- a ship that a mod flies the way it flies fighters, brought in as a ship ----
+{
+  const battle = makeWorld(),
+    player = battle.addPlayer(new Player(0, battle.addTeam(new Team(0, 'Rebel')), { credits: 0 })),
+    corvette = Object.create(db.type('Corellian_Corvette'));
+  corvette.behaviors = () => new Set(['FIGHTER_LOCOMOTOR', 'SELECTABLE']);
+  assert.ok(battle.spawn(corvette, player, 0, 0).isSquad);
+  const ship = battle.spawn(corvette, player, 0, 0, 0, { scriptOrders: true, asShip: true });
+  assert.deepEqual([!!ship.isSquad, ship.isFighter, ship.isMobile, ship.asShip, ship.scriptOrders], [false, false, true, true, true]);
+  assert.ok(battle.spawn(types[0], player, 0, 0, 0, { asShip: true }).isSquad, 'a squadron stays one');
+}
+
 rules.setLimit('Frigate', 0);
 rules.setLimit('Capital', 0);
 const sides = ['Rebel', 'Empire'].map((faction, index) => {

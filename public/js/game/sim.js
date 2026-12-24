@@ -858,7 +858,7 @@ export function isFighterFlight(type) {
 }
 
 export class Unit {
-  constructor(world, type, player, x, y, heading, unitEra = null) {
+  constructor(world, type, player, x, y, heading, unitEra = null, asShip = false) {
     this.world = world;
     this.id = nextId++;
     this.type = type;
@@ -876,8 +876,10 @@ export class Unit {
     this.selected = false;
     const beh = type.behaviors();
     this.revealsFiring = beh.has('REVEAL');
-    this.isFighter = beh.has('FIGHTER_LOCOMOTOR');
-    this.isMobile = this.isFighter || beh.has('SIMPLE_SPACE_LOCOMOTOR') || beh.has('STARSHIP_LOCOMOTOR');
+    // (a script can bring in as a ship what a mod flies the way it flies fighters, as some do with corvettes)
+    this.asShip = asShip;
+    this.isFighter = beh.has('FIGHTER_LOCOMOTOR') && !asShip;
+    this.isMobile = this.isFighter || asShip || beh.has('SIMPLE_SPACE_LOCOMOTOR') || beh.has('STARSHIP_LOCOMOTOR');
     this.isPad = isBuildPadType(type, beh);
     this.isStation = type.tag.toLowerCase() === 'starbase';
     if (beh.has('BUZZ_DROIDS')) {
@@ -2603,8 +2605,9 @@ export class World {
       return last;
     }
     let e;
-    type = createdTeam(type) || type;
-    if (isSquadronType(type) || type.behaviors().has('FIGHTER_LOCOMOTOR')) {
+    const asShip = !!opts.asShip && !isSquadronType(type) && type.behaviors().has('FIGHTER_LOCOMOTOR');
+    if (!asShip) type = createdTeam(type) || type;
+    if (isSquadronType(type) || (type.behaviors().has('FIGHTER_LOCOMOTOR') && !asShip)) {
       // Only launches from object scripts are automatic. Fleet and editor placement stay available.
       if (!this.carrierFighters && this.scripts?.current?.e) return null;
       const limit = Math.min(opts.flightSize ?? Infinity, this.conquestFleet?.room(player.team) ?? Infinity);
@@ -2615,7 +2618,7 @@ export class World {
       this.squads.push(e);
       if (isSquadronType(type) && bonusSourceDefs(type, SPACE).length) this.bonusSource(type, player, e);
     } else {
-      e = new Unit(this, type, player, x, y, heading, opts.unitEra);
+      e = new Unit(this, type, player, x, y, heading, opts.unitEra, asShip);
       e.scriptOrders = !!opts.scriptOrders;
       this.units.push(e);
       if (bonusSourceDefs(type, SPACE).length) this.bonusSource(type, player, e);

@@ -576,7 +576,7 @@ export class SpaceNet {
       y: en.y,
       heading: en.heading || 0,
       fighters: en.isSquad ? en.fighters.map(f => f.id) : null,
-      flight: en.isSquad && this.world.conquestFleet ? { firstMember: en.fighters[0]?.member, flightSize: en.fighters.length } : en.scriptOrders ? { scriptOrders: true } : undefined
+      flight: en.isSquad && this.world.conquestFleet ? { firstMember: en.fighters[0]?.member, flightSize: en.fighters.length } : en.scriptOrders ? { scriptOrders: true, asShip: en.asShip } : undefined
     };
   }
 

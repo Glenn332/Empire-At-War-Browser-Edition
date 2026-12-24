@@ -4986,7 +4986,7 @@ export class SpaceShooter {
     this.padStep(real);
     this.ov.frame(real);
     if (this.state === 'over') return;
-    this.capitalBays.update();
+    this.capitalBays.update(this.controlRules.allows('Ship_Hangar'));
     if (!g.over && !g.endScreen && !g.paused) {
       this.director.step(real);
       this.offers.step();
@@ -5624,6 +5624,8 @@ export class SpaceShooter {
       this.scaled(g, this.r.width, this.r.height, w => this.ov.drawPull(g, w));
       return true;
     }
+    // (a deploy screen of a mod's own shows the battle behind it, without the marks of a strategy game)
+    if (this.state === 'deploy' && this.deployScreen?.runs) return true;
     if (this.state !== 'fly' && this.state !== 'dead') return false;
     const W = this.r.width,
       H = this.r.height;

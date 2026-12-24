@@ -6,6 +6,7 @@ import { reserveCombatants, skirmishWinner } from './battlefrontresolve.js';
 import { controlRulesOf } from './controlrules.js';
 import { fitCraft } from './craftfit.js';
 import { NO_RULES } from './forcerules.js';
+import { rosterOf } from './fleetroster.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const PACE = { speed: 0.6, turn: 0.55, lift: 0.6, roll: 0.5, pilot: 0.72 };
@@ -32,7 +33,7 @@ const POOLS = [
 ];
 let BASES = null;
 // A fighter or bomber (or a squadron of them): the craft the director keeps at the quota and the player flies.
-const craftType = t => {
+export const craftType = t => {
   const m = unitTypeOf(t);
   if (!m || !m.behaviors().has('FIGHTER_LOCOMOTOR')) return false;
   const c = sizeClass(m);
@@ -44,8 +45,8 @@ const fightersIn = t => {
   if (isSquadronType(t)) return Math.max(1, t.list('Squadron_Units').length);
   return t.behaviors().has('FIGHTER_LOCOMOTOR') ? 1 : 0;
 };
-const basesOf = () => (BASES ||= [...db.types.values()].filter(t => t.tag.toLowerCase() === 'starbase'));
-const shipType = t => {
+export const basesOf = () => (BASES ||= [...db.types.values()].filter(t => t.tag.toLowerCase() === 'starbase'));
+export const shipType = t => {
   if (isSquadronType(t) || isCompanyType(t) || isUpgradeType(t) || t.bool('Is_Named_Hero')) return false;
   const c = t.categories ? t.categories() : null;
   if (c && (c.has('SPACEHERO') || c.has('HERO'))) return false;
@@ -334,6 +335,11 @@ export class SpaceDirector {
     this.started.set(team, Math.max(this.started.get(team) ?? 0, amount));
     const side = this.sides?.get(team);
     if (side) side.tickets = this.granted.get(team);
+  }
+
+  // What the faction of a player can field in the game that runs, for the script of a mode.
+  rosterOf(player) {
+    return rosterOf(player);
   }
 
   orderCraft(team, types) {

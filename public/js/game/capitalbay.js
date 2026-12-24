@@ -255,7 +255,12 @@ export class CapitalBays {
     this.next = 0;
   }
 
-  update() {
+  // The ships have bays where players can land in them (Ship_Hangar); a mode without it keeps the hulls as they are.
+  update(areOpen = true) {
+    if (!areOpen) {
+      if (this.fitted.size) this.dispose();
+      return;
+    }
     const world = this.game.world;
     containmentMaterial.uniforms.time.value = world.time;
     if (world.time < this.next) return;
