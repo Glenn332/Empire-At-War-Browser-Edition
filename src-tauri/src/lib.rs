@@ -20,6 +20,8 @@ mod update;
 #[path = "mobile/update.rs"]
 mod update;
 mod vfs;
+#[cfg(desktop)]
+mod weblinks;
 
 use fonts::NativeFonts;
 use setup::{Settings, Source};
@@ -108,7 +110,8 @@ fn workshop_names(ids: &[String], fresh: bool) -> serde_json::Map<String, serde_
         .cloned()
         .collect();
     if !ask.is_empty() {
-        for (id, t) in steam::workshop_titles(&ask, &setup::data_dir().join("workshop-titles.json"), fresh)
+        for (id, t) in
+            steam::workshop_titles(&ask, &setup::data_dir().join("workshop-titles.json"), fresh)
         {
             if ask.contains(&id) {
                 names.insert(id, t.into());
@@ -1153,11 +1156,16 @@ pub fn run() {
         })
         .setup(move |app| {
             audio::name_sessions("Empire at War Browser Edition");
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse()?))
+            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse()?))
                 .title("Empire at War Browser Edition")
                 .inner_size(1600.0, 900.0)
-                .additional_browser_args(flags.trim())
-                .build()?;
+                .additional_browser_args(flags.trim());
+            #[cfg(desktop)]
+            let window = window.on_new_window(|url, _| {
+                weblinks::open_in_browser(&url);
+                tauri::webview::NewWindowResponse::Deny
+            });
+            window.build()?;
             #[cfg(windows)]
             if let Some(Ok(h)) = app.get_webview_window("main").map(|w| w.hwnd()) {
                 let handle = app.handle().clone();
@@ -1247,7 +1255,10 @@ mod local_path_tests {
         let roots = vec![canonical(&root).unwrap()];
         assert!(inside_roots(&root.join("Data"), &roots));
         assert!(!inside_roots(&sibling, &roots));
-        assert!(!inside_roots(&root.join("..").join("Mods avec espaces-other"), &roots));
+        assert!(!inside_roots(
+            &root.join("..").join("Mods avec espaces-other"),
+            &roots
+        ));
         assert!(!inside_roots(&root.join("missing"), &roots));
         #[cfg(unix)]
         {

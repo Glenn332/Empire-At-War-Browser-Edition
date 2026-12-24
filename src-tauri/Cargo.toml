@@ -29,6 +29,7 @@ tauri-plugin-updater = "2"
 tauri-plugin-single-instance = "2"
 rfd = "0.15"
 discord-rich-presence = "1.1.0"
+open = { version = "5", features = ["shellexecute-on-windows"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
