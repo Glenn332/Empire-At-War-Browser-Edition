@@ -682,6 +682,87 @@ function stop(world, u, st) {
   sound(world, u, def.sfxOff);
 }
 
+const r3 = v => Math.round(v * 1000) / 1000;
+// How far a superlaser or a charged blast has got (see superLaserStep and BLAST in tickAbilities).
+const SAVED_PROGRESS = ['fired', 'phase', 'clipStart', 'fireStart', 'fireLeft'];
+
+// A space unit's abilities as a save keeps them. `ref` names another unit in the save. Everything after `auto` is
+// missing from older saves.
+export function saveAbilities(unit, ref) {
+  const out = [];
+  for (const st of unit.abilities) {
+    const def = st.def,
+      o = { kind: def.kind, active: !!st.active, cooldown: r3(Math.max(0, st.cooldown || 0)) };
+    if (def.autofire) o.auto = !!st.auto;
+    if (st.active) {
+      const data = st.data || {},
+        target = data.target;
+      o.t = r3(data.t || 0);
+      if (def.duration > 0 && Number.isFinite(def.duration)) o.left = r3(st.timer);
+      if (def.target === 'unit') {
+        const id = ref(target);
+        if (id) o.target = id;
+        if (data.hp && data.hpOf === target) o.hp = target.hardpoints.indexOf(data.hp);
+      } else if (def.target === 'point' && target) o.at = [r3(target.x), r3(target.y)];
+      for (const k of SAVED_PROGRESS) if (data[k] !== undefined) o[k] = typeof data[k] === 'number' ? r3(data[k]) : data[k];
+    } else {
+      if (o.cooldown > 0 && st.span) o.span = r3(st.span);
+      // an ability that starts by itself and was switched off stays off after the load
+      if (def.byDefault && !st.pend) o.off = 1;
+    }
+    if (o.active || o.cooldown > 0 || o.auto !== undefined || o.off) out.push(o);
+  }
+  return out;
+}
+
+// Puts saved abilities back on a unit or on every fighter of a squadron. An active one goes on from where it was: no
+// sound, no second shot, no fresh duration. `get` finds the unit saveAbilities named.
+export function resumeAbilities(world, e, saved, get) {
+  for (const u of members(e)) {
+    for (const a of saved) {
+      const st = u.abilities.find(s => s.def.kind === a.kind);
+      if (!st) continue;
+      const def = st.def;
+      if (a.auto !== undefined) st.auto = a.auto;
+      // (older saves do not say how long a timed ability had left, so there it comes back ready to use, as one of a mode's
+      // own always does: what it had going, see pilotabilities.js, is not in the save)
+      if (a.active && !def.skill && (def.toggle || (def.duration > 0 && a.t !== undefined))) resume(u, st, a, get);
+      else {
+        st.cooldown = a.cooldown;
+        if (a.span) st.span = a.span;
+        if (a.off || a.cooldown > 0) st.pend = false;
+      }
+    }
+    refreshMods(u);
+  }
+}
+
+function resume(u, st, a, get) {
+  const def = st.def,
+    kind = def.kind,
+    target = def.target === 'unit' ? get(a.target) : a.at ? { x: a.at[0], y: a.at[1] } : null;
+  st.pend = false;
+  if (def.target !== 'none' && (!target || target.dead)) return recharge(u, st);
+  st.active = true;
+  st.timer = a.left ?? def.duration;
+  st.data = { target, t: a.t || 0 };
+  for (const k of SAVED_PROGRESS) if (a[k] !== undefined) st.data[k] = a[k];
+  if (a.hp !== undefined) {
+    st.data.hpOf = target;
+    st.data.hp = target.hardpoints[a.hp] || null;
+  }
+  if ((kind === 'ENERGY_WEAPON' || kind === 'LEECH_SHIELDS' || kind === 'SUPER_LASER') && !u.squad && !u.target) u.target = target;
+  if (kind === 'SWAP_WEAPONS') swapWeapon(u);
+  if (kind === 'SPOILER_LOCK' && u.playAnim('DEPLOY')) u.anim.time = u.anim.anim.duration;
+  if (kind === 'SUPER_LASER' && a.clipStart !== undefined && u.playAnim('ATTACK', { index: superLaserClipIndex(def.spec) }))
+    u.anim.time = Math.min(u.anim.anim.duration, st.data.t - a.clipStart);
+}
+
+// Shows the owner effects of abilities that are already on (after a load, once what the player sees is known).
+export function showActiveAbilities(world, u) {
+  for (const st of u.abilities) if (st.active) showOwnerParticle(world, u, st);
+}
+
 export const inRange = (u, t, r) => (t.x - u.x) ** 2 + (t.y - u.y) ** 2 <= (r + (u.hitRadius || 0) + (t.hitRadius || 0)) ** 2;
 
 export function tickAbilities(world, u, dt) {
@@ -954,14 +1035,16 @@ function facesLaserTarget(spec) {
   return spec && /^(yes|true|1)$/i.test(spec.val('Face_Target').trim());
 }
 
+const superLaserClipIndex = spec => (spec ? spec.num('Attack_Anim_Sub_Index', 0) : 0);
+
 function startSuperLaserClip(unit, spec, data) {
   data.clipStart = data.t;
-  unit.playAnim?.('ATTACK', { index: spec ? spec.num('Attack_Anim_Sub_Index', 0) : 0 });
+  unit.playAnim?.('ATTACK', { index: superLaserClipIndex(spec) });
 }
 
 // Fire_Frame counts frames of the ATTACK clip; with no such clip the laser fires at once.
 function superLaserFireFrameReached(unit, spec, clipTime) {
-  const clip = getALA(animName(unit.type.str('Space_Model_Name'), 'ATTACK', spec ? spec.num('Attack_Anim_Sub_Index', 0) : 0));
+  const clip = getALA(animName(unit.type.str('Space_Model_Name'), 'ATTACK', superLaserClipIndex(spec)));
   if (!clip) return true;
   return clipTime >= clip.duration || clipTime * clip.fps + 1e-8 >= (spec ? spec.num('Fire_Frame', 0) : 0);
 }

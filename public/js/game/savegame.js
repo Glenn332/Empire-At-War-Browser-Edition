@@ -1,7 +1,7 @@
 import { matchesSnapshot } from './matchdata.js';
 import { db } from '../gamedata.js';
 import { buildListFor, spaceHealthMultiplier } from './sim.js';
-import { useAbility, refreshMods } from './abilities.js';
+import { saveAbilities, resumeAbilities, showActiveAbilities } from './abilities.js';
 import { BUILD } from '../build.js';
 import { expansion } from '../edition.js';
 import { contentNow } from '../content.js';
@@ -171,15 +171,8 @@ function spaceSnapshot(game, name) {
     }
     return out;
   };
-  const abilities = u =>
-    u.abilities
-      .map(a => ({
-        kind: a.def.kind,
-        active: !!a.active,
-        cooldown: r1(Math.max(0, a.cooldown || 0)),
-        ...(a.def.autofire ? { auto: !!a.auto } : {})
-      }))
-      .filter(a => a.active || a.cooldown > 0 || a.auto !== undefined);
+  const thingRef = u => (u.squad ? (r => (r ? r + '.' + u.squad.fighters.indexOf(u) : null))(ref(u.squad)) : ref(u));
+  const abilities = u => saveAbilities(u, t => (t ? thingRef(t) : null));
   const queues = u =>
     [...u.buildQueues]
       .map(([key, q]) => [key, q.map(it => ({ type: it.type.name, total: it.total, left: r1(it.left), player: it.player.id }))])
@@ -290,6 +283,8 @@ function spaceSnapshot(game, name) {
       if (u.padOwner) o.owner = u.padOwner.id;
       if (u.capture && (u.capture.progress > 0 || u.capture.by))
         o.cap = { progress: r1(u.capture.progress), by: u.capture.by ? u.capture.by.id : -1 };
+      const ab = abilities(u);
+      if (ab.length) o.ab = ab;
       const q = queues(u);
       if (q.length) o.q = q;
       if (u.everSeenBy) o.seen = u.everSeenBy;
@@ -299,7 +294,6 @@ function spaceSnapshot(game, name) {
   for (const idx of w.mapGone || []) map[idx] = { dead: true };
   const setup = game.setup;
   const campaign = setup.campaign && game.campaignBook ? spaceCampaign(game, ref) : undefined;
-  const thingRef = u => (u.squad ? (r => (r ? r + '.' + u.squad.fighters.indexOf(u) : null))(ref(u.squad)) : ref(u));
   const { scripts, lost } = trySaveBattleScripts(game, thingRef);
   const players = setup.players.map(p => ({ human: !!p.human, team: p.team, color: p.color, difficulty: p.difficulty, ...(p.faction ? { faction: p.faction } : {}) }));
   return {
@@ -674,6 +668,11 @@ export function restore(game, save) {
 
   for (const [reference, marker] of mapMarkers(w)) refs.set(reference, marker);
   const get = r => (r ? refs.get(r) || null : null);
+  const abilityTarget = r => {
+    const [e, n] = String(r || '').split('.'),
+      x = get(e);
+    return n === undefined ? x : x?.fighters?.[+n] || null;
+  };
   const order = o => {
     if (!o) return { kind: 'idle' };
     const out = { kind: o.kind };
@@ -711,6 +710,7 @@ export function restore(game, save) {
     queues(u, o.q);
     if (o.order) u.setOrder(order(o.order));
     if (o.way) u.queue = o.way.map(order);
+    if (o.ab) resumeAbilities(w, u, o.ab, abilityTarget);
   }
   snap.entities.forEach((o, i) => {
     const e = made[i];
@@ -736,24 +736,8 @@ export function restore(game, save) {
         pad.obj.visible = !pad.type.bool('Hides_When_Built_On', true);
       }
     }
-    const lead = e.isSquad ? e.fighters[0] : e;
-    for (const a of o.ab || []) {
-      const st = lead && lead.abilities.find(s => s.def.kind === a.kind);
-      if (!st) continue;
-      if (a.auto !== undefined)
-        for (const f of e.isSquad ? e.fighters : [e]) {
-          const s = f.abilities.find(x => x.def.kind === a.kind);
-          if (s) s.auto = a.auto;
-        }
-      if (a.active && st.def.toggle && st.def.target === 'none') useAbility(w, e, a.kind, true);
-      else
-        for (const f of e.isSquad ? e.fighters : [e]) {
-          const s = f.abilities.find(x => x.def.kind === a.kind);
-          if (s) s.cooldown = a.cooldown;
-        }
-    }
+    resumeAbilities(w, e, o.ab || [], abilityTarget);
     (e.isSquad ? e.fighters : [e]).forEach((f, k) => {
-      refreshMods(f);
       const en = (e.isSquad ? o.f[k] : o)?.en;
       if (en && f.energy) {
         f.energy.value = Math.max(0, Math.min(f.energy.cap, en[0]));
@@ -801,6 +785,7 @@ export function restore(game, save) {
   restoreCaptured(w);
   w.recountPop();
   w.updateVisibility();
+  for (const u of w.units) if (!u.dead) showActiveAbilities(w, u);
   return { refs, missing: [...new Set(missing)] };
 }
 
