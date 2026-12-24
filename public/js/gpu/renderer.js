@@ -405,7 +405,7 @@ export class GPURenderer {
       const t = d.createTexture({
         size: [1, 1, 1],
         format,
-        dimension: '2d',
+        dimension: dim === '3d' ? '3d' : '2d',
         usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
       });
       if (data) d.queue.writeTexture({ texture: t }, data, { bytesPerRow: data.byteLength }, [1, 1, 1]);
@@ -414,6 +414,7 @@ export class GPURenderer {
     this.empty = {
       '2d': tex('rgba8unorm', '2d', new Uint8Array([0, 0, 0, 255])),
       '2d-array': tex('rgba8unorm', '2d-array', new Uint8Array([0, 0, 0, 255])),
+      '3d': tex('rgba8unorm', '3d', new Uint8Array([0, 0, 0, 255])),
       'unfilterable-float': tex('rgba32float', '2d', new Float32Array(4))
     };
     this.noDepth = d
@@ -2061,6 +2062,7 @@ export class GPURenderer {
       const img = t.image;
       w = img.width;
       h = img.height;
+      if (t.isData3DTexture) layers = img.depth;
       const float = t.type === THREE.FloatType,
         comps = t.format === THREE.RedFormat ? 1 : t.format === THREE.RGFormat ? 2 : 4;
       fmt = (comps === 1 ? 'r' : comps === 2 ? 'rg' : 'rgba') + (float ? '32float' : '8unorm');
@@ -2092,7 +2094,7 @@ export class GPURenderer {
           for (let y = 0; y < m.height; y++) o.set(src.subarray(y * row, y * row + tight), (m.height - 1 - y) * row);
           data = o;
         }
-        writes.push({ level: k, data, bytesPerRow: row, rows: m.height, size: [m.width, m.height, 1] });
+        writes.push({ level: k, data, bytesPerRow: row, rows: m.height, size: [m.width, m.height, layers] });
       });
       if (levels === 1 && t.generateMipmaps && MIP_FILTERS.has(t.minFilter) && !float) {
         genMips = true;
@@ -2126,10 +2128,12 @@ export class GPURenderer {
         size: [w, h, layers],
         format: fmt,
         mipLevelCount: levels,
-        dimension: '2d',
+        dimension: t.isData3DTexture ? '3d' : '2d',
         usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | (genMips || external ? GPUTextureUsage.RENDER_ATTACHMENT : 0)
       });
-      e.view = e.tex.createView({ dimension: t.isCompressedArrayTexture ? '2d-array' : dim === '2d-array' ? '2d-array' : '2d' });
+      e.view = e.tex.createView({
+        dimension: t.isData3DTexture ? '3d' : t.isCompressedArrayTexture ? '2d-array' : dim === '2d-array' ? '2d-array' : '2d'
+      });
       e.w = w;
       e.h = h;
       e.fmt = fmt;
@@ -2202,6 +2206,7 @@ export class GPURenderer {
     const desc = {
       addressModeU: WRAP[t.wrapS] || 'clamp-to-edge',
       addressModeV: WRAP[t.wrapT] || 'clamp-to-edge',
+      addressModeW: WRAP[t.wrapR] || 'clamp-to-edge',
       magFilter: t.magFilter === THREE.NearestFilter ? 'nearest' : 'linear',
       minFilter: minLinear ? 'linear' : 'nearest',
       mipmapFilter: mipLinear ? 'linear' : 'nearest',
