@@ -3,7 +3,7 @@ import { fetchText } from '../vfs.js';
 import { loadTextureCanvas } from '../dds.js';
 import { loadALO } from '../alo.js';
 import { loadALA } from '../ala.js';
-import { iconAtlas, iconCanvasRect, tintCanvas } from '../icons.js';
+import { iconCanvasRect, tintedPiece } from '../icons.js';
 import { parseXML } from '../xml.js';
 
 const rgba = (v, def) => {
@@ -215,17 +215,8 @@ export class Radar {
     const key = name.toUpperCase() + '|' + c.join(',');
     let cv = this.icons.get(key);
     if (cv !== undefined) return cv;
-    const atlas = iconAtlas(),
-      rect = iconCanvasRect(name);
-    cv = null;
-    if (atlas && rect) {
-      cv = document.createElement('canvas');
-      cv.width = rect.w;
-      cv.height = rect.h;
-      const g = cv.getContext('2d');
-      g.drawImage(atlas, rect.x, rect.y, rect.w, rect.h, 0, 0, rect.w, rect.h);
-      tintCanvas(g, rect.w, rect.h, c);
-    }
+    const rect = iconCanvasRect(name);
+    cv = rect ? tintedPiece(rect, c) : null;
     if (this.icons.size > 600) this.icons.clear();
     this.icons.set(key, cv);
     return cv;

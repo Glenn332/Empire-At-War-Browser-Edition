@@ -50,7 +50,7 @@ import { orderMove, stepFleets, LOGIC_FPS, baseSpeed, blocks, bribeQuote, pullIn
 import { canBribe } from './galacticbribe.js';
 import { reachableFleetPlanets, transferFleetUnits, dropOverviewUnits, aiPathfinder } from './fleetmanagement.js';
 import { humanReach } from './humanroute.js';
-import { iconCanvasRect, iconAtlas, drawIcon, atlasLayer, tintCanvas } from '../icons.js';
+import { iconCanvasRect, iconAtlas, drawIcon, atlasLayer, tintedPiece } from '../icons.js';
 import { loadHudAssets } from './hud.js';
 import { GalacticBar, loadGalacticHudAssets } from './galactichud.js';
 import { PlanetOverview, loadOverviewAssets } from './planetoverview.js';
@@ -1730,16 +1730,12 @@ export class GalacticGame {
     const tints = this.tints || (this.tints = new Map());
     if (tints.has(key)) return tints.get(key);
     const r = iconCanvasRect(name),
-      atlas = iconAtlas();
-    let cv = null;
-    if (r && atlas) {
-      cv = document.createElement('canvas');
-      cv.width = r.w;
-      cv.height = r.h;
-      const x = cv.getContext('2d');
-      x.drawImage(atlas, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
-      tintCanvas(x, r.w, r.h, col.map(v => v * 255));
-    }
+      cv = r
+        ? tintedPiece(
+            r,
+            col.map(v => v * 255)
+          )
+        : null;
     tints.set(key, cv);
     return cv;
   }

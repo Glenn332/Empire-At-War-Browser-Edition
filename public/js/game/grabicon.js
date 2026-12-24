@@ -1,4 +1,4 @@
-import { iconCanvasRect, iconAtlas, iconOpaque, drawIcon, tintCanvas, cssRgb } from '../icons.js';
+import { iconCanvasRect, iconAtlas, iconOpaque, drawIcon, tintedPiece, cssRgb } from '../icons.js';
 
 // Resolve the full set of squadron bar textures once when loading the HUD.
 export function squadronHealthArt(component, lookup = iconCanvasRect) {
@@ -107,13 +107,8 @@ function paintGrabIcon(bar, rect, color, size, mode, alpha, pad) {
   const art = (r, x, y, width, height, target = context) => drawIcon(target, iconAtlas(), r.x, r.y, r.w, r.h, x, y, width, height);
   const tinted = (r, inset = 0) => {
     const side = size - inset * 2;
-    const tint = document.createElement('canvas');
-    tint.width = tint.height = Math.ceil(side * pixelRatio);
-    const tintContext = tint.getContext('2d');
-    tintContext.scale(pixelRatio, pixelRatio);
-    art(r, 0, 0, side, side, tintContext);
-    tintCanvas(tintContext, tint.width, tint.height, cssRgb(tintContext, color));
-    context.drawImage(tint, pad + inset, pad + inset, side, side);
+    const piece = tintedPiece(r, cssRgb(context, color));
+    if (piece) drawIcon(context, piece, 0, 0, piece.width, piece.height, pad + inset, pad + inset, side, side);
   };
   const lit = r => {
     context.globalCompositeOperation = 'lighter';
