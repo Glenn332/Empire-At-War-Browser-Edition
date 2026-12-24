@@ -223,10 +223,30 @@ export function loadALO(name) {
   const key = modelStem(name);
   let p = models.get(key);
   if (!p) {
-    p = fetchModelBytes(name).then(buf => (buf ? diag.task('model ' + name, () => parseALO(buf)) : null));
-    models.set(key, p);
-  }
+    p = fetchModelBytes(name).then(buf => (p.model = buf ? diag.task('model ' + name, () => parseALO(buf)) : null));
+  } else models.delete(key);
+  models.set(key, p); // the last one asked for goes last
   return p;
+}
+
+// Forgets the models asked for longest ago, so the vertex data of the rest fits in `budget` bytes. Returns the rest.
+export function forgetOldModels(budget) {
+  const rest = new Set(),
+    counted = new Set();
+  let bytes = 0;
+  for (const [key, { model }] of [...models].reverse()) {
+    if (!model) continue;
+    for (const { subs } of model.meshes)
+      for (const { geometry } of subs)
+        for (const array of [geometry.indices, ...Object.values(geometry.vertices || {})]) {
+          if (!array || counted.has(array)) continue;
+          counted.add(array);
+          bytes += array.byteLength;
+        }
+    if (bytes > budget) models.delete(key);
+    else rest.add(model);
+  }
+  return rest;
 }
 
 const OUTLINE_READ = 4096;

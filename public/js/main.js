@@ -26,7 +26,7 @@ import { db, loadGameData, skirmishStation, skirmishFactions, autoColors, switch
 import { findFiles, fetchText, fromInstall, pendingFiles } from './vfs.js';
 import { gfx, storeGfx, pixelRatio, frameCap, menuFrameCap, FrameGate } from './gfx.js';
 import { loadMap, loadMapHeader, startEnvironment, skirmishMaps, mapTitle } from './ted.js';
-import { preloadModels, getModelData, buildModel, resetLighting, prebuildModel, dropPrebuilt } from './model.js';
+import { preloadModels, getModelData, buildModel, resetLighting, prebuildModel, dropPrebuilt, releaseOldModels } from './model.js';
 import { loadALA, animName } from './ala.js';
 import { loadIcons, iconUrl } from './icons.js';
 import { Audio } from './audio.js';
@@ -228,6 +228,7 @@ function endGame(next) {
   }
   window.game = null;
   releaseKeptPictures();
+  releaseOldModels();
   resetPage();
 }
 

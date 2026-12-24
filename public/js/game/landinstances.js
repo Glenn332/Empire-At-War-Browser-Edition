@@ -47,7 +47,7 @@ const _box = new THREE.Box3(),
 
 const MERGE_MIN = 2;
 const DIRECTIONS = new Set(['normal', 'tangent', 'binormal']);
-const mergedByMaterial = new WeakMap();
+const mergedByGeometry = new WeakMap();
 
 function mergeableMaterial(material) {
   if (instanceable.has(material)) return true;
@@ -147,11 +147,11 @@ export function mergeGeometries(meshes, relatives) {
   return merged;
 }
 
-function mergedGeometry(material, meshes, holder) {
+function mergedGeometry(meshes, holder) {
   const relatives = relativeMatrices(meshes, holder),
     key = mergeKey(meshes, relatives);
-  let byKey = mergedByMaterial.get(material);
-  if (!byKey) mergedByMaterial.set(material, (byKey = new Map()));
+  let byKey = mergedByGeometry.get(meshes[0].geometry);
+  if (!byKey) mergedByGeometry.set(meshes[0].geometry, (byKey = new Map()));
   let geometry = byKey.get(key);
   if (!geometry) byKey.set(key, (geometry = mergeGeometries(meshes, relatives)));
   return geometry;
@@ -334,7 +334,7 @@ export class LandInstances {
       }
       plan.groups.push({
         material,
-        geometry: mergedGeometry(material, merging, holder),
+        geometry: mergedGeometry(merging, holder),
         renderOrder: first.renderOrder,
         meshes: merging,
         probe: merging[0]

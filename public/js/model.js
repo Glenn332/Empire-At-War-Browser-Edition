@@ -1,6 +1,6 @@
 import { diag } from './diag.js';
 import * as THREE from '../vendor/three/build/three.module.js';
-import { loadALO } from './alo.js';
+import { forgetOldModels, loadALO } from './alo.js';
 import { loadTexture, whiteTexture, blackTexture, capCopy, capClone } from './dds.js';
 import { gfx } from './gfx.js';
 import { planetVertex, planetFragment } from './planetshader.js';
@@ -1677,8 +1677,26 @@ export async function loadModel(name, opts) {
 
 const ready = new Map();
 
+// Parsed models stay between scenes, so the next battle has the ships and map objects of the last ones at once. Without
+// a limit every new faction and map added to them for the whole session. This holds about five battles of a large mod.
+const MODEL_BUDGET = 160 << 20;
+export function releaseOldModels(budget = MODEL_BUDGET) {
+  dropPrebuilt();
+  const rest = forgetOldModels(budget),
+    used = new Set();
+  for (const model of rest) for (const geometry of geometryCache.get(model)?.values() || []) used.add(geometry);
+  for (const [name, model] of ready) if (model && !rest.has(model)) ready.delete(name);
+  for (const [shape, alike] of geometryByContent) {
+    const left = alike.filter(c => used.has(c.geo));
+    if (left.length) geometryByContent.set(shape, left);
+    else geometryByContent.delete(shape);
+  }
+}
+
 export async function preloadModels(names, onProgress = () => {}) {
-  const list = [...new Set([...names].filter(Boolean).map(n => n.toUpperCase()))].filter(n => !ready.has(n));
+  const all = [...new Set([...names].filter(Boolean).map(n => n.toUpperCase()))],
+    list = all.filter(n => !ready.has(n));
+  for (const n of all) if (ready.get(n)) loadALO(n); // in use again
   let done = 0;
   await Promise.all(
     list.map(async n => {
