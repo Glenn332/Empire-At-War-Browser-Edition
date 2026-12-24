@@ -1773,26 +1773,36 @@ export class ScriptHost {
       }
       return undefined;
     });
+    // The original takes a player and a filter in either order. The filter is an object type, or else categories
+    // ("A | B") or a property flag.
     vm.global('Find_All_Objects_Of_Type', (a, b) => {
-      const p = playerOf(a),
-        t = p ? null : typeOf(a),
-        cat = p && b ? String(b).toUpperCase().split('|').map(s => s.trim()).filter(Boolean) : null;
-      if (!p && !t && typeof a === 'string') {
-        const of = playerOf(b);
-        return objects()
-          .filter(e => lead(e) && hasProp(e.scriptType || lead(e).type, a) && (!of || this.owner(e) === of))
-          .map(e => this.wrap(e));
-      }
+      if (a == null) return []; // a type this game does not have, not "everything the player owns"
+      const first = playerOf(a),
+        p = first || playerOf(b),
+        filter = first ? b : a,
+        t = filter ? typeOf(filter) : null,
+        mine = e => !p || this.owner(e) === p;
       if (t) {
         const out = [];
         for (const e of objects()) {
+          if (!mine(e)) continue;
           if (ofType(e, t)) out.push(this.wrap(e));
           else for (const soldier of soldiersOfType(e, t)) out.push(this.wrap(soldier));
         }
         return out;
       }
+      const name = typeof filter === 'string' ? filter : null;
+      if (!name && !(p && !filter)) return [];
+      const categories = String(name || '')
+        .toUpperCase()
+        .split('|')
+        .map(s => s.trim())
+        .filter(Boolean);
+      const matches = e =>
+        !name ||
+        (!!lead(e) && (hasProp(e.scriptType || lead(e).type, name) || categories.some(c => lead(e).type.categories().has(c))));
       return objects()
-        .filter(e => (p ? this.owner(e) === p && (!cat?.length || (lead(e) && cat.some(c => lead(e).type.categories().has(c)))) : false))
+        .filter(e => mine(e) && matches(e))
         .map(e => this.wrap(e));
     });
     const lua = vm.lua;
