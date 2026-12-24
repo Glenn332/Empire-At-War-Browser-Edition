@@ -1027,7 +1027,17 @@ async function confirmBox(question) {
   });
 }
 
-async function pickSave(type, tell) {
+async function noticeBox(text) {
+  const dlg = await openDialog('IDD_DIALOG_BOX_QUIT_CONFIRM', SCREEN);
+  if (!dlg) return;
+  dlg.setText('IDC_CAPTION', text);
+  for (const id of ['IDC_USER_TEXT_STRING_1', 'IDC_USER_TEXT_STRING_2', 'IDC_USER_TEXT_STRING_3']) dlg.show(id, false);
+  dlg.setText('IDC_DIALOG_BOX_BUTTON_LEFT', T('TEXT_BUTTON_OK', 'OK'));
+  dlg.show('IDC_DIALOG_BOX_BUTTON_RIGHT', false);
+  dlg.on('IDC_DIALOG_BOX_BUTTON_LEFT', () => dlg.close());
+}
+
+async function pickSave(type) {
   const dlg = await openDialog('IDD_LOAD_GAME_DIALOG', SCREEN);
   if (!dlg) return null;
   dlg.show('IDC_CHECK_RECORDINGS', false);
@@ -1091,12 +1101,12 @@ async function pickSave(type, tell) {
       try {
         const { id, snap } = await importSaveFile(f);
         if (!snap.multiplayer || snap.multiplayer.type !== type)
-          tell(snap.multiplayer ? 'That save is of another game type.' : 'That save is not of a multiplayer game.');
+          noticeBox(snap.multiplayer ? 'That save is of another game type.' : 'That save is not of a multiplayer game.');
         await refresh();
         list?.select(id);
         pick();
       } catch (e) {
-        tell(e.message);
+        noticeBox(e.message);
       }
     };
     if (c && like) {
@@ -2046,7 +2056,7 @@ async function openStaging(args) {
   dlg.show('IDC_LOAD_GAME', true);
   dlg.on('IDC_LOAD_GAME', async () => {
     if (!host || st.type === 'planetaryRTS') return;
-    const id = await pickSave(st.type, text => addChat('', text));
+    const id = await pickSave(st.type);
     if (id) useSave(id);
   });
   dlg.on('IDC_LAN_CANCEL_BUTTON', () => {

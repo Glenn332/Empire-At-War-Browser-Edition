@@ -1108,7 +1108,11 @@ export async function unpackMatchSave(packed, setup) {
   return snapshot;
 }
 
+// a save of the original game, such as Name.PetroglyphFoC64Save
+const ORIGINAL_SAVE = /\.petroglyph\w*save$/i;
+
 export async function importSaveFile(file) {
+  if (ORIGINAL_SAVE.test(file.name)) throw new Error('Saves from the original game cannot be imported, only saves made in this edition.');
   if (file.size > 20 * 1024 * 1024) throw new Error('That file is too large to be a save.');
   let snap;
   try {
