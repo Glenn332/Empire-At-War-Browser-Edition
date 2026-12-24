@@ -57,8 +57,8 @@ export function keepPositionsOnly(on = true) {
   positionsOnly = !!on;
 }
 
-function parseGeometry(r, c, posOnly = false) {
-  const g = { nVerts: 0, nPrims: 0, format: '', stride: 0, vertices: null, indices: null, boneMap: null };
+function parseGeometry(r, c, posOnly = false, dead = false) {
+  const g = { nVerts: 0, nPrims: 0, format: '', stride: 0, vertices: null, indices: null, indexCount: 0, boneMap: null };
   let at = -1;
   for (const k of r.chunks(c.start, c.end)) {
     switch (k.type) {
@@ -70,7 +70,8 @@ function parseGeometry(r, c, posOnly = false) {
         g.format = r.str(k.start, k.end);
         break;
       case 0x10004:
-        g.indices = new Uint16Array(r.buf.slice(k.start, k.end));
+        g.indexCount = (k.end - k.start) >> 1;
+        if (!dead) g.indices = new Uint16Array(r.buf.slice(k.start, k.end));
         break;
       case 0x10005:
         g.stride = 128;
@@ -85,7 +86,7 @@ function parseGeometry(r, c, posOnly = false) {
         break;
     }
   }
-  if (g.stride) {
+  if (g.stride && !dead) {
     try {
       g.vertices = posOnly || positionsOnly ? readPositions(r.buf, g, at) : readVertices(r.buf, g, at);
     } catch (e) {
@@ -96,8 +97,9 @@ function parseGeometry(r, c, posOnly = false) {
   return g;
 }
 
-// Shadow volume meshes are never drawn; only their positions are read (as hit shapes or a collision hull), so the
-// other vertex streams are not kept. They are most of a ship's vertex data, about half a large battle's model memory.
+// Shadow volume meshes are never drawn. Only those of a collision mesh are read, and only their positions (as hit
+// shapes or a collision hull); the others keep their counts but no arrays. The other vertex streams, most of a ship's
+// vertex data (about half a large battle's model memory), are never kept.
 function readPositions(buf, g, at) {
   const n = g.nVerts,
     stride = g.stride,
@@ -157,7 +159,10 @@ function parseMesh(r, c, outline) {
     } else if (outline) continue;
     else if (k.type === 0x10100) material = parseMaterial(r, k);
     else if (k.type === 0x10000) {
-      mesh.subs.push({ material, geometry: parseGeometry(r, k, /shadowvolume/i.test(material?.shader || '')) });
+      const shadow = /shadowvolume/i.test(material?.shader || '');
+      // without the mesh's info chunk before it, whether it collides is unknown: keep the arrays
+      const dead = shadow && mesh.bbox !== null && !mesh.collision;
+      mesh.subs.push({ material, geometry: parseGeometry(r, k, shadow, dead) });
     }
   }
   return mesh;
