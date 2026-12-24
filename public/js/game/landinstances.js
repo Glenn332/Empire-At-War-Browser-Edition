@@ -224,6 +224,12 @@ export class LandInstances {
     return p;
   }
 
+  // Solid parts show their outside only, as in the original: its land shaders leave culling on. Shadows and the water's
+  // mirror take both sides: a single-sided roof still casts its shadow, and the mirror cuts models open at the water.
+  bothSides(on) {
+    for (const p of this.list) p.im.outsideOnly = !on && !this.allSides;
+  }
+
   readyAll() {
     for (const p of this.queue) {
       p.im.count = 1;
@@ -251,6 +257,7 @@ export class LandInstances {
     im.frustumCulled = false;
     im.matrixAutoUpdate = false;
     im.renderOrder = p.renderOrder;
+    im.outsideOnly = !this.allSides;
     if (p.backToFront) im.boundingSphere = new THREE.Sphere();
     im.count = 0;
     im.visible = false;
