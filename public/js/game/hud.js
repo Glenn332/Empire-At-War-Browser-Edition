@@ -7,7 +7,7 @@ import { movieDefinitions } from './galacticmovies.js';
 import { parseXML } from '../xml.js';
 import { loadALO } from '../alo.js';
 import { loadTextureCanvas } from '../dds.js';
-import { iconUrl, iconCanvasRect, iconAtlas, drawIcon, warmIcons, iconAdditiveUrl, tintCanvas, atlasLayer, iconSource } from '../icons.js';
+import { iconUrl, iconCanvasRect, iconAtlas, drawIcon, iconAdditiveUrl, tintCanvas, atlasLayer, iconSource } from '../icons.js';
 import { fontPixels } from '../fontpolicy.js';
 import { fontFamily } from '../fonts.js';
 import { snapPictures } from './pixelsnap.js';
@@ -493,17 +493,7 @@ async function buildBaseHud() {
   if (padShell) assets.padMenu = uiMeshes(padShell);
   if (evil && good && evilTex && goodTex)
     assets.heroes = { evil: { meshes: uiMeshes(evil), tex: evilTex }, good: { meshes: uiMeshes(good), tex: goodTex } };
-  const names = componentTextures(comps.values());
-  for (const t of db.types.values()) {
-    const n = t.str('Icon_Name');
-    if (n) names.push(n);
-  }
-  for (const n of Object.values(ABILITY_ICONS)) names.push(n + '.tga');
-  await warmIcons(names);
-  assets.skins = await loadBarSkins().catch(e => {
-    console.warn('command bars', e);
-    return new Map();
-  });
+  assets.skins = await loadBarSkins().catch(() => new Map());
   return assets;
 }
 
