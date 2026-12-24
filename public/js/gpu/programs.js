@@ -103,6 +103,28 @@ struct Draw {
 @group(2) @binding(0) var<uniform> D: Draw;
 `;
 
+// The rock noise's random values (dHash in model.js) at whole coordinates, worked out once and repeating every ROCK_CELLS.
+// A pixel of an asteroid needs 28 of these blends of eight corners: each is one texture read, not eight hashes.
+export const ROCK_CELLS = 64;
+let rockCells = null;
+export function rockNoise() {
+  if (rockCells) return rockCells;
+  const n = ROCK_CELLS,
+    f = Math.fround,
+    fract = x => f(x - Math.floor(x)),
+    axis = Array.from({ length: n }, (_, i) => f(fract(f((i < n * 0.75 ? i : i - n) * f(0.3183099) + f(0.1))) * 17)),
+    data = new Uint8Array(n * n * n);
+  let at = 0;
+  for (const z of axis)
+    for (const y of axis) for (const x of axis) data[at++] = Math.round(fract(f(f(f(x * y) * z) * f(f(x + y) + z))) * 255);
+  rockCells = new THREE.Data3DTexture(data, n, n, n);
+  rockCells.format = THREE.RedFormat;
+  rockCells.minFilter = rockCells.magFilter = THREE.LinearFilter;
+  rockCells.wrapS = rockCells.wrapT = rockCells.wrapR = THREE.RepeatWrapping;
+  rockCells.needsUpdate = true;
+  return rockCells;
+}
+
 // Skydome.fx as the original game draws it (SKYDOME_GLSL in model.js); the cloud texture takes the gloss slot and
 // CloudScrollRate and CloudScale the uvScrollRate one.
 const SKYDOME_WGSL = `
@@ -250,12 +272,11 @@ fn sunlit(wp: vec3f, n: vec3f) -> f32 {
   if (on('SKYDOME')) L.push(SKYDOME_WGSL);
   if (on('DETAIL'))
     L.push(`
-fn dHash(p0: vec3f) -> f32 { var p = fract(fma(p0, vec3f(0.3183099), vec3f(0.1))); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+@group(1) @binding(8) var rockT: texture_3d<f32>;
+@group(1) @binding(9) var rockS: sampler;
 fn dNoise(x: vec3f) -> f32 {
-  let i = floor(x); var f = fract(x);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(mix(dHash(i), dHash(i + vec3f(1, 0, 0)), f.x), mix(dHash(i + vec3f(0, 1, 0)), dHash(i + vec3f(1, 1, 0)), f.x), f.y),
-             mix(mix(dHash(i + vec3f(0, 0, 1)), dHash(i + vec3f(1, 0, 1)), f.x), mix(dHash(i + vec3f(0, 1, 1)), dHash(i + vec3f(1, 1, 1)), f.x), f.y), f.z);
+  let i = floor(x); let f = x - i;
+  return textureSampleLevel(rockT, rockS, (i + 0.5 + f * f * (3.0 - 2.0 * f)) / ${ROCK_CELLS}.0, 0.0).r;
 }
 fn dFbm(p0: vec3f) -> f32 {
   var a = 0.5; var s = 0.0; var p = p0;
@@ -397,7 +418,7 @@ const model = {
   name: 'model',
   match(m) {
     const P = env.programSources;
-    if (!m.isShaderMaterial || m.vertexShader !== P.VERT || (m.defines && m.defines.REFLECT)) return false;
+    if (!m.isShaderMaterial || m.vertexShader !== P.VERT || (m.defines && (m.defines.REFLECT || m.defines.DETAIL))) return false;
     return m.fragmentShader === P.FRAG || m.fragmentShader === P.DEPTH_FRAG || m.fragmentShader === turnedFrag();
   },
   light: m => (LIGHTING_KEYS.every(k => !m.uniforms[k] || m.uniforms[k] === env.lighting[k]) ? null : m.uniforms),
@@ -1390,6 +1411,15 @@ const modelReflect = {
   }
 };
 
+// Asteroids: any of the model's programs with the rock noise on top
+const modelRock = {
+  ...modelReflect,
+  name: 'modelRock',
+  match: m => !!(m.isShaderMaterial && m.defines && m.defines.DETAIL && m.vertexShader === env.programSources.VERT),
+  layout: [...modelReflect.layout, ...texBinding(8, 'float', '3d')],
+  textures: m => [...modelReflect.textures(m), rockNoise()]
+};
+
 const baySurface = simple({
   name: 'baySurface',
   textures: ['map'],
@@ -1436,6 +1466,7 @@ fn bayLit(wp: vec3f, n: vec3f) -> f32 {
 export const families = [
   d3d9Effect,
   model,
+  modelRock,
   modelReflect,
   terrain,
   particles,
