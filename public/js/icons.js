@@ -312,16 +312,3 @@ export function atlasIcon(rect, w, h = w) {
   }
   return cv;
 }
-
-export function warmIcons(names) {
-  const todo = [...new Set(names)].filter(n => n && !urls.has(n.trim().toUpperCase()));
-  return new Promise(done => {
-    const step = () => {
-      const until = performance.now() + 6;
-      while (todo.length && performance.now() < until) iconUrl(todo.pop());
-      if (todo.length) setTimeout(step, 0);
-      else done();
-    };
-    step();
-  });
-}

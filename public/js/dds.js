@@ -745,7 +745,7 @@ export function textureRGBA(buf) {
 }
 
 export async function loadTextureCanvas(name) {
-  const buf = await fetchBinary('Data/Art/Textures/' + fileOf(name));
+  const buf = await fetchBinary('Data/Art/Textures/' + fileOf(name), { keep: false });
   if (!buf) return null;
   if (isPicture(buf)) {
     const bmp = await pictureBitmap(buf),
