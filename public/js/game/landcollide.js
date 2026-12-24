@@ -1059,7 +1059,7 @@ function roundFrom(W, c, s, m, near, flags, T, mode) {
   return false;
 }
 
-export function terrainRound(W, u, to, hx, hy, team) {
+export function terrainRound(W, u, to, hx, hy, team, need) {
   readConstants();
   W.ccBodies ||= [];
   W.colls ||= [];
@@ -1081,7 +1081,7 @@ export function terrainRound(W, u, to, hx, hy, team) {
   s.v = u.v || 0;
   s.max = u.speed * W.paceOf(u);
   s.min = 0;
-  s.need = team ? (u.need & ~3) | 1 : u.need || 2;
+  s.need = need;
   s.own = team ? u.squad.cb || null : null;
   s.path = team ? [{ x: to.x, y: to.y }] : u.path;
   s.moving = s.path.length > 0 && s.max > 0;
