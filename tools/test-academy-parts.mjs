@@ -88,6 +88,8 @@ function page(id, over = {}) {
     academyHeroCost: () => '2,200',
     academyHeroHull: () => 7,
     academySpawnFoe: () => calls.push('foe'),
+    academyFoeAbility: null,
+    academyDuel() {},
     academySpawnDrone: () => calls.push('drone'),
     academyRearm() {},
     academyFinish: () => calls.push('finish'),
@@ -179,6 +181,45 @@ for (const id of ids) {
       const text = L.lessonTextFor(X, c, pad);
       assert(!/!/.test(t) && text.split(' · ').length <= 2 && text.split(' ').length <= 20, `${id} ${X.id} breaks the writing guide: ${text}`);
     }
+}
+
+// A Hero ability of every kind has its texts, as the pilot's own and as the enemy's; one of a kind not known here has a card
+// all the same.
+{
+  const { SF_HERO_RULES } = await import('../public/js/game/sfheroabilities.js'),
+    texts = new Map();
+  for (const kind of [...Object.keys(SF_HERO_RULES), 'NEW_KIND']) {
+    const st = { def: { kind, label: 'Its Name', duration: 4, recharge: 60, sfHero: {} }, active: false, cooldown: 0 },
+      pg = page('heroes', { academyFoeAbility: st });
+    pg.lead.abilities = [st, { ...st, def: { ...st.def, recharge: 90 } }];
+    const c = pg.lessons.context();
+    texts.set(
+      kind,
+      ['ability1', 'ability2', 'recharge', 'duel'].map(id => {
+        const X = pg.lessons.lessons.find(l => l.id === id),
+          t = L.lessonTextFor(X, c, false),
+          title = typeof X.title === 'function' ? X.title(c) : X.title;
+        assert(!/undefined|NaN|\{|!/.test(title + t) && t.split(' ').length <= 20, `${kind} ${id}: ${t}`);
+        return t;
+      })
+    );
+  }
+  const spare = texts.get('NEW_KIND');
+  for (const [kind, [mine, , , foe]] of texts) if (kind !== 'NEW_KIND') assert(mine !== spare[0] && foe !== spare[3], `${kind} has texts of its own`);
+  assert(/ AGAIN · /.test(spare[1]) && /IN 60 AND 90 SECONDS/.test(spare[2]), 'a second ability is the next press, with a time of its own');
+
+  // An ability still on from before its lesson has to run out, and be used in the lesson.
+  const pg = page('heroes'),
+    st = { def: { kind: 'TURBO', label: 'Its Name', duration: 4, recharge: 60, sfHero: {} }, active: true, cooldown: 0 },
+    X = pg.lessons.lessons.find(l => l.id === 'ability1'),
+    s = {};
+  pg.lead.abilities = [st];
+  const c = pg.lessons.context();
+  assert(!X.done(c, s));
+  Object.assign(st, { active: false, cooldown: 60 });
+  assert(!X.done(c, s) && st.cooldown === 0, 'ready again for its lesson');
+  st.active = true;
+  assert(X.done(c, s));
 }
 
 // Target Practice's drones: a skill of their own in one battle, and only the pilot's kills count.

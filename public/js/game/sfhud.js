@@ -1161,7 +1161,7 @@ body.sbf-cinematic .chase-reticle { display: none !important; }`;
         const text = `[${key}] ` + parts.map(p => p.t).join('   ');
         ctx.font = `bold ${Math.round(10 * uiScale)}px ${FONT_MONO}`;
         const bw = ctx.measureText(text).width + 22 * uiScale,
-          [px, by] = plateAt(bw, 148);
+          [px, by] = plateAt(bw, 172); // (under the ion warning: sfion.js)
         const ready = parts.some(p => p.c === '#ffd86b'),
           on = parts.some(p => p.c === '#8ef0ff');
         ctx.fillStyle = 'rgba(8, 22, 34, 0.8)';

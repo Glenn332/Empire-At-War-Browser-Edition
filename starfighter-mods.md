@@ -1104,8 +1104,8 @@ are picked by rule from the roster, and a row can name others:
 | Field | Who it is | Picked by rule |
 |---|---|---|
 | `side`, `enemy`, `craft` | The pilot's side, the other side (engine names) and the craft | The first two factions, the first free craft |
-| `hero` | The Hero the pilot flies | One with `INVULNERABILITY`, then the one with the most key abilities |
-| `villain` | The enemy Hero | The first with a key ability |
+| `hero` | The Hero the pilot flies: name one, so the lesson stays the same when the roster changes. The Millennium Falcon if the mod has it, else one with an ability that protects it | One with `INVULNERABILITY`, then the one with the most key abilities |
+| `villain` | The enemy Hero, named too: Darth Vader, else one that uses its ability on the pilot | The first with a key ability |
 | `roles` | The craft of Fighter Types | The first free craft of each kind |
 | `target` | The target ship | The first ship with a gun that can be shot off, looking in `frigate`, `escortFrigate`, `cruiser`, `corvette`, `capital`, then `carrier`. In a mod whose guns can't be shot off, the first ship with guns, and the lessons make them destroyable. |
 

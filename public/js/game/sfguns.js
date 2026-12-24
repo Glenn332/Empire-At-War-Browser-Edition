@@ -513,7 +513,7 @@ export const gunMethods = ({ leadOf }) => ({
     st.hpMuzzleIdx = fakeW.muzzleIndex;
     if (ok1 || ok2) {
       if ((u.spawnProtectUntil || 0) > this.time) u.spawnProtectUntil = 0;
-      st.hpLaserCd = (phys.fireCd || 0.34) * 1.25;
+      st.hpLaserCd = ((phys.fireCd || 0.34) * 1.25) / (u.mods.gunRate || 1);
     }
   },
 

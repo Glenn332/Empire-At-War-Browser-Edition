@@ -357,7 +357,7 @@ const ABILITY = {
   SENSOR_JAMMING: { mine: d => `NOTHING CAN LOCK ON TO YOU FOR ${SEC(d.duration)}`, foe: n => `USE YOUR BLASTERS · ${n} STOPS LOCKS` },
   CORRUPT_SYSTEMS: { mine: () => 'KEEP YOUR TARGET AHEAD TO DRAIN ITS SHIELDS', foe: n => `GET BEHIND IT · ${n} ONLY WORKS ON WHAT IS AHEAD` },
   LUCKY_SHOT: { mine: () => `IT HITS LIKE ${SF_CRIT_TORPEDOES} TORPEDOES`, foe: n => `TURN HARD · ${n} HITS LIKE ${SF_CRIT_TORPEDOES} TORPEDOES` },
-  SF_CLUSTER: { mine: () => 'IT FIRES MISSILES AT EVERY ENEMY CRAFT AHEAD', foe: n => `TURN HARD OR FLY BEHIND A ROCK · IT FIRES ${n}` },
+  SF_CLUSTER: { mine: () => 'IT FIRES MISSILES AT EVERY ENEMY CRAFT AHEAD', foe: n => `TURN HARD · IT FIRES ${n}` },
   SF_TRACTOR: { mine: () => 'KEEP YOUR TARGET AHEAD TO SLOW IT', foe: n => `GET BEHIND IT · THE ${n} ONLY HOLDS WHAT IS AHEAD` },
   SF_FOCUS: { mine: () => 'YOUR SQUADRON FIRES ON YOUR TARGET', foe: n => `TURN HARD WHEN YOU ARE MARKED · IT USES ${n}` },
   SF_EVADE: { mine: d => `YOU TURN FASTER FOR ${SEC(d.duration)}`, foe: n => `BOOST CLEAR · ${n} MAKES IT NO FASTER` },
@@ -365,17 +365,19 @@ const ABILITY = {
   SF_BUZZ: { mine: () => 'THEY CUT THE HULL OF YOUR TARGET', foe: n => `BOOST TO THROW OFF ITS ${n}` },
   SF_CLOUD: { mine: () => 'IT HURTS ENEMY CRAFT THAT FOLLOW YOU THROUGH IT', foe: n => `FLY ROUND ITS ${n}` }
 };
+// (a kind with no text here still has a card)
+const abilityText = st => ABILITY[st.def.kind] || { mine: () => 'IT RECHARGES AFTER YOU USE IT', foe: n => `${AT_RING} · IT USES ${n}` };
 const abilityName = st => String(st.def.label || st.def.kind).toUpperCase();
 
-// A lesson on the pilot's Hero's `n`th ability (they are used in the order the key tries them). One that is aimed gets a
-// drone to aim it at.
+// A lesson on the pilot's Hero's `n`th ability (they are used in the order the key tries them: the first one ready). One
+// that is aimed gets a drone to aim it at.
 const onDrone = st => st.def.target === 'unit' || st.def.kind === 'SF_CLUSTER';
 const abilityLesson = n => ({
   id: 'ability' + (n + 1),
   title: c => `USE ${abilityName(heroAbilities(c.lead)[n])}`,
   text: c => {
     const st = heroAbilities(c.lead)[n];
-    return `${st.def.target === 'unit' ? 'TARGET THE DRONE, GET CLOSE AND PRESS' : onDrone(st) ? 'FACE THE DRONE, GET CLOSE AND PRESS' : 'PRESS'} {FLIGHT_HERO_ABILITY} · ${ABILITY[st.def.kind].mine(st.def)}`;
+    return `${st.def.target === 'unit' ? 'TARGET THE DRONE, GET CLOSE AND PRESS' : onDrone(st) ? 'FACE THE DRONE, GET CLOSE AND PRESS' : 'PRESS'} {FLIGHT_HERO_ABILITY}${n ? ' AGAIN' : ''} · ${abilityText(st).mine(st.def)}`;
   },
   uses: ['FLIGHT_HERO_ABILITY'],
   needs: c => !!heroAbilities(c.lead)[n],
@@ -383,13 +385,14 @@ const abilityLesson = n => ({
     const st = heroAbilities(c.lead)[n];
     if (onDrone(st)) c.mode.academySpawnDrone();
   },
-  // (ready until it is used: the key may have been pressed before its lesson)
+  // (it counts once it is used in its lesson: one still on from before runs out first, and is ready again then)
   done: (c, s) => {
     const st = heroAbilities(c.lead)[n];
     if (!st) return true;
     if (!s.ready) {
+      if (st.active) return false;
       s.ready = true;
-      if (!st.active) st.cooldown = 0;
+      st.cooldown = 0;
     }
     if (onDrone(st) && !c.mode.academyDrone) c.mode.academySpawnDrone();
     return st.active || st.cooldown > 0;
@@ -446,9 +449,11 @@ export const PART_LESSONS = {
     {
       id: 'recharge',
       title: 'LET IT RECHARGE',
-      text: c => `READY AGAIN IN ${SEC(heroAbilities(c.lead)[0].def.recharge)}`,
+      // (where the HUD shows it, in either view, and its colours: sfhud.js)
+      text: c =>
+        `READY AGAIN IN ${[...new Set(heroAbilities(c.lead).map(st => Math.round(st.def.recharge)))].join(' AND ')} SECONDS · ${c.fi.cameraMode === 'cockpit' ? 'UNDER YOUR RETICLE' : 'BOTTOM RIGHT'}: GOLD IS READY, BLUE IN USE, GREY RECHARGING`,
       needs: c => !!heroAbilities(c.lead)[0],
-      wait: 6
+      wait: 10
     },
     {
       id: 'villain',
@@ -463,11 +468,14 @@ export const PART_LESSONS = {
       id: 'duel',
       title: 'SHOOT DOWN THE HERO',
       text: c => {
-        const st = heroAbilities(c.mode.academyFoe)[0];
-        return st ? ABILITY[st.def.kind].foe(abilityName(st), st.def) : `${AT_RING} · STOP BEFORE YOUR BLASTERS OVERHEAT`;
+        const st = c.mode.academyFoeAbility;
+        return st ? abilityText(st).foe(abilityName(st), st.def) : `${AT_RING} · STOP BEFORE YOUR BLASTERS OVERHEAT`;
       },
       needs: c => c.mode.academyHasFoe(),
-      start: c => c.mode.academySpawnFoe(),
+      start: c => {
+        c.mode.academySpawnFoe();
+        c.mode.academyDuel();
+      },
       done: c => !c.mode.academyFoe
     },
     // (a side with no Hero to meet: a drone)

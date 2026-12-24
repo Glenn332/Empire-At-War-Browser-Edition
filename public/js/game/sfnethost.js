@@ -413,7 +413,7 @@ export const hostMethods = {
     p.peer = from;
     p.name = P.name || 'Pilot';
     const ps = mode.playerState.get(p.id);
-    if (ps) Object.assign(ps, { bp: 0, score: 0, scoreAt: 0, assists: 0, capDmgAccum: 0, rearmAccum: 0, kills: 0, deaths: 0, hardpoints: 0, squad: null, respawnTimer: 0, needsPick: true, lastShipKey: null });
+    if (ps) Object.assign(ps, { bp: 0, score: 0, scoreAt: 0, assists: 0, capDmgAccum: 0, rearmAccum: 0, kills: 0, deaths: 0, hardpoints: 0, squad: null, respawnTimer: 0, needsPick: true, queuedShip: null, recentKills: [], lastShipKey: null });
     P.player = p;
     this.list();
     this.game.message?.(`${p.name} joined the battle.`, 'good');

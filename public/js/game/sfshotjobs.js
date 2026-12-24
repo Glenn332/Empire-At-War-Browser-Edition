@@ -312,7 +312,10 @@ export class ShotJobs {
     this.full = false;
     for (let i = 0; i < things; i++) if (sieve.framed[i]) this.putHull(hitters[i], i);
     // (the pool of parts began again half way: the next step's are all there)
-    if (this.full) return false;
+    if (this.full) {
+      Atomics.add(ctl, CTL.GEN, 1);
+      return false;
+    }
     const S = sh.shots,
       store = world.shots,
       rows = world.shotRows,

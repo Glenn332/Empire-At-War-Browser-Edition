@@ -8,7 +8,9 @@ import { db } from '../gamedata.js';
 import { sfSource, sfOwn, SF_SOURCES, fleetForFaction, rosterForFaction } from './sffactions.js';
 import { normalizeSquadStats } from './sfstats.js';
 import { academyPart, ACADEMY_DRONES, ACADEMY_ROLES } from './sfacademyparts.js';
-import { heroAbilityKinds } from './sfheroabilities.js';
+import { heroAbilityKinds, heroAbilities, heroAbilityBlock } from './sfheroabilities.js';
+import { useAbility } from './abilities.js';
+import { seedSim } from './simrandom.js';
 import { starfighterCapabilities, starfighterProfileForType } from './sfdefs.js';
 import { playerLeadPoint } from './sfdogfightai.js';
 import { isGun } from './sfheat.js';
@@ -17,13 +19,25 @@ import { isGun } from './sfheat.js';
 // its first side's first free craft against its second side. A row may also name (by craft or Hangar key) a `target`
 // ship, the `hero` the pilot flies and the enemy Hero (`villain`) in Heroes and Villains, and the craft of each role in
 // Fighter Types (`roles: { interceptor, multirole, bomber }`); what it does not name is picked by rule.
+// Every supported game names its two Heroes, so the lessons on them are the same each time: the Millennium Falcon
+// against Darth Vader where it has them, else a Hero whose ability protects it against one that uses its ability on the
+// pilot (Humanity's Retaliation has none of those: a Zealot, who jams).
+const VADER = 'Darth_Vader_TIE_Fighter_Squadron';
+const REMAKE = { side: 'REBEL', enemy: 'EMPIRE', craft: 'X-Wing', hero: 'Millennium_Falcon', villain: 'Black_Squadron' }; // (Vader's)
 export const ACADEMY = {
-  base: { side: 'REBEL', enemy: 'EMPIRE', craft: 'X-Wing' },
-  1125571106: { side: 'REBEL', enemy: 'EMPIRE', craft: 'X_Wing' }, // Thrawn's Revenge: the New Republic's X-wing
-  1976399102: { side: 'EMPIRE', enemy: 'REBEL', craft: 'Clone_ARC_170' }, // Fall of the Republic: the Republic's ARC-170
-  1770851727: { side: 'REBEL', enemy: 'EMPIRE', craft: 'X-Wing' }, // Remake
-  2712013423: { side: 'REBEL', enemy: 'EMPIRE', craft: 'X-Wing' }, // Battlefront Commander GCW
-  1397421866: { side: 'REBEL', enemy: 'EMPIRE', craft: 'R_X_Wing' } // Awakening of the Rebellion
+  base: { side: 'REBEL', enemy: 'EMPIRE', craft: 'X-Wing', hero: 'Millennium_Falcon', villain: VADER },
+  // Thrawn's Revenge: the New Republic's X-wing; Blue Squadron's shields, and Stele's Tractor Beam
+  1125571106: { side: 'REBEL', enemy: 'EMPIRE', craft: 'X_Wing', hero: 'Alexandra_Winger_Blue_Squadron_MP', villain: 'Maarek_Stele_181st_Squadron_MP' },
+  // Fall of the Republic: the Republic's ARC-170; Odd Ball's jamming, and the 31st Flight's Buzz Droids
+  1976399102: { side: 'EMPIRE', enemy: 'REBEL', craft: 'Clone_ARC_170', hero: 'Odd_Ball_ARC170_Squad_Seven_Squadron_MP', villain: 'DFS1VR_31st_Squadron' },
+  1770851727: REMAKE, // Remake 4.0
+  2894927178: REMAKE, // Remake 3.5
+  3689306867: { ...REMAKE, villain: 'R5_Black_Squadron' }, // Remake 5.0
+  2794270450: REMAKE, // Clone Wars Holdout Factions
+  2712013423: { side: 'REBEL', enemy: 'EMPIRE', craft: 'X-Wing', hero: 'Millennium_Falcon', villain: VADER }, // Battlefront Commander GCW
+  1397421866: { side: 'REBEL', enemy: 'EMPIRE', craft: 'R_X_Wing', hero: 'Millennium_Falcon', villain: VADER }, // Awakening of the Rebellion
+  // Humanity's Retaliation: the UNSC's Sabre; Master Chief's Overshield
+  1886416517: { side: 'REBEL', enemy: 'EMPIRE', craft: 'Sabre', hero: 'HR_Chief_Broadsword_Squadron', villain: 'HR_Zealot_Seraph_Squadron' }
 };
 
 // The two sides of this game's lessons, as faction-table keys.
@@ -111,9 +125,21 @@ const TARGET_FLOOR = 0.5;
 // in a pass or two.
 const TARGET_HEALTH = 0.25;
 // The enemy Hero has this share of its hull and shields, so a pilot alone can shoot it down before long. It comes in this
-// far ahead of the pilot.
+// far ahead of the pilot, or towards the middle of the map where there is no room ahead. It keeps its ability for the
+// lesson on it: it uses it this long after that begins (s), the first time the pilot is this near.
 const VILLAIN_HEALTH = 0.5,
-  VILLAIN_AHEAD = 2200;
+  VILLAIN_AHEAD = 2200,
+  VILLAIN_USES = 3,
+  VILLAIN_NEAR = 1050;
+// Until then weapons (a Hero's auto-turret too) cannot take its hull below this share, but for no longer than this into
+// the lesson (s): a pilot who never lets it face them still shoots it down.
+const VILLAIN_FLOOR = 0.5,
+  VILLAIN_WAITS = 20;
+// How far inside the map's edge a part with no target ship starts, and how far clear of the Hangar ship's side.
+const START_IN = 700,
+  START_ASIDE = 400;
+// The seed of every part with lessons, so that each run of one is the same battle.
+const LESSON_SEED = 1138;
 // Target Practice's drones: how far from the pilot they come in, how long after one is shot down the next does (s), and
 // how far off one is left behind: it leaves, and comes in again near the pilot.
 const PRACTICE_OFF = 1100,
@@ -143,20 +169,30 @@ export const academyMethods = {
       u.dead = true;
       w.removeUnit(u);
     }
+    // (nor what the clouds and rocks do to a craft: a nebula would block a Hero's ability in the lesson on it)
+    w.fields.length = 0;
+    if (w.radarFields) w.radarFields.length = 0;
     const human = [...this.playerState.values()].find(ps => ps.player.human)?.player;
     const mySt = this.teamState.get(human?.team?.id) || [...this.teamState.values()][0];
     const enSt = this.otherTeam(mySt);
     this.academySide = mySt.index;
     // the part being flown (sfacademyparts.js): the set-up's, else Basic Training
     const part = (this.academyPart = academyPart(this.options.academy));
+    if (!part.endless) seedSim(LESSON_SEED);
     this.spawnHangarShip(mySt);
     const hs = mySt.hangarShip;
     if (hs) {
       w.startHyperspace(hs);
       hs.hyper.holdUntil = 1e9;
     }
+    const dir = mySt.index === 0 ? 1 : -1;
+    // With no ship to fly at, a pilot who only reads the cards flies straight on: they start from their own edge of the
+    // map, beside the Hangar ship, with all of it ahead. (Ahead of a big Hangar ship there can be half of it left.)
+    if (hs && !part.ship && !part.endless) {
+      const aside = (hs.y > (w.min.y + w.max.y) / 2 ? -1 : 1) * ((this.hullOf(hs.type.name)?.hy || 150) + START_ASIDE);
+      mySt.stageAnchor = this.clearPoint(dir > 0 ? w.min.x : w.max.x, hs.y + aside, mySt.anchor.heading, START_IN);
+    }
     if (enSt && part.ship) {
-      const dir = mySt.index === 0 ? 1 : -1;
       const x = Math.max(w.min.x + 1500, Math.min(w.max.x - 1500, mySt.stageAnchor.x + dir * TARGET_AHEAD));
       const cy = (w.min.y + w.max.y) * 0.5,
         y = mySt.stageAnchor.y + (mySt.stageAnchor.y > cy ? -1 : 1) * TARGET_ASIDE;
@@ -214,6 +250,7 @@ export const academyMethods = {
       part = this.academyPart;
     if (mySt?.hangarShip) mySt.hangarShip.holdFire = true;
     if (squad && part.alone) this.academyDismiss(squad);
+    if (squad) this.academyKeepIn(squad.isSquad ? squad.fighters : [squad]);
     if (squad)
       for (const f of squad.isSquad ? squad.fighters : [squad]) {
         if (f.dead) continue;
@@ -233,7 +270,35 @@ export const academyMethods = {
       this.academyFoe = null;
       this.academyFoeDown = true;
     }
+    if (this.academyFoe && squad) this.academyFoeStep(squad.isSquad ? squad.fighters.find(f => !f.dead) : squad);
     if (part.endless && squad) this.academyPractice(squad);
+  },
+
+  // A pilot who has left the battlefield cannot be destroyed for it here: as their time runs out they are put back where
+  // the part began, facing as they did then, with their wingmen round them. The lesson stays where it was.
+  academyKeepIn(crew) {
+    const w = this.world,
+      me = crew.find(f => !f.dead && w.isPossessed(f)) || crew.find(f => !f.dead);
+    if (!me || me.hyper) return;
+    const start = (this.academyStart ||= { x: me.x, y: me.y, z: me.z || 0, heading: me.heading }),
+      left = me.oobTimer || 0,
+      was = this.academyOutLeft || 0,
+      out = me.x < w.min.x || me.x > w.max.x || me.y < w.min.y || me.y > w.max.y;
+    this.academyOutLeft = left;
+    // (sfflight.js counts down to 0, then would start again)
+    if (!out || !(was > 0) || (left > 0 && left <= was)) return;
+    this.academyOutLeft = 0;
+    const from = { x: me.x, y: me.y, z: me.z || 0 };
+    for (const f of crew) {
+      if (f.dead) continue;
+      f.x += start.x - from.x;
+      f.y += start.y - from.y;
+      f.z = (f.z || 0) + start.z - from.z;
+      f.heading = start.heading;
+      f.pitch = f.roll = f.oobTimer = 0;
+      if (f.fstate) Object.assign(f.fstate, { quat: null, rotVelYaw: 0, rotVelPitch: 0, rotVelRoll: 0, turnBank: 0, oobRemaining: 0 });
+      f.syncObj();
+    }
   },
 
   // A pilot who flies alone: the rest of their squadron leaves as it arrives.
@@ -295,17 +360,22 @@ export const academyMethods = {
     if (!entry || !squad || this.academyFoe || this.academyFoeDown) return this.academyFoe;
     const me = squad.isSquad ? squad.fighters.find(f => !f.dead) : squad,
       w = this.world,
-      at = this.clearPoint(me.x + Math.cos(me.heading) * VILLAIN_AHEAD, me.y + Math.sin(me.heading) * VILLAIN_AHEAD, me.heading + Math.PI, 600);
+      ahead = a => this.clearPoint(me.x + Math.cos(a) * VILLAIN_AHEAD, me.y + Math.sin(a) * VILLAIN_AHEAD, a + Math.PI, 600);
+    let at = ahead(me.heading);
+    if (Math.hypot(at.x - me.x, at.y - me.y) < VILLAIN_AHEAD * 0.8) at = ahead(Math.atan2((w.min.y + w.max.y) / 2 - me.y, (w.min.x + w.max.x) / 2 - me.x));
     const sq = w.spawn(db.type(entry.key), enSt.owner, at.x, at.y, at.heading);
     if (!sq) return null;
     normalizeSquadStats(sq, true);
     const foe = this.academyLone(sq);
     foe.maxHealth = foe.health = Math.round(foe.maxHealth * VILLAIN_HEALTH);
     foe.maxShield = foe.shield = Math.round((foe.maxShield || 0) * VILLAIN_HEALTH);
+    foe.sfHullFloor = VILLAIN_FLOOR;
     foe.z = me.z || 0;
     this.jumpIn(sq);
     sq.setOrder({ kind: 'attack', target: squad });
     this.academyFoe = foe;
+    // (what the lesson on it says, still there once it is shot down)
+    this.academyFoeAbility = heroAbilities(foe)[0] || null;
     const name = this.academyFoeName();
     w.onEvent('sfPhaseBanner', {
       kind: 'hero_arrival',
@@ -317,6 +387,25 @@ export const academyMethods = {
       defSubtitle: name
     });
     return foe;
+  },
+  // The lesson on shooting it down begins.
+  academyDuel() {
+    this.academyDuelAt ??= this.world.time;
+  },
+  // The enemy Hero's ability, kept until that lesson and then used once as soon as it can be, whatever its AI would do;
+  // after that it is its AI's.
+  academyFoeStep(me) {
+    const w = this.world,
+      foe = this.academyFoe,
+      st = this.academyFoeAbility;
+    if (!st || this.academyFoeUsed || w.time > this.academyDuelAt + VILLAIN_WAITS) foe.sfHullFloor = 0;
+    if (!st || !me || this.academyFoeUsed) return;
+    for (const a of heroAbilities(foe)) if (!a.active) a.cooldown = Math.max(a.cooldown, 1);
+    if (!(w.time > this.academyDuelAt + VILLAIN_USES) || foe.hyper || Math.hypot(foe.x - me.x, foe.y - me.y, (foe.z || 0) - (me.z || 0)) > VILLAIN_NEAR) return;
+    if (heroAbilityBlock(foe, st.def.kind, me)) return;
+    for (const a of heroAbilities(foe)) a.cooldown = 0;
+    useAbility(w, foe, st.def.kind, true, st.def.target === 'unit' ? me : null);
+    this.academyFoeUsed = true;
   },
   // What a Hero costs in the Hangar: the cheapest of the pilot's side.
   academyHeroCost() {

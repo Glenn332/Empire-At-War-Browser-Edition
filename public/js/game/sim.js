@@ -9713,6 +9713,8 @@ export class World {
         u.flip = !!bp.flip;
         u.fstate.loop = undefined;
         u.fstate.avoid = undefined;
+        // (the model too: fighterMoves has just left it inside the map, and a craft that is not moving is not placed again)
+        u.syncObj();
       } else if (this.isPossessed(u) && u.fstate.battlefrontRoll !== undefined) {
         u.roll = u.fstate.battlefrontRoll;
       }
