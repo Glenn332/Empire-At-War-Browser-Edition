@@ -14,6 +14,8 @@ const MAX_HEARING_DISTANCE = 15000;
 const HEADPHONES_KEY = 'swr-audio-headphones';
 const VOICE_SATURATION = 1000;
 const VOICE_FLOOR = 0.2;
+const AUDIO_BUFFER_BYTES = 48 * 1024 * 1024;
+const audioBufferBytes = buf => (buf ? (buf.length || 0) * (buf.numberOfChannels || 1) * 4 : 0);
 
 const storedHeadphones = () => {
   try {
@@ -39,6 +41,10 @@ export class Audio {
     this.waitingContext = null;
     this.fadingOut = new Set();
     this.buffers = new Map();
+    this.bufferSizes = new Map();
+    this.missingBuffers = new Set();
+    this.bufferBytes = 0;
+    this.maxBufferBytes = AUDIO_BUFFER_BYTES;
     this.instances = new Map();
     this.positional = new Set();
     this.listener = { x: 0, y: 0, dist: 1500 };
@@ -324,18 +330,54 @@ export class Audio {
     startIfRunning();
   }
 
-  async buffer(file, language = activeLanguage) {
+  buffer(file, language = activeLanguage) {
+    if (typeof file !== 'string' || !file) return Promise.resolve(null);
     const made = this.madeSounds?.buffer(file);
-    if (made) return made;
+    if (made) return Promise.resolve(made);
     const key = file.toUpperCase() + '|language=' + language;
-    let p = this.buffers.get(key);
-    if (!p) {
-      p = fetchBinary(file, { language, keep: false })
-        .then(buf => (buf ? diag.task('sound ' + file.split('/').pop(), () => this.ctx.decodeAudioData(playableWave(buf.slice(0)))) : null))
-        .catch(() => null);
-      this.buffers.set(key, p);
+    if (this.missingBuffers.has(key)) return Promise.resolve(null);
+    const cached = this.buffers.get(key);
+    if (cached) {
+      this.buffers.delete(key);
+      this.buffers.set(key, cached);
+      if (this.bufferSizes.has(key)) {
+        const size = this.bufferSizes.get(key);
+        this.bufferSizes.delete(key);
+        this.bufferSizes.set(key, size);
+      }
+      return cached;
     }
+    const p = fetchBinary(file, { language, keep: false })
+      .then(buf => (buf ? diag.task('sound ' + file.split('/').pop(), () => this.ctx.decodeAudioData(playableWave(buf.slice(0)))) : null))
+      .catch(() => null)
+      .then(decoded => {
+        if (this.buffers.get(key) !== p) return decoded;
+        if (!decoded) {
+          this.buffers.delete(key);
+          if (this.missingBuffers.size >= 2048) this.missingBuffers.delete(this.missingBuffers.values().next().value);
+          this.missingBuffers.add(key);
+          return null;
+        }
+        this.buffers.delete(key);
+        this.buffers.set(key, p);
+        const bytes = audioBufferBytes(decoded);
+        this.bufferSizes.delete(key);
+        this.bufferSizes.set(key, bytes);
+        this.bufferBytes += bytes;
+        this.evictBuffers();
+        return decoded;
+      });
+    this.buffers.set(key, p);
     return p;
+  }
+
+  evictBuffers() {
+    while (this.bufferBytes > this.maxBufferBytes && this.bufferSizes.size > 1) {
+      const [oldest, bytes] = this.bufferSizes.entries().next().value;
+      this.bufferSizes.delete(oldest);
+      this.buffers.delete(oldest);
+      this.bufferBytes = Math.max(0, this.bufferBytes - bytes);
+    }
   }
 
   loopable(buf) {
@@ -990,7 +1032,11 @@ export class Audio {
     this.ambientVOOff = !on;
   }
   stopEvent(name) {
-    const set = this.playing?.get(String(name || '').trim().toUpperCase());
+    const set = this.playing?.get(
+      String(name || '')
+        .trim()
+        .toUpperCase()
+    );
     if (!set) return;
     for (const src of [...set]) {
       src.stopped = true;
