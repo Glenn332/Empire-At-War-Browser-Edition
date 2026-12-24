@@ -232,7 +232,7 @@ export class GalacticStoryDialog {
       path = /^Data\//i.test(name) ? name : 'Data/Scripts/Story/' + name.replace(/\.txt$/i, '') + '.txt';
     if (!scripts.has(key(path))) scripts.set(key(path), fetchText(path));
     const source = await scripts.get(key(path));
-    if (!source || this.open) return false;
+    if (!source || this.open || this.disposed) return false;
     const commands = parseStoryDialog(source, options.chapter || 0);
     if (!commands.length) return false;
     this.open = true;
@@ -312,6 +312,7 @@ export class GalacticStoryDialog {
   }
 
   async showSummary(options = null) {
+    if (this.disposed) return false;
     if (this.open) {
       if (options) {
         if (options.id) (this.popupRequests ||= []).push(options);
