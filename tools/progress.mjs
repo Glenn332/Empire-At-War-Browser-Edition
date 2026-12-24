@@ -1016,6 +1016,11 @@ const GROUPS = [
         'Our own extension. The battle script of a space mode with Direct_Control can show two fleets that fight far outside the map with HUD.Show_Distant_Battle. Every ship is photographed once at the start and drawn as a flat picture, with engine light, shots, smoke and explosions. It takes about half a millisecond of a frame for 3300 ships, and players who join see the same battle. With Voices in its XML a mode says which recordings of the game its pilots and officers speak, and when. Both are off until a mod asks and nothing of them is loaded before that.'
       ],
       [
+        'Computer pilots, raids, training and scoreboards from mods',
+        P,
+        'Our own extension. A space mode of a mod with Direct_Control can have computer pilots of its own levels, who evade, help their wingmen, share out the field, crash and choose when to fire missiles; targets that only a bomber strike can really hurt; lessons that watch what the pilot does and set the controls for it; a briefing on the loading screen; and a scoreboard with a vote for the next battle. Rules make hits and crashes deadlier, shorten ion hits and free torpedoes from their target limits. All of it is off unless a mod asks'
+      ],
+      [
         'True ship sizes and moving scenes from mods',
         P,
         'Our own extension. A space mode of a mod with Direct_Control can name a file with the lengths of ships and craft in metres; all of them are then drawn, hit, heard and flown around at one scale, the same for every player. Its script can make scenes of shots with a moving camera, cut between them, end a battle with a scene of its own and show the battle behind its deploy screen. The game picks the camera place that shows the ship best and keeps it out of hulls. Without such a mod every ship and scene is as before'

@@ -121,9 +121,11 @@ export const TAGS = [
       ['<Direct_Control>', '`Yes` makes a battle players fight as one of the units, like Battlefront. The mode gets an entry among the battle types, and the script gets `Reinforcements`, `Orders`, `Control`, `Hangars`, `Boarding` and `Deploy`.'],
       ['<Force_Limits>', 'With `<Direct_Control>`: how many units a side may have. See below.'],
       ['<Smallest_Map>', 'With `<Direct_Control>`: the shortest side a space map needs, such as `12000`. Smaller maps are not offered for the mode.'],
+      ['<Briefings>', 'With `<Direct_Control>` in space: what the loading screen says. Each `<Title When="...">` and `<Briefing When="...">` holds a text. The first title and one of the texts that fit are shown. `When="Target=1 Team=2 | Target=2"` names values of settings and the player\'s team, 1 or 2; `|` separates lists of which one has to fit. `<Side Factions="EMPIRE" Word="Imperial" />` gives the word for a side, with a `Marker` only in the game that has that type. In a text `{own}` and `{enemy}` are those words, `{an enemy}` has its article, `{near}` is "near Kuat" or "in deep space" and `{place}` the planet or the map. `{Own}` starts a sentence.'],
       ['<Cockpits>', 'With `<Direct_Control>` in space: the file with the cockpits players can fly from, from `Data/XML/Cockpits` and without `.xml`. See Cockpits.'],
       ['<Flight_HUD>', 'With `<Direct_Control>` in space: the script that draws your own HUD while a player flies a craft, from `Data/Scripts` and without `.lua`: `Flight_HUD/My_HUD`. See A HUD of your own.'],
       ['<Deploy_Screen>', 'With `<Direct_Control>` in space: the script that draws your own screen where a player chooses a craft, from `Data/Scripts` and without `.lua`: `Deploy_Screen/My_Hangar`. See A deploy screen of your own.'],
+      ['<Score_Screen Countdown="20" Vary="Target">', 'With `<Direct_Control>` in space: the script that draws your own scoreboard and the choice of the next map, from `Data/Scripts` and without `.lua`: `Score_Screen/My_Scores`. `Countdown` is how many seconds players have to choose, 20 when left out. `Vary` names a number setting of your mode that each map on offer gets another value of, from 1 up. See A scoreboard of your own.'],
       ['<Battle_Effects>', 'With `<Direct_Control>` in space: explosions, shots, engine glow and other effects of your own. See Effects and music of your own.'],
       ['<Battle_Music>', 'With `<Direct_Control>` in space: the script that chooses the music, from `Data/Scripts` and without `.lua`: `Battle_Music/My_Music`. See Effects and music of your own.'],
       ['<Stand_In_Sounds>', 'With `<Direct_Control>` in space: sounds for events that the game or a mod beside yours does not have.'],
@@ -201,6 +203,10 @@ export const TAGS = [
       ['<Break_Away>', 'A factor for how long it flies on after a pass.'],
       ['<Judgement>, <Adapt_Time>', 'How much it picks an evasion that suits both craft, and how soon it tries another when one fails.'],
       ['<Missile_Sight>, <Missile_Dodge>', 'How far off it sees a missile, and the chance that it breaks away.'],
+      ['<Missile_Chance>, <Bomber_Missile_Chance>, <Wingman_Missile_Chance>', 'The chance that a pilot fires a missile or torpedo at a craft it has lined up: in a fighter, in a bomber, and as the wingman of a person. Against ships they always fire. 1 when left out.'],
+      ['<Missile_Pause>, <Bomber_Missile_Pause>', 'How many times longer than its craft has to a pilot waits until the next missile, and how much longer still a bomber does that fired at a craft.'],
+      ['<Missile_First>', 'Seconds until the first missile. Pilots who came together fire theirs one after the other.'],
+      ['<Missile_Least>, <Torpedo_Least>', 'No missile is fired at anything nearer than this, and no torpedo at a craft nearer than this.'],
       ['<Help_Reaction>', 'How long until it turns on whoever attacks its wingman.'],
       ['<Teamwork>, <Drag>', 'The chances that it comes at a shared target from the side, and that it leads a pursuer past the guns of a friend.'],
       ['<Hunt_Strays>', 'How much it prefers enemies who are alone or damaged.'],
@@ -259,6 +265,7 @@ export const TAGS = [
       ['Steps="50 500:10 2000:50"', 'Steps that grow: from 50 by tens to 500, then by fifties to 2000. Use it in place of `Min`, `Max` and `Step`.'],
       ['Format="Percent"', 'How the value is written: `Percent`, `Percent_Multiplier` (150 as 1.50x), `Tenths` (15 as 1.5), `Tenths_Multiplier` (15 as 1.5x) or `Seconds`.'],
       ['Zero_Text="Off"', 'A word shown in place of 0.'],
+      ['Random="1 2 3"', 'While the setting is 0, each battle gets one of these values by chance, and the script reads that one.'],
       ['Max_Text="Unlimited"', 'A word shown in place of the highest value.'],
       ['Extra_Width="36"', 'More room for a long value, in pixels.'],
       ['Scope="Personal"', 'A setting of the player only, such as a camera distance. It is not part of the rules of the battle, so the script only gets its default.'],
@@ -297,9 +304,11 @@ export const CALLBACKS = [
       ['On_Battle_Start()', 'The battle begins.'],
       ['On_Update(elapsed)', 'Called again and again while the battle runs. `elapsed` is the time in seconds since the last call.'],
       ['On_Unit_Killed(unit, killer)', 'A unit was lost. A squadron counts when its last fighter falls. `killer` is a player, or nil.'],
+      ['On_Craft_Killed(craft, killer, size)', 'In space: a single fighter or bomber was lost. `size` is how many craft its squadron has when it is whole.'],
       ['On_Unit_Built(unit, player)', 'A player finished building a unit.'],
       ['On_Ship_Left_Behind(ship)', 'A ship you hold with `Ships.Restrict` stayed while its fleet retreated. Return true when you dealt with it, for example with `Ships.Capture`. Otherwise it gets away.'],
       ['On_Battle_Loaded()', 'A saved battle was loaded. Your values and HUD are back. Show your screens again here.'],
+      ['On_Quit()', 'The player picked Quit in the menu and confirmed it. Return true to stay for now, for example to show how it went first. Quitting again within 20 seconds always leaves.'],
       ['On_Battle_End()', 'The battle is over.']
     ]
   },
@@ -348,10 +357,18 @@ export const CALLBACKS = [
   {
     title: 'With Deploy_Screen',
     rows: [
+      ['On_Deploy_Choice(player, name, value)', 'In your battle script: a player chose something on the screen, which sent it with `Deploy_Screen.Tell`. Only for players on the computer that runs the battle, so for the host in multiplayer.'],
       ['Draw_Deploy(Pen)', 'Draw the whole window, which starts empty. Runs up to 20 times a second while the screen is up, and right after the player did something.'],
       ['On_Press(name)', 'The player clicked or tapped a place you marked with `Pen.Mark_Area`.'],
       ['On_Key(code)', 'A key or a button of the controller, by the names Keys of your own uses. The left stick counts as `Pad_Up`, `Pad_Down`, `Pad_Left` and `Pad_Right`. Return true when you used it, or the game does what it always does with the key.'],
       ['On_Wheel(steps)', 'The mouse wheel turned: 1 is down and -1 is up. All of these run on the computer of the player and have `Deploy_Screen` and nothing else of the battle. After an error the deploy screen of the game is back.']
+    ]
+  },
+  {
+    title: 'With Score_Screen',
+    rows: [
+      ['Draw_Result(Pen)', 'Draw the whole window after the battle, up to 20 times a second. `On_Press`, `On_Key` and `On_Wheel` work as on a deploy screen, but only now.'],
+      ['Draw_Scores(Pen)', 'Draw the scoreboard during the battle, while the player holds the key of the action `Scoreboard`. Nothing can be clicked then.']
     ]
   },
   {
@@ -609,6 +626,11 @@ export const OBJECTS = [
       ['Get_Value(name)', 'A value your battle script gave with `HUD.Set_Value`, or nil.'],
       ['Select(number)', 'Chooses one of the list. Without a number nothing is chosen, as when the screen opens.'],
       ['Launch()', 'Asks for what is chosen. Nothing happens when the player cannot have it now.'],
+      ['Tell(name, value)', 'Sends something the player chose here to your battle script, which hears it in `On_Deploy_Choice`.'],
+      ['Get_Icon(type)', 'The picture of the button of a type, for `Pen.Draw_Icon`, or nil.'],
+      ['Save(name, value)', 'Keeps a number or a short text on this computer, for your screen alone, such as the lessons a player finished. Up to 60 of them; without a value it is thrown away.'],
+      ['Load(name)', 'What `Save` kept, or nil.'],
+      ['Quit()', 'Leaves the battle for the main menu.'],
       ['Open_Settings()', 'Opens the settings of Battlefront.'],
       ['Retreat()', 'In Galactic Conquest: asks whether to retreat.']
     ],
@@ -623,6 +645,29 @@ export const OBJECTS = [
         ['Weapon', 'Its missiles: `Kind` (`Missile`, `Rocket` or `Bomb`) and `Most`, how many it carries. Otherwise nil.'],
         ['Strong_Shot', '`Linked` or `Ion` when it has a charged shot in place of missiles.'],
         ['Abilities', 'A list of tables with `Kind` and `Name`.']
+      ]
+    }
+  },
+  {
+    name: 'Score_Screen',
+    needs: 'Score_Screen',
+    intro: 'Who did what in the battle, and the choice of the next one, for a scoreboard of your own. In multiplayer everyone votes and the host decides, so on other computers a screen can only ask.',
+    rows: [
+      ['Get_Pilots()', 'Everyone on the board as a list, best score first. See below.'],
+      ['Get_State()', 'A table with `Is_Over`, `Is_Won`, `Is_Watching` for someone who only watches, `Time` in seconds, `Side` and `Enemy` (the names of the factions), `Mode` (the label `Mode_Name`), `Is_Multiplayer`, `Is_Host`, `Is_Host_Gone`, `Can_Choose` (false in Galactic Conquest, where the battle only leads back), `Left` (seconds until the next battle), `Vote` (the card the player chose, or nil), `Is_Swapping`, `Has_Pad` and `Pointer`, the marked place under the mouse.'],
+      ['Get_Cards()', 'The three maps on offer, each with `Number`, `Map`, `Name`, `Votes` and `Setting`, its value of the setting that `Vary` names. Empty while they are looked up.'],
+      ['Get_Value(name)', 'A value your battle script gave with `HUD.Set_Value`, or nil.'],
+      ['Vote(number)', 'Votes for a map. When the time is up, the one with the most votes is played.'],
+      ['Swap_Sides()', 'Turns changing sides on or off. Only for the host of a multiplayer battle, where it begins switched on.'],
+      ['Launch()', 'Starts the next battle now. Only alone or as the host.'],
+      ['Play_Again()', 'Starts the same battle again. Only alone.'],
+      ['Leave()', 'Goes to the main menu, or back to Galactic Conquest.']
+    ],
+    fields: {
+      title: 'What each of the pilots tells',
+      rows: [
+        ['Name, Is_Person, Is_You, Is_Own_Side', 'Who it is. Computer pilots have the names of `Control.Set_Pilot_Names`.'],
+        ['Kills, Assists, Deaths, Hardpoints, Score', 'What they did.']
       ]
     }
   },
@@ -648,7 +693,8 @@ export const OBJECTS = [
     rows: [
       ['Get_Cockpit()', 'The name of the cockpit. Only for a screen.'],
       ['Get_Mesh()', 'The mesh the picture is on. Only for a screen.'],
-      ['Mark_Area(name, x, y, width, height)', 'A place that answers to the mouse, until the next drawing. One marked later lies on top. Only for a deploy screen.'],
+      ['Mark_Area(name, x, y, width, height)', 'A place that answers to the mouse, until the next drawing. One marked later lies on top. Only for a deploy screen and after the battle on a scoreboard.'],
+      ['Draw_Map(number, x, y, width, height)', 'The picture of a map on offer, cut to fill the box. False while there is none. Only for a scoreboard.'],
       ['Get_Width()', 'The width of the picture.'],
       ['Get_Height()', 'The height of the picture.'],
       ['Clear(color)', 'Empties the picture, or fills it with a colour.'],
@@ -738,7 +784,7 @@ export const OBJECTS = [
       ['Get_Number(ship, tag, usual)', 'The number in a tag of its XML. `usual` when it has none, or 0.'],
       ['Get_Flag(ship, tag)', 'Whether a tag of its XML is set to yes.'],
       ['Get_Full_Health(ship)', 'The health of its undamaged hull.'],
-      ['Get_Hardpoints(ship)', 'A list with a table for each: `Number`, `Kind` (its `Type` in the XML), `Is_Weapon`, `Is_Working` and `Side` ("Fore", "Aft", "Port" or "Starboard").'],
+      ['Get_Hardpoints(ship)', 'A list with a table for each: `Number`, `Kind` (its `Type` in the XML), `Is_Weapon`, `Is_Working`, `Side` ("Fore", "Aft", "Port" or "Starboard"), `Full_Health` (0 for one that cannot be destroyed) and `Position`.'],
       ['Get_Side(ship, what)', 'The side of the ship that faces a unit or position.'],
       ['Get_Shield_Towards(ship, what)', 'How full its shield is towards a unit or position, from 0 to 1. A shield without sides is the same all round.'],
       ['Is_Leaving(ship)', 'Whether it is gone, or on its way in or out of the battle.'],
@@ -841,10 +887,47 @@ export const OBJECTS = [
       ['Get_Points(kind)', 'The points for destroying a kind of unit, or for a capture.'],
       ['Set_Points(kind, points)', 'Changes those points, up to 10,000.'],
       ['Set_Repairs(ship, values)', 'A ship that repairs and rearms the pilots of its team who come near. The values are `Range` from its hull, `Delay`, the seconds without a hit it takes, and what each second gives back: `Hull` and `Shield` as shares, and `Weapon` in missiles. `false` ends it.'],
+      ['Set_Pilot_Names(player, names)', 'What the computer pilots of a side are called on your `<Score_Screen>`, as a list of up to 64. There are as many as names, less one for each person on that side. A pilot who is shot down flies on in the next craft. Without a call there are 16, called after their craft.'],
       ['Set_Pilots(player, level)', 'How well the computer pilots of a side fly: the name of a level of your `<Computer_Pilots>`. Without a call they fly as in Battlefront.'],
+      ['Set_Sectors(player, places, reach)', 'Spreads the computer pilots of a side over the battle. The places are a list of tables with `X`, `Y` and `Z`. Each pair of craft keeps to one of them and fights what comes within `reach`, 2200 when left out. Bombers, wingmen of a person and craft with an order of your script are left alone. Needs `<Computer_Pilots>`. An empty list stops it.'],
+      ['Set_Pilot(squadron, values)', 'The same for one squadron: `Level`, `Speed` (a share of its own), and `Is_Passive` for a target that only circles `Around` (a unit or a position) at `Radius` and dodges. Its guns fire unless you call `Prevent_All_Fire` on it. `false` lets it fly as its side again. Needs `<Computer_Pilots>`.'],
       ['Allow(seat, on)', 'Whether people may take over such a unit or seat. The seats are listed under Rules of direct control.'],
       ['Get_Units(player)', 'The units people play now, of one player or of all.']
     ]
+  },
+  {
+    name: 'Pilot',
+    needs: 'Direct_Control',
+    intro: 'The person at this computer in their craft, for training and missions of one player in space. In multiplayer it is the host. Without a call to it nothing is watched or locked.',
+    rows: [
+      ['Get_State()', 'What the pilot does now. See below.'],
+      ['Get_Uses(action)', 'How often the pilot used a control, by the names of `<Flight_Keys>`. The mouse buttons and triggers do not count.'],
+      ['Lock_Controls(actions)', 'These controls do nothing until you unlock them: a name or a list of the actions of `<Flight_Keys>`, "Aim" for steering, or "All".'],
+      ['Unlock_Controls(actions)', 'They work again. Without a list all do.'],
+      ['Take(squadron)', 'Seats the pilot in a craft of their own side at once, whatever they flew. False while that is not possible, as in a scene: try again.'],
+      ['Recall()', 'The pilot leaves the craft for the deploy screen. The craft stays in the battle.'],
+      ['Rearm(number)', 'Gives missiles back, all of them without a number.'],
+      ['Order_Wing(order)', 'Gives the wingmen an order of the rule `Wing_Orders`: "Free", "Attack", "Cover" or "Form_Up".'],
+      ['Hold_Wing_Fire(on)', 'The wingmen fly along without shooting. `false` lets them shoot again.'],
+      ['Dismiss_Wingmen()', 'The pilot flies on alone. It is no loss.'],
+      ['Get_Craft(type)', 'The `Hull`, `Shield`, `Speed` and `Abilities` of a type of craft, the abilities as below.']
+    ],
+    fields: {
+      title: 'What Pilot.Get_State tells',
+      rows: [
+        ['Is_Flying, Is_In_Scene, Has_Pad, Pauses', 'Whether they fly, watch a scene or use a controller, and how often they paused. Without a craft there are only these, `Shots`, `Hits` and `On_Target`.'],
+        ['Unit, X, Y, Z, Facing, Throttle', 'Their craft, where it is, its direction in degrees, and the throttle from 0 to 1.'],
+        ['Turned, Rolled, Boosted', 'How much they turned (`Left`, `Right`, `Up` and `Down`, in radians), rolled (`Left` and `Right`, in seconds) and boosted (in seconds) since the battle began. Compare two states to know what was done in between.'],
+        ['Is_Levelling, S_Foils', 'Whether the craft levels itself out, and "Open", "Closed" or nil.'],
+        ['Shots, Hits, On_Target', 'Shots fired and hits, and the seconds their nose was on where shots meet an enemy craft.'],
+        ['Heat', 'How hot the guns are, from 0 to 1.'],
+        ['Target, Hardpoint, Is_Locked', 'What they have targeted, the number of its hardpoint, and whether a missile is locked on.'],
+        ['Weapon', 'Their missiles: `Left`, `Most`, how many were `Fired` since the battle began, and `Needs_Lock`. Otherwise nil.'],
+        ['Strong_Shot, Strong_Shots', '"Linked" or "Ion" for craft with a charged shot, and how many were fired.'],
+        ['Wingmen, Wing_Order, Wing_Formation, Wing_Spacing', 'How many fly along, and how.'],
+        ['Abilities', 'A list of tables with `Kind`, `Name`, `Seconds` it lasts, `Recharge`, `Needs_Target`, `Is_S_Foils`, `Is_Active` and `Wait`, the seconds until it is ready.']
+      ]
+    }
   },
   {
     name: 'Fleet',
@@ -852,13 +935,18 @@ export const OBJECTS = [
     intro: 'Space battles whose ships the script brings in by itself. Without a call to it a battle has its usual fleets.',
     rows: [
       ['Get_Area()', 'The edges of the battle as `Left`, `Right`, `Bottom` and `Top`.'],
-      ['Clear_Map()', 'Removes everything the map and the sides placed, except nebulas, ion storms and asteroid fields. Nobody loses by it. Call it in `On_Battle_Start`.'],
+      ['Clear_Map(options)', 'Removes everything the map and the sides placed, except nebulas, ion storms and asteroid fields. With `Scenery = false` those go too. Nobody loses by it. Call it in `On_Battle_Start`.'],
       ['Prepare(types)', 'Loads unit types ahead, so the first one does not arrive late.'],
-      ['Bring_In(type, player, position, options)', 'Brings in a ship or squadron and returns it. Options: `Facing` in degrees, `Health`, `Shield`, `Speed` and `Turning` (shares of its own), `Height`, `Invulnerable`, `Targetable`, `Least_Hull` (the share of its hull weapons cannot take), `Damage_To_Ships` and `Damage_To_Craft` (shares of its usual damage), `Reach` (how far its guns shoot, up to 30000, with `Reach_Guns`, words in the names of the shots it counts for), `Launches` for its own squadrons, and `Jump = false` to skip hyperspace. A ship takes orders from the script alone.'],
+      ['Bring_In(type, player, position, options)', 'Brings in a ship or squadron and returns it. Options: `Facing` in degrees, `Craft`, how many fly in a squadron, `Strength`, a share of its own hull, hardpoints and shield, and for ships `Health`, `Shield`, `Speed` and `Turning` (shares of its own), `Height`, `Invulnerable`, `Targetable`, `Least_Hull` (the share of its hull weapons cannot take), `Damage_To_Ships` and `Damage_To_Craft` (shares of its usual damage), `Reach` (how far its guns shoot, up to 30000, with `Reach_Guns`, words in the names of the shots it counts for), `Launches` for its own squadrons, `Jump = false` to skip hyperspace, and `On_Board = false` for craft that are nobody on your `<Score_Screen>`. A ship takes orders from the script alone.'],
       ['Set_Craft(player, types)', 'The squadrons the player\'s side is sent, in place of those of its fleet.'],
       ['Set_Arrival(player, position, facing, spread, height)', 'Where those squadrons come in, how far apart, and how high. Without a height they come in at their usual one.'],
       ['Fly(ship, position, height, speed)', 'Flies a ship it brought in straight to a place, and up or down to a height on the way. The ship steers around nothing, keeps firing, and stops there. Without a speed it goes as fast as it can.'],
       ['Jump_Out(ship)', 'The ship gathers speed and leaves by hyperspace. That is no loss for its side.'],
+      ['Set_Defense(ship, options)', 'For a ship the battle is about: how much of what hits it counts. Changes only the options in the table. `Least_Hull` as in `Bring_In`. `From_Craft` and `From_Bombers`: the shares of damage by fighters and by bombers that count. `Hull_Only`: hits on hardpoints count for the hull. `Own_Hull`: losing hardpoints neither lowers the hull nor destroys the ship. `Shield_Recharge`: shield points a second. `Damage_To_Ships` and `Damage_To_Craft` as in `Bring_In`. `Craft_Range = { 900, 2000, 0.15 }`: its guns do less to craft from the first distance on, down to that share at the second.'],
+      ['Get_Craft(squadron)', 'A list of the fighters or bombers of a squadron. Ask for it right after `Fleet.Bring_In`: in space battles flown by players each craft soon flies on its own, and the squadron stands for one of them.'],
+      ['Set_Strike(squadrons, options)', 'Makes a list of squadrons one bomber strike. Together they take the `Strike_Share` of a ship\'s hull and shield that its `Set_Defense` names, or of the hardpoints in its `Strike_Hardpoints`, whatever they fly. Each craft does its part with `Hits` missiles, 2 when left out. A craft shot down takes its part with it. `Other_Damage` is the share its other hits on such a ship do, `Damage_Taken` how much more craft do to it. A `Person_Hit` in `Set_Defense` lets missiles of a bomber flown by a person count as well, as a share of a whole strike each.'],
+      ['Is_Strike_Spent(squadron)', 'Whether every craft left of a squadron of a strike has done its part.'],
+      ['Strengthen_Hardpoint(ship, number, times)', 'Makes a hardpoint so many times tougher.'],
       ['Get_Speed(ship)', 'How fast a ship it brought in can go.'],
       ['Get_Hull_Size(type)', 'The `Length`, `Width` and `Height` of a ship type and how high its `Middle` is, or nil until its model is loaded.'],
       ['Get_Scenery()', 'What stands about the battlefield, as a list of boxes with `X`, `Y`, `Z` (the middle), `Length`, `Width`, `Height` and `Kind` ("Scenery" or "Asteroids"), for a script that lays courses round it.'],
@@ -891,7 +979,7 @@ export const OBJECTS = [
     rows: [
       ['Set_Label(name, text)', 'Changes a text of the screen.'],
       ['Set_Tips(list)', 'The tips shown while a player waits. `{points}` becomes the points for a hero.'],
-      ['Set_Craft(player, list)', 'Craft the player can choose, in place of those already in the battle. A row has `Type`, `Name`, `Role`, `Text`, `Section`, `Price` in points, `Most` in the battle at once, `Group` to share that number with other rows, `Wait` in seconds after a loss, and `Missiles`, how many a craft with missiles or bombs carries. In multiplayer each player buys with their own points, and `Most` counts for the whole side.'],
+      ['Set_Craft(player, list)', 'Craft the player can choose, in place of those already in the battle. A row has `Type`, `Name`, `Role`, `Text`, `Section`, `Price` in points, `Most` in the battle at once, `Group` to share that number with other rows, `Wait` in seconds after a loss, and `Missiles`, how many a craft with missiles or bombs carries. A craft in the section `Hero` can use its ability with the control `Hero_Ability`, also when its own data does not call it a hero. In multiplayer each player buys with their own points, and `Most` counts for the whole side.'],
       ['Set_Sections(list)', 'The kinds of cards in their order, as `{ "Fighter", "Fighters" }` rows with a heading. A kind you leave out is not offered.'],
       ['Describe(kind, text)', 'What the screen says about a kind of card, or about the role of a soldier.']
     ]
@@ -1110,6 +1198,12 @@ export const RULE_GROUPS = [
       Least_Hull_Hit_Bomber: 'The same for bombers. At 0 they take what fighters do.',
       Crash_Speed: 'Crashes hurt by their speed, and destroy a craft at this many times its top speed. The kill goes to whoever hit it last. At 0 a crash alone does little.',
       Crash_Fatal: 'From this many times its top speed a crash always destroys a craft. 0 is off.',
+      Assist_Time: 'A hit up to this many seconds before its target is destroyed counts as an assist.',
+      Free_Missiles: '1: fighters and bombers can fire their missiles and torpedoes at anything. Without it <code>Fire_Category_Restrictions</code> keeps, for example, the torpedoes of the base game from fighters and transports.',
+      Longest_Engine_Cut: 'The most seconds an ion hit stops the engines of a fighter or bomber, or slows it. The ion guns of the base game stop them for about a minute, which is meant for battles seen from above.',
+      Computer_Crashes: 'At 1 computer pilots who fly into a ship or a rock are hurt by it as people are, by `Crash_Speed` and `Crash_Fatal`. The kill goes to whoever has just hit them or is after them.',
+      Squadron_Pilots: 'At 1 a whole squadron is one computer pilot on your `<Score_Screen>`: its kills count together, and only the loss of the craft that leads it counts as a death. What the wingmen of a person do counts for that person. At 0 each craft is a pilot.',
+      Assist_Points: 'The points of an assist. At 0 it is half of the points of the kill.',
       Hit_Sounds: '0: pilots hear nothing when their shots hit or destroy something.',
       Boost_Speed: 'Speed while boosting, times the normal speed.',
       Boost_Drain: 'The share of the boost used each second.',
@@ -1542,6 +1636,49 @@ end
 
 function On_Resume()
 	part = nil
+end`
+  },
+  'score-screen': {
+    title: 'Data/Scripts/Score_Screen/My_Scores.lua',
+    code: `local function Draw_Table(Pen, title)
+	Pen.Set_Color("rgba(0, 0, 0, 0.7)")
+	Pen.Fill_Box(0, 0, Pen.Get_Width(), Pen.Get_Height())
+	Pen.Set_Color("white")
+	Pen.Write(title, 60, 70, 30)
+	for rank, pilot in ipairs(Score_Screen.Get_Pilots()) do
+		Pen.Set_Color(pilot.Is_Own_Side and "#7ac8ff" or "#ff8566")
+		Pen.Write(rank .. "  " .. pilot.Name, 60, 90 + rank * 20, 15)
+		Pen.Write(pilot.Kills .. " kills, " .. pilot.Score .. " points", 300, 90 + rank * 20, 15)
+	end
+end
+
+function Draw_Scores(Pen)
+	Draw_Table(Pen, "Scores")
+end
+
+function Draw_Result(Pen)
+	local state = Score_Screen.Get_State()
+	Draw_Table(Pen, state.Is_Won and "Victory" or "Defeat")
+	for _, card in ipairs(Score_Screen.Get_Cards()) do
+		local top = 100 + (card.Number - 1) * 150
+		Pen.Mark_Area("Map_" .. card.Number, 560, top, 220, 140)
+		Pen.Draw_Map(card.Number, 560, top, 220, 110)
+		Pen.Set_Color(state.Vote == card.Number and "#5ee06e" or "white")
+		Pen.Write(card.Name .. ": " .. card.Votes, 560, top + 130, 15)
+	end
+	Pen.Set_Color("white")
+	Pen.Write("Next battle in " .. state.Left, 560, 70, 18)
+	Pen.Mark_Area("Leave", 560, 550, 220, 30)
+	Pen.Write("Leave", 560, 570, 18)
+end
+
+function On_Press(name)
+	local _, _, number = string.find(name, "Map_(%d+)")
+	if number then
+		Score_Screen.Vote(tonumber(number))
+	else
+		Score_Screen.Leave()
+	end
 end`
   },
   'deploy-screen': {

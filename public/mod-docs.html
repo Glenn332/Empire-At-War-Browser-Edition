@@ -481,6 +481,7 @@
           <li><a href="#flight-hud">A HUD of your own</a></li>
           <li><a href="#flight-keys">Keys of your own</a></li>
           <li><a href="#deploy-screen">A deploy screen of your own</a></li>
+          <li><a href="#score-screen">A scoreboard of your own</a></li>
           <li><a href="#effects-and-music">Effects and music of your own</a></li>
           <li><a href="#distant-battle">A battle in the distance and voices</a></li>
           <li><a href="#true-sizes">Ships at their true size</a></li>
@@ -751,7 +752,7 @@
             <code>Second_Weapon</code>, <code>Countermeasures</code>, <code>Target_Ahead</code>, <code>Next_Enemy</code>, 
             <code>Nearest_Enemy</code>, <code>Target_Attacker</code>, <code>Next_Hardpoint</code>, <code>Focus</code>, 
             <code>Look_Around</code>, <code>Look_Behind</code>, <code>Change_View</code>, <code>Hide_HUD</code>, <code>Show_Controls</code>, 
-            <code>Wing_Switch</code>, <code>Wing_Attack</code>, <code>Wing_Cover</code>, <code>Wing_Form_Up</code>, 
+            <code>Scoreboard</code>, <code>Wing_Switch</code>, <code>Wing_Attack</code>, <code>Wing_Cover</code>, <code>Wing_Form_Up</code>, 
             <code>Wing_Formation</code>, <code>Wing_Spacing</code>, <code>Ability_1</code>, <code>Ability_2</code>, 
             <code>Ability_3</code>, <code>Ability_4</code>, <code>S_Foils</code>, <code>Hero_Ability</code>, <code>Power_Engines</code>, 
             <code>Power_Weapons</code>, <code>Power_Shields</code>, <code>Power_Balance</code>, <code>Land</code>, 
@@ -775,6 +776,23 @@
             The screen gives way to scenes and comes back after them. If your script has an error, the screen of the game comes back and the
             error is in the console.
           </p>
+        </section>
+
+        <section id="score-screen">
+          <h2>A scoreboard of your own</h2>
+          <p>
+            A space mode with <code>&lt;Direct_Control&gt;</code> can draw what players see after the battle, with a choice of three maps for
+            the next one. Name a script in your mode,
+            <code>&lt;Score_Screen&gt;Score_Screen/My_Scores&lt;/Score_Screen&gt;</code>:
+          </p>
+          <div data-snippet="score-screen"></div>
+          <p>
+            The game keeps the scores and picks maps with room for your mode. In multiplayer everyone votes, the host counts, and the players
+            go to the next battle together. Points come from <code>Control.Set_Points</code>; the kind <code>Hardpoint</code> gives points for
+            each hardpoint destroyed. Your script can show the same scores during a battle with <code>Draw_Scores</code>: give the action
+            <code>Scoreboard</code> a key in your <code>&lt;Flight_Keys&gt;</code>.
+          </p>
+          <p>If your script has an error, the screen of the game comes up in its place and the error is in the console.</p>
         </section>
 
         <section id="effects-and-music">
