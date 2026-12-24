@@ -116,7 +116,7 @@ const read = [
   ...found(effects, /^  ([A-Z]\w+): (?:node|\(\)) =>/gm),
   ...found(effects, /attrs\.([A-Z]\w+)/g),
   ...found(effects, /(?:child|all)\('([A-Z]\w+)'/g),
-  ...found(effects, /(?:number|file|color)\(\w+, '([A-Z]\w+)'/g),
+  ...found(effects, /(?:number|file|color|range|isYes)\(\w+, '([A-Z]\w+)'/g),
   ...found(cockpits, /attrs\.([A-Z]\w+)/g),
   ...found(cockpits, /(?:val|child|all)\('([A-Z]\w+)'/g),
   ...found(cockpits, /number\(\w+, '([A-Z]\w+)'/g),

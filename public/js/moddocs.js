@@ -82,7 +82,7 @@ function rules() {
         return [made('code', '', name), String(value), `${least} to ${most}`, prose(text)];
       })))
     ),
-    block('', 'Points', paragraph('What a player earns, for `Control.Set_Points`.'), table(['Kind', 'Points'], Object.entries(POINTS).map(([kind, points]) => [made('code', '', kind), String(points)]))),
+    block('', 'Points', paragraph('What a player earns, for `Control.Set_Points`. A `Hero` of 0 points counts as other units of its size.'), table(['Kind', 'Points'], Object.entries(POINTS).map(([kind, points]) => [made('code', '', kind), String(points)]))),
     block('', 'Seats', paragraph('What people can take over, for `Control.Allow`.'), entries(SEATS.map(seat => [seat, docs.SEAT_WORDS[seat]])))
   ];
 }

@@ -1018,12 +1018,12 @@ const GROUPS = [
       [
         'Computer pilots, raids, training and scoreboards from mods',
         P,
-        'Our own extension. A space mode of a mod with Direct_Control can have computer pilots of its own levels, who evade, help their wingmen, share out the field, crash and choose when to fire missiles; targets that only a bomber strike can really hurt; lessons that watch what the pilot does and set the controls for it; a briefing on the loading screen; and a scoreboard with a vote for the next battle. Rules make hits and crashes deadlier, shorten ion hits and free torpedoes from their target limits. All of it is off unless a mod asks'
+        'Our own extension. A space mode of a mod with Direct_Control can have computer pilots of its own levels, who evade, help their wingmen, share out the field, crash and choose when to fire missiles; targets that only a bomber strike can really hurt; lessons that watch what the pilot does and set the controls for it; a briefing on the loading screen; and a scoreboard with a vote for the next battle. Rules make hits and crashes deadlier, shorten ion hits and free torpedoes from their target limits. Craft can have the hull, shields, speed, guns and missiles a mod gives them, each computer pilot spends points of its own, and pilots can overheat their guns. All of it is off unless a mod asks'
       ],
       [
         'True ship sizes and moving scenes from mods',
         P,
-        'Our own extension. A space mode of a mod with Direct_Control can name a file with the lengths of ships and craft in metres; all of them are then drawn, hit, heard and flown around at one scale, the same for every player. Its script can make scenes of shots with a moving camera, cut between them, end a battle with a scene of its own and show the battle behind its deploy screen. The game picks the camera place that shows the ship best and keeps it out of hulls. Without such a mod every ship and scene is as before'
+        'Our own extension. A space mode of a mod with Direct_Control can name a file with the lengths of ships and craft in metres; all of them are then drawn, hit, heard and flown around at one scale, the same for every player. Its script can make scenes of shots with a moving camera, cut between them, end a battle with a scene of its own and show the battle behind its deploy screen. The game picks the camera place that shows the ship best and keeps it out of hulls. Without such a mod every ship and scene is as before. A script can also have its ships steer round the hulls about them, draw level with an enemy for a duel, push a powerless ship and let it fall. Its effects can draw flak, fires on worn hulls and hulls that stretch as they jump.'
       ],
       [
         'Fleets brought in by a mode of a mod',
