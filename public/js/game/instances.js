@@ -286,8 +286,8 @@ export class Instances {
       const meshes = parts.map(e => e.mesh),
         locals = parts.map(e => e.local),
         key = mergeKey(meshes, locals);
-      let byKey = mergedParts.get(mat);
-      if (!byKey) mergedParts.set(mat, (byKey = new Map()));
+      let byKey = mergedParts.get(meshes[0].geometry);
+      if (!byKey) mergedParts.set(meshes[0].geometry, (byKey = new Map()));
       let geometry = byKey.get(key);
       if (!geometry) byKey.set(key, (geometry = mergeGeometries(meshes, locals)));
       const entry = {
