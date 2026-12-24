@@ -971,7 +971,7 @@ export class GalacticPlanning {
           cats: strategicCategories(type)
         });
     }
-    for (const l of lines) l.fit = candidates.filter(c => !c.production && c.lines.includes(l)).length;
+    for (const c of candidates) if (!c.production) for (const l of c.lines) l.fit++;
     const room = l => (l.spec.percent ? l.spec.percent >= 100 || l.n < Math.ceil((l.fit * l.spec.percent) / 100) : l.n < l.spec.max);
     const table = def.ignoreTarget ? null : def.contrast,
       kinds = table ? [...table.keys()] : [],
@@ -1024,146 +1024,214 @@ export class GalacticPlanning {
         }
       return n ? sum / n : one ? 1 : 0;
     };
-    const factors = new Map(candidates.map(e => [e, rows.map(r => factor(e, r.category))])),
-      distanceOf = new Map();
+    // Candidates of one type that fit the same lines differ only in where they stand, so what a pick needs to know
+    // about them is worked out once per pick for all of them.
+    const slots = [],
+      slotOf = new Map(),
+      weightsOf = new Map(),
+      distances = new Float64Array(candidates.length);
     let maximumDistance = 0;
-    if (table)
-      for (const e of candidates)
-        for (const T of [main, escort])
-          if (T && e.lines.some(l => l.escort === (T === escort))) {
-            for (let i = 0; i < rows.length; i++) if (T.E[i] > 0 && factors.get(e)[i] > 0) T.domains.add(+rows[i].space);
-          }
-    for (const e of candidates)
-      if (!e.production) {
-        const stage = target || e.planet,
-          d = distance(e.planet, stage) ** 2;
-        distanceOf.set(e, d);
-        maximumDistance = Math.max(maximumDistance, d);
+    candidates.forEach((e, i) => {
+      let byType = slotOf.get(e.type);
+      if (!byType) slotOf.set(e.type, (byType = []));
+      let s = byType.find(
+        s => s.production === e.production && s.lines.length === e.lines.length && s.lines.every((l, k) => l === e.lines[k])
+      );
+      if (!s) {
+        let weights = weightsOf.get(e.type);
+        if (!weights) {
+          const byKind = kinds.map(kind => factor(e, kind));
+          weightsOf.set(e.type, (weights = rows.map((r, k) => byKind[k >> 1])));
+        }
+        s = {
+          e,
+          type: e.type,
+          production: e.production,
+          magic: e.magic,
+          lines: e.lines,
+          power: e.power,
+          weights,
+          weighs: weights.some(w => w > 0),
+          escorts: e.lines.some(l => l.escort),
+          tech: (2 * Math.max(0, e.type.num('Tech_Level', 0))) / 5,
+          size: e.type.num('Population_Value', 0),
+          most: e.production ? e.type.num('Build_Limit_Current_Per_Player', -1) : -1,
+          pass: 0,
+          open: false,
+          l: null,
+          T: null,
+          base: 0,
+          extra: 0,
+          selected: -1,
+          weight: 0,
+          priced: -1,
+          pricedLine: null,
+          factory: null,
+          price: 0,
+          affordable: false,
+          common: false
+        };
+        byType.push(s);
       }
+      slots.push(s);
+      if (!e.production) maximumDistance = Math.max(maximumDistance, (distances[i] = distance(e.planet, target || e.planet) ** 2));
+    });
+    if (table)
+      for (const list of slotOf.values())
+        for (const s of list)
+          for (const T of [main, escort])
+            if (T && s.lines.some(l => l.escort === (T === escort)))
+              for (let i = 0; i < rows.length; i++) if (T.E[i] > 0 && s.weights[i] > 0) T.domains.add(+rows[i].space);
+    const nearness = new Float64Array(candidates.length);
+    for (let i = 0; i < candidates.length; i++)
+      nearness[i] = candidates[i].production ? 0.5 : 2 + (maximumDistance > 0 ? 1 - distances[i] / maximumDistance : 0);
     const picked = [],
-      taken = new Set(),
+      taken = new Uint8Array(candidates.length),
       typeCounts = new Map(),
       sizes = new Map(),
       powers = new Map(),
       queues = new Map(),
       first = new Map(),
+      costs = new Map(),
+      met = def.required.map(() => false),
       groups = new Map(def.forces.map(f => [f.name, []]));
     let cost = def.additional,
       allCost = 0,
       pop = 0,
-      horizon = 0;
+      horizon = 0,
+      orders = 0;
     const short = f => (sizes.get(f) || 0) < f.minSize || (powers.get(f) || 0) < f.minForce;
-    const pooled = new Map();
-    for (const x of cache.entries) pooled.set(x.type, (pooled.get(x.type) || 0) + 1);
+    const pooled = (cache.pooled ||= cache.entries.reduce((m, x) => m.set(x.type, (m.get(x.type) || 0) + 1), new Map()));
     const category = goal?.category || '',
       limit = goal?.timeLimit ?? -1;
-    for (;;) {
-      const mainShort = lines.some(l => !l.escort && !l.spec.percent && l.n < l.spec.min),
-        mainOK = sat(main),
-        escortOK = sat(escort),
-        random = new Map();
-      let available = [];
-      for (const e of candidates) {
-        if (taken.has(e)) continue;
-        const role = !!escort && mainOK && !mainShort && e.lines.some(l => l.escort && room(l)),
-          open = e.lines.filter(l => room(l) && (!escort || l.escort === role));
-        if (!open.length) continue;
-        if (!first.has(e.type)) first.set(e.type, simRandom());
-        const l = open[Math.min(open.length - 1, Math.floor(first.get(e.type) * open.length))];
-        if (e.magic) {
-          available.push({
-            e,
-            l,
-            score: (l.spec.percent ? 1 : 1 - l.n / l.spec.max) + simRandom(),
-            selected: -1,
-            weight: 0,
-            T: null,
-            factory: null,
-            price: 0
-          });
-          continue;
+    let pass = 0,
+      random = null,
+      mainShort = false,
+      mainOK = true,
+      escortOK = true;
+    // Whether a slot can be picked in this pass and, if so, the line it would take and its score before nearness.
+    const weigh = s => {
+      const role = !!escort && mainOK && !mainShort && s.escorts && s.lines.some(l => l.escort && room(l));
+      let open = 0;
+      for (const l of s.lines) if ((!escort || l.escort === role) && room(l)) open++;
+      if (!open) return false;
+      let share = first.get(s.type);
+      if (share === undefined) first.set(s.type, (share = simRandom()));
+      let at = Math.min(open - 1, Math.floor(share * open)),
+        l = null;
+      for (l of s.lines) if ((!escort || l.escort === role) && room(l) && at-- === 0) break;
+      s.l = l;
+      s.T = null;
+      s.selected = -1;
+      s.weight = 0;
+      s.base = l.spec.percent ? 1 : 1 - l.n / l.spec.max;
+      if (s.magic) return true;
+      if (s.production) {
+        // An order only lengthens the queue it joins; with non-negative queue penalties (guaranteed by the base-level
+        // check in galacticproduction.js), the best factory stands until its own queue gets an order or the line changes.
+        if (!s.factory || s.pricedLine !== l) {
+          s.pricedLine = l;
+          s.factory = this.factory(controller, s.type, forceStages.get(l.force.name), target, reach, cache, queues);
+          s.price = s.factory.base;
+          s.priced = -1;
         }
-        const factory = e.production ? this.factory(controller, e.type, forceStages.get(l.force.name), target, reach, cache, queues) : null,
-          price = e.production ? factory.base : 0;
-        if (e.production) {
-          if (
-            pop + e.type.num('Population_Value', 0) > cache.room ||
-            !controller.budget.admits(category, cost + price, factory.time, limit)
-          )
-            continue;
-          const max = e.type.num('Build_Limit_Current_Per_Player', -1);
-          if (max >= 0 && (pooled.get(e.type) || 0) + (typeCounts.get(e.type) || 0) >= max) continue;
+        // the bill and the population change only when something is ordered
+        if (s.priced !== orders) {
+          s.priced = orders;
+          s.affordable = !(pop + s.size > cache.room || !controller.budget.admits(category, cost + s.price, s.factory.time, limit));
         }
-        let score =
-          (l.spec.percent ? 1 : 1 - l.n / l.spec.max) +
-          (2 * Math.max(0, e.type.num('Tech_Level', 0))) / 5 +
-          (e.production ? 0.5 : 2 + (maximumDistance > 0 ? 1 - distanceOf.get(e) / maximumDistance : 0));
-        let selected = -1,
-          weight = 0,
-          T = null;
-        if (!table) {
-          if (!random.has(e.type)) random.set(e.type, (simRandom() * e.power) / 500);
-          score += random.get(e.type);
-        } else {
-          T = role ? escort : main;
-          const weights = factors.get(e);
-          let best = 0;
-          for (let i = 0; i < rows.length; i++) {
-            const R = T.R[i],
-              x = weights[i] * e.power;
-            if (!(R > 0 && x > 0)) continue;
-            const value = weights[i] * (1 - (Math.max(R - x, 0) / Math.max(R, x)) ** 2);
-            if (value > best) {
-              best = value;
-              selected = i;
-              weight = weights[i];
-            }
+        if (!s.affordable) return false;
+        if (s.most >= 0 && (pooled.get(s.type) || 0) + (typeCounts.get(s.type) || 0) >= s.most) return false;
+      }
+      s.base += s.tech;
+      if (!table) {
+        if (!random.has(s.type)) random.set(s.type, (simRandom() * s.power) / 500);
+        s.extra = random.get(s.type);
+        return true;
+      }
+      const T = (s.T = role ? escort : main),
+        weights = s.weights;
+      let best = 0;
+      if (s.weighs)
+        for (let i = 0; i < weights.length; i++) {
+          const R = T.R[i],
+            x = weights[i] * s.power;
+          if (!(R > 0 && x > 0)) continue;
+          const value = weights[i] * (1 - (Math.max(R - x, 0) / Math.max(R, x)) ** 2);
+          if (value > best) {
+            best = value;
+            s.selected = i;
+            s.weight = weights[i];
           }
-          if (best > 0) score += 2 * best;
-          else if (!(T === main ? mainOK : escortOK)) continue;
-          else if (
-            !(
-              (T.left.some(v => v > 0) && weights.some(w => w > 0)) ||
-              e.lines.some(l => !l.spec.percent && l.n < l.spec.min) ||
-              short(l.force) ||
-              def.required.some(q => q.some(c => e.cats.has(c)) && !picked.some(p => q.some(c => p.cats.has(c))))
-            )
-          )
-            continue;
         }
-        available.push({ e, l, score, selected, weight, T, factory, price });
+      s.extra = 2 * best;
+      if (best > 0) return true;
+      if (!(T === main ? mainOK : escortOK)) return false;
+      return (
+        (s.weighs && T.left.some(v => v > 0)) ||
+        s.lines.some(l => !l.spec.percent && l.n < l.spec.min) ||
+        short(l.force) ||
+        def.required.some((q, i) => !met[i] && q.some(c => s.e.cats.has(c)))
+      );
+    };
+    for (;;) {
+      pass++;
+      mainShort = lines.some(l => !l.escort && !l.spec.percent && l.n < l.spec.min);
+      mainOK = sat(main);
+      escortOK = sat(escort);
+      random = table ? null : new Map();
+      // The best score wins, the first of equals. A type that is already half of what was picked waits while any
+      // other is on offer; when every one on offer is such a type, the last of them is taken.
+      let at = -1,
+        top = 0,
+        last = -1;
+      for (let i = 0; i < slots.length; i++) {
+        if (taken[i]) continue;
+        const s = slots[i];
+        if (s.pass !== pass) {
+          s.pass = pass;
+          s.open = weigh(s);
+          s.common = picked.length > 0 && (typeCounts.get(s.type) || 0) / picked.length >= 0.5;
+        }
+        if (!s.open) continue;
+        const score = s.magic ? s.base + simRandom() : s.base + nearness[i] + s.extra;
+        last = i;
+        if (!s.common && (at < 0 || score > top)) {
+          at = i;
+          top = score;
+        }
       }
-      if (!available.length) break;
-      if (picked.length) {
-        const out = new Set();
-        for (const x of available)
-          if ((typeCounts.get(x.e.type) || 0) / picked.length >= 0.5 && available.some(y => y !== x && !out.has(y))) out.add(x);
-        if (out.size) available = available.filter(x => !out.has(x));
-      }
-      let best = available[0];
-      for (const c of available) if (c.score > best.score) best = c;
-      const { e, l, T, factory, price } = best,
-        entry = { ...e, factory, force: l.force.name };
-      if (!e.production) taken.add(e);
+      if (last < 0) break;
+      if (at < 0) at = last;
+      const e = candidates[at],
+        s = slots[at],
+        { l, T } = s,
+        entry = { ...e, factory: s.factory, force: l.force.name };
+      if (!e.production) taken[at] = 1;
       else if (!e.magic) {
-        cost += price;
-        pop += e.type.num('Population_Value', 0);
+        cost += s.price;
+        pop += s.size;
         const kind = strategicProductionKind(e.type),
-          queue = factory.planet.index + '|' + kind,
-          total = (queues.get(queue) ?? factory.planet.production[kind].reduce((n, q) => n + q.left, 0)) + factory.time;
+          queue = s.factory.planet.index + '|' + kind,
+          total = (queues.get(queue) ?? s.factory.planet.production[kind].reduce((n, q) => n + q.left, 0)) + s.factory.time;
         queues.set(queue, total);
         horizon = Math.max(horizon, total);
+        orders++;
+        const ordered = s.factory;
+        for (const o of slots) if (o.factory && o.factory.planet === ordered.planet && o.factory.kind === ordered.kind) o.factory = null;
       }
-      allCost += ownedCost(e.type);
+      if (!costs.has(e.type)) costs.set(e.type, ownedCost(e.type));
+      allCost += costs.get(e.type);
       picked.push(entry);
+      def.required.forEach((q, i) => (met[i] ||= q.some(c => e.cats.has(c))));
       groups.get(l.force.name).push(entry);
       typeCounts.set(e.type, (typeCounts.get(e.type) || 0) + 1);
       l.n++;
       sizes.set(l.force, (sizes.get(l.force) || 0) + 1);
       powers.set(l.force, (powers.get(l.force) || 0) + e.power);
       if (T) {
-        const domain = best.selected >= 0 ? +rows[best.selected].space : +(forceKind(e.type) !== 'company');
-        if (best.selected >= 0) T.R[best.selected] -= best.weight * e.power;
+        const domain = s.selected >= 0 ? +rows[s.selected].space : +(forceKind(e.type) !== 'company');
+        if (s.selected >= 0) T.R[s.selected] -= s.weight * e.power;
         T.left[domain] -= e.power;
       }
     }
