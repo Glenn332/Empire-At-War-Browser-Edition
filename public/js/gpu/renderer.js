@@ -1917,7 +1917,12 @@ export class GPURenderer {
       external = null,
       genMips = false;
     if ((t.isCompressedTexture || t.isDataTexture) && !(t.mipmaps?.[0]?.data || t.image?.data)) {
-      if (!e.tex) void t.image?.complete;
+      if (!e.tex) {
+        void t.image?.complete;
+        // Warm-up asks for textures a battle may never draw: upload them as they arrive, or their pictures stay here.
+        const send = () => !this.disposed && d === this.device && this.sent(t);
+        Promise.resolve(t.userData?.pictures).then(send, () => {});
+      }
       return;
     }
     if (t.isCompressedTexture || t.isCompressedArrayTexture) {
