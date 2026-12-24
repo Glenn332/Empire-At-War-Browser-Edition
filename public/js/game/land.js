@@ -37,7 +37,7 @@ import { tickCollisions, resetCollideIds, collisionClass, stepRound, terrainRoun
 import { ScriptProjectile } from './landprojectiles.js';
 import { isSpawner } from './landgarrison.js';
 import { battleEra } from './battleera.js';
-import { collisionOf, collisionBoxOf, meshHit } from './collmesh.js';
+import { boundsHit, collisionOf, collisionBoxOf, meshHit } from './collmesh.js';
 import { SPACE_LAYER } from './tacticalcinematics.js';
 import { unitNameFor } from './unitnames.js';
 import {
@@ -73,7 +73,8 @@ const _ms0 = new THREE.Vector3(),
   _ms1 = new THREE.Vector3(),
   _msM = new THREE.Matrix4(),
   _msP = new THREE.Vector3(),
-  _msQ = new THREE.Quaternion();
+  _msQ = new THREE.Quaternion(),
+  _msB = new THREE.Box3();
 const _ropeAt = new THREE.Vector3();
 const _q = new THREE.Quaternion(),
   _X = new THREE.Vector3(1, 0, 0),
@@ -7012,14 +7013,14 @@ export class LandWorld {
         // it is on.
         if (o.dead) continue;
         if (o.coll !== undefined && o.collModel === (o.inst && o.inst.model)) {
-          const near = Math.max(o.coll ? o.collR : o.hitRadius, o.collBall || 0) + step;
+          const near = (o.coll ? o.collR : o.hitRadius) + step;
           if ((o.x - s.x) ** 2 + (o.y - s.y) ** 2 > near * near) continue;
         }
         if (!this.shotMeets(o, s) && !(this.shooter && this.shooter.blocks(o, s))) continue;
         const C = this.meshOf(o),
           r = C ? o.collR : o.hitRadius,
           h = Math.max(r, o.aimZ * 0.6),
-          reach = Math.max(r, o.collBall || 0) + step;
+          reach = r + step;
         if ((o.x - s.x) ** 2 + (o.y - s.y) ** 2 > reach * reach) continue;
         const oz = this.fixed && !o.structure ? o.z : o.holder.position.z;
         if (C && (Math.max(z0, s.z) < oz + o.collLo - r || Math.min(z0, s.z) > oz + o.collHi + r)) continue;
@@ -7030,7 +7031,7 @@ export class LandWorld {
           : tall
             ? sweep(x0, y0, z0, s.x, s.y, s.z, o.x, o.y, o.z + tall * 0.5, 0, r, r, tall * 0.5)
             : sweep(x0, y0, z0, s.x, s.y, s.z, o.x, o.y, o.z + o.aimZ * 0.6, 0, r, r, h);
-        if (tt < 0 && o.collBall > 0) tt = sweep(x0, y0, z0, s.x, s.y, s.z, o.x, o.y, o.z, 0, o.collBall, o.collBall, o.collBall);
+        if (tt < 0 && C && o.collModifier > 0) tt = this.boundsStrike(o, x0, y0, z0, s.x, s.y, s.z);
         if (tt >= 0 && tt < ht) {
           ht = tt;
           hit = o;
@@ -7101,21 +7102,22 @@ export class LandWorld {
     if (!m || !o.holder) return null;
     const C = (o.coll = collisionBoxOf(m) || collisionOf(m)),
       k = (o.type._cbm ??= o.type.num('Collision_Box_Modifier', 1)),
-      bx = o.inst.box,
       sc = o.holder.scale.x;
     o.collModel = m;
     o.collT = undefined;
-    o.collBall = k > 1 && bx && !bx.isEmpty() ? Math.max(bx.max.x - bx.min.x, bx.max.y - bx.min.y, bx.max.z - bx.min.z) * 0.5 * sc * k : 0;
+    o.collModifier = C && k > 1 ? k : 0;
     if (C) {
       const B = C.box;
       o.collLo = B[2] * sc;
       o.collHi = B[5] * sc;
-      o.collR = Math.max(Math.hypot(Math.max(-B[0], B[3]), Math.max(-B[1], B[4])) * sc, o.collBall);
+      o.collR = Math.hypot(Math.max(-B[0], B[3]), Math.max(-B[1], B[4])) * sc;
+      // (the corners of the box round a turned mesh lie up to a square's diagonal out)
+      if (o.collModifier) o.collR *= Math.SQRT2;
       if (o.structure) {
         o.holder.updateMatrixWorld(true);
         o.collInv = new THREE.Matrix4().copy(o.inst.root.matrixWorld).invert();
       }
-    } else o.collR = o.collBall;
+    } else o.collR = 0;
     return C;
   }
 
@@ -7138,6 +7140,33 @@ export class LandWorld {
     const a = _ms0.set(x0, y0, z0).applyMatrix4(o.collInv),
       b = _ms1.set(x1, y1, z1).applyMatrix4(o.collInv);
     return meshHit(o.coll, a.x, a.y, a.z, b.x - a.x, b.y - a.y, b.z - a.z, contact);
+  }
+
+  // Whether a step that missed the collision mesh hits by the unit's Collision_Box_Modifier (see boundsHit). Follows
+  // meshStrike, which places the mesh.
+  boundsStrike(o, x0, y0, z0, x1, y1, z1) {
+    const B = o.coll.box;
+    _msB.min.set(B[0], B[1], B[2]);
+    _msB.max.set(B[3], B[4], B[5]);
+    const { min, max } = _msB.applyMatrix4(_msM.copy(o.collInv).invert());
+    return boundsHit(
+      o.collModifier,
+      (min.x + max.x) * 0.5,
+      (min.y + max.y) * 0.5,
+      (min.z + max.z) * 0.5,
+      (max.x - min.x) * 0.5,
+      (max.y - min.y) * 0.5,
+      (max.z - min.z) * 0.5,
+      o.x,
+      o.y,
+      o.z,
+      x0,
+      y0,
+      z0,
+      x1,
+      y1,
+      z1
+    );
   }
 
   shotMeets(o, s) {

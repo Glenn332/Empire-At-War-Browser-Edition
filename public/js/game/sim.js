@@ -48,7 +48,7 @@ import { simRandom } from './simrandom.js';
 import { deathBlast, projectileDamageDelay } from './deathprojectiles.js';
 import { diminishedHit, normalDamage } from './diminishing.js';
 import { tacticalCost, padCost, buildListTag, runsAutomatically, HEAL_DEFAULT_STYLE } from './tacticalrules.js';
-import { collisionOf, extentBoxOf, meshHit } from './collmesh.js';
+import { boundsHit, collisionOf, extentBoxOf, meshHit } from './collmesh.js';
 import {
   CAT,
   categoryOf,
@@ -106,7 +106,7 @@ const HIT_SPHERE = 0,
 // What the shot step keeps for each hittable unit of a step: where it is, how far it reaches, and its hit shape.
 function hitNumbersFor(room) {
   const numbers = {};
-  for (const name of ['x', 'y', 'z', 'reach', 'radius', 'ball', 'meshReach', 'boxX', 'boxY', 'boxZ', 'boxHeading', 'boxA', 'boxB', 'boxC'])
+  for (const name of ['x', 'y', 'z', 'reach', 'radius', 'ball', 'widen', 'meshReach', 'boxX', 'boxY', 'boxZ', 'boxHeading', 'boxA', 'boxB', 'boxC'])
     numbers[name] = new Float64Array(room);
   numbers.shape = new Uint8Array(room);
   numbers.ownList = new Int32Array(room);
@@ -1064,7 +1064,8 @@ export class Unit {
     this.pathOff = undefined;
     this.visMask = 0;
     this.collR = undefined;
-    this.collBall = undefined;
+    this.collModifier = 0;
+    this.collBall = 0;
     this.isField = undefined;
     this.pathExt = undefined;
     this.construction = undefined;
@@ -1377,12 +1378,11 @@ export class Unit {
       const B = this.coll.box;
       this.collR = Math.hypot(Math.max(-B[0], B[3]), Math.max(-B[1], B[4]), Math.max(-B[2], B[5])) * this.scale;
     }
-    {
-      const m = t.num('Collision_Box_Modifier', 1),
-        b = this.model.box;
-      this.collBall = m > 1 ? Math.max(b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z) * 0.5 * this.scale * m : 0;
-      if (this.isFighter && w.trueSizes) this.collBall = w.trueSizes.craftBall(b, this.scale) || this.collBall;
-    }
+    const modifier = t.num('Collision_Box_Modifier', 1);
+    this.collModifier = this.coll && modifier > 1 ? modifier : 0;
+    // (a mode with true sizes gives its craft a ball of their own, in place of the modifier's)
+    this.collBall = (this.isFighter && w.trueSizes?.craftBall(this.model.box, this.scale)) || 0;
+    if (this.collBall) this.collModifier = 0;
     this.visualRadius = Math.max(10, r);
     if (this.isMobile && !this.isFighter) {
       const b = this.model.box;
@@ -7068,6 +7068,7 @@ export class World {
             const ball = H.ball[index];
             tt = sweep(x0, y0, z0, x1, y1, z1, hitX[index], hitY[index], H.z[index], 0, ball, ball, ball);
           }
+          if (tt < 0 && H.widen[index] > 0) tt = this.boundsStep(hitters[index], H.widen[index], x0, y0, z0, x1, y1, z1);
           if (!(tt >= 0 && tt < ht)) continue;
           if (shape !== HIT_MESH) {
             const o = hitters[index];
@@ -7261,9 +7262,11 @@ export class World {
       H.x[i] = o.x;
       H.y[i] = o.y;
       H.z[i] = o.z;
-      H.reach[i] = Math.max(o.hitReach || o.hitRadius, o.collR || 0, o.collBall || 0);
+      // (the corners of the box round a turned mesh lie up to a square's diagonal out)
+      H.reach[i] = Math.max(o.hitReach || o.hitRadius, (o.collR || 0) * (o.collModifier > 0 ? Math.SQRT2 : 1), o.collBall || 0);
       H.ownList[i] = teams.get(o.player.team);
-      H.ball[i] = o.collBall > 0 ? o.collBall : 0;
+      H.ball[i] = o.collBall || 0;
+      H.widen[i] = o.collModifier || 0;
       if (o.coll || o.hpColl) {
         H.shape[i] = HIT_MESH;
         H.meshReach[i] = o.collR;
@@ -7380,6 +7383,53 @@ export class World {
         }
       }
     return best;
+  }
+
+  // Whether a step that missed the collision mesh hits by the unit's Collision_Box_Modifier (see boundsHit). The box is
+  // the one round the collision meshes turned as in meshStep.
+  boundsStep(o, modifier, x0, y0, z0, x1, y1, z1) {
+    const B = o.coll.box,
+      k = o.scale || 1,
+      a = -((o.heading || 0) + Math.PI / 2),
+      c = Math.cos(a),
+      s = Math.sin(a),
+      cp = Math.cos(o.pitch || 0),
+      sp = Math.sin(o.pitch || 0),
+      cr = Math.cos(-(o.roll || 0)),
+      sr = Math.sin(-(o.roll || 0));
+    const mx = (B[0] + B[3]) * 0.5 * k,
+      my = (B[1] + B[4]) * 0.5 * k,
+      mz = (B[2] + B[5]) * 0.5 * k,
+      hx = (B[3] - B[0]) * 0.5 * k,
+      hy = (B[4] - B[1]) * 0.5 * k,
+      hz = (B[5] - B[2]) * 0.5 * k;
+    const xx = c * cr + s * sp * sr,
+      xy = -s * cr + c * sp * sr,
+      xz = cp * sr,
+      yx = s * cp,
+      yy = c * cp,
+      yz = -sp,
+      zx = -c * sr + s * sp * cr,
+      zy = s * sr + c * sp * cr,
+      zz = cp * cr;
+    return boundsHit(
+      modifier,
+      o.x + xx * mx + yx * my + zx * mz,
+      o.y + xy * mx + yy * my + zy * mz,
+      o.z + xz * mx + yz * my + zz * mz,
+      Math.abs(xx) * hx + Math.abs(yx) * hy + Math.abs(zx) * hz,
+      Math.abs(xy) * hx + Math.abs(yy) * hy + Math.abs(zy) * hz,
+      Math.abs(xz) * hx + Math.abs(yz) * hy + Math.abs(zz) * hz,
+      o.x,
+      o.y,
+      o.z,
+      x0,
+      y0,
+      z0,
+      x1,
+      y1,
+      z1
+    );
   }
 
   // Hunt for enemies: an idle or guarding unit goes after the nearest enemy it can see, or searches the map. Guard
