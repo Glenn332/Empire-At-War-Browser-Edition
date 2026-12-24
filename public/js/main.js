@@ -1552,8 +1552,9 @@ class Game {
   scriptEffect(kind, d) {
     if (kind !== 'scriptHighlight' || !d?.unit) return;
     const u = d.unit.isSquad ? d.unit.fighters?.[0] || d.unit : d.unit.members?.[0] || d.unit,
-      parent = u.holder || u.obj || u.mesh || u.inst?.root;
-    if (parent) tutorialFx(this).highlight(d.unit, d.on, { parent, kind: d.small ? 'Object_Highlight_Small' : 'Object_Highlight', z: d.z || 0 });
+      parent = u.holder || u.obj || u.mesh || u.inst?.root,
+      place = u.mapMarker ? { scene: this.world.scene, position: { x: u.x, y: u.y, z: u.z || 0 } } : parent && { parent };
+    if (place) tutorialFx(this).highlight(d.unit, d.on, { ...place, kind: d.small ? 'Object_Highlight_Small' : 'Object_Highlight', z: d.z || 0 });
   }
 
   onEvent(kind, d) {
