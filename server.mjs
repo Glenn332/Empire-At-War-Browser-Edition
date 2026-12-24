@@ -146,8 +146,19 @@ const handle = async (req, res) => {
         }
       }
       if (!key) return send(res, 204, '');
-      const size = assets.index.get(key).size,
+      const meta = assets.index.get(key),
+        size = meta.size;
+      let mtime = 0;
+      if (meta.file && meta.off === undefined) {
+        try {
+          mtime = Math.trunc(fs.statSync(meta.file).mtimeMs);
+        } catch {}
+      }
+      const etag = `"${size.toString(16)}-${(meta.off ?? 0).toString(16)}-${mtime.toString(16)}"`,
+        cacheHeaders = { ETag: etag, 'Cache-Control': 'no-cache' },
         range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+      if (!(range && (range[1] || range[2])) && req.headers['if-none-match'] === etag)
+        return send(res, 304, '', mime(key), cacheHeaders);
       if (range && (range[1] || range[2])) {
         const a = range[1] ? +range[1] : Math.max(0, size - +range[2]),
           b = range[1] && range[2] ? Math.min(+range[2], size - 1) : size - 1;
@@ -155,10 +166,10 @@ const handle = async (req, res) => {
         return send(res, 206, assets.readPart(key, a, b - a + 1), mime(key), {
           'Content-Range': `bytes ${a}-${b}/${size}`,
           'Accept-Ranges': 'bytes',
-          'Cache-Control': 'max-age=86400'
+          ...cacheHeaders
         });
       }
-      return send(res, 200, assets.read(key), mime(key), { 'Accept-Ranges': 'bytes', 'Cache-Control': 'max-age=86400' });
+      return send(res, 200, assets.read(key), mime(key), { 'Accept-Ranges': 'bytes', ...cacheHeaders });
     }
     // the search API runs a caller's regex: only the game's own pages may use it, not another site's
     if (p.startsWith('/api/') && req.headers['sec-fetch-site'] === 'cross-site') return send(res, 403, 'forbidden');
