@@ -2742,7 +2742,8 @@ export class GalacticStoryHost extends StoryPlots {
         break;
       }
       case 'LINK_TACTICAL':
-        if (!game.queueLinkedTactical?.(p, e.plot?.owner))
+        // STORY_DEPLOY and STORY_MOVE name the hero whose arrival starts the mission
+        if (!game.queueLinkedTactical?.(p, e.plot?.owner, /^STORY_(DEPLOY|MOVE)$/.test(e.type) ? e.params[0] : ''))
           this.errors.set(e.name, 'LINK_TACTICAL request rejected: invalid parameters or a transition is already queued');
         break;
       case 'LOAD_CAMPAIGN': {

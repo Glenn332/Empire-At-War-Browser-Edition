@@ -319,7 +319,10 @@ export async function placeLandInvasion(w, map, cb) {
     return false;
   });
   const leads = landing.filter(u => u.lead);
-  const starting = new Set(a.raid && leads.length ? leads : [pathfinder(leads.length ? leads : landing, cb.linked?.hero)]);
+  const heroes = landing.filter(u => u.missionHero);
+  const starting = new Set(
+    heroes.length ? heroes : a.raid && leads.length ? leads : [pathfinder(leads.length ? leads : landing, cb.linked?.hero)]
+  );
   for (const u of landing) {
     const type = db.type(u.type);
     if (!type) continue;

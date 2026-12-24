@@ -731,10 +731,11 @@ export class GalacticGame {
     window.parent?.mpGalaxy?.next(next);
   }
 
-  queueLinkedTactical(params, owner) {
+  queueLinkedTactical(params, owner, arrived = '') {
     if (this.pendingLinkedTactical) return false;
     const request = readLinkedTactical(this, params);
     if (!request) return false;
+    if (arrived) request.arrived = arrived;
     if (this.setup.net) request.player = owner || request.attacker;
     this.pendingLinkedTactical = request;
     return true;
