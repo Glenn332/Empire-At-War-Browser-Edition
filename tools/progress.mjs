@@ -1031,6 +1031,16 @@ const GROUPS = [
         'Our own extension. A space mode of a mod with Direct_Control can name a file with the lengths of ships and craft in metres; all of them are then drawn, hit, heard and flown around at one scale, the same for every player. Its script can make scenes of shots with a moving camera, cut between them, end a battle with a scene of its own and show the battle behind its deploy screen. The game picks the camera place that shows the ship best and keeps it out of hulls. Without such a mod every ship and scene is as before. A script can also have its ships steer round the hulls about them, draw level with an enemy for a duel, push a powerless ship and let it fall. Its effects can draw flak, fires on worn hulls and hulls that stretch as they jump.'
       ],
       [
+        'Battles over land from mods',
+        P,
+        'Our own extension. A space mode of a mod with Direct_Control can fight its battle low over a land map of the game: the hills, trees, water, weather and buildings of the map, land that goes on past its edges, shadows, dust, a ground battle below and shield domes. Craft crash into the ground and its buildings, guns do not fire through hills, and computer pilots fly low, use cover and dive at buildings. A script places the buildings and their guns through the object Ground. A map of a city gets streets and towers to the horizon. All of it is off until a mod asks, and nothing of it is loaded before that.'
+      ],
+      [
+        'Pilot abilities and made sounds from mods',
+        P,
+        'Our own extension. A file of a mod can give craft flown by pilots abilities of its own: boosts, holds on an enemy craft, volleys, missiles, droids, clouds and charges, each with its look, its sound, what stands in the way of it and what the pilot who is hit reads. Computer pilots use them too, and multiplayer battles show them to everyone. Sounds can be described as tones in the XML and are made in the browser. A mode can also have a key for chat between the players. All of it is off until a mod asks.'
+      ],
+      [
         'Fleets brought in by a mode of a mod',
         P,
         'Our own extension. A battle script can clear the map, bring in ships with their own strength, speed and place through the object Fleet, fly them on straight courses at any height, let them leave by hyperspace, keep weapons from destroying them, choose the craft of a side and where they arrive, and offer craft for points on the deploy screen. Without such a script a battle has its usual fleets. In multiplayer every player buys with the points they earned, which the host counts, and a limit counts for the whole side.'
