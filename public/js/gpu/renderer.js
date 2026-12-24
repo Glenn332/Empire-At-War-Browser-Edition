@@ -3,6 +3,7 @@ import { families, PARAMS } from './programs.js';
 import './programs-galactic.js';
 import { env, webkit, dropGPU } from './env.js';
 import { dropDisposeHandlers } from '../rendererrelease.js';
+import { releaseCanvas } from '../canvasrelease.js';
 
 const SLOT = 256;
 const SLOTS = 4096;
@@ -561,11 +562,43 @@ export class GPURenderer {
   }
   dispose() {
     this.disposed = true;
-    this.device.destroy();
+    try {
+      this.context?.unconfigure?.();
+    } catch {}
+    releaseCanvas(this.domElement);
+    this.context = null;
+    try {
+      this.device?.destroy?.();
+    } catch {}
+    this.device = null;
     // a render target that outlives the battle (the sky atlas) would keep this renderer, and its last frame's lists
     // the battle's meshes, in memory
     if (this.onTargetDispose) dropDisposeHandlers(new Set([this.onTargetDispose]));
     this.lists = { opaque: [], transparent: [], items: [], n: 0 };
+    this.clears?.clear?.();
+    this.unsupported?.clear?.();
+    this.modules?.clear?.();
+    this.pipelines?.clear?.();
+    this.layouts?.clear?.();
+    this.samplers?.clear?.();
+    this.pending?.clear?.();
+    this.chunks = [];
+    this.chunkAt = 0;
+    this.retired = [];
+    this.retiredSlots = [];
+    this.retiredPass = [];
+    this.trash = [];
+    this.passChunk = null;
+    this.arenaObj = null;
+    this.empty = null;
+    this.noDepth = null;
+    this.compareSampler = null;
+    this.defaults = null;
+    this.compileBatch = null;
+    this.encoder = null;
+    this.canvasTex = null;
+    this.capture = null;
+    this.target = null;
   }
   later(...xs) {
     for (const x of xs) if (x) this.trash.push(x);

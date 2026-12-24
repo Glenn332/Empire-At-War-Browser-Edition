@@ -7,6 +7,7 @@ import { loadNativeFont, nativeTextMask } from '../nativefont.js';
 import { loadModel } from '../model.js';
 import { loadALA, AnimState } from '../ala.js';
 import { wrapStaticText } from './dialogtext.js';
+import { releaseCanvas } from '../canvasrelease.js';
 
 const key = s => String(s || '').toUpperCase(),
   yes = s => /^(yes|true|1)$/i.test(s || '');
@@ -238,9 +239,11 @@ export class TacticalCrawl {
   dispose() {
     this.disposed = true;
     this.active = false;
-    this.canvas?.remove();
-    this.renderer?.dispose();
-    this.renderer?.forceContextLoss();
+    this.renderer?.dispose?.();
+    this.renderer?.forceContextLoss?.();
+    this.renderer = null;
+    releaseCanvas(this.canvas);
+    this.canvas = null;
     for (const m of this.materials) m.dispose();
     for (const t of this.textures) t.dispose();
   }

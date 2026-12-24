@@ -28,6 +28,7 @@ import { unitOut, unitIn } from './sim.js';
 import { WreckView } from './wreckview.js';
 import { isJumping } from './groundarrival.js';
 import { releaseRenderer } from '../rendererrelease.js';
+import { releaseCanvas } from '../canvasrelease.js';
 
 const DEG = Math.PI / 180;
 const NO_FX = [];
@@ -820,8 +821,14 @@ export class Renderer {
       this.shadows.target.dispose();
       this.shadows = null;
     }
-    this.dom.remove();
-    this.overlay.remove();
+    if (this.fog?.canvas) {
+      releaseCanvas(this.fog.canvas);
+      this.fog = null;
+    }
+    releaseCanvas(this.overlay);
+    this.overlay = null;
+    this.ctx = null;
+    this.dom?.remove();
     if (keep && !this.menuOnly) return this.renderer;
     if (this.gpu) this.gpu.dispose();
     else {
@@ -829,6 +836,8 @@ export class Renderer {
       this.renderer.dispose();
       this.renderer.forceContextLoss();
     }
+    releaseCanvas(this.dom);
+    this.dom = null;
     return null;
   }
 

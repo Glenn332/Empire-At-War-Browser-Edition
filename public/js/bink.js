@@ -1,4 +1,5 @@
 import { binkHeader, binkChunkSize, NATIVE_BINK_FPS } from './binkdata.js';
+import { releaseCanvas } from './canvasrelease.js';
 
 const SLOTS = 8;
 const streaming = () => !!globalThis.crossOriginIsolated && typeof SharedArrayBuffer === 'function';
@@ -276,7 +277,12 @@ export class BinkPlayer {
     this.pending.clear();
     this.clock = 0;
     this.frame = -1;
-    this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    this.image = null;
+    if (this.canvas) {
+      this.ctx?.clearRect?.(0, 0, this.canvas.width, this.canvas.height);
+      if (this.canvas.width) this.canvas.width = 0;
+      if (this.canvas.height) this.canvas.height = 0;
+    }
   }
   setPaused(on) {
     const was = this.paused;
@@ -289,5 +295,8 @@ export class BinkPlayer {
     this.stop();
     this.worker?.terminate();
     this.worker = null;
+    releaseCanvas(this.canvas);
+    this.canvas = null;
+    this.ctx = null;
   }
 }

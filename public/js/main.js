@@ -77,7 +77,9 @@ import { addModScripts, gameModes, modeSetup, modesWith, withChoices, withContro
 import { BattleEditor, editsBattle } from './game/battleeditor.js';
 import { isDynamic, dynamicMaps, warmDynamicMaps, dynamicMapStation } from './game/dynamicmap.js';
 import { showSummary } from './game/summary.js';
-import { showLoadScreen, endLoadScreen, activeLoadScreen, loadProgress, showLoadWait } from './game/loadscreen.js';
+import { showLoadScreen, endLoadScreen, activeLoadScreen, closeLoadScreen, loadProgress, showLoadWait } from './game/loadscreen.js';
+import { releaseRenderer } from './rendererrelease.js';
+import { releaseCanvas } from './canvasrelease.js';
 import { LandGame } from './game/landgame.js';
 import { ConquestFleet } from './game/spacefleet.js';
 import { SpaceShooter, spaceShooterWanted, spaceCfg, saveSpaceCfg } from './game/spaceshooter.js';
@@ -173,7 +175,24 @@ const ATTRACT_AI_PLAYERS = [
   [6, 'AI_Player_Underworld']
 ];
 const audio = new Audio();
+const unlockAudioOnce = () => audio.unlock();
 let spareRenderer = null;
+
+function dropSpareRenderer() {
+  const r = spareRenderer;
+  if (!r) return;
+  spareRenderer = null;
+  try {
+    if (r.isWebGLRenderer) {
+      releaseRenderer(r);
+      r.dispose();
+      r.forceContextLoss();
+    } else r.dispose?.();
+  } catch (e) {
+    console.warn('disposing spare renderer', e);
+  }
+  releaseCanvas(r.domElement);
+}
 
 let pristine = null;
 const menuTexts = ['menuTitle', 'menuBody', 'resumeBtn'];
@@ -218,10 +237,13 @@ function forgetParts(g) {
 }
 
 function endGame(next) {
+  closeLoadScreen();
+  const keepSpare = !['land', 'galactic', 'multiplayer'].includes(next);
+  if (!keepSpare) dropSpareRenderer();
   const g = window.game;
   if (g) {
     try {
-      g.dispose(!['land', 'galactic', 'multiplayer'].includes(next));
+      g.dispose(keepSpare);
     } catch (e) {
       console.warn('ending the game', e);
     }
@@ -241,6 +263,7 @@ function endGame(next) {
     disposeObjectivePanel(g);
     forgetParts(g);
   }
+  if (!keepSpare) dropSpareRenderer();
   window.game = null;
   releaseKeptPictures();
   resetPage();
@@ -919,6 +942,8 @@ class Game {
     this.modeSuspended = true;
     this.over = true;
     clearInterval(this.attractCycle);
+    clearTimeout(this.summaryTimer);
+    this.summaryTimer = 0;
     this.missTicker?.stop();
     this.spaceNet?.dispose();
     if (!this.planetaryHost) this.lock?.close();
@@ -2083,11 +2108,15 @@ class Game {
       );
       return;
     }
-    setTimeout(
-      () =>
+    clearTimeout(this.summaryTimer);
+    this.summaryTimer = setTimeout(
+      () => {
+        this.summaryTimer = 0;
+        if (this.ended || !this.human) return;
         this.showSummary(won).then(shown => {
-          if (!shown) this.toggleMenu();
-        }),
+          if (!shown && !this.ended) this.toggleMenu();
+        });
+      },
       ready ? 0 : 2500
     );
   }
@@ -2820,6 +2849,7 @@ async function boot() {
   setTimeout(warmDynamicMaps, 4000);
   const anyMap = m => isDynamic(m) || [maps, landMaps, customMaps.space, customMaps.land].some(l => l.includes(m));
   const launch = setup => {
+    if (setup.mode && setup.mode !== 'space') dropSpareRenderer();
     // a networked game's names came from other players' pages
     if (setup.net || setup.shooterNet) cleanSetupNames(setup);
     if (setup.mode === 'galactic' && setup.net && !galaxyFrameSetup()) {
@@ -3974,11 +4004,8 @@ async function startFrontEnd(mapFile, { lobby, instant, ownMode, multiplayer, lo
     document.body.classList.add('attract', 'hud-hidden');
     window.game = game;
   }
-  const unlock = () => {
-    audio.unlock();
-    removeEventListener('pointerdown', unlock, true);
-  };
-  addEventListener('pointerdown', unlock, true);
+  // Module-level handler so a pending pointerdown listener never retains a finished Game via closure.
+  addEventListener('pointerdown', unlockAudioOnce, { capture: true, once: true });
   const front = (game.front = new FrontEnd(game, {
     skirmish: cancel => lobby(cancel),
     instant: cancel => instant(cancel),

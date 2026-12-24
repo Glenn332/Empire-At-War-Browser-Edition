@@ -1,4 +1,5 @@
 import { atlasLayer, pictureLayer, iconSource } from '../icons.js';
+import { releaseCanvas } from '../canvasrelease.js';
 
 // Pictures in a zoomed box drawn the way the engine draws them: sampled once from the atlas (or a loose texture, or
 // the pieces of a joined button) at the device pixels their quad covers, into one picture the size of the box's
@@ -21,7 +22,7 @@ function drawLook(ctx, look, x, y, w, h) {
     return;
   }
   const tint = look.tint ? [...look.tint, 1] : null,
-    layer = look.canvas ? pictureLayer(look.canvas, x, y, w, h, tint) : atlasLayer(look.name, x, y, w, h, tint);
+    layer = look.data ? pictureLayer(look.data, x, y, w, h, tint) : look.canvas ? pictureLayer(look.canvas, x, y, w, h, tint) : atlasLayer(look.name, x, y, w, h, tint);
   if (!layer) return;
   if (look.additive) {
     // as iconAdditiveUrl shows it: the brightest channel becomes the alpha
@@ -36,10 +37,12 @@ function drawLook(ctx, look, x, y, w, h) {
     g.putImageData(px, 0, 0);
   }
   ctx.drawImage(layer.canvas, layer.x, layer.y);
+  releaseCanvas(layer.canvas);
 }
 
 function natural(look) {
   if (look.joined) return { w: look.w, h: look.h };
+  if (look.data) return { w: look.data.width, h: look.data.height };
   if (look.canvas) return { w: look.canvas.width, h: look.canvas.height };
   return look.w ? look : null;
 }
@@ -79,6 +82,7 @@ function render(layers, r, pr) {
     drawLook(ctx, look, qx, qy, qw, qh);
   }
   const url = cv.toDataURL();
+  releaseCanvas(cv);
   if (cache.size > 400) cache.clear();
   cache.set(key, url);
   return url;
@@ -221,6 +225,7 @@ export function snapPictures(root, pr = devicePixelRatio || 1) {
 // Snaps a root's pictures on the next frame, and again whenever a box in it changes style or shows.
 export function watchPictures(root) {
   let frame = 0;
+  let observer = null;
   const queue = () => {
     if (frame) return;
     frame = requestAnimationFrame(() => {
@@ -228,8 +233,18 @@ export function watchPictures(root) {
       snapPictures(root);
     });
   };
-  if (typeof MutationObserver !== 'undefined')
-    new MutationObserver(queue).observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['style', 'hidden', 'class', 'src'] });
+  if (typeof MutationObserver !== 'undefined') {
+    observer = new MutationObserver(queue);
+    observer.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['style', 'hidden', 'class', 'src'] });
+  }
+  queue.disconnect = () => {
+    observer?.disconnect();
+    observer = null;
+    if (frame) {
+      globalThis.cancelAnimationFrame?.(frame);
+      frame = 0;
+    }
+  };
   queue();
   return queue;
 }

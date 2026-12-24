@@ -7,6 +7,7 @@ import { movieDefinitions } from './galacticmovies.js';
 import { parseXML } from '../xml.js';
 import { loadALO, parseALO } from '../alo.js';
 import { loadTextureCanvas } from '../dds.js';
+import { releaseCanvas } from '../canvasrelease.js';
 import { iconUrl, iconCanvasRect, iconAtlas, drawIcon, warmIcons, iconAdditiveUrl, tintCanvas, atlasLayer, iconSource } from '../icons.js';
 import { fontPixels } from '../fontpolicy.js';
 import { fontFamily } from '../fonts.js';
@@ -627,12 +628,30 @@ export class CommandBar {
     if (this.light) {
       this.light.dead = true;
       this.light.player.dispose();
-      this.light.canvas.remove();
+      releaseCanvas(this.light.canvas);
       this.light = null;
     }
     removeEventListener('resize', this.onResize);
+    this._plateVersion = (this._plateVersion || 0) + 1;
     this._artObserver?.disconnect();
-    if (this._artFrame) cancelAnimationFrame(this._artFrame);
+    this._artObserver = null;
+    for (const k of ['_artFrame', '_pictureFrame', 'scrollFrame', '_plateSnapFrame', '_infoSnapFrame', '_heroSnapFrame']) {
+      if (this[k]) {
+        globalThis.cancelAnimationFrame?.(this[k]);
+        this[k] = 0;
+      }
+    }
+    releaseCanvas(this.plate);
+    this.plate = null;
+    releaseCanvas(this.scrollLayer);
+    this.scrollLayer = null;
+    releaseCanvas(this.plateTop);
+    this.plateTop = null;
+    if (this.frames) {
+      for (const cv of this.frames.values()) releaseCanvas(cv);
+      this.frames.clear();
+    }
+    this.frameArt = null;
     for (const ev of ['pointermove', 'pointerdown']) removeEventListener(ev, this.onPoint, true);
   }
 
@@ -990,6 +1009,7 @@ export class CommandBar {
       cv.height = ch;
       drawIcon(cv.getContext('2d'), atlas, image.x, image.y, image.w, image.h, fx, fy, w * unit, h * unit);
       url = cv.toDataURL();
+      releaseCanvas(cv);
       if (cache.size > 600) cache.clear();
       cache.set(key, url);
     }
@@ -1144,13 +1164,18 @@ export class CommandBar {
       contentW: Math.max(0, ...pick.map(m => m.rect.x + m.rect.w))
     };
     const scrolling = pick.filter(m => meshShade(m).scroll && images.get(m));
-    this.scrollLayer?.remove();
+    releaseCanvas(this.scrollLayer);
     this.scrollLayer = null;
     if (this.scrollFrame) cancelAnimationFrame(this.scrollFrame);
     this.scrollFrame = 0;
     if (scrolling.length) {
       g.clearRect(0, 0, cv.width, cv.height);
       for (const mesh of pick) if (!scrolling.includes(mesh)) paintMesh(g, mesh);
+      // Pre-shade scrolling meshes once so the animation loop avoids recomputing tints every frame.
+      const scrollingData = scrolling.map(mesh => {
+        const shade = meshShade(mesh);
+        return { mesh, art: shadedImage(images.get(mesh), shade.mult), additive: shade.additive, scroll: shade.scroll };
+      });
       const layer = document.createElement('canvas');
       layer.width = cv.width;
       layer.height = cv.height;
@@ -1170,14 +1195,19 @@ export class CommandBar {
         last = now;
         const t = now / 1000;
         lg.clearRect(0, 0, layer.width, layer.height);
-        for (const mesh of scrolling) {
-          const r = meshShade(mesh).scroll;
-          paintMesh(lg, mesh, [(t * r[0]) % 1, (t * r[1]) % 1]);
+        for (const item of scrollingData) {
+          const r = item.scroll;
+          const shift = [(t * r[0]) % 1, (t * r[1]) % 1];
+          const moved = { ...item.mesh, verts: item.mesh.verts.map(v => ({ ...v, u: v.u + shift[0], v: v.v + shift[1] })) };
+          lg.save();
+          if (item.additive) lg.globalCompositeOperation = 'lighter';
+          drawMesh(lg, item.art, moved, toPlate);
+          lg.restore();
         }
       };
       this.scrollFrame = requestAnimationFrame(tick);
     }
-    this.plateTop?.remove();
+    releaseCanvas(this.plateTop);
     this.plateTop = null;
     if (splitTop) this.splitTopPlate(cv, g, k);
     this.snapPlates();
@@ -1303,6 +1333,7 @@ export class CommandBar {
         if (!cv) return;
         const o = this.place(el('scan', root), 'radar');
         o.style.backgroundImage = css(cv.toDataURL());
+        releaseCanvas(cv);
       });
 
     // the readouts are TextButtons drawn as the original draws them: native glyphs anchored on their bones plus

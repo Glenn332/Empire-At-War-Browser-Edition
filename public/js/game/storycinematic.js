@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { loadModel, lighting } from '../model.js';
 import { loadALA, animName, AnimState, loopTime } from '../ala.js';
+import { releaseCanvas } from '../canvasrelease.js';
 
 const SCENE_LIGHTS = {
   sunDir: new THREE.Vector3(0, -Math.SQRT1_2, Math.SQRT1_2),
@@ -148,10 +149,13 @@ export class StoryCinematic {
   }
   dispose() {
     this.generation++;
-    cancelAnimationFrame(this.raf);
+    globalThis.cancelAnimationFrame?.(this.raf);
+    this.raf = 0;
     this.clearModel();
-    this.renderer?.dispose();
-    this.canvas?.remove();
+    this.renderer?.dispose?.();
+    this.renderer?.forceContextLoss?.();
+    this.renderer = null;
+    releaseCanvas(this.canvas);
     this.canvas = null;
   }
 }

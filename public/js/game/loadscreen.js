@@ -3,10 +3,26 @@ import { iconUrl, iconCanvasRect } from '../icons.js';
 import { loadTextureCanvas, canvasUrl } from '../dds.js';
 import { openDialog } from './dialogs.js';
 import { briefingFor } from './briefings.js';
+import { releaseCanvas } from '../canvasrelease.js';
 
 let active = null;
 
 export const activeLoadScreen = () => active;
+
+export function closeLoadScreen() {
+  const screen = active;
+  if (!screen) return true;
+  active = null;
+  screen.cancelled = true;
+  screen.cancel?.();
+  screen.wait?.line.remove();
+  screen.wait?.button?.remove();
+  screen.wait = null;
+  screen.rows?.close?.();
+  try {
+    screen.dlg?.close?.();
+  } catch {}
+}
 
 const pictures = new Map();
 function textureUrl(name) {
@@ -18,7 +34,14 @@ function textureUrl(name) {
       key,
       loadTextureCanvas(name)
         .catch(() => null)
-        .then(cv => (cv ? canvasUrl(cv) : null))
+        .then(async cv => {
+          if (!cv) return null;
+          try {
+            return await canvasUrl(cv);
+          } finally {
+            releaseCanvas(cv);
+          }
+        })
     );
   return pictures.get(key);
 }
@@ -304,7 +327,7 @@ export function showLoadWait(text, skip = null) {
 
 export async function endLoadScreen({ direct = false, hold = () => {}, unlock = () => {} } = {}) {
   const screen = active;
-  if (!screen) return;
+  if (!screen) return true;
   const { dlg } = screen;
   screen.wait?.line.remove();
   screen.wait?.button?.remove();
@@ -324,16 +347,21 @@ export async function endLoadScreen({ direct = false, hold = () => {}, unlock = 
       };
       const finish = () => {
         removeEventListener('keydown', key, true);
+        screen.cancel = null;
         done();
       };
+      screen.cancel = finish;
       dlg.on('IDC_BEGIN_BUTTON', finish);
       addEventListener('keydown', key, true);
     });
+    if (screen.cancelled) return false;
     unlock();
     hold(false);
   }
   // Keep the loading art over the linked battle until its first full-size paint.
   if (window.game?.setup?.linkedTactical) await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  if (screen.cancelled) return false;
   if (active === screen) active = null;
   dlg.close();
+  return true;
 }

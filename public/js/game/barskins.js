@@ -1,6 +1,7 @@
 import { findFiles } from '../vfs.js';
 import { loadTextureCanvas, canvasUrl } from '../dds.js';
 import { iconCanvasRect } from '../icons.js';
+import { releaseCanvas } from '../canvasrelease.js';
 
 export const textureKey = name =>
   String(name || '')
@@ -56,7 +57,11 @@ export async function decodeSkinIcons(skin, names) {
         const cv = await loadTextureCanvas(skin.files.get(k)).catch(() => null);
         if (!cv) return;
         skin.rects.set(k, { x: 0, y: 0, w: cv.width, h: cv.height });
-        skin.icons.set(k, await canvasUrl(cv));
+        try {
+          skin.icons.set(k, await canvasUrl(cv));
+        } finally {
+          releaseCanvas(cv);
+        }
       })
   );
 }
