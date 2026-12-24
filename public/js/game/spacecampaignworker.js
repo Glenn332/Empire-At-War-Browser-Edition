@@ -217,7 +217,7 @@ export async function campaignBattle(game, m, refs, thing, events) {
       const plots = [...(cb.storyPlots || []).map(p => p.name), game.setup.tacticalStoryPlot, 'SANDBOX_STANDARD.XML'].filter(Boolean),
         names = new Set(),
         seen = new Set();
-      for (const t of await storyTypes(plots).catch(() => [])) modelsForType(t, null, names, seen);
+      for (const t of await storyTypes(plots).catch(() => [])) modelsForType(t, null, names, seen, m.net ? null : []);
       await preloadModels([...names].filter(Boolean)).catch(() => null);
       await TacticalStoryHost.create(game, scripts, { restoring });
     },
