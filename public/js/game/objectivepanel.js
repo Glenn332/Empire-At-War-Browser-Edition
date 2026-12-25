@@ -58,7 +58,7 @@ export class ObjectivePanel {
     this.root.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;pointer-events:none;z-index:8';
     document.body.appendChild(this.root);
     // its pictures are drawn one to one at the device pixels they land on (pixelsnap.js)
-    watchPictures(this.root);
+    this._pictureWatcher = watchPictures(this.root);
     this.onResize = () => this.paint();
     addEventListener('resize', this.onResize);
   }
@@ -212,6 +212,8 @@ export class ObjectivePanel {
   }
   dispose() {
     this.disposed = true;
+    this._pictureWatcher?.disconnect?.();
+    this._pictureWatcher = null;
     removeEventListener('resize', this.onResize);
     this.root.remove();
     this.list = null;

@@ -7,6 +7,7 @@ import { loadTextureCanvas } from '../dds.js';
 import { iconCanvasRect, iconUrl } from '../icons.js';
 import { uiMeshes, drawMesh, uiMeshDepthAt, uiMeshClipPath } from './hud.js';
 import { tintShell, animateScan } from './nativepanel.js';
+import { releaseCanvas } from '../canvasrelease.js';
 import {
   radarPlanets,
   radarPoint,
@@ -471,5 +472,19 @@ export class GalacticRadar {
       const image = this.indicator.images.get(n);
       if (image && !mesh.hidden) drawMesh(ctx, image, mesh, (x, y) => [(x - b.x) * k, (b.y - y) * k]);
     }
+  }
+
+  dispose() {
+    releaseCanvas(this.canvas);
+    this.canvas = null;
+    releaseCanvas(this.outline);
+    this.outline = null;
+    for (const cv of this.scan?.querySelectorAll?.('canvas') || []) releaseCanvas(cv);
+    this.scan?.remove?.();
+    for (const cv of this.indicator?.images?.values?.() || []) releaseCanvas(cv);
+    this.indicator?.images?.clear?.();
+    for (const cv of this.indicator?.textures?.values?.() || []) releaseCanvas(cv);
+    this.indicator?.textures?.clear?.();
+    this.root?.remove?.();
   }
 }

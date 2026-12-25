@@ -138,6 +138,7 @@ import { pressed, held, edgePan, mouseBind, scrollRate, galacticZoomStep, fastSc
 import { DoubleClick } from './doubleclick.js';
 import { planetMaxStarbase, planetMaxGroundSlots } from './planetstats.js';
 import { releaseRenderer } from '../rendererrelease.js';
+import { releaseCanvas } from '../canvasrelease.js';
 import { plainGlobalValues, takeBattleGlobalValues } from './globalvalues.js';
 import { campaignPowers, campaignFog, campaignReinforcementsOff, replayGalaxyRewards, takeBattlePowers } from './battlepowers.js';
 import { shipOwner } from './galacticowner.js';
@@ -251,6 +252,7 @@ export class GalacticGame {
     this.scriptClickSilent = false;
     this.fastForward = false;
     this.over = false;
+    this.disposed = false;
     this.galactic = true;
     this.speed = strategicMultiplier(strategicIndex());
     this.uiPauseReasons = new Set();
@@ -300,6 +302,7 @@ export class GalacticGame {
   }
 
   dispose() {
+    this.disposed = true;
     this.modeSuspended = true;
     this.over = true;
     this.countdownBox?.remove();
@@ -308,7 +311,29 @@ export class GalacticGame {
     this.unsubscribeLanguage?.();
     this.speechStoryDone?.();
     for (const off of this.offGalaxyEvents || []) off();
-    for (const part of [this.story, this.ai, this.storyDialog, this.galacticLog, this.locationUI, this.movies, this.storyMovie, this.scriptUI, this.screenText, this.modeDisplay, this.modeScreens]) {
+    for (const part of [
+      this.story,
+      this.ai,
+      this.storyDialog,
+      this.galacticLog,
+      this.locationUI,
+      this.movies,
+      this.storyMovie,
+      this.scriptUI,
+      this.screenText,
+      this.modeDisplay,
+      this.modeScreens,
+      this.overview,
+      this.baseLayout,
+      this.marketPanel,
+      this.corruptionPanel,
+      this.slicePanel,
+      this.hackPanel,
+      this.sabotagePanel,
+      this.planetInfo,
+      this.pendingBattle,
+      this.radar
+    ]) {
       try {
         part?.dispose?.();
       } catch (e) {
@@ -318,12 +343,24 @@ export class GalacticGame {
     this.ui?.destroy?.();
     if (this.menus) while (this.menus.stack.length) this.menus.stack.pop().close();
     this.disposeParticles();
+    releaseCanvas(this.names);
+    this.names = null;
+    if (this.tints) {
+      for (const cv of this.tints.values()) releaseCanvas(cv);
+      this.tints.clear();
+    }
+    if (this.labelRasterCache) {
+      for (const cv of this.labelRasterCache.values()) releaseCanvas(cv);
+      this.labelRasterCache.clear();
+    }
     const R = this.renderer;
     if (R?.isWebGLRenderer) {
       releaseRenderer(R);
       R.dispose();
       R.forceContextLoss();
     } else R?.dispose?.();
+    releaseCanvas(R?.domElement);
+    this.renderer = null;
     if (window.game === this) window.game = null;
   }
 
@@ -4200,7 +4237,12 @@ export class GalacticGame {
     if (this.marketPanel?.open) return false;
     if (!this.marketPanel) {
       this.marketLoading ||= loadMarketAssets().then(data => (data ? new MarketPanel(this, data) : null));
-      this.marketPanel = await this.marketLoading;
+      const panel = await this.marketLoading;
+      if (this.disposed) {
+        panel?.dispose?.();
+        return false;
+      }
+      this.marketPanel = panel;
     }
     return !!this.marketPanel && this.marketPanel.show(request);
   }
@@ -4209,7 +4251,12 @@ export class GalacticGame {
     if (this.corruptionPanel?.open) return false;
     if (!this.corruptionPanel) {
       this.corruptionLoading ||= loadCorruptionAssets().then(data => (data ? new CorruptionPanel(this, data) : null));
-      this.corruptionPanel = await this.corruptionLoading;
+      const panel = await this.corruptionLoading;
+      if (this.disposed) {
+        panel?.dispose?.();
+        return false;
+      }
+      this.corruptionPanel = panel;
     }
     return !!this.corruptionPanel && this.corruptionPanel.show(request);
   }
@@ -4227,7 +4274,12 @@ export class GalacticGame {
     if (this.slicePanel?.open) return false;
     if (!this.slicePanel) {
       this.sliceLoading ||= loadSliceAssets().then(data => (data ? new SlicePanel(this, data) : null));
-      this.slicePanel = await this.sliceLoading;
+      const panel = await this.sliceLoading;
+      if (this.disposed) {
+        panel?.dispose?.();
+        return false;
+      }
+      this.slicePanel = panel;
     }
     return !!this.slicePanel && this.slicePanel.show(request);
   }
@@ -4241,7 +4293,12 @@ export class GalacticGame {
     if (this.hackPanel?.open) return false;
     if (!this.hackPanel) {
       this.hackLoading ||= loadHackAssets().then(data => (data ? new HackPanel(this, data) : null));
-      this.hackPanel = await this.hackLoading;
+      const panel = await this.hackLoading;
+      if (this.disposed) {
+        panel?.dispose?.();
+        return false;
+      }
+      this.hackPanel = panel;
     }
     return !!this.hackPanel && this.hackPanel.show(request);
   }
@@ -4254,7 +4311,12 @@ export class GalacticGame {
     if (this.sabotagePanel?.open) return false;
     if (!this.sabotagePanel) {
       this.sabotageLoading ||= loadSabotageAssets().then(data => (data ? new SabotagePanel(this, data) : null));
-      this.sabotagePanel = await this.sabotageLoading;
+      const panel = await this.sabotageLoading;
+      if (this.disposed) {
+        panel?.dispose?.();
+        return false;
+      }
+      this.sabotagePanel = panel;
     }
     return !!this.sabotagePanel && this.sabotagePanel.show(request);
   }
@@ -4278,7 +4340,12 @@ export class GalacticGame {
       return false;
     if (!this.baseLayout) {
       this.baseLayoutLoading ||= loadBaseLayoutAssets().then(data => (data ? new BaseLayout(this, data) : null));
-      this.baseLayout = await this.baseLayoutLoading;
+      const panel = await this.baseLayoutLoading;
+      if (this.disposed) {
+        panel?.dispose?.();
+        return false;
+      }
+      this.baseLayout = panel;
     }
     return (
       !!this.baseLayout && this.view.planet === i && this.view.zoom === 1 && !this.battle && this.baseLayout.show(this.galaxy.planets[i])

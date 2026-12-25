@@ -189,6 +189,7 @@ import { drawGroupBadge } from './controlgroups.js';
 import { beaconType } from './beacons.js';
 import { SpectatorView } from './spectator.js';
 import { releaseRenderer } from '../rendererrelease.js';
+import { releaseCanvas } from '../canvasrelease.js';
 import { TacticalMovies } from './tacticalmovies.js';
 import { escapeStoryCutscene, stepCutsceneSkip } from './cutsceneskip.js';
 import { modePage, shareOf } from './modshare.js';
@@ -457,6 +458,17 @@ export class LandGame {
     this.reportView = null;
     this.victoryNotice?.remove();
     this.bench?.dispose?.();
+    releaseCanvas(this.bars);
+    this.bars = null;
+    if (this.cast?.target) {
+      this.cast.target.depthTexture?.dispose?.();
+      this.cast.target.dispose?.();
+      this.cast = null;
+    }
+    if (this.extraFx) {
+      this.extraFx.resize(1, 1);
+      this.extraFx = null;
+    }
     const R = this.renderer;
     if (R?.isMirror) R.dispose?.();
     else if (R) {
@@ -464,7 +476,13 @@ export class LandGame {
       R.dispose();
       R.forceContextLoss();
     }
-    this.gpu?.dispose();
+    releaseCanvas(R?.domElement);
+    this.renderer = null;
+    if (this.gpu) {
+      this.gpu.dispose();
+      releaseCanvas(this.gpu.domElement);
+      this.gpu = null;
+    }
     this.endTrack();
     this.track?.destroy();
     this.chase?.destroy();
@@ -1648,7 +1666,14 @@ export class LandGame {
     }
     if (!setup.attract) hideSplash();
     $('loading').classList.add('hidden');
-    await endLoadScreen({ direct: setup.benchmark || setup.restore || setup.direct || setup.net || setup.shooterNet, unlock: () => this.audio.unlock?.() });
+    if (
+      (await endLoadScreen({
+        direct: setup.benchmark || setup.restore || setup.direct || setup.net || setup.shooterNet,
+        unlock: () => this.audio.unlock?.()
+      })) === false ||
+      this.ended
+    )
+      return;
     // (past the loading screen: the battle is under way)
     this.begun = true;
     this.bench?.restart();
@@ -2450,11 +2475,24 @@ export class LandGame {
   }
 
   fit() {
-    this.renderer.setPixelRatio((this.ratioWas = pixelRatio()));
-    this.renderer.setSize(innerWidth, innerHeight);
-    if (this.gpu) {
+    this.ratioWas = pixelRatio();
+    if (this.gpuOn && this.gpu) {
+      // Keep the WebGL canvas CSS-sized for pointer/camera events, without a full-size GPU backing buffer.
+      this.renderer.setPixelRatio(1);
+      this.renderer.setSize(1, 1, false);
+      if (this.renderer.domElement.style) {
+        this.renderer.domElement.style.width = innerWidth + 'px';
+        this.renderer.domElement.style.height = innerHeight + 'px';
+      }
       this.gpu.setPixelRatio(this.ratioWas);
       this.gpu.setSize(innerWidth, innerHeight);
+    } else {
+      this.renderer.setPixelRatio(this.ratioWas);
+      this.renderer.setSize(innerWidth, innerHeight);
+      if (this.gpu) {
+        this.gpu.setPixelRatio(this.ratioWas);
+        this.gpu.setSize(innerWidth, innerHeight);
+      }
     }
     this.camera.aspect = innerWidth / innerHeight;
     this.camera.updateProjectionMatrix();
@@ -4604,12 +4642,23 @@ export class LandGame {
     gammaOn(gpu.domElement);
     gpu.setPixelRatio(this.renderer.getPixelRatio());
     gpu.setSize(innerWidth, innerHeight);
+    // Shrink the unused WebGL canvas backing store while keeping its CSS box for event listeners.
+    this.renderer.setPixelRatio(1);
+    this.renderer.setSize(1, 1, false);
+    if (this.renderer.domElement.style) {
+      this.renderer.domElement.style.width = innerWidth + 'px';
+      this.renderer.domElement.style.height = innerHeight + 'px';
+    }
   }
 
   async gpuCompare() {
     if (!this.gpu) return null;
-    const was = { paused: this.paused, on: this.gpuOn, raf: window.requestAnimationFrame },
-      gl = this.renderer.getContext();
+    const was = { paused: this.paused, on: this.gpuOn, raf: window.requestAnimationFrame };
+    if (was.on) {
+      this.renderer.setPixelRatio(this.ratioWas || pixelRatio());
+      this.renderer.setSize(innerWidth, innerHeight, false);
+    }
+    const gl = this.renderer.getContext();
     this.paused = true;
     const W = gl.drawingBufferWidth,
       H = gl.drawingBufferHeight;
@@ -4671,6 +4720,10 @@ export class LandGame {
       this.paused = was.paused;
       this.gpuOn = was.on;
       this.sameFrame = null;
+      if (was.on) {
+        this.renderer.setPixelRatio(1);
+        this.renderer.setSize(1, 1, false);
+      }
     }
     const diff = (p, q) => {
       if (p.width !== q.width || p.height !== q.height) return { size: [p.width, p.height, q.width, q.height] };

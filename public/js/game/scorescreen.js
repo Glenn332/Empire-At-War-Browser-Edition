@@ -2,6 +2,7 @@
 // the battle, and while a player holds the key for it (the action Scoreboard of <Flight_Keys>). The script draws and asks;
 // who did what (scoretally.js), the maps on offer, the votes and the next battle (nextbattle.js) stay with the game. The
 // game's own screen takes over if the script has an error.
+import { releaseCanvas } from '../canvasrelease.js';
 import { cleanName } from '../net.js';
 import { NextBattle } from './nextbattle.js';
 import { absent, PageCanvas } from './pagecanvas.js';
@@ -112,7 +113,7 @@ export class ScoreScreen extends PageCanvas {
   dispose() {
     this.hide();
     this.next.dispose();
-    this.canvas.remove();
+    releaseCanvas(this.canvas);
     window.removeEventListener('keydown', this.onKeyDown, true);
     window.removeEventListener('keyup', this.onKeyUp, true);
     window.removeEventListener('blur', this.onBlur);

@@ -1,6 +1,7 @@
 // The HUD of a mod's own while a player fights on land, on foot or in a vehicle, for a mode with <Ground_HUD>
 // (scripthud.js draws it). The game's HUD on land is made of page elements, so the parts the script takes over are hidden
 // by a class each. What the battle's own script hides (HUD.Show_Part) stays hidden, whatever this one keeps.
+import { releaseCanvas } from '../canvasrelease.js';
 import { GroundSight, soldierObject } from './groundsight.js';
 import { loadPageScripts } from './pagescripts.js';
 import { moduleName } from './scriptfiles.js';
@@ -102,6 +103,6 @@ export class GroundHud extends ScriptHud {
   dispose() {
     for (const part of HIDDEN) document.body.classList.remove(classOf(part));
     this.style?.remove();
-    this.canvas?.remove();
+    releaseCanvas(this.canvas);
   }
 }

@@ -3,6 +3,7 @@ import { db } from '../gamedata.js';
 import { loadModel } from '../model.js';
 import { loadALA, animName, AnimState } from '../ala.js';
 import { iconUrl } from '../icons.js';
+import { releaseCanvas } from '../canvasrelease.js';
 
 const key = s =>
   String(s || '')
@@ -57,8 +58,11 @@ export class TutorialFx {
     const a = await Promise.resolve()
       .then(() => loadALA(animName(ARROW, 'IDLE')))
       .catch(() => null);
+    if (this.disposed || !this.arrows.includes(entry)) return null;
     if (a) entry.anim = new AnimState(inst, a, { loop: true });
-    this.scene().add(inst.root);
+    const scene = this.scene();
+    if (!scene) return null;
+    scene.add(inst.root);
     return entry;
   }
   hideArrow(tag = '') {
@@ -79,6 +83,7 @@ export class TutorialFx {
   }
 
   scene() {
+    if (this.disposed) return null;
     if (!this.overlay) {
       const canvas = document.createElement('canvas');
       canvas.className = 'tutorial-arrows';
@@ -170,7 +175,9 @@ export class TutorialFx {
   dispose() {
     this.disposed = true;
     this.clearArrows();
-    this.overlay?.renderer.dispose();
-    this.overlay?.canvas.remove();
+    this.overlay?.renderer?.dispose?.();
+    this.overlay?.renderer?.forceContextLoss?.();
+    releaseCanvas(this.overlay?.canvas);
+    this.overlay = null;
   }
 }
