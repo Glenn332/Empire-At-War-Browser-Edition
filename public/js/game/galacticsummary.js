@@ -9,7 +9,7 @@ const label = p => db.t(p.type.str('Text_ID')) || p.name;
 export async function captureSummaryPlanet(game, p) {
   const source = game.planetViews[p.index]?.inst;
   if (!source) return '';
-  const portrait = await preparePlanetPortrait(source),
+  const portrait = await preparePlanetPortrait(source, { renderer: game.renderer }),
     inst = portrait.inst,
     root = inst.root,
     scene = new THREE.Scene();

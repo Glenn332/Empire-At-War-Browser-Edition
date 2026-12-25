@@ -408,7 +408,7 @@ function picture(name, repeat) {
 const files = new WeakMap();
 const keepData = new WeakSet(),
   kept = new Set(),
-  restoring = new WeakSet();
+  restoring = new WeakMap();
 const hasPictures = t => !!(t.mipmaps?.[0]?.data || t.image?.data);
 
 // A file without mip levels gets them built here: decoding the whole picture and making every level, a quarter second
@@ -607,6 +607,22 @@ export function capClone(source, cap) {
   return t.copy(source);
 }
 
+// The whole file behind a texture as one of its own, or null without a file. Nothing here keeps it or reads it again:
+// it goes with whoever asked.
+export async function wholeTexture(t) {
+  const file = files.get(t.source),
+    real = file && (await picturesFor(file, 0).catch(() => null));
+  if (!real) return null;
+  const own = new THREE.Texture().copy(t);
+  own.mipmaps = real.mipmaps;
+  own.source = real.source;
+  own.isCompressedTexture = t.isCompressedTexture;
+  own.isDataTexture = t.isDataTexture;
+  own.onUpdate = null;
+  own.needsUpdate = true;
+  return own;
+}
+
 // A copy of a cached texture, limited to `cap` texels when its pictures are in.
 // The cached texture it was copied from is never drawn by the copy's material, so its pictures go now rather than when
 // the copy reaches the GPU: a planet off screen is not drawn, and would hold the whole file until the camera passes it.
@@ -624,16 +640,23 @@ function restorePictures(t, keep = false) {
     kept.add(new WeakRef(t));
   }
   const file = files.get(t.source);
-  if (!file || restoring.has(t) || hasPictures(t)) return;
-  restoring.add(t);
-  t.userData.pictures = picturesFor(file, t.userData.cap | 0).then(real => {
-    restoring.delete(t);
+  if (!file || hasPictures(t)) return;
+  // (copying to a texture replaces its userData, also while its file is being read)
+  if (restoring.has(t)) {
+    t.userData.pictures = restoring.get(t);
+    return;
+  }
+  const pictures = picturesFor(file, t.userData.cap | 0).then(real => {
     t.mipmaps = real.mipmaps.slice();
     t.source = real.source;
     files.set(t.source, file);
     capPictures(t);
     t.needsUpdate = true;
   });
+  restoring.set(t, pictures);
+  const done = () => restoring.delete(t);
+  pictures.then(done, done);
+  t.userData.pictures = pictures;
 }
 
 // A texture a renderer asks for again after its pictures went keeps them, so two renderers drawing it do not take

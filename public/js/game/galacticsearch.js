@@ -62,40 +62,11 @@ function planetThumb(game, p) {
       // mostly from above and off the sun's side, so the small picture is lit with some shading but no glare
       eye = new THREE.Vector3(0.2, 0.4, 0.9).normalize().multiplyScalar(distance).toArray(),
       view = { size: THUMB, eye, fov, ambient: [0.15, 0.15, 0.18], rgb: [3, 14, 26] };
-    // A model's first renders can come out as a flat untextured disc while its textures are still on their way to
-    // the GPU, so a flat picture is taken again a moment later.
-    let url = null;
-    for (let tries = 0; tries < 6; tries++) {
-      url = await capturePlanet(game, p, view);
-      if (!url || (await detailed(url))) break;
-      await new Promise(done => setTimeout(done, 100));
-    }
-    return url;
+    return capturePlanet(game, p, view);
   };
   const job = (queue = queue.then(run, run)).catch(() => null);
   thumbs.set(p.index, { model: source.model, job });
   return job;
-}
-
-// whether the middle of a picture has any texture or shading at all
-async function detailed(url) {
-  const img = new Image();
-  img.src = url;
-  await img.decode();
-  const n = 16,
-    cv = Object.assign(document.createElement('canvas'), { width: n, height: n }),
-    ctx = cv.getContext('2d', { willReadFrequently: true });
-  ctx.drawImage(img, img.width / 4, img.height / 4, img.width / 2, img.height / 2, 0, 0, n, n);
-  const d = ctx.getImageData(0, 0, n, n).data;
-  let sum = 0,
-    sq = 0;
-  for (let i = 0; i < d.length; i += 4) {
-    const l = d[i] + d[i + 1] + d[i + 2];
-    sum += l;
-    sq += l * l;
-  }
-  const count = d.length / 4;
-  return Math.sqrt(Math.max(0, sq / count - (sum / count) ** 2)) > 6;
 }
 
 // a planet picture ringed in the colour of the side the local player last saw holding it, the same owner the
