@@ -1104,7 +1104,12 @@ const geometryCache = new WeakMap();
 const geometryByContent = new Map();
 const VERTEX_PARTS = ['pos', 'nrm', 'uv', 'tan', 'bin', 'col', 'skinIndex', 'skinWeight'];
 const bytesOf = a => new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
-const sameVertices = (a, b) => VERTEX_PARTS.every(k => (!a[k] || !b[k] ? a[k] === b[k] : sameBytes(bytesOf(a[k]), bytesOf(b[k]))));
+// vertices whose tangents came as zeros and were worked out here: another copy of them still has the zeros
+const madeTangents = new WeakSet();
+const noTangents = v => !!v.tan && !v.tan.some(t => t !== 0);
+const samePart = (a, b, k) => (!a[k] || !b[k] ? a[k] === b[k] : sameBytes(bytesOf(a[k]), bytesOf(b[k])));
+const sameVertices = (a, b) =>
+  VERTEX_PARTS.every(k => (madeTangents.has(a) && (k === 'tan' || k === 'bin') ? noTangents(b) : samePart(a, b, k)));
 const sameBytes = (a, b) => {
   if (a.byteLength !== b.byteLength) return false;
   let i = 0;
@@ -1228,7 +1233,13 @@ function buildGeometry(model, g) {
     pos = pos.slice();
     for (let i = 0; i < n; i++) if (bad[i]) for (let k = 0; k < 3; k++) pos[i * 3 + k] = at >= 0 ? pos[at + k] : 0;
   }
-  if (tan && bin && nrm && uv && !tan.some(v => v !== 0)) ({ tan, bin } = deriveTangents(pos, nrm, uv, indices, n));
+  if (bin && nrm && uv && noTangents(g.vertices)) {
+    // written over the zeros, which nothing else reads: a second pair of arrays would stay as long as the model
+    const made = deriveTangents(pos, nrm, uv, indices, n);
+    tan.set(made.tan);
+    bin.set(made.bin);
+    madeTangents.add(g.vertices);
+  }
   geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   // a positions-only parse (battle worker) has no other streams
