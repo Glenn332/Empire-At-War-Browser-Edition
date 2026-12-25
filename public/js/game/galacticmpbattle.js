@@ -261,6 +261,10 @@ export class MpBattles {
     entry[key] = Math.round(m.usedJSHeapSize / 1048576);
   }
 
+  get unseatedHost() {
+    return this.game.net?.lock.hostPlayer === -1;
+  }
+
   humansOf(b) {
     return [b.attacker, b.defender, ...(b.allies || [])].filter(f => this.game.isHuman(f));
   }
@@ -302,6 +306,8 @@ export class MpBattles {
         if (space) space.campaign.missionPlayer = missionPlayer;
       }
       const watching = game.setup.players.filter(p => p.human && !p.left).flatMap(p => peersOf(p).filter(x => !fighting.has(x)).map(x => ({ peer: x, name: p.name })));
+      // a dedicated server plays no side, and still runs the battle
+      if (this.unseatedHost) watching.unshift({ peer: 0, name: 'Server' });
       b.setup.spectators = watching.map(p => p.peer);
       b.setup.spectatorNames = watching.map(p => p.name);
       if (space) {
@@ -468,6 +474,7 @@ export class MpBattles {
         report[part] = rest;
       }
     this.waitForOutcome(b);
+    if (this.unseatedHost && this.game.setup.net.me === 0) return this.result(null, b.id, report);
     this.game.order({ c: 'result', id: b.id, r: report });
   }
 
@@ -481,11 +488,12 @@ export class MpBattles {
     return fighting.includes(0) ? 0 : fighting.length ? Math.min(...fighting) : undefined;
   }
 
+  // (no pid: this machine's own result, from a host without a seat)
   result(faction, id, r, pid) {
     const game = this.game,
       b = this.current;
     if (!b || b.id !== id || b.done) return;
-    const peer = game.setup.players?.[pid]?.peer;
+    const peer = pid === undefined ? 0 : game.setup.players?.[pid]?.peer;
     // A spectator can host the simulation. Only the authority can commit casualties.
     const hostRun = !!(b.setup?.net?.authoritative || b.setup?.shooter || b.setup?.spaceShooter);
     if (hostRun ? peer !== 0 : !b.humans.some(f => key(f) === key(faction))) return;

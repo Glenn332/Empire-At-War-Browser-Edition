@@ -86,7 +86,9 @@ export class GalacticAutosave {
       .then(
         () => {
           if (g.over) return;
-          if (g.net) g.order({ c: 'autosaved' });
+          // (a dedicated server has no seat to give an order from)
+          if (g.net?.lock?.hostPlayer === -1) g.campaignEvents?.add('autosave', []);
+          else if (g.net) g.order({ c: 'autosaved' });
           else announceAutosave(g);
         },
         e => {

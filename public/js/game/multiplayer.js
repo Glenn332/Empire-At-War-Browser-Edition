@@ -10,6 +10,7 @@ import { LOBBY, SITE } from '../deploy.js';
 import { channel } from './galacticmpbattle.js';
 import { advancedOptions, battlefrontLayout, battlefrontLists, fillMapLists, planetaryPairs, skirmishMapRows, SPECTATOR_TEAM, listingNote } from './lobby.js';
 import { seatsFor } from './hotjoin.js';
+import { AI_KINDS, battleMatch, battleSides, campaignMatch, campaignVariant, chooseSeat, savedMatch, savedSides, savedSlots } from './matchsetup.js';
 import { openInstantBattle } from './instantmenu.js';
 import { dynamicMaps, isDynamic, parseDynamic, adoptDynamic, seedBar, dockSeedBar, shareDynamicMap } from './dynamicmap.js';
 import { startMarks } from './mapstarts.js';
@@ -46,7 +47,7 @@ const storeName = n => {
   } catch {}
 };
 
-export { browserMath, dataFingerprint, helloRefusal };
+export { browserMath, campaignVariant, dataFingerprint, helloRefusal };
 
 export function inviteLink(gameId, kind = 'internet') {
   const u = inApp() ? new URL('play.html', SITE + '/') : new URL(location.pathname, location.origin);
@@ -346,11 +347,6 @@ export async function multiplayerCampaigns() {
   for (const r of rows) count.set(same(r), (count.get(same(r)) || 0) + 1);
   for (const r of rows) if (count.get(same(r)) > 1) r.label = `${r.label.trim()} (${r.set.replace(/_/g, ' ')})`;
   return official ? [...mp, ...rows] : rows;
-}
-
-export function campaignVariant(entry, faction) {
-  const key = String(faction || '').toUpperCase();
-  return entry.variants?.find(v => String(v.str('Starting_Active_Player')).toUpperCase() === key) || entry.campaign;
 }
 
 async function hostOptions({ name, campaigns, maps, landMaps, customMaps }) {
@@ -1143,6 +1139,8 @@ async function openStaging(args) {
   let kept = null;
   const again = state => {
     if (host) net.broadcast({ k: 'rehost' });
+    // (the battle is left and its connection kept)
+    net.relaunching = true;
     quit();
     openStaging({ ...args, resume: state }).then(ok => {
       if (!ok) {
@@ -1154,7 +1152,11 @@ async function openStaging(args) {
   const netFor = () => {
     const n = { session: net, me: net.id, relaunch };
     if (!quit) return n;
-    if (host) n.rehost = () => again(kept);
+    if (host)
+      n.rehost = () => {
+        n.hot?.manager?.retire();
+        again(kept);
+      };
     else {
       const off = net.on('message', (from, m) => {
         if (m.k === 'rehost' && from === 0) {
@@ -1412,15 +1414,7 @@ async function openStaging(args) {
           return;
         }
         if (s.saved) return;
-        if (Number.isInteger(m.team) && ((m.team >= 0 && m.team < teamCount()) || (m.team === SPECTATOR_TEAM && !campaign())))
-          s.team = m.team;
-        if (typeof m.faction === 'string' && campaign() && menuEntry()) {
-        } else if (typeof m.faction === 'string' && campaign() && sidesOf(st.mapFile).includes(m.faction)) s.faction = m.faction;
-        else if (typeof m.faction === 'string' && factions.includes(m.faction)) st.teamFactions[s.team] = m.faction;
-        if (typeof m.color === 'string' && /^#[0-9a-f]{6}$/i.test(m.color)) {
-          s.color = m.color;
-          s.auto = false;
-        }
+        chooseSeat(s, m, { st, factions, teams: teamCount(), sides: campaign() ? (menuEntry() ? [] : sidesOf(st.mapFile)) : null });
         unready();
         publish();
       } else if (m.k === 'ready') {
@@ -1535,7 +1529,6 @@ async function openStaging(args) {
   });
 
   let loaded = null;
-  const AI_KINDS = ['easy', 'medium', 'hard'];
   const wasLabel = (s, label) => (s.was && s.was !== s.name ? `${label} (was ${s.was})` : label);
   const take = (from, to) => {
     const a = slots[from],
@@ -1625,18 +1618,7 @@ async function openStaging(args) {
       });
     }
     const people = humans().sort((a, b) => a.peer - b.peer);
-    slots = mp.slots.map((x, i) => ({
-      kind: x.human ? 'open' : AI_KINDS.includes(x.difficulty) ? x.difficulty : 'medium',
-      peer: null,
-      name: '',
-      team: x.team ?? i % 2,
-      color: String(x.color || PALETTE[i % PALETTE.length]).toLowerCase(),
-      auto: false,
-      ready: false,
-      faction: x.faction,
-      was: x.human ? x.name || `Player ${i + 1}` : '',
-      saved: true
-    }));
+    slots = savedSlots(mp);
     const own = h => slots.some(s => s.was === h.name);
     for (const h of [...people.filter(own), ...people.filter(h => !own(h))]) {
       const t =
@@ -1657,41 +1639,9 @@ async function openStaging(args) {
     publish();
     fillMaps();
   };
-  // the playable sides of a saved galaxy, the ones its seats played first
-  const savedSides = snap => {
-    const sides = [...snap.multiplayer.slots, ...(snap.galaxy?.players || [])]
-      .map(p => db.faction(p.faction))
-      .filter(f => f?.bool('Is_Playable') && !f.bool('Is_Neutral'))
-      .map(f => f.name);
-    return [...new Set(sides)];
-  };
-  // A saved slot left open is played by the computer, as a side nobody picks is; open and closed slots added to a
-  // loaded campaign are dropped (they come after the saved ones, so the saved seats keep their places).
-  const savedSeat = s => s.kind !== 'closed' && (s.kind !== 'open' || (campaignSave() && s.saved));
   const startSaved = async () => {
-    const snap = loaded,
-      base = snap.setup;
-    const players = slots.filter(savedSeat).map((s, i) => {
-      const p = { ...(base.players[i] || {}) };
-      for (const k of ['peer', 'peers', 'name', 'left', 'difficulty']) delete p[k];
-      if (campaign()) p.faction = s.faction;
-      if (s.kind === 'human') return { ...p, human: true, peer: s.peer, name: s.name, color: s.color, auto: false };
-      const savedDifficulty = snap.multiplayer.slots[i]?.difficulty,
-        difficulty = AI_KINDS.includes(s.kind) ? s.kind : AI_KINDS.includes(savedDifficulty) ? savedDifficulty : 'medium';
-      return { ...p, human: false, difficulty, color: s.color, auto: false };
-    });
-    const saver = snap.multiplayer.saver;
-    const setup = {
-      ...base,
-      mode: snap.mode,
-      type: st.type,
-      cheats: st.cheats === true,
-      players,
-      seed: crypto.getRandomValues(new Uint32Array(1))[0],
-      // the saver's camera, for whoever plays that seat on the same side
-      restoreSlot: players[saver] && players[saver].faction === base.players[saver]?.faction ? saver : -1,
-      spaceWorker: !new URLSearchParams(location.search).has('nospaceworker')
-    };
+    const snap = loaded;
+    const setup = savedMatch({ st, slots, snap, spaceWorker: !new URLSearchParams(location.search).has('nospaceworker') });
     note.textContent = 'Sending the saved game to the players...';
     await shareDynamicMap(setup);
     const save = await packSave(snap);
@@ -2112,86 +2062,19 @@ async function openStaging(args) {
         note.textContent = 'Pick a campaign.';
         return;
       }
-      // a computer slot on a side someone else already has would be dropped from the galaxy
-      const sideOf = s => String((s.kind === 'human' && entry.menu) || s.faction).toUpperCase(),
-        held = new Set(players.filter(s => s.kind === 'human').map(sideOf));
-      let clash = null;
-      for (const s of players.filter(s => s.kind !== 'human')) {
-        if (held.has(sideOf(s))) {
-          clash = s;
-          break;
-        }
-        held.add(sideOf(s));
-      }
+      const { setup, seats, clash } = campaignMatch({ st, slots, entry, hotjoin: hotjoinOn(), craftScale: localCraftScale() });
       if (clash) {
         note.textContent = `${fLabel(clash.faction)} already has a player. Give the computer player a side of its own.`;
         return;
       }
-      // hot join: an open slot's faction is played by the computer until someone takes it
-      const openSides = hotjoinOn() ? slots.filter(s => s.kind === 'open' && !held.has(sideOf(s)) && held.add(sideOf(s))) : [];
-      const seated = [...players, ...openSides];
       note.textContent = '';
-      const variant = campaignVariant(entry, players.find(s => s.peer === 0)?.faction || players[0].faction);
-      const humanTypes = entry.variants
-        ? Object.fromEntries(
-            players
-              .filter(s => s.kind === 'human')
-              .map(s => [
-                s.faction.toUpperCase(),
-                (String(campaignVariant(entry, s.faction).str('Starting_Active_Player')).toUpperCase() === s.faction.toUpperCase() &&
-                  campaignVariant(entry, s.faction)
-                    .tuples('AI_Player_Control')
-                    .find(t => String(t[0]).toUpperCase() === s.faction.toUpperCase())?.[1]) ||
-                  'Human'
-              ])
-          )
-        : null;
-      const setup = {
-        mode: 'galactic',
-        type: 'campaign',
-        campaign: variant.name,
-        singlePlayerCampaign: !!entry.variants,
-        humanTypes,
-        ...(st.battleModes?.space || st.battleModes?.orbital ? { craftScale: localCraftScale() } : {}),
-        ...(hotjoinOn() ? { hotjoin: true } : {}),
-        ...(st.cheats ? { cheats: true } : {}),
-        seed: crypto.getRandomValues(new Uint32Array(1))[0],
-        options: {
-          credits: st.credits,
-          tech: st.tech,
-          maxTech: st.maxTech,
-          autoResolve: st.autoResolve,
-          groundAutoResolve: st.groundAutoResolve === true,
-          ...(offersRandomEvents() ? { randomEvents: st.randomEvents !== false } : {}),
-          battleModes: st.battleModes,
-          landPopCap: st.landPopCap || 0,
-          spacePopCap: st.spacePopCap || 0,
-          ...(st.everyFaction ? { everyFaction: true } : {})
-        },
-        players: seated.map(s =>
-          s.kind === 'human'
-            ? { human: true, peer: s.peer, name: s.name, faction: entry.menu || s.faction, color: s.color }
-            : { human: false, faction: s.faction, difficulty: s.kind === 'open' ? 'medium' : s.kind, color: s.color }
-        )
-      };
-      if (setup.hotjoin)
-        hotSeats = seated.flatMap((s, player) =>
-          s.kind === 'human' || s.kind === 'open'
-            ? [{ player, peer: s.kind === 'human' ? s.peer : null, name: s.kind === 'human' ? s.name : '', was: '', team: s.team, color: s.color, faction: s.faction }]
-            : []
-        );
+      if (setup.hotjoin) hotSeats = seats;
       net.setListing(null);
       net.broadcast({ k: 'start', setup });
       begin(setup);
       return;
     }
-    const watchers = players.filter(s => s.kind === 'human' && s.team === SPECTATOR_TEAM);
-    const fighters = players.filter(s => !watchers.includes(s));
-    // hot join: a team the host gave only open slots is played by the computer until players take them
-    if (hotjoinOn())
-      for (const s of slots)
-        if (s.kind === 'open' && s.team !== SPECTATOR_TEAM && !fighters.some(f => f.team === s.team)) fighters.push(s);
-    const used = [...new Set(fighters.map(p => p.team))].sort((a, b) => a - b);
+    const { fighters, watchers, used } = battleSides(slots, hotjoinOn());
     if (used.length < 2 || (!spaceTeams() && used.some(t => t > 1))) {
       note.textContent = 'At least two teams need a player.';
       return;
@@ -2207,34 +2090,14 @@ async function openStaging(args) {
       note.textContent = 'Planetary needs both a surface and a space map.';
       return;
     }
-    const seed = crypto.getRandomValues(new Uint32Array(1))[0];
-    const setup = {
-      mode: isLand(st.mapFile) ? 'land' : 'space',
-      type: st.type,
-      preBuilt: st.preBuilt !== false,
-      mapFile: st.mapFile,
-      credits: st.credits,
-      popCap: st.popCap,
-      fog: st.fog,
-      teamFactions: used.map(t => st.teamFactions[t]),
-      seed,
-      spaceWorker: !new URLSearchParams(location.search).has('nospaceworker'),
-      ...(st.type === 'planetaryRTS'
-        ? { orbital: true, orbitalRTS: true, frontRules: st.rules, spaceMap, spaceWorker: false }
-        : planetary
-          ? { shooter: true, orbital: true, spaceMap, controlRules: st.rules, craftScale: localCraftScale() }
-          : st.shooter ? { controlRules: st.rules, ...(isLand(st.mapFile) ? { shooter: true } : { spaceShooter: true, craftScale: localCraftScale() }) } : {}),
-      // the host keeps the game open: players take the open seats while the battle runs
-      ...(hotjoinOn() ? { hotjoin: true } : {}),
-      // the host lets every player use the console cheats
-      ...(st.cheats ? { cheats: true } : {}),
-      players: fighters.map(s =>
-        s.kind === 'human'
-          ? { human: true, peer: s.peer, name: s.name, team: used.indexOf(s.team), color: s.color, auto: false }
-          : { human: false, team: used.indexOf(s.team), difficulty: s.kind === 'open' ? 'medium' : s.kind, color: s.color, auto: false }
-      ),
-      ...(watchers.length ? { spectators: watchers.map(s => s.peer), spectatorNames: watchers.map(s => s.name) } : {})
-    };
+    const setup = battleMatch({
+      st,
+      land: isLand(st.mapFile),
+      sides: { fighters, watchers, used },
+      hotjoin: hotjoinOn(),
+      craftScale: localCraftScale(),
+      spaceWorker: !new URLSearchParams(location.search).has('nospaceworker')
+    });
     if (isDynamic(setup.mapFile)) {
       building = true;
       note.textContent = 'Building the map...';
@@ -2272,8 +2135,9 @@ async function openStaging(args) {
     audio?.unlock?.();
     if (host && !campaign()) kept = { st: JSON.parse(JSON.stringify({ ...st, save: null })), slots: JSON.parse(JSON.stringify(slots)) };
     if ((setup.shooter && setup.mode === 'land') || (setup.spaceShooter && setup.mode !== 'land' && setup.mode !== 'galactic')) {
-      const player = { role: host ? 'host' : 'client', me: net.id, name, spectator: !!setup.spectators?.includes(net.id) };
-      const shooterNet = { ...player, session: net, ...hotJoin };
+      const { rehost } = netFor(),
+        player = { role: host ? 'host' : 'client', me: net.id, name, spectator: !!setup.spectators?.includes(net.id) };
+      const shooterNet = { ...player, session: net, rehost, ...hotJoin };
       const orbitalNet = setup.orbital ? { ...player, session: channel(net, 'planetary-space') } : undefined;
       launch({ ...setup, shooterNet, orbitalNet });
       return;

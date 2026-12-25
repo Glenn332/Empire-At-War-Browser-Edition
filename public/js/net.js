@@ -238,7 +238,8 @@ class Link {
 
   // the host: offer this peer a direct link
   offer() {
-    if (!this.session.host || this.mode !== 'relay' || this.pc) return;
+    // (a dedicated server may have no direct links to offer)
+    if (!this.session.host || this.mode !== 'relay' || this.pc || typeof RTCPeerConnection === 'undefined') return;
     const pc = this.newPc();
     this.attach(pc.createDataChannel('game', { ordered: true }), pc);
     this.attachFast(pc.createDataChannel('fast', { ordered: false, maxRetransmits: 0 }));

@@ -115,6 +115,7 @@ Other commands:
 | `npm run wasm` | rebuild the WebAssembly modules from `wasm/` |
 | `npm run build:prod` | build the site into `dist/` |
 | `npm run deploy:prod` | build and publish the site and the multiplayer lobby (`lobby/`) to Cloudflare |
+| `npm run server -- --config server.json` | host multiplayer games without a page ([server/README.md](server/README.md)) |
 | `npm run app` | build the desktop app for the system it runs on (`src-tauri/`, Tauri; Windows, macOS or Linux) |
 | `npm run app:android` | build the Android app (an APK; needs JDK 17, `ANDROID_HOME` and `NDK_HOME`; `-- --debug` for a test build, `-- --tester` for a release APK signed with the SDK debug key to share with testers) |
 
@@ -123,6 +124,7 @@ The code lives in a few places:
 - `public/` is the whole site.
 - `public/js/` holds the file formats, rendering and audio.
 - `public/js/game/` holds the simulation, AI, HUD, land battles and galactic conquest.
+- `server/` is the dedicated multiplayer server.
 - `tools/` has Node helpers and tests.
 
 ## Use of AI

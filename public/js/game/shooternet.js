@@ -47,6 +47,7 @@ export class ShooterNet {
     this.recvAt = 0;
     this.waiting = new Map();
     this.names = new Map();
+    this.offs = [];
     this.stats = new Map();
     this.players = [];
     this.rosterAt = 0;
@@ -81,9 +82,9 @@ export class ShooterNet {
           if (p && !p.peers?.includes(peer)) p.peers = [...(p.peers || []), peer];
         });
       this.hookHost();
-      S.on('message', (from, message) => { if (!this.battle.receive(from, message) && !share.receive(from, message)) this.hostMessage(from, message); });
-      S.on('join', (p, name) => this.names.set(p, cleanName(name, 'Player ' + p)));
-      S.on('leave', p => {
+      this.listen('message', (from, message) => { if (!this.battle.receive(from, message) && !share.receive(from, message)) this.hostMessage(from, message); });
+      this.listen('join', (p, name) => this.names.set(p, cleanName(name, 'Player ' + p)));
+      this.listen('leave', p => {
         this.peers.delete(p);
         share.leave(p);
         this.mapReadyAt.delete(p);
@@ -94,10 +95,10 @@ export class ShooterNet {
     } else {
       this.hookClient();
       if (this.game.setup.hotjoin) leaveWithBattle(this.game, S);
-      S.on('message', (from, m) => {
+      this.listen('message', (from, m) => {
         if (!this.battle.receive(from, m) && !share.receive(from, m)) this.clientMessage(m);
       });
-      S.on('closed', () => {
+      this.listen('closed', () => {
         const g = this.game;
         g.shooter?.announce('The host left the game', 'bad');
         setTimeout(() => {
@@ -112,6 +113,17 @@ export class ShooterNet {
         else S.send(0, { k: 'sh-ready' });
       }, READY.every * 1000);
     }
+  }
+
+  // Until this battle makes room for the next one on the same connection.
+  listen(event, handler) {
+    this.offs.push(this.session.on(event, handler));
+  }
+
+  dispose() {
+    this.battle?.close();
+    for (const off of this.offs) off();
+    clearInterval(this.readyTimer);
   }
 
   // The side a person plays, or undefined for someone who only watches.

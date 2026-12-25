@@ -437,6 +437,7 @@ export class LandGame {
     this.editor?.dispose();
     this.orbitalRTS?.dispose();
     this.shooter?.dispose();
+    this.shooterNet?.dispose();
     this.fx?.dispose();
     releaseTacticalSpeech(this);
     this.modeSuspended = true;
@@ -444,7 +445,6 @@ export class LandGame {
     this.life.abort();
     this.setupLabel?.remove();
     this.missTicker?.stop();
-    this.shooterNet?.battle?.close();
     this.lock?.close();
     this.cine?.stop?.();
     if (this.menus) while (this.menus.stack.length) this.menus.stack.pop().close();
@@ -973,7 +973,7 @@ export class LandGame {
 
     const glOpts = { antialias: gfx.aa !== false, powerPreference: 'high-performance', stencil: true };
     const onThread = /[?&]worker(&|$)/.test(location.search) && mirrorSupported();
-    const renderer = (this.renderer = onThread ? new MirrorRenderer({ ...glOpts, webgpu: wantGPU() }) : new THREE.WebGLRenderer(glOpts));
+    const renderer = (this.renderer = globalThis.headlessHost?.renderer() ?? (onThread ? new MirrorRenderer({ ...glOpts, webgpu: wantGPU() }) : new THREE.WebGLRenderer(glOpts)));
     if (renderer.isMirror && renderer.webgpu) renderer.gpuEnv(lighting, programSources);
     renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     renderer.debug.checkShaderErrors = /[?&]shadercheck/.test(location.search);
@@ -1486,8 +1486,9 @@ export class LandGame {
     this.menus = new Menus(this);
     this.buildHud();
     P('Command bar', 0.95);
-    if (setup.headless) {
-      Object.assign(this, { ui: setup.headless.ui, cine: setup.headless.cine, cam: setup.headless.cam });
+    const headless = setup.headless ?? globalThis.headlessHost?.land();
+    if (headless) {
+      Object.assign(this, { ui: headless.ui, cine: headless.cine, cam: headless.cam });
       sidePlayersOf(this);
     } else {
       const assets = await loadHudAssets(this.factions[this.me]).catch(e => {
@@ -1503,7 +1504,7 @@ export class LandGame {
     }
     this.view.dist = this.cam.start;
     this.viewHome = { ...this.view };
-    if (!setup.headless) this.bindInput();
+    if (!headless) this.bindInput();
     const me = db.faction(this.factions[this.me]);
     const climate = String(db.type(this.map.planet || '')?.str('Terrain') || '').toUpperCase();
     const tracks = tag => {
@@ -3887,6 +3888,73 @@ export class LandGame {
     }
   }
 
+  // The battle's own steps for the time that passed, by whichever clock this machine runs it on.
+  advanceBattle(real, dt) {
+    const w = this.world;
+    const surfaceDone = () => !!this.fronts?.surface && this.fronts.freezes && !this.fronts.link.failed;
+    if (surfaceDone() && !this.lock && this.netRole !== 'client') {
+      if (dt > 0) this.stepEnd(dt);
+    } else if (this.lock) this.lockFrame(real);
+    else if (this.netRole === 'client') {
+      if (dt > 0) this.shooterNet?.clientStep(dt);
+    } else if (this.setupPhase) {
+      if (dt > 0) stepLandSetup(this, dt);
+    } else if (dt > 0 && w.interp) {
+      this.acc = Math.min((this.acc || 0) + dt, 0.1 * (this.speed || 1) + LAND_TICK);
+      while (this.acc >= LAND_TICK && !this.over && !surfaceDone()) {
+        w.update(LAND_TICK);
+        this.cinematicTransports?.update();
+        if (this.scripts) this.scripts.update(LAND_TICK);
+        this.landRetreat?.step(LAND_TICK);
+        this.stepCommanders(LAND_TICK);
+        this.stepEnd(LAND_TICK);
+        this.acc -= LAND_TICK;
+        // a skipped cutscene ends on the step that hands control back: the battle goes on at its own speed from there
+        if (this.cutsceneSkip) {
+          stepCutsceneSkip(this);
+          if (!this.cutsceneSkip) this.acc = Math.min(this.acc, LAND_TICK);
+        }
+      }
+    } else if (dt > 0) {
+      for (let left = dt; left > 1e-5; left -= 1 / 30) {
+        w.update(Math.min(left, 1 / 30));
+        this.cinematicTransports?.update();
+        if (this.scripts) this.scripts.update(Math.min(left, 1 / 30));
+        this.landRetreat?.step(Math.min(left, 1 / 30));
+      }
+      this.stepCommanders(dt);
+      this.stepEnd(dt);
+    }
+    if (this.netRole === 'host') this.shooterNet?.hostStep();
+  }
+
+  // A frame of a battle that is run and not drawn: Battlefront on a dedicated server (server/).
+  unseenFrame(real) {
+    if (this.modeSuspended) return;
+    const w = this.world,
+      dt = this.paused || this.over ? 0 : real * this.speed;
+    w.look = null;
+    this.advanceBattle(real, dt);
+    w.poseQueued(w.interp ? dt : 0);
+    this.scripts?.host.updateStory(dt);
+    this.tacticalStory?.update();
+    if (this.deathModels?.length) this.stepDeathModels();
+    if ((this.hudTimer -= real) <= 0) {
+      this.hudTimer = 0.25;
+      this.showEveryUnit();
+    }
+    this.shooter?.frame(real, this.camera);
+  }
+
+  showEveryUnit() {
+    const w = this.world;
+    for (const u of w.units) {
+      u.seen = true;
+      const concealed = this.tacticalCinematics?.on && u.cloaked && !w.ally(u.side, this.me);
+      u.holder.visible = !concealed && !u.inside && !u.scriptHidden && !u.netHidden;
+    }
+  }
+
   frame(now) {
     if (this.modeSuspended) return;
     this.orbitalRTS?.sync();
@@ -3954,41 +4022,7 @@ export class LandGame {
         : { x: v.x, y: v.y, r: this.lookReach(v) + (this.chase?.active ? 3000 : 0) };
     if (w.look && !this.noCull) w.look.see = viewTest(this.camera);
     w.lerpOut();
-    const surfaceDone = () => !!this.fronts?.surface && this.fronts.freezes && !this.fronts.link.failed;
-    if (surfaceDone() && !this.lock && this.netRole !== 'client') {
-      if (dt > 0) this.stepEnd(dt);
-    } else if (this.lock) this.lockFrame(real);
-    else if (this.netRole === 'client') {
-      if (dt > 0) this.shooterNet?.clientStep(dt);
-    } else if (this.setupPhase) {
-      if (dt > 0) stepLandSetup(this, dt);
-    } else if (dt > 0 && w.interp) {
-      this.acc = Math.min((this.acc || 0) + dt, 0.1 * (this.speed || 1) + LAND_TICK);
-      while (this.acc >= LAND_TICK && !this.over && !surfaceDone()) {
-        w.update(LAND_TICK);
-        this.cinematicTransports?.update();
-        if (this.scripts) this.scripts.update(LAND_TICK);
-        this.landRetreat?.step(LAND_TICK);
-        this.stepCommanders(LAND_TICK);
-        this.stepEnd(LAND_TICK);
-        this.acc -= LAND_TICK;
-        // a skipped cutscene ends on the step that hands control back: the battle goes on at its own speed from there
-        if (this.cutsceneSkip) {
-          stepCutsceneSkip(this);
-          if (!this.cutsceneSkip) this.acc = Math.min(this.acc, LAND_TICK);
-        }
-      }
-    } else if (dt > 0) {
-      for (let left = dt; left > 1e-5; left -= 1 / 30) {
-        w.update(Math.min(left, 1 / 30));
-        this.cinematicTransports?.update();
-        if (this.scripts) this.scripts.update(Math.min(left, 1 / 30));
-        this.landRetreat?.step(Math.min(left, 1 / 30));
-      }
-      this.stepCommanders(dt);
-      this.stepEnd(dt);
-    }
-    if (this.netRole === 'host') this.shooterNet?.hostStep();
+    this.advanceBattle(real, dt);
     if (!w.interp) w.poseQueued();
     if (!this.lock) this.scripts?.host.updateStory(dt);
     this.tacticalMovies?.update(real, !!this.paused || !!this.menus?.open);
@@ -4028,11 +4062,7 @@ export class LandGame {
         for (const p of this.props || []) p.grp.visible = !p.scriptHidden;
       } else {
         w.viewSide = undefined;
-        for (const u of w.units) {
-          u.seen = true;
-          const concealed = this.tacticalCinematics?.on && u.cloaked && !w.ally(u.side, this.me);
-          u.holder.visible = !concealed && !u.inside && !u.scriptHidden && !u.netHidden;
-        }
+        this.showEveryUnit();
         for (const prop of this.props || []) prop.grp.visible = !prop.scriptHidden;
         paintFog(this.terrain, null, false);
       }
@@ -5099,7 +5129,7 @@ export class LandGame {
   // with its model, idle animation and Scale_Factor and removes it after Particle_Lifetime_Frames. Its emitters, if
   // any, play through the particle manager; an effect with no meshes stops here.
   async effectModel(t, file, x, y, z) {
-    if (this.setup.headless || !this.scene) return;
+    if (this.setup.headless || globalThis.headlessHost || !this.scene) return;
     const kinds = (this.effectMeshes ||= new Map()),
       key = file.toUpperCase();
     if (kinds.get(key) === false) return;

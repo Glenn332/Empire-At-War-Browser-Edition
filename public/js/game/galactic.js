@@ -425,7 +425,8 @@ export class GalacticGame {
     this.bounds = this.planetBounds();
 
     let renderer = null;
-    if (wantGPU()) {
+    if (globalThis.headlessHost) renderer = globalThis.headlessHost.renderer();
+    else if (wantGPU()) {
       gpuEnv.programSources = programSources;
       gpuEnv.lighting = lighting;
       const { GPURenderer } = await import('../gpu/renderer.js');
@@ -511,27 +512,30 @@ export class GalacticGame {
     await Promise.all(g.fleets.map(f => this.fleetView(f)));
 
     P('Galactic command bar', 0.98);
-    const hud = await loadGalacticHudAssets(this.me);
-    if (hud) {
+    const hud = await loadGalacticHudAssets(this.me),
+      headless = globalThis.headlessHost;
+    if (headless) headless.galaxyScreen(this, hud, ScriptUI);
+    else if (hud) {
       this.human = { factionName: this.me };
       $('hud').classList.remove('hidden');
       document.body.classList.add('original-hud');
       await prepareComponentFonts(hud.comps, Math.round(uiTextHeight() * textPixelRatio()));
       this.ui = new GalacticBar(this, hud);
       this.scriptUI = new ScriptUI(this, hud);
-      // an open battle prompt is not saved as a dead shell: the battle is asked again after the load
-      g.scriptUISnapshot = () => this.scriptUI.snapshot().map(s => (PENDING_SHELLS.includes(s.name) ? { ...s, visible: false } : s));
       this.screenText = new GalacticScreenText(this, hud.comps);
       g.screenTextSnapshot = () => this.screenText.snapshot();
       this.movies = new GalacticMovies(this, hud);
       this.radar = new GalacticRadar(this, await loadGalacticRadarAssets(hud));
       $('minimap').hidden = true;
     }
-    const overview = await loadOverviewAssets();
+    // an open battle prompt is not saved as a dead shell: the battle is asked again after the load
+    if (this.scriptUI)
+      g.scriptUISnapshot = () => this.scriptUI.snapshot().map(s => (PENDING_SHELLS.includes(s.name) ? { ...s, visible: false } : s));
+    const overview = headless ? null : await loadOverviewAssets();
     if (overview) this.overview = new PlanetOverview(this, overview);
 
     P('Campaign story', 0.99);
-    this.menus = new Menus(this);
+    if (!headless) this.menus = new Menus(this);
     await this.audio?.speech?.load();
     this.speechStoryDone = this.audio?.speech?.on('storydone', record => {
       this.screenText?.show({ id: 'TEXT_SPEECH_' + record.name, remove: true });
@@ -540,9 +544,11 @@ export class GalacticGame {
         this.story?.signal('STORY_SPEECH_DONE', record.name);
       }
     });
-    this.storyDialog = new GalacticStoryDialog(this);
-    this.galacticLog = new GalacticLog(this, hud);
-    this.locationUI = new GalacticSearch(this);
+    if (!headless) {
+      this.storyDialog = new GalacticStoryDialog(this);
+      this.galacticLog = new GalacticLog(this, hud);
+      this.locationUI = new GalacticSearch(this);
+    }
     this.offGalaxyEvents.push(
       onOrbit((planet, owner, units, raid) => {
         if (this.galaxy.planets.includes(planet)) this.story?.fleetEntered?.({ owner, units, raid: raid ? planet.index : undefined }, planet);
@@ -716,11 +722,12 @@ export class GalacticGame {
       variants = [...data.campaigns.values()].filter(c => key(c.str('Campaign_Set')) === set);
     const variant = f => variants.find(c => key(c.str('Starting_Active_Player')) === key(f));
     const sides = db.faction(request.faction)?.name;
-    const hostWas = key((this.setup.players || []).find(p => p.peer === 0)?.faction);
+    const lead = this.leadPlayer,
+      hostWas = key(this.setup.players?.[lead]?.faction);
     const players = (this.setup.players || []).map((p, i) =>
       !p.human || p.left
         ? p
-        : { ...p, faction: (p.peer !== 0 && (this.menuFactions?.[i] || (key(p.faction) !== hostWas && p.faction))) || sides || p.faction }
+        : { ...p, faction: (i !== lead && (this.menuFactions?.[i] || (key(p.faction) !== hostWas && p.faction))) || sides || p.faction }
     );
     const humanTypes = Object.fromEntries(
       players
@@ -2958,7 +2965,7 @@ export class GalacticGame {
         this.story?.scriptModeFlag(raised)
       );
     };
-    if (cfg.peer === 0) return run();
+    if (pid === this.leadPlayer) return run();
     const faction = this.story?.clickFaction(name);
     if (faction) {
       (this.menuFactions ||= {})[pid] = faction;
@@ -3026,6 +3033,12 @@ export class GalacticGame {
   }
   hashState(keep = null) {
     return galaxyHash(this, keep);
+  }
+  // Who sets up what only the host may: the hosting player, or on a dedicated server the first player still there.
+  get leadPlayer() {
+    const players = this.setup.players || [],
+      host = players.findIndex(p => p.human && p.peer === 0);
+    return host >= 0 ? host : players.findIndex(p => p.human && !p.left);
   }
   get localPid() {
     return (this.setup.players || []).findIndex(p => p.human && (p.peer === this.setup.net?.me || p.peers?.includes(this.setup.net?.me)));

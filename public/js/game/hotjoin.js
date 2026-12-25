@@ -208,11 +208,16 @@ export class HotJoin {
     for (const peer of [...this.browsing]) this.refuse(peer, 'The battle is over.');
   }
 
-  // the host left the battle: everyone else's game ends with it
-  dispose() {
+  // the battle is done with, and its players go on together (back to the game setup)
+  retire() {
     if (this.open) this.close();
     clearInterval(this.watch);
     for (const off of this.offs) off();
+  }
+
+  // the host left the battle: everyone else's game ends with it
+  dispose() {
+    this.retire();
     this.session.close();
   }
 }

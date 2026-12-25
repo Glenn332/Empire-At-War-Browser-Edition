@@ -941,6 +941,11 @@ const GROUPS = [
         'our own extension: the host of a multiplayer land or space skirmish, instant battle or galactic conquest can turn on Hot join (advanced game options, the campaign options, or the Hot Join button of the instant battle screen, where every open seat then fights as a computer fleet). The host sets the team and faction of each open slot (a team or faction with only open slots is played by the computer), the game stays in the game list marked in battle with its taken and total slots while the battle runs, a joining player sees the battle slots in the staging screen, takes an open one and loads straight into the running battle on that side, and a player who leaves frees the slot again (the computer plays it meanwhile). In Battlefront mode the player is added to the running battle; in a normal skirmish every player is put back on the host battle at the next turn with the slot now played by the one who took it. The listing comes down when the battle ends or the host leaves. A galactic conquest takes the player in between battles: every player is put back on the host galaxy with the open faction now theirs'
       ],
       [
+        'Dedicated server',
+        P,
+        'our own extension: node server/dedicated.mjs hosts space, land, Battlefront, Planetary and galactic conquest games without a page, with the classes the page itself runs. It keeps a room in the game list with its own join code and password, starts once everyone accepted, takes players into running games, goes back to the room with the next map after a battle, starts again after a crash and goes on with a conquest from its last autosave. Still to do: direct connections (all traffic goes through the lobby service), joining a conquest that was loaded from a save, more than one room in a process. See server/README.md'
+      ],
+      [
         'Ground research in Battlefront and Planetary Battlefront skirmishes',
         D,
         'our own extension: computer commanders buy the next available tech upgrade at an allied building when they can afford it. Teammates share the research and stronger units join the respawn choices when it finishes'

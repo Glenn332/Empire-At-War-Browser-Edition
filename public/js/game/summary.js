@@ -126,6 +126,8 @@ function reportScreen(game, won, me, again = false) {
 }
 
 export async function showSummary(game, won, me) {
+  // (nobody reads it on a dedicated server, which goes on by itself)
+  if (globalThis.headlessHost) return true;
   if (game.reportView?.report) return reportScreen(game, won, me);
   const dlg = await openSummary();
   if (!dlg) return false;
