@@ -460,6 +460,25 @@ export class Menus {
     dlg.on('IDC_DIALOG_BOX_BUTTON_LEFT', () => this.pop());
   }
 
+  // A longer text than notify's, in the wide message box. Returns whether the box could be shown.
+  async inform(text) {
+    const dlg = await this.push('IDD_DIALOG_BOX');
+    if (!dlg) return false;
+    dlg.setText('IDC_CAPTION', text);
+    for (const id of [
+      'IDC_DIALOG_CLOSE_BUTTON',
+      'IDC_USER_TEXT_STRING_1',
+      'IDC_USER_TEXT_STRING_2',
+      'IDC_USER_TEXT_STRING_3',
+      'IDC_DIALOG_BOX_BUTTON_LEFT',
+      'IDC_DIALOG_BOX_BUTTON_RIGHT'
+    ])
+      dlg.show(id, false);
+    dlg.setText('IDC_DIALOG_BOX_BUTTON_CENTER', T('TEXT_BUTTON_OK', 'OK'));
+    dlg.on('IDC_DIALOG_BOX_BUTTON_CENTER', () => this.pop());
+    return true;
+  }
+
   async playReplay(replay) {
     const differences = contentDifferences(replay.content, await loadContent());
     if (!differences.length) {

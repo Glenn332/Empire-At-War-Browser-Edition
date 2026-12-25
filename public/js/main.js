@@ -134,6 +134,7 @@ import { TacticalPauseShell } from './game/pauseshell.js';
 import { tacticalAnnouncement } from './game/tacticalvictory.js';
 import { loadBlackMarket } from './game/blackmarket.js';
 import { giveFreeUpgrades } from './game/planetabilities.js';
+import { loadCampaignData, findCampaign, campaignFromAddress, missingCampaignText, MissingCampaignError } from './game/galaxy.js';
 import { stageStart, unstash, setInPlace, toMainMenu } from './game/transit.js';
 import { TacticalCinematics } from './game/tacticalcinematics.js';
 import { stepDualFlash, tutorialFx, tutorialReward } from './game/tutorialrewards.js';
@@ -215,6 +216,14 @@ function forgetParts(g) {
         g[k] = null;
       } catch {}
   }
+}
+
+// what the main menu says when the page is loaded again for it
+const MENU_NOTICE = 'swr-menu-notice';
+
+// In the game's own message box, over whatever menu is open.
+async function tellPlayer(text) {
+  if (!(await window.game?.menus?.inform(text))) alert(text);
 }
 
 function endGame(next) {
@@ -2843,12 +2852,27 @@ async function boot() {
       // a game left while it was still loading has let go of its parts (see endGame): its loading stops on them
       if (game.ended) return;
       console.error(e);
+      if (e instanceof MissingCampaignError) return campaignRefused(e.message);
       // a multiplayer battle's loading beacon tells the others it could not start
       window.loadFailed = String(e?.message || e || 'failed');
       if (setup.orbitalSpace && (setup.orbitalRTS || window.parent.game?.shooter?.link?.spaceReady)) throw e;
       if (setup.linkedTactical && window.parent !== window) window.parent.game?.abortLinkedTactical(e.message);
       else showMessage('Failed to start: ' + e.message);
     });
+  };
+  // Back to the main menu, which says why the conquest did not start.
+  const campaignRefused = async text => {
+    if (window.parent !== window) {
+      // a multiplayer conquest runs in a frame of the page, and the page is loaded again for the menu
+      sessionStorage.setItem(MENU_NOTICE, text);
+      toMainMenu();
+      return;
+    }
+    endGame('menu');
+    history.replaceState(null, '', location.pathname);
+    showSplash();
+    await mainMenu();
+    tellPlayer(text);
   };
   const leaveFor = mode => {
     if (window.game) endGame(mode || 'space');
@@ -3018,6 +3042,12 @@ async function boot() {
   };
   renderPlayers();
 
+  // The campaign a saved conquest, or a saved battle of one, belongs to, when the game data has no such campaign.
+  const missingCampaignOf = async save => {
+    const battle = save.campaign?.setup?.campaign,
+      name = save.mode === 'galactic' ? save.setup?.campaign : battle?.campaignName || battle?.galaxy?.campaign;
+    return name && !findCampaign(await loadCampaignData(), name) ? name : null;
+  };
   const startFromSave = async snap => {
     snap = withEditorState(snap);
     const installed = snap?.setup?.modes?.length ? await gameModes() : [],
@@ -3033,6 +3063,14 @@ async function boot() {
     }
     if (!snap.campaign && snap.mode !== 'galactic' && !anyMap(snap.setup.mapFile)) {
       alert('This save is on a map that is not in your game data.');
+      return;
+    }
+    const missingCampaign = await missingCampaignOf(snap);
+    if (missingCampaign) {
+      const text = missingCampaignText(missingCampaign);
+      console.warn(text);
+      if (window.game) tellPlayer(text);
+      else await campaignRefused(text);
       return;
     }
     audio.unlock();
@@ -3173,7 +3211,7 @@ async function boot() {
     if (params.get('mode') === 'galactic') {
       new GalacticGame(
         {
-          campaign: params.get('campaign') || 'Sandbox_Equal_Footing_Empire',
+          campaign: campaignFromAddress(await loadCampaignData(), params.get('campaign')),
           faction: params.get('faction'),
           ...(params.get('mission') ? { storyMission: params.get('mission') } : {}),
           ...(params.get('bonus') ? { storyBonus: params.get('bonus') } : {})
@@ -3183,7 +3221,8 @@ async function boot() {
         .start()
         .catch(e => {
           console.error(e);
-          showMessage('Failed to start: ' + e.message);
+          if (e instanceof MissingCampaignError) campaignRefused(e.message);
+          else showMessage('Failed to start: ' + e.message);
         });
       return;
     }
@@ -3925,6 +3964,9 @@ async function boot() {
     return;
   }
   await mainMenu();
+  const notice = sessionStorage.getItem(MENU_NOTICE);
+  sessionStorage.removeItem(MENU_NOTICE);
+  if (notice) tellPlayer(notice);
 }
 
 async function startMenuBattle(mapFile) {

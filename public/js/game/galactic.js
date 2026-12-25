@@ -38,7 +38,7 @@ import { loadALA, animName, AnimState } from '../ala.js';
 import { fontFamily, loadGameFonts } from '../fonts.js';
 import { fontPixels } from '../fontpolicy.js';
 import { gfx, pixelRatio, gammaOn, frameCap, FrameGate } from '../gfx.js';
-import { loadCampaignData, startingGalaxy, snapshotGalaxy, applyGalaxy, stampIds, PLANET_RADIUS, isHumanFaction, onOrbit, placeStartingForce, nameGalacticUnits } from './galaxy.js';
+import { loadCampaignData, findCampaign, missingCampaignText, MissingCampaignError, startingGalaxy, snapshotGalaxy, applyGalaxy, stampIds, PLANET_RADIUS, isHumanFaction, onOrbit, placeStartingForce, nameGalacticUnits } from './galaxy.js';
 import { CampaignEvents } from './campaignview.js';
 import { GalacticNet, orders, runCommand, galaxyHash, recordRef, fromRecordRef } from './galacticnet.js';
 import { MpBattles } from './galacticmpbattle.js';
@@ -338,14 +338,9 @@ export class GalacticGame {
     const data = (this.data = await loadCampaignData());
     await loadBlackMarket();
     if (this.setup.net) seedSim(this.setup.seed >>> 0);
-    const want = String(this.setup.campaign || '').toUpperCase();
-    let camp =
-      data.campaigns.get(want) ||
-      [...data.campaigns.values()].find(c => c.name.toUpperCase().includes(want)) ||
-      [...data.campaigns.values()][0];
-    // the first campaign in the files can be an empty menu page, so a report has to show it was not the one asked for
-    if (want && camp && !camp.name.toUpperCase().includes(want))
-      console.warn(`Campaign ${this.setup.campaign} is not in this game data, ${camp.name} started instead`);
+    let camp = findCampaign(data, this.setup.campaign);
+    // never another campaign in its place: the first one in a mod's files can be an empty menu page
+    if (!camp && this.setup.campaign) throw new MissingCampaignError(this.setup.campaign);
     const side = db.faction(this.setup.faction);
     if (camp && side && !this.setup.net) {
       const set = camp.str('Campaign_Set').toUpperCase();
@@ -681,10 +676,18 @@ export class GalacticGame {
     };
   }
 
+  // Returns false when the campaign is not in the game data: this galaxy then goes on.
   onLoadCampaign(setup) {
+    if (!setup.campaign || !findCampaign(this.data, setup.campaign)) {
+      const text = missingCampaignText(setup.campaign || 'without a name');
+      console.warn(text);
+      if (this.menus) this.menus.inform(text);
+      else this.message(text);
+      return false;
+    }
     if (this.setup.net) {
       this.mpLoad(setup);
-      return;
+      return true;
     }
     this.overview?.cancelDrag();
     this.unsubscribeLanguage?.();
@@ -701,17 +704,13 @@ export class GalacticGame {
     this.movies?.dispose();
     this.storyMovie?.dispose();
     stageStart({ ...setup, players: [], teamFactions: [] });
+    return true;
   }
 
   mpLoad(request) {
     const key = x => String(x || '').toUpperCase(),
       data = this.data,
-      want = key(request.campaign);
-    const camp = data.campaigns.get(want) || [...data.campaigns.values()].find(c => key(c.name).includes(want));
-    if (!camp) {
-      this.message(`The campaign ${request.campaign} is not in the game data.`);
-      return;
-    }
+      camp = findCampaign(data, request.campaign);
     const set = key(camp.str('Campaign_Set')),
       variants = [...data.campaigns.values()].filter(c => key(c.str('Campaign_Set')) === set);
     const variant = f => variants.find(c => key(c.str('Starting_Active_Player')) === key(f));

@@ -62,6 +62,32 @@ export function loadCampaignData() {
   })());
 }
 
+const DEFAULT_CAMPAIGN = 'SANDBOX_EQUAL_FOOTING_EMPIRE';
+
+// The campaign of that name, or null when the game data has none. Without a name it is the one a conquest starts with
+// when nothing was chosen.
+export function findCampaign({ campaigns }, name) {
+  const wanted = String(name || '').trim().toUpperCase();
+  if (wanted) return campaigns.get(wanted) || null;
+  return campaigns.get(DEFAULT_CAMPAIGN) || [...campaigns.values()][0] || null;
+}
+
+// The name of a campaign asked for in the page's address, where a part of the name is enough.
+export function campaignFromAddress({ campaigns }, name) {
+  const wanted = String(name || '').trim().toUpperCase();
+  if (!wanted || campaigns.has(wanted)) return name;
+  return [...campaigns.values()].find(campaign => campaign.name.toUpperCase().includes(wanted))?.name || name;
+}
+
+export const missingCampaignText = name =>
+  `The campaign ${name} cannot be started. The installed game and mod files do not contain it.`;
+
+export class MissingCampaignError extends Error {
+  constructor(name) {
+    super(missingCampaignText(name));
+  }
+}
+
 const same = (a, b) => String(a).trim().toUpperCase() === String(b).trim().toUpperCase();
 const vec3 = (t, k) => {
   const v = t.vec(k, [0, 0, 0]);

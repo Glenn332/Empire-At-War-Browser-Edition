@@ -106,6 +106,8 @@ const byBirth = list =>
         .map(e => e[2])
     : list;
 const WARM_PASSES = 600;
+// events that happen when a script or a click asks for them, not because of how the galaxy stands
+const ASKED_FOR = new Set(['STORY_AI_NOTIFICATION', 'STORY_CLICK_GUI']);
 // How long a production the scoring script heard keeps naming its builder in the messages it passes on.
 const ACTOR_MESSAGE_SECONDS = 5;
 const scriptNames = new WeakMap();
@@ -277,6 +279,7 @@ export class GalacticStoryHost extends StoryPlots {
     this.lastLogicTick = -1;
     this.resetDepth = 0;
     this.loadRequest = null;
+    this.loadEvent = null;
     this.storyGoals = [];
     this.storyGoalId = 0;
     this.created = [];
@@ -2830,6 +2833,7 @@ export class GalacticStoryHost extends StoryPlots {
       case 'LOAD_CAMPAIGN': {
         const factions = [...db.factions.values()],
           faction = factions[+p[1]];
+        this.loadEvent = e;
         this.loadRequest = {
           mode: 'galactic',
           campaign: p[0],
@@ -3130,9 +3134,14 @@ export class GalacticStoryHost extends StoryPlots {
     }
     this.mods?.update(step);
     if (this.loadRequest) {
-      const request = this.loadRequest;
-      this.loadRequest = null;
-      this.game.onLoadCampaign?.(request);
+      const request = this.loadRequest,
+        event = this.loadEvent;
+      this.loadRequest = this.loadEvent = null;
+      // a refused campaign leaves this galaxy running: a script or a click can ask for another one through the same event
+      if (this.game.onLoadCampaign?.(request) === false && ASKED_FOR.has(event.type)) {
+        event.completed = false;
+        event.active = true;
+      }
     }
   }
 
