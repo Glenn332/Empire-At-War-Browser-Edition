@@ -1,6 +1,7 @@
 // The deploy screen of a mod's own, for a mode with <Deploy_Screen>: a Lua script that draws it on every player's page
 // and says what was chosen. What is offered, what it costs and who gets it stay with the battle, so a script cannot take
 // what the player may not have. The game's own deploy screen makes room, and is back if the script has an error.
+import { releaseCanvas } from '../canvasrelease.js';
 import { db } from '../gamedata.js';
 import { iconUrl } from '../icons.js';
 import { craftFacts } from './craftfacts.js';
@@ -53,7 +54,7 @@ export class DeployScreen extends PageCanvas {
   }
 
   dispose() {
-    this.canvas.remove();
+    releaseCanvas(this.canvas);
   }
 
   // ---- what the script knows and can do ----

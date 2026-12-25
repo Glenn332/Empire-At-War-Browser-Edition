@@ -572,4 +572,23 @@ assert.ok(landSrc.includes('this.cast.target.depthTexture?.dispose?.()'), 'LandG
 assert.ok(landSrc.includes('releaseCanvas(this.gpu.domElement)'), 'LandGame.dispose must release gpu.domElement');
 assert.ok(landSrc.includes('this.renderer.setSize(1, 1, false)'), 'LandGame must shrink unused WebGL canvas when WebGPU is active');
 
+// 14. New game modules: ModelView, CockpitScreens, GroundView, GroundHud, DeployScreen, ScoreScreen
+const modelViewSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/modelview.js'), 'utf8');
+assert.ok(modelViewSrc.includes('releaseCanvas(this.canvas)'), 'ModelView.dispose must release canvas');
+
+const cockpitScreensSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/cockpitscreens.js'), 'utf8');
+assert.ok(cockpitScreensSrc.includes('releaseCanvas(screen.texture.image)'), 'CockpitScreens.close must release screen canvas');
+
+const groundViewSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/groundview.js'), 'utf8');
+assert.ok(groundViewSrc.includes('releaseCanvas(this.picture)'), 'GroundView must release radar picture canvas');
+
+const groundHudSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/groundhud.js'), 'utf8');
+assert.ok(groundHudSrc.includes('releaseCanvas(this.canvas)'), 'GroundHud.dispose must release canvas');
+
+const deployScreenSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/deployscreen.js'), 'utf8');
+assert.ok(deployScreenSrc.includes('releaseCanvas(this.canvas)'), 'DeployScreen.dispose must release canvas');
+
+const scoreScreenSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/scorescreen.js'), 'utf8');
+assert.ok(scoreScreenSrc.includes('releaseCanvas(this.canvas)'), 'ScoreScreen.dispose must release canvas');
+
 console.log('canvas teardown ok');

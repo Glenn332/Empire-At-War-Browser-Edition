@@ -8,6 +8,7 @@
 //   groundshadows.js   shadows                      groundshield.js    the domes of shields
 //   groundfight.js     the fight on the ground      groundcamera.js    the camera kept out of hills
 import * as THREE from 'three';
+import { releaseCanvas } from '../canvasrelease.js';
 import { lighting, resetLighting } from '../model.js';
 import { clearSkyAtlas, renderSkyAtlas } from '../skyreflect.js';
 import { GroundCamera } from './groundcamera.js';
@@ -130,6 +131,7 @@ export class GroundView {
       eye = renderer.camera.position;
     if (this.mesh.followLevels()) {
       this.water.followLevels();
+      releaseCanvas(this.picture);
       this.picture = pictureOf(this.ground);
     }
     this.props.follow();
@@ -254,6 +256,8 @@ export class GroundView {
     this.root.removeFromParent();
     clearSkyAtlas();
     for (const part of [this.life, this.weather, this.marks, this.dust, this.shields, this.blots, this.shadows, this.props, this.water, this.mesh, this.sky]) part?.dispose();
+    releaseCanvas(this.picture);
+    this.picture = null;
     resetLighting();
   }
 }
