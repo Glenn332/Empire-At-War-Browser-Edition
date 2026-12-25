@@ -237,13 +237,18 @@ fn sunlit(wp: vec3f, n: vec3f) -> f32 {
   if (P.shadowOn < 0.5) { return 1.0; }
   let p = (P.shadowMatrix * vec4f(wp + n * 3.0, 1.0)).xyz;
   if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) { return 1.0; }
-  let d = p.z - 0.0012; let o = P.shadowTexel * 1.4;
+  let d = p.z - 0.0012;
+  ${
+    on('ALPHA')
+      ? 'let s = textureSampleCompareLevel(shadowMap, shadowS, p.xy, d);'
+      : `let o = P.shadowTexel * 1.4;
   var s = textureSampleCompareLevel(shadowMap, shadowS, p.xy, d) * 2.0;
   s += textureSampleCompareLevel(shadowMap, shadowS, p.xy + vec2f(-o, -o), d);
   s += textureSampleCompareLevel(shadowMap, shadowS, p.xy + vec2f(o, -o), d);
   s += textureSampleCompareLevel(shadowMap, shadowS, p.xy + vec2f(-o, o), d);
   s += textureSampleCompareLevel(shadowMap, shadowS, p.xy + vec2f(o, o), d);
-  s /= 6.0;
+  s /= 6.0;`
+  }
   let e = min(p.xy, 1.0 - p.xy);
   return mix(1.0, s, smoothstep(0.0, 0.06, min(e.x, e.y)));
 }`);
