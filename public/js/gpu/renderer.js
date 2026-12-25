@@ -1193,6 +1193,13 @@ export class GPURenderer {
   }
 
   push(object, geometry, material, groupOrder, z, group) {
+    if (
+      this.target?.depthOnly &&
+      this.target.depthBuffer &&
+      (material.depthWrite === false || material.depthTest === false) &&
+      !material.stencilWrite
+    )
+      return;
     const L = this.lists;
     let it = L.items[L.n];
     if (!it) L.items[L.n] = it = { id: 0, object: null, geometry: null, material: null, groupOrder: 0, renderOrder: 0, z: 0, group: null };
