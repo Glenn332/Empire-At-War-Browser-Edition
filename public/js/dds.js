@@ -511,6 +511,12 @@ function keptChain(file, cap) {
 }
 
 class FileTexture extends THREE.Texture {
+  // A copy of a material draws the same textures. three.js clones each one for it, and a clone of a texture whose
+  // pictures went reads the whole file again, mostly to be thrown away. capClone makes a texture of its own.
+  clone() {
+    return this;
+  }
+
   copy(source) {
     // a copy made with capClone keeps its limit, so the pictures it reads again know it from the start
     const cap = this.userData.cap;
