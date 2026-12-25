@@ -1,7 +1,7 @@
 import { diag } from '../diag.js';
 import { db } from '../gamedata.js';
-import { PathCore, MOVING, STILL, SCELL, loadPathWasm, searchBudget, speedTime } from './pathcore.js';
-import { continueFrom, poseAhead, regainSpeed } from './spaceflight.js';
+import { PathCore, MOVING, STILL, FIELD, SCELL, loadPathWasm, searchBudget } from './pathcore.js';
+import { continueAfterFight, continueFrom, poseAhead, regainSpeed } from './spaceflight.js';
 import { unitHash } from './desyncreport.js';
 
 const LAYER_BITS = { CORVETTE: 1, FRIGATE: 2, CAPITAL: 4, SUPERCAPITAL: 8 };
@@ -558,8 +558,7 @@ export class Pathfinder extends PathCore {
     r = u.route;
     if (r && r.order !== u.order && (r.gx !== goal.x || r.gy !== goal.y || r.face !== face)) r = u.route = null;
     if (r?.paused) {
-      if (r.order !== u.order || !r.pts?.length || !this.stillGood(u, r, goal)) r = u.route = null;
-      else this.resume(u, r, t);
+      if (r.order !== u.order || !r.pts?.length || !this.resume(u, r, t) || !this.stillGood(u, r, goal)) r = u.route = null;
     }
     const replanDistance = Math.max(MOVING_GOAL_REPLAN, chaseDistance),
       moved = r && ((r.gx - goal.x) ** 2 + (r.gy - goal.y) ** 2 > replanDistance * replanDistance || r.face !== face);
@@ -610,21 +609,35 @@ export class Pathfinder extends PathCore {
     return r;
   }
 
+  // The ship leaves its course for a fight, and takes it up again from where it is by then.
+  pause(unit, route, dt) {
+    if (route.paused) return;
+    route.paused = true;
+    const { x, y, heading, speed } = unit;
+    route.held = { x, y, heading, speed, time: route.plannedAt + (route.flight ? this.world.time - dt - route.flight.start / 30 : 0) };
+  }
+
   resume(unit, route, now) {
-    const points = route.pts.slice(route.i);
-    const first = points[0];
-    const distance = Math.hypot(first.x - unit.x, first.y - unit.y);
-    const angle = first.h - unit.heading;
-    const duration = first.turn ? Math.abs(Math.atan2(Math.sin(angle), Math.cos(angle))) / unit.turnRate :
-      speedTime(unit.speed, first.speed, distance, unit.accel, unit.deceleration);
-    const shift = now + duration - first.t;
-    for (const point of points) point.t += shift;
-    first.turnStep = route.pts[0].turnStep;
-    route.pts = points;
-    route.i = 0;
-    route.plannedAt = now;
-    route.flight = null;
-    route.paused = false;
+    const rest = route.pts.slice(route.i);
+    const points = route.held && continueAfterFight(rest, route.held, unit, now);
+    if (!points?.length || !this.clearUntilBack(unit, route, rest, points)) return false;
+    points[0].turnStep = route.pts[0].turnStep;
+    Object.assign(route, { pts: points, i: 0, plannedAt: now, flight: null, paused: false });
+    return true;
+  }
+
+  // Whether the way back to the course stays on the map and out of the fields the ship avoids.
+  clearUntilBack(unit, route, rest, points) {
+    const { min, max } = this.world;
+    this.fieldsAvoidedOn(unit, route.gx, route.gy);
+    let from = unit;
+    for (const point of points) {
+      if (point.x < min.x || point.y < min.y || point.x > max.x || point.y > max.y) return false;
+      if (this.sweep(unit, this.ext(unit), from.x, from.y, point.x, point.y, 0, 0, true) & FIELD) return false;
+      if (rest.some(({ x, y }) => x === point.x && y === point.y)) break;
+      from = point;
+    }
+    return true;
   }
 
   finishPartial(route) {
