@@ -478,6 +478,12 @@ export class Plans {
     });
   }
 
+  // Whether a plan for this goal can begin without buying anything, with units already in the battle.
+  costsNothing(goal, key) {
+    const list = key ? [key] : this.byGoal.get(String(goal).toUpperCase()) || [];
+    return list.some(k => !this.builds.has(k) && (!this.buys.has(k) || !!this.buys.get(k).bare));
+  }
+
   heroes(ai, D, got) {
     const w = this.world,
       p = ai.player,

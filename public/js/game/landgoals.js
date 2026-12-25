@@ -452,11 +452,13 @@ export class GoalSystem {
         if (keep.length >= cap) break;
         spent = this.exhausted(S, cat);
       }
-      // the weighted draw only takes goals the category's budget can pay for: a budgeted category with nothing left in
-      // it and no share this pass (Tactical_Targeted's is Game.ForceVisibility, 0 while no enemy is seen) starts nothing
-      const broke = share.has(cat) && this.exhausted(S, cat) && !(share.get(cat) > 0);
+      // the weighted draw only takes goals the category's budget can pay for. A plan costs what it has to buy, so with
+      // nothing left and no share this pass a plan that buys starts nothing, while one that only takes units already in
+      // the battle costs nothing and may start: scouts go out while Tactical_Targeted's share (Game.ForceVisibility) is 0
+      const broke = share.has(cat) && this.exhausted(S, cat) && !(share.get(cat) > 0),
+        payable = c => c.inst || !broke || P.costsNothing?.(c.name, c.plan);
       while (keep.length < cap && pool.length) {
-        const live = pool.filter(c => (c.inst || !broke) && c.d > 0 && allowed(c) && !likeIn(keep, c) && !likeIn(others(), c));
+        const live = pool.filter(c => payable(c) && c.d > 0 && allowed(c) && !likeIn(keep, c) && !likeIn(others(), c));
         if (!live.length) break;
         const total = live.reduce((a, c) => a + c.d, 0);
         let r = simRandom() * total,
