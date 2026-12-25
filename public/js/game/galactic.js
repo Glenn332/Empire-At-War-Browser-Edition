@@ -30,7 +30,16 @@ import { showSplash, hideSplash } from '../splash.js';
 import * as THREE from 'three';
 import { BenchOverlay } from '../benchoverlay.js';
 import { db, switchLanguage, categoryMask } from '../gamedata.js';
-import { loadModel, planetLighting, lighting, updateBillboards, planetClock, programSources, setPlanetTextureCap } from '../model.js';
+import {
+  loadModel,
+  planetLighting,
+  lighting,
+  updateBillboards,
+  planetClock,
+  programSources,
+  setPlanetTextureCap,
+  PLANET_TEXTURE_CAP
+} from '../model.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
 import { loadTexture, capTexture } from '../dds.js';
 import { RouteBatches } from './routebatch.js';
@@ -154,7 +163,6 @@ const SILENT = new Proxy(function () {}, {
   apply: () => undefined
 });
 const DEG = Math.PI / 180;
-const PLANET_TEXTURE_CAP = 1024;
 const ROUTE_LIFT = 2;
 const STORY_SAVE_WAIT_SECONDS = 5;
 const STORY_SAVE_RETRY_SECONDS = 0.25;

@@ -438,10 +438,13 @@ function planetEffectInfo() {
 }
 
 // The largest planet texture, in texels, that planet materials made from now on keep (0 = the whole file). The galaxy
-// map loads its planets with a cap and lifts it per planet on zoom (capTexture).
+// map loads its planets with PLANET_TEXTURE_CAP and lifts it per planet on zoom (capTexture).
+export const PLANET_TEXTURE_CAP = 1024;
 let planetCap = 0;
 export function setPlanetTextureCap(cap) {
+  const before = planetCap;
   planetCap = cap | 0;
+  return before;
 }
 
 function makePlanetMaterial(p) {

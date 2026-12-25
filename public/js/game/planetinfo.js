@@ -34,7 +34,7 @@ export const CORRUPTION_PICTURE = { size: 256, eye: [0, 35.5, 15], fov: 45, ambi
 export async function capturePlanet(game, p, custom = null) {
   const source = game.planetViews[p.index]?.inst;
   if (!source) return null;
-  const portrait = await preparePlanetPortrait(source, { info: true }),
+  const portrait = await preparePlanetPortrait(source, { info: true, whole: !custom, renderer: game.renderer }),
     inst = portrait.inst;
   const half = portraitBounds(inst).getSize(new THREE.Vector3()).multiplyScalar(0.5);
   const fov = custom ? (custom.fov * Math.PI) / 180 : Math.atan(0.5),
