@@ -22,7 +22,7 @@ export const MENU_CSS = `
 .ss-title { font: 600 24px ${FONT}; letter-spacing: .22em; color: #eef3f8; text-transform: uppercase; }
 .ss-subt { font: 600 11px ${FONT}; letter-spacing: .18em; text-transform: uppercase; color: rgba(225,234,244,.62); text-align: right; }
 .ss-body { display: flex; gap: 24px; min-height: 0; }
-.ss-mapbox { flex: 0 0 auto; width: min(460px, 42vw); }
+.ss-mapbox { flex: 0 0 auto; width: min(460px, 42vw, calc(94vh - 183px)); }
 .ss-map { display: block; width: 100%; height: auto; aspect-ratio: 1; background: rgba(6,10,16,.9); box-shadow: 0 0 0 1px rgba(255,255,255,.14); cursor: crosshair; }
 .ss-hint { margin-top: 10px; font: 600 10px ${FONT}; letter-spacing: .16em; text-transform: uppercase; color: rgba(225,234,244,.62); }
 .ss-side { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
