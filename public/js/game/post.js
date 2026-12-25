@@ -29,7 +29,7 @@ void main() {
 const COMBINE = `
 uniform sampler2D scene, glow, heat;
 uniform vec2 texel;
-uniform float bloom, haze; varying vec2 vUv;
+uniform float bloom, haze, fxaa; varying vec2 vUv;
 vec3 smoothEdges(vec2 uv) {
   vec3 nw = texture2D(scene, uv + vec2(-1.0, -1.0) * texel).rgb, ne = texture2D(scene, uv + vec2(1.0, -1.0) * texel).rgb;
   vec3 sw = texture2D(scene, uv + vec2(-1.0, 1.0) * texel).rgb, se = texture2D(scene, uv + vec2(1.0, 1.0) * texel).rgb;
@@ -48,7 +48,9 @@ vec3 smoothEdges(vec2 uv) {
 void main() {
   vec2 uv = vUv;
   if (haze > 0.0) { vec2 push = texture2D(heat, vUv).rg - 0.5; uv += push * step(0.006, max(abs(push.x), abs(push.y))) * haze; }
-  vec3 c = smoothEdges(uv);
+  vec3 c;
+  if (fxaa > 0.5) c = smoothEdges(uv);
+  else c = texture2D(scene, uv).rgb;
   if (bloom > 0.0) { vec3 g = clamp(texture2D(glow, vUv).rgb * bloom, 0.0, 1.0); c = clamp(c, 0.0, 1.0); c += g * (1.0 - c); }
   gl_FragColor = vec4(c, 1.0);
 }`;
@@ -76,7 +78,8 @@ export class PostFX {
       glow: { value: null },
       heat: { value: null },
       bloom: { value: 0 },
-      haze: { value: 0 }
+      haze: { value: 0 },
+      fxaa: { value: 0 }
     });
     this.flares = null;
     this.flareLevel = 0;
@@ -124,7 +127,9 @@ export class PostFX {
   }
 
   begin() {
-    if (!this.active) return false;
+    const active = this.active;
+    if ('canvasFlat' in this.r) this.r.canvasFlat = active;
+    if (!active) return false;
     this.r.setRenderTarget(this.ensureTargets().scene);
     return true;
   }
@@ -132,6 +137,7 @@ export class PostFX {
   pass(material, target) {
     this.quad.material = material;
     this.r.setRenderTarget(target);
+    if (!this.r.autoClear) this.r.clear(true, false);
     this.r.render(this.quadScene, this.quadCam);
   }
 
@@ -166,6 +172,7 @@ export class PostFX {
     u.texel.value.set(1 / t.scene.width, 1 / t.scene.height);
     u.bloom.value = this.bloom ? this.strength : 0;
     u.haze.value = this.heat ? 0.035 : 0;
+    u.fxaa.value = gfx.aa !== false ? 1 : 0;
     if (this.finish && t.mid) {
       this.pass(this.mCombine, t.mid);
       this.finish(t.mid);

@@ -254,6 +254,11 @@ export class GPURenderer {
     this.autoClear = true;
     // a pass drawn under a later one on the same canvas: keep it in the MSAA target and let the last pass resolve it all once
     this.holdResolve = false;
+    // direct canvas uses MSAA unless disabled; PostFX fullscreen quads set canvasFlat to draw 1x directly to the swapchain with no depth
+    this.antialias = true;
+    this.canvasFlat = false;
+    // caller guarantees nothing reads or loads depth/stencil after the pass (never discards depth on depthTexture/depthOnly targets or softSplit pass 1)
+    this.discardDepth = false;
     this.sortObjects = true;
     this.outputColorSpace = THREE.LinearSRGBColorSpace;
     this.debug = { checkShaderErrors: false };
@@ -527,7 +532,17 @@ export class GPURenderer {
     this.sent(t);
   }
   compile(scene, camera) {
-    const T = this.targetOf(null);
+    const T =
+      !this.target && this.canvasFlat
+        ? {
+            key: 'canvas|' + this.format + '|' + this.depthFormat + (this.antialias ? '|ms' + MSAA : ''),
+            format: this.format,
+            depthFormat: this.depthFormat,
+            hasStencil: true,
+            depthOnly: false,
+            samples: this.antialias ? MSAA : 1
+          }
+        : this.targetOf(this.target);
     scene.traverseVisible(o => {
       if (!o.isMesh) return;
       for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
@@ -697,85 +712,103 @@ export class GPURenderer {
       const c = this.domElement,
         w = c.width,
         h = c.height;
+      const samples = this.antialias && !this.canvasFlat ? MSAA : 1;
+      const hasDepth = !this.canvasFlat;
       let s = this.canvasState;
-      if (!s || s.w !== w || s.h !== h) {
+      if (!s || s.w !== w || s.h !== h || s.samples !== samples || !!s.depth !== hasDepth) {
         if (s) this.later(s.color, s.depth);
         const usage = GPUTextureUsage.RENDER_ATTACHMENT;
+        const depthFormat = hasDepth ? this.depthFormat : undefined;
+        const color = samples > 1 ? this.device.createTexture({ size: [w, h], format: this.format, sampleCount: samples, usage }) : null;
+        const depth = hasDepth
+          ? this.device.createTexture({
+              size: [w, h],
+              format: this.depthFormat,
+              sampleCount: samples,
+              usage: usage | GPUTextureUsage.TEXTURE_BINDING
+            })
+          : null;
         s = this.canvasState = {
           depthRead: null,
           w,
           h,
-          samples: MSAA,
+          samples,
           format: this.format,
-          color: this.device.createTexture({ size: [w, h], format: this.format, sampleCount: MSAA, usage }),
-          depth: this.device.createTexture({
-            size: [w, h],
-            format: this.depthFormat,
-            sampleCount: MSAA,
-            usage: usage | GPUTextureUsage.TEXTURE_BINDING
-          }),
-          depthFormat: this.depthFormat
+          color,
+          depth,
+          depthFormat,
+          hasStencil: hasDepth,
+          depthOnly: false,
+          colorView: color ? color.createView() : null,
+          depthView: depth ? depth.createView() : undefined,
+          key: 'canvas|' + this.format + '|' + (depthFormat || '') + (samples > 1 ? '|ms' + samples : '')
         };
-        s.colorView = s.color.createView();
-        s.depthView = s.depth.createView();
-        s.key = 'canvas|' + this.format + '|' + this.depthFormat;
       }
       return s;
     }
     let s = this.targets.get(t);
-    const samples = t.samples > 1 && !t.depthTexture ? MSAA : 1;
-    if (!s || s.w !== t.width || s.h !== t.height || s.samples !== samples) {
+    const depthOnly = !!(t.depthOnly && t.depthBuffer);
+    const samples = depthOnly || t.depthTexture || !(t.samples > 1) ? 1 : MSAA;
+    if (!s || s.w !== t.width || s.h !== t.height || s.samples !== samples || s.depthOnly !== depthOnly) {
       if (s) this.later(s.color, s.depth, s.multisampled);
       else if (typeof t.addEventListener === 'function')
         t.addEventListener('dispose', (this.onTargetDispose ||= ev => this.dropTarget(ev.target)));
       const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC;
       const tx = t.texture,
-        levels = tx.generateMipmaps && MIP_FILTERS.has(tx.minFilter) ? Math.floor(Math.log2(Math.max(t.width, t.height))) + 1 : 1;
+        levels =
+          !depthOnly && tx.generateMipmaps && MIP_FILTERS.has(tx.minFilter) ? Math.floor(Math.log2(Math.max(t.width, t.height))) + 1 : 1;
       // gen is unique over every target, so a bind group cached under it (pass groups key on the shadow map's gen)
       // never outlives the textures it was made with
       s = {
         w: t.width,
         h: t.height,
         samples,
-        format: 'rgba8unorm',
+        depthOnly,
+        format: depthOnly ? undefined : 'rgba8unorm',
+        color: null,
+        colorView: null,
         resolve: null,
         multisampled: null,
         gen: (this.targetGen = (this.targetGen || 0) + 1),
         levels
       };
-      s.color = this.device.createTexture({ size: [t.width, t.height], format: 'rgba8unorm', mipLevelCount: levels, usage });
-      if (samples > 1) {
-        s.multisampled = this.device.createTexture({
-          size: [t.width, t.height],
-          format: 'rgba8unorm',
-          sampleCount: samples,
-          usage: GPUTextureUsage.RENDER_ATTACHMENT
-        });
-        s.colorView = s.multisampled.createView();
-        s.resolve = s.color.createView({ baseMipLevel: 0, mipLevelCount: 1 });
-      } else s.colorView = s.color.createView({ baseMipLevel: 0, mipLevelCount: 1 });
-      s.depthFormat = t.depthBuffer ? DEPTH : undefined;
+      if (!depthOnly) {
+        s.color = this.device.createTexture({ size: [t.width, t.height], format: 'rgba8unorm', mipLevelCount: levels, usage });
+        if (samples > 1) {
+          s.multisampled = this.device.createTexture({
+            size: [t.width, t.height],
+            format: 'rgba8unorm',
+            sampleCount: samples,
+            usage: GPUTextureUsage.RENDER_ATTACHMENT
+          });
+          s.colorView = s.multisampled.createView();
+          s.resolve = s.color.createView({ baseMipLevel: 0, mipLevelCount: 1 });
+        } else s.colorView = s.color.createView({ baseMipLevel: 0, mipLevelCount: 1 });
+      }
+      s.depthFormat = depthOnly ? 'depth24plus' : t.depthBuffer ? DEPTH : undefined;
+      s.hasStencil = s.depthFormat === DEPTH;
       if (t.depthBuffer) {
         s.depth = this.device.createTexture({
           size: [t.width, t.height],
-          format: DEPTH,
+          format: s.depthFormat,
           sampleCount: samples,
           usage: samples > 1 ? GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING : usage
         });
         s.depthView = s.depth.createView();
       }
-      s.key = 'rt|rgba8unorm|' + (t.depthBuffer ? 'd' : '') + (samples > 1 ? '|ms' + samples : '');
+      s.key = depthOnly ? 'rt|z|' + s.depthFormat : 'rt|rgba8unorm|' + (t.depthBuffer ? 'd' : '') + (samples > 1 ? '|ms' + samples : '');
       this.targets.set(t, s);
       if (t.depthTexture && s.depth)
         this.depthViews.set(t.depthTexture, { view: s.depth.createView({ aspect: 'depth-only' }), gen: s.gen });
-      this.textures.set(t.texture, {
-        view: levels > 1 ? s.color.createView() : s.resolve || s.colorView,
-        gen: s.gen,
-        version: t.texture.version,
-        rt: true,
-        dim: '2d',
-        levels
-      });
+      if (!depthOnly)
+        this.textures.set(t.texture, {
+          view: levels > 1 ? s.color.createView() : s.resolve || s.colorView,
+          gen: s.gen,
+          version: t.texture.version,
+          rt: true,
+          dim: '2d',
+          levels
+        });
     }
     return s;
   }
@@ -806,27 +839,36 @@ export class GPURenderer {
     if (!this.target) {
       if (!this.canvasTex) this.canvasTex = this.context.getCurrentTexture();
       T.resolve = this.canvasTex.createView();
+      if (T.samples === 1) T.colorView = T.resolve;
     }
     const soft = this.softWanted(L.transparent, T);
     this.softNow = soft;
-    const color = {
-      view: T.colorView,
-      resolveTarget: T.samples > 1 && !soft && !this.holdResolve ? T.resolve : undefined,
-      loadOp: owed && owed.color ? 'clear' : 'load',
-      storeOp: 'store',
-      clearValue: (owed && owed.value) || [0, 0, 0, 1]
-    };
+    const dropDepth = this.discardDepth && !T.depthOnly && !(this.target && this.target.depthTexture);
+    const depthStore = !soft && dropDepth ? 'discard' : 'store';
+    const color = T.depthOnly
+      ? null
+      : {
+          view: T.colorView,
+          resolveTarget: T.samples > 1 && !soft && !this.holdResolve ? T.resolve : undefined,
+          loadOp: owed && owed.color ? 'clear' : 'load',
+          storeOp: 'store',
+          clearValue: (owed && owed.value) || [0, 0, 0, 1]
+        };
     const pass = this.encoder.beginRenderPass({
-      colorAttachments: [color],
+      colorAttachments: T.depthOnly ? [] : [color],
       depthStencilAttachment: T.depthView
         ? {
             view: T.depthView,
             depthLoadOp: owed && owed.depth ? 'clear' : 'load',
-            depthStoreOp: 'store',
+            depthStoreOp: depthStore,
             depthClearValue: 1,
-            stencilLoadOp: owed && owed.depth ? 'clear' : 'load',
-            stencilStoreOp: 'store',
-            stencilClearValue: 0
+            ...(T.hasStencil
+              ? {
+                  stencilLoadOp: owed && owed.depth ? 'clear' : 'load',
+                  stencilStoreOp: depthStore,
+                  stencilClearValue: 0
+                }
+              : {})
           }
         : undefined
     });
@@ -855,7 +897,7 @@ export class GPURenderer {
       }
       this.renderObject(O[i++]);
     }
-    if (soft) this.softSplit(T, ctx);
+    if (soft) this.softSplit(T, ctx, dropDepth);
     for (const it of L.transparent) this.renderObject(it);
     this.pass.end();
     this.pass = null;
@@ -867,23 +909,48 @@ export class GPURenderer {
     if (!this.softOn || env.soft === false || !T.depth || !list.length || (this.target && this.target.depthTexture)) return false;
     for (const it of list) {
       const S = this.stateOf(it.material);
-      if (S.fam && S.fam.soft && S.fam.soft(it.material)) return true;
+      if (!S.fam || !S.fam.soft || !S.fam.soft(it.material)) continue;
+      const g = it.geometry,
+        o = it.object;
+      if (o.isInstancedMesh) {
+        if (!(o.count > 0)) continue;
+      } else if (g.isInstancedBufferGeometry && !(g.instanceCount > 0)) continue;
+      const index = g.index,
+        pos = g.attributes && g.attributes.position,
+        dr = g.drawRange;
+      let start = dr.start,
+        end = dr.start + dr.count;
+      if (it.group !== null) {
+        start = Math.max(start, it.group.start);
+        end = Math.min(end, it.group.start + it.group.count);
+      }
+      if (index !== null) {
+        start = Math.max(start, 0);
+        end = Math.min(end, index.count);
+      } else if (pos) {
+        start = Math.max(start, 0);
+        end = Math.min(end, pos.count);
+      }
+      if (!(end - start > 0)) continue;
+      return true;
     }
     return false;
   }
 
-  softSplit(T, ctx) {
+  softSplit(T, ctx, dropDepth = false) {
     const d = this.device;
     this.pass.end();
+    const sw = Math.max(1, T.w >> 1),
+      sh = Math.max(1, T.h >> 1);
     let S = this.softTex;
-    if (!S || S.w !== T.w || S.h !== T.h) {
+    if (!S || S.w !== sw || S.h !== sh) {
       if (S) this.later(S.tex);
       const tex = d.createTexture({
-        size: [T.w, T.h],
+        size: [sw, sh],
         format: 'r32float',
         usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
       });
-      S = this.softTex = { w: T.w, h: T.h, tex, view: tex.createView(), gen: (S ? S.gen : 0) + 1 };
+      S = this.softTex = { w: sw, h: sh, tex, view: tex.createView(), gen: (S ? S.gen : 0) + 1 };
       this.depthViews.set(env.softDepth, { view: S.view, gen: S.gen, id: 0, levels: 1 });
     }
     const ms = T.samples > 1;
@@ -899,7 +966,13 @@ export class GPURenderer {
   return vec4f(p * 2.0 - 1.0, 0.0, 1.0);
 }
 @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
-  return vec4f(textureLoad(dT, vec2i(p.xy), 0), 0.0, 0.0, 1.0);
+  let lim = vec2i(textureDimensions(dT)) - 1;
+  let c = vec2i(p.xy) * 2;
+  let d00 = textureLoad(dT, min(c, lim), 0);
+  let d10 = textureLoad(dT, min(c + vec2i(1, 0), lim), 0);
+  let d01 = textureLoad(dT, min(c + vec2i(0, 1), lim), 0);
+  let d11 = textureLoad(dT, min(c + vec2i(1, 1), lim), 0);
+  return vec4f(min(min(d00, d10), min(d01, d11)), 0.0, 0.0, 1.0);
 }`
       });
       R = this.softPipes[ms ? 'ms' : 'ss'] = {
@@ -924,6 +997,7 @@ export class GPURenderer {
     rp.setBindGroup(0, T.softGroup);
     rp.draw(3);
     rp.end();
+    const depthStore = dropDepth ? 'discard' : 'store';
     const pass = this.encoder.beginRenderPass({
       colorAttachments: [
         { view: T.colorView, resolveTarget: T.samples > 1 && !this.holdResolve ? T.resolve : undefined, loadOp: 'load', storeOp: 'store' }
@@ -931,9 +1005,8 @@ export class GPURenderer {
       depthStencilAttachment: {
         view: T.depthView,
         depthLoadOp: 'load',
-        depthStoreOp: 'store',
-        stencilLoadOp: 'load',
-        stencilStoreOp: 'store'
+        depthStoreOp: depthStore,
+        ...(T.hasStencil ? { stencilLoadOp: 'load', stencilStoreOp: depthStore } : {})
       }
     });
     this.pass = pass;
@@ -1423,7 +1496,7 @@ export class GPURenderer {
     if (!same) {
       const T = this.passT;
       const enc = this.device.createRenderBundleEncoder({
-        colorFormats: [T.format],
+        colorFormats: T.depthOnly ? [] : [T.format],
         depthStencilFormat: T.depthFormat,
         sampleCount: T.samples
       });
@@ -1499,8 +1572,10 @@ export class GPURenderer {
     }
     const fam = S.fam,
       d = this.device,
-      code = fam.code(m, instanced),
-      skey = fam.key(m, instanced);
+      depthOnly = !!T.depthOnly,
+      hasFrag = depthOnly ? !!(fam.depthFragment && fam.depthFragment(m, instanced)) : true,
+      code = fam.code(m, instanced, depthOnly),
+      skey = fam.key(m, instanced, depthOnly);
     let mod = this.modules.get(skey);
     if (!mod) {
       mod = d.createShaderModule({ code, label: skey });
@@ -1544,11 +1619,6 @@ export class GPURenderer {
       layout: layout.pl,
       label: skey,
       vertex: { module: mod, entryPoint: 'vs', buffers },
-      fragment: {
-        module: mod,
-        entryPoint: 'fs',
-        targets: [{ format: T.format, blend: blendOf(m), writeMask: m.colorWrite === false ? 0 : GPUColorWrite.ALL }]
-      },
       primitive: { topology: 'triangle-list', cullMode: side === THREE.DoubleSide ? 'none' : 'back', frontFace: flip ? 'ccw' : 'cw' },
       depthStencil: T.depthFormat
         ? {
@@ -1561,7 +1631,13 @@ export class GPURenderer {
         : undefined,
       multisample: { count: T.samples }
     };
-    if (m.stencilWrite && desc.depthStencil) {
+    if (hasFrag)
+      desc.fragment = {
+        module: mod,
+        entryPoint: 'fs',
+        targets: depthOnly ? [] : [{ format: T.format, blend: blendOf(m), writeMask: m.colorWrite === false ? 0 : GPUColorWrite.ALL }]
+      };
+    if (m.stencilWrite && desc.depthStencil && T.hasStencil) {
       const face = {
         compare: STENCIL_FN[m.stencilFunc],
         failOp: STENCIL_OP[m.stencilFail],
@@ -1576,7 +1652,15 @@ export class GPURenderer {
       });
     }
     const pkey =
-      skey + '|' + JSON.stringify([desc.fragment.targets, desc.primitive, desc.depthStencil, T.samples, buffers.map(b => b.arrayStride)]);
+      skey +
+      '|' +
+      JSON.stringify([
+        desc.fragment ? desc.fragment.targets : null,
+        desc.primitive,
+        desc.depthStencil,
+        T.samples,
+        buffers.map(b => b.arrayStride)
+      ]);
     p = this.pipelines.get(pkey);
     if (p && !p.ready && !p.bad && this.syncPipelines) {
       p.pipeline = d.createRenderPipeline(desc);
@@ -1592,7 +1676,7 @@ export class GPURenderer {
         stride,
         instance,
         vertex,
-        stencil: !!(m.stencilWrite && desc.depthStencil)
+        stencil: !!(m.stencilWrite && desc.depthStencil && T.hasStencil)
       };
       this.pipelines.set(pkey, p);
     }
@@ -1607,7 +1691,7 @@ export class GPURenderer {
         instance,
         vertex,
         desc,
-        stencil: !!(m.stencilWrite && desc.depthStencil)
+        stencil: !!(m.stencilWrite && desc.depthStencil && T.hasStencil)
       };
       const job = d.createRenderPipelineAsync(desc).then(
         q => {
