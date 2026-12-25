@@ -2,6 +2,7 @@
 // player's own page in a Lua machine of their own, which knows the craft it is in and what its pilot can see, and which
 // can only draw. Nothing of the battle can be changed from here.
 import * as THREE from 'three';
+import { releaseCanvas } from '../canvasrelease.js';
 import { CockpitPen } from './cockpitpen.js';
 import { contactsAround, flightState } from './cockpitdata.js';
 import { loadPageScripts, PageScripts } from './pagescripts.js';
@@ -63,7 +64,10 @@ export class CockpitScreens {
   }
 
   close() {
-    for (const screen of this.open) screen.texture.dispose();
+    for (const screen of this.open) {
+      screen.texture.dispose();
+      releaseCanvas(screen.texture.image);
+    }
     this.open = [];
   }
 }

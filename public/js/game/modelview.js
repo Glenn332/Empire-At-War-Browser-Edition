@@ -3,6 +3,7 @@
 // perhaps the arc it fires in. A click on a point or on the hull goes to the script. It can show several units instead,
 // each at a place of its own (unitgroup.js).
 import * as THREE from '../../vendor/three/build/three.module.js';
+import { releaseCanvas } from '../canvasrelease.js';
 import { db } from '../gamedata.js';
 import { buildModel, getModelData, preloadModels } from '../model.js';
 
@@ -314,5 +315,6 @@ export class ModelView {
     this.material.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
+    releaseCanvas(this.canvas);
   }
 }
