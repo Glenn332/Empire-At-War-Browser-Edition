@@ -97,6 +97,7 @@ import { tickGarrisons, adoptGarrisons, applyMapGarrison } from './landgarrison.
 import { PostFX } from './post.js';
 import { BoltFeed, boltTint, clearBolts, extraFxOn, useGrade, GRADE } from './extrafx.js';
 import { categoryOf, CAT } from './projflight.js';
+import { padCounterparts } from './landpads.js';
 import { placeLandInvasion, invasionWinner, landInvasionResult, invasionStructureDeath, restoreSheltered } from './campaignland.js';
 import { campaignSetup } from './savegame.js';
 import { trySaveBattleScripts, restoreBattleScripts, scriptFlags, applyScriptFlags } from './tacticalsave.js';
@@ -265,6 +266,24 @@ function landStartOwners(objects, teams, factions, setup) {
     remaining.delete(side);
   }
   return owners;
+}
+
+// Finds the pad a start area's build pad becomes for the side that starts there: the map's own pad, or in a same-faction
+// match the counterpart of the side's faction for a pad made for the other one (landpads.js).
+function startPads(startOwners, factions) {
+  const mapFactions = [...db.factions.values()],
+    counterparts = new Map();
+  for (const [owner, side] of startOwners) {
+    const areaFaction = mapFactions[owner].name;
+    if (areaFaction.toUpperCase() !== factions[side].toUpperCase()) counterparts.set(owner, padCounterparts(areaFaction, factions[side]));
+  }
+  const padFor = object => {
+    const side = startOwners.get(object.owner);
+    if (side === undefined || !beh(object.type).has('TACTICAL_BUILD_OBJECTS')) return null;
+    if (buildsFor(object.type, factions[side]).length) return object.type;
+    return counterparts.get(object.owner)?.(object.type) || null;
+  };
+  return { padFor, exchanged: counterparts.size > 0 };
 }
 
 function hostileOwner(t, o) {
@@ -1113,6 +1132,14 @@ export class LandGame {
     });
     const captain = team => this.teams.indexOf(team);
     const startOwners = landStartOwners(map.objects, this.teams, this.factions, setup);
+    const savedBattle = setup.restore?.battle;
+    const { padFor, exchanged } = startPads(startOwners, this.factions);
+    // A battle saved before same-faction matches had a second base continues without it: its sites are kept by their place.
+    this.exchangedPads = exchanged && (!savedBattle || !!savedBattle.exchangedPads);
+    const startPad = object => {
+      const pad = padFor(object);
+      return pad === object.type || this.exchangedPads ? pad : null;
+    };
     const preBuilt = setup.preBuilt !== false;
     this.wildlife = new Wildlife(world, scene, setup.fog !== false);
     this.lightning = new Bolts(scene);
@@ -1128,11 +1155,10 @@ export class LandGame {
           if (t) roots.push(t);
         }
       this.preloaded = await preloadLand(roots, this.factions, (d, n) => P(`Loading units (${d}/${n})`, 0.3 + (0.1 * d) / Math.max(1, n)), [
-        ...new Set(map.objects.map(o => o.type))
+        ...new Set(map.objects.map(o => startPad(o) || o.type))
       ], map);
       world.fixed = true;
     }
-    const savedBattle = setup.restore?.battle;
     const savedStructures = savedBattle?.mapStructures && new Map(savedBattle.mapStructures.map(record => [record.index, record]));
     P('Placing the map', 0.4);
     let done = 0;
@@ -1142,7 +1168,8 @@ export class LandGame {
           team = /^TEAM_(\d\d)_(.+)$/i.exec(name),
           side = team ? captain(+team[1]) : -1,
           startSide = startOwners.get(o.owner) ?? -1,
-          padOptions = startSide >= 0 && beh(o.type).has('TACTICAL_BUILD_OBJECTS') ? buildsFor(o.type, this.factions[startSide]) : null;
+          pad = startPad(o),
+          padOptions = pad && buildsFor(pad, this.factions[startSide]);
         try {
           if (beh(o.type).has('MARKER') || o.type.bool('Is_Marker')) {
             const marker = new TacticalMarker(o, () => world.sidePlayers[side >= 0 ? side : world.wild]);
@@ -1161,7 +1188,7 @@ export class LandGame {
             if (side >= 0 && !/SPACE_STATION/i.test(team[2])) await world.addBaseSite(o, side, preBuilt && !/BUILDPADS/i.test(team[2]));
           } else if (padOptions?.length) {
             // Fixed base buildings have one choice. Leave multi-purpose defence pads empty.
-            await world.addBaseSite(o, startSide, preBuilt && padOptions.length === 1, padOptions);
+            await world.addBaseSite(pad === o.type ? o : { ...o, type: pad }, startSide, preBuilt && padOptions.length === 1, padOptions);
           } else if (isAmbient(o.type)) {
             await this.wildlife.add(o.type, o.pos[0], o.pos[1], o.rot[2] * DEG, o.scale || 1);
           } else if (
@@ -1258,7 +1285,7 @@ export class LandGame {
           } else {
             // walls and indigenous houses are map objects too: a mission finds them by their hint (Fondor's houses)
             const placed =
-              (beh(o.type).has('WALL') && (await addWall(world, o))) ||
+              (beh(o.type).has('WALL') && (await addWall(world, o, startSide))) ||
               (o.type.has('Spawned_Indigenous_Units_Type') && (await addHouse(world, o)));
             if (placed) {
               startHealth([placed], o);
@@ -1814,6 +1841,7 @@ export class LandGame {
         kind: 'land',
         ...(this.setupPhase ? { setupPhase: { ...this.setupPhase, ready: [...this.setupPhase.ready] } } : {}),
         environment: this.savedEnvironment ? this.savedEnvironment.index : this.map.activeEnvironment,
+        ...(this.exchangedPads ? { exchangedPads: true } : {}),
         time: r1(w.time),
         speed: this.speed,
         view: {

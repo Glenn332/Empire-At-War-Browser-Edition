@@ -804,7 +804,7 @@ const GROUPS = [
       [
         'Land skirmish',
         P,
-        'playable from the setup screen to the end-of-battle screen on every land map, with several commanders a side. Empire at War land maps use faction-owned player markers, reinforcement points and base pads for skirmish, Battlefront and Planetary. The enemy is a stand-in commander'
+        'playable from the setup screen to the end-of-battle screen on every land map, with several commanders a side. Empire at War land maps use faction-owned player markers, reinforcement points and base pads for skirmish, Battlefront and Planetary. When both sides play the same faction there, which the original game does not allow, the second side gets a full base too: each pad of the other faction becomes the pad of its own that builds the same kind of structure (our own addition). The enemy is a stand-in commander'
       ],
       [
         'Galactic conquest',

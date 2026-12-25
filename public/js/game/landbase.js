@@ -1482,9 +1482,10 @@ export function putInside(world, q, host) {
   return true;
 }
 
-export async function addWall(world, o) {
+// A wall belongs to the side that starts in its area, else to the side of the faction the map gives it.
+export async function addWall(world, o, startSide = -1) {
   const f = o.owner >= 0 ? [...db.factions.values()][o.owner] : null;
-  let side = f ? world.factions.findIndex(x => x.toUpperCase() === f.name.toUpperCase()) : -1;
+  let side = startSide >= 0 ? startSide : f ? world.factions.findIndex(x => x.toUpperCase() === f.name.toUpperCase()) : -1;
   if (side < 0) side = world.wild;
   const site = {
     base: false,
