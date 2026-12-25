@@ -22,6 +22,9 @@ export class Diag {
     this.slow = { frames: 0, by: {} };
     this.context = () => ({});
     this.panel = null;
+    // no frames run while the page is hidden: the time until the next one is not a slow frame
+    this.away = false;
+    if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', () => (this.away = true));
     try {
       new PerformanceObserver(list => {
         for (const e of list.getEntries()) this.longTasks.push({ at: e.startTime, ms: e.duration });
@@ -96,7 +99,8 @@ export class Diag {
   }
 
   begin(now) {
-    this.interval = this.frameStart ? now - this.frameStart : 0;
+    this.interval = this.frameStart && !this.away ? now - this.frameStart : 0;
+    this.away = false;
     this.frameStart = now;
     this.t = performance.now();
     this.stages.clear();
