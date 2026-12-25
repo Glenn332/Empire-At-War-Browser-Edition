@@ -2,6 +2,7 @@
 // starts it again when it ends.
 import path from 'node:path';
 import { readConfig } from './config.mjs';
+import { openDirectLinks } from './directlinks.mjs';
 import { startRuntime } from './runtime.mjs';
 import { fileStorage } from './storage.mjs';
 
@@ -80,10 +81,13 @@ async function main() {
     net.close();
     end(FAILED);
   };
+  const relayOnly = config.directLinks ? await openDirectLinks(config) : 'directLinks is off';
+  if (relayOnly) log(`Players connect through the lobby only: ${relayOnly}`);
   await net.protect(code, config.password);
   await openRoom(net, code);
   net.on('away', () => log('Connection to the lobby lost, trying again'));
   net.on('back', () => log('Connected to the lobby again'));
+  net.on('link', (peer, mode) => log(`Player ${peer} is connected ${mode === 'direct' ? 'directly' : 'through the lobby'}`));
   net.on('closed', why => {
     log(`The room was closed: ${why}`);
     end(FAILED);

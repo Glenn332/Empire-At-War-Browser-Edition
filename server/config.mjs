@@ -12,6 +12,8 @@ const DEFAULTS = {
   minimumPlayers: 1,
   hotJoin: true,
   listed: true,
+  directLinks: true,
+  port: 0,
   autosaveMinutes: 10,
   autosaveKeep: 3,
   resume: true,
@@ -20,8 +22,9 @@ const DEFAULTS = {
   dataFolder: 'dedicated-data',
   settings: {}
 };
-const NUMBERS = ['minimumPlayers', 'autosaveMinutes', 'autosaveKeep', 'resultsSeconds', 'emptyMinutes'];
-const SWITCHES = ['hotJoin', 'listed', 'resume'];
+const HIGHEST_PORT = 65535;
+const NUMBERS = ['minimumPlayers', 'autosaveMinutes', 'autosaveKeep', 'resultsSeconds', 'emptyMinutes', 'port'];
+const SWITCHES = ['hotJoin', 'listed', 'directLinks', 'resume'];
 const LISTS = ['maps', 'mods'];
 const KNOWN = new Set([...Object.keys(DEFAULTS), 'gameFolder', 'lobby', 'code', 'version', 'slots', 'teamFactions', 'welcome']);
 
@@ -46,6 +49,8 @@ export function readConfig(words) {
   if (!config.gameFolder) throw new Error('Set gameFolder to the folder the game is installed in.');
   if (!GAME_NAMES.includes(config.game)) throw new Error(`Unknown game "${config.game}". Use one of: ${GAME_NAMES.join(', ')}`);
   for (const name of NUMBERS) if (!Number.isFinite(config[name]) || config[name] < 0) throw new Error(`${name} has to be a number.`);
+  if (!Number.isInteger(config.port) || config.port > HIGHEST_PORT)
+    throw new Error(`port has to be a port number (up to ${HIGHEST_PORT}).`);
   for (const name of ['gameFolder', 'dataFolder']) config[name] = path.resolve(folder, config[name]);
   config.mods = config.mods.map(mod => path.resolve(folder, mod));
   for (const needed of [config.gameFolder, ...config.mods]) if (!existsSync(needed)) throw new Error(`There is no folder ${needed}`);

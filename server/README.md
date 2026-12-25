@@ -39,6 +39,8 @@ the file count from the folder the file is in.
 | `emptyMinutes` | how long a game nobody is in goes on (5) |
 | `autosaveMinutes`, `autosaveKeep` | how often a campaign is saved and how many saves are kept (10, 3) |
 | `resume` | go on with the campaign that was running when the server starts again (true) |
+| `directLinks` | players may connect to the server directly instead of through the lobby (true) |
+| `port` | the UDP port for direct links, shared by all players. Any free one if left out |
 | `code` | the join code. One is made up and kept if left out |
 | `lobby` | another lobby service than the game's own |
 | `version` | the version players have, for a server that runs from the source (see below) |
@@ -58,8 +60,11 @@ the file count from the folder the file is in.
 
 - Players must have the same version, game data and mods as the server. A server from the source calls its version `dev`.
   To serve players of the released game it has to be the same revision, with `version` set to theirs.
-- All traffic goes through the lobby service. Node has no WebRTC, so there are no direct connections yet. The lobby lists
-  only a few games for one address.
+- Players connect to the server directly where they can, and through the lobby service where they cannot. The log says which.
+  Whoever is let in directly can see the address of the server. Set `directLinks` to false to hide it.
+- Behind a router or a firewall, set `port` and let that UDP port through. Every server on the machine needs its own.
+- Direct links use the optional package `node-datachannel`. Where it is not installed the server goes on without them.
+- The lobby lists only a few games for one address.
 - Nobody can pause a game or change its speed: those are the host's.
 - A campaign that goes on from a save cannot be joined while it runs.
 - One server is one room. Start another with its own `dataFolder` for more. Expect 1 to 2 GB of memory each, and more
@@ -75,6 +80,7 @@ the file count from the folder the file is in.
 | `match.mjs`, `launch.mjs`, `frameboot.mjs` | one game, from its setup to its end |
 | `frames.mjs`, `realm.mjs` | the windows a game opens (a campaign and its battles, the two fronts of a planet), each with globals and modules of its own |
 | `runtime.mjs`, `standins.mjs`, `headlesshost.mjs` | what the game expects of a page, a screen and speakers |
+| `directlinks.mjs` | direct links to the players |
 | `gamefiles.mjs`, `threads.mjs`, `workerthread.mjs`, `libraries.mjs` | the game's files, its worker threads and its libraries in Node |
 
 The rules are the game's own: the classes in `public/js/game/` run here as they do in a page, and what a room starts is put

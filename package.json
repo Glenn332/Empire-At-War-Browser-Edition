@@ -36,5 +36,8 @@
     "fengari-web": "^0.1.4",
     "prettier": "3.3.3",
     "three": "^0.169.0"
+  },
+  "optionalDependencies": {
+    "node-datachannel": "0.33.7"
   }
 }

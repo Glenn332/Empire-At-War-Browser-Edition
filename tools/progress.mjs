@@ -943,7 +943,7 @@ const GROUPS = [
       [
         'Dedicated server',
         P,
-        'our own extension: node server/dedicated.mjs hosts space, land, Battlefront, Planetary and galactic conquest games without a page, with the classes the page itself runs. It keeps a room in the game list with its own join code and password, starts once everyone accepted, takes players into running games, goes back to the room with the next map after a battle, starts again after a crash and goes on with a conquest from its last autosave. Still to do: direct connections (all traffic goes through the lobby service), joining a conquest that was loaded from a save, more than one room in a process. See server/README.md'
+        'our own extension: node server/dedicated.mjs hosts space, land, Battlefront, Planetary and galactic conquest games without a page, with the classes the page itself runs. It keeps a room in the game list with its own join code and password, starts once everyone accepted, takes players into running games, goes back to the room with the next map after a battle, starts again after a crash and goes on with a conquest from its last autosave. Players connect to it directly, all on one UDP port, or through the lobby service where that fails. Still to do: joining a conquest that was loaded from a save, more than one room in a process. See server/README.md'
       ],
       [
         'Ground research in Battlefront and Planetary Battlefront skirmishes',
