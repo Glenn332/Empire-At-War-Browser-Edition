@@ -216,6 +216,32 @@ function firingPass(name) {
   assert.equal(world.projectiles.length, 2, 'the launcher finishes the salvo when the target returns');
 }
 
+// Bombers ordered to attack one hardpoint of a ship fire every weapon at it, not at whichever is nearest.
+{
+  const { execute } = await import('../public/js/game/commands.js');
+  const { w: world, empire, rebel, run } = battle(32);
+  const bombers = world.spawn(T('TIE_Bomber_Squadron'), empire, -2500, 0);
+  const ship = world.spawn(T('Star_Destroyer'), rebel, 0, 0, Math.PI / 2);
+  ship.holdFire = true;
+  for (const hardpoint of ship.hardpoints) hardpoint.health = hardpoint.maxHealth = 1e9;
+  const nearest = world.nearestHp(ship, bombers.fighters[0]);
+  const ordered = ship.hardpoints.find(hardpoint => hardpoint.targetable && hardpoint.def.str('Type').trim() === 'HARD_POINT_SHIELD_GENERATOR');
+  assert(ordered && ordered !== nearest, 'the ordered shield generator is not the nearest hardpoint');
+  const aimedAt = new Map();
+  const launch = world.launch;
+  world.launch = function (projectile, shooter, target, hardpoint, ...rest) {
+    const launched = launch.call(this, projectile, shooter, target, hardpoint, ...rest);
+    if (launched && shooter.squad === bombers) aimedAt.set(hardpoint, (aimedAt.get(hardpoint) || 0) + 1);
+    return launched;
+  };
+  // The order as it reaches the battle of every player: by unit number and hardpoint place, through JSON.
+  const order = { c: 'attack', u: [bombers.id], t: ship.id, hp: ship.hardpoints.indexOf(ordered) };
+  execute(world, empire, JSON.parse(JSON.stringify(order)));
+  run(40);
+  assert(aimedAt.get(ordered) >= 6, 'the bombers fire at the ordered hardpoint');
+  assert.equal(aimedAt.size, 1, 'and at no other one');
+}
+
 {
   const { world, fighter, target } = firingPass('TIE_Defender');
   const weapon = fighter.weapon;
