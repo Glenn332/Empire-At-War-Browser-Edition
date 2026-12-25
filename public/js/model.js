@@ -463,7 +463,7 @@ function makePlanetMaterial(p) {
   });
   const tex = (name, sampler, stage) => {
     const source = name ? loadTexture(name) : whiteTexture(),
-      texture = name && cap ? capClone(source, cap) : source.clone();
+      texture = name ? capClone(source, cap) : source.clone();
     texture.userData = { ...source.userData, cap };
     const ready = Promise.all([source.userData.ready, selected]).then(([, { effect, technique, lod }]) => {
       texture.copy(source);
