@@ -121,7 +121,10 @@ function spaceCampaign(game, ref) {
       absent: book.absent.slice(),
       station: book.station ? (!book.station.dead && ref(book.station)) || gone(book.station) : null,
       orbital: [...(book.orbital || [])].map(([gid, e]) => [gid, e && ((!e.dead && ref(e)) || gone(e))]),
-      called: [...(book.called || new Map())].map(([team, list]) => [team, list.map(e => (!e.dead && ref(e)) || gone(e))])
+      called: [...(book.called || new Map())].map(([team, list]) => [
+        team,
+        list.map(e => (!e.dead && ref(e)) || { ...gone(e), type: e.type?.name })
+      ])
     }
   };
 }
@@ -138,7 +141,9 @@ export function restoreSpaceCampaign(game, save, refs) {
   book.absent = c.book.absent.slice();
   book.station = c.book.station ? get(c.book.station) : null;
   book.orbital = new Map((c.book.orbital || []).map(([gid, r]) => [gid, r && get(r)]));
-  book.called = new Map(c.book.called.map(([team, list]) => [+team, list.map(get)]));
+  // battleResult pairs called reinforcements with the fleet by type, also those that have left the battle.
+  const called = r => (typeof r === 'string' ? get(r) : { ...get(r), type: db.type(r?.type) });
+  book.called = new Map(c.book.called.map(([team, list]) => [+team, list.map(called)]));
   if (game.tacticalCampaign && c.destroyedBy) game.tacticalCampaign.destroyedBy = c.destroyedBy;
 }
 
