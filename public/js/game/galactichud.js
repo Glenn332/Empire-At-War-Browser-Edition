@@ -95,7 +95,7 @@ export class GalacticBar extends CommandBar {
   }
 
   drawFaceplate() {
-    return super.drawFaceplate({ exclude: ['RADAR_GALACTIC'], splitTop: true }).then(() => {
+    return super.drawFaceplate({ control: 'I_GALACTIC_CONTROLS', exclude: ['RADAR_GALACTIC'], splitTop: true }).then(() => {
       if (!this.game.ended) this.resize();
     });
   }

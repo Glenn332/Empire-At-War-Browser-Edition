@@ -684,18 +684,27 @@
             browser's console (F12) tells you about a file, texture or model that was not found and about a faction with two bars.
           </p>
           <h3>Other art, the same layout</h3>
+          <p>These textures are part of the control models. Each has a tag of its own, which holds only the name of your file:</p>
+          <div id="barTextures"></div>
           <p>
-            A bar can be nothing but textures. <code>&lt;Texture&gt;</code> works for the background and for every button, and only changes the bar of these
-            factions.
+            All other art, such as the buttons, their pads, the tabs and the symbols, belongs to a part of the bar and goes through
+            <code>&lt;CommandBarComponent&gt;</code>.
           </p>
-          <div data-snippet="bar-art"></div>
-          <p>The game's control models hold three shapes, each with a background texture of its own. The texture you replace also picks the shape:</p>
+          <p>
+            The control models hold three shapes of the background, for the Empire, the Rebels and the Underworld.
+            <code>&lt;Faceplate_Faction&gt;</code> picks one, as the Hutts above do. Paint yours over a copy of the original's texture, as
+            everything has to be in the same place:
+          </p>
           <div id="barShapes"></div>
-          <p>So the Chiss above get the Rebel shape with their own art, because their bar replaces the Rebel textures.</p>
           <h3>Another layout</h3>
           <p>
             For a bar with its radar, buttons or info box in other places, give it control models of its own. The places come from the
             bones of the model, as in a mod that replaces the bar for everyone. Keep the names of the original's bones and meshes.
+          </p>
+          <div data-snippet="bar-models"></div>
+          <p>
+            Such a model shows the textures it names itself, so it needs no texture tags. With one, that texture takes the place of the model's own. <code>&lt;Faceplate_Faction&gt;</code> is for models with more than one shape: it picks the meshes with the faction's name in
+            theirs, such as <code>REBEL_FACEPLATE_ALT1</code>.
           </p>
           <h3>Other buttons and texts</h3>
           <p>

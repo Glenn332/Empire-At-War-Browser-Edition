@@ -1667,8 +1667,17 @@ export const BAR_TAGS = [
   ['<Tactical_Model_Name>', 'The control model in battles, in space and on land. Without it the bar keeps `i_tactical_controls.alo`.'],
   ['<Galactic_Model_Name>', 'The control model on the galaxy map. Without it the bar keeps `i_galactic_controls.alo`.'],
   ['<Reinforcements_Model_Name>', 'The model of the reinforcements panel in battles. Without it the bar keeps `i_main_reinforce.alo`.'],
-  ['<Texture Name="...">', 'Shows another texture in place of the one in `Name`, everywhere on this bar. One tag for each texture.'],
+  ['<Texture_...>', 'The art that is part of the control models: the backgrounds, the reinforcements panel and the lines over the radar. See the table below.'],
+  ['<Faceplate_Faction>', 'The shape of the background: `Empire`, `Rebel` or `Underworld`. Without it the bar has the shape its faction already gets, which is the one of the Empire for a new faction.'],
   ['<CommandBarComponent Name="...">', 'A part of the bar, written as in `CommandBarComponents.xml`. It takes the place of the part with the same name.']
+];
+
+// [tag, what it is, where it is seen]
+export const BAR_TEXTURES = [
+  ['Texture_Skirmish', 'The background of the bar', 'Battles in space and on land, also those of Galactic Conquest'],
+  ['Texture_Galactic', 'The background of the bar', 'The galaxy map'],
+  ['Texture_Reinforcements', 'The background of the reinforcements panel', 'Battles'],
+  ['Texture_Radar_Scan', 'The lines over the radar', 'Battles and the galaxy map']
 ];
 
 export const BAR_SHAPES = [
@@ -1810,14 +1819,14 @@ export const SNIPPETS = {
     code: `Data/
 	Art/
 		Models/
-			hutt_tactical_controls.alo
-			hutt_galactic_controls.alo
+			chiss_tactical_controls.alo
+			chiss_galactic_controls.alo
 		Textures/
 			hutt_dashboard_skirmish.dds
 			hutt_dashboard_wide.dds
+			hutt_reinforcement.dds
+			hutt_scan_lines.dds
 			hutt_button_options.tga
-			chiss_dashboard_skirmish.dds
-			chiss_dashboard_wide.dds
 	XML/
 		CommandBarFiles.xml
 		Command_Bars_Criminals.xml
@@ -1840,13 +1849,12 @@ export const SNIPPETS = {
 	<CommandBar Name="Hutt_Command_Bar">
 		<Faction>Hutts, Black_Sun, Pykes</Faction>
 
-		<!-- a layout of its own -->
-		<Tactical_Model_Name>hutt_tactical_controls.alo</Tactical_Model_Name>
-		<Galactic_Model_Name>hutt_galactic_controls.alo</Galactic_Model_Name>
-
-		<!-- the original's texture, and the one to show in its place -->
-		<Texture Name="i_galactic_dashboard_skirmish_under.dds">hutt_dashboard_skirmish.dds</Texture>
-		<Texture Name="i_galactic_dashboard_wide_under.dds">hutt_dashboard_wide.dds</Texture>
+		<!-- the shape of the Underworld with its own art -->
+		<Faceplate_Faction>Underworld</Faceplate_Faction>
+		<Texture_Skirmish>hutt_dashboard_skirmish.dds</Texture_Skirmish>
+		<Texture_Galactic>hutt_dashboard_wide.dds</Texture_Galactic>
+		<Texture_Reinforcements>hutt_reinforcement.dds</Texture_Reinforcements>
+		<Texture_Radar_Scan>hutt_scan_lines.dds</Texture_Radar_Scan>
 
 		<!-- the options button in battles -->
 		<CommandBarComponent Name="b_option_t">
@@ -1864,15 +1872,15 @@ export const SNIPPETS = {
 	</CommandBar>
 </CommandBars>`
   },
-  'bar-art': {
+  'bar-models': {
     title: 'Data/XML/Command_Bars_Chiss.xml',
     file: 'Command_Bars_Chiss.xml',
     code: `<?xml version="1.0"?>
 <CommandBars>
 	<CommandBar Name="Chiss_Command_Bar">
 		<Faction>Chiss</Faction>
-		<Texture Name="i_galactic_dashboard_skirmish_rebel.dds">chiss_dashboard_skirmish.dds</Texture>
-		<Texture Name="i_galactic_dashboard_wide_rebel.dds">chiss_dashboard_wide.dds</Texture>
+		<Tactical_Model_Name>chiss_tactical_controls.alo</Tactical_Model_Name>
+		<Galactic_Model_Name>chiss_galactic_controls.alo</Galactic_Model_Name>
 	</CommandBar>
 </CommandBars>`
   },

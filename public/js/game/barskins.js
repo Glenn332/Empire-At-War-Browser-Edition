@@ -4,7 +4,7 @@
 import { loadFileList } from '../gamedata.js';
 import { fetchText, findFiles } from '../vfs.js';
 import { loadTextureCanvas, canvasUrl, textureFound } from '../dds.js';
-import { iconCanvasRect, iconUrl } from '../icons.js';
+import { iconCanvasRect } from '../icons.js';
 import { parseXML } from '../xml.js';
 
 export const textureKey = name =>
@@ -20,13 +20,23 @@ const MODEL_TAGS = [
   { control: 'I_GALACTIC_CONTROLS', tag: 'Galactic_Model_Name', component: 'I_MAIN_COMMANDBAR' },
   { control: 'I_MAIN_REINFORCE', tag: 'Reinforcements_Model_Name', component: 'I_MAIN_REINFORCE' }
 ];
+// The backgrounds a bar can have of its own, by the control model that shows them.
+const FACEPLATE_TAGS = [
+  { control: 'I_TACTICAL_CONTROLS', tag: 'Texture_Skirmish' },
+  { control: 'I_GALACTIC_CONTROLS', tag: 'Texture_Galactic' }
+];
 
 const createBar = name => ({
   name,
   factions: [],
-  // the file that takes the place of a texture, by the key of that texture
-  files: new Map(),
   models: new Map(),
+  faceplates: new Map(),
+  // the faction whose shape of the faceplate it has, when that is not its own faction's
+  faceplateFaction: '',
+  radarScan: '',
+  reinforcements: '',
+  // from a folder: the file that takes the place of a texture, by the key of that texture
+  files: new Map(),
   components: [],
   inFolder: false,
   // the pictures of buttons and readouts, filled by prepareBar
@@ -52,10 +62,13 @@ function readCommandBar(node) {
     const file = node.val(tag) || own?.val('Model_Name');
     if (file) bar.models.set(control, file);
   }
-  for (const texture of node.all('Texture')) {
-    const replacement = texture.text.trim();
-    if (texture.attrs.Name && replacement) bar.files.set(textureKey(texture.attrs.Name), replacement);
+  for (const { control, tag } of FACEPLATE_TAGS) {
+    const file = node.val(tag);
+    if (file) bar.faceplates.set(control, file);
   }
+  bar.faceplateFaction = node.val('Faceplate_Faction').toUpperCase();
+  bar.radarScan = node.val('Texture_Radar_Scan');
+  bar.reinforcements = node.val('Texture_Reinforcements');
   return bar;
 }
 
@@ -143,27 +156,26 @@ export const componentTextures = components =>
   );
 
 async function pictureOf(file) {
-  const rect = iconCanvasRect(file);
-  if (rect) return { url: iconUrl(file), rect };
   const canvas = await loadTextureCanvas(file).catch(() => null);
   return canvas && { url: await canvasUrl(canvas), rect: { x: 0, y: 0, w: canvas.width, h: canvas.height } };
 }
 
-// Without its replacement a texture stays the one it was.
-async function dropMissingReplacements(bar) {
-  await Promise.all(
-    [...bar.files].map(async ([key, file]) => {
-      if (iconCanvasRect(file) || (await textureFound(file).catch(() => false))) return;
-      warn(bar.name, 'names a texture that was not found:', file);
-      bar.files.delete(key);
-    })
-  );
+async function isThere(bar, file) {
+  const there = await textureFound(file).catch(() => false);
+  if (!there) warn(bar.name, 'names a texture that was not found:', file);
+  return there;
 }
 
-// Reads the pictures of a bar's buttons and readouts: the ones it replaces, and the ones its own components name that
-// are loose files and not in the command bar texture. `components` are all that the bar shows.
+// Without a texture of the bar's own, the one of the control model stays.
+async function dropMissingTextures(bar) {
+  await Promise.all([...bar.faceplates].map(async ([control, file]) => (await isThere(bar, file)) || bar.faceplates.delete(control)));
+  await Promise.all(['radarScan', 'reinforcements'].map(async part => bar[part] && !(await isThere(bar, bar[part])) && (bar[part] = '')));
+}
+
+// Reads the pictures of a bar's buttons and readouts: the ones its folder replaces, and the ones its own components name
+// that are loose files and not in the command bar texture. `components` are all that the bar shows.
 export async function prepareBar(bar, components) {
-  await dropMissingReplacements(bar);
+  await dropMissingTextures(bar);
   const wanted = new Map();
   for (const name of componentTextures(bar.components)) if (!iconCanvasRect(name)) wanted.set(textureKey(name), name);
   const shown = new Set(componentTextures(components).map(textureKey));
@@ -176,4 +188,31 @@ export async function prepareBar(bar, components) {
       bar.rects.set(key, picture.rect);
     })
   );
+}
+
+// ---- the faceplate, the background of a control model ----
+// A control model holds a shape of it for each of the original's factions, in meshes such as REBEL_FACEPLATE_ALT1. The
+// bar shows the meshes of one ALT number and those without a number. `meshes` are the visible ones, as [name, mesh].
+
+const alternateOf = name => {
+  const [, number] = /_ALT(\d+)$/.exec(name) || [];
+  return number === undefined ? -1 : Number(number);
+};
+
+export function faceplateMeshes(bar, faction, meshes) {
+  const alternates = meshes.filter(([name]) => alternateOf(name) >= 0);
+  const shapeOf = wanted => wanted && alternates.find(([name]) => name.includes(wanted));
+  const shape =
+    alternates.find(([, mesh]) => bar?.files.has(textureKey(mesh.texture))) || shapeOf(bar?.faceplateFaction) || shapeOf(faction.toUpperCase());
+  const shown = shape ? alternateOf(shape[0]) : 0;
+  return meshes.filter(([name]) => alternateOf(name) < 0 || alternateOf(name) === shown);
+}
+
+// The texture a faceplate of the bar's own takes the place of: that of the faceplate mesh, or of the largest one in a
+// model that names it differently. A picture with a texture of its own, such as a droid, stays.
+export function faceplateTexture(meshes) {
+  const area = ([, { rect }]) => rect.w * rect.h;
+  const [largest] = [...meshes].sort((first, second) => area(second) - area(first));
+  const [, mesh] = meshes.find(([name]) => alternateOf(name) >= 0 && name.includes('FACEPLATE')) || largest || [];
+  return mesh ? textureKey(mesh.texture) : '';
 }

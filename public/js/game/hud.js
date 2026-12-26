@@ -24,7 +24,7 @@ import { SuperLaserSwitch } from './superlaserswitch.js';
 import { withKey, keysOf, keyName, onBindingsChange, tacticalKeys } from './keybinds.js';
 import { TooltipGate } from './tooltipgate.js';
 import { offerReserve } from './reservechoice.js';
-import { loadBarSkins, textureKey, componentTextures, prepareBar } from './barskins.js';
+import { loadBarSkins, textureKey, componentTextures, prepareBar, faceplateMeshes, faceplateTexture } from './barskins.js';
 
 const BAR_H = 330,
   BAR_W = 1080;
@@ -427,6 +427,7 @@ async function factionHud(base, bar, faction) {
   ]);
   return {
     ...base,
+    bar,
     comps,
     ...(shell ? await tacticalShell(shell, comps) : {}),
     ...(reinforce ? { reinforce: uiMeshes(reinforce) } : {})
@@ -1064,26 +1065,20 @@ export class CommandBar {
     return t;
   }
 
-  async drawFaceplate({ exclude = [], splitTop = false } = {}) {
-    const f = this.player.factionName.toUpperCase();
-    const altOf = n => {
-      const m = /_ALT(\d+)$/.exec(n);
-      return m ? +m[1] : -1;
-    };
-    const visible = [...this.shell].filter(([n, m]) => !exclude.includes(n) && !m.hidden && m.texture && m.indices.length >= 3);
-    const mine =
-      (this.skin && visible.find(([n, m]) => altOf(n) >= 0 && this.skin.files.has(textureKey(m.texture)))) ||
-      visible.find(([n]) => altOf(n) >= 0 && n.includes(f));
-    const alt = mine ? altOf(mine[0]) : Math.min(...visible.map(([n]) => altOf(n)).filter(n => n >= 0), 0);
-    const pick = visible
-      .filter(([n]) => altOf(n) < 0 || altOf(n) === alt)
-      .map(([, m]) => m)
+  async drawFaceplate({ control = 'I_TACTICAL_CONTROLS', exclude = [], splitTop = false } = {}) {
+    const visible = [...this.shell].filter(([name, mesh]) => !exclude.includes(name) && !mesh.hidden && mesh.texture && mesh.indices.length >= 3);
+    const shown = faceplateMeshes(this.skin, this.player.factionName, visible);
+    const ownFaceplate = this.skin?.faceplates.get(control),
+      replaced = ownFaceplate && faceplateTexture(shown);
+    const textureOf = ({ texture }) => (replaced && textureKey(texture) === replaced ? ownFaceplate : this.skinTexture(texture));
+    const pick = shown
+      .map(([, mesh]) => mesh)
       .sort((p, q) => (p.depth ?? 0) - (q.depth ?? 0) || q.rect.w * q.rect.h - p.rect.w * p.rect.h);
     const W = Math.max(BAR_W, ...pick.map(m => Math.ceil(m.rect.x + m.rect.w))),
       H = Math.max(BAR_H, ...pick.map(m => Math.ceil(m.rect.y + m.rect.h)));
     const version = (this._plateVersion = (this._plateVersion || 0) + 1);
     const images = new Map();
-    for (const mesh of pick) images.set(mesh, await loadTextureCanvas(this.skinTexture(mesh.texture)).catch(() => null));
+    for (const mesh of pick) images.set(mesh, await loadTextureCanvas(textureOf(mesh)).catch(() => null));
     if (version !== this._plateVersion) return;
     // The engine draws the faceplate meshes straight to the screen, so each screen pixel samples the art once. Paint
     // the plate one canvas pixel to one device pixel at the plate's own sub-pixel offset, then move the canvas onto
@@ -1310,7 +1305,7 @@ export class CommandBar {
     root.appendChild(mm);
     const scan = this.shell.get('RADAR');
     if (scan && scan.texture)
-      loadTextureCanvas(this.skinTexture(scan.texture)).then(cv => {
+      loadTextureCanvas(this.skin?.radarScan || this.skinTexture(scan.texture)).then(cv => {
         if (!cv) return;
         const o = this.place(el('scan', root), 'radar');
         o.style.backgroundImage = css(cv.toDataURL());
@@ -2698,7 +2693,7 @@ export class CommandBar {
       cv.style.cssText = `position:absolute;left:0;top:0;width:${Math.ceil(R.w)}px;height:${Math.ceil(R.h)}px`;
       frames.set(rows, cv);
       const frame = cv;
-      this.frameArt ||= loadTextureCanvas(mesh.texture);
+      this.frameArt ||= loadTextureCanvas(this.skin?.reinforcements || mesh.texture);
       this.frameArt.then(img => {
         if (img) drawMesh(frame.getContext('2d'), img, mesh, (x, y) => [(x + ox) * 3, (oy - y) * 3]);
       });

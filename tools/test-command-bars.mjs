@@ -34,7 +34,7 @@ globalThis.SWR_OVERLAY = {
   read: async key => files.get(key) ?? null,
   find: async pattern => [...files.keys()].filter(key => new RegExp(pattern, 'i').test(key))
 };
-const { loadBarSkins, prepareBar } = await import('../public/js/game/barskins.js');
+const { loadBarSkins, prepareBar, faceplateMeshes, faceplateTexture } = await import('../public/js/game/barskins.js');
 const { loadIcons } = await import('../public/js/icons.js');
 globalThis.ImageData = class {
   constructor(data, width, height) {
@@ -63,7 +63,7 @@ assert.equal((await load()).size, 0);
 assert.deepEqual(warnings, []);
 
 // ---- one bar for a list of factions, and one for a single faction ----
-put('Art/Textures/MT_CommandBar.mtd', atlasEntries([['I_IN_ATLAS.TGA', 0, 0, 4, 4], ['I_OPTIONS.TGA', 4, 0, 4, 4]]));
+put('Art/Textures/MT_CommandBar.mtd', atlasEntries([['I_IN_ATLAS.TGA', 0, 0, 4, 4]]));
 put('Art/Textures/MT_CommandBar.tga', picture(8, 4));
 put('Art/Textures/hutt_options.tga', picture(6, 5));
 put('Art/Textures/hutt_plate.tga', picture(16, 8));
@@ -78,9 +78,11 @@ put(
       <Faction> Hutts, black_sun
         Pykes </Faction>
       <Tactical_Model_Name>Hutt_Bar.alo</Tactical_Model_Name>
-      <Texture Name="i_dashboard.dds">hutt_plate.tga</Texture>
-      <Texture Name="i_options.tga">i_in_atlas.tga</Texture>
-      <Texture Name="i_help.tga">not_there.tga</Texture>
+      <Texture_Skirmish> hutt_plate.tga </Texture_Skirmish>
+      <Texture_Galactic>not_there.tga</Texture_Galactic>
+      <Faceplate_Faction>Underworld</Faceplate_Faction>
+      <Texture_Radar_Scan>no_lines.tga</Texture_Radar_Scan>
+      <Texture_Reinforcements>hutt_plate.tga</Texture_Reinforcements>
       <CommandBarComponent Name="b_option_t">
         <Icon_Texture_Name>hutt_options.tga</Icon_Texture_Name>
         <Mouse_Over_Texture_Name>i_in_atlas.tga</Mouse_Over_Texture_Name>
@@ -106,13 +108,33 @@ await loadIcons();
 await prepareBar(hutts, hutts.components);
 assert.equal(hutts.icons.get('HUTT_OPTIONS'), 'picture 6x5', 'a loose texture of a component');
 assert.deepEqual(hutts.rects.get('HUTT_OPTIONS'), { x: 0, y: 0, w: 6, h: 5 });
-assert(hutts.icons.get('I_OPTIONS'), 'a replacement from the command bar texture');
-assert.equal(hutts.rects.get('I_OPTIONS').w, 4);
 assert(!hutts.icons.has('I_IN_ATLAS'), 'the command bar texture has it already');
-assert.equal(hutts.files.get('I_DASHBOARD'), 'hutt_plate.tga');
-assert(!hutts.icons.has('I_DASHBOARD'), 'only the control model shows it');
-assert(!hutts.files.has('I_HELP'), 'a missing replacement leaves the texture as it was');
+assert.deepEqual([...hutts.faceplates], [['I_TACTICAL_CONTROLS', 'hutt_plate.tga']], 'a missing faceplate leaves that of the model');
+assert.equal(hutts.radarScan, '', 'and so does a missing radar');
+assert.equal(hutts.reinforcements, 'hutt_plate.tga');
 warned(/Hutt_Command_Bar.*not_there\.tga/);
+warned(/Hutt_Command_Bar.*no_lines\.tga/);
+
+// ---- the shape of the faceplate, and the texture its own takes the place of ----
+const mesh = (name, texture, width) => [name, { texture, rect: { w: width, h: 10 } }];
+const controls = [
+  mesh('EMPIRE_FACEPLATE_ALT0', 'empire.dds', 100),
+  mesh('REBEL_FACEPLATE_ALT1', 'rebel.dds', 100),
+  mesh('DROID_REBEL_ALT1', 'droid.dds', 5),
+  mesh('UNDERWORLD_FACEPLATE_ALT2', 'under.dds', 100),
+  mesh('EXTENSION', 'extension.dds', 200)
+];
+const shapeOf = (bar, faction, meshes = controls) => faceplateMeshes(bar, faction, meshes).map(([name]) => name);
+assert.deepEqual(shapeOf(null, 'Hutts'), ['EMPIRE_FACEPLATE_ALT0', 'EXTENSION'], 'a new faction has the first shape');
+assert.deepEqual(shapeOf(null, 'Rebel'), ['REBEL_FACEPLATE_ALT1', 'DROID_REBEL_ALT1', 'EXTENSION']);
+assert.deepEqual(shapeOf(hutts, 'Rebel'), ['UNDERWORLD_FACEPLATE_ALT2', 'EXTENSION'], 'the bar says which');
+assert.deepEqual(shapeOf({ ...hutts, faceplateFaction: 'NOBODY' }, 'Rebel'), shapeOf(null, 'Rebel'), 'a shape the model does not have');
+assert.deepEqual(shapeOf({ ...hutts, faceplateFaction: '', files: new Map([['REBEL', 'own.dds']]) }, 'Hutts'), shapeOf(null, 'Rebel'), 'a folder picks it by the texture');
+assert.equal(faceplateTexture(faceplateMeshes(null, 'Rebel', controls)), 'REBEL', 'not the droid or the extension');
+const plain = [mesh('LAMP', 'lamp.dds', 5), mesh('BACK', 'back.dds', 90)];
+assert.deepEqual(shapeOf(hutts, 'Hutts', plain), ['LAMP', 'BACK'], 'a model with one shape');
+assert.equal(faceplateTexture(plain), 'BACK');
+assert.equal(faceplateTexture([]), '');
 
 // ---- the folders of factions, and which one wins ----
 put('XML/CommandBar/Hutts/parts.xml', '<CommandBarComponents><CommandBarComponent Name="b_help_t"/></CommandBarComponents>');

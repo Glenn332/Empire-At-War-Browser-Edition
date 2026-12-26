@@ -37,7 +37,7 @@ export async function loadGalacticRadarAssets(hud) {
   const scan = hud.shell.get('RADAR_GALACTIC'),
     scanMaterials = new Map();
   for (const mesh of hud.model.meshes) for (const sub of mesh.subs) scanMaterials.set(mesh.name.toUpperCase(), sub.material);
-  const scanTexture = scan?.texture ? await loadTextureCanvas(scan.texture).catch(() => null) : null;
+  const scanTexture = scan?.texture ? await loadTextureCanvas(hud.bar?.radarScan || scan.texture).catch(() => null) : null;
   return {
     comps: hud.comps,
     indicator: { model, shell, materials, textures, move, attack },
