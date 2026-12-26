@@ -515,7 +515,8 @@ export function restore(game, save) {
   w.units = w.units.filter(u => !u.dead);
   w.unitGridN = Infinity;
   w.squads = [];
-  for (const t of w.teams) t.station = null;
+  // a station that stands on the map itself is still there; the others come with the save
+  for (const t of w.teams) if (t.station?.mapIndex === undefined) t.station = null;
 
   const refs = new Map();
   const byMap = new Map();
@@ -567,6 +568,7 @@ export function restore(game, save) {
     if (o.dead) {
       w.removeUnit(u);
       w.mapGone?.add(+idx);
+      for (const t of w.teams) if (t.station === u) t.station = null;
       continue;
     }
     if (o.p !== undefined && P(o.p) && u.player !== P(o.p)) {

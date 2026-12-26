@@ -252,14 +252,14 @@ async function setUp(m, events) {
   m.teams.forEach((tm, i) => {
     if (tm.station !== null) {
       const u = w.units.find(u => u.mapIndex === tm.station);
-      if (u) teams[i].station = teams[i].firstStation = u;
+      if (u) teams[i].beginWith(u);
     }
   });
   const { refs } = restore({ world: w }, m.save);
   for (const [i, tm] of m.teams.entries())
     if (!teams[i].station && tm.station !== null) {
       const u = refs.get('m' + tm.station);
-      if (u) teams[i].station = teams[i].firstStation = u;
+      if (u) teams[i].beginWith(u);
     }
   const thing = r => {
     const [e, n] = String(r).split('.'),

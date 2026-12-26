@@ -667,6 +667,13 @@ export class Team {
     this.bit = id >= 0 ? 1 << id : 0;
     this.mapSide = false;
   }
+
+  // The station a skirmish begins with. One made at a team's marker counts for nothing to the computer players until
+  // it is upgraded; one that stands on the map itself (every map of the first game) counts from the start.
+  beginWith(station, { fromMarker = false } = {}) {
+    this.station = station;
+    this.firstStation = fromMarker ? station : null;
+  }
 }
 
 export const HYPER = (() => {
@@ -3507,6 +3514,7 @@ export class World {
       padOwner = pad && pad.padOwner,
       padShown = pad && pad.obj.visible;
     this.removeUnit(old);
+    if (old.mapIndex !== undefined) this.mapGone.add(old.mapIndex);
     const st = this.spawn(next, old.player, old.x, old.y, old.heading);
     if (pad) {
       st.padOf = pad;

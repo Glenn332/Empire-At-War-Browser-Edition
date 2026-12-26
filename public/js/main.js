@@ -1351,7 +1351,7 @@ class Game {
         if (n.endsWith('SPACE_STATION')) {
           const owner = t.players.find(p => p.human) || t.players[0];
           const st = stationType(t.factionName, o.type) || stationType(t.factionName);
-          if (st) t.station = t.firstStation = w.spawn(st, owner, o.pos[0], o.pos[1], heading);
+          if (st) t.beginWith(w.spawn(st, owner, o.pos[0], o.pos[1], heading), { fromMarker: true });
         } else if (n.endsWith('SPAWN_POINT_MARKER')) {
           if (!again) t.spawnPoints.push({ x: o.pos[0], y: o.pos[1], heading });
         } else if (o.type.has('Marker_For_Specific_Object_Type')) {
@@ -1383,8 +1383,6 @@ class Game {
             // a squadron keeps its map index too, so a save and the battle thread still find it by its hint
             u.mapIndex = mapIndex;
           }
-          if (u && o.type.tag.toLowerCase() === 'starbase' && of[0].team && !of[0].team.station)
-            of[0].team.station = of[0].team.firstStation = u;
           continue;
         }
       }
