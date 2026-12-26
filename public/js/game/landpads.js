@@ -15,7 +15,7 @@ const sameWords = (first, second, tag) => {
 };
 
 // How alike two structures are: the same name in the game's text, else the same categories, properties and behaviours.
-function structureMatch(first, second) {
+export function structureMatch(first, second) {
   const name = first.str('Text_ID').trim().toUpperCase();
   if (name && name === second.str('Text_ID').trim().toUpperCase()) return SAME_NAME;
   return sameTags.every(tag => sameWords(first, second, tag)) ? SAME_ROLE : 0;
@@ -42,7 +42,7 @@ function offerMatch(first, second) {
 
 // The number of tags two types give the same value, to choose between pads that build the same (a large shield
 // generator and a small one have the same name, but not the same model, price or strength).
-function sharedTags(first, second) {
+export function sharedTags(first, second) {
   const tags = new Set();
   for (let type = first; type; type = type.parent) for (const tag of type.props.keys()) tags.add(tag);
   return [...tags].filter(tag => first.str(tag).toUpperCase() === second.str(tag).toUpperCase()).length;

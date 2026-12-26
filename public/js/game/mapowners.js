@@ -1,6 +1,6 @@
 import { expansion } from '../edition.js';
 
-const playable = faction => /^(yes|true)$/i.test(faction.str('Is_Playable'));
+export const playable = faction => /^(yes|true)$/i.test(faction.str('Is_Playable'));
 
 // How a space skirmish starts on a map. Each map of Forces of Corruption says so itself: at the numbered team markers,
 // or, when that setting is off or missing, with the stations and ships the map gives to each faction. The first game

@@ -73,7 +73,8 @@ import { ControlRules } from './game/controlrules.js';
 import { nameRanks, reinforcementArrived } from './game/shiprecords.js';
 import { nameArrival, noteArrival } from './game/reservechoice.js';
 import { decideGround, layGround } from './game/battlegrounds.js';
-import { startsByOwner, playersForOwner } from './game/mapowners.js';
+import { startsByOwner } from './game/mapowners.js';
+import { StartAreas } from './game/mapstartareas.js';
 import { addModScripts, gameModes, modeSetup, modesWith, withChoices, withControlRules } from './game/gamemodes.js';
 import { BattleEditor, editsBattle } from './game/battleeditor.js';
 import { isDynamic, dynamicMaps, warmDynamicMaps, dynamicMapStation } from './game/dynamicmap.js';
@@ -425,7 +426,8 @@ class Game {
           if (t) modelsForType(t, factions, names, seen, later);
         }
     const isPad = t => isBuildPadType(t);
-    for (const o of map.objects) modelsForType(o.type, factions, names, seen, isPad(o.type) ? null : later);
+    const startAreas = (this.startAreas = new StartAreas(map, this.setup));
+    for (const o of map.objects) modelsForType(startAreas.typeFor(o) || o.type, factions, names, seen, isPad(o.type) ? null : later);
     if (this.setup.attract)
       for (const t of await scriptTypes(map.objects.map(o => o.type.str('Lua_Script').trim()))) modelsForType(t, null, names, seen, null);
     const tacticalWeapons = [...seen].filter(isTacticalSuperweapon),
@@ -1315,7 +1317,9 @@ class Game {
     const w = this.world;
     if (!again) w.mapObjects = new Map();
     const byOwner = startsByOwner(map, this.setup),
+      startAreas = this.startAreas,
       factionOrder = [...db.factions.values()];
+    w.sharedStarts = byOwner && !!startAreas.shared;
     const mapSides = new Map();
     const mapSide = o => {
       if (!w.skirmish || this.setup.linkedTactical || o.owner < 0) return null;
@@ -1338,7 +1342,7 @@ class Game {
       if (!u || !(f > 0 && f < 1)) return;
       for (const x of u.isSquad ? u.fighters : [u]) if (x.maxHealth > 0) x.health = x.maxHealth * f;
     };
-    for (const [mapIndex, o] of map.objects.entries()) {
+    for (let [mapIndex, o] of map.objects.entries()) {
       const n = o.role ? `TEAM_${String(o.team).padStart(2, '0')}_${o.role}` : o.type.name.toUpperCase();
       const heading = o.rot[2] * DEG;
       if (!again && (o.type.behaviors().has('MARKER') || o.type.bool('Is_Marker')))
@@ -1364,7 +1368,7 @@ class Game {
       }
       let mapOwner = null;
       if (byOwner && o.owner >= 0) {
-        const of = playersForOwner(factionOrder[o.owner], o.type, w.players);
+        const of = startAreas.playersFor(o, w);
         const spawn = /^PLAYER_(\d+)_SPAWN_POINT_MARKER$/.exec(n);
         if (spawn) {
           const p = of?.[+spawn[1]];
@@ -1376,6 +1380,8 @@ class Game {
         }
         if (!of) continue;
         mapOwner = of[0] || null;
+        const type = startAreas.typeFor(o);
+        if (type && type !== o.type) o = { ...o, type };
       }
       if (o.type.behaviors().has('MARKER') || o.type.bool('Is_Marker')) continue;
       if (isSuperweaponTarget(o.type)) {

@@ -198,6 +198,7 @@ async function setUp(m, events) {
   w.cheats = !!m.cheats;
   w.autofire = m.autofire;
   w.skirmish = !!m.skirmish;
+  w.sharedStarts = !!m.sharedStarts; // this thread writes the saves
   w.campaign = !!m.campaign;
   w.tacticalRules = setTacticalRules(m.rules || { campaign: w.campaign });
   const teams = m.teams.map((tm, i) => {
