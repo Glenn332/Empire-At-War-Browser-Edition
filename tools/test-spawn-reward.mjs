@@ -17,6 +17,7 @@ const { db, loadGameData } = await import('../public/js/gamedata.js');
 await loadGameData();
 const { startingGalaxy, loadCampaignData, forceKind } = await import('../public/js/game/galaxy.js');
 const { GalacticStoryHost } = await import('../public/js/game/galacticstory.js');
+const { GalacticFreeStore } = await import('../public/js/game/galacticfreestore.js');
 const key = s => String(s || '').toUpperCase();
 const data = await loadCampaignData();
 const campaign = [...data.campaigns.values()].find(c => {
@@ -105,6 +106,23 @@ added.length = 0;
 const myHome = g.planets.find(p => !p.background && p.owner === me);
 host.spawnReward([ship.name, myHome.type.name], me);
 assert.deepEqual(flashes, [[myHome.index, true, 1.5]], 'the local player sees the planet radar blip flash for 1.5 seconds');
+host.game.story = host;
+host.vm ||= {};
+for (const state of ['new', 'over']) {
+  const store = new GalacticFreeStore(
+    { game: host.game, plans: { reservations: new Set() } },
+    { player: { faction: me } },
+    'GalacticFreeStore'
+  );
+  store.state = state;
+  store.object = record => ({ __object: record });
+  store.plans.withInstance = (instance, callback) => callback();
+  host.game.ai.freeStores.set(key(me), store);
+  before = count(myHome);
+  host.spawnReward([ship.name, myHome.type.name], me);
+  assert.equal(count(myHome), before + 1, 'the unit is spawned while the free store script is not running');
+  assert.equal(store.entries.size, 0, 'the unit is left for the scan that follows the script start');
+}
 console.log(
   'ok',
   campaign.name,

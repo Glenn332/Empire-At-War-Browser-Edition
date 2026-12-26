@@ -248,6 +248,8 @@ export class GalacticFreeStore {
     }
   }
   add(record) {
+    // a store whose script is not running takes nothing in; the first scan after it starts picks the unit up
+    if (this.state !== 'run') return;
     if (this.entries.has(record) || record.dead || this.plans.reservations.has(record)) return;
     this.entries.add(record);
     const r = this.call('On_Unit_Added', record);
