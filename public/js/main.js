@@ -73,6 +73,7 @@ import { ControlRules } from './game/controlrules.js';
 import { nameRanks, reinforcementArrived } from './game/shiprecords.js';
 import { nameArrival, noteArrival } from './game/reservechoice.js';
 import { decideGround, layGround } from './game/battlegrounds.js';
+import { startsByOwner, playersForOwner } from './game/mapowners.js';
 import { addModScripts, gameModes, modeSetup, modesWith, withChoices, withControlRules } from './game/gamemodes.js';
 import { BattleEditor, editsBattle } from './game/battleeditor.js';
 import { isDynamic, dynamicMaps, warmDynamicMaps, dynamicMapStation } from './game/dynamicmap.js';
@@ -1313,7 +1314,7 @@ class Game {
   placeMap(map, teams, stationType, again = false) {
     const w = this.world;
     if (!again) w.mapObjects = new Map();
-    const byOwner = !expansion() && !this.setup.attract && !this.setup.campaign && !this.setup.linkedTactical && !this.setup.instant,
+    const byOwner = startsByOwner(map, this.setup),
       factionOrder = [...db.factions.values()];
     const mapSides = new Map();
     const mapSide = o => {
@@ -1361,30 +1362,20 @@ class Game {
         }
         continue;
       }
+      let mapOwner = null;
       if (byOwner && o.owner >= 0) {
-        const f = factionOrder[o.owner],
-          of = f ? w.players.filter(p => p.id >= 0 && p.factionName && p.factionName.toUpperCase() === f.name.toUpperCase()) : [];
+        const of = playersForOwner(factionOrder[o.owner], o.type, w.players);
         const spawn = /^PLAYER_(\d+)_SPAWN_POINT_MARKER$/.exec(n);
         if (spawn) {
-          const p = of[+spawn[1]];
+          const p = of?.[+spawn[1]];
           if (p && p.team) {
             p.spawn = { x: o.pos[0], y: o.pos[1], heading };
             p.team.spawnPoints.push(p.spawn);
           }
           continue;
         }
-        if (f && !of.length && /^(yes|true)$/i.test(f.str('Is_Playable'))) continue;
-        if (of.length && !(o.type.behaviors().has('MARKER') || o.type.bool('Is_Marker'))) {
-          const u = w.spawn(o.type, of[0], o.pos[0], o.pos[1], heading);
-          startHealth(u, o);
-          if (u) {
-            w.mapObjects.set(mapIndex, [u]);
-            placeMapShip(u, o);
-            // a squadron keeps its map index too, so a save and the battle thread still find it by its hint
-            u.mapIndex = mapIndex;
-          }
-          continue;
-        }
+        if (!of) continue;
+        mapOwner = of[0] || null;
       }
       if (o.type.behaviors().has('MARKER') || o.type.bool('Is_Marker')) continue;
       if (isSuperweaponTarget(o.type)) {
@@ -1420,11 +1411,12 @@ class Game {
       const attractOwner = this.setup.attract && !authored && o.owner >= 0 && factionOrder[o.owner] ? this.scriptPlayer(factionOrder[o.owner].name) : null;
       // a mission ally is its own player on the side's team (linktactical alliedTeam): its objects are its own
       const ally = authored ? w.players.find(p => p.id >= 0 && p.factionName === authored && p.team.factionName !== authored) : null;
-      const u = w.spawn(o.type, attractOwner || ally || (side ? side.players[0] : mapSide(o) || w.neutral), o.pos[0], o.pos[1], heading);
+      const u = w.spawn(o.type, mapOwner || attractOwner || ally || (side ? side.players[0] : mapSide(o) || w.neutral), o.pos[0], o.pos[1], heading);
       startHealth(u, o);
       if (u) {
         w.mapObjects.set(mapIndex, [u]);
-        placeMapShip(u, o, tiltAsAuthored);
+        placeMapShip(u, o, mapOwner ? null : tiltAsAuthored);
+        // a squadron keeps its map index too, so a save and the battle thread still find it by its hint
         u.mapIndex = mapIndex;
       }
     }

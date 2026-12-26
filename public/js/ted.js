@@ -268,7 +268,10 @@ export function parseTED(buffer) {
     min: [-5000, -5000],
     max: [5000, 5000],
     playMin: null,
-    playMax: null
+    playMax: null,
+    // the map's own setting for how a skirmish starts: at the numbered team markers, or, when it is off or missing,
+    // with what the map gives each faction
+    teamStarts: false
   };
   const visit = (start, end, depth) => {
     for (const c of r.chunks(start, end)) {
@@ -277,6 +280,7 @@ export function parseTED(buffer) {
           if (k.type === 6 && k.size === 4) map.terrainType = mapTerrains[r.dv.getUint32(k.start, true)] ?? mapTerrains[0];
           else if (k.type === 8) map.textId = utf16(r, k.start, k.size);
           else if (k.type === 9) map.planet = utf16(r, k.start, k.size);
+          else if (k.type === 0x12 && k.size >= 1) map.teamStarts = r.dv.getUint8(k.start) !== 0;
         }
       } else if (c.type === 0x103 && !c.container) {
         for (const k of r.minis(c)) {

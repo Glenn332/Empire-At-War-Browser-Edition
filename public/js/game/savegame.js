@@ -568,7 +568,7 @@ export function restore(game, save) {
     if (o.dead) {
       w.removeUnit(u);
       w.mapGone?.add(+idx);
-      for (const t of w.teams) if (t.station === u) t.station = null;
+      for (const t of w.teams) if (t.station === u) t.station = w.nextStation(t, u);
       continue;
     }
     if (o.p !== undefined && P(o.p) && u.player !== P(o.p)) {

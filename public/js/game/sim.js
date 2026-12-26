@@ -2993,6 +2993,14 @@ export class World {
     }
   }
 
+  // A side is only beaten when the last of its star bases is gone: a map can give it several (a station and a
+  // drydock). While another one stands, that one becomes the main one.
+  nextStation(team, lost) {
+    const left = s =>
+      s !== lost && s.isStation && !s.dead && s.player.team === team && s.type.behaviors().has('DUMMY_STAR_BASE') && spaceVictoryRelevant(s.type);
+    return this.units.find(left) || null;
+  }
+
   recountPop() {
     for (const p of this.players) {
       p.pop = 0;
@@ -4017,7 +4025,11 @@ export class World {
         this.onEvent('died', { entity: pad });
       } else pad.obj.visible = true;
     }
-    if (u.isStation && u.player.team.station === u && !this.campaign) this.checkVictory(u.player.team);
+    if (u.isStation && u.player.team.station === u && !this.campaign) {
+      const next = this.nextStation(u.player.team, u);
+      if (next) u.player.team.station = next;
+      else this.checkVictory(u.player.team);
+    }
     this.recountPop();
   }
 
