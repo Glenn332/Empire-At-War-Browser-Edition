@@ -205,6 +205,7 @@ const interrupted = { kind: 'attackmove', x: 800, y: 0 };
 unit.order = interrupted;
 unit.route = {
   gx: 800, gy: 0, order: interrupted, paused: true, ver: planner.version, i: 1,
+  held: { x: unit.x, y: unit.y, heading: unit.heading, speed: unit.speed, time: 1 },
   pts: [{ x: -600, y: 0, t: 1, speed: 80, h: 0 }, { x: 800, y: 0, t: 18.5, speed: 80, h: 0 }],
   check: world.time + 1, again: world.time + 1
 };

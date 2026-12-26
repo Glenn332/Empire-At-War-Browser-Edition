@@ -5603,7 +5603,7 @@ export class World {
     } else {
       // Attack-move holds its course during combat. Recheck the remaining
       // legs when the fight ends, without playing through the paused time.
-      if (ord.kind === 'attackmove' && u.route?.order === ord && maxSpeed > 0) u.route.paused = true;
+      if (ord.kind === 'attackmove' && u.route?.order === ord && maxSpeed > 0) this.paths.pause(u, u.route, dt);
       else u.route = null;
       this.paths.forget?.(u.id);
     }
