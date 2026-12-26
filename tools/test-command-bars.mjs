@@ -1,6 +1,5 @@
 // Command bars of factions (barskins.js): CommandBarFiles.xml lists files with <CommandBar> entries that name their
-// factions, later ones win, a mistake in one leaves the others alone, and a faction without a bar there keeps the one
-// from its CommandBar folders.
+// factions, later ones win, and a mistake in one leaves the others alone.
 import assert from 'node:assert/strict';
 
 const files = new Map();
@@ -105,7 +104,7 @@ assert.equal(warnings.length, 2);
 
 // ---- its pictures ----
 await loadIcons();
-await prepareBar(hutts, hutts.components);
+await prepareBar(hutts);
 assert.equal(hutts.icons.get('HUTT_OPTIONS'), 'picture 6x5', 'a loose texture of a component');
 assert.deepEqual(hutts.rects.get('HUTT_OPTIONS'), { x: 0, y: 0, w: 6, h: 5 });
 assert(!hutts.icons.has('I_IN_ATLAS'), 'the command bar texture has it already');
@@ -129,27 +128,11 @@ assert.deepEqual(shapeOf(null, 'Hutts'), ['EMPIRE_FACEPLATE_ALT0', 'EXTENSION'],
 assert.deepEqual(shapeOf(null, 'Rebel'), ['REBEL_FACEPLATE_ALT1', 'DROID_REBEL_ALT1', 'EXTENSION']);
 assert.deepEqual(shapeOf(hutts, 'Rebel'), ['UNDERWORLD_FACEPLATE_ALT2', 'EXTENSION'], 'the bar says which');
 assert.deepEqual(shapeOf({ ...hutts, faceplateFaction: 'NOBODY' }, 'Rebel'), shapeOf(null, 'Rebel'), 'a shape the model does not have');
-assert.deepEqual(shapeOf({ ...hutts, faceplateFaction: '', files: new Map([['REBEL', 'own.dds']]) }, 'Hutts'), shapeOf(null, 'Rebel'), 'a folder picks it by the texture');
 assert.equal(faceplateTexture(faceplateMeshes(null, 'Rebel', controls)), 'REBEL', 'not the droid or the extension');
 const plain = [mesh('LAMP', 'lamp.dds', 5), mesh('BACK', 'back.dds', 90)];
 assert.deepEqual(shapeOf(hutts, 'Hutts', plain), ['LAMP', 'BACK'], 'a model with one shape');
 assert.equal(faceplateTexture(plain), 'BACK');
 assert.equal(faceplateTexture([]), '');
-
-// ---- the folders of factions, and which one wins ----
-put('XML/CommandBar/Hutts/parts.xml', '<CommandBarComponents><CommandBarComponent Name="b_help_t"/></CommandBarComponents>');
-put('XML/CommandBar/Ewoks/parts.xml', '<CommandBarComponents><CommandBarComponent Name="b_help_t"/></CommandBarComponents>');
-put('Art/Models/CommandBar/Ewoks/i_tactical_controls.alo', 'model');
-put('Art/Textures/CommandBar/Ewoks/i_options.tga', picture(3, 2));
-put('Art/Textures/CommandBar/Ewoks/i_options.dds', 'texture');
-bars = await load();
-const ewoks = bars.get('EWOKS');
-assert(ewoks.inFolder);
-assert.deepEqual(ewoks.components.map(component => component.attrs.Name), ['b_help_t']);
-assert.equal(ewoks.models.get('I_TACTICAL_CONTROLS').toUpperCase(), 'COMMANDBAR\\EWOKS\\I_TACTICAL_CONTROLS.ALO'.replaceAll('\\', '/'));
-assert.equal(ewoks.files.get('I_OPTIONS'), 'COMMANDBAR/EWOKS/I_OPTIONS.DDS', 'a .dds before a .tga');
-assert(!bars.get('HUTTS').inFolder);
-assert.deepEqual(bars.get('HUTTS').components.map(component => component.attrs.Name), ['b_option_t', 'i_main_commandbar'], 'nothing of the folder is mixed in');
 
 // ---- the same name twice, and two bars for one faction ----
 put(

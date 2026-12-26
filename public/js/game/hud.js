@@ -5,7 +5,7 @@ import { fetchText, fetchBinary } from '../vfs.js';
 import { BinkPlayer } from '../bink.js';
 import { movieDefinitions } from './galacticmovies.js';
 import { parseXML } from '../xml.js';
-import { loadALO, parseALO } from '../alo.js';
+import { loadALO } from '../alo.js';
 import { loadTextureCanvas } from '../dds.js';
 import { iconUrl, iconCanvasRect, iconAtlas, drawIcon, warmIcons, iconAdditiveUrl, tintCanvas, atlasLayer, iconSource } from '../icons.js';
 import { fontPixels } from '../fontpolicy.js';
@@ -408,10 +408,6 @@ export async function loadFactionModel(base, faction, control) {
   const bar = barOfFaction(base, faction),
     file = bar?.models.get(control);
   if (!file) return null;
-  if (bar.inFolder) {
-    const bytes = await fetchBinary('Data/Art/Models/' + file, { keep: false }).catch(() => null);
-    return bytes ? parseALO(bytes) : null;
-  }
   const model = await loadALO(file).catch(() => null);
   if (!model) console.warn('command bars:', bar.name, 'names a model that was not found:', file);
   return model;
@@ -420,7 +416,7 @@ export async function loadFactionModel(base, faction, control) {
 async function factionHud(base, bar, faction) {
   const comps = new Map(base.comps);
   for (const component of bar.components) comps.set(component.attrs.Name.toUpperCase(), component);
-  await prepareBar(bar, comps.values());
+  await prepareBar(bar);
   const [shell, reinforce] = await Promise.all([
     loadFactionModel(base, faction, 'I_TACTICAL_CONTROLS'),
     loadFactionModel(base, faction, 'I_MAIN_REINFORCE')
@@ -670,11 +666,6 @@ export class CommandBar {
   }
   skinIcon(name) {
     return (name && this.skin?.icons.get(textureKey(name))) || '';
-  }
-  skinTexture(name) {
-    // a .tga name loads the .tga when the game has one and the .dds of the same name when it does not (as in the
-    // original game), so mods that ship their bar art only as a .tga still get their faceplate
-    return this.skin?.files.get(textureKey(name)) || name;
   }
   rect(name) {
     const m = this.shell.get(name.toUpperCase());
@@ -1070,7 +1061,7 @@ export class CommandBar {
     const shown = faceplateMeshes(this.skin, this.player.factionName, visible);
     const ownFaceplate = this.skin?.faceplates.get(control),
       replaced = ownFaceplate && faceplateTexture(shown);
-    const textureOf = ({ texture }) => (replaced && textureKey(texture) === replaced ? ownFaceplate : this.skinTexture(texture));
+    const textureOf = ({ texture }) => (replaced && textureKey(texture) === replaced ? ownFaceplate : texture);
     const pick = shown
       .map(([, mesh]) => mesh)
       .sort((p, q) => (p.depth ?? 0) - (q.depth ?? 0) || q.rect.w * q.rect.h - p.rect.w * p.rect.h);
@@ -1305,7 +1296,7 @@ export class CommandBar {
     root.appendChild(mm);
     const scan = this.shell.get('RADAR');
     if (scan && scan.texture)
-      loadTextureCanvas(this.skin?.radarScan || this.skinTexture(scan.texture)).then(cv => {
+      loadTextureCanvas(this.skin?.radarScan || scan.texture).then(cv => {
         if (!cv) return;
         const o = this.place(el('scan', root), 'radar');
         o.style.backgroundImage = css(cv.toDataURL());

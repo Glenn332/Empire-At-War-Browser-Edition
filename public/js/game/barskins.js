@@ -1,8 +1,7 @@
 // The command bars mods give to factions. Data/XML/CommandBarFiles.xml lists files with <CommandBar> entries, and each
-// entry names the factions it is for. A faction without one may have CommandBar/<faction>/ folders with art, models and
-// XML instead, the older way of doing the same.
+// entry names the factions it is for.
 import { loadFileList } from '../gamedata.js';
-import { fetchText, findFiles } from '../vfs.js';
+import { fetchText } from '../vfs.js';
 import { loadTextureCanvas, canvasUrl, textureFound } from '../dds.js';
 import { iconCanvasRect } from '../icons.js';
 import { parseXML } from '../xml.js';
@@ -35,10 +34,7 @@ const createBar = name => ({
   faceplateFaction: '',
   radarScan: '',
   reinforcements: '',
-  // from a folder: the file that takes the place of a texture, by the key of that texture
-  files: new Map(),
   components: [],
-  inFolder: false,
   // the pictures of buttons and readouts, filled by prepareBar
   icons: new Map(),
   rects: new Map()
@@ -46,8 +42,6 @@ const createBar = name => ({
 
 const warn = (...message) => console.warn('command bars:', ...message);
 const isTag = (node, tag) => node.tag.toLowerCase() === tag;
-
-// ---- bars from CommandBarFiles.xml ----
 
 function readCommandBar(node) {
   const bar = createBar(node.attrs.Name);
@@ -107,48 +101,8 @@ function linkFactions(bars) {
   return barOfFaction;
 }
 
-// ---- bars from the folders of factions ----
-
-const TEXTURE_RANK = { DDS: 0, TGA: 1, PNG: 2 };
-const extensionOf = path => path.split('.').pop().toUpperCase();
-const inFactionFolder = (folder, extensions) =>
-  findFiles(`^DATA\\\\${folder}\\\\COMMANDBAR\\\\[^\\\\]+\\\\[^\\\\]+\\.(${extensions})$`).catch(() => []);
-
-async function loadFolderBars() {
-  const [textures, models, xmlFiles] = await Promise.all([
-    inFactionFolder('ART\\\\TEXTURES', 'DDS|TGA|PNG'),
-    inFactionFolder('ART\\\\MODELS', 'ALO'),
-    inFactionFolder('XML', 'XML')
-  ]);
-  const bars = new Map();
-  const barOf = path => {
-    const faction = path.split(/[\\/]/).at(-2).toUpperCase();
-    if (!bars.has(faction)) bars.set(faction, Object.assign(createBar(faction), { factions: [faction], inFolder: true }));
-    return bars.get(faction);
-  };
-  const below = (path, folders) => path.split(/[\\/]/).slice(folders).join('/');
-  for (const path of textures) {
-    const { files } = barOf(path),
-      key = textureKey(path),
-      earlier = files.get(key);
-    if (!earlier || TEXTURE_RANK[extensionOf(path)] < TEXTURE_RANK[extensionOf(earlier)]) files.set(key, below(path, 3));
-  }
-  for (const path of models) barOf(path).models.set(textureKey(path), below(path, 3));
-  xmlFiles.sort();
-  const sources = await Promise.all(xmlFiles.map(path => fetchText('Data/XML/' + below(path, 2)).catch(() => null)));
-  xmlFiles.forEach((path, i) => {
-    if (sources[i]) barOf(path).components.push(...parseXML(sources[i]).children.flatMap(root => root.children.filter(node => node.attrs.Name)));
-  });
-  return bars;
-}
-
-// ---- all of them ----
-
 // The bar of each faction that has one of its own, by the faction's name in capitals.
-export async function loadBarSkins() {
-  const [listed, inFolders] = await Promise.all([loadListedBars(), loadFolderBars()]);
-  return new Map([...inFolders, ...linkFactions(listed)]);
-}
+export const loadBarSkins = async () => linkFactions(await loadListedBars());
 
 export const componentTextures = components =>
   [...components].flatMap(component =>
@@ -172,14 +126,12 @@ async function dropMissingTextures(bar) {
   await Promise.all(['radarScan', 'reinforcements'].map(async part => bar[part] && !(await isThere(bar, bar[part])) && (bar[part] = '')));
 }
 
-// Reads the pictures of a bar's buttons and readouts: the ones its folder replaces, and the ones its own components name
-// that are loose files and not in the command bar texture. `components` are all that the bar shows.
-export async function prepareBar(bar, components) {
+// Reads the pictures of a bar's buttons and readouts: the ones its own components name that are loose files and not in
+// the command bar texture.
+export async function prepareBar(bar) {
   await dropMissingTextures(bar);
   const wanted = new Map();
   for (const name of componentTextures(bar.components)) if (!iconCanvasRect(name)) wanted.set(textureKey(name), name);
-  const shown = new Set(componentTextures(components).map(textureKey));
-  for (const [key, file] of bar.files) if (shown.has(key) || iconCanvasRect(key + '.tga') || iconCanvasRect(key + '.dds')) wanted.set(key, file);
   await Promise.all(
     [...wanted].map(async ([key, file]) => {
       const picture = await pictureOf(file);
@@ -202,8 +154,7 @@ const alternateOf = name => {
 export function faceplateMeshes(bar, faction, meshes) {
   const alternates = meshes.filter(([name]) => alternateOf(name) >= 0);
   const shapeOf = wanted => wanted && alternates.find(([name]) => name.includes(wanted));
-  const shape =
-    alternates.find(([, mesh]) => bar?.files.has(textureKey(mesh.texture))) || shapeOf(bar?.faceplateFaction) || shapeOf(faction.toUpperCase());
+  const shape = shapeOf(bar?.faceplateFaction) || shapeOf(faction.toUpperCase());
   const shown = shape ? alternateOf(shape[0]) : 0;
   return meshes.filter(([name]) => alternateOf(name) < 0 || alternateOf(name) === shown);
 }
