@@ -108,6 +108,7 @@ const REACH = 1600,
   // spreads over the posts instead of all running at the nearest, often the enemy's stronghold.
   OBJECTIVE = { held: 1.35, crowd: 60, near: 250 },
   IDLE_GO = 1.5,
+  PATROL_TIME = 40, // how long a team guards one post before it walks to the next (s), see patrolGoal
   BOT_TICK = 0.25,
   LIGHT_HIT = 14,
   AIR = { slow: 0.35, cruise: 0.7, accel: 0.8, floor: 12, ceil: 380, climb: 0.9, lift: 0.6, roll: 0.9, look: 60 },
@@ -1576,14 +1577,14 @@ export class Shooter {
     return w.transports.some(t => t.stage === 'land' && w.team[t.side] === team) || w.team.some((other, s) => other === team && (this.spawningN[s] || 0) > 0);
   }
 
-  // In a last stand (a team out of reinforcements), where a unit goes: the nearest foe standing.
+  // In a last stand (a team out of reinforcements), where a unit goes: the nearest foe standing that is not cloaked.
   huntGoal(u) {
     if (!this.finalStand) return null;
     const w = this.world;
     let best = null,
       bd = Infinity;
     for (const e of w.units) {
-      if (e.dead || e.gone || e.inside || e.side < 0 || e.structure || e.squad?.native || !w.enemy(u, e)) continue;
+      if (e.dead || e.gone || e.inside || e.cloaked || e.side < 0 || e.structure || e.squad?.native || !w.enemy(u, e)) continue;
       const d = Math.hypot(e.x - u.x, e.y - u.y);
       if (d < bd) {
         bd = d;
@@ -1591,6 +1592,35 @@ export class Shooter {
       }
     }
     return best ? { x: best.x, y: best.y } : null;
+  }
+
+  // Whether a Galactic Conquest battle is down to a team without reinforcements.
+  get conquestStand() {
+    return this.finalStand && !!this.game.setup.campaign;
+  }
+
+  // Where a unit goes then: to the nearest foe or the nearest post its side does not hold safely, whichever is closer.
+  standGoal(u) {
+    const w = this.world,
+      team = this.teamOf.get(u),
+      away = place => Math.hypot(place.x - u.x, place.y - u.y),
+      held = post => post.side >= 0 && w.ally(post.side, u.side),
+      safe = post => held(post) && (post.taker === -1 || (post.taker >= 0 && w.ally(post.taker, u.side)));
+    let nearest = null;
+    for (const post of w.points) {
+      if (post.locked || safe(post) || (team && !this.canGo(team, post))) continue;
+      if (!nearest || away(post) < away(nearest)) nearest = post;
+    }
+    const foe = team?.pushFoe > w.time ? null : this.huntGoal(u);
+    if (foe && (!nearest || away(foe) < away(nearest))) return foe;
+    return nearest || this.tactics.lastContact(u) || this.patrolGoal(u, w.points.filter(held));
+  }
+
+  // With nothing to take and nobody in sight, the teams walk from one of their posts to the next.
+  patrolGoal(u, posts) {
+    if (!posts.length) return this.points(u.side)[0] || null;
+    const turn = this.teamOf.get(u)?.n ?? this.world.units.indexOf(u);
+    return posts[(turn + Math.floor(this.world.time / PATROL_TIME)) % posts.length];
   }
 
   ticketBar() {
@@ -1883,7 +1913,11 @@ export class Shooter {
   giveUp(T) {
     const now = this.world.time;
     if (T.post) (T.avoid ||= new Map()).set(T.post, now + STALL.avoid);
-    if (T.role === 'push') T.pushFoe = now + STALL.avoid;
+    if (T.role === 'push') {
+      const goal = this.conquestStand ? this.standGoal(T.lead) : null;
+      if (this.world.points.includes(goal)) (T.avoid ||= new Map()).set(goal, now + STALL.avoid);
+      else T.pushFoe = now + STALL.avoid;
+    }
     const live = T.mates.filter(m => !m.dead && m !== T.lead);
     if (live.length) T.lead = live[Math.floor(Math.random() * live.length)];
     T.post = null;
@@ -2464,7 +2498,7 @@ export class Shooter {
     const S = this.shelterOf(T.lead);
     if (S) return this.shelterSpot(T, S, T.lead);
     if (T.role === 'hunt') return T.prey && !T.prey.dead ? T.prey : null;
-    if (T.role === 'push') return T.pushFoe > this.world.time ? this.tactics.lastContact(T.lead) : this.objective(T.lead);
+    if (T.role === 'push') return T.pushFoe > this.world.time && !this.conquestStand ? this.tactics.lastContact(T.lead) : this.objective(T.lead);
     const p = T.post;
     if (!p) return null;
     if (!T.spot) {
@@ -2787,7 +2821,7 @@ export class Shooter {
     let best = null,
       bd = Infinity;
     for (const e of w.units) {
-      if (e.dead || e.inside || e.side < 0 || e.structure || !w.enemy(u, e)) continue;
+      if (e.dead || e.inside || e.cloaked || e.side < 0 || e.structure || !w.enemy(u, e)) continue;
       const d = Math.hypot(e.x - u.x, e.y - u.y);
       if (d < bd) {
         bd = d;
@@ -2817,6 +2851,7 @@ export class Shooter {
   objective(u) {
     const S = this.shelterOf(u);
     if (S) return this.shelterSpot(u, S, u);
+    if (this.conquestStand) return this.standGoal(u);
     const hunt = this.huntGoal(u);
     if (hunt) return hunt;
     const w = this.world,
@@ -2840,7 +2875,7 @@ export class Shooter {
     if (best) return best;
     if (!u.flies) return this.tactics.lastContact(u) || this.points(u.side)[0] || null;
     for (const e of w.units) {
-      if (e.dead || e.inside || e.side < 0 || !w.enemy(u, e)) continue;
+      if (e.dead || e.inside || e.cloaked || e.side < 0 || !w.enemy(u, e)) continue;
       const d = Math.hypot(e.x - u.x, e.y - u.y);
       if (d < bd) {
         bd = d;

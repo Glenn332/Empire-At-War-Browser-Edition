@@ -1136,7 +1136,7 @@ export const OBJECTS = [
       ['Count_Forces(player)', 'How many units still fight.'],
       ['Are_Arriving(player)', 'Land: whether units are on their way.'],
       ['Are_Cut_Off(player)', 'Land: whether nothing can come down from orbit.'],
-      ['Set_Last_Stand(on)', 'Land: with true, units go straight for the nearest enemy.'],
+      ['Set_Last_Stand(on)', 'Land: with true, units go straight for the nearest enemy that is not cloaked. In a Galactic Conquest they go for the nearest point to take or save instead when that is closer.'],
       ['Set_Lives_Per_Soldier(lives)', 'Land conquest: how many reinforcements each soldier of a company is worth.'],
       ['Get_Limit(kind, player)', 'How many units of a kind a side may have. The kinds are those of `<Limit>`.'],
       ['Set_Limit(kind, amount, player)', 'Changes that limit. A negative number means no limit. Without a player it is for everyone.'],
