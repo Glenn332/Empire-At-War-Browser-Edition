@@ -1826,7 +1826,10 @@ export const SNIPPETS = {
 			hutt_dashboard_wide.dds
 			hutt_reinforcement.dds
 			hutt_scan_lines.dds
-			hutt_button_options.tga
+			hutt_options.tga
+			hutt_options_over.tga
+			hutt_options_press.tga
+			hutt_options_disabled.tga
 	XML/
 		CommandBarFiles.xml
 		Command_Bars_Criminals.xml
@@ -1859,14 +1862,28 @@ export const SNIPPETS = {
 		<!-- the options button in battles -->
 		<CommandBarComponent Name="b_option_t">
 			<Type>TextButton</Type>
-			<Icon_Texture_Name>hutt_button_options.tga</Icon_Texture_Name>
-			<Mouse_Over_Texture_Name>i_button_command_bar_options_over.tga</Mouse_Over_Texture_Name>
-			<Selected_Texture_Name>i_button_command_bar_options_press.tga</Selected_Texture_Name>
-			<Disabled_Texture_Name>i_button_command_bar_options_disabled.tga</Disabled_Texture_Name>
+			<Icon_Texture_Name>hutt_options.tga</Icon_Texture_Name>
+			<Mouse_Over_Texture_Name>hutt_options_over.tga</Mouse_Over_Texture_Name>
+			<Selected_Texture_Name>hutt_options_press.tga</Selected_Texture_Name>
+			<Disabled_Texture_Name>hutt_options_disabled.tga</Disabled_Texture_Name>
 			<Tooltip_Text>TEXT_BUTTON_MAIN_MENU</Tooltip_Text>
 			<Mouse_Over_SFX>GUI_Highlight_Mouse_Over</Mouse_Over_SFX>
 			<Click_SFX>GUI_Button_Press_2_SFX</Click_SFX>
 			<Selected_Alpha>True</Selected_Alpha>
+			<Click_Shift>True</Click_Shift>
+		</CommandBarComponent>
+
+		<!-- the options button on the galaxy map -->
+		<CommandBarComponent Name="b_option_g">
+			<Type>TextButton</Type>
+			<Icon_Texture_Name>hutt_options.tga</Icon_Texture_Name>
+			<Mouse_Over_Texture_Name>hutt_options_over.tga</Mouse_Over_Texture_Name>
+			<Selected_Texture_Name>hutt_options_press.tga</Selected_Texture_Name>
+			<Disabled_Texture_Name>hutt_options_disabled.tga</Disabled_Texture_Name>
+			<Mouse_Over_SFX>GUI_Highlight_Mouse_Over</Mouse_Over_SFX>
+			<Click_SFX>GUI_Button_Press_2_SFX</Click_SFX>
+			<Selected_Alpha>True</Selected_Alpha>
+			<Tooltip_Text>TEXT_BUTTON_MAIN_MENU</Tooltip_Text>
 			<Click_Shift>True</Click_Shift>
 		</CommandBarComponent>
 	</CommandBar>
