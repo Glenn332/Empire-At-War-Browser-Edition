@@ -686,8 +686,11 @@ export function textureBytes() {
   return n;
 }
 
+const textureFile = name => fetchBinary('Data/Art/Textures/' + fileOf(name));
+// Whether there is a file for the texture `name`, one that can be read or not.
+export const textureFound = async name => !!(await textureFile(name));
 export async function loadDDS(name) {
-  const buf = await fetchBinary('Data/Art/Textures/' + fileOf(name));
+  const buf = await textureFile(name);
   if (!buf) return null;
   try {
     return await parseAnyTexture(buf);

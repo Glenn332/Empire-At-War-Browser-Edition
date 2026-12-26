@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { lighting, gameEffectMaterial } from '../model.js';
-import { loadDDS, loadTexture } from '../dds.js';
+import { loadDDS, loadTexture, textureFound } from '../dds.js';
 import { buildMips, dxt3To5, encodeDXT, halved, mipsFit } from '../ddsmips.js';
 import { gfx } from '../gfx.js';
 import { loadModEffect, loadGameEffect, alphaBlendedEffect, CHANGING_VALUES } from '../d3d9/material.js';
@@ -247,6 +247,16 @@ export function layerChain(dds, flat) {
   if (!chain) return Array.from({ length: levels }, (_, k) => flatBlocks(TILE >> k, flat));
   for (let k = chain.length; k < levels; k++) chain.push(flatBlocks(TILE >> k, flat));
   return chain.slice(0, levels).map((d, k) => (d.length === blocksOf(TILE >> k) * BLOCK ? d : flatBlocks(TILE >> k, flat)));
+}
+const PLAIN_TEXTURE = [128, 128, 128, 0],
+  PLAIN_BUMP = [128, 128, 255, 255],
+  MISSING_FILE = [255, 255, 255, 255];
+// The picture file `name` as a layer of the ground's texture array, `plain` without a name. A file that does not exist
+// is white, for bumps too: the original game puts a white picture with a logo there, of which only the white is ours.
+async function layerPicture(name, plain) {
+  if (!name) return layerChain(null, plain);
+  const dds = await loadDDS(name);
+  return layerChain(dds, dds || (await textureFound(name)) ? plain : MISSING_FILE);
 }
 function arrayTexture(chains) {
   const depth = Math.max(1, chains.length),
@@ -530,6 +540,9 @@ function quadLayers(t, slot, quad) {
   return quad.map(i => slot.get(t.layerIndex[slot.has(t.layerIndex[i]) ? i : any]) ?? 0);
 }
 
+// The picture files a mod's terrain effect draws a layer with; one without bumps gets the game's flat bump map.
+export const effectPictures = ({ texture, bump }) => ({ diffuseTexture: texture, normalTexture: bump || 'Generic_Flat_B.tga' });
+
 // The ground drawn with a mod's own terrain effect, as the original game draws it: a pass per layer in layer order,
 // each over the cells that layer touches, blended by the layer's blend texture (opaque at the vertices of that layer,
 // and at the cells whose lowest layer it is, so the first layer drawn covers the cell), then the fog of war pass.
@@ -571,8 +584,7 @@ function effectGround(t, normals, effect, fogEffect, used) {
     const L = t.layers[layer],
       [U, V] = texturePlanes(L);
     const material = gameEffectMaterial(alphaBlendedEffect(effect), {
-      diffuseTexture: L.texture,
-      normalTexture: L.bump || '',
+      ...effectPictures(L),
       blendTexture: blend,
       diffuseTexU: U,
       diffuseTexV: V,
@@ -667,11 +679,12 @@ export async function groundMaterial(t, used, fog, side) {
     matDiffuse.push(new THREE.Vector3(...(L.diffuse || [1, 1, 1])));
     matSpecular.push(new THREE.Vector3(...(L.specular || [1, 1, 1])));
   }
-  const files = await Promise.all(
-    used.map(i => Promise.all([loadDDS(t.layers[i].texture), t.layers[i].bump ? loadDDS(t.layers[i].bump) : null]))
-  );
-  const tex = arrayTexture(files.map(f => layerChain(f[0], [128, 128, 128, 0])));
-  const bump = arrayTexture(files.map(f => layerChain(f[1], [128, 128, 255, 255])));
+  const [textures, bumps] = await Promise.all([
+    Promise.all(used.map(i => layerPicture(t.layers[i].texture, PLAIN_TEXTURE))),
+    Promise.all(used.map(i => layerPicture(t.layers[i].bump, PLAIN_BUMP)))
+  ]);
+  const tex = arrayTexture(textures),
+    bump = arrayTexture(bumps);
   const C = t.clouds || {},
     cloudAt = new THREE.Vector3(0, 0, C.tile > 0 ? C.tile : 500);
   return new THREE.ShaderMaterial({

@@ -2,11 +2,12 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 
-globalThis.fetch = async () => new Response(null, { status: 404 });
+// The only file there is: one that is no picture.
+globalThis.fetch = async url => (String(url).includes('unreadable') ? new Response('no picture') : new Response(null, { status: 404 }));
 
 const { buildMips, dxt3To5, encodeDXT, halved } = await import('../public/js/ddsmips.js');
 const { decodeDXT } = await import('../public/js/ddsdecode.js');
-const { layerChain } = await import('../public/js/game/terrain.js');
+const { effectPictures, groundMaterial, layerChain } = await import('../public/js/game/terrain.js');
 
 const LARGEST = 512,
   FLAT = [128, 128, 128, 0],
@@ -137,5 +138,24 @@ before.forEach((value, i) => assert.ok(Math.abs(value - after[i]) <= (i % 4 === 
 
 // A layer without a picture is still plain.
 assert.equal(spread(greenOf(decodeDXT(layerChain(null, FLAT)[0], LARGEST, LARGEST, 5))), 0);
+
+// A texture or bump map whose file is missing is white, one that cannot be read is plain, and no bump map is flat.
+const layers = [{ texture: 'missing', bump: 'missing_b' }, { texture: 'missing' }, { texture: 'unreadable', bump: 'unreadable_b' }],
+  { map, bump } = (await groundMaterial({ layers }, [0, 1, 2], null, 1)).uniforms,
+  colourOf = ({ value }, layer) => {
+    const { data, width } = value.mipmaps[0],
+      blocks = data.length / layers.length;
+    return [...decodeDXT(data.subarray(blocks * layer, blocks * (layer + 1)), width, width, 5).subarray(0, 4)];
+  },
+  near = (colour, expected, label) =>
+    colour.forEach((value, i) => assert.ok(Math.abs(value - expected[i]) <= 4, `${label}: ${colour} instead of ${expected}`));
+near(colourOf(map, 0), [255, 255, 255, 255], 'missing texture');
+near(colourOf(bump, 0), [255, 255, 255, 255], 'missing bump map');
+near(colourOf(map, 1), [255, 255, 255, 255], 'missing texture without bumps');
+near(colourOf(bump, 1), FLAT_BUMP, 'no bump map');
+near(colourOf(map, 2), FLAT, 'unreadable texture');
+near(colourOf(bump, 2), FLAT_BUMP, 'unreadable bump map');
+assert.equal(effectPictures({ texture: 'ground' }).normalTexture, 'Generic_Flat_B.tga');
+assert.equal(effectPictures({ texture: 'ground', bump: 'ground_b' }).normalTexture, 'ground_b');
 
 console.log('ground texture formats: ok');
