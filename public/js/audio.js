@@ -223,11 +223,11 @@ export class Audio {
     return panner;
   }
 
-  // The gain and panner of a sound that has ended serve a later one. A battle plays some fifty a second, and the browser deletes all that have
+  // The gain and panner of a sound that has ended, by itself or cut off, serve a later one. A battle plays some fifty a second, and the browser deletes all that have
   // been used up at once, after a garbage collection: a pause of up to a tenth of a second.
   keepChain(instance, source) {
     const { gain, panner } = instance;
-    if (!panner || source.stopped) return;
+    if (!panner) return;
     source.disconnect();
     gain.disconnect();
     panner.disconnect();
@@ -1013,11 +1013,7 @@ export class Audio {
     this.ambientVOOff = !on;
   }
   stopEvent(name) {
-    const set = this.playing?.get(
-      String(name || '')
-        .trim()
-        .toUpperCase()
-    );
+    const set = this.playing?.get(String(name || '').trim().toUpperCase());
     if (!set) return;
     for (const src of [...set]) {
       src.stopped = true;

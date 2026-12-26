@@ -91,15 +91,18 @@ assert.equal(panner.positionX.value, 300, 'where the new sound is');
 assert.equal(gain.gain.planned, 0, 'and nothing left of what the old one was going to do');
 assert.deepEqual(made, { gain: 2, panner: 2 });
 
-// one that was cut off still fades out, so its nodes are not used again
-const [cut] = [...audio.positional].filter(({ source }) => source === second);
+// one that is cut off fades out first, and its nodes serve again once it is over
+const [cut] = [...audio.positional].filter(({ source }) => source === second),
+  faded = second.to;
 audio.stopInstance(cut);
-second.onended();
+assert.equal(faded.gain.planned, 1);
 assert.equal(audio.chains.length, 0);
-assert.notEqual((await play(400)).to, second.to);
+second.onended();
+assert.equal((await play(400)).to, faded);
+assert.equal(faded.gain.planned, 0, 'as loud as the new one is');
 
 for (let n = 0; n < 200; n++) (await play(n)).onended();
-assert.equal(made.gain, 4, 'a hundred shots one after the other make no more');
+assert.equal(made.gain, 3, 'a hundred shots one after the other make no more');
 
 // nodes belong to the context they were made in
 audio.ctx = contextOf();
