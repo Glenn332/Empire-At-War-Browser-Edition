@@ -121,7 +121,15 @@ for (const state of ['new', 'over']) {
   before = count(myHome);
   host.spawnReward([ship.name, myHome.type.name], me);
   assert.equal(count(myHome), before + 1, 'the unit is spawned while the free store script is not running');
-  assert.equal(store.entries.size, 0, 'the unit is left for the scan that follows the script start');
+  if (state === 'new') assert.equal(store.entries.size, 0, 'the unit waits for the scan that follows the script start');
+  else {
+    assert.equal(store.entries.size, 1, 'a store whose script failed to load still takes the unit in');
+    let landingChecks = 0;
+    store.scan = store.stepMoves = () => {};
+    store.autoLand = () => landingChecks++;
+    store.update();
+    assert.equal(landingChecks, 1, 'a store whose script failed to load still lands its ground forces');
+  }
 }
 console.log(
   'ok',

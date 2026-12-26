@@ -156,12 +156,13 @@ export class GalacticFreeStore {
   }
 
   update() {
-    if (this.state === 'new' && !this.start()) return;
-    if (this.state !== 'run') return;
+    if (this.state === 'new' && !this.start() && this.state === 'new') return;
     const now = this.galaxy.time;
     this.scan();
     this.stepMoves();
     for (const record of [...this.entries]) this.autoLand(record);
+    // a script that failed to load gives no orders, but the store still holds its units and lands the ground forces
+    if (this.state !== 'run') return;
     const vm = this.vm,
       env = this.inst.env,
       rate = vm.read(env, 'ServiceRate');
@@ -201,6 +202,7 @@ export class GalacticFreeStore {
   }
 
   call(fn, record) {
+    if (this.state !== 'run') return null;
     const object = this.object(record);
     if (!object) return null;
     return this.plans.withInstance(this.inst, () => this.vm.call(this.inst.env, fn, object));
@@ -248,8 +250,8 @@ export class GalacticFreeStore {
     }
   }
   add(record) {
-    // a store whose script is not running takes nothing in; the first scan after it starts picks the unit up
-    if (this.state !== 'run') return;
+    // while the script is still loading the unit waits for the first scan, so that On_Unit_Added is not missed
+    if (this.state === 'new') return;
     if (this.entries.has(record) || record.dead || this.plans.reservations.has(record)) return;
     this.entries.add(record);
     const r = this.call('On_Unit_Added', record);
