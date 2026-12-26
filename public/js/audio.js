@@ -43,6 +43,7 @@ export class Audio {
     this.buffers = new Map();
     this.instances = new Map();
     this.chains = []; // { gain, panner, side } of sounds that have ended
+    this.gains = []; // and the gains of those that waited too long: only the panner depends on the side
     this.positional = new Set();
     this.listener = { x: 0, y: 0, dist: 1500 };
     this.falloff = 1;
@@ -242,12 +243,14 @@ export class Audio {
     instance.source = instance.gain = instance.panner = null;
     if (gain.context !== this.ctx || !panner.positionX) return;
     const side = this.sideOf(panner.positionX.value, panner.positionY.value, panner.positionZ.value);
-    if (this.chains.push({ gain, panner, side }) > CHAINS_KEPT) this.chains.shift();
+    if (this.chains.push({ gain, panner, side }) > CHAINS_KEPT) this.gains.push(this.chains.shift().gain);
+    if (this.gains.length > CHAINS_KEPT) this.gains.shift();
   }
 
   usedChain(x, y, z) {
-    const { chains } = this;
+    const { chains, gains } = this;
     if (chains.length && chains[0].gain.context !== this.ctx) chains.length = 0;
+    if (gains.length && gains[0].context !== this.ctx) gains.length = 0;
     if (!this.headphones) return chains.pop();
     const side = this.sideOf(x, y, z ?? this.soundHeight(x, y));
     let best = -1,
@@ -260,7 +263,8 @@ export class Audio {
         best = n;
       }
     }
-    return best < 0 ? undefined : chains.splice(best, 1)[0];
+    if (best >= 0) return chains.splice(best, 1)[0];
+    return gains.length ? { gain: gains.pop(), panner: null } : undefined;
   }
 
   // The direction of a place as the ear hears it: right, up, ahead.

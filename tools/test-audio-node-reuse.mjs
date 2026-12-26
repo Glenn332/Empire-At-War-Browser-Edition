@@ -71,8 +71,8 @@ audio.buffer = async () => ({ duration: 1 });
 audio.headphones = false;
 audio.space3D = { sat: 1, roll: 2, pull: 0 };
 Object.assign(audio.ear, { placed: true, x: 0, y: 0, z: 0 });
-const play = async x => {
-  audio.play('Test_Shot', x, 0);
+const play = async (x, y = 0) => {
+  audio.play('Test_Shot', x, y);
   await new Promise(resolve => setTimeout(resolve, 0));
   return audio.ctx.started.at(-1);
 };
@@ -119,6 +119,21 @@ const left = await play(-500);
 assert.notEqual(left.to, ear);
 assert.equal((await play(600)).to, ear);
 left.onended();
+// the panner that has waited longest makes room, but its gain, which has no side, serves whatever comes
+audio.chains.length = 0;
+for (const at of [[500], [-500], [0, 500], [0, -500]]) {
+  for (const { source } of [...audio.positional]) source.onended();
+  const many = [];
+  for (let n = 0; n < 30; n++) many.push(await play(...at));
+  for (const source of many) source.onended();
+}
+assert.equal(audio.chains.length, 96);
+assert.ok(audio.gains.length > 20);
+const before = { ...made },
+  behind = await play(500, 500);
+assert.equal(behind.to.context, audio.ctx);
+assert.deepEqual(made, { gain: before.gain, panner: before.panner + 1 });
+behind.onended();
 audio.headphones = false;
 audio.chains.length = 0;
 
