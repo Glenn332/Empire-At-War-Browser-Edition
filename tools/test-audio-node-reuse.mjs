@@ -1,0 +1,107 @@
+// The gain and panner of a sound that has ended serve the next one, as new: a battle plays some fifty a second, and the browser deletes used-up
+// nodes all at once.
+import assert from 'node:assert/strict';
+import { ObjType, db } from '../public/js/gamedata.js';
+import { Audio } from '../public/js/audio.js';
+
+const made = { gain: 0, panner: 0 };
+class Param {
+  constructor() {
+    this.value = 1;
+    this.planned = 0;
+  }
+  setTargetAtTime() {
+    this.planned++;
+  }
+  cancelScheduledValues() {
+    this.planned = 0;
+  }
+}
+class Node {
+  constructor(context) {
+    this.context = context;
+    this.to = null;
+  }
+  connect(node) {
+    this.to = node;
+  }
+  disconnect() {
+    this.to = null;
+  }
+}
+const contextOf = () => ({
+  currentTime: 0,
+  state: 'running',
+  started: [],
+  createBufferSource() {
+    const source = new Node(this);
+    source.playbackRate = new Param();
+    source.start = () => this.started.push(source);
+    source.stop = () => {};
+    return source;
+  },
+  createGain() {
+    made.gain++;
+    return Object.assign(new Node(this), { gain: new Param() });
+  },
+  createPanner() {
+    made.panner++;
+    return Object.assign(new Node(this), { positionX: new Param(), positionY: new Param(), positionZ: new Param() });
+  }
+});
+const shot = new ObjType('SFXEvent', 'Test_Shot');
+for (const [key, value] of Object.entries({
+  Samples: 'shot.wav',
+  Is_3D: 'Yes',
+  Max_Instances: 100,
+  Volume_Saturation_Distance: 700,
+  Min_Volume: 100,
+  Max_Volume: 100
+}))
+  shot.props.set(key.toLowerCase(), [String(value)]);
+db.sfx.set('TEST_SHOT', shot);
+
+const audio = new Audio();
+audio.ctx = contextOf();
+audio.master = new Node(audio.ctx);
+audio.buffer = async () => ({ duration: 1 });
+audio.space3D = { sat: 1, roll: 2, pull: 0 };
+Object.assign(audio.ear, { placed: true, x: 0, y: 0, z: 0 });
+const play = async x => {
+  audio.play('Test_Shot', x, 0);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  return audio.ctx.started.at(-1);
+};
+
+const first = await play(100),
+  gain = first.to,
+  panner = gain.to;
+assert.equal(panner.to, audio.master);
+const second = await play(200);
+assert.notEqual(second.to, gain, 'two sounds at a time have their own');
+gain.gain.setTargetAtTime(0.5, 0, 1);
+first.onended();
+assert.ok(!first.to && !gain.to && !panner.to, 'what has ended is let go of');
+
+const third = await play(300);
+assert.equal(third.to, gain);
+assert.equal(gain.to, panner);
+assert.equal(panner.to, audio.master);
+assert.equal(panner.positionX.value, 300, 'where the new sound is');
+assert.equal(gain.gain.planned, 0, 'and nothing left of what the old one was going to do');
+assert.deepEqual(made, { gain: 2, panner: 2 });
+
+// one that was cut off still fades out, so its nodes are not used again
+const [cut] = [...audio.positional].filter(({ source }) => source === second);
+audio.stopInstance(cut);
+second.onended();
+assert.equal(audio.chains.length, 0);
+assert.notEqual((await play(400)).to, second.to);
+
+for (let n = 0; n < 200; n++) (await play(n)).onended();
+assert.equal(made.gain, 4, 'a hundred shots one after the other make no more');
+
+// nodes belong to the context they were made in
+audio.ctx = contextOf();
+assert.equal((await play(1)).to.context, audio.ctx);
+console.log('audio node reuse: ok');

@@ -10,6 +10,7 @@ import { localizedAudioFile } from './localizedmedia.js';
 const POSITIONAL_VOICES = 32;
 const FLAT_VOICES = 24;
 const STOLEN_FADE_SECONDS = 0.03;
+const CHAINS_KEPT = 64;
 const MAX_HEARING_DISTANCE = 15000;
 const HEADPHONES_KEY = 'swr-audio-headphones';
 const VOICE_SATURATION = 1000;
@@ -40,6 +41,7 @@ export class Audio {
     this.fadingOut = new Set();
     this.buffers = new Map();
     this.instances = new Map();
+    this.chains = []; // { gain, panner } of sounds that have ended
     this.positional = new Set();
     this.listener = { x: 0, y: 0, dist: 1500 };
     this.falloff = 1;
@@ -208,10 +210,10 @@ export class Audio {
     return this.heights ? unit?.z : undefined;
   }
 
-  placedPanner(saturation, x, y, flat = false, z) {
+  placedPanner(saturation, x, y, flat = false, z, used = null) {
     const M = this.space3D;
     if (!M || !this.ear.placed || !this.ctx.createPanner) return null;
-    const panner = this.ctx.createPanner();
+    const panner = used || this.ctx.createPanner();
     panner.panningModel = this.headphones ? 'HRTF' : 'equalpower';
     panner.distanceModel = 'inverse';
     panner.refDistance = Math.max(1, saturation * M.sat);
@@ -219,6 +221,25 @@ export class Audio {
     panner.maxDistance = MAX_HEARING_DISTANCE;
     this.placePanner(panner, x, y, z);
     return panner;
+  }
+
+  // The gain and panner of a sound that has ended serve a later one. A battle plays some fifty a second, and the browser deletes all that have
+  // been used up at once, after a garbage collection: a pause of up to a tenth of a second.
+  keepChain(instance, source) {
+    const { gain, panner } = instance;
+    if (!panner || source.stopped) return;
+    source.disconnect();
+    gain.disconnect();
+    panner.disconnect();
+    instance.source = instance.gain = instance.panner = null;
+    if (this.chains.length < CHAINS_KEPT) this.chains.push({ gain, panner });
+  }
+
+  usedChain() {
+    const chain = this.chains.pop();
+    if (chain && chain.gain.context !== this.ctx) return this.usedChain();
+    chain?.gain.gain.cancelScheduledValues(0);
+    return chain;
   }
 
   placePanner(panner, x, y, z) {
@@ -548,13 +569,14 @@ export class Audio {
       const lo = ev.num('Min_Pitch', 100),
         hi = ev.num('Max_Pitch', 100);
       const rate = (src.playbackRate.value = ((lo + Math.random() * (hi - lo)) / 100) * (placement?.pitch || 1));
-      const g = this.ctx.createGain();
+      const S = positional ? this.spatial : null,
+        used = placed && this.space3D && this.ear.placed ? this.usedChain() : null,
+        g = used?.gain || this.ctx.createGain();
       g.gain.value = gain;
       instance.source = src;
       instance.gain = g;
       let node = g;
-      const S = positional ? this.spatial : null,
-        panner = placed ? this.placedPanner(saturation, x, y, spoken, zAt) : null;
+      const panner = placed ? this.placedPanner(saturation, x, y, spoken, zAt, used?.panner) : null;
       if (panner) {
         g.connect(panner);
         node = panner;
@@ -581,6 +603,7 @@ export class Audio {
       src.onended = () => {
         playing.get(tag)?.delete(src);
         done();
+        this.keepChain(instance, src);
         if (src.stopped) return;
         const next = ev.str('Chained_SFXEvent');
         if (next) {
@@ -990,7 +1013,11 @@ export class Audio {
     this.ambientVOOff = !on;
   }
   stopEvent(name) {
-    const set = this.playing?.get(String(name || '').trim().toUpperCase());
+    const set = this.playing?.get(
+      String(name || '')
+        .trim()
+        .toUpperCase()
+    );
     if (!set) return;
     for (const src of [...set]) {
       src.stopped = true;
