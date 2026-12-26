@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { shipFinish, panelUV } from './shipfinish.js';
 import { db, spawnList } from '../gamedata.js';
-import { loadModel } from '../model.js';
+import { loadModel, STEALTH } from '../model.js';
 import { portalMaterial, containmentMaterial } from './bayportal.js';
 
 // Stay in model coordinates even if the ship is already banking or in hyperspace.
@@ -17,7 +17,7 @@ function relativeMatrix(node, root) {
 function hullParts(model, restPose = false) {
   const parts = [];
   for (const group of new Set(model.meshByName.values())) {
-    if (!group.visible || group.userData.hiddenByDefault || /BLAST|GIRDER|SHADOW|COLLISION|^SHIELD$/i.test(group.name)) continue;
+    if (!group.visible || group.userData.hiddenByDefault || /BLAST|GIRDER|SHADOW|COLLISION|^SHIELD$/i.test(group.name) || STEALTH.test(group.name)) continue;
     for (const mesh of group.children) {
       if (!mesh.isMesh || !mesh.visible || !mesh.geometry.index || (!restPose && mesh.material.defines?.SKINNED)) continue;
       const matrix = relativeMatrix(mesh, model.flat || model.root);

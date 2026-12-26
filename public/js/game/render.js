@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { revealApplies } from './fogreveal.js';
-import { setPlanetEnvironment, lighting, getModelData, buildModel, updateBillboards, planetClock, programSources } from '../model.js';
+import { setPlanetEnvironment, lighting, getModelData, buildModel, updateBillboards, planetClock, programSources, STEALTH } from '../model.js';
 import { refreshModEffects } from '../d3d9/material.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
 import { inApp } from '../platform.js';
@@ -1466,7 +1466,9 @@ export class Renderer {
     holder.quaternion.copy(u.obj.quaternion);
     holder.scale.setScalar(type === u.type ? u.scale : u.world?.trueSizes?.scaleOf(type) || type.num('Scale_Factor', u.scale));
     holder.add(inst.root);
-    for (const [name, mesh] of inst.meshByName) if (/BLAST/.test(name)) mesh.visible = true;
+    for (const [name, mesh] of inst.meshByName)
+      if (/BLAST/.test(name)) mesh.visible = true;
+      else if (STEALTH.test(name)) mesh.visible = false;
     this.scene.add(holder);
     const proxies = inst.proxies.filter(p => !/engine/i.test(p.name)).map(p => ({ name: p.name, bone: p.bone, on: false }));
     const state = anim ? new AnimState(inst, anim, {}) : null;
@@ -1611,7 +1613,8 @@ export class Renderer {
       if (!data) continue;
       const inst = buildModel(data);
       radius = Math.max(radius, (inst.radius || 0) * m.scale + Math.hypot(m.x, m.y));
-      for (const [name, mesh] of inst.meshByName) if (/BLAST|GIRDER/.test(name) || name === 'SHIELD') mesh.visible = false;
+      for (const [name, mesh] of inst.meshByName)
+        if (/BLAST|GIRDER/.test(name) || name === 'SHIELD' || STEALTH.test(name)) mesh.visible = false;
       for (const hp of m.hardpoints || []) {
         const part = getModelData(hp.model),
           bone = inst.bone(hp.bone);
@@ -2267,6 +2270,8 @@ export class Renderer {
           const on = !!u.abilities?.some(s => s.active && s.def.kind === 'DEFEND');
           if (u.shieldMesh.visible !== on) u.shieldMesh.visible = on;
         }
+        for (const mesh of u.stealthMeshes)
+          if (mesh.visible !== u.cloaked) mesh.visible = u.cloaked;
         if (u.hyper && !effects?.lights(u)) this.darken(u);
         effects?.unit(u, sp, bolts);
         if (u.engineMeshes.length) {

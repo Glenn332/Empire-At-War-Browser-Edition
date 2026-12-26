@@ -3,7 +3,7 @@
 // picture that turns to the viewer, and all of them together are one draw, however detailed the models are.
 import * as THREE from 'three';
 import { db } from '../gamedata.js';
-import { buildModel, getModelData, lighting, updateBillboards } from '../model.js';
+import { buildModel, getModelData, lighting, STEALTH, updateBillboards } from '../model.js';
 import { DistantModels } from './distantmodels.js';
 import { shipAt } from './distantplan.js';
 
@@ -41,7 +41,7 @@ function turnOf(ship, out) {
 function wholeShip({ type, data, color }) {
   const ship = buildModel(data, { teamColor: color, fresh: true });
   for (const [name, mesh] of ship.meshByName)
-    if (/BLAST|GIRDER/.test(name) || name === 'SHIELD') mesh.visible = false;
+    if (/BLAST|GIRDER/.test(name) || name === 'SHIELD' || STEALTH.test(name)) mesh.visible = false;
     else if (name.startsWith('ENGINE')) mesh.visible = true;
   for (const name of type.list('HardPoints')) {
     const part = db.hardpoint(name),
