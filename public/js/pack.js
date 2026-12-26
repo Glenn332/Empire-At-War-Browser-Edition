@@ -1,3 +1,4 @@
+import { languagesIn } from './language.js';
 import { TarIndex, storedPaths, importCheckpoint } from './archive.js';
 import { inApp } from './platform.js';
 import { reloadPage } from './leaveguard.js';
@@ -41,7 +42,13 @@ export async function packInfo() {
     const idx = JSON.parse(await (await (await root.getFileHandle('index.json')).getFile()).text());
     const tar = await (await root.getFileHandle(archiveName(idx))).getFile();
     if (idx.tarSize !== tar.size) return null;
-    return { files: Object.keys(idx.files).length, tarSize: tar.size, imported: idx.imported, eaw: !!idx.eaw };
+    return {
+      files: Object.keys(idx.files).length,
+      tarSize: tar.size,
+      imported: idx.imported,
+      eaw: !!idx.eaw,
+      languages: languagesIn(idx.files)
+    };
   } catch {
     return null;
   }
