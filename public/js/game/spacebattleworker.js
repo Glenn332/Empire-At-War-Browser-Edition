@@ -1,6 +1,7 @@
 import '../detmath.js';
-import { useMadeTypes } from './madetypes.js';
+// before anything that reads files: it links this thread to the mods the player added
 import './workeroverlay.js';
+import { useMadeTypes } from './madetypes.js';
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { loadGameData, db } from '../gamedata.js';
 import { useEdition } from '../edition.js';
