@@ -4230,11 +4230,28 @@ export class LandGame {
     refreshModEffects();
     const skip = this.orbitalRTS?.inSpace || (R.isMirror && R.behind());
     R.autoClear = false;
+    if ('antialias' in R) R.antialias = gfx.aa !== false;
     const draw = eye => {
       for (const d of this.sky.children) d.position.setFromMatrixPosition(eye.matrixWorld);
-      drawSky(R, this.sky, eye);
+      const hold = 'holdResolve' in R,
+        held = hold && R.holdResolve;
+      const drop = 'discardDepth' in R,
+        dropped = drop && R.discardDepth;
+      if (hold) R.holdResolve = true;
+      if (drop) R.discardDepth = true;
+      try {
+        drawSky(R, this.sky, eye);
+      } finally {
+        if (hold) R.holdResolve = held;
+        if (drop) R.discardDepth = dropped;
+      }
       R.clearDepth();
-      R.render(this.scene, eye);
+      if (drop) R.discardDepth = true;
+      try {
+        R.render(this.scene, eye);
+      } finally {
+        if (drop) R.discardDepth = dropped;
+      }
     };
     if (!skip) this.orbitalRTS?.flight?.pose(false);
     cam.updateMatrixWorld();
@@ -4265,8 +4282,9 @@ export class LandGame {
       if (this.water) this.water.userData.mirror(R, cam, eye => this.mirrorCards(() => draw(eye)));
       // (up in an Orbital Battlefront's space battle the player sees the space game's frame: nothing drawn here)
       if (!this.shooter?.link?.spaceShown) {
-        const fx = this.shooter ? this.shooter.postFor(R) : this.extraPost(R),
-          off = fx ? fx.begin() : false;
+        const fx = this.shooter ? this.shooter.postFor(R) : this.extraPost(R);
+        if (!fx && 'canvasFlat' in R) R.canvasFlat = false;
+        const off = fx ? fx.begin() : false;
         R.clear();
         const entry = this.shooter?.link?.entry;
         const orbitalLight = entry?.flightLights && this.shooter.ownHandling()?.orbitalLight;
@@ -4670,11 +4688,27 @@ export class LandGame {
           if (this.cast) this.cast.frame = 0;
           this.castShadows();
           G.autoClear = false;
+          G.canvasFlat = false;
+          G.antialias = gfx.aa !== false;
           const drawG = eye => {
             for (const d of this.sky.children) d.position.setFromMatrixPosition(eye.matrixWorld);
-            drawSky(G, this.sky, eye);
+            const held = G.holdResolve,
+              dropped = G.discardDepth;
+            G.holdResolve = true;
+            G.discardDepth = true;
+            try {
+              drawSky(G, this.sky, eye);
+            } finally {
+              G.holdResolve = held;
+              G.discardDepth = dropped;
+            }
             G.clearDepth();
-            G.render(this.scene, eye);
+            G.discardDepth = true;
+            try {
+              G.render(this.scene, eye);
+            } finally {
+              G.discardDepth = dropped;
+            }
           };
           if (this.water) this.water.userData.mirror(G, cam, eye => this.mirrorCards(() => drawG(eye)));
           G.clear();
@@ -4835,6 +4869,7 @@ export class LandGame {
     if (!S) {
       const size = shadowSize(),
         target = new THREE.WebGLRenderTarget(size, size, { depthBuffer: true });
+      target.depthOnly = true;
       target.depthTexture = new THREE.DepthTexture(size, size);
       target.depthTexture.type = THREE.UnsignedIntType;
       target.depthTexture.compareFunction = THREE.LessEqualCompare;

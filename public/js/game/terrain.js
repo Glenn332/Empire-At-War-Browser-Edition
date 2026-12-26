@@ -703,7 +703,8 @@ export async function groundMaterial(t, used, fog, side) {
       fog: { value: fog },
       side: { value: side },
       detail: { value: 0 },
-      glowAt: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
+      // (w is a glow's radius, 0 for none: a new Vector4 has w = 1, which made every pixel work out eight glows)
+      glowAt: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 0, 0)) },
       glowTint: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
       occAt: { value: Array.from({ length: 16 }, () => new THREE.Vector4()) },
       sunDir: lighting.sunDir,

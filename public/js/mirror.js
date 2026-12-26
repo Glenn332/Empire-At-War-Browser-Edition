@@ -1251,6 +1251,7 @@ export class MirrorRenderer {
           width: t.width,
           height: t.height,
           depth: t.depth,
+          depthOnly: !!t.depthOnly,
           depthBuffer: t.depthBuffer,
           stencilBuffer: t.stencilBuffer,
           resolveDepthBuffer: t.resolveDepthBuffer,
