@@ -10,7 +10,8 @@ import { localizedAudioFile } from './localizedmedia.js';
 const POSITIONAL_VOICES = 32;
 const FLAT_VOICES = 24;
 const STOLEN_FADE_SECONDS = 0.03;
-const CHAINS_KEPT = 64;
+const CHAINS_KEPT = 96;
+const SAME_SIDE = Math.cos(Math.PI / 18);
 const MAX_HEARING_DISTANCE = 15000;
 const HEADPHONES_KEY = 'swr-audio-headphones';
 const VOICE_SATURATION = 1000;
@@ -41,7 +42,7 @@ export class Audio {
     this.fadingOut = new Set();
     this.buffers = new Map();
     this.instances = new Map();
-    this.chains = []; // { gain, panner } of sounds that have ended
+    this.chains = []; // { gain, panner, side } of sounds that have ended
     this.positional = new Set();
     this.listener = { x: 0, y: 0, dist: 1500 };
     this.falloff = 1;
@@ -73,7 +74,7 @@ export class Audio {
     this.speech = new SpeechPlayer(this);
     this.space3D = null;
     this.spatial = null;
-    this.ear = { x: 0, y: 0, z: 0, rightX: 1, rightY: 0, rightZ: 0, placed: false };
+    this.ear = { x: 0, y: 0, z: 0, rightX: 1, rightY: 0, rightZ: 0, upX: 0, upY: 0, upZ: 1, aheadX: 0, aheadY: 1, aheadZ: 0, placed: false };
     this.heightAt = null;
     // for a mode with sounds of its own (battlesounds.js, standinsounds.js): whether what happens above the ground is
     // heard from its own height, and what gives the event that is heard in place of another
@@ -119,6 +120,12 @@ export class Audio {
     ear.rightX = m[0];
     ear.rightY = m[1];
     ear.rightZ = m[2];
+    ear.upX = m[4];
+    ear.upY = m[5];
+    ear.upZ = m[6];
+    ear.aheadX = forwardX;
+    ear.aheadY = forwardY;
+    ear.aheadZ = forwardZ;
     ear.placed = true;
     this.followSounds();
     const listener = this.ctx?.listener;
@@ -223,8 +230,9 @@ export class Audio {
     return panner;
   }
 
-  // The gain and panner of a sound that has ended, by itself or cut off, serve a later one. A battle plays some fifty a second, and the browser deletes all that have
-  // been used up at once, after a garbage collection: a pause of up to a tenth of a second.
+  // The gain and panner of a sound that has ended, by itself or cut off, serve a later one. A battle plays some fifty a second, and the
+  // browser deletes all that have been used up at once, after a garbage collection: a pause of up to a tenth of a second.
+  // For headphones it has to have been heard from about the same side: such a panner glides for 40 ms from its last place to the next.
   keepChain(instance, source) {
     const { gain, panner } = instance;
     if (!panner) return;
@@ -232,14 +240,42 @@ export class Audio {
     gain.disconnect();
     panner.disconnect();
     instance.source = instance.gain = instance.panner = null;
-    if (this.chains.length < CHAINS_KEPT) this.chains.push({ gain, panner });
+    if (gain.context !== this.ctx || !panner.positionX) return;
+    const side = this.sideOf(panner.positionX.value, panner.positionY.value, panner.positionZ.value);
+    if (this.chains.push({ gain, panner, side }) > CHAINS_KEPT) this.chains.shift();
   }
 
-  usedChain() {
-    const chain = this.chains.pop();
-    if (chain && chain.gain.context !== this.ctx) return this.usedChain();
-    chain?.gain.gain.cancelScheduledValues(0);
-    return chain;
+  usedChain(x, y, z) {
+    const { chains } = this;
+    if (chains.length && chains[0].gain.context !== this.ctx) chains.length = 0;
+    if (!this.headphones) return chains.pop();
+    const side = this.sideOf(x, y, z ?? this.soundHeight(x, y));
+    let best = -1,
+      nearest = SAME_SIDE;
+    for (let n = 0; n < chains.length; n++) {
+      const [right, up, ahead] = chains[n].side,
+        near = right * side[0] + up * side[1] + ahead * side[2];
+      if (near > nearest) {
+        nearest = near;
+        best = n;
+      }
+    }
+    return best < 0 ? undefined : chains.splice(best, 1)[0];
+  }
+
+  // The direction of a place as the ear hears it: right, up, ahead.
+  sideOf(x, y, z) {
+    const { ear } = this,
+      dx = x - ear.x,
+      dy = y - ear.y,
+      dz = z - ear.z,
+      far = Math.hypot(dx, dy, dz);
+    if (!far) return [0, 0, 1];
+    return [
+      (dx * ear.rightX + dy * ear.rightY + dz * ear.rightZ) / far,
+      (dx * ear.upX + dy * ear.upY + dz * ear.upZ) / far,
+      (dx * ear.aheadX + dy * ear.aheadY + dz * ear.aheadZ) / far
+    ];
   }
 
   placePanner(panner, x, y, z) {
@@ -570,9 +606,13 @@ export class Audio {
         hi = ev.num('Max_Pitch', 100);
       const rate = (src.playbackRate.value = ((lo + Math.random() * (hi - lo)) / 100) * (placement?.pitch || 1));
       const S = positional ? this.spatial : null,
-        used = placed && this.space3D && this.ear.placed ? this.usedChain() : null,
+        used = placed && this.space3D && this.ear.placed ? this.usedChain(x, y, zAt) : null,
         g = used?.gain || this.ctx.createGain();
-      g.gain.value = gain;
+      if (used) {
+        // (it may have been fading out)
+        g.gain.cancelScheduledValues(0);
+        g.gain.setValueAtTime(gain, this.ctx.currentTime);
+      } else g.gain.value = gain;
       instance.source = src;
       instance.gain = g;
       let node = g;
