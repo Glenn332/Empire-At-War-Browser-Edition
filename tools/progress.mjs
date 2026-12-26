@@ -521,7 +521,7 @@ const GROUPS = [
       [
         'Map lists: official and custom maps',
         D,
-        'the list as in the original game: every map file whose header is of the battle kind, made for two players or more, named by its text id; the Official and Custom Maps buttons switch between the maps flagged custom (header field 11) or not, the custom list also holding the flagged maps of the game Data/CustomMaps folder. Map kinds are labelled with the Space and Land game type names (mods repurpose the lobby list strings), and skirmish and multiplayer setup both show the preview embedded in the map file when there is no loose picture'
+        'the list as in the original game: every map file whose header is of the battle kind, made for two players or more, named by its text id; the Official and Custom Maps buttons switch between the maps flagged custom (header field 11) or not, the custom list also holding the flagged maps of the Data/CustomMaps folder of the game or a mod. A map is looked for in the folder of the official maps first and then in that one, also by the thread a space battle steps in and the page of a multiplayer battle, which never list the maps. Map kinds are labelled with the Space and Land game type names (mods repurpose the lobby list strings), and skirmish and multiplayer setup both show the preview embedded in the map file when there is no loose picture'
       ],
       ['In-game menu: save, load, options (audio, video, game), quit', D],
       ['Game fonts', D],

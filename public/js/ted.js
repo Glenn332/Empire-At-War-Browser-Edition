@@ -75,14 +75,22 @@ export function parseMapHeader(buffer) {
   return h;
 }
 const mapHeaders = new Map();
+const MAP_FOLDER = 'Data/Art/Maps/',
+  CUSTOM_MAP_FOLDER = 'Data/CustomMaps/';
 const mapDirs = new Map();
-export const mapPath = name => (mapDirs.get(String(name).toUpperCase()) || 'Data/Art/Maps/') + name;
+export const mapPath = name => (mapDirs.get(String(name).toUpperCase()) || MAP_FOLDER) + name;
+// The file of a map, from the folder of the game's own maps first, then the one for custom maps. Only the page that
+// listed the maps knows the folder beforehand: a battle thread or the page of a multiplayer battle looks in both.
+async function readMapFile(name, read = path => fetchBinary(path)) {
+  const file = await read(mapPath(name));
+  return file || mapDirs.has(String(name).toUpperCase()) ? file : read(CUSTOM_MAP_FOLDER + name);
+}
 export function loadMapHeader(name) {
   const key = name.toUpperCase();
   if (!mapHeaders.has(key))
     mapHeaders.set(
       key,
-      fetchHead(mapPath(name), 4096)
+      readMapFile(name, path => fetchHead(path, 4096))
         .then(b => (b ? parseMapHeader(b) : null))
         .catch(() => null)
     );
@@ -100,7 +108,7 @@ export async function skirmishMaps() {
   const own = names(await findFiles('^DATA\\\\CUSTOMMAPS\\\\[^\\\\]*\\.TED$').catch(() => [])).filter(
     f => !art.some(a => a.toUpperCase() === f.toUpperCase())
   );
-  for (const f of own) mapDirs.set(f.toUpperCase(), 'Data/CustomMaps/');
+  for (const f of own) mapDirs.set(f.toUpperCase(), CUSTOM_MAP_FOLDER);
   const files = [...art, ...own];
   const heads = await Promise.all(files.map(loadMapHeader));
   const out = { space: [], land: [], custom: { space: [], land: [] } };
@@ -136,7 +144,7 @@ export function loadMapPlayers(name) {
   if (!mapPlayerCounts.has(key))
     mapPlayerCounts.set(
       key,
-      fetchHead(mapPath(name), 4096)
+      readMapFile(name, path => fetchHead(path, 4096))
         .then(b => (b ? parseMapPlayers(b) : null))
         .catch(() => null)
     );
@@ -145,7 +153,7 @@ export function loadMapPlayers(name) {
 
 export async function loadMapPicture(name) {
   const at = async (off, end) => {
-    const b = await fetchHead(mapPath(name), end);
+    const b = await readMapFile(name, path => fetchHead(path, end));
     return b && b.byteLength >= end ? b : null;
   };
   for (let off = 0, i = 0; i < 8; i++) {
@@ -187,7 +195,7 @@ export function loadMapLayoutHeader(name) {
   if (!markerHeaders.has(key))
     markerHeaders.set(
       key,
-      fetchBinary(mapPath(name)).then(b => (b ? parseMapLayoutHeader(b) : { markers: [], extent: 0 }))
+      readMapFile(name).then(b => (b ? parseMapLayoutHeader(b) : { markers: [], extent: 0 }))
     );
   return markerHeaders.get(key);
 }
@@ -548,7 +556,7 @@ export function startEnvironment(map, setup = {}) {
 
 export async function loadMap(name, opts = {}) {
   if (dynamicOf(name)) return dynamic.load(name, opts);
-  const buf = await fetchBinary(mapPath(name));
+  const buf = await readMapFile(name);
   if (!buf) throw new Error('map not found: ' + name);
   const map = parseTED(buf);
   map.file = name;

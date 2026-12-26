@@ -12,7 +12,8 @@ if (!script) {
   }
   console.log('The battle threads read the maps of added mods through the page');
 } else {
-  const MAP = 'DATA\\ART\\MAPS\\MAP_OF_A_MOD.TED';
+  const MAP = 'DATA\\ART\\MAPS\\MAP_OF_A_MOD.TED',
+    CUSTOM_MAP = 'DATA\\CUSTOMMAPS\\CUSTOM_MAP_OF_A_MOD.TED';
   const listeners = [];
   globalThis.WorkerGlobalScope = class {};
   globalThis.self = globalThis;
@@ -21,7 +22,7 @@ if (!script) {
   globalThis.fetch = async () => new Response(null, { status: 404 });
   const answers = {
     meta: () => ({ names: ['A mod'], whole: false }),
-    read: ([key]) => (key === MAP ? new Uint8Array([1, 2, 3]).buffer : undefined)
+    read: ([key]) => (key === MAP || key === CUSTOM_MAP ? new Uint8Array([1, 2, 3]).buffer : undefined)
   };
   globalThis.postMessage = message => {
     if (message.k !== 'vfs') return;
@@ -32,5 +33,15 @@ if (!script) {
   const { fetchBinary } = await import('../public/js/vfs.js');
   const bytes = await fetchBinary('Data/Art/Maps/map_of_a_mod.ted');
   assert.equal(bytes?.byteLength, 3, 'the map of an added mod is found');
+  // A thread never lists the maps, so it does not know that a map is in the folder for custom maps. (These three bytes
+  // are no map to read, only a file to find.)
+  const { loadMap } = await import('../public/js/ted.js');
+  const refusal = name =>
+    loadMap(name).then(
+      () => '',
+      error => error.message
+    );
+  assert.doesNotMatch(await refusal('CUSTOM_MAP_OF_A_MOD.TED'), /map not found/, 'a map in the folder for custom maps is found');
+  assert.match(await refusal('NO_SUCH_MAP.TED'), /map not found/);
   process.exit(0);
 }
