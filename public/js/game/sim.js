@@ -26,7 +26,7 @@ import { Pathfinder, layerMask, ASTEROID_LAYERS } from './pathfind.js';
 import { prioritySet, priorityOf, setOf } from './priorities.js';
 import { BountyBook, bountyValue } from './bounty.js';
 import { losingSideBonus } from './losingbonus.js';
-import { getModelData, buildModel, flattenModel, PartGroup } from '../model.js';
+import { getModelData, buildModel, flattenModel, PartGroup, STEALTH } from '../model.js';
 import { flyCourse } from './shipcourse.js';
 import { boltSize, boltSpeed } from './boltspeeds.js';
 import { keepInSight, sightOf, torpedoAtShip } from './missilesights.js';
@@ -1017,6 +1017,7 @@ export class Unit {
     this.fxReach = 0;
     this.hasEngineFx = undefined;
     this.shieldMesh = undefined;
+    this.stealthMeshes = undefined;
     this.shieldFlash = undefined;
     this.shieldAt = undefined;
     this.selectScale = undefined;
@@ -1206,6 +1207,7 @@ export class Unit {
     this.pendingProxies = [];
     this.hasEngineFx = false;
     this.shieldMesh = null;
+    this.stealthMeshes = [];
     this.shieldFlash = 0;
     this.shieldAt = { x: 0, y: 0, z: 0 };
     if (this.model) this.sortModelMeshes();
@@ -1402,12 +1404,16 @@ export class Unit {
     this.ringZ = t.num('Select_Box_Z_Adjust', 0);
   }
 
-  // Blast meshes start hidden, hidden engine meshes glow with the throttle, and a shield mesh flashes on hits.
+  // Blast meshes start hidden, hidden engine meshes glow with the throttle, a shield mesh flashes on hits, and a stealth mesh shows
+  // while the ship is cloaked.
   sortModelMeshes() {
     for (const [name, mesh] of this.model.meshByName) {
       if (/BLAST/.test(name)) mesh.visible = false;
       else if (/^ENGINE/.test(name) && mesh.userData.hiddenByDefault) this.engineMeshes.push(mesh);
-      else if (name === 'SHIELD') {
+      else if (STEALTH.test(name)) {
+        mesh.visible = false;
+        this.stealthMeshes.push(mesh);
+      } else if (name === 'SHIELD') {
         if (!mesh.children.some(m => m.material && m.material.userData.shield)) {
           mesh.visible = false;
           continue;

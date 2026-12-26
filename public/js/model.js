@@ -611,6 +611,9 @@ function makeShieldMaterial(p, format) {
 }
 
 const materialCache = new Map();
+// The name of a mesh that a ship wears only while it is cloaked.
+export const STEALTH = /^STEALTH(#\d+)?$/i;
+
 export const instanceable = new WeakSet();
 export const alphaInstanceable = new WeakSet();
 export const skinBatchable = new WeakSet();
