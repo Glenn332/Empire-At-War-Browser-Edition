@@ -82,6 +82,21 @@ assert.ok(level > 0 && stationForce > 0);
   for (const unit of world.units) if (unit.player.id === 1 && unit !== book.station) unit.dead = true;
   assert.equal(leaves(60), false, 'with its last ship lost the station fights on');
 }
+// the level of a station falls with its lost hard points
+{
+  const { book, mindAt, leaves } = battle();
+  const parts = book.station.hardpoints.filter(part => part.destroyable);
+  const lose = count => parts.forEach((part, index) => (part.alive = index >= count));
+  assert.ok(parts.length >= 4);
+  lose(Math.ceil(parts.length / level) - 1);
+  assert.equal(mindAt(60).level, level, 'a few lost hard points change nothing');
+  lose(parts.length - 1);
+  assert.equal(mindAt(60).level, 1, 'with one hard point left it is a station of the first level');
+  assert.equal(leaves(60), false, 'and still one to stay for');
+  assert.equal(battle({ computer: 0 }).mindAt(60).theirLevel, level, 'the attacker counts the same station');
+  lose(parts.length);
+  assert.equal(mindAt(60).level, 0);
+}
 {
   const { book, leaves } = battle();
   book.station.dead = true;

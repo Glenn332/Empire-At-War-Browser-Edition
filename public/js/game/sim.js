@@ -84,6 +84,19 @@ export function stationLevel(unit) {
   if (gone >= total) return 0;
   return Math.max(0, Math.min(base, base - Math.trunc((gone * base) / total)));
 }
+
+// The station level a computer player goes by: it falls with the lost hard points, and a station that has no
+// smaller station of that level to fall back to counts as none at all.
+export function standingStationLevel(unit) {
+  if (!unit || unit.dead || !(unit.health > 0)) return 0;
+  const level = stationLevel(unit);
+  let type = unit.type;
+  for (const seen = new Set(); type && !seen.has(type); type = db.type(type.str('Prev_Level_Base').trim())) {
+    if (type.num('Base_Level', 0) === level) return level;
+    seen.add(type);
+  }
+  return 0;
+}
 const PROBE_CELL = 1024,
   PROBE_PAD = 80;
 const _seek = { p: null, best: null, bi: 0, bd: 0 },

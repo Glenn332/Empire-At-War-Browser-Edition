@@ -1,4 +1,5 @@
 import { db } from '../gamedata.js';
+import { standingStationLevel } from './sim.js';
 import { readBrain, aiSets, aiPlayer, aiPlayerType, Reason, catParam, typeParam } from './landbrain.js';
 
 const FILES = [
@@ -55,8 +56,8 @@ export class SpaceMind extends Reason {
     this.grids = new Map();
     const st = player.station,
       foe = world.teams.find(t => t !== player.team && t.station && !t.station.dead);
-    this.level = st && !st.dead && st !== player.team.firstStation ? st.type.num('Base_Level', 1) : 0;
-    this.theirLevel = foe && foe.station !== foe.firstStation ? foe.station.type.num('Base_Level', 1) : 0;
+    this.level = st !== player.team.firstStation ? standingStationLevel(st) : 0;
+    this.theirLevel = foe && foe.station !== foe.firstStation ? standingStationLevel(foe.station) : 0;
   }
 
   weigh(u, att) {
