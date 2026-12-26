@@ -3,7 +3,7 @@
 local COST = { Soldier = 1, Vehicle = 2 }
 local DRAIN_EVERY = 5
 local DRAIN = 1
--- How long a team without reinforcements can keep its last units out of the fight, in seconds.
+-- How long a team without reinforcements can keep its last units out of a skirmish, in seconds.
 local LAST_STAND = 90
 
 function Land_Casualty(player, kind)
@@ -38,7 +38,8 @@ local function Another_Falls_First(player, teams)
 end
 
 -- A team out of reinforcements fights on with what it has. It is beaten when nothing is left, or when its time is up.
--- A landing force cut off from orbit has no such clock: its units fight until the last one falls.
+-- A landing force cut off from orbit has no such clock: its units fight until the last one falls. Neither has a
+-- conquest: a raid by one hero never has reinforcements, and the battle goes on for as long as the hero lives.
 local function Last_Stand(teams, now)
 	local standing = false
 	for _, player in pairs(teams) do
@@ -54,6 +55,9 @@ local function Last_Stand(teams, now)
 		end
 	end
 	Reinforcements.Set_Last_Stand(standing)
+	if Battle.Is_Conquest() then
+		return
+	end
 	teams = Teams()
 	for _, player in pairs(teams) do
 		local since = Out_Since[player.Get_ID()]
