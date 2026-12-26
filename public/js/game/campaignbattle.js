@@ -629,7 +629,8 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
   if (d.station) {
     const st = stations[Math.floor(random() * stations.length)] || defend; // seeded: every peer puts the station in the same place
     const team = teams[d.team];
-    book.station = team.station = team.firstStation = w.spawn(db.type(d.station), owner(team), st.x, st.y, st.heading);
+    // not the team's firstStation: only the station a skirmish begins with counts for nothing to the computer player
+    book.station = team.station = w.spawn(db.type(d.station), owner(team), st.x, st.y, st.heading);
   }
   const orbitalSlot = orbitalStructureSlots(map);
   for (const n of d.orbital || []) {

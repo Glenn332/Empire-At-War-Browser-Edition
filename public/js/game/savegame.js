@@ -637,7 +637,8 @@ export function restore(game, save) {
       place(e, o);
       damage(e, o);
       if (o.station) p.team.station = e;
-      if (o.first) p.team.firstStation = e;
+      // older saves of campaign battles have it on the planet's station too, where it does not belong
+      if (o.first && !w.campaign) p.team.firstStation = e;
       if (o.con) e.construction = { left: o.con.left, total: o.con.total, result: db.type(o.con.result) || null };
       if (o.gar) e.startingPlaced = true;
       if (o.fighterStartsPending) e.fighterStartsPending = true;
