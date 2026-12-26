@@ -363,7 +363,26 @@ export function whiteTexture() {
   return fallback;
 }
 
+const TEXTURE_FOLDER = 'Data/Art/Textures/';
 const fileOf = name => (/\.[a-z0-9]{2,4}$/i.test(name) ? name : name + '.dds');
+// The name up to its first dot, without folders, as a .dds file.
+const ddsFileOf = name =>
+  name
+    .split('.')
+    .find(part => part)
+    ?.split(/[\\/]/)
+    .pop() + '.dds';
+// The file of the texture `name`: the one of that name, else the .dds file of the same name, as in the original game.
+// Many mod models name the picture a texture was made from (hull.png, hull.jpg) or a name with something after it
+// ("planet.dds  ", "planet.dds.dds"), with only planet.dds in the mod.
+async function textureFile(name, options) {
+  const file = fileOf(name),
+    ddsFile = ddsFileOf(name);
+  const found = await fetchBinary(TEXTURE_FOLDER + file, options);
+  // (a .tga name without a file has already been looked for as .dds)
+  if (found || file.replace(/\.tga$/i, '.dds').toUpperCase() === ddsFile.toUpperCase()) return found;
+  return fetchBinary(TEXTURE_FOLDER + ddsFile, options);
+}
 
 export function loadTexture(name, { repeat = true } = {}) {
   if (!name) return whiteTexture();
@@ -389,7 +408,7 @@ export function loadTexture(name, { repeat = true } = {}) {
 }
 
 function picture(name, repeat) {
-  return fetchBinary('Data/Art/Textures/' + fileOf(name), { keep: false }).then(async buf => {
+  return textureFile(name, { keep: false }).then(async buf => {
     if (!buf) return missingTexture();
     let real;
     try {
@@ -686,7 +705,6 @@ export function textureBytes() {
   return n;
 }
 
-const textureFile = name => fetchBinary('Data/Art/Textures/' + fileOf(name));
 // Whether there is a file for the texture `name`, one that can be read or not.
 export const textureFound = async name => !!(await textureFile(name));
 export async function loadDDS(name) {
@@ -748,7 +766,7 @@ export function textureRGBA(buf) {
 }
 
 export async function loadTextureCanvas(name) {
-  const buf = await fetchBinary('Data/Art/Textures/' + fileOf(name));
+  const buf = await textureFile(name);
   if (!buf) return null;
   if (isPicture(buf)) {
     const bmp = await pictureBitmap(buf),

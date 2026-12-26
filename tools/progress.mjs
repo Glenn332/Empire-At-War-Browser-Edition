@@ -765,7 +765,7 @@ const GROUPS = [
       [
         'Models, animations, textures, particles, maps, sounds, music, text',
         D,
-        'A texture is read by what is in the file, DDS or Targa (plain or run-length) or a bitmap, as mods ship .tga pictures where the base game has DDS. PNG pictures are read with their raw sample values, as the original game reads them: no colour profile or gamma chunk is applied, alpha is not premultiplied, 16-bit samples are cut to 8 bits (a Halo mod skybox with a linear ICC profile had turned its near-black stars field into blocky teal patches); the decoding runs in the texture workers. SpeechEvents and localized recordings follow the normal mod overlay; Localize flags and language mappings drive sound effects and menu artwork'
+        'A texture is looked for by the name the model gives, then as the .dds file of the same name up to the first dot, as in the original game: mod models often name the picture a texture was made from (hull.png) or have something after the name, with only the .dds in the mod. A texture is read by what is in the file, DDS or Targa (plain or run-length) or a bitmap, as mods ship .tga pictures where the base game has DDS. PNG pictures are read with their raw sample values, as the original game reads them: no colour profile or gamma chunk is applied, alpha is not premultiplied, 16-bit samples are cut to 8 bits (a Halo mod skybox with a linear ICC profile had turned its near-black stars field into blocky teal patches); the decoding runs in the texture workers. SpeechEvents and localized recordings follow the normal mod overlay; Localize flags and language mappings drive sound effects and menu artwork'
       ],
       [
         'Shaders',
