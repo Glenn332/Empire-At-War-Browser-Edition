@@ -13,6 +13,9 @@ class Param {
   setTargetAtTime() {
     this.planned++;
   }
+  setValueAtTime(value) {
+    this.value = value;
+  }
   cancelScheduledValues() {
     this.planned = 0;
   }
@@ -65,6 +68,7 @@ const audio = new Audio();
 audio.ctx = contextOf();
 audio.master = new Node(audio.ctx);
 audio.buffer = async () => ({ duration: 1 });
+audio.headphones = false;
 audio.space3D = { sat: 1, roll: 2, pull: 0 };
 Object.assign(audio.ear, { placed: true, x: 0, y: 0, z: 0 });
 const play = async x => {
@@ -104,7 +108,24 @@ assert.equal(faded.gain.planned, 0, 'as loud as the new one is');
 for (let n = 0; n < 200; n++) (await play(n)).onended();
 assert.equal(made.gain, 3, 'a hundred shots one after the other make no more');
 
-// nodes belong to the context they were made in
+// a panner for headphones glides from its last place, so a sound takes one that was heard from the same side
+audio.headphones = true;
+audio.chains.length = 0;
+const right = await play(500),
+  ear = right.to;
+assert.equal(ear.to.panningModel, 'HRTF');
+right.onended();
+const left = await play(-500);
+assert.notEqual(left.to, ear);
+assert.equal((await play(600)).to, ear);
+left.onended();
+audio.headphones = false;
+audio.chains.length = 0;
+
+// nodes belong to the context they were made in, and one that ends after a change is not kept
+const late = await play(700);
 audio.ctx = contextOf();
+late.onended();
 assert.equal((await play(1)).to.context, audio.ctx);
+assert.equal(audio.chains.length, 0);
 console.log('audio node reuse: ok');
