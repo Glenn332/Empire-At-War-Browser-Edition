@@ -666,32 +666,49 @@
           </p>
           <h3>Where the files go</h3>
           <p>
-            Make a folder with the faction's name in one or more of these places. The name is the one in the <code>&lt;Faction Name="..."&gt;</code> of your
-            factions XML. A faction without a folder keeps the bar it had.
+            <code>Data/XML/CommandBarFiles.xml</code> lists the XML files with your command bars, as <code>GameObjectFiles.xml</code> does for units.
+            Those files can have any name. The models and textures of a bar go where all others do, in <code>Data/Art/Models</code> and
+            <code>Data/Art/Textures</code>, also with names of your choice.
           </p>
           <div data-snippet="bar-files"></div>
-          <div id="barFiles"></div>
+          <div data-snippet="bar-list"></div>
+          <h3>A command bar</h3>
+          <p>
+            Each file holds one or more <code>&lt;CommandBar&gt;</code> entries. An entry has a name, the factions it is for and what is different on it.
+            Everything you leave out stays as it is on the original's bar.
+          </p>
+          <div data-snippet="bar-xml"></div>
+          <div id="barTags"></div>
+          <p>
+            A faction that no bar names keeps the bar it had. Of two bars with the same name, or for the same faction, the last one is used. The
+            browser's console (F12) tells you about a file, texture or model that was not found and about a faction with two bars.
+          </p>
           <h3>Other art, the same layout</h3>
           <p>
-            Copy the textures you want to change, keep their names and put them in the faction's texture folder. They then replace the
-            original ones on the bar of that faction only. This works for the background and for every button.
+            A bar can be nothing but textures. <code>&lt;Texture&gt;</code> works for the background and for every button, and only changes the bar of these
+            factions.
           </p>
+          <div data-snippet="bar-art"></div>
           <p>The game's control models hold three shapes, each with a background texture of its own. The texture you replace also picks the shape:</p>
           <div id="barShapes"></div>
-          <p>So a fourth faction can use the Rebel shape with its own art, by replacing the Rebel texture in its own folder.</p>
+          <p>So the Chiss above get the Rebel shape with their own art, because their bar replaces the Rebel textures.</p>
           <h3>Another layout</h3>
           <p>
-            For a bar with its radar, buttons or info box in other places, make the faction its own control models. The places come from the
+            For a bar with its radar, buttons or info box in other places, give it control models of its own. The places come from the
             bones of the model, as in a mod that replaces the bar for everyone. Keep the names of the original's bones and meshes.
           </p>
           <h3>Other buttons and texts</h3>
           <p>
-            An XML file in the faction's folder can replace single parts of <code>CommandBarComponents.xml</code>. Write each part whole, as it takes the place
-            of the one with the same name. The textures it names may be loose files in the faction's texture folder, so they do not need
+            Copy a <code>&lt;CommandBarComponent&gt;</code> from <code>CommandBarComponents.xml</code> into your bar and change it. Write each part whole, as it
+            takes the place of the one with the same name. The textures it names may be loose files, so they do not need
             to be in the big command bar texture. A button takes the size of its texture.
           </p>
-          <div data-snippet="bar-xml"></div>
           <p>Names that end in <code>_g</code> are for the galaxy map and names that end in <code>_t</code> for battles, so most buttons have two parts.</p>
+          <h3>Mods with a folder for each faction</h3>
+          <p>
+            Before <code>CommandBarFiles.xml</code>, a faction got its bar from folders with its name, such as
+            <code>Data/Art/Textures/CommandBar/Hutts</code>. Such mods still work. When a faction also has a <code>&lt;CommandBar&gt;</code>, only that one is used.
+          </p>
         </section>
 
         <section id="cockpits">
@@ -949,8 +966,8 @@
           <h2>Good to know</h2>
           <ul>
             <li>
-              <b>Only in this edition.</b> The original game does not read <code>Data/XML/ModScripts</code>, <code>Data/XML/Modes</code>, <code>Data/Fonts</code> or the
-              <code>CommandBar</code> folders of the factions. What you add there does not appear in it, and the
+              <b>Only in this edition.</b> The original game does not read <code>Data/XML/ModScripts</code>, <code>Data/XML/Modes</code>, <code>Data/Fonts</code> or
+              <code>Data/XML/CommandBarFiles.xml</code>. What you add there does not appear in it, and the
               rest of your mod works as before.
             </li>
             <li>

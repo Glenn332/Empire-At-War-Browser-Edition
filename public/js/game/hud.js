@@ -24,7 +24,7 @@ import { SuperLaserSwitch } from './superlaserswitch.js';
 import { withKey, keysOf, keyName, onBindingsChange, tacticalKeys } from './keybinds.js';
 import { TooltipGate } from './tooltipgate.js';
 import { offerReserve } from './reservechoice.js';
-import { loadBarSkins, textureKey, decodeSkinIcons } from './barskins.js';
+import { loadBarSkins, textureKey, componentTextures, prepareBar } from './barskins.js';
 
 const BAR_H = 330,
   BAR_W = 1080;
@@ -402,47 +402,52 @@ async function tacticalShell(model, comps) {
   };
 }
 
-export async function loadFactionModel(base, faction, name) {
-  const file = base?.skins?.get(String(faction || '').toUpperCase())?.models.get(name.toUpperCase());
-  const buf = file ? await fetchBinary('Data/Art/Models/' + file, { keep: false }).catch(() => null) : null;
-  return buf ? parseALO(buf) : null;
+const barOfFaction = (base, faction) => base?.skins?.get(String(faction || '').toUpperCase()) || null;
+
+export async function loadFactionModel(base, faction, control) {
+  const bar = barOfFaction(base, faction),
+    file = bar?.models.get(control);
+  if (!file) return null;
+  if (bar.inFolder) {
+    const bytes = await fetchBinary('Data/Art/Models/' + file, { keep: false }).catch(() => null);
+    return bytes ? parseALO(bytes) : null;
+  }
+  const model = await loadALO(file).catch(() => null);
+  if (!model) console.warn('command bars:', bar.name, 'names a model that was not found:', file);
+  return model;
 }
 
-const variants = new Map();
+async function factionHud(base, bar, faction) {
+  const comps = new Map(base.comps);
+  for (const component of bar.components) comps.set(component.attrs.Name.toUpperCase(), component);
+  await prepareBar(bar, comps.values());
+  const [shell, reinforce] = await Promise.all([
+    loadFactionModel(base, faction, 'I_TACTICAL_CONTROLS'),
+    loadFactionModel(base, faction, 'I_MAIN_REINFORCE')
+  ]);
+  return {
+    ...base,
+    comps,
+    ...(shell ? await tacticalShell(shell, comps) : {}),
+    ...(reinforce ? { reinforce: uiMeshes(reinforce) } : {})
+  };
+}
+
+// one for each bar, which several factions can share
+const factionHuds = new Map();
 export async function loadHudAssets(faction = '') {
-  const base = await loadBaseHud();
-  const key = String(faction || '').toUpperCase(),
-    skin = base?.skins?.get(key);
-  if (!skin || (!skin.models.size && !skin.xml.length)) return base;
-  if (!variants.has(key))
-    variants.set(
-      key,
-      (async () => {
-        const comps = new Map(base.comps);
-        for (const xml of await Promise.all(skin.xml.map(f => fetchText('Data/XML/' + f).catch(() => null))))
-          if (xml)
-            for (const top of parseXML(xml).children) for (const c of top.children) if (c.attrs.Name) comps.set(c.attrs.Name.toUpperCase(), c);
-        const named = [];
-        for (const c of comps.values())
-          for (const k of c.children) if (/Texture_Name|Overlay_Name/i.test(k.tag)) named.push(...k.text.trim().split(/\s+/));
-        await decodeSkinIcons(skin, named);
-        const [shell, reinforce] = await Promise.all([
-          loadFactionModel(base, key, 'I_TACTICAL_CONTROLS'),
-          loadFactionModel(base, key, 'I_MAIN_REINFORCE')
-        ]);
-        return {
-          ...base,
-          comps,
-          ...(shell ? await tacticalShell(shell, comps) : {}),
-          ...(reinforce ? { reinforce: uiMeshes(reinforce) } : {}),
-          faction: key
-        };
-      })().catch(e => {
+  const base = await loadBaseHud(),
+    bar = barOfFaction(base, faction);
+  if (!bar) return base;
+  if (!factionHuds.has(bar))
+    factionHuds.set(
+      bar,
+      factionHud(base, bar, faction).catch(e => {
         console.warn('command bar of', faction, e);
         return base;
       })
     );
-  return variants.get(key);
+  return factionHuds.get(bar);
 }
 
 let pending = null;
@@ -490,16 +495,17 @@ async function buildBaseHud() {
   if (padShell) assets.padMenu = uiMeshes(padShell);
   if (evil && good && evilTex && goodTex)
     assets.heroes = { evil: { meshes: uiMeshes(evil), tex: evilTex }, good: { meshes: uiMeshes(good), tex: goodTex } };
-  const names = [];
-  for (const c of comps.values())
-    for (const k of c.children) if (/Texture_Name|Overlay_Name/i.test(k.tag)) names.push(...k.text.trim().split(/\s+/));
+  const names = componentTextures(comps.values());
   for (const t of db.types.values()) {
     const n = t.str('Icon_Name');
     if (n) names.push(n);
   }
   for (const n of Object.values(ABILITY_ICONS)) names.push(n + '.tga');
   await warmIcons(names);
-  assets.skins = await loadBarSkins().catch(() => new Map());
+  assets.skins = await loadBarSkins().catch(e => {
+    console.warn('command bars', e);
+    return new Map();
+  });
   return assets;
 }
 
@@ -582,7 +588,7 @@ export class CommandBar {
     this.rshell = data.reinforce;
     this.padShell = data.padMenu || null;
     this.heroShells = data.heroes || null;
-    this.skin = data.skins?.get(String(this.player?.factionName || '').toUpperCase()) || null;
+    this.skin = barOfFaction(data, this.player?.factionName);
     this.root = document.getElementById('cmdbar');
     this.root.replaceChildren();
     this.sig = '';
@@ -655,6 +661,11 @@ export class CommandBar {
   tex(name, prop, index = 0) {
     const n = this.textureName(name, prop, index);
     return this.skinIcon(n) || iconUrl(n);
+  }
+  // a texture's picture and size: the bar's own, or the one in the command bar texture
+  picture(name) {
+    const own = this.skinIcon(name);
+    return own ? { url: own, rect: this.skin.rects.get(textureKey(name)), ownArt: true } : { url: iconUrl(name), rect: iconCanvasRect(name) };
   }
   skinIcon(name) {
     return (name && this.skin?.icons.get(textureKey(name))) || '';

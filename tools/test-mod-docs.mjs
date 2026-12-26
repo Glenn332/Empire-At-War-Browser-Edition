@@ -212,12 +212,26 @@ const readers = ['componenttext.js', 'dialogs.js', 'victorynotice.js', 'creditsr
 for (const [, text] of docs.FONT_TAGS) for (const tag of quoted(text)) if (/_/.test(tag)) assert(readers.includes(`'${tag.slice(1, -1)}'`), tag);
 assert(readers.includes("'Fonts'"));
 assert(page('fonts.js').includes('includes_credit_symbol') && docs.SNIPPETS['font-credit'].code.includes('"includes_credit_symbol": true'));
-const bars = source('hud.js') + source('galactichud.js') + source('barskins.js').replaceAll('\\', '');
-for (const [path] of docs.BAR_FILES) {
-  const [folder, file] = path.split('CommandBar/<faction>/');
-  assert(bars.includes(`sub('${folder.slice('Data/'.length, -1).toUpperCase().replace('/', '')}')`), path);
-  if (file) assert(bars.includes(`loadFactionModel(`) && bars.includes(`'${file.replace('.alo', '').toUpperCase()}'`), path);
-}
+const { parseCommandBars } = await import('../public/js/game/barskins.js');
+const tagOf = ([code]) => code.match(/^<(\w+)/)[1];
+const barTags = docs.BAR_TAGS.map(tagOf);
+same(barTags, [...found(source('barskins.js'), /tag: '(\w+)'/g), ...found(source('barskins.js'), /\bnode\s*\.all\('(\w+)'\)/g)], 'the tags of a command bar');
+const [criminals] = parseCommandBars(docs.SNIPPETS['bar-xml'].code, 'the example');
+assert.deepEqual(criminals.factions, ['HUTTS', 'BLACK_SUN', 'PYKES']);
+assert.deepEqual([...criminals.models.values()], ['hutt_tactical_controls.alo', 'hutt_galactic_controls.alo']);
+assert.deepEqual(criminals.components.map(component => component.attrs.Name), ['b_option_t']);
+const [chiss] = parseCommandBars(docs.SNIPPETS['bar-art'].code, 'the example');
+// every file the two examples name is in the mod, and every file of the mod is used
+const barFolder = docs.SNIPPETS['bar-files'].code;
+const modFiles = found(barFolder, /([\w.]+\.\w+)$/gm);
+const listedFiles = found(docs.SNIPPETS['bar-list'].code, /<File>([^<]+)</g);
+same(listedFiles, ['bar-xml', 'bar-art'].map(name => docs.SNIPPETS[name].file), 'the listed files');
+same(
+  modFiles,
+  ['CommandBarFiles.xml', ...listedFiles, 'hutt_button_options.tga', ...[criminals, chiss].flatMap(bar => [...bar.models.values(), ...bar.files.values()])],
+  'the files of the example'
+);
+assert(docs.SNIPPETS['bar-xml'].code.includes('hutt_button_options.tga'));
 
 // ---- the examples ----
 const example = file => here('../public/example-mods/' + file);

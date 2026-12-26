@@ -1662,12 +1662,13 @@ export const FONT_TAGS = [
   ['GameConstants.xml', '`<Text_Button_Default_Font_Name>` for buttons without a font, `<Win_Lose_Message_Font>`, `<Credits_Font>`, `<Game_Play_UI_Countdown_Font_Name>` for countdowns and `<Bink_Player_Caption_Font_Name>` for subtitles.']
 ];
 
-export const BAR_FILES = [
-  ['Data/Art/Textures/CommandBar/<faction>/', 'Textures (`.dds`, `.tga` or `.png`) that replace the ones with the same name.'],
-  ['Data/Art/Models/CommandBar/<faction>/i_tactical_controls.alo', 'The bar in battles, in space and on land.'],
-  ['Data/Art/Models/CommandBar/<faction>/i_galactic_controls.alo', 'The bar on the galaxy map.'],
-  ['Data/Art/Models/CommandBar/<faction>/i_main_reinforce.alo', 'The reinforcements panel in battles.'],
-  ['Data/XML/CommandBar/<faction>/', 'XML files with parts that replace the ones with the same name. They can have any name.']
+export const BAR_TAGS = [
+  ['<Faction>', 'The faction the bar is for, or a list of them with commas or spaces between. The names are the ones in the `<Faction Name="...">` of your factions XML.'],
+  ['<Tactical_Model_Name>', 'The control model in battles, in space and on land. Without it the bar keeps `i_tactical_controls.alo`.'],
+  ['<Galactic_Model_Name>', 'The control model on the galaxy map. Without it the bar keeps `i_galactic_controls.alo`.'],
+  ['<Reinforcements_Model_Name>', 'The model of the reinforcements panel in battles. Without it the bar keeps `i_main_reinforce.alo`.'],
+  ['<Texture Name="...">', 'Shows another texture in place of the one in `Name`, everywhere on this bar. One tag for each texture.'],
+  ['<CommandBarComponent Name="...">', 'A part of the bar, written as in `CommandBarComponents.xml`. It takes the place of the part with the same name.']
 ];
 
 export const BAR_SHAPES = [
@@ -1804,38 +1805,76 @@ export const SNIPPETS = {
 }`
   },
   'bar-files': {
-    title: 'A command bar for the faction Hutts',
+    title: 'A mod with two command bars',
     plain: true,
     code: `Data/
 	Art/
-		Models/CommandBar/Hutts/
-			i_tactical_controls.alo
-			i_galactic_controls.alo
-		Textures/CommandBar/Hutts/
-			i_galactic_dashboard_skirmish_under.dds
-			i_galactic_dashboard_wide_under.dds
+		Models/
+			hutt_tactical_controls.alo
+			hutt_galactic_controls.alo
+		Textures/
+			hutt_dashboard_skirmish.dds
+			hutt_dashboard_wide.dds
 			hutt_button_options.tga
-	XML/CommandBar/Hutts/
-		Hutt_Command_Bar.xml`
+			chiss_dashboard_skirmish.dds
+			chiss_dashboard_wide.dds
+	XML/
+		CommandBarFiles.xml
+		Command_Bars_Criminals.xml
+		Command_Bars_Chiss.xml`
+  },
+  'bar-list': {
+    title: 'Data/XML/CommandBarFiles.xml',
+    file: 'CommandBarFiles.xml',
+    code: `<?xml version="1.0"?>
+<CommandBar_Files>
+	<File>Command_Bars_Criminals.xml</File>
+	<File>Command_Bars_Chiss.xml</File>
+</CommandBar_Files>`
   },
   'bar-xml': {
-    title: 'Data/XML/CommandBar/Hutts/Hutt_Command_Bar.xml',
-    file: 'Hutt_Command_Bar.xml',
+    title: 'Data/XML/Command_Bars_Criminals.xml',
+    file: 'Command_Bars_Criminals.xml',
     code: `<?xml version="1.0"?>
-<CommandBarComponents>
-	<CommandBarComponent Name="b_option_t">
-		<Type>TextButton</Type>
-		<Icon_Texture_Name>hutt_button_options.tga</Icon_Texture_Name>
-		<Mouse_Over_Texture_Name>i_button_command_bar_options_over.tga</Mouse_Over_Texture_Name>
-		<Selected_Texture_Name>i_button_command_bar_options_press.tga</Selected_Texture_Name>
-		<Disabled_Texture_Name>i_button_command_bar_options_disabled.tga</Disabled_Texture_Name>
-		<Tooltip_Text>TEXT_BUTTON_MAIN_MENU</Tooltip_Text>
-		<Mouse_Over_SFX>GUI_Highlight_Mouse_Over</Mouse_Over_SFX>
-		<Click_SFX>GUI_Button_Press_2_SFX</Click_SFX>
-		<Selected_Alpha>True</Selected_Alpha>
-		<Click_Shift>True</Click_Shift>
-	</CommandBarComponent>
-</CommandBarComponents>`
+<CommandBars>
+	<CommandBar Name="Hutt_Command_Bar">
+		<Faction>Hutts, Black_Sun, Pykes</Faction>
+
+		<!-- a layout of its own -->
+		<Tactical_Model_Name>hutt_tactical_controls.alo</Tactical_Model_Name>
+		<Galactic_Model_Name>hutt_galactic_controls.alo</Galactic_Model_Name>
+
+		<!-- the original's texture, and the one to show in its place -->
+		<Texture Name="i_galactic_dashboard_skirmish_under.dds">hutt_dashboard_skirmish.dds</Texture>
+		<Texture Name="i_galactic_dashboard_wide_under.dds">hutt_dashboard_wide.dds</Texture>
+
+		<!-- the options button in battles -->
+		<CommandBarComponent Name="b_option_t">
+			<Type>TextButton</Type>
+			<Icon_Texture_Name>hutt_button_options.tga</Icon_Texture_Name>
+			<Mouse_Over_Texture_Name>i_button_command_bar_options_over.tga</Mouse_Over_Texture_Name>
+			<Selected_Texture_Name>i_button_command_bar_options_press.tga</Selected_Texture_Name>
+			<Disabled_Texture_Name>i_button_command_bar_options_disabled.tga</Disabled_Texture_Name>
+			<Tooltip_Text>TEXT_BUTTON_MAIN_MENU</Tooltip_Text>
+			<Mouse_Over_SFX>GUI_Highlight_Mouse_Over</Mouse_Over_SFX>
+			<Click_SFX>GUI_Button_Press_2_SFX</Click_SFX>
+			<Selected_Alpha>True</Selected_Alpha>
+			<Click_Shift>True</Click_Shift>
+		</CommandBarComponent>
+	</CommandBar>
+</CommandBars>`
+  },
+  'bar-art': {
+    title: 'Data/XML/Command_Bars_Chiss.xml',
+    file: 'Command_Bars_Chiss.xml',
+    code: `<?xml version="1.0"?>
+<CommandBars>
+	<CommandBar Name="Chiss_Command_Bar">
+		<Faction>Chiss</Faction>
+		<Texture Name="i_galactic_dashboard_skirmish_rebel.dds">chiss_dashboard_skirmish.dds</Texture>
+		<Texture Name="i_galactic_dashboard_wide_rebel.dds">chiss_dashboard_wide.dds</Texture>
+	</CommandBar>
+</CommandBars>`
   },
   'change-control': {
     title: 'Data/Scripts/Modes/Battlefront_Control.lua (a part)',

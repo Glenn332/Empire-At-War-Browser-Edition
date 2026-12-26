@@ -190,7 +190,7 @@ fill('labels', labels());
 fill('changeExample', [snippet('change-control')]);
 fill('fontFaces', [entries(docs.FONT_FACES)]);
 fill('fontTags', [entries(docs.FONT_TAGS)]);
-fill('barFiles', [entries(docs.BAR_FILES)]);
+fill('barTags', [entries(docs.BAR_TAGS)]);
 fill('barShapes', [table(['Shape', 'In battles', 'On the galaxy map'], docs.BAR_SHAPES.map(([shape, ...files]) => [shape, ...files.map(file => made('code', '', file))]))]);
 for (const place of document.querySelectorAll('[data-snippet]')) place.replaceWith(snippet(place.dataset.snippet));
 nameHeadings();

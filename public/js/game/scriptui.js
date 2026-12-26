@@ -20,9 +20,8 @@ const css = s => (s ? `url("${s}")` : 'none');
 const LOCAL_KEYS = new Set(['B_OPTION_G', 'B_DROID_HELP', 'B_STORY_ARC_G']);
 // The galaxy map's four display filters and the command bar's space and planet tabs; a mod's further B_FILTERS buttons are plain story buttons
 const VIEW_KEYS = /^(B_FILTERS[0-3]|B_SPACE_TAB|B_PLANET_TAB)$/;
-function boneButton(matrix, bone, component) {
-  const icon = iconCanvasRect(token(component, 'Icon_Texture_Name')),
-    scale = component.num('Scale', 1),
+function boneButton(matrix, bone, component, icon) {
+  const scale = component.num('Scale', 1),
     w = Math.max(1, (icon?.w || 0) * scale),
     h = Math.max(1, (icon?.h || 0) * scale),
     x = matrix[3],
@@ -91,6 +90,11 @@ export class ScriptUI {
       if (!existing.has(name) && /^(TextButton|Button)$/i.test(type || '') && !/^B_(CREATE_|FILTERS[0-3]$|SCROLL_|DIAL$)/.test(name))
         this.buildControl(this.main, name, mesh);
     }
+  }
+
+  // a texture as the command bar of the player's faction shows it
+  picture(name) {
+    return this.game.ui?.picture?.(name) || { url: iconUrl(name), rect: iconCanvasRect(name) };
   }
 
   snapshot() {
@@ -250,7 +254,7 @@ export class ScriptUI {
         const key = bone.name.toUpperCase(),
           component = this.comps.get(key);
         if (data.shell.has(key) || this.controls.has(key) || !/^(TextButton|Button)$/i.test(component?.val('Type') || '')) return;
-        this.buildControl(shell, key, boneButton(transforms[index], index, component));
+        this.buildControl(shell, key, boneButton(transforms[index], index, component, this.picture(token(component, 'Icon_Texture_Name')).rect));
       });
       shell.anim = await Promise.resolve(loadALA(animName(c.val('Model_Name'), 'IDLE'))).catch(() => null);
       this.resize();
@@ -604,16 +608,15 @@ export class ScriptUI {
       [replaced ? '' : normal, 'icon'],
       [overlay, 'overlay']
     ]) {
-      const url = iconUrl(image),
-        r = iconCanvasRect(image);
+      const { url, rect: r, ownArt } = this.picture(image);
       if (!url || !r) continue;
       const tint = kind === 'icon' ? s.tint : s.layerTint || [1, 1, 1, 1];
       const additive =
         kind === 'icon'
           ? yes(c.val('Draw_Additive'))
           : kind === 'overlay' && s.enabled && !swap && (!s.selected || !yes(c.val('Selected_Alpha')));
-      const tinted = !additive && tint.slice(0, 3).some(v => v !== 1) ? this.game.tinted(image, tint.slice(0, 3)) : null;
-      const picture = additive ? iconAdditiveUrl(image, tint) : tinted ? this.tintedUrl(tinted) : url;
+      const tinted = !additive && !ownArt && tint.slice(0, 3).some(v => v !== 1) ? this.game.tinted(image, tint.slice(0, 3)) : null;
+      const picture = additive && !ownArt ? iconAdditiveUrl(image, tint) : tinted ? this.tintedUrl(tinted) : url;
       const i = document.createElement('span');
       i.style.cssText = `position:absolute;left:${(-r.w * scale) / 2}px;top:${(-r.h * scale) / 2}px;width:${r.w * scale}px;height:${r.h * scale}px;background:${css(picture)} center / 100% 100% no-repeat`;
       i.style.opacity = String(tint[3] ?? 1);
@@ -790,8 +793,7 @@ export class ScriptUI {
     }
     f.style.cssText = `position:absolute;left:${rec.art.style.left};top:${rec.art.style.top};${pulse}`;
     const image = token(rec.c, 'Flash_Texture_Name'),
-      url = image && iconUrl(image),
-      r = url && iconCanvasRect(image),
+      { url, rect: r } = this.picture(image),
       scale = rec.c.num('Scale', 1);
     if (r) {
       const i = document.createElement('span');
