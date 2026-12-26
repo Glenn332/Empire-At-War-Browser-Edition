@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { lighting, gameEffectMaterial } from '../model.js';
 import { loadDDS, loadTexture } from '../dds.js';
-import { buildMips, mipsFit } from '../ddsmips.js';
+import { buildMips, dxt3To5, mipsFit } from '../ddsmips.js';
 import { gfx } from '../gfx.js';
 import { loadModEffect, loadGameEffect, alphaBlendedEffect, CHANGING_VALUES } from '../d3d9/material.js';
 
@@ -179,27 +179,32 @@ function doubled(src, w) {
     }
   return out;
 }
+// The compressed formats ground textures come in: the kind of DXT, and how its blocks become the DXT5 all layers share.
+const GROUND_FORMATS = new Map([
+  [THREE.RGBA_S3TC_DXT1_Format, { kind: 1, toDXT5: dxt1To5 }],
+  [THREE.RGBA_S3TC_DXT3_Format, { kind: 3, toDXT5: dxt3To5 }],
+  [THREE.RGBA_S3TC_DXT5_Format, { kind: 5, toDXT5: blocks => blocks }]
+]);
 // A compressed picture with all its smaller sizes.
 function withSizes(dds) {
-  const kind = dds.format === THREE.RGBA_S3TC_DXT1_Format ? 1 : dds.format === THREE.RGBA_S3TC_DXT5_Format ? 5 : 0;
+  const kind = GROUND_FORMATS.get(dds.format)?.kind;
   if (!kind || !mipsFit(dds.width, dds.height)) return dds;
   return { ...dds, mipmaps: [dds.mipmaps[0], ...buildMips(dds.mipmaps[0].data, dds.width, dds.height, kind)] };
 }
-function layerChain(dds, flat) {
+// One layer of the ground's texture array, every size from TILE down: the picture `dds`, or plain `flat` without one.
+export function layerChain(dds, flat) {
   const levels = Math.log2(TILE) + 1;
   let chain = null,
     w = 0;
   // (one without smaller sizes gets them, or the ground would be plain grey a little way off)
   if (dds && dds.compressed && dds.mipmaps.length === 1 && dds.width > 4) dds = withSizes(dds);
-  const dxt1 = dds && dds.format === THREE.RGBA_S3TC_DXT1_Format,
-    dxt5 = dds && dds.format === THREE.RGBA_S3TC_DXT5_Format;
-  if (dds && dds.compressed && dds.width === dds.height && (dds.width & (dds.width - 1)) === 0 && (dxt1 || dxt5)) {
-    chain = dds.mipmaps.map(m => (dxt1 ? dxt1To5(m.data) : m.data));
-    w = dds.width;
-    while (w > TILE && chain.length > 1) {
-      chain.shift();
-      w >>= 1;
-    }
+  const format = dds && dds.compressed ? GROUND_FORMATS.get(dds.format) : null;
+  if (format && dds.width === dds.height && (dds.width & (dds.width - 1)) === 0) {
+    // (sizes above TILE go before their blocks are converted)
+    const larger = Math.max(0, Math.log2(dds.width / TILE)),
+      sizes = dds.mipmaps.slice(Math.min(larger, dds.mipmaps.length - 1));
+    chain = sizes.map(size => format.toDXT5(size.data));
+    w = sizes[0].width;
     while (w < TILE) {
       chain.unshift(doubled(chain[0], w));
       w *= 2;
