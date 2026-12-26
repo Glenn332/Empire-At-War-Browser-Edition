@@ -10,33 +10,34 @@ export function mipsFit(width, height) {
   return true;
 }
 
-export function buildMips(src, width, height, kind) {
-  let rgba = decodeDXT(src, width, height, kind),
-    w = width,
-    h = height;
-  const out = [];
-  while (w > 1 || h > 1) {
-    const nw = Math.max(1, w >> 1),
-      nh = Math.max(1, h >> 1),
-      next = new Uint8Array(nw * nh * 4);
-    for (let y = 0; y < nh; y++) {
-      const y0 = Math.min(h - 1, y * 2),
-        y1 = Math.min(h - 1, y * 2 + 1);
-      for (let x = 0; x < nw; x++) {
-        const x0 = Math.min(w - 1, x * 2),
-          x1 = Math.min(w - 1, x * 2 + 1);
-        const a = (y0 * w + x0) * 4,
-          b = (y0 * w + x1) * 4,
-          c = (y1 * w + x0) * 4,
-          d = (y1 * w + x1) * 4,
-          o = (y * nw + x) * 4;
-        for (let i = 0; i < 4; i++) next[o + i] = (rgba[a + i] + rgba[b + i] + rgba[c + i] + rgba[d + i] + 2) >> 2;
-      }
+// A picture at half its size, each pixel the mean of the four it stands for.
+export function halved({ data, width, height }) {
+  const smallWidth = Math.max(1, width >> 1),
+    smallHeight = Math.max(1, height >> 1),
+    small = new Uint8Array(smallWidth * smallHeight * 4);
+  for (let y = 0; y < smallHeight; y++) {
+    const y0 = Math.min(height - 1, y * 2),
+      y1 = Math.min(height - 1, y * 2 + 1);
+    for (let x = 0; x < smallWidth; x++) {
+      const x0 = Math.min(width - 1, x * 2),
+        x1 = Math.min(width - 1, x * 2 + 1);
+      const a = (y0 * width + x0) * 4,
+        b = (y0 * width + x1) * 4,
+        c = (y1 * width + x0) * 4,
+        d = (y1 * width + x1) * 4,
+        o = (y * smallWidth + x) * 4;
+      for (let i = 0; i < 4; i++) small[o + i] = (data[a + i] + data[b + i] + data[c + i] + data[d + i] + 2) >> 2;
     }
-    rgba = next;
-    w = nw;
-    h = nh;
-    out.push({ data: encodeDXT(rgba, w, h, kind), width: w, height: h });
+  }
+  return { data: small, width: smallWidth, height: smallHeight };
+}
+
+export function buildMips(src, width, height, kind) {
+  let picture = { data: decodeDXT(src, width, height, kind), width, height };
+  const out = [];
+  while (picture.width > 1 || picture.height > 1) {
+    picture = halved(picture);
+    out.push({ data: encodeDXT(picture.data, picture.width, picture.height, kind), width: picture.width, height: picture.height });
   }
   return out;
 }

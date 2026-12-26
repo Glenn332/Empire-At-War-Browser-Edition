@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { lighting, gameEffectMaterial } from '../model.js';
 import { loadDDS, loadTexture } from '../dds.js';
-import { buildMips, dxt3To5, mipsFit } from '../ddsmips.js';
+import { buildMips, dxt3To5, encodeDXT, halved, mipsFit } from '../ddsmips.js';
 import { gfx } from '../gfx.js';
 import { loadModEffect, loadGameEffect, alphaBlendedEffect, CHANGING_VALUES } from '../d3d9/material.js';
 
@@ -191,25 +191,58 @@ function withSizes(dds) {
   if (!kind || !mipsFit(dds.width, dds.height)) return dds;
   return { ...dds, mipmaps: [dds.mipmaps[0], ...buildMips(dds.mipmaps[0].data, dds.width, dds.height, kind)] };
 }
+const isSquarePowerOfTwo = ({ width, height }) => width === height && (width & (width - 1)) === 0;
+// The sizes of a compressed picture from TILE down as DXT5 blocks, or null when its format cannot be converted.
+function compressedSizes(dds) {
+  // (one without smaller sizes gets them, or the ground would be plain grey a little way off)
+  if (dds.mipmaps.length === 1 && dds.width > 4) dds = withSizes(dds);
+  const format = GROUND_FORMATS.get(dds.format);
+  if (!format) return null;
+  // (sizes above TILE go before their blocks are converted)
+  const larger = Math.max(0, Math.log2(dds.width / TILE)),
+    sizes = dds.mipmaps.slice(Math.min(larger, dds.mipmaps.length - 1));
+  return sizes.map(({ data, width }) => ({ data: format.toDXT5(data), width }));
+}
+// A square picture at twice its size, every pixel four times.
+function enlarged({ data, width }) {
+  const size = width * 2,
+    out = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const from = ((y >> 1) * width + (x >> 1)) * 4,
+        to = (y * size + x) * 4;
+      for (let i = 0; i < 4; i++) out[to + i] = data[from + i];
+    }
+  return { data: out, width: size, height: size };
+}
+// The same for an uncompressed picture: the sizes in its file, and halved ones where it has none.
+function uncompressedSizes({ mipmaps }) {
+  let size = mipmaps.find(({ width }) => width <= TILE) ?? mipmaps[mipmaps.length - 1];
+  while (size.width > TILE) size = halved(size);
+  const sizes = [size];
+  // (a small one is enlarged before it is compressed: fewer colours to a block, so its bumps lose half as much)
+  while (sizes[0].width < TILE) sizes.unshift(enlarged(sizes[0]));
+  while (size.width > 1) {
+    const next = size.width >> 1;
+    size = mipmaps.find(({ width }) => width === next) ?? halved(size);
+    sizes.push(size);
+  }
+  return sizes.map(({ data, width, height }) => ({ data: encodeDXT(data, width, height, 5), width }));
+}
 // One layer of the ground's texture array, every size from TILE down: the picture `dds`, or plain `flat` without one.
 export function layerChain(dds, flat) {
   const levels = Math.log2(TILE) + 1;
-  let chain = null,
-    w = 0;
-  // (one without smaller sizes gets them, or the ground would be plain grey a little way off)
-  if (dds && dds.compressed && dds.mipmaps.length === 1 && dds.width > 4) dds = withSizes(dds);
-  const format = dds && dds.compressed ? GROUND_FORMATS.get(dds.format) : null;
-  if (format && dds.width === dds.height && (dds.width & (dds.width - 1)) === 0) {
-    // (sizes above TILE go before their blocks are converted)
-    const larger = Math.max(0, Math.log2(dds.width / TILE)),
-      sizes = dds.mipmaps.slice(Math.min(larger, dds.mipmaps.length - 1));
-    chain = sizes.map(size => format.toDXT5(size.data));
-    w = sizes[0].width;
-    while (w < TILE) {
-      chain.unshift(doubled(chain[0], w));
-      w *= 2;
+  let chain = null;
+  const usable = dds && dds.mipmaps.length > 0 && isSquarePowerOfTwo(dds),
+    sizes = usable ? (dds.compressed ? compressedSizes(dds) : uncompressedSizes(dds)) : null;
+  if (sizes) {
+    chain = sizes.map(({ data }) => data);
+    let width = sizes[0].width;
+    while (width < TILE) {
+      chain.unshift(doubled(chain[0], width));
+      width *= 2;
     }
-    if (w !== TILE) chain = null;
+    if (width !== TILE) chain = null;
   }
   if (!chain) return Array.from({ length: levels }, (_, k) => flatBlocks(TILE >> k, flat));
   for (let k = chain.length; k < levels; k++) chain.push(flatBlocks(TILE >> k, flat));
