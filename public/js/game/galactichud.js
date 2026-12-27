@@ -21,6 +21,16 @@ import {
 const css = url => (url ? `url("${url}")` : 'none');
 const label = t => db.t(t.str('Text_ID')) || t.name;
 const truth = value => /^(true|yes|1)$/i.test(value || '');
+// The picture and offset tags of a build tab for each of its states. As in the original game a tab with Swap_Texture shows
+// only the picture of the state it is in, and nothing when it has none: the pictures of the base game show both tabs at
+// once, so the closed tab draws the pair and the open one, without a Selected_Texture_Name, stays out of its way.
+const TAB_PICTURES = {
+  normal: ['Icon_Texture_Name', 'Icon_Offset'],
+  over: ['Mouse_Over_Texture_Name', 'Mouse_Over_Offset'],
+  selected: ['Selected_Texture_Name', ''],
+  disabled: ['Disabled_Texture_Name', 'Disabled_Offset']
+};
+
 const rounded = n => Math.sign(n) * Math.floor(Math.abs(n) + 0.5);
 
 // The ten cycle pips (balance_pip): their art, the step between them and the flash on the newest one. The engine lays the
@@ -429,21 +439,12 @@ export class GalacticBar extends CommandBar {
         c = this.comp(name),
         m = this.shell.get(name.toUpperCase());
       const state = this.tabDisabled(kind) ? 'disabled' : kind === this.tab ? 'selected' : this.tabHover === kind ? 'over' : 'normal';
-      // a tab without a picture of its own for a state keeps its usual one
-      const prop =
-        state === 'disabled' && c?.val('Disabled_Texture_Name')
-          ? 'Disabled_Texture_Name'
-          : state === 'selected' && c?.val('Selected_Texture_Name')?.trim()
-          ? 'Selected_Texture_Name'
-          : state === 'over' && c?.val('Mouse_Over_Texture_Name')
-            ? 'Mouse_Over_Texture_Name'
-            : 'Icon_Texture_Name';
-      const texture = c?.val(prop).trim().split(/\s+/)[0],
+      const [textureTag, offsetTag] = TAB_PICTURES[state];
+      const texture = (c?.val(textureTag) || '').trim().split(/\s+/)[0],
         { url, rect: r } = this.picture(texture);
       img.hidden = !r || !m || !truth(c?.val('Swap_Texture'));
       if (img.hidden) continue;
-      const offsetTag = { Mouse_Over_Texture_Name: 'Mouse_Over_Offset', Disabled_Texture_Name: 'Disabled_Offset' }[prop] || 'Icon_Offset';
-      const off = (c.val(offsetTag) || '0 0').split(/[\s,]+/).map(Number),
+      const off = ((offsetTag && c.val(offsetTag)) || '0 0').split(/[\s,]+/).map(Number),
         scale = c.num('Scale', 1);
       const place = {
         left: m.origin.x + (off[0] || 0) - (r.w * scale) / 2 + 'px',
