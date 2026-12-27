@@ -151,7 +151,7 @@ import { restoreWindowSize } from './windowsize.js';
 import { EXTRA_FX_TIP, extraFxSetting, setExtraFx } from './game/extrafx.js';
 import { guardNativeUI } from './nativeui.js';
 import { stepCutsceneSkip } from './game/cutsceneskip.js';
-import { ownText } from './ownlabels.js';
+import { ownLine, ownText } from './ownlabels.js';
 const AI_STEP_MS = 4,
   AI_STEP_WORK = 80;
 
@@ -299,9 +299,11 @@ function watchBoot(done) {
   done.finally(() => clearInterval(timer));
 }
 
+const clock = seconds => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+
 function progress(text, frac) {
   mark(String(text).replace(/\s*\(\d+\/\d+\)$/, ''));
-  $('loadText').textContent = text;
+  $('loadText').textContent = ownLine(text);
   if (frac !== undefined) $('loadBar').style.width = Math.round(frac * 100) + '%';
   const screen = activeLoadScreen();
   if (screen) {
@@ -2060,7 +2062,7 @@ class Game {
     if (this.observer) {
       const t = this.world.time;
       $('menuTitle').textContent = this.spectatorView ? this.spectatorView.winnerTitle(winner) : ownText('Battle over');
-      $('menuBody').innerHTML = `<p class="hint">Time ${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}</p>`;
+      $('menuBody').innerHTML = `<p class="hint">${ownText('Time {time}', { time: clock(t) })}</p>`;
       $('resumeBtn').textContent = ownText('Keep watching');
       this.spectatorView?.finished(winner);
       setTimeout(
@@ -2078,8 +2080,7 @@ class Game {
     const s = this.human.stats,
       t = this.world.time;
     $('menuTitle').textContent = won ? ownText('Victory') : ownText('Defeat');
-    $('menuBody').innerHTML = `<p class="hint">Time ${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')} ·
-      Built ${s.built} · Destroyed ${s.killed} · Lost ${s.lost}</p>`;
+    $('menuBody').innerHTML = `<p class="hint">${ownText('Time {time} · Built {built} · Destroyed {killed} · Lost {lost}', { time: clock(t), built: s.built, killed: s.killed, lost: s.lost })}</p>`;
     $('resumeBtn').textContent = ownText('Keep watching');
     if (!this.victoryNotified) this.tacticalVictoryNotice(winner);
     if (this.spaceShooter) {
@@ -2114,7 +2115,8 @@ class Game {
     return showSummary(this, won, this.human.team);
   }
 
-  message(text, cls = '', color = '', life = 6000) {
+  message(line, cls = '', color = '', life = 6000) {
+    const text = ownLine(line);
     const d = document.createElement('div');
     d.textContent = text;
     d.className = cls;
@@ -3010,7 +3012,7 @@ async function boot() {
           );
       if (p.human) {
         diff.className = 'pdiff';
-        diff.textContent = 'Player';
+        diff.textContent = ownText('Player');
       }
       const color = document.createElement('input');
       color.type = 'color';
@@ -3176,7 +3178,7 @@ async function boot() {
     try {
       const snap = await snapshotNow(g);
       await putSave(snap);
-      if (snap.scriptsLost) saveStatus(SCRIPTS_LOST_WARNING, 'bad');
+      if (snap.scriptsLost) saveStatus(ownText(SCRIPTS_LOST_WARNING), 'bad');
       else saveStatus(ownText('Game saved.'), 'good');
       renderSaves();
     } catch (e) {
@@ -3561,7 +3563,7 @@ async function boot() {
     const on = extraFxSetting();
     box.checked = on;
     window.extraFx = on;
-    box.parentElement.title = EXTRA_FX_TIP;
+    box.parentElement.title = EXTRA_FX_TIP();
     box.onchange = () => setExtraFx(box.checked);
   }
   {
@@ -3917,7 +3919,7 @@ async function boot() {
           off();
           clearInterval(again);
           res(m.k === 'sh-setup' ? m.setup : null);
-          if (m.k === 'refuse') showMessage(ownText('Could not join: ') + String(m.why || 'refused'));
+          if (m.k === 'refuse') showMessage(ownText('Could not join: ') + ownLine(String(m.why || 'refused')));
         }
       });
       ask();

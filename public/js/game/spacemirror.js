@@ -12,6 +12,7 @@ import { TURN } from './netgame.js';
 import { answerWorkerFile } from '../vfs.js';
 import { activeLanguage } from '../language.js';
 import { edition } from '../edition.js';
+import { ownText } from '../ownlabels.js';
 
 const battleWorker = () => new Worker(new URL('./spacebattleworker.js', import.meta.url), { type: 'module' });
 
@@ -400,7 +401,7 @@ export class SpaceMirror {
       if (!this.silent) {
         this.silent = true;
         console.error('space worker: no battle step for ' + Math.round((now - this.quietFrom) / 1000) + ' s at game time ' + this.shown);
-        g.message?.('The battle stopped responding. Please save a battle report and send it to us.', 'bad');
+        g.message?.(ownText('The battle stopped responding. Please save a battle report and send it to us.'), 'bad');
         // whether the battle thread still answers tells a thread that waits for something from one that is stuck in
         // its own work; the answer goes in the log so a bug report has it
         this.ping(3000).then(state =>
@@ -435,7 +436,7 @@ export class SpaceMirror {
       if ((g.stalled = (g.stalled || 0) + real) > 2 && !g.stallSaid) {
         g.stallSaid = true;
         const who = lock.waitingFor();
-        g.message(who.length ? `Waiting for ${who.join(', ')}…` : 'Waiting…', 'bad');
+        g.message(who.length ? ownText('Waiting for {who}…', { who: who.join(', ') }) : ownText('Waiting…'), 'bad');
       }
     } else {
       g.stalled = 0;

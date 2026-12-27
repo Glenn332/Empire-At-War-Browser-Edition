@@ -1,5 +1,6 @@
 import { OrbitMapControls } from './orbitmapcontrols.js';
 import { loadMapPreview } from '../ted.js';
+import { ownText } from '../ownlabels.js';
 
 // Planetary deployment and the in-game overview share the live map painters.
 
@@ -136,18 +137,18 @@ export class OrbitMaps {
     this.back.style.display = combined && !this.choosing ? '' : 'none';
     this.surfaceButton.disabled = !surfaceAvailable || !this.choosing;
     this.spaceButton.disabled = !this.link.ready || shooter.world.time < shooter.readyAt;
-    this.surfaceHint.textContent = !this.choosing ? 'Click a spawn point · Double-click a unit to take control'
-      : surfaceAvailable ? 'Select surface · Double-click a unit to take control' : 'No surface units available';
-    this.spaceHint.textContent = !this.link.ready ? 'Loading space battle'
-      : this.spaceButton.disabled ? 'Waiting to respawn' : 'Select space · Double-click a unit to take control';
-    if (this.choosing) shooter.sub.textContent = 'Choose a battle';
+    this.surfaceHint.textContent = !this.choosing ? ownText('Click a spawn point · Double-click a unit to take control')
+      : surfaceAvailable ? ownText('Select surface · Double-click a unit to take control') : ownText('No surface units available');
+    this.spaceHint.textContent = !this.link.ready ? ownText('Loading space battle')
+      : this.spaceButton.disabled ? ownText('Waiting to respawn') : ownText('Select space · Double-click a unit to take control');
+    if (this.choosing) shooter.sub.textContent = ownText('Choose a battle');
   }
 
   buildDeployment() {
     const shooter = this.shooter;
     this.back = document.createElement('button');
     this.back.className = 'sh-btn';
-    this.back.textContent = 'Back';
+    this.back.textContent = ownText('Back');
     this.back.onclick = () => shooter.openDeploy();
     shooter.panel.querySelector('.sh-head').prepend(this.back);
     const surface = shooter.panel.querySelector('.sh-mapbox');
@@ -160,8 +161,8 @@ export class OrbitMaps {
     this.deployCv = space.querySelector('canvas');
     this.deployLandControls = new OrbitMapControls(this, shooter.mapCv, false, true);
     this.deploySpaceControls = new OrbitMapControls(this, this.deployCv, true, true);
-    this.surfaceButton = this.battleButton(surface, this.deployLandControls, 'Surface battle');
-    this.spaceButton = this.battleButton(space, this.deploySpaceControls, 'Space battle');
+    this.surfaceButton = this.battleButton(surface, this.deployLandControls, ownText('Surface battle'));
+    this.spaceButton = this.battleButton(space, this.deploySpaceControls, ownText('Space battle'));
   }
 
   battleButton(box, controls, title) {
@@ -223,20 +224,20 @@ export class OrbitMaps {
     };
     this.bigCv = document.createElement('canvas');
     this.bigCv.width = this.bigCv.height = 760;
-    this.surfaceTickets = addMap('Surface battle', surface);
-    this.spaceTickets = addMap('Space battle', this.bigCv);
+    this.surfaceTickets = addMap(ownText('Surface battle'), surface);
+    this.spaceTickets = addMap(ownText('Space battle'), this.bigCv);
     this.landControls = new OrbitMapControls(this, surface, false);
     this.spaceControls = new OrbitMapControls(this, this.bigCv, true);
     this.shooter.bigMap.querySelector('.sh-maphint').textContent = this.link.game.setup?.shooterNet?.spectator
-      ? 'Hover for details · M to close'
-      : 'Click or drag to select · Shift to add · Right-click to move · Double-click to take control · M to close';
+      ? ownText('Hover for details · M to close')
+      : ownText('Click or drag to select · Shift to add · Right-click to move · Double-click to take control · M to close');
   }
 
   updateTickets() {
     const campaign = this.link.fronts;
     if (campaign) {
-      this.surfaceTickets.previousElementSibling.textContent = campaign.label('Surface battle', campaign.surface);
-      this.spaceTickets.previousElementSibling.textContent = campaign.label('Space battle', campaign.space);
+      this.surfaceTickets.previousElementSibling.textContent = campaign.label(ownText('Surface battle'), campaign.surface);
+      this.spaceTickets.previousElementSibling.textContent = campaign.label(ownText('Space battle'), campaign.space);
     }
     this.shooter.drawTickets(this.surfaceTickets);
     const space = this.link.space?.spaceShooter,
@@ -244,8 +245,8 @@ export class OrbitMaps {
     if (!totals) return this.shooter.drawTickets(this.spaceTickets, []);
     const factions = space.sides();
     this.shooter.drawTickets(this.spaceTickets, [
-      { mine: true, label: factions.ours.join(' + ') || 'Allies', t: totals.ours },
-      { mine: false, label: factions.theirs.join(' + ') || 'Enemy', t: totals.theirs }
+      { mine: true, label: factions.ours.join(' + ') || ownText('Allies'), t: totals.ours },
+      { mine: false, label: factions.theirs.join(' + ') || ownText('Enemy'), t: totals.theirs }
     ]);
   }
 
@@ -262,7 +263,7 @@ export class OrbitMaps {
       x.fillStyle = 'rgba(225,234,244,0.62)';
       x.font = `600 ${Math.round(cv.width / 30)}px Bahnschrift, "Segoe UI", system-ui, sans-serif`;
       x.textAlign = 'center';
-      x.fillText(L.failed ? 'THE SPACE BATTLE DID NOT LOAD' : 'THE SPACE BATTLE IS LOADING', cv.width / 2, cv.height / 2);
+      x.fillText(L.failed ? ownText('THE SPACE BATTLE DID NOT LOAD') : ownText('THE SPACE BATTLE IS LOADING'), cv.width / 2, cv.height / 2);
       return;
     }
     draw(L.space.spaceShooter, cv, controls);

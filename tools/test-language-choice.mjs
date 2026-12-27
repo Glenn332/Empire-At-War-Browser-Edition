@@ -22,7 +22,7 @@ async function openPage({ game, mod = {}, stored = null, query = '', pick = null
     const url = new URL(String(input), 'http://test/');
     if (url.pathname === '/api/find') {
       const names = Object.keys({ ...game, ...mod }).map(name => `DATA\\TEXT\\MASTERTEXTFILE_${name}.DAT`);
-      return new Response(JSON.stringify(names));
+      return new Response(JSON.stringify(names.filter(name => new RegExp(url.searchParams.get('q'), 'i').test(name))));
     }
     if (url.pathname.endsWith('GameConstants.xml')) return new Response('<Root><GameConstants/></Root>');
     const name = /MasterTextFile_(\w+)\.dat$/.exec(url.pathname)?.[1],

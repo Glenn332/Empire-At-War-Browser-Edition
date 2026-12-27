@@ -154,7 +154,7 @@ assert.notEqual(C.contentHash('1', '2x'), C.contentHash('12', 'x'), 'the pair is
   assert.match(lines[0], /FoC \+ mods \(4\)/);
   assert.match(lines[0], /you can join/);
   assert.ok(lines.some(x => /workshop 1125571106/.test(x)));
-  assert.ok(lines.some(x => /2 local mods \(names not shared/.test(x)));
+  assert.ok(lines.some(x => /Local mods: 2 \(names not shared/.test(x)));
   assert.ok(!lines.join('\n').includes('secret'));
   assert.match(C.describeListing({ version: 'v', mod: 'm' }).label, /unknown/, 'an old host without content is still listed');
 }

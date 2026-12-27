@@ -1,12 +1,13 @@
 import { lighting, boltLights } from '../model.js';
 import { lensMaterial } from './lens.js';
+import { ownText } from '../ownlabels.js';
 
 export const GRADE = { bloom: 0.4, cutoff: 0.96, sun: 0.12, sat: 1.08, contrast: 1.06, vignette: 0.22 };
 export const BOLT = { slots: 16 };
 
-export const EXTRA_FX_NAME = 'Cinematic Lighting';
-export const EXTRA_FX_TIP =
-  'Lighting effects for space and land battles: laser bolts and beams light up the ships, units and ground they fly past, rocket and bomb blasts flash on land, land battles get a soft glow, and both get a light colour grade. Turn it off for the look of the original game.';
+export const EXTRA_FX_NAME = () => ownText('Cinematic Lighting');
+export const EXTRA_FX_TIP = () =>
+  ownText('Lighting effects for space and land battles: laser bolts and beams light up the ships, units and ground they fly past, rocket and bomb blasts flash on land, land battles get a soft glow, and both get a light colour grade. Turn it off for the look of the original game.');
 
 export function extraFxSetting() {
   try {

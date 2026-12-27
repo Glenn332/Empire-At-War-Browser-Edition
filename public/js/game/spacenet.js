@@ -25,6 +25,7 @@ import { refusalText } from './battlefrontresolve.js';
 import { CraftDesk, CraftSales } from './craftsales.js';
 import { Hangar, Walker, crewOf } from './hangar.js';
 import { HotJoin, battlefrontBinding, leaveWithBattle, connectDropIn } from './hotjoin.js';
+import { ownText } from '../ownlabels.js';
 
 const SS = SpaceShooter.prototype;
 
@@ -179,7 +180,7 @@ export class SpaceNet extends PilotHost {
       this.listen('message', (from, message) => { if (!this.battle.receive(from, message) && !share.receive(from, message)) this.clientMessage(message); });
       this.listen('closed', () => {
         const g = this.game;
-        g.spaceShooter?.announce('The host left the game', 'bad');
+        g.spaceShooter?.announce(ownText('The host left the game'), 'bad');
         setTimeout(() => {
           if (!g.over) g.gameOver(null);
         }, 3000);

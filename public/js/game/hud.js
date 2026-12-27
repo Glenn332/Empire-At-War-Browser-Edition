@@ -25,6 +25,7 @@ import { withKey, keysOf, keyName, onBindingsChange, tacticalKeys } from './keyb
 import { TooltipGate } from './tooltipgate.js';
 import { offerReserve } from './reservechoice.js';
 import { loadBarSkins, textureKey, componentTextures, prepareBar, faceplateMeshes, faceplateTexture } from './barskins.js';
+import { ownLine, ownText } from '../ownlabels.js';
 
 const BAR_H = 330,
   BAR_W = 1080;
@@ -880,7 +881,7 @@ export class CommandBar {
     const kinds = this.abilityKinds();
     for (const r of this.abilityButtons || []) {
       const n = kinds.indexOf(r.def.kind) + 1;
-      r.hint = (n && n <= 5 ? withKey(r.def.label, 'ABILITY_' + n) : r.def.label) + r.rest;
+      r.hint = (n && n <= 5 ? withKey(ownText(r.def.label), 'ABILITY_' + n) : ownText(r.def.label)) + r.rest;
       r.b.setAttribute('aria-label', r.hint);
       keyBadge(r.b, n && n <= 5 ? 'ABILITY_' + n : null);
     }
@@ -1345,14 +1346,14 @@ export class CommandBar {
                 .split(/\s+/)
                 .filter(Boolean)[swi]
             : '') || ''
-        ) || 'Planetary weapon',
+        ) || ownText('Planetary weapon'),
       onClick: () => {
         const sp = this.weaponOf();
         if (!sp) return;
         const x = sp.weapon;
-        const why = sp.charge < 1 ? 'Not ready' : x && !x.enabled() ? 'Purchase a special weapon upgrade' : null;
+        const why = sp.charge < 1 ? ownText('Not ready') : x && !x.enabled() ? ownText('Purchase a special weapon upgrade') : null;
         if (why) {
-          if (x && x.charge < 0.99) x.announce('Charging');
+          if (x && x.charge < 0.99) x.announce(ownText('Charging'));
           game.message(why, 'bad');
           return;
         }
@@ -1372,7 +1373,7 @@ export class CommandBar {
     }
     this.superLaser = game.world.tacticalSuperweapons ? new SuperLaserSwitch(this, ui, game) : null;
     this.bPing = this.button('b_special_weapon2', {
-      title: () => db.t('TEXT_PLACE_BEACON') || 'Place beacon',
+      title: () => db.t('TEXT_PLACE_BEACON') || ownText('Place beacon'),
       onClick: () => {
         if (this.bPing.classList.contains('dis')) return;
         ui.arm(ui.armed === 'beacon' ? null : 'beacon');
@@ -1387,7 +1388,7 @@ export class CommandBar {
         if (this.reinforceOpen) game.audio.play(p.faction.str('Reinforcements_Selection_SFXEvent'));
         this.refresh();
       },
-      title: () => db.t('TEXT_TOOLTIP_REINFORCEMENTS') || 'Reinforcements'
+      title: () => db.t('TEXT_TOOLTIP_REINFORCEMENTS') || ownText('Reinforcements')
     });
     this.bReinforce.style.setProperty('--flash', css(this.tex('b_reinforcement', 'Flash_Texture_Name')));
     // The flash texture outlines the button's square backing; a button drawn without one (a round mod icon) blinks its icon.
@@ -1399,12 +1400,12 @@ export class CommandBar {
     this.bOptions = this.button('b_option_t', { onClick: () => game.toggleMenu() });
 
     const orders = [
-      ['c_button00', 'attack', 'Attack', 'ATTACK'],
-      ['c_button01', 'attackmove', 'Attack move', 'ATTACK_MOVE'],
-      ['c_button02', 'move', 'Move', 'MOVE'],
-      ['c_button03', 'waypoint', 'Set waypoint', 'WAYPOINT'],
-      ['c_button04', 'stop', 'Stop', 'STOP'],
-      ['c_button05', 'guard', 'Guard', 'GUARD']
+      ['c_button00', 'attack', ownText('Attack'), 'ATTACK'],
+      ['c_button01', 'attackmove', ownText('Attack move'), 'ATTACK_MOVE'],
+      ['c_button02', 'move', ownText('Move'), 'MOVE'],
+      ['c_button03', 'waypoint', ownText('Set waypoint'), 'WAYPOINT'],
+      ['c_button04', 'stop', ownText('Stop'), 'STOP'],
+      ['c_button05', 'guard', ownText('Guard'), 'GUARD']
     ];
     this.orderButtons = orders.map(([name, mode]) => {
       const b = this.button(name, {
@@ -1417,12 +1418,12 @@ export class CommandBar {
       return b;
     });
     const keyTips = () => {
-      this.bPause.title = withKey(this.bPause._tip() || 'Pause', 'PAUSE');
+      this.bPause.title = withKey(this.bPause._tip() || ownText('Pause'), 'PAUSE');
       const up = keysOf('SPEED_UP')[0],
         down = keysOf('SPEED_DOWN')[0];
-      this.bFast.title = (this.bFast._tip() || 'Fast forward') + (up || down ? ` [${[up, down].filter(Boolean).map(keyName).join(' / ')}]` : '');
-      this.bCamera.title = withKey(this.bCamera._tip() || 'Cinematic camera', 'BATTLE_CAM');
-      this.bOptions.title = `${this.bOptions._tip() || 'Menu'} [Esc]`;
+      this.bFast.title = (this.bFast._tip() || ownText('Fast forward')) + (up || down ? ` [${[up, down].filter(Boolean).map(keyName).join(' / ')}]` : '');
+      this.bCamera.title = withKey(this.bCamera._tip() || ownText('Cinematic camera'), 'BATTLE_CAM');
+      this.bOptions.title = ownText('{_tip} [Esc]', { _tip: this.bOptions._tip() || 'Menu' });
       for (const [b, id] of [
         [this.bPause, 'PAUSE'],
         [this.bFast, 'SPEED_UP'],
@@ -1728,8 +1729,8 @@ export class CommandBar {
         f.appendChild(i);
       }
     };
-    fill('.good', db.t('TEXT_GOOD_AGAINST') || 'Strong Against :', good);
-    fill('.bad', db.t('TEXT_VULNERABLE_TO') || db.t('TEXT_WEAK_AGAINST') || 'Weak Against :', bad);
+    fill('.good', db.t('TEXT_GOOD_AGAINST') || ownText('Strong Against :'), good);
+    fill('.bad', db.t('TEXT_VULNERABLE_TO') || db.t('TEXT_WEAK_AGAINST') || ownText('Weak Against :'), bad);
     if (!good.length && !bad.length) q('.eagainst').style.display = 'none';
     if (builder) this.infoWhy(type, builder);
     box.classList.remove('hidden');
@@ -1829,9 +1830,9 @@ export class CommandBar {
     const q = sel => box.querySelector(sel);
     q('.etop').style.backgroundImage = css(iconUrl('e_topbar2.tga'));
     q('.eicon').style.backgroundImage = css(abilityIcon(def.kind, def.icon));
-    q('.etop b').textContent = def.label;
+    q('.etop b').textContent = ownText(def.label);
     q('.ebody').style.backgroundImage = css(iconUrl('e_background.tga'));
-    q('.eclass span').textContent = rec.hint.slice(def.label.length).replace(/^\s*/, '');
+    q('.eclass span').textContent = rec.hint.slice(ownText(def.label).length).replace(/^\s*/, '');
     q('.eline').style.backgroundImage = css(iconUrl('e_line.tga'));
     q('.etext').textContent = def.description || '';
     box.classList.remove('hidden');
@@ -1847,7 +1848,7 @@ export class CommandBar {
   }
 
   infoWhy(type, builder) {
-    const why = this.world.cantBuild(builder, type, this.player);
+    const why = ownLine(this.world.cantBuild(builder, type, this.player));
     const w = this.info.querySelector('.ewhy');
     if (w && w.textContent !== (why || '')) {
       w.textContent = why || '';
@@ -2068,7 +2069,7 @@ export class CommandBar {
     const shown =
       (p.techLevel ?? (lv ? +lv[1] : 1)) + (game.setup?.campaign ? p.faction?.num('Displayed_Tech_Level_Adjustment', 0) || 0 : 0);
     this.setReadout(this.tPlanet, 'Text_Planet_tactical', battlePlanetName(game));
-    this.setReadout(this.tTech, 'Text_Tactical_Tech', this.techReadoutShown() ? `${db.t('TEXT_TECH') || 'Tech:'} ${shown}` : '');
+    this.setReadout(this.tTech, 'Text_Tactical_Tech', this.techReadoutShown() ? `${db.t('TEXT_TECH') || ownText('Tech:')} ${shown}` : '');
     this.setReadout(this.tPop, 'Text_Planetary_Pop', `${p.pop}/${p.popCap}`);
     this.bPause.classList.toggle('sel', game.paused);
     this.bFast.classList.toggle('sel', game.speed > 1);
@@ -2204,8 +2205,8 @@ export class CommandBar {
               def,
               units: unitsWith(units, def.kind),
               rest:
-                (def.target === 'unit' ? ' — then click an enemy' : def.target === 'point' ? ' — then click a location' : '') +
-                (def.autofire ? ' · right-click: auto-fire' : '')
+                (def.target === 'unit' ? ownText(' — then click an enemy') : def.target === 'point' ? ownText(' — then click a location') : '') +
+                (def.autofire ? ownText(' · right-click: auto-fire') : '')
             };
             b.onclick = () => {
               this.game.audio.play('GUI_Button_Press_2_SFX');
@@ -2330,7 +2331,7 @@ export class CommandBar {
       const first = x.u.buildQueues.get(x.name)[0] === x.it;
       q.querySelector('.prog').style.height = 100 * (x.it.left / x.it.total) + '%';
       q.lastChild.textContent = first ? Math.round(100 * (1 - x.it.left / x.it.total)) + '%' : '';
-      q.setAttribute('aria-label', (db.t(x.it.type.str('Text_ID')) || x.it.type.name) + ' — click to cancel');
+      q.setAttribute('aria-label', (db.t(x.it.type.str('Text_ID')) || x.it.type.name) + ownText(' — click to cancel'));
       if (this.queueHovered === i && this.tipTarget?.id !== 'queue' + i + '|' + x.it.type.name) this.queueHover(i, true);
     });
   }

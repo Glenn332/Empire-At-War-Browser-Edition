@@ -16,6 +16,10 @@
       "Data/Scripts/Modes/Battlefront_Space.lua",
       "Data/Scripts/Modes/Battlefront_Squads.lua",
       "Data/Scripts/Modes/Battlefront_Units.lua",
+      "Data/XML/Labels/FRENCH/Battlefront.xml",
+      "Data/XML/Labels/GERMAN/Battlefront.xml",
+      "Data/XML/Labels/ITALIAN/Battlefront.xml",
+      "Data/XML/Labels/SPANISH/Battlefront.xml",
       "Data/XML/Modes/Battlefront.xml",
       "modinfo.json"
     ]
@@ -31,6 +35,10 @@
       "Data/Scripts/Modes/Planetary.lua",
       "Data/Scripts/Modes/Planetary_Conquest.lua",
       "Data/Scripts/Modes/Planetary_Skirmish.lua",
+      "Data/XML/Labels/FRENCH/Planetary.xml",
+      "Data/XML/Labels/GERMAN/Planetary.xml",
+      "Data/XML/Labels/ITALIAN/Planetary.xml",
+      "Data/XML/Labels/SPANISH/Planetary.xml",
       "Data/XML/Modes/Planetary.xml",
       "modinfo.json"
     ]
@@ -49,6 +57,10 @@
       "Data/Scripts/Modes/Sandbox_Stats.lua",
       "Data/Scripts/Modes/Sandbox_Teams.lua",
       "Data/Scripts/Modes/Sandbox_Units.lua",
+      "Data/XML/Labels/FRENCH/Sandbox.xml",
+      "Data/XML/Labels/GERMAN/Sandbox.xml",
+      "Data/XML/Labels/ITALIAN/Sandbox.xml",
+      "Data/XML/Labels/SPANISH/Sandbox.xml",
       "Data/XML/Modes/Sandbox.xml",
       "modinfo.json"
     ]

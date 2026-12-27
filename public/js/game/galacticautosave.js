@@ -1,5 +1,6 @@
 import { db } from '../gamedata.js';
 import { snapshot, putSave, listSaves, deleteSave } from './savegame.js';
+import { ownText } from '../ownlabels.js';
 
 // Timed autosaves on the galaxy map, set in Tweaks: every window.autosaveMinutes minutes of unpaused play the game is
 // saved into one of window.autosaveKeep slots (gcauto1, gcauto2, ...). Each autosave writes the empty or oldest slot,
@@ -119,7 +120,7 @@ export class GalacticAutosave {
 // holds the save
 export function announceAutosave(game, from = null) {
   const host = from && !game.net?.host ? (game.setup?.players || []).find(p => p.human && p.peer === 0)?.name : '';
-  game.galacticLog?.message(label() + ': ' + (db.t('TEXT_SAVED_OK') || 'Game Saved') + (host ? ' (' + host + ')' : ''), {
+  game.galacticLog?.message(label() + ': ' + (db.t('TEXT_SAVED_OK') || ownText('Game Saved')) + (host ? ' (' + host + ')' : ''), {
     urgent: false,
     color: [0, 193, 91]
   });

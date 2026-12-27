@@ -1,7 +1,7 @@
 import { spaceTickets, ticketPosition } from './battlefronttickets.js';
 import { iconUrl } from '../icons.js';
 import { unitTypeOf } from './hangar.js';
-import { ownText } from '../ownlabels.js';
+import { ownLine, ownText } from '../ownlabels.js';
 
 const FONT = 'Bahnschrift, "DIN Alternate", Rajdhani, "Segoe UI", system-ui, sans-serif';
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -103,10 +103,10 @@ const tag = (cls, html = '') => {
 
 export function buildDeploy(ss) {
   const d = (ss.deploy = tag('ss-deploy hidden'));
-  d.innerHTML = `<div class="ss-frame ss-dep"><div class="ss-head"><div class="ss-title">Deploy</div><div class="ss-subt"></div></div>
+  d.innerHTML = `<div class="ss-frame ss-dep"><div class="ss-head"><div class="ss-title">${ownText('Deploy')}</div><div class="ss-subt"></div></div>
     <div class="ss-body"><div class="ss-mapbox"><canvas class="ss-map" width="440" height="440"></canvas><div class="ss-hint"></div></div>
     <div class="ss-side"><div class="ss-list"></div><div class="ss-info"></div><div class="ss-tip"></div></div></div>
-    <div class="ss-bar2"><div class="ss-keys"></div><button class="ss-btn ss-retb hidden">Retreat</button><button class="ss-btn ss-setb">Settings</button><button class="ss-btn go ss-launch" disabled>Launch</button></div></div>`;
+    <div class="ss-bar2"><div class="ss-keys"></div><button class="ss-btn ss-retb hidden">${ownText('Retreat')}</button><button class="ss-btn ss-setb">${ownText('Settings')}</button><button class="ss-btn go ss-launch" disabled>${ownText('Launch')}</button></div></div>`;
   document.body.appendChild(d);
   // Galactic conquest: the fleet can withdraw from the deploy screen, as from the battle's own command bar.
   const ret = d.querySelector('.ss-retb'),
@@ -180,7 +180,7 @@ const statsOf = e => {
 
 // A craft that can be bought (craftoffers.js): why it cannot be had now, else its price.
 const craftOf = offer => unitTypeOf(offer.type) || offer.type;
-const offerNote = (ss, offer) => ss.offers.refusal(offer) || (offer.price ? ownText('{price} points', { price: offer.price }) : ss.screens.label('Free'));
+const offerNote = (ss, offer) => ownLine(ss.offers.refusal(offer)) || (offer.price ? ownText('{price} points', { price: offer.price }) : ss.screens.label('Free'));
 
 export function refreshDeploy(ss, all) {
   const tk = ss.tickets(),
@@ -238,13 +238,13 @@ export function refreshDeploy(ss, all) {
   if (e.isHangar) {
     const types = [...new Set(e.H.slots.filter(x => x.type).map(x => x.type))],
       icon = e.type && iconUrl(e.type.str('Icon_Name'));
-    ss.infoEl.innerHTML = `${icon ? `<img src="${icon}">` : '<div class="ss-noimg"></div>'}<div style="flex:1;min-width:0"><div class="ss-iname">Hangar</div><div class="ss-irole">Pilot · ${e.ready} of ${e.H.slots.length} pads ready</div><div class="ss-tip">You start on foot at the crew door. Walk to any parked fighter or bomber and press ${ss.pad.active ? 'A' : 'E'} to take off.<br>Parked here: ${esc(types.map(t => t.name.replace(/_/g, ' ')).join(', ') || 'none')}</div></div>`;
+    ss.infoEl.innerHTML = `${icon ? `<img src="${icon}">` : '<div class="ss-noimg"></div>'}<div style="flex:1;min-width:0"><div class="ss-iname">${ownText('Hangar')}</div><div class="ss-irole">${ownText('Pilot · {ready} of {count} pads ready', { ready: e.ready, count: e.H.slots.length })}</div><div class="ss-tip">${ownText('You start on foot at the crew door. Walk to any parked fighter or bomber and press {key} to take off.', { key: ss.pad.active ? 'A' : 'E' })}<br>${ownText('Parked here:')} ${esc(types.map(t => t.name.replace(/_/g, ' ')).join(', ') || '-')}</div></div>`;
     return;
   }
   if (e.isSeat) {
     const icon = iconUrl(e.type.str('Icon_Name')),
       captain = ss.net ? ss.net.pilotName(e.ship) : null;
-    ss.infoEl.innerHTML = `${icon ? `<img src="${icon}">` : '<div class="ss-noimg"></div>'}<div style="flex:1;min-width:0"><div class="ss-iname">${esc(e.name)}</div><div class="ss-irole">Gunner · ${e.hardpoints.length} guns · ${esc(captain ? 'captain ' + captain : 'flown by the computer')}</div><div class="ss-tip">Man this battery while the ship flies. Aim with the mouse and hold the left button: every gun of the seat that can bear fires where you aim. Enter leaves the seat.</div></div>`;
+    ss.infoEl.innerHTML = `${icon ? `<img src="${icon}">` : '<div class="ss-noimg"></div>'}<div style="flex:1;min-width:0"><div class="ss-iname">${esc(e.name)}</div><div class="ss-irole">${ownText('Gunner · {count} guns', { count: e.hardpoints.length })} · ${esc(captain ? ownText('captain {captain}', { captain }) : ownText('flown by the computer'))}</div><div class="ss-tip">${ownText('Man this battery while the ship flies. Aim with the mouse and hold the left button: every gun of the seat that can bear fires where you aim. Enter leaves the seat.')}</div></div>`;
     return;
   }
   const L = leadOf(e),
@@ -257,7 +257,7 @@ export function refreshDeploy(ss, all) {
   }
   const bar = (label, v) => `<span>${label}</span><div class="ss-sb"><i style="width:${Math.round(clamp(v, 0.04, 1) * 100)}%"></i></div>`;
   const cls = ss.groupOf(e).toLowerCase();
-  ss.infoEl.innerHTML = `${icon ? `<img src="${icon}">` : '<div class="ss-noimg"></div>'}<div style="flex:1;min-width:0"><div class="ss-iname">${esc(e.name)}</div><div class="ss-irole">${L.isFighter ? ownText('Pilot') : ownText('Captain')} · ${esc(cls)}</div><div class="ss-stats">${bar(ownText('Hull'), mine.hull / top.hull)}${bar(ownText('Shields'), mine.shield / top.shield)}${bar(ownText('Firepower'), mine.guns / top.guns)}${bar(ownText('Speed'), mine.speed / top.speed)}</div></div>`;
+  ss.infoEl.innerHTML = `${icon ? `<img src="${icon}">` : '<div class="ss-noimg"></div>'}<div style="flex:1;min-width:0"><div class="ss-iname">${esc(e.name)}</div><div class="ss-irole">${L.isFighter ? ownText('Pilot') : ownText('Captain')} · ${esc(ownText(cls))}</div><div class="ss-stats">${bar(ownText('Hull'), mine.hull / top.hull)}${bar(ownText('Shields'), mine.shield / top.shield)}${bar(ownText('Firepower'), mine.guns / top.guns)}${bar(ownText('Speed'), mine.speed / top.speed)}</div></div>`;
 }
 
 export function drawMap(ss, cv = ss.mapEl, controls) {
@@ -381,7 +381,7 @@ export function openSettings(ss) {
 
 function buildSettings(ss) {
   const E = (ss.setEl = tag('ss-set hidden'));
-  E.innerHTML = '<div class="ss-frame ss-setbox"><div class="ss-head"><div class="ss-title">Space Battlefront Settings</div></div><div class="ss-setbody"></div><div class="ss-bar2"><div class="ss-keys"></div><button class="ss-btn go">Done</button></div></div>';
+  E.innerHTML = `<div class="ss-frame ss-setbox"><div class="ss-head"><div class="ss-title">${ownText('Space Battlefront Settings')}</div></div><div class="ss-setbody"></div><div class="ss-bar2"><div class="ss-keys"></div><button class="ss-btn go">${ownText('Done')}</button></div></div>`;
   document.body.appendChild(E);
   const body = E.querySelector('.ss-setbody'),
     C = ss.cfg;
@@ -478,16 +478,16 @@ export function showEnd(ss, won, next) {
     aw = [];
   if (S.kills >= 5) aw.push([ownText('Ace'), ownText('{kills} kills in one battle', { kills: S.kills })]);
   if (st.capital) aw.push([ownText('Capital killer'), ownText('final blow on {capital}', { capital: st.capital })]);
-  if (st.stations) aw.push([ownText('Station breaker'), 'final blow on a space station']);
-  if (!S.deaths && S.kills >= 3) aw.push([ownText('Untouchable'), 'never shot down']);
+  if (st.stations) aw.push([ownText('Station breaker'), ownText('final blow on a space station')]);
+  if (!S.deaths && S.kills >= 3) aw.push([ownText('Untouchable'), ownText('never shot down')]);
   if (st.shots >= 60 && acc >= 35) aw.push([ownText('Marksman'), ownText('{acc}% of shots on target', { acc })]);
   if (S.assists >= 5) aw.push([ownText('Wingman'), ownText('{assists} assists', { assists: S.assists })]);
   if (st.bestStreak >= 8) aw.push([ownText('Unstoppable'), ownText('{bestStreak} kills in one life', { bestStreak: st.bestStreak })]);
   if (st.fighters >= 10) aw.push([ownText('Fighter screen'), ownText('{fighters} fighters and bombers downed', { fighters: st.fighters })]);
   el.innerHTML = `<div class="ss-frame ss-endbox"><div class="ss-head"><div class="ss-title"></div><div class="ss-subt"></div></div>
     <div class="ss-endbody"><div><div class="ss-label"${counted ? '' : ' hidden'}>${esc(ss.screens.label('Reinforcements'))}</div><canvas width="440" height="200"${counted ? '' : ' style="display:none"'}></canvas><div class="ss-you"></div></div>
-    <div><div class="ss-label">Top pilots and captains</div><table class="ss-tbl"></table><div class="ss-label" style="margin-top:12px">Awards</div><div class="ss-aw"></div></div></div>
-    <div class="ss-bar2"><div class="ss-keys">Press A on a controller or Continue</div><button class="ss-btn go">Continue</button></div></div>`;
+    <div><div class="ss-label">${ownText('Top pilots and captains')}</div><table class="ss-tbl"></table><div class="ss-label" style="margin-top:12px">${ownText('Awards')}</div><div class="ss-aw"></div></div></div>
+    <div class="ss-bar2"><div class="ss-keys">${ownText('Press A on a controller or Continue')}</div><button class="ss-btn go">${ownText('Continue')}</button></div></div>`;
   const T = el.querySelector('.ss-title');
   T.textContent = won ? ownText('Victory') : ownText('Defeat');
   T.classList.add(won ? 'won' : 'lost');
@@ -509,7 +509,7 @@ export function showEnd(ss, won, next) {
   const t = el.querySelector('.ss-tbl'),
     rows = [...ss.ledger.values()].sort((a, b) => b.kills + b.ships * 3 - (a.kills + a.ships * 3)).slice(0, 8),
     team = g.human.team;
-  t.innerHTML = '<tr><th>Name</th><th>Kills</th><th>Ships</th></tr>';
+  t.innerHTML = `<tr><th>${ownText('Name')}</th><th>${ownText('Kills')}</th><th>${ownText('Ships')}</th></tr>`;
   for (const r of rows) {
     const tr = document.createElement('tr');
     if (r.me) tr.className = 'me';
@@ -521,7 +521,7 @@ export function showEnd(ss, won, next) {
     tr.firstChild.style.color = r.team === team ? OWN : FOE;
     t.appendChild(tr);
   }
-  if (!rows.length) t.insertAdjacentHTML('beforeend', '<tr><td colspan="3">No kills recorded</td></tr>');
+  if (!rows.length) t.insertAdjacentHTML('beforeend', `<tr><td colspan="3">${ownText('No kills recorded')}</td></tr>`);
   const box = el.querySelector('.ss-aw');
   if (!aw.length) box.textContent = ownText('No awards this battle');
   for (const [title, d] of aw) {

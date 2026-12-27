@@ -4,6 +4,7 @@ import { snapshotGalaxy } from './galaxy.js';
 import { StoryFlags } from './storyflags.js';
 import { ownCopy } from './plainobject.js';
 import { startStrategicMusic } from './galacticmusic.js';
+import { ownText } from '../ownlabels.js';
 export async function launchLinkedMission(game, request) {
   if (game.linkedMission) return false;
   const session = linkedTacticalSetup(game, request);
@@ -24,7 +25,7 @@ export async function launchLinkedMission(game, request) {
   game.setUIPause('linked-tactical', true);
   game.audio?.hold?.();
   const frame = (session.frame = document.createElement('iframe'));
-  frame.title = 'Tactical battle';
+  frame.title = ownText('Tactical battle');
   frame.className = 'linked-battle';
   frame.allow = 'autoplay';
   frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;z-index:2147483646;background:#000';

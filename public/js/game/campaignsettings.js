@@ -2,6 +2,7 @@ import { db } from '../gamedata.js';
 import { unlockBelowTech } from './galacticproduction.js';
 import { expansion } from '../edition.js';
 import { embeddedOn } from '../embedded.js';
+import { ownText } from '../ownlabels.js';
 
 const key = s =>
   String(s || '')
@@ -75,7 +76,7 @@ const popValue = (r, v) => {
   const n = Math.round(+v / r.step) * r.step;
   return Number.isFinite(n) ? Math.max(0, Math.min(r.max, n)) : 0;
 };
-export const popCapText = (v, defaultText = 'Default') => (v ? v.toLocaleString() : defaultText);
+export const popCapText = (v, defaultText = ownText('Default')) => (v ? v.toLocaleString() : defaultText);
 
 export function setPopCaps(g, o) {
   if (!g || !o) return;
@@ -129,7 +130,7 @@ const battleId = key => 'IDC_SWR_BATTLE_' + key.toUpperCase();
 
 export function battleRows(width, top, step) {
   return offeredBattles().map(([key, text], index) => ({
-    id: battleId(key), text, kind: 'CONTROL', cls: 'Button', style: 'BS_AUTOCHECKBOX | WS_TABSTOP',
+    id: battleId(key), text: ownText(text), kind: 'CONTROL', cls: 'Button', style: 'BS_AUTOCHECKBOX | WS_TABSTOP',
     x: 24, y: top + step * index, w: width - 48, h: Math.min(24, step)
   }));
 }
@@ -143,7 +144,7 @@ export function battleChecks(dialog, settings, change = () => {}, enabled = true
       if (!dialog.ctl(id)) continue;
       const individual = key === 'land' || key === 'space';
       const allowed = enabled && !(individual && (modes.orbital || modes.rts));
-      dialog.setText(id, label);
+      dialog.setText(id, () => ownText(label));
       dialog.check(id, !!modes[key], checked => {
         if (!allowed) return refresh();
         modes[key] = checked;
@@ -236,11 +237,11 @@ export function popCapRowsLayout(def) {
 }
 
 export function popCapSliders(dlg, st, { mark = () => {}, enabled = true } = {}) {
-  const fallback = db.text.get('TEXT_DEFAULT') ?? 'Default';
+  const fallback = db.text.get('TEXT_DEFAULT') ?? ownText('Default');
   for (const r of POP_ROWS) {
     if (!dlg.ctl(r.id)) continue;
     st[r.key] = popValue(r, st[r.key] || 0);
-    dlg.setText(r.id + '_TEXT', r.label);
+    dlg.setText(r.id + '_TEXT', () => ownText(r.label));
     const show = () => dlg.setText(r.id + '_VALUE', popCapText(st[r.key], fallback));
     dlg.slider(
       r.id,

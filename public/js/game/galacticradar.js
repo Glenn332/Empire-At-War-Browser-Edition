@@ -18,6 +18,7 @@ import {
   recenterRadar,
   advanceRadarFlash
 } from './galacticradardata.js';
+import { ownText } from '../ownlabels.js';
 
 const token = (c, key) => c?.val(key).trim().split(/\s+/)[0] || '';
 const label = p => db.t(p.type.str('Text_ID')) || p.name;
@@ -56,7 +57,7 @@ export class GalacticRadar {
     this.root = document.createElement('div');
     this.root.className = 'galactic-radar';
     this.root.setAttribute('role', 'group');
-    this.root.setAttribute('aria-label', 'Galactic radar');
+    this.root.setAttribute('aria-label', ownText('Galactic radar'));
     this.root.style.pointerEvents = 'none';
     this.backgroundHit = document.createElement('div');
     this.backgroundHit.setAttribute('aria-hidden', 'true');

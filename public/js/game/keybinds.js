@@ -1,4 +1,5 @@
 import { db } from '../gamedata.js';
+import { ownText } from '../ownlabels.js';
 
 const STORE = 'swr-keys';
 export const MAX_KEYS = 3;
@@ -275,20 +276,20 @@ const FALLBACK = {
 function codeName(code) {
   let m;
   if ((m = /^Key([A-Z])$/.exec(code)) || (m = /^Digit(\d)$/.exec(code))) return m[1];
-  if ((m = /^Numpad(\d)$/.exec(code))) return db.t('TEXT_KEY_NUMPAD_' + m[1]) || 'Num ' + m[1];
+  if ((m = /^Numpad(\d)$/.exec(code))) return db.t('TEXT_KEY_NUMPAD_' + m[1]) || ownText('Num ') + m[1];
   if ((m = /^F(\d+)$/.exec(code)) && +m[1] <= 24) return db.t('TEXT_KEY_F' + m[1]) || code;
-  return (NAMES[code] && db.t(NAMES[code])) || FALLBACK[code] || code;
+  return (NAMES[code] && db.t(NAMES[code])) || (FALLBACK[code] && ownText(FALLBACK[code])) || code;
 }
 
 export function keyName(k) {
-  if (!k) return db.t('TEXT_KEY_UNDEFINED') || 'Not Set!';
+  if (!k) return db.t('TEXT_KEY_UNDEFINED') || ownText('Not Set!');
   const [mods, codes] = split(k);
   return mods.map(m => db.t(`TEXT_KEY_${m.toUpperCase()}_MODIFIER`) || m + ' + ').join('') + codes.map(codeName).join(' + ');
 }
 
 export function actionName(id) {
   const a = byId.get(id);
-  return a ? (/^TEXT_/.test(a.label) ? db.t(a.label) || a.label : a.label) : id;
+  return a ? (/^TEXT_/.test(a.label) ? db.t(a.label) || a.label : ownText(a.label)) : id;
 }
 
 export function keyNames(keys) {

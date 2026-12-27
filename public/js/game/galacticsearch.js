@@ -10,6 +10,7 @@ import { capturePlanet } from './planetinfo.js';
 import { portraitBounds } from './planetportrait.js';
 import { FleetWatch } from './galacticwitness.js';
 import { skinImage } from './dialogs.js';
+import { ownText } from '../ownlabels.js';
 
 // The planet finder: a panel of the galactic HUD, turned on in Tweaks, with a planet list and search box over the
 // recent events the local player could see. It is a view for the local player only: nothing here is part of the
@@ -339,24 +340,24 @@ export class GalacticSearch {
     const el = (tag, props = {}) => Object.assign(document.createElement(tag), props);
     const root = (this.root = el('div', { id: 'galactic-search', hidden: true }));
     root.setAttribute('role', 'region');
-    root.setAttribute('aria-label', 'Planet finder');
+    root.setAttribute('aria-label', ownText('Planet finder'));
     root.style.setProperty('--gs-font', `${fontFamily('EmpireAtWar') || 'Arial'}, Arial, sans-serif`);
     const title = el('div', { className: 'gs-title' });
-    const cog = (this.cog = el('button', { type: 'button', className: 'gs-cog', textContent: '⚙', title: 'What the panel lists' }));
-    cog.setAttribute('aria-label', 'Planet finder settings');
+    const cog = (this.cog = el('button', { type: 'button', className: 'gs-cog', textContent: '⚙', title: ownText('What the panel lists') }));
+    cog.setAttribute('aria-label', ownText('Planet finder settings'));
     cog.setAttribute('aria-expanded', 'false');
-    title.append(el('span', { textContent: 'Planet finder' }), cog);
-    const input = (this.input = el('input', { type: 'search', placeholder: 'Search planets', autocomplete: 'off', spellcheck: false }));
-    input.setAttribute('aria-label', 'Search planets');
+    title.append(el('span', { textContent: ownText('Planet finder') }), cog);
+    const input = (this.input = el('input', { type: 'search', placeholder: ownText('Search planets'), autocomplete: 'off', spellcheck: false }));
+    input.setAttribute('aria-label', ownText('Search planets'));
     this.list = el('ul');
     this.list.setAttribute('role', 'listbox');
-    this.list.setAttribute('aria-label', 'Planets');
+    this.list.setAttribute('aria-label', ownText('Planets'));
     this.log = el('ul', { className: 'gs-log' });
-    this.log.setAttribute('aria-label', 'Recent events');
+    this.log.setAttribute('aria-label', ownText('Recent events'));
     this.settings = this.buildSettings(el);
     const bar = (this.bar = el('div', { className: 'gs-bar' }));
     bar.append(input);
-    this.head = el('div', { className: 'gs-head', textContent: 'Recent events' });
+    this.head = el('div', { className: 'gs-head', textContent: ownText('Recent events') });
     root.append(el('style', { textContent: CSS }), title, bar, this.list, this.head, this.log, this.settings);
     this.sections();
     parent.appendChild(root);
@@ -388,7 +389,7 @@ export class GalacticSearch {
   buildSettings(el) {
     const box = el('div', { className: 'gs-settings', hidden: true });
     box.setAttribute('role', 'dialog');
-    box.setAttribute('aria-label', 'Planet finder settings');
+    box.setAttribute('aria-label', ownText('Planet finder settings'));
     const check = (label, on, change) => {
       const row = el('label'),
         input = el('input', { type: 'checkbox', checked: on });
@@ -399,26 +400,26 @@ export class GalacticSearch {
       row.append(input, label);
       return row;
     };
-    box.append(el('h4', { textContent: 'Planets' }));
+    box.append(el('h4', { textContent: ownText('Planets') }));
     for (const [k, label] of PLANET_KINDS)
       box.append(
-        check(label, this.prefs.planets[k] !== false, on => {
+        check(ownText(label), this.prefs.planets[k] !== false, on => {
           this.prefs.planets[k] = on;
           this.sections();
           this.search();
         })
       );
-    box.append(el('h4', { textContent: 'Events' }));
+    box.append(el('h4', { textContent: ownText('Events') }));
     for (const [k, label] of EVENT_KINDS)
       box.append(
-        check(label, this.prefs.events[k] !== false, on => {
+        check(ownText(label), this.prefs.events[k] !== false, on => {
           this.prefs.events[k] = on;
           this.sections();
           this.refresh();
         })
       );
-    box.append(el('h4', { textContent: 'When a listed event happens' }));
-    box.append(check('Pause the game (single player)', this.prefs.pause, on => (this.prefs.pause = on)));
+    box.append(el('h4', { textContent: ownText('When a listed event happens') }));
+    box.append(check(ownText('Pause the game (single player)'), this.prefs.pause, on => (this.prefs.pause = on)));
     return box;
   }
 
@@ -572,7 +573,7 @@ export class GalacticSearch {
             li.addEventListener('click', () => this.go(r.index));
             return li;
           })
-        : [Object.assign(document.createElement('li'), { className: 'gs-empty', textContent: 'No planets to list.' })])
+        : [Object.assign(document.createElement('li'), { className: 'gs-empty', textContent: ownText('No planets to list.') })])
     );
     this.list.scrollTop = top;
   }
@@ -615,14 +616,14 @@ export class GalacticSearch {
     const rows = locationRows(this.game, 60, e => eventShown(this.prefs, e));
     if (!rows.length) {
       this.log.replaceChildren(
-        Object.assign(document.createElement('li'), { className: 'gs-empty', textContent: 'Nothing has happened yet.' })
+        Object.assign(document.createElement('li'), { className: 'gs-empty', textContent: ownText('Nothing has happened yet.') })
       );
       return;
     }
     this.log.replaceChildren(
       ...rows.map(r => {
         const li = document.createElement('li'),
-          t = Object.assign(document.createElement('div'), { className: 'gs-time', textContent: `Cycle ${r.cycle} - ${r.time}` }),
+          t = Object.assign(document.createElement('div'), { className: 'gs-time', textContent: ownText('Cycle {cycle} - {time}', { cycle: r.cycle, time: r.time }) }),
           p = Object.assign(document.createElement('span'), { className: 'gs-place', textContent: r.name + ': ' });
         p.dataset.planet = String(r.planet);
         p.dataset.planetLabel = '';

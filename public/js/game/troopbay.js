@@ -662,7 +662,7 @@ export class TroopBay {
     x.textAlign = 'center';
     lines.forEach((l, i) => {
       x.fillStyle = i === 0 ? '#ffd76a' : '#bfe4ff';
-      x.fillText(l, 256, 62 + i * 52);
+      x.fillText(l, 256, 62 + i * 52, 480);
     });
     this.screenTex.needsUpdate = true;
   }

@@ -141,6 +141,7 @@ import { releaseRenderer } from '../rendererrelease.js';
 import { plainGlobalValues, takeBattleGlobalValues } from './globalvalues.js';
 import { campaignPowers, campaignFog, campaignReinforcementsOff, replayGalaxyRewards, takeBattlePowers } from './battlepowers.js';
 import { shipOwner } from './galacticowner.js';
+import { ownLine, ownText } from '../ownlabels.js';
 
 // the planet labels on the galaxy map show income with its sign, "+12" or "-3", as in the original game
 const signedIncome = income => {
@@ -642,7 +643,7 @@ export class GalacticGame {
 
   saveName() {
     const g = this.galaxy;
-    return `${db.t(g.campaign.str('Text_ID')) || g.campaign.name} - ${db.t('TEXT_CYCLES') || 'Cycle'} ${cycleNumber(g)}`;
+    return `${db.t(g.campaign.str('Text_ID')) || g.campaign.name} - ${db.t('TEXT_CYCLES') || ownText('Cycle')} ${cycleNumber(g)}`;
   }
 
   galacticSnapshot(name, { version, build }) {
@@ -679,7 +680,7 @@ export class GalacticGame {
   // Returns false when the campaign is not in the game data: this galaxy then goes on.
   onLoadCampaign(setup) {
     if (!setup.campaign || !findCampaign(this.data, setup.campaign)) {
-      const text = missingCampaignText(setup.campaign || 'without a name');
+      const text = ownLine(missingCampaignText(setup.campaign || 'without a name'));
       console.warn(text);
       if (this.menus) this.menus.inform(text);
       else this.message(text);
@@ -1087,7 +1088,7 @@ export class GalacticGame {
     });
   }
   message(text, options) {
-    if (this.galacticLog) this.galacticLog.message(text, options);
+    if (this.galacticLog) this.galacticLog.message(ownLine(text), options);
     else console.info('[galaxy]', text);
   }
   // What a galaxy script does with a click on its screen (galaxyscripts.js). The rest is in modshare.js.
@@ -1136,7 +1137,7 @@ export class GalacticGame {
     if (waiting !== this.pauseReader) {
       if (waiting || this.pauseReader) this.showScreenText({
         id: 'campaign-choice-wait',
-        text: waiting ? `Campaign paused while ${waiting} makes a choice.` : '',
+        text: waiting ? ownText('Campaign paused while {waiting} makes a choice.', { waiting }) : '',
         duration: -1,
         teletype: false,
         remove: !waiting
@@ -1145,7 +1146,7 @@ export class GalacticGame {
     }
     if (this.scriptPauses > 0 && !owner && (this.scriptPauseToldAt ?? -Infinity) <= now) {
       this.scriptPauseToldAt = now + 15000;
-      this.message('The campaign script has paused the galaxy.');
+      this.message(ownText('The campaign script has paused the galaxy.'));
     } else if (!(this.scriptPauses > 0)) this.scriptPauseToldAt = -Infinity;
   }
   notifyStoryGoal(request, sound = true) {
@@ -2789,7 +2790,7 @@ export class GalacticGame {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     (this.speedChanges ||= []).push(now);
     if (this.setup.net) this.setup.net.sessionSpeed = this.speed;
-    this.message(`${player?.name || ''}: ${db.t('TEXT_GAME_SPEED_CHANGED') || 'Game speed changed'}`);
+    this.message(`${player?.name || ''}: ${db.t('TEXT_GAME_SPEED_CHANGED') || ownText('Game speed changed')}`);
     if (pid !== this.localPid) this.audio?.play('GUI_Common_Chat_Receive');
   }
   speedLocked() {
@@ -2891,7 +2892,7 @@ export class GalacticGame {
     this.mpBattles = new MpBattles(this);
     this.speed = this.setup.net.sessionSpeed ?? 1;
     this.net = new GalacticNet(this, this.setup.net);
-    this.message('Waiting for the other players...');
+    this.message(ownText('Waiting for the other players...'));
     await this.net.ready();
     if (typeof window !== 'undefined') window.stallLog = this.net.lock.stalls;
   }
@@ -2962,14 +2963,14 @@ export class GalacticGame {
     if (faction) {
       (this.menuFactions ||= {})[pid] = faction;
       if (pid === this.localPid)
-        this.message(`${db.t(db.faction(faction)?.str('Text_ID')) || faction}: your side when the host starts the game.`);
+        this.message(ownText('{name}: your side when the host starts the game.', { name: db.t(db.faction(faction)?.str('Text_ID')) || faction }));
     } else if (this.storyPartner(pid)) {
       // A player sharing the story's side (co-op on one faction) uses its scripted buttons as the host does:
       // build filters, planet displays and the like.
       run();
     } else if (pid === this.localPid && !this.toldHostOnly) {
       this.toldHostOnly = true;
-      this.message('Only the host sets this up; the faction buttons choose your own side.');
+      this.message(ownText('Only the host sets this up; the faction buttons choose your own side.'));
     }
   }
 
@@ -4779,7 +4780,7 @@ export class GalacticGame {
             if (done.refit && !done.done) continue;
             const sound = done.type.str('SFXEvent_Build_Complete');
             const nameOf = type => db.t(type.str('Text_ID')) || type.name;
-            const text = done.refit ? `${nameOf(done.from)} refitted as ${nameOf(done.type)}` : nameOf(done.type) + ' produced';
+            const text = done.refit ? ownText('{name} refitted as {name2}', { name: nameOf(done.from), name2: nameOf(done.type) }) : nameOf(done.type) + ' produced';
             if (done.owner === (this.localFaction ?? this.me)) {
               this.audio?.play(sound);
               this.galacticLog?.locate(done.planet, text, 'production');

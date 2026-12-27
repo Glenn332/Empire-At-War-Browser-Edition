@@ -1,5 +1,6 @@
 import { channel, discardFrame } from './galacticmpbattle.js';
 import { ownCopy } from './plainobject.js';
+import { ownText } from '../ownlabels.js';
 
 // What a galaxy hands the next one besides its setup: the lockstep epoch, who has left, the game speed and the hot
 // join seats (kept by reference: they are this window's).
@@ -17,7 +18,7 @@ export function startGalaxyFrame(setup) {
     // a galaxy put back on the host's (hot join) opens again in a new window, on the next channel
     host.setup = { ...s, net: { session: link, me, relaunch: next => host.next(next), ...carry } };
     const frame = (host.frame = document.createElement('iframe'));
-    frame.title = 'Galactic conquest';
+    frame.title = ownText('Galactic conquest');
     frame.allow = 'autoplay';
     frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;z-index:2147483645;background:#000';
     const url = new URL('../../play.html', import.meta.url);

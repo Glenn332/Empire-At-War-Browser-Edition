@@ -1,4 +1,5 @@
 import { db } from '../gamedata.js';
+import { ownText } from '../ownlabels.js';
 
 const teamAlive = (w, team) => {
   for (const u of w.units) if (!u.dead && u.player.team === team && u.player.id >= 0 && !u.isPad) return true;
@@ -8,7 +9,7 @@ const teamAlive = (w, team) => {
 
 const teamName = team => {
   const f = db.faction(team.factionName);
-  return `${db.t(f?.str('Text_ID')) || team.factionName} (Team ${team.id + 1})`;
+  return ownText('{name} (Team {id})', { name: db.t(f?.str('Text_ID')) || team.factionName, id: team.id + 1 });
 };
 
 export class InstantRules {
@@ -36,8 +37,8 @@ export class InstantRules {
     for (const t of sides) {
       if (t.defeated || teamAlive(w, t)) continue;
       t.defeated = true;
-      if (t === me?.team) this.message('Your fleet has been destroyed', 'bad');
-      else this.message(`${teamName(t)} has been eliminated`, 'good');
+      if (t === me?.team) this.message(ownText('Your fleet has been destroyed'), 'bad');
+      else this.message(ownText('{team} has been eliminated', { team: teamName(t) }), 'good');
     }
     const alive = sides.filter(t => !t.defeated);
     if (alive.length <= 1) {

@@ -34,6 +34,7 @@ import { showsHealthBar } from './healthbars.js';
 import { grabBarArt, grabIconSize, grabHealthWidth, drawSquadronHealth, GrabIconStamps } from './grabicon.js';
 import { escapeStoryCutscene } from './cutsceneskip.js';
 import { pilotSquadron } from './squadronpiloting.js';
+import { ownLine, ownText } from '../ownlabels.js';
 // game and mod text goes into markup escaped, so a unit name can't carry HTML
 const html = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -719,7 +720,7 @@ export class UI {
       if (group.assign) {
         e.preventDefault();
         this.groups.set(n, this.selection.slice());
-        this.game.message(`Group ${n} set`);
+        this.game.message(ownText('Group {n} set', { n }));
       } else {
         const g = (this.groups.get(n) || []).filter(s => !s.dead);
         if (g.length) {
@@ -827,12 +828,12 @@ export class UI {
     if (pilotSquadron(this.game, this.selection)) return;
     if (!globalThis.directControl) return;
     if (this.game.lock) {
-      this.game.message('Direct control is not available in multiplayer', 'bad');
+      this.game.message(ownText('Direct control is not available in multiplayer'), 'bad');
       return;
     }
     const e = this.selection.find(s => !s.dead && s.player === this.player && (s.isSquad ? s.fighters.length > 0 : s.isMobile));
     if (!e) {
-      this.game.message('Select one of your ships or squadrons to take control of it', 'bad');
+      this.game.message(ownText('Select one of your ships or squadrons to take control of it'), 'bad');
       return;
     }
     this.cancelPlacing();
@@ -1132,7 +1133,7 @@ export class UI {
     this.mouse.y = y;
     this.updatePlacing();
     if (!pl.ok) {
-      this.game.message(pl.why || 'Cannot call reinforcements there', 'bad');
+      this.game.message(pl.why || ownText('Cannot call reinforcements there'), 'bad');
       this.game.audio.play('GUI_Bad_Sound');
       return;
     }
@@ -1171,7 +1172,7 @@ export class UI {
     if (!counts.size) return;
     const head = document.createElement('div');
     head.className = 'head';
-    head.innerHTML = '<span>Reinforcements</span><span>drag onto the map</span>';
+    head.innerHTML = `<span>${ownText('Reinforcements')}</span><span>${ownText('drag onto the map')}</span>`;
     const grid = document.createElement('div');
     grid.className = 'grid';
     for (const [t, n] of counts) {
@@ -1498,7 +1499,7 @@ export class UI {
         hit = this.pick(x, y);
       if (!sp) return true;
       if (!hit || !specialTargets(this.world, sp, hit)) {
-        this.game.message('Not a valid target', 'bad');
+        this.game.message(ownText('Not a valid target'), 'bad');
         this.game.audio.play('GUI_Bad_Sound');
         return false;
       }
@@ -1514,7 +1515,7 @@ export class UI {
     const hostile = hit && hit.player.id >= 0 && hit.player.team !== this.player.team && !hit.isPad;
     if (this.armed === 'attack') {
       if (!hostile) {
-        this.game.message('Select an enemy to attack', 'bad');
+        this.game.message(ownText('Select an enemy to attack'), 'bad');
         return false;
       }
       const hp = this.hardpointAt(hit, x, y);
@@ -1554,7 +1555,7 @@ export class UI {
     if (def.target === 'unit') {
       target = this.pick(x, y);
       if (!target || target.player.id < 0 || target.player.team === this.player.team || target.isPad) {
-        this.game.message('Select an enemy target', 'bad');
+        this.game.message(ownText('Select an enemy target'), 'bad');
         return false;
       }
     } else {
@@ -2203,13 +2204,13 @@ export class UI {
             .map(s => s.abilityState(this.armed.slice(8)))
             .find(Boolean)
         : null;
-      if (ab) g.fillText(ab.def.label, this.mouse.x + 18, this.mouse.y + 20);
+      if (ab) g.fillText(ownText(ab.def.label), this.mouse.x + 18, this.mouse.y + 20);
     }
     if (this.direct) {
       g.font = '13px "Segoe UI", sans-serif';
       g.textAlign = 'center';
       g.fillStyle = '#ffd76a';
-      const msg = `Direct control: W A S D to steer, hold the left button to fire, ${keyName(keysOf('DIRECT_VIEW')[0] || null)} for the view behind it, V or Esc to let go`;
+      const msg = ownText('Direct control: W A S D to steer, hold the left button to fire, {key} for the view behind it, V or Esc to let go', { key: keyName(keysOf('DIRECT_VIEW')[0] || null) });
       g.lineWidth = 3;
       g.strokeStyle = 'rgba(0,0,0,0.85)';
       g.strokeText(msg, this.r.width / 2, 64);
@@ -2219,7 +2220,7 @@ export class UI {
       g.font = '12px "Segoe UI", sans-serif';
       g.textAlign = 'left';
       g.fillStyle = '#ff8a7a';
-      g.fillText(this.placing.why, this.mouse.x + 18, this.mouse.y + 4);
+      g.fillText(ownLine(this.placing.why), this.mouse.x + 18, this.mouse.y + 4);
     }
     if (this.hover && this.hover.player !== me) {
       g.font = '12px "Segoe UI", sans-serif';
@@ -2316,7 +2317,7 @@ export class UI {
     $('credits').textContent = Math.floor(p.credits).toLocaleString();
     $('pop').textContent = `${p.pop}/${p.popCap}`;
     $('clock').textContent = fmtTime(w.time);
-    $('speed').textContent = this.game.paused ? 'PAUSED' : this.game.speed !== 1 ? this.game.speed + '×' : '';
+    $('speed').textContent = this.game.paused ? ownText('PAUSED') : this.game.speed !== 1 ? this.game.speed + '×' : '';
     let inc = 0;
     for (const u of w.units) if (!u.dead && u.player.team === p.team && u.income) inc += (u.income.value / u.income.interval) * 60;
     $('income').textContent = inc ? `+${Math.round(inc)}/min` : '';
@@ -2399,9 +2400,9 @@ export class UI {
         b.innerHTML = '<span></span>';
         const n = [...kinds.keys()].indexOf(kind) + 1;
         b.title =
-          (n <= 5 ? withKey(def.label, 'ABILITY_' + n) : def.label) +
-          (def.target === 'unit' ? ' — then click an enemy' : def.target === 'point' ? ' — then click a location' : '') +
-          (def.recharge ? ` · ${Math.round(def.recharge)}s recharge` : '');
+          (n <= 5 ? withKey(ownText(def.label), 'ABILITY_' + n) : ownText(def.label)) +
+          (def.target === 'unit' ? ownText(' — then click an enemy') : def.target === 'point' ? ownText(' — then click a location') : '') +
+          (def.recharge ? ownText(' · {recharge}s recharge', { recharge: Math.round(def.recharge) }) : '');
         b.onclick = () => this.useAbility(kind);
         b._kind = kind;
         abil.appendChild(b);
@@ -2410,19 +2411,19 @@ export class UI {
       cmds.className = 'commands';
       if (canCommand) {
         const COMMANDS = [
-          ['move', 'i_button_command_bar_move.tga', withKey('Move', 'MOVE', this.game.setup) + ' — go there, ignoring enemies on the way'],
-          ['attack', 'i_button_command_bar_attack.tga', withKey('Attack', 'ATTACK') + ' — attack the enemy you click'],
+          ['move', 'i_button_command_bar_move.tga', withKey(ownText('Move'), 'MOVE', this.game.setup) + ownText(' — go there, ignoring enemies on the way')],
+          ['attack', 'i_button_command_bar_attack.tga', withKey(ownText('Attack'), 'ATTACK') + ownText(' — attack the enemy you click')],
           [
             'attackmove',
             'i_button_command_bar_attack_move.tga',
-            withKey('Attack move', 'ATTACK_MOVE') + ' — go there, engaging enemies on the way'
+            withKey(ownText('Attack move'), 'ATTACK_MOVE') + ownText(' — go there, engaging enemies on the way')
           ],
           [
             'guard',
             'i_button_command_bar_guard.tga',
-            withKey('Guard', 'GUARD') + ' — escort the friendly unit you click, or hold the clicked position'
+            withKey(ownText('Guard'), 'GUARD') + ownText(' — escort the friendly unit you click, or hold the clicked position')
           ],
-          ['stop', 'i_button_command_bar_stop.tga', withKey('Stop', 'STOP')]
+          ['stop', 'i_button_command_bar_stop.tga', withKey(ownText('Stop'), 'STOP')]
         ];
         for (const [mode, icon, tip] of COMMANDS) {
           const b = document.createElement('button');
@@ -2480,16 +2481,16 @@ export class UI {
     if (one) {
       const who = pl => (pl === me ? pl.factionName : `${pl.name} · ${pl.factionName}`);
       const shown = one.capture && this.world.shownOwner ? this.world.shownOwner(one) : null,
-        owner = one.capture && this.world.shownOwner ? (shown ? who(shown) : 'Neutral') : one.player.id < 0 ? (one.isPad && one.padOwner ? who(one.padOwner) : 'Neutral') : who(one.player);
+        owner = one.capture && this.world.shownOwner ? (shown ? who(shown) : ownText('Neutral')) : one.player.id < 0 ? (one.isPad && one.padOwner ? who(one.padOwner) : ownText('Neutral')) : who(one.player);
       const hasShield = !one.isSquad && one.maxShield > 0;
       this.selTitle.textContent = one.name;
       let sub = owner;
-      if (one.isSquad) sub += ` · ${one.fighters.length} craft`;
+      if (one.isSquad) sub += ownText(' · {count} craft', { count: one.fighters.length });
       else if (!one.isPad)
         sub +=
-          ` · Hull ${Math.ceil(one.health)}/${Math.ceil(one.maxHealth)}` +
-          (hasShield ? ` · Shields ${Math.ceil(one.shield)}/${Math.ceil(one.maxShield)}` : '');
-      if (one.construction) sub += ` · Building ${Math.round(100 * (1 - one.construction.left / one.construction.total))}%`;
+          ownText(' · Hull {health}/{maxHealth}', { health: Math.ceil(one.health), maxHealth: Math.ceil(one.maxHealth) }) +
+          (hasShield ? ownText(' · Shields {shield}/{maxShield}', { shield: Math.ceil(one.shield), maxShield: Math.ceil(one.maxShield) }) : '');
+      if (one.construction) sub += ownText(' · Building {left}%', { left: Math.round(100 * (1 - one.construction.left / one.construction.total)) });
       this.selSub.textContent = sub;
       const hps = el.querySelector('.hps');
       if (!one.isSquad && one.hardpoints.length) {
@@ -2514,8 +2515,8 @@ export class UI {
       }
     } else {
       const mine = sel.filter(s => s.player === me).length;
-      this.selTitle.textContent = `${sel.length} units selected`;
-      this.selSub.textContent = mine === sel.length ? 'Click a card to select it · Ctrl-click to remove' : '';
+      this.selTitle.textContent = ownText('{count} units selected', { count: sel.length });
+      this.selSub.textContent = mine === sel.length ? ownText('Click a card to select it · Ctrl-click to remove') : '';
     }
   }
 
@@ -2549,7 +2550,7 @@ export class UI {
       head.className = 'head';
       head.innerHTML = '<span></span><span></span>';
       head.firstChild.textContent = b.name;
-      if (b.isPad && b.padOwner !== p) head.lastChild.textContent = 'Move ships here to take control';
+      if (b.isPad && b.padOwner !== p) head.lastChild.textContent = ownText('Move ships here to take control');
       const grid = document.createElement('div');
       grid.className = 'grid';
       for (const t of list) {
@@ -2606,8 +2607,8 @@ export class UI {
       head.className = 'head';
       const research = items.filter(x => isUpgradeType(x.it.type)).length,
         recruit = items.length - research;
-      head.innerHTML = '<span></span><span>click or right-click to cancel</span>';
-      head.firstChild.textContent = [recruit ? `Recruitment ${recruit}` : '', research ? `Research ${research}` : '']
+      head.innerHTML = `<span></span><span>${ownText('click or right-click to cancel')}</span>`;
+      head.firstChild.textContent = [recruit ? ownText('Recruitment {recruit}', { recruit }) : '', research ? ownText('Research {research}', { research }) : '']
         .filter(Boolean)
         .join(' · ');
       const grid = document.createElement('div');
@@ -2650,9 +2651,9 @@ export class UI {
     const tip = $('tooltip');
     const why = this.world.cantBuild(builder, type, this.player);
     const pop = spacePop(type);
-    tip.innerHTML = `<b></b><br><span class="c">${buildCost(type)} credits</span> · ${Math.round(buildTime(type))}s${pop ? ` · ${pop} pop` : ''}<div class="w"></div><p></p>`;
+    tip.innerHTML = `<b></b><br><span class="c">${ownText('{cost} credits', { cost: buildCost(type) })}</span> · ${Math.round(buildTime(type))}s${pop ? ownText(' · {pop} pop', { pop }) : ''}<div class="w"></div><p></p>`;
     tip.querySelector('b').textContent = typeName(type);
-    tip.querySelector('.w').textContent = why && !(isUpgradeType(type) && this.player.upgrades.has(type.name.toUpperCase())) ? why : '';
+    tip.querySelector('.w').textContent = why && !(isUpgradeType(type) && this.player.upgrades.has(type.name.toUpperCase())) ? ownLine(why) : '';
     tip.querySelector('p').textContent = describe(type).slice(0, 420);
     tip.classList.remove('hidden');
     const r = anchor.getBoundingClientRect(),

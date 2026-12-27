@@ -1,6 +1,7 @@
 // Flight sticks, throttles and pedals (HOTAS) for the craft of space Battlefront. The browser gives each device its own
 // axes and buttons in no fixed order, so every control can be assigned; until then a guess from the usual layout is used:
 // axis 0 roll, axis 1 pitch, axis 5 twist, axis 6 the throttle lever of a stick, axis 2 that of a separate throttle.
+import { ownText } from './ownlabels.js';
 const STORE = 'swr-flight-sticks';
 const AWAKE = 0.12; // how far an axis goes from where it lay before the stick counts as in use
 const PUSHED = 0.55; // how far an axis goes while the player assigns it
@@ -117,20 +118,20 @@ export function invertAxis(action) {
   save(layout);
 }
 
-const QUARTERS = ['up', 'right', 'down', 'left'];
+const QUARTERS = ['hat up', 'hat right', 'hat down', 'hat left'];
 const readable = name => name.replace(/^[0-9a-f]{4}-[0-9a-f]{4}-/i, '').replace(/\s*\((?:Vendor|STANDARD)[^)]*\)?/i, '').trim();
 
 // The connected devices as the player reads them; their order gives the numbers controlName uses.
 export const flightDeviceNames = () => [...deviceNames(flightDevices()).keys()].map(readable);
 
 function partName(control) {
-  if (control.hat !== undefined) return 'hat ' + QUARTERS[control.quarter];
-  return ('isInverted' in control ? 'axis ' : 'button ') + (control.index + 1);
+  if (control.hat !== undefined) return ownText(QUARTERS[control.quarter]);
+  return ownText('isInverted' in control ? 'axis {number}' : 'button {number}', { number: control.index + 1 });
 }
 
 // isShort: the number of the device in place of its name.
 export function controlName(control, isShort = false) {
-  if (!control) return 'Not set';
+  if (!control) return ownText('Not set');
   const device = readable(control.device),
     number = flightDeviceNames().indexOf(device) + 1;
   return `${isShort && number ? number : device}: ${partName(control)}`;

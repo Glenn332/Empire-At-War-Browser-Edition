@@ -6,6 +6,7 @@ import { db } from '../gamedata.js';
 import { turretOf } from './autoturrets.js';
 import { besidePilot } from './groundarrival.js';
 import { unitTypeOf } from './hangar.js';
+import { ownText } from '../ownlabels.js';
 
 const ARRIVING_KEEP = 0.5;
 const MOST_MISSILES = 99;
@@ -59,7 +60,7 @@ export const rowOf = offer => ({
 });
 
 // Why a craft cannot be had now ('' when it can), as the deploy screen says it. left: seconds
-export const refusalOf = ({ why, left }, offer) => ({ Coming: 'On the way', Points: `${offer.price} points`, Taken: 'Already in the battle', Waiting: `Ready in ${Math.ceil(left)} s`, Unknown: 'Not offered' })[why] || '';
+export const refusalOf = ({ why, left }, offer) => ({ Coming: ownText('On the way'), Points: ownText('{price} points', { price: offer.price }), Taken: ownText('Already in the battle'), Waiting: ownText('Ready in {left} s', { left: Math.ceil(left) }), Unknown: ownText('Not offered') })[why] || '';
 
 // What one side can buy, and the bought craft it may have only so many of, whoever bought them.
 class SideStock {

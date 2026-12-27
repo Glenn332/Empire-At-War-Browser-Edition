@@ -1,5 +1,6 @@
 import { availableOnMap } from './orbitalorders.js';
 import { controlRulesOf } from './controlrules.js';
+import { ownText } from '../ownlabels.js';
 
 // Markers are collected by the map painters so picking uses exactly the positions
 // and visibility of the last displayed frame, even when the other battle is hidden.
@@ -124,7 +125,7 @@ export class OrbitMapControls {
         this.maps.claiming = false;
       }
       if (!granted || unit.dead || this.link.gone || land.game.over) {
-        if (!this.link.gone) land.flash('That unit is unavailable');
+        if (!this.link.gone) land.flash(ownText('That unit is unavailable'));
         return;
       }
     }
@@ -232,24 +233,24 @@ export class OrbitMapControls {
     const name = this.space ? unit.name || entity.name || unit.type.name : this.shooter.nameOf(unit.type);
     const health = unit.maxHealth > 0 ? ' · ' + Math.ceil((100 * unit.health) / unit.maxHealth) + '% health' : '';
     const target = unit.target || entity.target || entity.foe || entity.order?.target;
-    let activity = 'Idle';
-    if (unit.diving || unit.ridden) activity = 'Descending';
-    else if (unit.construction) activity = 'Under construction';
-    else if (this.space && unit.pilot?.H) activity = 'Launching';
+    let activity = ownText('Idle');
+    if (unit.diving || unit.ridden) activity = ownText('Descending');
+    else if (unit.construction) activity = ownText('Under construction');
+    else if (this.space && unit.pilot?.H) activity = ownText('Launching');
     else if (unit.pilot || entity.pilot || unit.remote || (this.space
       ? this.shooter.game.spaceNet?.pilotName(unit)
-      : this.shooter.game.shooterNet?.playerUnits?.().has(unit))) activity = 'Player controlled';
-    else if (entity.crew && !entity.crew.in && !this.shooter.netClient) activity = 'Awaiting crew';
+      : this.shooter.game.shooterNet?.playerUnits?.().has(unit))) activity = ownText('Player controlled');
+    else if (entity.crew && !entity.crew.in && !this.shooter.netClient) activity = ownText('Awaiting crew');
     else if (target && !target.dead && entity.order?.kind !== 'guard') {
       const targetType = target.type || target.members?.[0]?.type;
       const targetName = this.space ? target.name : targetType?.str ? this.shooter.nameOf(targetType) : null;
-      activity = targetName ? 'Attacking ' + targetName : 'Attacking';
-    } else if (entity.order?.kind === 'guard') activity = 'Guarding';
-    else if (entity.order?.kind === 'attackmove') activity = 'Attack move';
+      activity = targetName ? ownText('Attacking ') + targetName : ownText('Attacking');
+    } else if (entity.order?.kind === 'guard') activity = ownText('Guarding');
+    else if (entity.order?.kind === 'attackmove') activity = ownText('Attack move');
     else if (entity.order?.kind === 'move' || unit.path?.length || entity.box?.path?.length || entity.moveTry || unit.moving)
-      activity = 'Moving';
-    else if (unit.structure || unit.isStation) activity = 'Stationary';
-    return name + health + ' · ' + activity + (hovering && this.canTake(unit) ? ' · Double-click to take control' : '');
+      activity = ownText('Moving');
+    else if (unit.structure || unit.isStation) activity = ownText('Stationary');
+    return name + health + ' · ' + activity + (hovering && this.canTake(unit) ? ownText(' · Double-click to take control') : '');
   }
 
   paint() {
@@ -280,9 +281,9 @@ export class OrbitMapControls {
       context.strokeRect(this.drag.x, this.drag.y, this.pointer.x - this.drag.x, this.pointer.y - this.drag.y);
     }
     context.restore();
-    const selection = this.selected.size ? this.selected.size + ' selected · ' : '';
+    const selection = this.selected.size ? this.selected.size + ownText(' selected · ') : '';
     const detail = hover || (this.selected.size === 1 && this.markers.find(marker => this.selected.has(marker.entity)));
-    const text = selection + (detail ? this.describe(detail, !!hover) : this.selected.size ? 'Right-click to move' : '');
+    const text = selection + (detail ? this.describe(detail, !!hover) : this.selected.size ? ownText('Right-click to move') : '');
     if (this.status.textContent !== text) this.status.textContent = text;
     this.canvas.style.cursor = hover ? 'pointer' : 'crosshair';
   }

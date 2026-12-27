@@ -53,6 +53,7 @@ import {
   sweep,
   leadTurning
 } from './projflight.js';
+import { ownText } from '../ownlabels.js';
 
 const LOGIC_FPS = 30,
   DEG = Math.PI / 180;
@@ -3308,8 +3309,8 @@ export class LandWorld {
       squad.abilities.push({
         def: {
           kind: 'SELL',
-          label: `${db.t('TEXT_TOOLTIP_SELL_STRUCTURE') || 'Sell the current structure'} (${u.sellFor})`,
-          text: db.t('TEXT_BUTTON_SELL') || 'Sell',
+          label: `${db.t('TEXT_TOOLTIP_SELL_STRUCTURE') || ownText('Sell the current structure')} (${u.sellFor})`,
+          text: db.t('TEXT_BUTTON_SELL') || ownText('Sell'),
           aim: 'none',
           target: 'none',
           recharge: 0

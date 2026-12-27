@@ -1,3 +1,4 @@
+import { ownText } from '../ownlabels.js';
 import * as THREE from 'three';
 import { db } from '../gamedata.js';
 import { loadModel } from '../model.js';
@@ -377,7 +378,7 @@ export class Hangar {
     }
     const wx = this.cos * nx - this.sin * ny,
       wy = this.sin * nx + this.cos * ny;
-    return { name: 'the hangar', dead: false, x: x - wx * 10, y: y - wy * 10, z: z - nz * 10 };
+    return { name: ownText('the hangar'), dead: false, x: x - wx * 10, y: y - wy * 10, z: z - nz * 10 };
   }
 
   mouthWorld(out = {}) {

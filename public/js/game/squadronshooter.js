@@ -9,6 +9,7 @@ import { SpaceShooter } from './spaceshooter.js';
 import { SquadronLink } from './squadronlink.js';
 import { SquadronPageLink, pageWorld } from './squadronpage.js';
 import { pilotRules } from './squadronpilots.js';
+import { ownText } from '../ownlabels.js';
 
 // seconds the view takes from a lost craft to the next, where it goes there at once
 const GLIDE = 0.42;
@@ -101,7 +102,7 @@ export class SquadronShooter extends SpaceShooter {
       this.fly(squad);
       if (this.lossView < GLIDE) this.glide();
     } else {
-      this.game.message('The squadron is lost', 'bad');
+      this.game.message(ownText('The squadron is lost'), 'bad');
       this.giveBack();
     }
   }
@@ -135,7 +136,7 @@ export class SquadronShooter extends SpaceShooter {
 
   // The battle did not let the player have the craft, or took it back.
   refused() {
-    this.game.message('That squadron cannot be flown now', 'bad');
+    this.game.message(ownText('That squadron cannot be flown now'), 'bad');
     this.giveBack();
   }
 
@@ -182,12 +183,12 @@ export class SquadronShooter extends SpaceShooter {
     super.keyDown(event);
   }
 
-  controlRows() {
+  knownRows() {
     const key = keyName(keysOf('DIRECT_CONTROL')[0]),
       unused = new Set(['Enter', ...(this.layout?.rows || []).filter(row => row.action === 'Scoreboard').map(row => row.key)]),
-      rows = super.controlRows().filter(([known]) => !unused.has(known)),
+      rows = super.knownRows().filter(([known]) => !unused.has(known)),
       group = rows.find(([, , name]) => name)?.[2];
-    return [...rows, [`${key} / Enter`, 'Give the squadron back', group]];
+    return [...rows, [ownText('{key} / Enter', { key }), ownText('Give the squadron back'), group]];
   }
 
   destroyed(name) {
@@ -195,7 +196,7 @@ export class SquadronShooter extends SpaceShooter {
     this.stats.streak++;
     const at = performance.now();
     this.marks.push({ at, kill: true });
-    this.feedAdd(`You destroyed ${name}`, NEWS_COLOR);
+    this.feedAdd(ownText('You destroyed {name}', { name }), NEWS_COLOR);
     this.hitTone('kill');
     this.rumble(0.2, 0.6, 140);
   }

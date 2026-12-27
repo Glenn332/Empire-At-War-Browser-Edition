@@ -44,7 +44,7 @@ import { OrbitLink, orbitalWanted, orbitalPlayable } from './orbitlink.js';
 import { NO_RULES } from './forcerules.js';
 import { NO_SCREENS } from './controlscreens.js';
 import { modesWith } from './gamemodes.js';
-import { ownText } from '../ownlabels.js';
+import { ownLine, ownText } from '../ownlabels.js';
 
 // a seeded random source (the same numbers for the same seed on every screen)
 function seededRandom(seed) {
@@ -330,7 +330,7 @@ const SHOOTER_CSS = `
 .sh-wpn-bar { order: 2; width: 100%; }
 .sh-wpn-x { order: 3; margin-top: 6px; font-size: calc(10px * var(--eaw-k, 1)); letter-spacing: .1em; }
 .sh-wpn-x:empty { display: none; }
-.sh-wpn.heat .sh-wpn-s::before { content: 'Heat'; margin-right: 10px; font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--sh-dim); vertical-align: middle; }
+.sh-wpn.heat .sh-wpn-s::before { content: attr(data-label); margin-right: 10px; font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--sh-dim); vertical-align: middle; }
 .sh-wpn.hot .sh-wpn-s { color: var(--sh-enemy, #ff5040); animation: sh-blink .5s steps(2) infinite; }
 @keyframes sh-blink { 50% { opacity: .4; } }
 .sh-pop { position: absolute; left: 50%; top: 50%; margin: -52px 0 0 24px; font: 600 calc(15px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .1em; color: var(--sh-text); text-shadow: var(--sh-shade); pointer-events: none; animation: sh-pop-up .9s linear forwards; }
@@ -409,7 +409,7 @@ const SHOOTER_CSS = `
 .sh-bigmap-box { padding-top: calc(14px * var(--eaw-k, 1)); }
 .sh-bigmap canvas { display: block; width: min(74vh, 74vw); height: min(74vh, 74vw); margin-top: 10px; box-shadow: 0 0 0 1px rgba(255,255,255,.12); }
 .sh-intro { position: fixed; inset: 0; z-index: 62; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding-bottom: 14vh; pointer-events: none; background: linear-gradient(180deg, rgba(0,0,0,.45), transparent 22%, transparent 60%, rgba(0,0,0,.6)); font-family: var(--sh-ui); }
-.sh-intro-t { font: 600 calc(48px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .3em; text-transform: uppercase; color: var(--sh-text); text-shadow: 0 2px 12px rgba(0,0,0,.6); animation: sh-fade-in 1s linear; }
+.sh-intro-t { font: 600 calc(48px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .3em; text-align: center; text-transform: uppercase; color: var(--sh-text); text-shadow: 0 2px 12px rgba(0,0,0,.6); animation: sh-fade-in 1s linear; }
 .sh-intro-s { margin-top: 10px; font: 600 calc(13px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .24em; text-transform: uppercase; color: var(--sh-dim); text-shadow: var(--sh-shade); }
 .sh-intro-c { margin-top: 18px; font: 600 calc(28px * var(--eaw-k, 1)) var(--sh-ui); font-variant-numeric: tabular-nums; color: var(--sh-text); text-shadow: var(--sh-shade); }
 .sh-intro-k { margin-top: 10px; font: 600 calc(10px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .2em; text-transform: uppercase; color: var(--sh-dim); }
@@ -429,8 +429,8 @@ const SHOOTER_CSS = `
 .sh-tbl tr.me td:first-child { box-shadow: inset 2px 0 0 var(--sh-text); }
 .sh-tbl td:not(:first-child), .sh-tbl th:not(:first-child) { text-align: right; }
 .sh-card.ride::after, .sh-card.hero::after { position: absolute; top: 5px; right: 6px; padding: 1px 5px; font: 600 calc(8px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .14em; text-transform: uppercase; color: #0a0f16; background: var(--sh-text); }
-.sh-card.ride::after { content: 'Ride'; }
-.sh-card.hero::after { content: 'Hero'; background: #ffd76a; }
+.sh-card.ride::after { content: attr(data-badge); }
+.sh-card.hero::after { content: attr(data-badge); background: #ffd76a; }
 .sh-card.locked { opacity: .4; }
 .sh-set { position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center; background: rgba(2,4,8,.6); }
 .sh-panel.sh-set-box { width: min(calc(580px * var(--eaw-k, 1)), 94vw); max-height: 94vh; display: flex; flex-direction: column; }
@@ -1275,6 +1275,12 @@ export class Shooter {
     for (let s = 0; s < this.tickets.length; s++) if (this.ticketTeam(s) === k) this.tickets[s] = v;
   }
 
+  // The faction of a side as the game names it.
+  sideName(side) {
+    const name = this.game.factions[side];
+    return db.t(db.faction(name)?.str('Text_ID') || '') || name || ownText('Side {side}', { side });
+  }
+
   teamTickets() {
     const T = this.tickets,
       g = this.game,
@@ -1289,8 +1295,7 @@ export class Shooter {
         seen.set(k, e);
         out.push(e);
       }
-      const faction = db.faction(g.factions[s]);
-      const displayName = (faction && db.t(faction.str('Text_ID'))) || g.factions[s] || 'Side ' + s;
+      const displayName = this.sideName(s);
       if (!e.names.includes(displayName)) e.names.push(displayName);
       if (s === this.me) e.mine = true;
     }
@@ -3530,7 +3535,7 @@ export class Shooter {
     const E = (this.setEl = document.createElement('div'));
     E.className = 'sh-set';
     E.style.display = 'none';
-    E.innerHTML = '<div class="sh-panel sh-set-box"><div class="sh-head"><div class="sh-title">Battlefront Settings</div></div><div class="sh-set-body"></div><div class="sh-foot"><div></div><button class="sh-btn sh-go">Done</button></div></div>';
+    E.innerHTML = `<div class="sh-panel sh-set-box"><div class="sh-head"><div class="sh-title">${ownText('Battlefront Settings')}</div></div><div class="sh-set-body"></div><div class="sh-foot"><div></div><button class="sh-btn sh-go">${ownText('Done')}</button></div></div>`;
     document.body.appendChild(E);
     const body = E.querySelector('.sh-set-body'),
       C = this.cfg;
@@ -3578,7 +3583,7 @@ export class Shooter {
       for (const [v, t] of opts) {
         const o = document.createElement('option');
         o.value = v;
-        o.textContent = t;
+        o.textContent = ownText(t);
         i.appendChild(o);
       }
       i.value = C[key];
@@ -3819,16 +3824,16 @@ export class Shooter {
       [ownText('Sprint, crouch, jump'), `${K('SHOOTER_SPRINT')}, ${K('SHOOTER_CROUCH')}, ${K('SHOOTER_JUMP')}`, 'L3, B, A'],
       [ownText('Dodge'), K('SHOOTER_DODGE'), 'RB'],
       [ownText('Scope in / out'), ownText('Wheel up / down while aiming'), ''],
-      [ownText('Thermal detonator'), `hold ${K('SHOOTER_GRENADE')}`, ownText('hold LB')],
-      [ownText('Reload / cell swap'), K('SHOOTER_RELOAD'), 'automatic when empty or overheated'],
+      [ownText('Thermal detonator'), ownText('hold {key}', { key: K('SHOOTER_GRENADE') }), ownText('hold LB')],
+      [ownText('Reload / cell swap'), K('SHOOTER_RELOAD'), ownText('automatic when empty or overheated')],
       [ownText('Enter or leave'), K('SHOOTER_ENTER'), 'X'],
-      [ownText('Abilities'), `${K('SHOOTER_ABILITY_1')} ${K('SHOOTER_ABILITY_2')} ${K('SHOOTER_ABILITY_3')}`, 'D-pad'],
+      [ownText('Abilities'), `${K('SHOOTER_ABILITY_1')} ${K('SHOOTER_ABILITY_2')} ${K('SHOOTER_ABILITY_3')}`, ownText('D-pad')],
       [ownText('View, map, scores'), `${K('DIRECT_VIEW')}, ${K('SHOOTER_MAP')}, ${K('SHOOTER_SCORES')}`, ownText('Y, D-pad down, View')],
       [ownText('Settings'), K('SHOOTER_SETTINGS'), ownText('Menu (hold: game menu)')],
       [ownText('Show controls'), K('SHOOTER_CONTROLS'), '-'],
-      ...(this.ov?.on ? [[ownText('Tactical view'), ownText('{value}, scroll out', { value: K('SHOOTER_OVERLORD') }), ownText('View + A; there R3 takes a unit')]] : [])
+      ...(this.ov?.on ? [[ownText('Tactical view'), ownText('{key}, scroll out', { key: K('SHOOTER_OVERLORD') }), ownText('View + A; there R3 takes a unit')]] : [])
     ];
-    E.innerHTML = '<div class="sh-hints-t">Controls</div><table></table><div class="sh-hints-k">Click or press any key to close</div>';
+    E.innerHTML = `<div class="sh-hints-t">${ownText('Controls')}</div><table></table><div class="sh-hints-k">${ownText('Click or press any key to close')}</div>`;
     const t = E.querySelector('table');
     for (const [a, k, p] of rows) {
       const tr = document.createElement('tr');
@@ -4603,7 +4608,8 @@ export class Shooter {
     if (typeof why === 'string' && why) this.flash(why);
   }
 
-  flash(text) {
+  flash(line) {
+    const text = ownLine(line);
     this.note(text);
     clearTimeout(this.noteTimer);
     this.noteTimer = setTimeout(() => this.tip.textContent === text && this.note(''), 1800);
@@ -4635,7 +4641,7 @@ export class Shooter {
     this.sfx('kill');
     this.kills++;
     this.matchScore += pts;
-    this.popup(`${now < this.headUntil && soldier(u) ? 'HEADSHOT' : 'KILL'} +${pts}`, 'kill');
+    this.popup(`${now < this.headUntil && soldier(u) ? ownText('HEADSHOT') : ownText('KILL')} +${pts}`, 'kill');
   }
 
   creditAssist(u, dealt) {
@@ -4644,7 +4650,7 @@ export class Shooter {
       pts = Math.max(SCORE.assistMin, Math.min(Math.round(full * SCORE.assistMax / 100), Math.round(raw) * SCORE.assistStep));
     this.assists++;
     this.matchScore += pts;
-    this.popup(`ASSIST +${pts}`, 'assist');
+    this.popup(`${ownText('ASSIST')} +${pts}`, 'assist');
   }
 
   hurtSeen(u, from) {
@@ -6347,7 +6353,7 @@ export class Shooter {
           if (u === this.body) {
             this.caps++;
             this.matchScore += this.rewards.Capture;
-            this.popup(`CAPTURE +${this.rewards.Capture}`, 'kill');
+            this.popup(`${ownText('CAPTURE')} +${this.rewards.Capture}`, 'kill');
           }
         }
     }
@@ -6412,7 +6418,8 @@ export class Shooter {
     this.feedDirty = true;
   }
 
-  announce(text, tone = 'info') {
+  announce(line, tone = 'info') {
+    const text = ownLine(line);
     this.announces.push({ text, tone, at: performance.now() });
     if (this.announces.length > 3) this.announces.shift();
     this.annDirty = true;
@@ -7019,11 +7026,11 @@ export class Shooter {
       this.matchScore += pts;
       if (m.head) this.stats.heads++;
       if (m.car) this.stats.vehicles++;
-        this.popup(`${m.head && m.inf ? 'HEADSHOT' : 'KILL'} +${pts}`, 'kill');
+        this.popup(`${m.head && m.inf ? ownText('HEADSHOT') : ownText('KILL')} +${pts}`, 'kill');
     } else if (m.c === 'assist') {
       this.assists++;
       this.matchScore += pts;
-      this.popup(`ASSIST +${pts}`, 'assist');
+      this.popup(`${ownText('ASSIST')} +${pts}`, 'assist');
     }
   }
 
@@ -7474,7 +7481,7 @@ export class Shooter {
       this.introAt = now;
       this.introUntil = now + INTRO.ms;
       const name = (db.t(this.game.map?.textId) || this.game.map?.planet || ownText('Battle')).replace(/^.*?[-\u2013:]\s*/, '');
-      this.introEl.innerHTML = '<div class="sh-intro-t"></div><div class="sh-intro-s"></div><div class="sh-intro-c"></div><div class="sh-intro-k">Press any key to skip</div>';
+      this.introEl.innerHTML = `<div class="sh-intro-t"></div><div class="sh-intro-s"></div><div class="sh-intro-c"></div><div class="sh-intro-k">${ownText('Press any key to skip')}</div>`;
       this.introEl.querySelector('.sh-intro-t').textContent = name;
       this.introEl.querySelector('.sh-intro-s').textContent = this.screens.label('Objective');
       this.introEl.style.display = 'flex';
@@ -8334,7 +8341,7 @@ export class Shooter {
       const px = (_ndc.x * 0.5 + 0.5) * x.canvas.width,
         py = (-_ndc.y * 0.5 + 0.5) * x.canvas.height,
         m = Math.round(Math.hypot(t.x - v.x, t.y - v.y)),
-        label = !ready ? 'deploy to fire' : t.out === 'far' ? ownText('max range {m}', { m }) : t.out === 'near' ? ownText('min range {m}', { m }) : loaded ? `${m}` : 'reloading';
+        label = !ready ? ownText('deploy to fire') : t.out === 'far' ? ownText('max range {m}', { m }) : t.out === 'near' ? ownText('min range {m}', { m }) : loaded ? `${m}` : ownText('reloading');
       x.font = `bold ${Math.round(14 * dpr)}px sans-serif`;
       x.textAlign = 'center';
       x.lineWidth = 3 * dpr;
@@ -8459,7 +8466,7 @@ export class Shooter {
         x.textAlign = 'center';
         x.textBaseline = 'top';
         x.fillStyle = x.strokeStyle;
-        x.fillText(locked ? 'LOCKED' : `LOCKING ${Math.round(this.lockK * 100)}%`, px, py + r + 4 * dpr);
+        x.fillText(locked ? ownText('LOCKED') : ownText('LOCKING {percent}%', { percent: Math.round(this.lockK * 100) }), px, py + r + 4 * dpr);
       }
     }
   }
@@ -9738,16 +9745,16 @@ export class Shooter {
       el = document.createElement('div');
     el.className = 'sh-end';
     el.innerHTML = `<div class="sh-panel sh-end-box"><div class="sh-head"><div class="sh-title"></div><div class="sh-sub"></div></div>
-      <div class="sh-end-body"><div><div class="sh-label">Reinforcements</div><div class="sh-end-graph"><canvas width="420" height="200"></canvas></div><div class="sh-end-you"></div><div class="sh-end-pl" style="margin-top:10px"></div></div>
-      <div><div class="sh-label">Top Soldiers</div><table class="sh-end-t sh-tbl"></table><div class="sh-label" style="margin-top:12px">Awards</div><div class="sh-end-aw"></div></div></div>
-      <div class="sh-foot"><div></div><button class="sh-btn sh-go">Continue</button></div></div>`;
-    el.querySelector('.sh-title').textContent = this.endTitle || (won ? ownText('Victory') : ownText('Defeat'));
+      <div class="sh-end-body"><div><div class="sh-label">${ownText('Reinforcements')}</div><div class="sh-end-graph"><canvas width="420" height="200"></canvas></div><div class="sh-end-you"></div><div class="sh-end-pl" style="margin-top:10px"></div></div>
+      <div><div class="sh-label">${ownText('Top Soldiers')}</div><table class="sh-end-t sh-tbl"></table><div class="sh-label" style="margin-top:12px">${ownText('Awards')}</div><div class="sh-end-aw"></div></div></div>
+      <div class="sh-foot"><div></div><button class="sh-btn sh-go">${ownText('Continue')}</button></div></div>`;
+    el.querySelector('.sh-title').textContent = ownLine(this.endTitle) || (won ? ownText('Victory') : ownText('Defeat'));
     el.querySelector('.sh-sub').textContent = this.tickets ? this.teamTickets().map(e => `${e.label} ${e.t}`).join('   ') : g.factions.join('   ');
     el.querySelector('.sh-end-pl').replaceChildren(...this.rowsTable(this.playerTable()));
     el.querySelector('.sh-end-you').textContent = ownText('You: {kills} kills, {assists} assists, {heads} headshots, {vehicles} vehicles, {caps} captures, {deaths} deaths, score {matchScore}', { kills: this.kills, assists: this.assists, heads: this.stats.heads, vehicles: this.stats.vehicles, caps: this.caps, deaths: this.deaths, matchScore: this.matchScore });
     const rows = [...this.ledger.values()].sort((p, q) => q.kills + q.vkills * 2 + q.caps - (p.kills + p.vkills * 2 + p.caps)),
       t = el.querySelector('.sh-end-t');
-    t.innerHTML = '<tr><th>Name</th><th>Kills</th><th>Vehicles</th><th>Captures</th></tr>';
+    t.innerHTML = `<tr><th>${ownText('Name')}</th><th>${ownText('Kills')}</th><th>${ownText('Vehicles')}</th><th>${ownText('Captures')}</th></tr>`;
     for (const r of rows.slice(0, 5)) {
       const tr = document.createElement('tr');
       if (r.me) tr.className = 'me';
@@ -9896,7 +9903,7 @@ export class Shooter {
     this.bigMap = el('div', '', document.body);
     this.bigMap.className = 'sh-bigmap';
     this.bigMap.style.display = 'none';
-    this.bigMap.innerHTML = '<div class="sh-panel sh-bigmap-box"><div class="sh-title">Battlefield</div><canvas width="760" height="760"></canvas><div class="sh-maphint">M to close</div></div>';
+    this.bigMap.innerHTML = `<div class="sh-panel sh-bigmap-box"><div class="sh-title">${ownText('Battlefield')}</div><canvas width="760" height="760"></canvas><div class="sh-maphint">${ownText('M to close')}</div></div>`;
     this.bigCv = this.bigMap.querySelector('canvas');
     this.introEl = el('div', '', document.body);
     this.introEl.className = 'sh-intro';
@@ -9909,6 +9916,7 @@ export class Shooter {
     this.wpnN = this.wpn.querySelector('.sh-wpn-n');
     this.wpnBar = this.wpn.querySelector('i');
     this.wpnS = this.wpn.querySelector('.sh-wpn-s');
+    this.wpnS.dataset.label = ownText('Heat');
     this.wpnX = el('div', '', this.wpn);
     this.wpnX.className = 'sh-wpn-x sh-ui-label';
     this.mark = el('div', '', this.hud);
@@ -9974,7 +9982,7 @@ export class Shooter {
     this.panel.style.display = 'none';
     this.panel.innerHTML = `
       <div class="sh-frame sh-panel">
-        <div class="sh-head"><div class="sh-title">Deploy</div><div class="sh-sub"></div></div>
+        <div class="sh-head"><div class="sh-title">${ownText('Deploy')}</div><div class="sh-sub"></div></div>
         <div class="sh-body">
           <div class="sh-mapbox"><div class="sh-mapwrap"><canvas class="sh-map" width="460" height="460"></canvas></div><div class="sh-maphint"></div></div>
           <div class="sh-side">
@@ -9984,7 +9992,7 @@ export class Shooter {
               <div class="sh-portrait"></div>
               <div class="sh-dtext"><div class="sh-dname"></div><div class="sh-dkind"></div><div class="sh-stats"></div></div>
             </div>
-            <div class="sh-foot"><div class="sh-status"></div><button class="sh-btn sh-ai">Send In as AI</button><button class="sh-btn sh-go">Deploy</button></div>
+            <div class="sh-foot"><div class="sh-status"></div><button class="sh-btn sh-ai">${ownText('Send In as AI')}</button><button class="sh-btn sh-go">${ownText('Deploy')}</button></div>
           </div>
         </div>
       </div>`;
@@ -10016,7 +10024,7 @@ export class Shooter {
   }
 
   note(text) {
-    this.tip.textContent = text;
+    this.tip.textContent = ownLine(text);
   }
 
   groundImage() {
@@ -10286,6 +10294,7 @@ export class Shooter {
         group = split;
         const b = document.createElement('button');
         const heroic = c.hero || c.heroSpawn;
+        b.dataset.badge = heroic ? ownText('Hero') : ownText('Ride');
         b.className = 'sh-card' + (c === this.pick ? ' on' : '') + (heroic ? ' hero' : '') + (c.vehicle ? ' ride' : '') + (heroic && !heroOk ? ' locked' : '');
         const icon = this.iconOf(c.unit);
         b.innerHTML = `<div class="sh-icon"${icon ? ` style="background-image:url('${icon}')"` : ''}></div><div class="sh-cname"></div><div class="sh-cost"></div>`;
@@ -10332,7 +10341,7 @@ export class Shooter {
     const left = Math.ceil(this.readyAt - w.time),
       money = Math.floor(w.credits[this.me]);
     const out = this.tickets && this.tickets[this.me] <= 0;
-    this.sub.textContent = `${g.factions[this.me]}${this.tickets ? `  -  ${screens.label('Amount', { amount: this.tickets[this.me] })}` : ownText('  -  {money} credits', { money })}`;
+    this.sub.textContent = `${this.sideName(this.me)}${this.tickets ? `  -  ${screens.label('Amount', { amount: this.tickets[this.me] })}` : ownText('  -  {money} credits', { money })}`;
     const pc = this.pick,
       locked = !!pc && (pc.hero || pc.heroSpawn) && !heroOk,
       free = !!pc && (pc.hero || pc.vehicle);
@@ -10427,7 +10436,7 @@ export class Shooter {
       u = ride ? ride.members[0] : b;
     if (!u) return;
     this.name.textContent = this.nameOf(u.type);
-    const tip = `<b>${this.keyText('SHOOTER_CONTROLS')}</b> Show controls`;
+    const tip = `<b>${this.keyText('SHOOTER_CONTROLS')}</b> ${ownText('Show controls')}`;
     if (this.controlsTip.innerHTML !== tip) this.controlsTip.innerHTML = tip;
     const hpK = Math.max(0, Math.min(1, u.health / (u.maxHealth || 1))),
       low = hpK < 0.3,
@@ -10690,13 +10699,13 @@ export class Shooter {
           k = S ? 1 - (S.end - this.world.time) / Math.max(0.01, S.end - S.t0) : 1 - Math.max(0, wp.cooldown) / Math.max(0.05, wp.recharge || 1);
         this.wpnBar.style.width = `${Math.round(Math.max(0, Math.min(1, k)) * 100)}%`;
         this.wpnBar.style.background = S && S.last ? '#ffa040' : '';
-        const t = S ? (S.last ? 'FINISHER' : `COMBO ${S.idx + 1}`) : b.blockBoost ? 'GUARD' : 'READY';
+        const t = S ? (S.last ? ownText('FINISHER') : ownText('COMBO {hit}', { hit: S.idx + 1 })) : b.blockBoost ? ownText('GUARD') : ownText('READY');
         if (this.wpnS.textContent !== t) this.wpnS.textContent = t;
         this.wpn.classList.remove('hot', 'heat');
       } else if (g.kind === 'heat') {
         this.wpnBar.style.width = `${Math.round(g.heat * 100)}%`;
         this.wpnBar.style.background = g.hot ? '#ff4a32' : g.heat > 0.7 ? '#ffa040' : '';
-        const t = g.hot ? 'OVERHEATED' : g.swapAt ? ownText('SWAPPING CELL') : `${Math.round(g.heat * 100)}%`;
+        const t = g.hot ? ownText('OVERHEATED') : g.swapAt ? ownText('SWAPPING CELL') : `${Math.round(g.heat * 100)}%`;
         if (this.wpnS.textContent !== t) this.wpnS.textContent = t;
         this.wpn.classList.toggle('hot', g.hot);
         this.wpn.classList.toggle('heat', !g.hot && !g.swapAt);
@@ -10704,7 +10713,7 @@ export class Shooter {
         const R = g.reloadAt ? 1 - Math.max(0, g.reloadAt - this.world.time) / this.control.Rocket_Reload : 0;
         this.wpnBar.style.width = `${Math.round((g.reloadAt ? R : g.ammo / Math.max(1, g.max)) * 100)}%`;
         this.wpnBar.style.background = g.reloadAt ? '#ffa040' : g.ammo ? '' : '#ff4a32';
-        const t = g.reloadAt ? 'RELOADING' : `${g.ammo} / ${g.max}${g.ammo < g.max && this.healing ? ownText('  restocking') : ''}`;
+        const t = g.reloadAt ? ownText('RELOADING') : `${g.ammo} / ${g.max}${g.ammo < g.max && this.healing ? ownText('  restocking') : ''}`;
         if (this.wpnS.textContent !== t) this.wpnS.textContent = t;
         this.wpn.classList.toggle('hot', !g.ammo && !g.reloadAt);
         this.wpn.classList.remove('heat');
@@ -10847,7 +10856,7 @@ export class Shooter {
       return;
     }
     this.cap.style.display = 'block';
-    const name = s => (s >= 0 ? String(g.factions[s] || 'Side ' + s) : ownText('Neutral')),
+    const name = s => (s >= 0 ? this.sideName(s) : ownText('Neutral')),
       kind = pt.reinforce ? ownText('Reinforcement point') : ownText('Capture point'),
       mine = pt.side >= 0 && w.ally(pt.side, this.me);
     let text, fill, color;
@@ -10877,7 +10886,7 @@ export class Shooter {
   }
 
   abilityName(state) {
-    return state.def.kind.replace(/_/g, ' ').toLowerCase().replace(/^./, c => c.toUpperCase());
+    return ownText(state.def.kind.replace(/_/g, ' ').toLowerCase().replace(/^./, c => c.toUpperCase()));
   }
 
   drawAbilities() {
@@ -11011,7 +11020,7 @@ export class Shooter {
         else cars++;
       }
       const pts = w.points.filter(p => p.side === s).length;
-      rows.push([String(g.factions[s] || 'Side ' + s), foot, cars, this.losses[s] || 0, pts, s === this.me]);
+      rows.push([this.sideName(s), foot, cars, this.losses[s] || 0, pts, s === this.me]);
     }
     const lines = [];
     if (this.tickets) lines.push(this.screens.label('Reinforcements') + ': ' + this.teamTickets().map(e => `${e.label} ${e.t}`).join('   '));

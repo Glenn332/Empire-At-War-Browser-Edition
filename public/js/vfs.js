@@ -175,7 +175,7 @@ export async function fetchPart(path, from, length) {
 // The game's own text is in the Windows character set. The files of game modes and mod scripts, which came later, may
 // also be saved as UTF-8, as text editors do today.
 function decodeText(buf, path) {
-  if (/[\\/](modes|scripts[\\/]mods|modscripts)[\\/]/i.test(path))
+  if (/[\\/](modes|labels|scripts[\\/]mods|modscripts)[\\/]/i.test(path))
     try {
       return new TextDecoder('utf-8', { fatal: true }).decode(buf);
     } catch {

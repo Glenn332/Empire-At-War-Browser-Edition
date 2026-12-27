@@ -1,6 +1,7 @@
 import { DIVE } from './orbitdive.js';
 import { smooth } from './orbitentry.js';
 import { HYPER } from './sim.js';
+import { ownText } from '../ownlabels.js';
 
 // Orbital Battlefront: a player riding a drop ship (see orbitdrops.js) starts in the space battle. From boarding
 // until the transport dives out of it, the screen is the space game's, seen from inside the troop bay riding in the
@@ -201,7 +202,7 @@ export class OrbitRide {
       const launch = D.stage === 'hold' ? Math.ceil(Math.max(0, D.wait - D.t)) : 0,
         n = this.riders(R);
       const jumping = !!u.hyper && !u.hyper.shown;
-      bay.screen(jumping ? ['HYPERSPACE', launch > 0 ? `ARRIVAL IN ${launch}` : 'DROPPING OUT', `TROOPS ${n}`] : launch > 0 ? ['STANDBY', `LAUNCH IN ${launch}`, `TROOPS ${n}`] : D.stage === 'dive' ? ['ATMOSPHERE', 'HOLD ON', `TROOPS ${n}`] : ['IN ORBIT', 'RUNNING THE FLEET', `TROOPS ${n}`]);
+      bay.screen(jumping ? [ownText('HYPERSPACE'), launch > 0 ? ownText('ARRIVAL IN {launch}', { launch }) : ownText('DROPPING OUT'), ownText('TROOPS {count}', { count: n })] : launch > 0 ? [ownText('STANDBY'), ownText('LAUNCH IN {launch}', { launch }), ownText('TROOPS {count}', { count: n })] : D.stage === 'dive' ? [ownText('ATMOSPHERE'), ownText('HOLD ON'), ownText('TROOPS {count}', { count: n })] : [ownText('IN ORBIT'), ownText('RUNNING THE FLEET'), ownText('TROOPS {count}', { count: n })]);
     }
   }
 

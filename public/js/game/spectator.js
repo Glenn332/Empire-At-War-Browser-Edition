@@ -5,12 +5,13 @@ import { isUpgradeType } from './sim.js';
 import { isUpgrade } from './land.js';
 import { loadTextureCanvas, canvasUrl } from '../dds.js';
 import { battleLosses } from './summary.js';
+import { ownLine, ownText } from '../ownlabels.js';
 
 const LOG_MAX = 300;
 const HISTORY_STEP = 5;
 const HISTORY_MAX = 720;
 const CARD = 196;
-const T = (id, fallback) => db.t(id) || fallback;
+const T = (id, fallback) => db.t(id) || ownText(fallback);
 const SVG = {
   power:
     '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1 9.7 6.3 15 8l-5.3 1.7L8 15 6.3 9.7 1 8l5.3-1.7z" fill="currentColor"/></svg>',
@@ -45,7 +46,7 @@ const perMinute = (h, k, i) => {
 };
 const GRAPHS = [
   { tab: 'Combat power', title: 'Combat power over time', value: (h, k, i) => h[k].p[i] || 0, fmt: v => num(v) },
-  { tab: 'Income', title: 'Income per minute (over the last minute)', value: perMinute, fmt: v => `+${num(v)} / min` },
+  { tab: 'Income', title: 'Income per minute (over the last minute)', value: perMinute, fmt: v => ownText('+{v} / min', { v: num(v) }) },
   { tab: 'Earned', title: 'Credits earned in total', value: (h, k, i) => h[k].e?.[i] || 0, fmt: v => num(v) },
   { tab: 'Credits', title: 'Credits banked', value: (h, k, i) => h[k].c?.[i] || 0, fmt: v => num(v) },
   {
@@ -633,8 +634,8 @@ export class SpectatorView {
 
   winnerTitle(key) {
     const i = this.indexOf(key);
-    if (i < 0) return 'Battle over';
-    return `${this.teamLabel(i)} (${this.factionLabel(this.teams[i])}) wins`;
+    if (i < 0) return ownText('Battle over');
+    return ownText('{team} ({faction}) wins', { team: this.teamLabel(i), faction: this.factionLabel(this.teams[i]) });
   }
 
   finished(key) {
@@ -697,7 +698,7 @@ export class SpectatorView {
 
   placeChat(dlg) {
     const box = dlg.ctl?.('IDC_TEAM_MEMBERS_ONLY');
-    if (box?.lastChild) box.lastChild.textContent = 'Send to spectators only';
+    if (box?.lastChild) box.lastChild.textContent = ownText('Send to spectators only');
     const top = dlg.el.getBoundingClientRect().top;
     if (this.drop > top) dlg.el.style.translate = `0 ${this.drop - top}px`;
   }
@@ -720,13 +721,13 @@ export class SpectatorView {
     const strip = (this.strip = el('div', 'sp-strip', root));
     this.prevBtn = el('button', 'sp-nav', strip, SVG.prev);
     this.prevBtn.type = 'button';
-    this.prevBtn.title = 'Previous teams';
+    this.prevBtn.title = ownText('Previous teams');
     this.prevBtn.onclick = () => this.scroll(-1);
     this.viewport = el('div', 'sp-view', strip);
     this.rail = el('div', 'sp-rail', this.viewport);
     this.nextBtn = el('button', 'sp-nav', strip, SVG.next);
     this.nextBtn.type = 'button';
-    this.nextBtn.title = 'More teams';
+    this.nextBtn.title = ownText('More teams');
     this.nextBtn.onclick = () => this.scroll(1);
     this.viewport.addEventListener(
       'wheel',
@@ -765,7 +766,7 @@ export class SpectatorView {
       const fill = el('i', '', meter);
       const badge = el('span', 'sp-badge', c);
       el('span', 'sp-key', c, String((i + 1) % 10));
-      c.title = `${this.teamLabel(i)} · ${this.factionLabel(team)}\n${names}\nClick or press ${(i + 1) % 10} to follow this team`;
+      c.title = ownText('{team} · {faction}\n{names}\nClick or press {i} to follow this team', { team: this.teamLabel(i), faction: this.factionLabel(team), names, i: (i + 1) % 10 });
       c.onclick = () => this.track(i);
       return { c, crN, pwN, incN, popN, upN, fill, badge };
     });
@@ -800,12 +801,12 @@ export class SpectatorView {
     } else box.classList.add('floating');
     if (!box.parentNode) document.getElementById('hud').appendChild(box);
     const head = el('div', 'sp-log-head', box);
-    el('b', '', head, 'Battle log');
+    el('b', '', head, ownText('Battle log'));
     const tabs = el('span', 'sp-tabs', head);
     this.tabs = [
-      ['all', 'All teams'],
-      ['tracked', 'Followed team'],
-      ['production', 'Production']
+      ['all', ownText('All teams')],
+      ['tracked', ownText('Followed team')],
+      ['production', ownText('Production')]
     ].map(([k, label]) => {
       const b = el('button', '', tabs, label);
       b.type = 'button';
@@ -819,11 +820,11 @@ export class SpectatorView {
       'span',
       'sp-legend',
       head,
-      '<i class="k-unit"></i>Bought<i class="k-upgrade"></i>Upgrade<i class="k-spawn"></i>Arrived<i class="k-lost"></i>Lost<i class="k-weapon"></i>Superweapon'
+      `<i class="k-unit"></i>${ownText('Bought')}<i class="k-upgrade"></i>${ownText('Upgrade')}<i class="k-spawn"></i>${ownText('Arrived')}<i class="k-lost"></i>${ownText('Lost')}<i class="k-weapon"></i>${ownText('Superweapon')}`
     );
     this.list = el('div', 'sp-list', box);
     this.list.addEventListener('wheel', e => e.stopPropagation(), { passive: true });
-    this.empty = el('div', 'sp-empty', this.list, 'Purchases, upgrades, arrivals and losses will show here.');
+    this.empty = el('div', 'sp-empty', this.list, ownText('Purchases, upgrades, arrivals and losses will show here.'));
     this.prod = el('div', 'sp-prod', box);
     this.prod.addEventListener('wheel', e => e.stopPropagation(), { passive: true });
     this.prodRows = this.teams.map((team, i) => {
@@ -833,7 +834,7 @@ export class SpectatorView {
       name.type = 'button';
       el('i', 'pip', name);
       el('span', '', name).textContent = this.teamLabel(i);
-      name.title = `${this.teamLabel(i)} · ${this.factionLabel(team)} · click to follow`;
+      name.title = ownText('{team} · {faction} · click to follow', { team: this.teamLabel(i), faction: this.factionLabel(team) });
       name.onclick = () => this.track(i);
       const items = el('div', 'sp-prod-items', r);
       return { r, items, sig: null, bars: [] };
@@ -866,10 +867,10 @@ export class SpectatorView {
           row.bars.push(el('i', 'bar', c));
         }
         for (const [type, n] of waiting) {
-          const c = chip(type, 'wait', `${nameOf(type)} · ${n} waiting`);
+          const c = chip(type, 'wait', ownText('{name} · {n} waiting', { name: nameOf(type), n }));
           if (n > 1) el('em', '', c, '×' + n);
         }
-        if (!list.length) el('span', 'sp-idle', row.items, 'Nothing in production');
+        if (!list.length) el('span', 'sp-idle', row.items, ownText('Nothing in production'));
       }
       active.forEach((x, k) => {
         if (row.bars[k]) row.bars[k].style.width = `${Math.round(Math.max(0, Math.min(1, x.done)) * 100)}%`;
@@ -898,8 +899,8 @@ export class SpectatorView {
     this.nextBtn.disabled = !paged || this.offset >= this.teams.length - this.visible;
     this.strip.classList.toggle('paged', paged);
     this.pager.innerHTML =
-      (paged ? `<span>Teams ${this.offset + 1}–${this.offset + this.visible} of ${this.teams.length}</span>` : '') +
-      '<span><kbd>Tab</kbd> next team</span><span><kbd>1</kbd>–<kbd>0</kbd> pick team</span><span><kbd>F</kbd> fog of war</span><span><kbd>C</kbd> follow selected</span>';
+      (paged ? `<span>${ownText('Teams {first}–{last} of {count}', { first: this.offset + 1, last: this.offset + this.visible, count: this.teams.length })}</span>` : '') +
+      `<span><kbd>Tab</kbd> ${ownText('next team')}</span><span><kbd>1</kbd>–<kbd>0</kbd> ${ownText('pick team')}</span><span><kbd>F</kbd> ${ownText('fog of war')}</span><span><kbd>C</kbd> ${ownText('follow selected')}</span>`;
   }
 
   scroll(d) {
@@ -923,7 +924,7 @@ export class SpectatorView {
 
   toggleFog() {
     if (!this.fogAvailable) {
-      this.game.message?.('Fog of war is off for this battle.', 'bad');
+      this.game.message?.(ownText('Fog of war is off for this battle.'), 'bad');
       return;
     }
     this.fogOn = !this.fogOn;
@@ -938,11 +939,11 @@ export class SpectatorView {
     this.fogBtn.classList.toggle('on', on);
     this.fogBtn.disabled = !this.fogAvailable;
     this.fogBtn.innerHTML = !this.fogAvailable
-      ? `${SVG.eye}<span>Fog of war off for this battle</span>`
+      ? `${SVG.eye}<span>${ownText('Fog of war off for this battle')}</span>`
       : on
-        ? `${SVG.eyeOff}<span>Fog of war <b>On</b> · seeing as ${this.teamLabel(this.tracked)}</span>`
-        : `${SVG.eye}<span>Fog of war <b>Off</b> · full vision</span>`;
-    this.fogBtn.title = 'Toggle fog of war [F]';
+        ? `${SVG.eyeOff}<span>${ownText('Fog of war')} <b>${ownText('On')}</b> · ${ownText('seeing as {team}', { team: this.teamLabel(this.tracked) })}</span>`
+        : `${SVG.eye}<span>${ownText('Fog of war')} <b>${ownText('Off')}</b> · ${ownText('full vision')}</span>`;
+    this.fogBtn.title = ownText('Toggle fog of war [F]');
   }
 
   key(e) {
@@ -998,13 +999,13 @@ export class SpectatorView {
       if (rate !== st.rate) {
         st.rate = rate;
         card.incN.textContent = '+' + short(rate);
-        card.incN.parentNode.title = `Income ${num(rate)} credits per minute (last minute)`;
+        card.incN.parentNode.title = ownText('Income {rate} credits per minute (last minute)', { rate: num(rate) });
       }
       const ps = `${Math.round(pop)}/${Math.round(cap)}`;
       if (ps !== st.pop) {
         st.pop = ps;
         card.popN.textContent = ps;
-        card.popN.parentNode.title = `Population ${ps}`;
+        card.popN.parentNode.title = ownText('Population {ps}', { ps });
       }
       const ups = upgrades ? [...upgrades] : [],
         us = ups.join('|');
@@ -1012,26 +1013,26 @@ export class SpectatorView {
         st.ups = us;
         card.upN.textContent = String(ups.length);
         card.upN.parentNode.title = ups.length
-          ? `Upgrades owned (${ups.length}):\n${ups.map(upgradeName).join('\n')}`
-          : 'No upgrades owned';
+          ? ownText('Upgrades owned ({count}):\n{upgradeName}', { count: ups.length, upgradeName: ups.map(upgradeName).join('\n') })
+          : ownText('No upgrades owned');
       }
       st.income = m[i].income;
       st.peak = Math.max(st.peak || 0, power);
       if (Math.floor(credits) !== st.credits) {
         st.credits = Math.floor(credits);
         card.crN.textContent = short(credits);
-        card.crN.parentNode.title = `${num(credits)} credits available`;
+        card.crN.parentNode.title = ownText('{credits} credits available', { credits: num(credits) });
       }
       if (Math.round(power) !== st.power) {
         st.power = Math.round(power);
         card.pwN.textContent = short(power);
-        card.pwN.parentNode.title = `Combat power ${num(power)} · ${Math.round((power / total) * 100)}% of the field`;
+        card.pwN.parentNode.title = ownText('Combat power {power} · {power2}% of the field', { power: num(power), power2: Math.round((power / total) * 100) });
       }
       card.fill.style.width = `${(power / top) * 100}%`;
       const seg = this.segments[i];
       seg.style.flexGrow = power > 0 ? power / total : 0;
       seg.classList.toggle('gone', power <= 0);
-      seg.title = `${this.teamLabel(i)} · ${this.factionLabel(team)}: ${Math.round((power / total) * 100)}% of the combat power`;
+      seg.title = ownText('{team} · {faction}: {power}% of the combat power', { team: this.teamLabel(i), faction: this.factionLabel(team), power: Math.round((power / total) * 100) });
       if (out !== st.out) {
         st.out = out;
         card.c.classList.toggle('out', out);
@@ -1080,7 +1081,7 @@ export class SpectatorView {
     return this.teams.map((_, i) => (Math.max(0, b.v[i] - a.v[i]) / span) * 60);
   }
 
-  report({ planet = '', onExit, rehost = null, me, won, exitLabel = 'Exit' }) {
+  report({ planet = '', onExit, rehost = null, me, won, exitLabel = ownText('Exit') }) {
     const { t, m, totals, stats, losses } = this.freeze(),
       mine = me === undefined ? -1 : this.indexOf(me),
       order = this.teams
@@ -1091,17 +1092,17 @@ export class SpectatorView {
     root.id = 'spReport';
     const panel = el('div', 'sp-rep-panel', root);
     const head = el('div', 'sp-rep-head', panel);
-    el('span', 'sp-tag', head, 'Battle report');
+    el('span', 'sp-tag', head, ownText('Battle report'));
     const h2 = el('h2', '', head);
     if (mine >= 0) {
-      h2.textContent = this.game.orbitalRTS?.title || (won ? T('TEXT_WIN_BATTLE', 'Victory!') : T('TEXT_LOST_BATTLE', 'Defeat!'));
+      h2.textContent = ownLine(this.game.orbitalRTS?.title) || (won ? T('TEXT_WIN_BATTLE', 'Victory!') : T('TEXT_LOST_BATTLE', 'Defeat!'));
       h2.classList.add(won ? 'won' : 'lost');
     } else h2.textContent = this.winnerTitle(this.winner);
     el('span', 'sp-rep-time', head).textContent = `${planet ? planet + ' · ' : ''}${clock(t)}`;
     const table = el('div', 'sp-rep-table', panel);
-    const cols = ['Built', 'Lost', 'Kills', 'Earned', 'Peak power', 'Upgrades'];
+    const cols = [ownText('Built'), ownText('Lost'), ownText('Kills'), ownText('Earned'), ownText('Peak power'), ownText('Upgrades')];
     const hr = el('div', 'sp-rep-row sp-rep-cols', table);
-    el('span', 'sp-rep-team', hr, 'Team');
+    el('span', 'sp-rep-team', hr, ownText('Team'));
     for (const c of cols) el('span', 'sp-rep-n', hr, c);
     for (const i of order) {
       const team = this.teams[i],
@@ -1114,7 +1115,7 @@ export class SpectatorView {
       const crest = el('i', 'sp-crest', who);
       paintCrest(crest, team.faction);
       const tx = el('span', '', who);
-      el('b', '', tx).textContent = this.teamLabel(i) + (won ? ' · Victor' : '') + (i === mine ? ' · You' : '');
+      el('b', '', tx).textContent = this.teamLabel(i) + (won ? ownText(' · Victor') : '') + (i === mine ? ownText(' · You') : '');
       el('small', '', tx).textContent = `${this.factionLabel(team)} · ${team.names.join(', ')}`;
       const ups = m[i].upgrades ? [...m[i].upgrades] : [];
       const vals = [tot.built, tot.lost, tot.killed, short(st.income || 0), short(st.peak || 0), ups.length];
@@ -1125,7 +1126,7 @@ export class SpectatorView {
       const lost = [...(losses.get(team.key) || [])].filter(([ty, n]) => n > 0 && worth(ty)).sort((a, b) => b[1] - a[1]);
       const strip = el('div', 'sp-rep-lost', table);
       strip.style.setProperty('--tc', team.color);
-      el('span', 'sp-rep-label', strip, lost.length ? 'Losses' : 'No losses');
+      el('span', 'sp-rep-label', strip, lost.length ? ownText('Losses') : ownText('No losses'));
       for (const [ty, n] of lost.slice(0, 32)) {
         const c = el('span', 'sp-chip', strip);
         const ic = iconUrl(iconNameFor(ty) || '');
@@ -1133,7 +1134,7 @@ export class SpectatorView {
         c.title = `${nameOf(ty)} ×${n}`;
         if (n > 1) el('em', '', c, '×' + n);
       }
-      if (lost.length > 32) el('span', 'sp-rep-more', strip, `+${lost.length - 32} more`);
+      if (lost.length > 32) el('span', 'sp-rep-more', strip, ownText('+{count} more', { count: lost.length - 32 }));
     }
     const watch = this.graphs(el('div', 'sp-rep-chart', panel));
     const foot = el('div', 'sp-rep-foot', panel);
@@ -1142,7 +1143,7 @@ export class SpectatorView {
       root.remove();
     };
     if (rehost) {
-      const b = el('button', 'sp-rep-btn', foot, 'Back to Game Setup');
+      const b = el('button', 'sp-rep-btn', foot, ownText('Back to Game Setup'));
       b.type = 'button';
       b.onclick = () => {
         close();
@@ -1166,12 +1167,12 @@ export class SpectatorView {
     const plot = el('div', 'sp-rep-plot', box);
     const h = this.history;
     if (h.length < 2) {
-      sub.textContent = 'Battle graphs';
-      el('p', 'sp-empty', plot, 'Not enough of the battle was seen to draw this.');
+      sub.textContent = ownText('Battle graphs');
+      el('p', 'sp-empty', plot, ownText('Not enough of the battle was seen to draw this.'));
       return;
     }
     const btns = GRAPHS.map((g, k) => {
-      const b = el('button', '', tabs, g.tab);
+      const b = el('button', '', tabs, ownText(g.tab));
       b.type = 'button';
       b.onclick = () => show(k);
       return b;
@@ -1179,7 +1180,7 @@ export class SpectatorView {
     const show = k => {
       const g = GRAPHS[k];
       btns.forEach((b, j) => b.classList.toggle('on', j === k));
-      sub.textContent = g.title;
+      sub.textContent = ownText(g.title);
       plot.textContent = '';
       if (g.lanes) this.lanes(plot);
       else this.graph(plot, g);
@@ -1225,7 +1226,7 @@ export class SpectatorView {
       gr.list.push(d);
     }
     const dots = [...groups.values()];
-    let s = `<svg viewBox="0 0 ${W} ${H}" class="sp-rep-svg" role="img" aria-label="Units lost over time">`;
+    let s = `<svg viewBox="0 0 ${W} ${H}" class="sp-rep-svg" role="img" aria-label="${ownText('Units lost over time')}">`;
     for (let i = 0; i < n; i++) {
       const yy = y(i).toFixed(1),
         c = this.teams[i].color,
@@ -1252,7 +1253,7 @@ export class SpectatorView {
     });
     s += `<line class="cross" y1="${Tp}" y2="${H - B}" visibility="hidden"/></svg>`;
     plot.insertAdjacentHTML('beforeend', s);
-    if (!dots.length) el('p', 'sp-rep-none', plot, 'No units were lost.');
+    if (!dots.length) el('p', 'sp-rep-none', plot, ownText('No units were lost.'));
     const svg = plot.querySelector('svg'),
       cross = svg.querySelector('.cross'),
       tip = el('div', 'sp-rep-tip', plot);
@@ -1292,7 +1293,7 @@ export class SpectatorView {
       const head = el('div', 'sp-rep-tip-row', tip);
       head.style.setProperty('--tc', team.color);
       el('i', '', head);
-      el('span', '', head).textContent = `${this.teamLabel(best.i)} · ${this.factionLabel(team)} lost ${best.n}`;
+      el('span', '', head).textContent = ownText('{team} · {faction} lost {n}', { team: this.teamLabel(best.i), faction: this.factionLabel(team), n: best.n });
       const byType = new Map();
       for (const d of best.list) {
         const key = d.type.name + '|' + (d.by || '');
@@ -1314,7 +1315,7 @@ export class SpectatorView {
           if (r.byColor) by.style.color = r.byColor;
         }
       }
-      if (rows.length > 12) el('div', 'sp-rep-tip-more', tip, `+${rows.length - 12} more`);
+      if (rows.length > 12) el('div', 'sp-rep-tip-more', tip, ownText('+{count} more', { count: rows.length - 12 }));
       tip.style.display = 'block';
       const pb = plot.getBoundingClientRect(),
         left = box.left - pb.left + (best.cx / W) * box.width,
@@ -1343,7 +1344,7 @@ export class SpectatorView {
       top = Math.max(1, ...vals.flat());
     const x = t => L + ((t - t0) / span) * (W - L - R),
       y = v => Tp + (1 - v / top) * (H - Tp - B);
-    let s = `<svg viewBox="0 0 ${W} ${H}" class="sp-rep-svg" role="img" aria-label="${g.title}">`;
+    let s = `<svg viewBox="0 0 ${W} ${H}" class="sp-rep-svg" role="img" aria-label="${ownText(g.title)}">`;
     for (const f of [0, 0.25, 0.5, 0.75, 1]) {
       const yy = y(top * f).toFixed(1);
       s += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" class="grid"/><text x="${L - 8}" y="${yy}" class="ylab">${short(top * f)}</text>`;
@@ -1416,8 +1417,8 @@ export class SpectatorView {
         won = this.winner !== null && this.winner === team.key;
       card.c.classList.toggle('on', me);
       card.c.classList.toggle('won', won);
-      card.badge.innerHTML = won ? 'Victor' : me ? (on ? SVG.eyeOff : SVG.eye) : '';
-      card.badge.title = me ? 'Following this team' : '';
+      card.badge.innerHTML = won ? ownText('Victor') : me ? (on ? SVG.eyeOff : SVG.eye) : '';
+      card.badge.title = me ? ownText('Following this team') : '';
       this.segments[i].classList.toggle('on', me);
     });
   }
@@ -1485,12 +1486,12 @@ export class SpectatorView {
     const r = item.row,
       icon = iconUrl(iconNameFor(item.type) || ''),
       what = {
-        unit: 'purchased',
-        upgrade: 'purchased upgrade',
-        spawn: 'deployed',
-        lost: 'lost',
-        station: 'lost',
-        weapon: 'fired'
+        unit: ownText('purchased'),
+        upgrade: ownText('purchased upgrade'),
+        spawn: ownText('deployed'),
+        lost: ownText('lost'),
+        station: ownText('lost'),
+        weapon: ownText('fired')
       }[item.kind],
       go = item.kind === 'spawn' || Number.isFinite(item.x),
       ti = this.indexOf(item.team);
@@ -1498,10 +1499,10 @@ export class SpectatorView {
       `<time>${clock(item.time)}</time><i class="pip"></i>` +
       `<span class="ic"${icon ? ` style="background-image:url(${icon})"` : ''}></span>` +
       `<span class="tx"><span class="who"></span> ${what} <b></b>${item.count > 1 ? ` <em>×${item.count}</em>` : ''}` +
-      (item.by ? ` to <span class="by"></span>` : '') +
-      (item.target ? ` at <span class="at"></span>` : '') +
+      (item.by ? ` ${ownText('to')} <span class="by"></span>` : '') +
+      (item.target ? ` ${ownText('at')} <span class="at"></span>` : '') +
       `</span>` +
-      (go ? `<span class="loc" title="Move the camera there">${SVG.locate}</span>` : '');
+      (go ? `<span class="loc" title="${ownText('Move the camera there')}">${SVG.locate}</span>` : '');
     r.querySelector('.who').textContent = item.who;
     r.querySelector('b').textContent = nameOf(item.type);
     if (item.by) {
@@ -1512,8 +1513,8 @@ export class SpectatorView {
     if (item.target) r.querySelector('.at').textContent = item.target;
     r.title =
       `${ti >= 0 ? this.teamLabel(ti) + ' · ' : ''}${item.who} · ${nameOf(item.type)}` +
-      (item.by ? ` · destroyed by ${item.by}` : '') +
-      (go ? '\nClick to move the camera there' : '');
+      (item.by ? ownText(' · destroyed by {by}', { by: item.by }) : '') +
+      (go ? ownText('\nClick to move the camera there') : '');
   }
 
   renderLog() {

@@ -1,5 +1,6 @@
 import { db, SPAWN_TIERS, spawnList } from '../gamedata.js';
 import { fetchText } from '../vfs.js';
+import { ownText } from '../ownlabels.js';
 
 // Scripted eras can extend past the last XML loadout. Default leaves both sources alone.
 const LAST_ERA = 7;
@@ -10,14 +11,14 @@ export function battleEra(value) {
 export function eraSelector(className, value, change, placement = null) {
   const select = document.createElement('select');
   select.className = className;
-  const label = placement === 'instant' ? 'Add ships' : 'Battle era';
-  select.setAttribute('aria-label', placement === 'instant' ? 'Era for new ships' : label);
+  const label = placement === 'instant' ? ownText('Add ships') : ownText('Battle era');
+  select.setAttribute('aria-label', placement === 'instant' ? ownText('Era for new ships') : label);
   select.title = placement
-    ? 'Choose an era for the next units you add. Existing units keep their selections.'
-    : 'Default loadout for all teams. Available loadouts depend on the mod and faction.';
-  select.add(new Option(placement === 'instant' ? 'Add ships: Battle default' : label + ': Default', ''));
+    ? ownText('Choose an era for the next units you add. Existing units keep their selections.')
+    : ownText('Default loadout for all teams. Available loadouts depend on the mod and faction.');
+  select.add(new Option(placement === 'instant' ? ownText('Add ships: Battle default') : label + ownText(': Default'), ''));
   for (let era = 1; era <= LAST_ERA; era++)
-    select.add(new Option(label + (placement === 'instant' ? ': Era ' : ': ') + era, String(era)));
+    select.add(new Option(label + (placement === 'instant' ? ownText(': Era ') : ': ') + era, String(era)));
   select.value = battleEra(value) || '';
   select.onchange = () => change(select.value === '' ? null : Number(select.value));
   return select;

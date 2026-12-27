@@ -1,3 +1,4 @@
+import { ownText } from '../ownlabels.js';
 // What a hosted game runs, as shown on the game list. The identity that decides whether a player may join is
 // the pair (game version, data fingerprint) compared in multiplayer.js (`version` and `dataFingerprint()`);
 // contentHash() is a short form of exactly that pair, so equal hashes mean the join check passes.
@@ -91,16 +92,16 @@ export function describeListing(g, ours = {}) {
   const hash = contentHash(g?.version, g?.mod);
   const mods = (c?.mods?.length || 0) + (c?.local || 0);
   const kind = (c?.ed === 'eaw' ? 'eaw' : 'foc') + (mods ? '+mods' : '');
-  const label = c ? EDITION_LABELS[kind] + (mods ? ` (${mods})` : '') : 'unknown content';
+  const label = c ? EDITION_LABELS[kind] + (mods ? ` (${mods})` : '') : ownText('unknown content');
   const can = ours.version !== undefined && g?.version === ours.version && g?.mod === ours.data;
   return { label, hash, can, mods: c?.mods || [], local: c?.local || 0, names: c?.names || [], mh: c?.mh || '' };
 }
 
 export function detailLines(g, ours = {}) {
   const d = describeListing(g, ours);
-  const lines = [`${g.name}: ${d.label}, content #${d.hash}${d.can ? ' (matches yours, you can join)' : ' (differs from yours)'}`];
-  if (d.mods.length) lines.push('Workshop mods needed: ' + d.mods.map(m => `${m.name || 'mod'} (workshop ${m.id}${m.v ? ' ' + m.v : ''})`).join(', '));
-  if (d.local) lines.push(d.names.length ? `Local mods (listed by the host): ${d.names.join(', ')}` : `${d.local} local mod${d.local > 1 ? 's' : ''} (names not shared by the host)`);
-  if (d.mh) lines.push(`Mod list #${d.mh}`);
+  const lines = [d.can ? ownText('{name}: {label}, content #{hash} (matches yours, you can join)', { name: g.name, label: d.label, hash: d.hash }) : ownText('{name}: {label}, content #{hash} (differs from yours)', { name: g.name, label: d.label, hash: d.hash })];
+  if (d.mods.length) lines.push(ownText('Workshop mods needed: ') + d.mods.map(m => `${m.name || 'mod'} (workshop ${m.id}${m.v ? ' ' + m.v : ''})`).join(', '));
+  if (d.local) lines.push(d.names.length ? ownText('Local mods (listed by the host): {names}', { names: d.names.join(', ') }) : ownText('Local mods: {local} (names not shared by the host)', { local: d.local }));
+  if (d.mh) lines.push(ownText('Mod list #{mh}', { mh: d.mh }));
   return lines;
 }

@@ -5,6 +5,7 @@ import { AnimState } from '../ala.js';
 import { APPROACH_SPEED, approachProgress } from './orbitdive.js';
 import { TroopBay, bayExit } from './troopbay.js';
 import { buildsFor, isHeroCompany } from './land.js';
+import { ownText } from '../ownlabels.js';
 
 // A shuttle's flight from under its capital ship to where its landing clip begins: speed (units/s), shortest and
 // longest flight (s)
@@ -989,12 +990,12 @@ export class ShuttleWaves {
         launch = away ? away.launch : craft?.from ? 0 : this.netLaunch(R);
       bay.screen(
         landed
-          ? ['RAMP DOWN', 'GO GO GO', `TROOPS ${n}`]
+          ? [ownText('RAMP DOWN'), ownText('GO GO GO'), ownText('TROOPS {count}', { count: n })]
           : launch > 0
-            ? ['STANDBY', `LAUNCH IN ${launch}`, `TROOPS ${n} / ${WAVE.cap}`]
+            ? [ownText('STANDBY'), ownText('LAUNCH IN {launch}', { launch }), ownText('TROOPS {count}', { count: `${n} / ${WAVE.cap}` })]
             : away
-              ? ['IN ORBIT', 'RUNNING THE FLEET', `TROOPS ${n}`]
-              : ['DESCENT', `ALT ${Math.max(0, Math.round((floor - ground) / 4))}`, `LZ ${Math.round(Math.hypot(lz.x - c.x, lz.y - c.y) / 4)}`]
+              ? [ownText('IN ORBIT'), ownText('RUNNING THE FLEET'), ownText('TROOPS {count}', { count: n })]
+              : [ownText('DESCENT'), ownText('ALT {height}', { height: Math.max(0, Math.round((floor - ground) / 4)) }), ownText('LZ {distance}', { distance: Math.round(Math.hypot(lz.x - c.x, lz.y - c.y) / 4) })]
       );
     }
     this.sendPos(R);

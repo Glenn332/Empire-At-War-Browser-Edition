@@ -320,7 +320,7 @@ function homeScreen() {
   hint.hidden = true;
   hint.setAttribute('role', 'status');
   hint.innerHTML =
-    'For fullscreen, add the game to your Home Screen: open the browser <b>Share</b> menu, choose <b>Add to Home Screen</b>, then start the game from its icon there.';
+    ownText('For fullscreen, add the game to your Home Screen: open the browser <b>Share</b> menu, choose <b>Add to Home Screen</b>, then start the game from its icon there.');
   b.addEventListener('click', e => {
     e.stopPropagation();
     hint.hidden = !hint.hidden;

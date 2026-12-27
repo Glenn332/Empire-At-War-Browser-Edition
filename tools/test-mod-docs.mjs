@@ -206,6 +206,13 @@ same(stylesOf('Button'), keysOf('buttonClass'), 'the styles of a button');
 const hud = docs.OBJECTS.find(object => object.name === 'HUD').fields.rows.map(([code]) => code.split(' ')[0]);
 same(hud, found(source('scriptdisplay.js'), /\boptions\.([A-Z]\w+)/g), 'the options of the HUD');
 
+// ---- label files ----
+const { ownLine, readLabelFile, useOwnLabels } = await import('../public/js/ownlabels.js');
+useOwnLabels({ own: [], ofMods: readLabelFile(docs.SNIPPETS['label-file'].code) });
+assert.equal(ownLine('Hold the Centre'), 'Haltet die Mitte');
+assert.equal(ownLine('Wave 3 arrives in 20 s'), 'In 20 s kommt Welle 3');
+useOwnLabels({ own: [], ofMods: [] });
+
 // ---- fonts and the command bars of factions ----
 const page = file => readFileSync(here('../public/js/' + file), 'utf8');
 const readers = ['componenttext.js', 'dialogs.js', 'victorynotice.js', 'creditsroll.js', 'retreat.js', 'tacticalmovies.js'].map(source).join('\n');

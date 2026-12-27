@@ -1,4 +1,5 @@
 // A keyboard on the screen for typing with a controller: names of saves, chat lines, join codes.
+import { ownText } from './ownlabels.js';
 const ROWS = ['1234567890', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm-_.'];
 
 const CSS = `
@@ -25,7 +26,7 @@ function setValue(value) {
 function makeKey(label, press) {
   const key = document.createElement('button');
   key.type = 'button';
-  key.textContent = label;
+  key.textContent = ownText(label);
   key.addEventListener('click', event => {
     event.stopPropagation();
     press(key);

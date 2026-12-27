@@ -6,6 +6,7 @@ import { orderMove } from './orders.js';
 import { skyShot } from './landbase.js';
 import { heightAt } from './terrain.js';
 import { diveStart, diveStep } from './orbitdive.js';
+import { ownText } from '../ownlabels.js';
 
 // Drops from orbit: in the full space battle over a land battle (see skybattle.js) every reinforcement wave is
 // carried down by a transport that flies through the space battle first. It leaves from its side's warship
@@ -576,7 +577,7 @@ export class OrbitDrops {
     c.dead = true;
     if (boom) this.battle.bigBoom(boom, at.x, at.y, at.z, 1.5);
     const sh = this.battle.sky.sh;
-    sh.note?.(t.side === sh.me ? 'Our drop ship was shot down on its way in' : 'Enemy drop ship shot down on its way in');
+    sh.note?.(t.side === sh.me ? ownText('Our drop ship was shot down on its way in') : ownText('Enemy drop ship shot down on its way in'));
   }
 
   // Waves still in space for a side (for the HUD).

@@ -3,6 +3,7 @@
 // battle draws it all and only reads this, so a frame costs no Lua (the Lua objects Deploy and HUD). Only the host of a
 // multiplayer battle runs the script; the other pages get the same rows over the network.
 
+import { ownLine, ownText } from '../ownlabels.js';
 import { NO_CONTROL } from './controlrules.js';
 import { backdropOf, CRAFT, shotOf, shotsOf, viewOf, viewsOf } from './sceneshots.js';
 
@@ -85,8 +86,12 @@ export class ControlScreens {
   }
 
   label(name, values) {
-    const text = this.labels[name] ?? DEPLOY_LABELS[name] ?? HUD_LABELS[name] ?? '';
-    return values ? text.replace(/\{(\w+)\}/g, (whole, key) => values[key] ?? whole) : text;
+    return ownText(ownLine(this.words(name)), values);
+  }
+
+  // The label in the words of the script, for the pages of other players.
+  words(name) {
+    return this.labels[name] ?? DEPLOY_LABELS[name] ?? HUD_LABELS[name] ?? '';
   }
 
   setLabel(names, name, text) {
@@ -98,7 +103,7 @@ export class ControlScreens {
   describe(...kinds) {
     for (const kind of kinds) {
       const text = this.kinds[kind.toLowerCase()];
-      if (text !== undefined) return text;
+      if (text !== undefined) return ownLine(text);
     }
     return '';
   }
@@ -106,14 +111,14 @@ export class ControlScreens {
   // The tips that make sense now: one that names the points of a hero needs heroes that cost any.
   tip(index, points) {
     const fitting = points ? this.tips : this.tips.filter(tip => !tip.includes('{points}'));
-    return fitting.length ? 'Tip: ' + fitting[index % fitting.length].replace('{points}', points) : '';
+    return fitting.length ? ownText('Tip: ') + ownText(ownLine(fitting[index % fitting.length]), { points }) : '';
   }
 
   // The sections of the deploy screen in order, as [key, heading]; one that is left out is not offered.
   sectionsOf(all) {
     const known = all.map(section => section.toUpperCase());
-    if (!this.sections) return all.map(section => [section.toUpperCase(), section]);
-    return this.sections.map(([section, heading]) => [section.toUpperCase(), heading]).filter(([section]) => known.includes(section));
+    if (!this.sections) return all.map(section => [section.toUpperCase(), ownText(section)]);
+    return this.sections.map(([section, heading]) => [section.toUpperCase(), ownText(heading)]).filter(([section]) => known.includes(section));
   }
 
   offers(section) {

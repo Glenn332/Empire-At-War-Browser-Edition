@@ -1,6 +1,7 @@
 import { db } from '../gamedata.js';
 import { loadMap, skirmishMaps, registerDynamicMaps } from '../ted.js';
 import { loadALOOutline } from '../alo.js';
+import { ownText } from '../ownlabels.js';
 
 export const DYNAMIC_SIZES = [
   { key: 'small', label: 'Small', half: 5000, players: 3 },
@@ -22,7 +23,7 @@ export function parseDynamic(name) {
 }
 export const dynamicName = (size, seed) => `${PREFIX}${size}/${seed >>> 0}`;
 export const dynamicSize = name => parseDynamic(name)?.size || DYNAMIC_SIZES[1];
-export const dynamicTitle = name => `Dynamic Map: ${dynamicSize(name).label}`;
+export const dynamicTitle = name => ownText('Dynamic Map: {size}', { size: ownText(dynamicSize(name).label) });
 
 const newSeed = () => crypto.getRandomValues(new Uint32Array(1))[0];
 const seeds = (() => {
@@ -104,14 +105,14 @@ async function copyText(text) {
 export function seedBar({ get, set, readonly = () => false, sound = () => {}, compact = false }) {
   const label = compact
     ? { copy: '⧉', copied: '✓', bad: '✕', roll: '↻' }
-    : { copy: 'Copy', copied: 'Copied', bad: 'Bad seed', roll: 'Random' };
+    : { copy: ownText('Copy'), copied: ownText('Copied'), bad: ownText('Bad seed'), roll: ownText('Random') };
   const bar = document.createElement('div');
   bar.className = 'dyn-seed' + (compact ? ' dyn-seed-dock' : '');
   const input = document.createElement('input');
   input.className = 'dyn-seed-input';
   input.spellcheck = false;
-  input.placeholder = 'Map seed';
-  input.title = 'Map seed: copy it to share this map, or paste one and press Enter to play that exact map';
+  input.placeholder = ownText('Map seed');
+  input.title = ownText('Map seed: copy it to share this map, or paste one and press Enter to play that exact map');
   const tool = (label, title, fn) => {
     const b = document.createElement('button');
     b.type = 'button';
@@ -136,14 +137,14 @@ export function seedBar({ get, set, readonly = () => false, sound = () => {}, co
       bar.classList.remove('copied', 'bad');
     }, 1400);
   };
-  const copy = tool(label.copy, 'Copy the map seed', async () => {
+  const copy = tool(label.copy, ownText('Copy the map seed'), async () => {
     if (await copyText(seedCode(get()))) say('copied', 'copied');
     else {
       input.focus();
       input.select();
     }
   });
-  const roll = tool(label.roll, 'Random seed: generate a new map', () => {
+  const roll = tool(label.roll, ownText('Random seed: generate a new map'), () => {
     set(rerollDynamic(get()));
     update();
   });

@@ -193,6 +193,7 @@ import { releaseRenderer } from '../rendererrelease.js';
 import { TacticalMovies } from './tacticalmovies.js';
 import { escapeStoryCutscene, stepCutsceneSkip } from './cutsceneskip.js';
 import { modePage, shareOf } from './modshare.js';
+import { ownLine, ownText } from '../ownlabels.js';
 
 const LAND_TICK = 1 / 30;
 // The engine blends into an ability's attack animation over 0.2 s before its model proxy starts emitting.
@@ -547,7 +548,7 @@ export class LandGame {
   command(cmd) {
     if (this.observer) return null;
     if (this.spectator) {
-      this.message?.('You are watching this battle.', 'bad');
+      this.message?.(ownText('You are watching this battle.'), 'bad');
       return null;
     }
     if (this.lock) {
@@ -905,7 +906,7 @@ export class LandGame {
       if ((this.stalled = (this.stalled || 0) + real) > 2 && !this.stallSaid) {
         this.stallSaid = true;
         const who = lock.waitingFor();
-        this.say(who.length ? `Waiting for ${who.join(', ')}…` : 'Waiting…', 'bad');
+        this.say(who.length ? ownText('Waiting for {who}…', { who: who.join(', ') }) : ownText('Waiting…'), 'bad');
       }
     } else {
       this.stalled = 0;
@@ -1642,7 +1643,7 @@ export class LandGame {
         await this.shooterNet.start();
       } catch (e) {
         console.warn('shooter net', e);
-        this.say('Could not open the battle to other players: ' + e.message, 'bad');
+        this.say(ownText('Could not open the battle to other players: ') + e.message, 'bad');
       }
     }
     this.fit();
@@ -1814,7 +1815,7 @@ export class LandGame {
       ...(lost ? { scriptsLost: lost } : {}),
       name:
         name ||
-        `${db.t(this.map.textId) || this.map.planet || 'Land skirmish'} — ${Math.floor(w.time / 60)}:${String(Math.floor(w.time % 60)).padStart(2, '0')}`,
+        `${db.t(this.map.textId) || this.map.planet || ownText('Land skirmish')} — ${Math.floor(w.time / 60)}:${String(Math.floor(w.time % 60)).padStart(2, '0')}`,
       setup: {
         mode: 'land',
         preBuilt: s.preBuilt !== false,
@@ -2350,7 +2351,7 @@ export class LandGame {
         garrison.entries[index].out = groups.map(group => group.map(squadIndex => squads[squadIndex]).filter(Boolean)).filter(group => group.length);
       });
     }
-    this.say(`Loaded: ${this.setup.restore.name}`);
+    this.say(ownText('Loaded: {name}', { name: this.setup.restore.name }));
     const groups = (b.groups || [])
       .map(([n, list]) => [n, list.map(i => squads[i]).filter(q => q && !q.dead)])
       .filter(([, l]) => l.length);
@@ -2494,8 +2495,9 @@ export class LandGame {
     $('view').appendChild(bars);
   }
 
-  say(text, cls = '', color = '', life = 6000) {
-    if (!text) return;
+  say(line, cls = '', color = '', life = 6000) {
+    if (!line) return;
+    const text = ownLine(line);
     const box = $('messages');
     if (box.lastChild && box.lastChild.textContent === text) return;
     const d = document.createElement('div');
@@ -2730,7 +2732,7 @@ export class LandGame {
         'position:fixed;left:50%;top:56px;transform:translateX(-50%);z-index:50;pointer-events:none;font:13px "Segoe UI",sans-serif;color:#ffd76a;text-shadow:0 0 3px #000,0 0 3px #000';
       document.body.appendChild(d);
     }
-    this.directEl.textContent = `Direct control: W A S D to steer, hold the left button to fire, ${keyName(keysOf('DIRECT_VIEW')[0] || null)} for the view behind it, V or Esc to let go`;
+    this.directEl.textContent = ownText('Direct control: W A S D to steer, hold the left button to fire, {key} for the view behind it, V or Esc to let go', { key: keyName(keysOf('DIRECT_VIEW')[0] || null) });
     this.directEl.style.display = on ? 'block' : 'none';
   }
 
@@ -3311,7 +3313,7 @@ export class LandGame {
         from = ex !== undefined ? this.groundAt(sx, sy) : null;
       const g = ex !== undefined ? this.groundAt(ex, ey) : this.groundAt(sx, sy),
         at = g && (ex === undefined || from) && this.placeSlots(list, g.x, g.y, from);
-      const why = !g ? 'Not on the map' : at.find(p => p.why)?.why;
+      const why = !g ? ownText('Not on the map') : at.find(p => p.why)?.why;
       if (why) {
         this.say(why, 'bad');
         this.audio.play('GUI_Bad_Sound');
@@ -3854,7 +3856,7 @@ export class LandGame {
     const was = d.left;
     d.left -= dt;
     const f = db.faction(this.factions[this.me]),
-      whose = d.side === this.me ? 'Owned' : this.world.ally(d.side, this.me) ? 'Ally_Owned' : 'Enemy_Owned';
+      whose = d.side === this.me ? ownText('Owned') : this.world.ally(d.side, this.me) ? 'Ally_Owned' : 'Enemy_Owned';
     for (const mark of [60, 30, 15, 5])
       if (was > mark && d.left <= mark && f) this.audio.play(f.str(`SFXEvent_HUD_Reinforcement_Point_${whose}_${String(mark).padStart(2, '0')}_Seconds`));
     if (d.left <= 0) {
@@ -5321,7 +5323,7 @@ export class LandGame {
     if (!suppress && !ownEnd)
       this.showEndNotice(
         this.fronts?.title || (this.observer
-          ? this.spectatorView?.winnerTitle(this.tacticalWinner) || 'Battle over'
+          ? this.spectatorView?.winnerTitle(this.tacticalWinner) || ownText('Battle over')
           : db.t(won ? 'TEXT_WIN_TACTICAL' : 'TEXT_LOSE_TACTICAL')),
         won || this.observer
       );

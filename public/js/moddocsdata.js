@@ -1788,6 +1788,15 @@ export const SHARED_FIELDS = [
 // ---- examples -------------------------------------------------------------------------------------------------------
 
 export const SNIPPETS = {
+  'label-file': {
+    title: 'Data/XML/Labels/GERMAN/My_Mod.xml',
+    file: 'My_Mod.xml',
+    code: `<?xml version="1.0" encoding="utf-8"?>
+<Labels>
+	<Label Text="Hold the Centre">Haltet die Mitte</Label>
+	<Label Text="Wave {number} arrives in {seconds} s">In {seconds} s kommt Welle {number}</Label>
+</Labels>`
+  },
   'font-files': {
     title: 'The files of a font mod',
     plain: true,

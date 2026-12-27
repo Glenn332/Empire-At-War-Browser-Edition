@@ -74,7 +74,7 @@ export class SpaceOverlord {
     document.head.appendChild(css);
     this.els.push(css);
     this.banner = mk('sov-banner');
-    this.banner.innerHTML = `<b>Overlord</b><span>Order your ships</span><i>|</i><span>Scroll in on a ship to take it</span><i>|</i><span><kbd>${html(this.key())}</kbd>Take selected</span><i>|</i><span><kbd>Enter</kbd>Ship list</span>`;
+    this.banner.innerHTML = `<b>${ownText('Overlord')}</b><span>${ownText('Order your ships')}</span><i>|</i><span>${ownText('Scroll in on a ship to take it')}</span><i>|</i><span><kbd>${html(this.key())}</kbd>${ownText('Take selected')}</span><i>|</i><span><kbd>Enter</kbd>${ownText('Ship list')}</span>`;
     this.tip = mk('sov-tip');
     this.veil = mk('sov-veil');
     this.card = mk('sov-card');
@@ -234,7 +234,7 @@ export class SpaceOverlord {
       if (!keysOf('SHOOTER_OVERLORD').includes(code) && code !== 'KeyL') return false;
       const t = this.entityAt(this.mouse.x, this.mouse.y) || this.picked();
       if (t) this.takeOver(t);
-      else ss.say(`Point at one of your ships or select one, then press ${this.key()}`, '#eef3f8', 2);
+      else ss.say(ownText('Point at one of your ships or select one, then press {key}', { key: this.key() }), '#eef3f8', 2);
       return true;
     }
     if ((ss.state === 'fly' || ss.state === 'gun') && (keysOf('SHOOTER_OVERLORD').includes(code) || code === 'KeyL')) {
@@ -328,8 +328,8 @@ export class SpaceOverlord {
     if (this.padBanner === pad) return;
     this.padBanner = pad;
     this.banner.innerHTML = pad
-      ? `<b>Overlord</b><span>Order your ships</span><i>|</i><span><kbd>R3</kbd>Take selected</span><i>|</i><span><kbd>LB + Menu</kbd>Ship list</span>`
-      : `<b>Overlord</b><span>Order your ships</span><i>|</i><span>Scroll in on a ship to take it</span><i>|</i><span><kbd>${html(this.key())}</kbd>Take selected</span><i>|</i><span><kbd>Enter</kbd>Ship list</span>`;
+      ? `<b>${ownText('Overlord')}</b><span>${ownText('Order your ships')}</span><i>|</i><span><kbd>R3</kbd>${ownText('Take selected')}</span><i>|</i><span><kbd>LB + Menu</kbd>${ownText('Ship list')}</span>`
+      : `<b>${ownText('Overlord')}</b><span>${ownText('Order your ships')}</span><i>|</i><span>${ownText('Scroll in on a ship to take it')}</span><i>|</i><span><kbd>${html(this.key())}</kbd>${ownText('Take selected')}</span><i>|</i><span><kbd>Enter</kbd>${ownText('Ship list')}</span>`;
   }
 
   toDeploy() {

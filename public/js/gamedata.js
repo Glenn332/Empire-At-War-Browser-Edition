@@ -1,4 +1,5 @@
 import { fetchText, fetchBinary, fetchBaseFile } from './vfs.js';
+import { readOwnLabels, useOwnLabels } from './ownlabels.js';
 import { parseXML } from './xml.js';
 import {
   LANGUAGES,
@@ -424,9 +425,10 @@ async function findInstalledLanguage() {
 }
 
 async function readText(requested) {
-  const { language, bytes } = await resolveLanguageText(fetchBinary, requested, installedLanguage);
+  const { language, bytes } = await resolveLanguageText(fetchBinary, requested, installedLanguage),
+    labels = await readOwnLabels(language);
   const text = parseText(bytes);
-  if (language === 0 || !bytes) return { language, text };
+  if (language === 0 || !bytes) return { language, text, labels };
   const [english, gameEnglish, gameBytes] = await Promise.all([
     fetchBinary(textFile(0)),
     fetchBaseFile(textFile(0)).catch(() => null),
@@ -434,7 +436,7 @@ async function readText(requested) {
   ]);
   // Text the mod wrote itself is right as it is; the game's own knows nothing of what the mod renamed.
   const fromGame = sameBytes(bytes, gameBytes) && !sameBytes(english, gameEnglish);
-  return { language, text: fillFromEnglish(text, parseText(english), fromGame ? parseText(gameEnglish) : null) };
+  return { language, labels, text: fillFromEnglish(text, parseText(english), fromGame ? parseText(gameEnglish) : null) };
 }
 
 function sameBytes(left, right) {
@@ -469,8 +471,9 @@ function parseText(buf) {
   }
   return text;
 }
-function applyText({ language, text }) {
+function applyText({ language, text, labels }) {
   setActiveLanguage(language);
+  useOwnLabels(labels);
   db.text.clear();
   for (const [key, value] of text) db.text.set(key, value);
 }

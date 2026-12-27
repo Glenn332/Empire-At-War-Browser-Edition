@@ -3,6 +3,7 @@
 // (remotepilot.js) build on it. Nothing here needs a page: the battle thread loads it too.
 import { addStatus, refreshMods } from './abilities.js';
 import { modeAllows } from './firemodes.js';
+import { ownText } from '../ownlabels.js';
 
 // settle: seconds after a volley until its guns recharge
 export const VOLLEY = { settle: 1.5 };
@@ -38,7 +39,7 @@ export class CraftCommander {
       T = this.target && !this.target.dead ? this.target : null;
     const left = this.volleyAt + this.control.Volley_Delay - w.time;
     if (left > 0) {
-      this.say(`Volley recharging \u2014 ${Math.ceil(left)} s`, COL.dim, 1);
+      this.say(ownText('Volley recharging \u2014 {left} s', { left: Math.ceil(left) }), COL.dim, 1);
       this.tone('empty');
       return;
     }
@@ -63,7 +64,7 @@ export class CraftCommander {
     }
     this.volleyAt = w.time;
     this.focus = true;
-    this.say(`Volley \u2014 ${n} weapons`, COL.own, 1.2);
+    this.say(ownText('Volley \u2014 {count} weapons', { count: n }), COL.own, 1.2);
     this.sound('GUI_Weapon_Boost_SFX');
     this.cam.shake = Math.max(this.cam.shake, 0.35);
   }
@@ -120,7 +121,7 @@ export class CraftCommander {
     const lead = list.find(e => !e.isSquad) || list[0],
       lt = lead && (lead.isSquad ? lead.type || (lead.fighters[0] && lead.fighters[0].type) : lead.type);
     if (lt) this.voice(kind === 'attack' ? lt.str('SFXEvent_Attack') : lt.str('SFXEvent_Guard') || lt.str('SFXEvent_Move'));
-    this.say(kind === 'attack' ? `Fleet: ${list.length} ships engaging ${T.name}` : `Fleet: ${list.length} ships forming up`, COL.own, 1.6);
+    this.say(kind === 'attack' ? ownText('Fleet: {count} ships engaging {name}', { count: list.length, name: T.name }) : ownText('Fleet: {count} ships forming up', { count: list.length }), COL.own, 1.6);
     this.sound('GUI_Button_Press_2_SFX');
   }
 

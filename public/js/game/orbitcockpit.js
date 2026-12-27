@@ -4,6 +4,7 @@ import { SpaceShooter, FIGHTER } from './spaceshooter.js';
 import { controlRulesOf } from './controlrules.js';
 import { gunKind, isIonCannon, launcherKind } from './fighterguns.js';
 import { OrbitSelfAimedGuns, selfAimedGuns } from './orbitguns.js';
+import { ownText } from '../ownlabels.js';
 
 // Orbital Battlefront: the fighter flown down from the space battle keeps its Space Battlefront cockpit over the
 // battlefield. The same HUD (reticle, lead pip, target bracket and panel, gauges, radar, power, weapons, warnings,
@@ -543,7 +544,7 @@ export class OrbitCockpit {
   get switchHint() {
     if (!this.control.Weapon_Choice) return '';
     const several = (weapons, kindOf) => new Set(weapons.map(kindOf)).size > 1;
-    return (several(this.guns, gunKind) ? 'Z switch guns, ' : '') + (several(this.gun2, launcherKind) ? 'N switch launcher, ' : '');
+    return (several(this.guns, gunKind) ? ownText('Z switch guns, ') : '') + (several(this.gun2, launcherKind) ? ownText('N switch launcher, ') : '');
   }
 
   // One shot of a gun that aims itself. (The gun itself is fired, not a copy: other players' pages know it by that.)
@@ -624,7 +625,7 @@ export class OrbitCockpit {
         if (s.path) s.path = null;
         n++;
       }
-    this.say(n ? `Countermeasures — ${n} missile${n > 1 ? 's' : ''} lost lock` : 'Countermeasures', COL.own, 1.5);
+    this.say(n ? ownText('Countermeasures — missiles that lost lock: {n}', { n }) : ownText('Countermeasures'), COL.own, 1.5);
     this.tone('pip');
   }
 
@@ -768,7 +769,7 @@ export class OrbitCockpit {
     this.score.points = sh.matchScore || 0;
     const tint = s => (s < 0 ? COL.dim : sh.world.ally(s, sh.me) ? COL.ally : COL.foe);
     this.feed.length = 0;
-    for (const f of sh.feed || []) this.feed.push({ text: `${f.a || 'Unknown'}  ✕  ${f.v}`, color: f.mine ? COL.text : tint(f.vs), at: f.at, mine: f.mine });
+    for (const f of sh.feed || []) this.feed.push({ text: `${f.a || ownText('Unknown')}  ✕  ${f.v}`, color: f.mine ? COL.text : tint(f.vs), at: f.at, mine: f.mine });
     if (this.target && this.target.dead) this.setTarget(null, true);
   }
 

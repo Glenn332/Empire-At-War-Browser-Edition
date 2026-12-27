@@ -476,6 +476,7 @@
           <li><a href="#mode">Add a game mode</a></li>
           <li><a href="#change">Change a shipped mod</a></li>
           <li><a href="#fonts">Use your own fonts</a></li>
+          <li><a href="#languages">Your texts in other languages</a></li>
           <li><a href="#command-bars">A command bar per faction</a></li>
           <li><a href="#cockpits">Cockpits for craft</a></li>
           <li><a href="#flight-hud">A HUD of your own</a></li>
@@ -520,6 +521,7 @@
               and a <a href="#flight-hud">HUD of your own</a>, and players can choose them on a
               <a href="#deploy-screen">deploy screen of your own</a>.
             </li>
+            <li><b>Speak other languages.</b> The texts of your scripts can be <a href="#languages">translated</a> with a file for each language.</li>
             <li><b>Add settings.</b> A mod can have its own pages in the Tweaks menu, and its script reads what the player chose.</li>
             <li><b>Show things on the screen.</b> Texts, bars, marks on the battlefield, panels, menus and buttons.</li>
             <li><b>React to a battle.</b> A script hears when a battle starts, a unit is built or lost, or a front is won.</li>
@@ -655,6 +657,32 @@
             <li>When several mods bring the same font, the mod lowest in the list of mods wins.</li>
             <li>A font has a size of its own, so a wide or tall one may not fit where the original's did. Check buttons and unit cards.</li>
             <li>Only share fonts whose licence allows it.</li>
+          </ul>
+        </section>
+
+        <section id="languages">
+          <h2>Your texts in other languages</h2>
+          <p>
+            Players can choose the language of the game. The names and descriptions of your units come from your
+            <code>MasterTextFile</code>, one per language, as in the original. Texts that stand in your scripts and in the XML of a game mode, such as
+            its name, its settings and what a panel says, can be translated with a label file. It takes no change to your script.
+          </p>
+          <p>
+            Write the texts in English and put the translations in <code>Data/XML/Labels</code>, in a folder for each language:
+            <code>GERMAN</code>, <code>FRENCH</code>, <code>SPANISH</code> or <code>ITALIAN</code>. The files can have any name that ends in
+            <code>.xml</code>.
+          </p>
+          <div data-snippet="label-file"></div>
+          <ul>
+            <li><code>Text</code> is the English text exactly as you wrote it, with the same capitals and spaces.</li>
+            <li>
+              Put braces where a value stands, with any name in them. The line above fits <code>"Wave 3 arrives in 20 s"</code>, and the values
+              move to their place in the translation.
+            </li>
+            <li>A line with <code> · </code> between its parts can also be translated part by part.</li>
+            <li>In a text, write <code>&amp;amp;</code> for <code>&amp;</code> and <code>&amp;quot;</code> for <code>"</code>. Save the file as UTF-8.</li>
+            <li>A text without a translation stays English.</li>
+            <li>Your files can also change the translations of the shipped mods and of this edition itself.</li>
           </ul>
         </section>
 

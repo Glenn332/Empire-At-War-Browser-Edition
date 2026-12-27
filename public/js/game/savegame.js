@@ -13,6 +13,7 @@ import { restoreWrecks, savedWrecks } from './wrecks.js';
 import { restoreCaptured } from './shipcontrol.js';
 import { keptField, setRank } from './shiprecords.js';
 import { unitNameField } from './unitnames.js';
+import { ownText } from '../ownlabels.js';
 
 export const SAVE_VERSION = 2;
 export const MODES = ['space', 'land', 'galactic'];
@@ -311,7 +312,7 @@ function spaceSnapshot(game, name) {
     ...(lost ? { scriptsLost: lost } : {}),
     name:
       name ||
-      `${game.map.planet || db.t(game.map.textId) || 'Skirmish'} — ${Math.floor(w.time / 60)}:${String(Math.floor(w.time % 60)).padStart(2, '0')}`,
+      `${game.map.planet || db.t(game.map.textId) || ownText('Skirmish')} — ${Math.floor(w.time / 60)}:${String(Math.floor(w.time % 60)).padStart(2, '0')}`,
     setup: {
       mapFile: setup.mapFile,
       credits: setup.credits,
@@ -471,19 +472,19 @@ export function withEditorState(save) {
 }
 
 export function validate(s) {
-  if (!s || s.format !== 'sw-revival-save') return 'This is not a save file of this game.';
-  if (s.version > SAVE_VERSION) return 'This save was made by a newer version of the game.';
+  if (!s || s.format !== 'sw-revival-save') return ownText('This is not a save file of this game.');
+  if (s.version > SAVE_VERSION) return ownText('This save was made by a newer version of the game.');
   upgrade(s);
-  if (!MODES.includes(s.mode)) return 'This save is from a part of the game this version cannot play yet.';
+  if (!MODES.includes(s.mode)) return ownText('This save is from a part of the game this version cannot play yet.');
   const b = s.battle;
   if (s.mode === 'galactic')
-    return s.setup && s.setup.campaign && s.galaxy && Array.isArray(s.galaxy.planets) ? null : 'The save file is incomplete.';
+    return s.setup && s.setup.campaign && s.galaxy && Array.isArray(s.galaxy.planets) ? null : ownText('The save file is incomplete.');
   if (s.mode === 'land') {
-    if (!s.setup || !b || !Array.isArray(b.squads) || !Array.isArray(b.sites)) return 'The save file is incomplete.';
+    if (!s.setup || !b || !Array.isArray(b.squads) || !Array.isArray(b.sites)) return ownText('The save file is incomplete.');
   } else if (!s.setup || !b || !Array.isArray(b.entities) || !Array.isArray(b.players) || !Array.isArray(b.teams))
-    return 'The save file is incomplete.';
+    return ownText('The save file is incomplete.');
   if (!s.setup.mapFile || !Array.isArray(s.setup.players) || !Array.isArray(s.setup.teamFactions))
-    return 'The save file has no match settings.';
+    return ownText('The save file has no match settings.');
   return null;
 }
 

@@ -14,9 +14,9 @@ const sliders = new Map();
 const labels = new Map();
 const dialog = {
   ctl: () => ({ style: {}, setAttribute() {}, addEventListener() {} }),
-  show() {}, on() {}, check() {}, combo() {}, scroll() {},
+  show() {}, on() {}, check() {}, combo() {}, scroll() {}, onLanguageRefresh() {},
   slider: (id, current, change) => sliders.set(id, change),
-  setText: (id, text) => labels.set(id, text)
+  setText: (id, text) => labels.set(id, typeof text === 'function' ? text() : text)
 };
 // the Battlefront pages come from the embedded mod's own file
 globalThis.fetch = async input => {

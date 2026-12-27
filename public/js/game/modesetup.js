@@ -3,6 +3,7 @@
 import { mapTitle, mapHeader, loadMapPreview } from '../ted.js';
 import { modeSetup } from './gamemodes.js';
 import { PALETTE } from './slotrows.js';
+import { ownText } from '../ownlabels.js';
 
 const storageKey = mode => `swr-${mode.id.toLowerCase()}-setup`;
 
@@ -93,10 +94,10 @@ export async function openModeSetup({ mode, spaceMaps, landMaps, factions, cance
 
   const head = element('div', 'ms-head');
   const title = element('div');
-  title.append(element('h1', '', mode.name), element('p', '', mode.description));
+  title.append(element('h1', '', ownText(mode.name)), element('p', '', ownText(mode.description)));
   const modeSwitch = element('div', 'ms-seg');
   const modeButtons = ['space', 'land'].map(field => {
-    const node = button('', field === 'space' ? 'Space battle' : 'Land battle', () => {
+    const node = button('', field === 'space' ? ownText('Space battle') : ownText('Land battle'), () => {
       state.mode = field;
       state.search = '';
       search.value = '';
@@ -112,13 +113,13 @@ export async function openModeSetup({ mode, spaceMaps, landMaps, factions, cance
   const body = element('div', 'ms-body');
   const mapColumn = element('div', 'ms-col');
   const search = element('input', 'ms-input');
-  search.placeholder = 'Search maps';
+  search.placeholder = ownText('Search maps');
   search.oninput = () => {
     state.search = search.value.trim().toLowerCase();
     fillMaps();
   };
   const mapList = element('div', 'ms-maps ms-scroll');
-  mapColumn.append(element('h2', 'ms-h2', 'Battlefield'), search, mapList);
+  mapColumn.append(element('h2', 'ms-h2', ownText('Battlefield')), search, mapList);
 
   const detailColumn = element('div', 'ms-col ms-scroll');
   const preview = element('div', 'ms-preview ms-preview-large');
@@ -132,12 +133,12 @@ export async function openModeSetup({ mode, spaceMaps, landMaps, factions, cance
   body.append(mapColumn, detailColumn);
 
   const foot = element('div', 'ms-foot');
-  const back = button('ms-wide', 'Back', () => {
+  const back = button('ms-wide', ownText('Back'), () => {
     remember();
     close();
     cancel?.();
   });
-  const go = button('ms-wide', 'Start ' + mode.name, () => {
+  const go = button('ms-wide', ownText('Start ') + ownText(mode.name), () => {
     const mapFile = state.maps[state.mode];
     if (!mapFile) return;
     remember();
@@ -167,7 +168,7 @@ export async function openModeSetup({ mode, spaceMaps, landMaps, factions, cance
       const row = button('ms-map', '');
       row.classList.toggle('ms-on', name === state.maps[state.mode]);
       const players = mapHeader(name)?.players;
-      row.append(element('span', '', mapTitle(name)), element('small', '', players ? `${players} players` : ''));
+      row.append(element('span', '', mapTitle(name)), element('small', '', players ? ownText('{players} players', { players }) : ''));
       row.onclick = () => {
         state.maps[state.mode] = name;
         playSound('GUI_Generic_Button_Select');
@@ -176,7 +177,7 @@ export async function openModeSetup({ mode, spaceMaps, landMaps, factions, cance
       };
       mapList.appendChild(row);
     }
-    if (!list.length) mapList.appendChild(element('div', 'ms-label', 'No map matches.'));
+    if (!list.length) mapList.appendChild(element('div', 'ms-label', ownText('No map matches.')));
     requestAnimationFrame(() => mapList.querySelector('.ms-on')?.scrollIntoView({ block: 'nearest' }));
   }
 
@@ -185,8 +186,8 @@ export async function openModeSetup({ mode, spaceMaps, landMaps, factions, cance
     const name = state.maps[state.mode];
     previewText.textContent = '';
     previewText.append(
-      element('div', 'ms-map-title', name ? mapTitle(name) : 'No map'),
-      element('div', 'ms-label', state.mode === 'land' ? 'Land battlefield' : 'Space battlefield')
+      element('div', 'ms-map-title', name ? mapTitle(name) : ownText('No map')),
+      element('div', 'ms-label', state.mode === 'land' ? ownText('Land battlefield') : ownText('Space battlefield'))
     );
     if (previewFor === name) return;
     previewFor = name;
