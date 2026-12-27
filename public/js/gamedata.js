@@ -13,6 +13,7 @@ import {
   refreshLanguageViews
 } from './language.js';
 import { fillFromEnglish } from './languagefallback.js';
+import { settleTypes } from './typeorder.js';
 import { loadUnitNames } from './game/unitnames.js';
 
 const XML = 'Data/XML/';
@@ -352,7 +353,8 @@ export const db = {
 // from Variant_Of_Existing_Type, stays. A value of TBD counts as empty.
 const setsNothing = text => text === '' || text === 'TBD';
 
-function readObjects(root, into, pendingVariants) {
+// (with `inOrder` the objects go there as they come, also those whose name was read before)
+function readObjects(root, into, pendingVariants, inOrder) {
   for (const top of root.children) {
     for (const node of top.children) {
       const name = node.attrs.Name;
@@ -381,6 +383,10 @@ function readObjects(root, into, pendingVariants) {
           if (!arr) t.props.set(key, (arr = []));
           arr.push(text);
         }
+      }
+      if (inOrder) {
+        inOrder.push(t);
+        continue;
       }
       into.set(name.toUpperCase(), t);
       if (pendingVariants && t.props.has('variant_of_existing_type')) pendingVariants.push(t);
@@ -498,14 +504,19 @@ export async function loadGameData(onProgress = () => {}, { language } = {}) {
     loadFileList('HardPointDataFiles.xml'),
     loadFileList('SFXEventFiles.xml')
   ]);
-  const variants = [];
   let done = 0;
   const total = objFiles.length + hpFiles.length + sfxFiles.length + 4;
   const tick = label => onProgress(`${label} (${++done}/${total})`, done / total);
 
   const objTexts = await Promise.all(objFiles.map(f => fetchText(XML + f).then(t => (tick('Units'), t))));
-  for (const txt of objTexts) if (txt) readObjects(parseXML(txt), db.types, variants);
-  for (const t of variants) t.parent = acyclic(t, db.type(t.str('Variant_Of_Existing_Type')));
+  const objectsOfFiles = objTexts.map(txt => {
+    const objects = [];
+    if (txt) readObjects(parseXML(txt), db.types, null, objects);
+    return objects;
+  });
+  for (const [key, t] of settleTypes(objectsOfFiles)) db.types.set(key, t);
+  for (const t of db.types.values())
+    if (t.props.has('variant_of_existing_type')) t.parent = acyclic(t, db.type(t.str('Variant_Of_Existing_Type')));
   for (const t of db.types.values()) db.typesByCrc.set(crc32(t.name.toUpperCase()), t);
 
   const hpTexts = await Promise.all(hpFiles.map(f => fetchText(XML + f).then(t => (tick('Hardpoints'), t))));
