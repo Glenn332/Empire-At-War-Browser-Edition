@@ -3990,7 +3990,7 @@ export class Shooter {
         const u = this.lens.uniforms;
         u.map.value = mid.texture;
         u.texel.value.set(1 / mid.width, 1 / mid.height);
-        P.pass(this.lens, null);
+        P.pass(this.lens, P.output);
       };
       this.postCompiled = !R.compileAsync || !!R.isMirror || R === this.game.gpu;
       if (!this.postCompiled)

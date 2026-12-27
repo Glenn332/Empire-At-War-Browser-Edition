@@ -8,6 +8,7 @@ import { diag } from '../diag.js';
 import { ParticleManager, particleReach } from '../particles.js';
 import { basisOf } from '../particlesim.js';
 import { PostFX } from './post.js';
+import { photoMode } from './photoslot.js';
 import { db } from '../gamedata.js';
 import { getALA, animName, AnimState } from '../ala.js';
 import { loadTexture, whiteTexture, loadTextureCanvas } from '../dds.js';
@@ -1016,7 +1017,7 @@ export class Renderer {
       right = light.right,
       bottom = light.bottom,
       top = light.top;
-    const near = this.rig.dist * 1.5;
+    const near = (this.shadowRig || this.rig).dist * 1.5;
     for (const u of world.units) {
       if (u.dead || !u.obj.visible || u.isFighter) continue;
       const reach = near + (u.visualRadius || 0);
@@ -1050,14 +1051,14 @@ export class Renderer {
     if (!unit.casters || !this.shadowsOn) return false;
     if (this.groundView) return this.groundView.shadows.reachesUnit(unit);
     if (unit.squad) return false;
-    const rig = this.rig,
+    const rig = this.shadowRig || this.rig,
       reach = shadowHalfExtent(rig.dist) * SHADOW_CASTER_REACH + (unit.visualRadius || 0);
     return (unit.x - rig.x) ** 2 + (unit.y - rig.y) ** 2 <= reach * reach;
   }
 
   // Points the camera of the shadow map at what the battle's camera looks at.
   aimShadows(world, cam) {
-    const rig = this.rig,
+    const rig = this.shadowRig || this.rig,
       half = shadowHalfExtent(rig.dist),
       far = half * 4,
       dir = lighting.sunDir.value;
@@ -1075,6 +1076,8 @@ export class Renderer {
   }
 
   updateShadows(world, r = this.renderer) {
+    // what the shadows are cast around: the battle's view, or what the camera of photo mode looks at
+    this.shadowRig = photoMode.isOn ? photoMode.shadowView() : null;
     if (!this.shadowsOn) {
       lighting.shadowOn.value = 0;
       return;
@@ -2034,6 +2037,7 @@ export class Renderer {
     }
     this.planetaryFlight?.pose(true);
     this.groundView?.keepCamera(this.camera.position, dt);
+    if (photoMode.isOn) photoMode.place(this.camera);
     this.camera.updateMatrixWorld();
     const cam = this.camera;
 
@@ -2383,6 +2387,7 @@ export class Renderer {
     diag.lap('fog');
     for (const sky of this.skydomes) sky.root.position.copy(cam.position);
     this.draw(world, this.renderer, dt);
+    if (photoMode.isOn) photoMode.restore();
 
     const g = this.ctx;
     g.clearRect(0, 0, this.width, this.height);
@@ -2416,6 +2421,7 @@ export class Renderer {
     const post = this.post;
     post.r = r;
     useGrade(post, !!world && extraFxOn());
+    if (photoMode.isOn) photoMode.effectsFor(post, r, this.width, this.height);
     const offscreen = post.begin();
     r.clear();
     if (this.skyFar > cam.far) {
@@ -2443,6 +2449,7 @@ export class Renderer {
     diag.lap('draw');
     if (offscreen) post.end(cam);
     if (post.flare && !cam.userData.shipInterior) post.drawFlare(cam, this.sunPoint(cam), this.sunBlocked(world, cam), dt || 0.016);
+    if (photoMode.isOn) photoMode.finish();
     if (r.endFrame) r.endFrame();
     diag.lap('post');
   }

@@ -47,7 +47,7 @@ export function useGrade(P, on) {
       u.map.value = mid.texture;
       u.texel.value.set(1 / mid.width, 1 / mid.height);
       gradeLens(u);
-      P.pass(lens, null);
+      P.pass(lens, P.output);
     };
   } else {
     P.finish = null;

@@ -75,6 +75,7 @@ export const ACTIONS = [
   { id: 'PREV_PLANET', page: 5, extra: { col: 1, row: 17 }, label: 'Previous Own Planet', keys: ['Comma'] },
   // held while panning: the galaxy map and battle cameras scroll faster (Battlefront keeps Shift for sprinting)
   { id: 'SCROLL_FAST', page: 5, extra: { col: 0, row: 19 }, label: 'Fast Camera Scroll (hold)', keys: ['ShiftLeft', 'ShiftRight'] },
+  { id: 'PHOTO_MODE', page: 5, extra: { col: 1, row: 19 }, label: 'Photo Mode', keys: ['F8'] },
   // Held while dragging the mouse: sideways turns the camera, up and down tilts it.
   { id: 'CAMERA_ORBIT', page: 5, extra: { col: 0, row: 16 }, label: 'Turn / Tilt Camera (drag)', keys: ['Ctrl+MouseMiddle'], mouse: true }
 ];

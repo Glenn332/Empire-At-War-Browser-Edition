@@ -25,6 +25,7 @@ import { startGalaxyFrame, galaxyFrameSetup } from './game/mpgalaxyframe.js';
 import { restoreFullscreen } from './pointertrap.js';
 import { gpuFallbackReason, lastGpuLoss } from './gpu/env.js';
 import { showGraphicsFailure, warnSlowGpu, webglAvailable } from './gpucheck.js';
+import './game/photomode.js';
 import './touch.js';
 import { startPadInput } from './padinput.js';
 import * as THREE from 'three';

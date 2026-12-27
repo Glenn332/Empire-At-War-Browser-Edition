@@ -1196,7 +1196,7 @@ export class Menus {
     rows.forEach((row, index) => {
       row.forEach((_, column) => {
         const next = columns[column + 1] ?? width - 20;
-        extra.push({ kind: 'LTEXT', id: `IDC_PAD_${index}_${column}`, x: columns[column], y: 52 + index * 21 + (index ? 5 : 0), w: next - columns[column] - 6, h: 20 });
+        extra.push({ kind: 'LTEXT', id: `IDC_PAD_${index}_${column}`, x: columns[column], y: 52 + index * 20 + (index ? 5 : 0), w: next - columns[column] - 6, h: 20 });
       });
     });
     const dialog = await this.push('IDD_IN_GAME_OPTIONS_DIALOG', {

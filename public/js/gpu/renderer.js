@@ -730,6 +730,7 @@ export class GPURenderer {
         t.addEventListener('dispose', (this.onTargetDispose ||= ev => this.dropTarget(ev.target)));
       const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC;
       const tx = t.texture,
+        format = tx.type === THREE.HalfFloatType ? 'rgba16float' : 'rgba8unorm',
         levels = tx.generateMipmaps && MIP_FILTERS.has(tx.minFilter) ? Math.floor(Math.log2(Math.max(t.width, t.height))) + 1 : 1;
       // gen is unique over every target, so a bind group cached under it (pass groups key on the shadow map's gen)
       // never outlives the textures it was made with
@@ -737,17 +738,17 @@ export class GPURenderer {
         w: t.width,
         h: t.height,
         samples,
-        format: 'rgba8unorm',
+        format,
         resolve: null,
         multisampled: null,
         gen: (this.targetGen = (this.targetGen || 0) + 1),
         levels
       };
-      s.color = this.device.createTexture({ size: [t.width, t.height], format: 'rgba8unorm', mipLevelCount: levels, usage });
+      s.color = this.device.createTexture({ size: [t.width, t.height], format, mipLevelCount: levels, usage });
       if (samples > 1) {
         s.multisampled = this.device.createTexture({
           size: [t.width, t.height],
-          format: 'rgba8unorm',
+          format,
           sampleCount: samples,
           usage: GPUTextureUsage.RENDER_ATTACHMENT
         });
@@ -764,7 +765,7 @@ export class GPURenderer {
         });
         s.depthView = s.depth.createView();
       }
-      s.key = 'rt|rgba8unorm|' + (t.depthBuffer ? 'd' : '') + (samples > 1 ? '|ms' + samples : '');
+      s.key = `rt|${format}|` + (t.depthBuffer ? 'd' : '') + (samples > 1 ? '|ms' + samples : '');
       this.targets.set(t, s);
       if (t.depthTexture && s.depth)
         this.depthViews.set(t.depthTexture, { view: s.depth.createView({ aspect: 'depth-only' }), gen: s.gen });

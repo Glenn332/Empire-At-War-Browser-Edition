@@ -34,7 +34,7 @@ const STICKS = [
   ['right', 2]
 ];
 // Menus and launch screens are tapped themselves.
-const PLAYED_MODES = new Set(['own', 'map']);
+const PLAYED_MODES = new Set(['own', 'map', 'photo']);
 const STICK_AT = { x: 78, y: 150 };
 
 const CSS = `

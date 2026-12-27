@@ -15,5 +15,6 @@ export const PAD_ROWS = [
   ['View', 'Reinforcements', 'Hide the HUD', 'Zoom out'],
   ['L3', 'Camera home', 'Battle camera', 'Camera home'],
   ['R3', 'Direct control', 'Direct control view', ''],
-  ['Menu', 'Game menu', 'Pause', 'Game menu']
+  ['Menu', 'Game menu', 'Pause', 'Game menu'],
+  ['L3 + R3', 'Photo mode', 'Photo mode', '']
 ];

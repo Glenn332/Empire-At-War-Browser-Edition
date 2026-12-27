@@ -6,8 +6,8 @@ How much of *Star Wars: Empire at War — Forces of Corruption* the browser vers
 
 | | Coverage | Done | Partial | Missing | Features |
 |---|---|---|---|---|---|
-| **Space skirmish** | **93.2%** | 178 | 28 | 0 | 206 |
-| **Whole game** | **91.1%** | 339 | 67 | 3 | 409 |
+| **Space skirmish** | **93.2%** | 179 | 28 | 0 | 207 |
+| **Whole game** | **91.1%** | 340 | 67 | 3 | 410 |
 
 **How to read this.** Each cell is one feature or system from a hand-kept inventory (`tools/progress.mjs`), not a
 measurement of code. A feature is *done* when it works in play, *partial* when it works but is simplified or rests on
@@ -26,7 +26,7 @@ Regenerate with `node tools/progress.mjs`.
 | Skirmish AI | space skirmish | 95.0% | 18 | 2 | 0 |
 | Interface | space skirmish | 94.4% | 40 | 5 | 0 |
 | Audio | space skirmish | 95.8% | 11 | 1 | 0 |
-| Platform | space skirmish | 81.6% | 12 | 7 | 0 |
+| Platform | space skirmish | 82.5% | 13 | 7 | 0 |
 | What a mod can change | rest of the game | 71.9% | 8 | 7 | 1 |
 | Game modes | rest of the game | 53.1% | 3 | 11 | 2 |
 | Land battles | rest of the game | 90.6% | 86 | 20 | 0 |
@@ -244,7 +244,7 @@ Regenerate with `node tools/progress.mjs`.
 - ✅ Ambient / battle music switching
 - 🟡 Spotted-enemy lines — *the faction lines play when a listed enemy unit comes into view; exactly when the original fires them could not be read from its code*
 
-### Platform — 81.6%
+### Platform — 82.5%
 
 - ✅ Runs in the browser, no install
 - ✅ Game data in private storage (OPFS): game and mod archives stream into storage with cancellation, tar and MEG checks and a switch to the replacement game only after indexing succeeds
@@ -257,6 +257,7 @@ Regenerate with `node tools/progress.mjs`.
 - ✅ Model viewer
 - ✅ Volume settings remembered
 - ✅ Graphics options: shadows, bloom, heat haze, lens flare — *with bloom or heat haze on, the scene is drawn into a picture that is now 4x multisampled (WebGPU and WebGL) when anti-aliasing is on, so hull edges no longer show stair steps; the old edge filter still runs on top and softens bright rims. The Anti-Alias slider of the video options has four steps: off, 4x MSAA (default), and 4x MSAA with 1.5x or 2x supersampling (the picture is drawn larger and the browser scales it down; held to at most a 4K picture). In the original game the slider offers every multisample level the card reports, up to 8x on current cards; WebGPU stops at 4x, so the top steps add supersampling to match it. Measured at 1920x1080 in the mod space benchmark, scene pass on the graphics card: 2.0 ms off, 2.6 ms 4x, 3.0 ms with 1.5x, 3.8 ms with 2x; frame rate differences stayed inside run to run noise. Geometry, Water and Environment Detail stay locked and are shown at High: in the original game, Geometry Detail picks among _LOD meshes (we always draw the most detailed), Environment Detail thins decorations and batched props at random (we draw all), Water Detail picks the land water technique (ours has the reflection, no refraction pass)*
+- ✅ Photo mode — *our own extension: F8 (both sticks pressed on a controller) in any space or land battle, those of modes and mods too, pauses it and gives a free camera with roll, field of view and a following focus, depth of field, colour filters and settings, picture shapes and guide lines. Pictures are saved as PNG up to 8K, smoothed from many frames while the battle stands still. The battle can go on meanwhile, at any speed, and the Hide HUD key hides the panel and the list of keys. With other players only the host pauses, and in Battlefront the camera then stays near the player*
 - ✅ Multithreading — *space battles step in a worker of their own by default (skirmish, benchmarks, multiplayer; ?nospaceworker steps on the page, campaign battles still do), the page drawing from its records. In the battle worker, job workers sharing memory (SharedArrayBuffer, Atomics) gather every unit due a target scan from one snapshot a step, the same answer on any number of cores so lockstep holds, and the headless battle skips model transforms. On the page, job workers work out the instance matrices of moving units. Mod 400 v 400 benchmark: 7.9 / 5.3 fps on one thread, 39.1 / 20.6 with the threads, the battle at real time. Not split yet: fighters, projectiles and weapons within a step, the page record apply and drawing*
 - 🟡 Build stamp and self-reload — *not yet exercised by a real deploy*
 - 🟡 Android app — *first pass: npm run app:android builds an APK for 64-bit ARM (with --emulator for x86-64); the player copies the game folder over USB into Android/data/com.playeaw.browseredition/files, and the setup page names that folder and looks again on request. On the x86-64 emulator with an up to date WebView (157) the game is found and indexed, and a space skirmish runs full screen with the 3D view, HUD and touch (taps buy units), drawn with WebGL at about 16 fps through the emulator GPU translator; WebGPU gets no adapter there. The WebView 113 the emulator ships with leaves the 3D view black, so phones with an old WebView may too. Without the desktop updater, folder dialogs, Discord status, invite links and the installed game fonts. Still to do: run it on a phone (speed, WebGPU, memory), release signing and a release workflow job, and a way to bring the game in without a computer. iOS needs a Mac with Xcode and an Apple developer account*

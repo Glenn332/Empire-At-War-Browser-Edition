@@ -95,6 +95,7 @@ import { gfx, pixelRatio, shadowSize, shadowReach, gammaOn, frameCap, menuFrameC
 import { fitShadowToView } from './shadowfit.js';
 import { tickGarrisons, adoptGarrisons, applyMapGarrison } from './landgarrison.js';
 import { PostFX } from './post.js';
+import { photoMode } from './photoslot.js';
 import { BoltFeed, boltTint, clearBolts, extraFxOn, useGrade, GRADE } from './extrafx.js';
 import { categoryOf, CAT } from './projflight.js';
 import { padCounterparts } from './landpads.js';
@@ -374,6 +375,7 @@ async function spawnMapLoadTables(game, world, map) {
 
 function readyDrawsOnly(R) {
   if (!R.extensions.get('KHR_parallel_shader_compile')) return;
+  R.skippedDraws = 0;
   const props = R.properties,
     direct = R.renderBufferDirect.bind(R),
     building = new WeakSet();
@@ -381,8 +383,10 @@ function readyDrawsOnly(R) {
     const prog = props.get(material).currentProgram;
     if (prog) {
       if (prog.isReady()) return direct(camera, scene, geometry, material, object, group);
+      R.skippedDraws++;
       return;
     }
+    R.skippedDraws++;
     if (!scene || building.has(material)) return;
     building.add(material);
     queueMicrotask(() =>
@@ -3981,7 +3985,7 @@ export class LandGame {
       v.y = Math.min(hi[1], Math.max(lo[1], v.y));
     }
     w.look =
-      this.warming || this.tacticalCinematics?.on || this.cine?.on
+      this.warming || this.tacticalCinematics?.on || this.cine?.on || photoMode.isOn
         ? null
         : { x: v.x, y: v.y, r: this.lookReach(v) + (this.chase?.active ? 3000 : 0) };
     if (w.look && !this.noCull) w.look.see = viewTest(this.camera);
@@ -4108,6 +4112,7 @@ export class LandGame {
       if (this.chase && this.chase.active) this.chase.frame(cam, v.x, v.y, z, (x, y) => heightAt(this.terrain, x, y) + 3);
       if (this.shooter) this.shooter.frame(real, cam);
     }
+    if (photoMode.isOn) photoMode.place(cam);
     this.tacticalCinematics?.update(dt);
     stepCutsceneSkip(this);
     this.tacticalCinematics?.paint();
@@ -4269,7 +4274,8 @@ export class LandGame {
       if (this.water) this.water.userData.mirror(R, cam, eye => this.mirrorCards(() => draw(eye)));
       // (up in an Orbital Battlefront's space battle the player sees the space game's frame: nothing drawn here)
       if (!this.shooter?.link?.spaceShown) {
-        const fx = this.shooter ? this.shooter.postFor(R) : this.extraPost(R),
+        const own = this.shooter ? this.shooter.postFor(R) : this.extraPost(R),
+          fx = photoMode.isOn ? photoMode.effectsFor(own, R, innerWidth, innerHeight) : own,
           off = fx ? fx.begin() : false;
         R.clear();
         const entry = this.shooter?.link?.entry;
@@ -4283,10 +4289,12 @@ export class LandGame {
           }
         } else draw(cam);
         if (off) fx.end(cam);
+        if (photoMode.isOn) photoMode.finish();
       }
       if (R === this.gpu) R.endFrame();
       if (this.sameFrame) this.sameFrame(cam);
     }
+    if (photoMode.isOn) photoMode.restore();
     if (B) {
       this.scene.matrixWorldAutoUpdate = true;
       B.restore();
@@ -4851,11 +4859,11 @@ export class LandGame {
         bias: new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1)
       };
     }
-    const box = this.shooter ? this.shooter.shadowBox(S.size) : null;
+    const box = this.shooter && !photoMode.isOn ? this.shooter.shadowBox(S.size) : null;
     if (S.frame++ % 2 === 0 || box?.every) {
       const look = this.tacticalCinematics?.on ? this.tacticalCinematics.evaluate('target') : null,
         eye = this.camera.position;
-      const v = look ? { x: look.x, y: look.y, dist: Math.hypot(eye.x - look.x, eye.y - look.y, eye.z - (look.z || 0)) } : this.view;
+      const v = look ? { x: look.x, y: look.y, dist: Math.hypot(eye.x - look.x, eye.y - look.y, eye.z - (look.z || 0)) } : photoMode.isOn ? photoMode.shadowView() : this.view;
       const R = this.gpuOn ? this.gpu : this.renderer,
         cam = S.camera,
         cx = box ? box.x : v.x,

@@ -9,6 +9,7 @@ import { connectPadView, padView as view } from './padview.js';
 import { keysOf, scrollScale } from './game/keybinds.js';
 import { fastForwardToggle } from './game/galacticspeed.js';
 import { isFlightDevice } from './flightstick.js';
+import { photoMode } from './game/photomode.js';
 import { startVirtualPad } from './virtualpad.js';
 import { closePadKeyboard, openPadKeyboard, padKeyboardOpen } from './padkeyboard.js';
 
@@ -145,9 +146,10 @@ function dialogOpen(game) {
 }
 
 // 'own': Battlefront reads the controller itself. 'deploy': so does its launch screen, but the right stick moves the
-// pointer. 'map': the galaxy or a battle from above. 'menu': everything else.
+// pointer. 'map': the galaxy or a battle from above. 'photo': photo mode. 'menu': everything else.
 function modeNow(game) {
   if (padKeyboardOpen()) return 'menu';
+  if (photoMode.isOn) return photoMode.isClean ? 'photo-clean' : 'photo';
   if (!game?.setup || game.setup.attract || dialogOpen(game)) return 'menu';
   if (document.querySelector('#loading:not(.hidden), #splash:not(.hidden)')) return 'menu';
   const shooter = game.shooter || game.spaceShooter;
@@ -523,6 +525,8 @@ function letGo() {
   state.menuAt = 0;
 }
 
+const isPhoto = mode => mode === 'photo' || mode === 'photo-clean';
+
 function changeMode(mode) {
   if (mode === state.mode) return;
   releaseMouse(state.held);
@@ -531,7 +535,7 @@ function changeMode(mode) {
   state.pointsInDeploy = false;
   // a button still down from the last screen does nothing in the next
   for (let button = 0; button < BUTTON_COUNT; button++) if (state.held[button]) state.taken.add(button);
-  if (mode === 'own' || mode === 'deploy') drivePointer(false);
+  if (mode === 'own' || mode === 'deploy' || isPhoto(mode)) drivePointer(false);
 }
 
 // The pointer keeps its place when the player goes from one page of a multiplayer game to the next.
@@ -559,7 +563,7 @@ function step(now) {
   const game = window.game,
     mode = modeNow(game);
   changeMode(mode);
-  touch.isLeftOut = mode === 'own';
+  touch.isLeftOut = mode === 'own' || isPhoto(mode);
   inputState.wanted = { mode, at: now };
   const pad = activePad();
   if (!pad) {
@@ -582,7 +586,13 @@ function step(now) {
   const isDown = button => held[button] && !was[button],
     isUp = button => !held[button] && was[button];
   sharePointer();
-  if (mode === 'menu') menuStep(pad, axes, real, held, isDown, isUp);
+  // both sticks pressed in: into photo mode and out of it
+  if (mode !== 'menu' && held[BUTTON.L3] && held[BUTTON.R3] && (isDown(BUTTON.L3) || isDown(BUTTON.R3)) && photoMode.toggle()) {
+    state.taken.add(BUTTON.L3).add(BUTTON.R3);
+    return;
+  }
+  if (isPhoto(mode)) photoMode.pad(axes, held, button => pad.buttons[button]?.value || 0, isDown, real);
+  else if (mode === 'menu') menuStep(pad, axes, real, held, isDown, isUp);
   else if (mode === 'map') mapStep(game, pad, axes, real, held, isDown, isUp);
   else {
     if (mode === 'deploy') deployStep(axes, real, held, isDown, isUp);
@@ -595,10 +605,12 @@ function fillView(pad, axes) {
   view.id = pad.id;
   view.vibrationActuator = padSetting('vibration') ? pad.vibrationActuator || null : null;
   for (let index = 0; index < 4; index++) view.axes[index] = axes[index];
-  const isPointing = state.mode === 'deploy';
+  const isPointing = state.mode === 'deploy',
+    isElsewhere = state.mode === 'menu' || isPhoto(state.mode);
   if (isPointing) view.axes[2] = view.axes[3] = 0;
+  if (isPhoto(state.mode)) view.axes.fill(0);
   for (let button = 0; button < BUTTON_COUNT; button++) {
-    const isTaken = state.taken.has(button) || state.mode === 'menu',
+    const isTaken = state.taken.has(button) || isElsewhere,
       isTap = button === BUTTON.MENU && performance.now() < state.menuTapUntil;
     view.buttons[button].pressed = isTap || (!isTaken && state.held[button]);
     view.buttons[button].value = isTap ? 1 : isTaken ? 0 : pad.buttons[button]?.value || 0;
