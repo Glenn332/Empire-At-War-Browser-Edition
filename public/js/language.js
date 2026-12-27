@@ -34,10 +34,39 @@ export function languageId(value) {
   const id = /^\d+$/.test(String(value)) ? Number(value) : LANGUAGES.indexOf(String(value).toUpperCase());
   return Number.isInteger(id) && id >= 0 && id < LANGUAGES.length ? id : null;
 }
+// ISO 639-1 codes in the order of LANGUAGES
+const CODES = ['en', 'de', 'fr', 'es', 'it', 'ja', 'ko', 'zh', 'ru', 'pl', 'th'];
+// The first of the reader's preferred locales the game has a language for.
+export function preferredLanguage(locales = []) {
+  for (const locale of locales) {
+    const id = CODES.indexOf(String(locale).split('-')[0].toLowerCase());
+    if (id >= 0) return id;
+  }
+  return null;
+}
+const KEY = 'swr.language';
+// The language picked on the start page; null follows the browser.
+export function chosenLanguage() {
+  try {
+    return languageId(localStorage.getItem(KEY));
+  } catch {
+    return null;
+  }
+}
+export function chooseLanguage(value) {
+  const id = languageId(value);
+  try {
+    if (id === null) localStorage.removeItem(KEY);
+    else localStorage.setItem(KEY, LANGUAGES[id]);
+  } catch {}
+}
 export function setActiveLanguage(value) {
   activeLanguage = languageId(value) ?? 0;
 }
 export const textFile = id => `Data/Text/MasterTextFile_${LANGUAGES[id]}.dat`;
+
+// The languages an index of game files has texts for. Its keys are upper case with backslashes.
+export const languagesIn = files => LANGUAGES.filter((_, id) => textFile(id).replace(/\//g, '\\').toUpperCase() in files);
 
 export async function resolveLanguageText(read, requested = 0) {
   const original = languageId(requested) ?? 0;

@@ -818,6 +818,22 @@
         color: var(--bone-3);
       }
 
+      #language {
+        width: 100%;
+        max-width: 320px;
+        padding: 8px 2px;
+        font: 600 19px var(--disp);
+        color: var(--bone);
+        background: transparent;
+        border: 0;
+        border-bottom: 2px solid var(--imp-2);
+        border-radius: 0;
+      }
+      #language option {
+        color: #000;
+        background: #fff;
+      }
+
       .mod-box:has(.ways) {
         padding-top: 40px;
         padding-bottom: 52px;
@@ -1364,6 +1380,25 @@
       </section>
 
       <section class="mod-box">
+        <h2 class="rail">Language</h2>
+        <select id="language" aria-label="Language of the game">
+          <option value="">Automatic (browser)</option>
+          <option value="ENGLISH">English</option>
+          <option value="GERMAN">Deutsch</option>
+          <option value="FRENCH">Français</option>
+          <option value="SPANISH">Español</option>
+          <option value="ITALIAN">Italiano</option>
+          <option value="JAPANESE">日本語</option>
+          <option value="KOREAN">한국어</option>
+          <option value="CHINESE">中文</option>
+          <option value="RUSSIAN">Русский</option>
+          <option value="POLISH">Polski</option>
+          <option value="THAI">ไทย</option>
+        </select>
+        <p class="note">The game's texts and voices. Only the languages your copy of the game has are listed.</p>
+      </section>
+
+      <section class="mod-box">
         <h2 class="rail">Mods <span class="tag">optional</span></h2>
         <details id="embeddedMods" class="embedded hidden">
           <summary>Embedded mods <span id="embeddedCount" class="meta"></span></summary>
@@ -1534,6 +1569,7 @@
       window.swrStarted = true;
       import { startServiceWorker, packInfo, importPack, fileStream, removePack, assetsAvailable, ensureOriginal } from './js/pack.js';
       import { EDITIONS, edition, setEdition } from './js/edition.js';
+      import { LANGUAGES, chosenLanguage, chooseLanguage, languagesIn, textFile } from './js/language.js';
       import {
         supported as modsSupported,
         archivesSupported,
@@ -2173,6 +2209,11 @@
         box.addEventListener('change', save);
         box.addEventListener('input', save);
       }
+      {
+        const box = $('language');
+        box.value = LANGUAGES[chosenLanguage()] || '';
+        box.addEventListener('change', () => chooseLanguage(box.value));
+      }
       async function showEdition() {
         const now = edition();
         for (const b of $('edition').querySelectorAll('button')) b.setAttribute('aria-checked', String(b.dataset.edition === now));
@@ -2260,6 +2301,29 @@
         $('play').classList.toggle('hidden', !ok);
         showInstall(own);
         showStored(info);
+        showLanguages(own, info, live || !!appGame?.path);
+      }
+
+      async function showLanguages(own, info, served) {
+        let has = [];
+        if (own) {
+          const mods = (await listMods().catch(() => [])).filter(m => m.on);
+          has = languagesIn(Object.assign({}, own.files, ...mods.map(m => m.files)));
+        } else if (info) has = info.languages;
+        else if (served) {
+          const found = await Promise.all(
+            LANGUAGES.map((_, id) =>
+              fetch('asset/' + textFile(id), { headers: { Range: 'bytes=0-0' } }).then(
+                r => r.ok && r.status !== 204,
+                () => false
+              )
+            )
+          );
+          has = LANGUAGES.filter((_, id) => found[id]);
+        }
+        const chosen = LANGUAGES[chosenLanguage()];
+        for (const o of $('language').options)
+          o.hidden = o.disabled = !!(o.value && has.length && o.value !== chosen && !has.includes(o.value));
       }
 
       function showStored(info) {
