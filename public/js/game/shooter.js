@@ -1438,7 +1438,8 @@ export class Shooter {
       }
   }
 
-  // Once it is known what a company's spawner brings, the company gets its real size. One that brings vehicles lives as
+  // Once it is known what a company's spawner brings, the company gets its real size, landed or not: the data lists one
+  // spawner, so it started as one soldier, and it is worth every soldier it holds. One that brings vehicles lives as
   // long as they do: every vehicle counts once, those that have not landed yet come down like any other vehicle
   // company, and it has no soldiers to deploy.
   sortSpawnerCompanies() {
@@ -1449,8 +1450,16 @@ export class Shooter {
       const members = this.fullCompany(this.leafTypes(pool.type), pool.side);
       if (!members) continue;
       pool.members = members;
-      if (!members.some(type => this.isVehicleType(type))) continue;
       const { gid, side } = pool;
+      if (!members.some(type => this.isVehicleType(type))) {
+        const extra = Math.max(0, members.length - pool.size),
+          lives = Math.round(extra * this.conquestMult());
+        pool.size += extra;
+        pool.lives += lives;
+        this.raiseStart(side, lives);
+        continue;
+      }
+      this.raiseStart(side, members.length - pool.lives);
       pools.delete(gid);
       vehicleCompanies.set(gid, { gid, side, size: members.length, units: new Set() });
       const record = book.waiting.find(waiting => waiting.gid === gid && !waiting.vehicles);
@@ -1458,6 +1467,13 @@ export class Shooter {
       record.vehicles = members.slice();
       (book.vehicleSizes ||= new Map()).set(gid, members.length);
     }
+  }
+
+  // What a team started with, corrected when one of its companies turns out bigger or smaller than its data said.
+  raiseStart(side, amount) {
+    const { start } = this.conquest;
+    for (const other of start?.keys() || []) if (this.ticketTeam(other) === this.ticketTeam(side)) start.set(other, start.get(other) + amount);
+    if (start) this.ticketStart = Math.max(1, ...start.values());
   }
 
   // Every squad that came from a company spawner, also through a spawner it made.
@@ -1476,18 +1492,11 @@ export class Shooter {
       if (!pool && !vehicleCompany) continue;
       for (const squad of squads || []) {
         // A company that arrives as a spawner: the units its script made belong to the same company.
-        const made = this.companySquads(squad);
-        for (const unit of [squad, ...made].flatMap(part => part.members)) {
+        for (const unit of [squad, ...this.companySquads(squad)].flatMap(part => part.members)) {
           if (this.isDummy(unit.type)) continue;
           if (!C.byUnit.has(unit)) C.byUnit.set(unit, gid);
           vehicleCompany?.units.add(unit);
         }
-        // The company is as big as what was made (the data lists one spawner, so the pool started at one soldier).
-        if (!pool?.members || !made.length) continue;
-        const extra = pool.members.length - pool.size;
-        if (extra <= 0) continue;
-        pool.size += extra;
-        pool.lives += Math.round(extra * this.conquestMult());
       }
     }
   }

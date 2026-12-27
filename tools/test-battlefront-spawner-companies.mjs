@@ -105,9 +105,9 @@ function battle(forces) {
   assert.deepEqual(outcome.alive, ['second'], 'a regiment with one of five vehicles left is lost');
 }
 
-// A platoon keeps its soldiers' lives.
+// A platoon is worth all its soldiers, also one that has not landed yet.
 {
-  const { shooter, runScript, land, second } = battle([['platoon', platoon]]);
+  const { shooter, runScript, land, second } = battle([['platoon', platoon], ['waiting', platoon]]);
   const spawner = squadOf(platoonSpawner, 0);
   land('platoon', spawner);
   shooter.conquestSetup();
@@ -115,7 +115,12 @@ function battle(forces) {
   await second();
   await second();
   assert.equal(shooter.conquest.pools.get('platoon').size, 5);
-  assert.equal(shooter.tickets[0], 5 * LIVES_PER_SOLDIER);
+  assert.equal(shooter.conquest.pools.get('waiting').size, 5);
+  assert.equal(shooter.tickets[0], 10 * LIVES_PER_SOLDIER);
+  assert.equal(shooter.conquest.start.get(0), 10 * LIVES_PER_SOLDIER);
+  assert.equal(shooter.ticketStart, 10 * LIVES_PER_SOLDIER);
+  await second();
+  assert.equal(shooter.tickets[0], 10 * LIVES_PER_SOLDIER, 'a company is sized once');
   assert.equal(shooter.crewType(0), rifleman);
 }
 console.log('Battlefront companies made by spawners passed');
