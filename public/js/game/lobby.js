@@ -211,7 +211,7 @@ export async function openLobby({
     }
   }
   const previews = new Map();
-  const starts = startMarks(dlg, team => `${T('TEXT_TEAM', 'Team')} ${team + 1}`);
+  const starts = startMarks(dlg, team => `${T('TEXT_MP_TEAM_NUMBER', 'Team')} ${team + 1}`);
   const markStarts = () => {
     const m = st.mapFile,
       used = teamsUsed();
@@ -347,7 +347,7 @@ export async function openLobby({
   dlg.on('IDC_SELECT_CUSTOM_MAPS', () => showCustom(true));
 
   const who = [
-    ['closed', T('TEXT_CLOSED', 'Closed')],
+    ['closed', T('TEXT_NO_PLAYER', 'Closed')],
     ['easy', T('TEXT_EASY_AI_PLAYER', 'Easy AI')],
     ['medium', T('TEXT_MEDIUM_AI_PLAYER', 'Medium AI')],
     ['hard', T('TEXT_HARD_AI_PLAYER', 'Hard AI')]
@@ -372,7 +372,7 @@ export async function openLobby({
     const watching = s.team === SPECTATOR_TEAM;
     const teamOptions = [
       ...(s.kind === 'you' ? [{ value: SPECTATOR_TEAM, label: T('TEXT_SPECTATOR', 'Spectator') }] : []),
-      ...[...Array(st.mode === 'space' ? MAX_TEAMS : 2).keys()].map(t => ({ value: t, label: `${T('TEXT_TEAM', 'Team')} ${t + 1}` }))
+      ...[...Array(st.mode === 'space' ? MAX_TEAMS : 2).keys()].map(t => ({ value: t, label: `${T('TEXT_MP_TEAM_NUMBER', 'Team')} ${t + 1}` }))
     ];
     if (s.kind === 'you') dlg.combo(`IDC_PLAYER_NAME_${r}`, [{ value: 'you', label: T('TEXT_PLAYER', 'Player') }], 'you', () => {});
     else

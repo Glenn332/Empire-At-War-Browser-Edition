@@ -1,6 +1,18 @@
-import { fetchText, fetchBinary } from './vfs.js';
+import { fetchText, fetchBinary, fetchBaseFile } from './vfs.js';
 import { parseXML } from './xml.js';
-import { languageId, resolveLanguageText, setActiveLanguage, activeLanguage, refreshLanguageViews } from './language.js';
+import {
+  LANGUAGES,
+  languageId,
+  resolveLanguageText,
+  setActiveLanguage,
+  activeLanguage,
+  installedLanguage,
+  setInstalledLanguage,
+  storedLanguage,
+  textFile,
+  refreshLanguageViews
+} from './language.js';
+import { fillFromEnglish } from './languagefallback.js';
 import { loadUnitNames } from './game/unitnames.js';
 
 const XML = 'Data/XML/';
@@ -391,9 +403,39 @@ export async function loadFileList(manifest) {
 }
 
 async function loadText(language) {
-  if (language === undefined) language = new URLSearchParams(globalThis.location?.search || '').get('language');
-  const resolved = await resolveLanguageText(fetchBinary, language);
-  applyText(resolved);
+  language ??= new URLSearchParams(globalThis.location?.search || '').get('language');
+  await findInstalledLanguage();
+  applyText(await readText(languageId(language) ?? storedLanguage()));
+}
+
+// The game's own text tells which language is installed; a mod may bring text in others.
+async function findInstalledLanguage() {
+  for (let id = 0; id < LANGUAGES.length; id++)
+    if (await fetchBaseFile(textFile(id)).catch(() => null)) {
+      setInstalledLanguage(id);
+      return;
+    }
+}
+
+async function readText(requested) {
+  const { language, bytes } = await resolveLanguageText(fetchBinary, requested, installedLanguage);
+  const text = parseText(bytes);
+  if (language === 0 || !bytes) return { language, text };
+  const [english, gameEnglish, gameBytes] = await Promise.all([
+    fetchBinary(textFile(0)),
+    fetchBaseFile(textFile(0)).catch(() => null),
+    fetchBaseFile(textFile(language)).catch(() => null)
+  ]);
+  // Text the mod wrote itself is right as it is; the game's own knows nothing of what the mod renamed.
+  const fromGame = sameBytes(bytes, gameBytes) && !sameBytes(english, gameEnglish);
+  return { language, text: fillFromEnglish(text, parseText(english), fromGame ? parseText(gameEnglish) : null) };
+}
+
+function sameBytes(left, right) {
+  if (!left || !right || left.byteLength !== right.byteLength) return false;
+  const leftBytes = new Uint8Array(left),
+    rightBytes = new Uint8Array(right);
+  return leftBytes.every((byte, index) => byte === rightBytes[index]);
 }
 
 function parseText(buf) {
@@ -421,9 +463,8 @@ function parseText(buf) {
   }
   return text;
 }
-function applyText(resolved) {
-  const text = parseText(resolved.bytes);
-  setActiveLanguage(resolved.language);
+function applyText({ language, text }) {
+  setActiveLanguage(language);
   db.text.clear();
   for (const [key, value] of text) db.text.set(key, value);
 }
@@ -433,9 +474,9 @@ export function switchLanguage(value) {
   const requested = languageId(value);
   if (requested === null) return Promise.reject(new RangeError('Unknown language: ' + value));
   const work = languageQueue.then(async () => {
-    const resolved = await resolveLanguageText(fetchBinary, requested),
+    const read = await readText(requested),
       previous = activeLanguage;
-    applyText(resolved);
+    applyText(read);
     await refreshLanguageViews({ previous, language: activeLanguage, requested });
     return activeLanguage;
   });

@@ -21,6 +21,7 @@ import { powerSwitchedOff } from './battlepowers.js';
 import { battlePlanetName } from './battleplanet.js';
 import { playerSpecial } from './superweapon.js';
 import { SuperLaserSwitch } from './superlaserswitch.js';
+import { onLanguageChange } from '../language.js';
 import { withKey, keysOf, keyName, onBindingsChange, tacticalKeys } from './keybinds.js';
 import { TooltipGate } from './tooltipgate.js';
 import { offerReserve } from './reservechoice.js';
@@ -625,6 +626,7 @@ export class CommandBar {
       delete mm.dataset.component;
     }
     this.offKeys?.();
+    this.offLanguage?.();
     for (const off of this.windowWheelOffs || []) off();
     this.padMenu?.root.remove();
     if (this.light) {
@@ -837,7 +839,10 @@ export class CommandBar {
           .join(' ')
           .split(/\s+/)[0]
       : '';
-    b.title = title || (tipId && db.t(tipId)) || '';
+    // what the button says when pointed at, in the language of the moment
+    b._tip = () => (typeof title === 'function' ? title() : title) || (tipId && db.t(tipId)) || '';
+    b.title = b._tip();
+    (this.tipButtons ||= []).push(b);
     b.onmouseenter = () => {
       if (!b.classList.contains('dis')) this.game.audio.play(c ? c.val('Mouse_Over_SFX') : '');
     };
@@ -1318,11 +1323,11 @@ export class CommandBar {
 
     this.bHelp = this.button('b_droid_help_tactical', {
       onClick: () => game.advisor && game.advisor.openLog(),
-      title: db.t('TEXT_TOOLTIP_DROID_ADVISOR')
+      title: () => db.t('TEXT_TOOLTIP_DROID_ADVISOR')
     });
     this.bStory = this.button('b_story_arc_t', {
       onClick: () => game.advisor && game.advisor.openHolocron(),
-      title: db.t('TEXT_TOOLTIP_STORY_BUTTON')
+      title: () => db.t('TEXT_TOOLTIP_STORY_BUTTON')
     });
     this.bPause = this.button('b_play_pause_t', { onClick: () => game.togglePause() });
     this.bFast = this.button('b_fast_forward_t', { onClick: () => game.setSpeed(fastForwardToggle(game.speed)) });
@@ -1331,7 +1336,7 @@ export class CommandBar {
     const swi = sw ? sw.index : 0;
     this.bWeapon = this.button('b_special_weapon', {
       iconName: this.textureName('b_special_weapon', 'Icon_Alternate_Texture_Name', swi),
-      title:
+      title: () =>
         db.t(
           (this.comp('b_special_weapon')
             ? this.comp('b_special_weapon')
@@ -1368,7 +1373,7 @@ export class CommandBar {
     }
     this.superLaser = game.world.tacticalSuperweapons ? new SuperLaserSwitch(this, ui, game) : null;
     this.bPing = this.button('b_special_weapon2', {
-      title: db.t('TEXT_PLACE_BEACON') || 'Place beacon',
+      title: () => db.t('TEXT_PLACE_BEACON') || 'Place beacon',
       onClick: () => {
         if (this.bPing.classList.contains('dis')) return;
         ui.arm(ui.armed === 'beacon' ? null : 'beacon');
@@ -1383,23 +1388,22 @@ export class CommandBar {
         if (this.reinforceOpen) game.audio.play(p.faction.str('Reinforcements_Selection_SFXEvent'));
         this.refresh();
       },
-      title: db.t('TEXT_TOOLTIP_REINFORCEMENTS') || 'Reinforcements'
+      title: () => db.t('TEXT_TOOLTIP_REINFORCEMENTS') || 'Reinforcements'
     });
     this.bReinforce.style.setProperty('--flash', css(this.tex('b_reinforcement', 'Flash_Texture_Name')));
     // The flash texture outlines the button's square backing; a button drawn without one (a round mod icon) blinks its icon.
     this.bReinforce.classList.toggle('hb-flash-icon', !this.tex('b_reinforcement', 'Blank_Texture_Name'));
     this.bRetreat = this.button('b_retreat', {
-      onClick: () => game.retreatClicked && game.retreatClicked(),
-      title: game.canRetreat && game.canRetreat() ? '' : 'Retreat — not available in this battle'
+      onClick: () => game.retreatClicked && game.retreatClicked()
     });
     if (!(game.canRetreat && game.canRetreat())) this.bRetreat.classList.add('dis');
-    this.bOptions = this.button('b_option_t', { onClick: () => game.toggleMenu(), title: 'Menu [Esc]' });
+    this.bOptions = this.button('b_option_t', { onClick: () => game.toggleMenu() });
 
     const orders = [
       ['c_button00', 'attack', 'Attack', 'ATTACK'],
       ['c_button01', 'attackmove', 'Attack move', 'ATTACK_MOVE'],
       ['c_button02', 'move', 'Move', 'MOVE'],
-      ['c_button03', 'waypoint', db.t('TEXT_TOOLTIP_WAYPOINT') || 'Set waypoint', 'WAYPOINT'],
+      ['c_button03', 'waypoint', 'Set waypoint', 'WAYPOINT'],
       ['c_button04', 'stop', 'Stop', 'STOP'],
       ['c_button05', 'guard', 'Guard', 'GUARD']
     ];
@@ -1414,11 +1418,12 @@ export class CommandBar {
       return b;
     });
     const keyTips = () => {
-      this.bPause.title = withKey('Pause', 'PAUSE');
+      this.bPause.title = withKey(this.bPause._tip() || 'Pause', 'PAUSE');
       const up = keysOf('SPEED_UP')[0],
         down = keysOf('SPEED_DOWN')[0];
-      this.bFast.title = 'Fast forward' + (up || down ? ` [${[up, down].filter(Boolean).map(keyName).join(' / ')}]` : '');
-      this.bCamera.title = withKey('Cinematic camera', 'BATTLE_CAM');
+      this.bFast.title = (this.bFast._tip() || 'Fast forward') + (up || down ? ` [${[up, down].filter(Boolean).map(keyName).join(' / ')}]` : '');
+      this.bCamera.title = withKey(this.bCamera._tip() || 'Cinematic camera', 'BATTLE_CAM');
+      this.bOptions.title = `${this.bOptions._tip() || 'Menu'} [Esc]`;
       for (const [b, id] of [
         [this.bPause, 'PAUSE'],
         [this.bFast, 'SPEED_UP'],
@@ -1433,13 +1438,17 @@ export class CommandBar {
         keyBadge(b, id);
       keyBadge(this.bOptions, null, 'Escape');
       orders.forEach(([, , text, id], i) => {
-        this.orderButtons[i].title = withKey(text, id, game.setup);
+        this.orderButtons[i].title = withKey(this.orderButtons[i]._tip() || text, id, game.setup);
         keyBadge(this.orderButtons[i], id, tacticalKeys(id, game.setup)[0]);
       });
       this.abilityTips();
     };
     keyTips();
     this.offKeys = onBindingsChange(keyTips);
+    this.offLanguage = onLanguageChange(() => {
+      for (const button of this.tipButtons) button.title = button._tip();
+      keyTips();
+    }, 2);
 
     this.borders = [];
     this.slots = [];

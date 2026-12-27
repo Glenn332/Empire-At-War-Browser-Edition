@@ -14,7 +14,7 @@ const sliders = new Map();
 const labels = new Map();
 const dialog = {
   ctl: () => ({ style: {}, setAttribute() {}, addEventListener() {} }),
-  show() {}, on() {}, check() {}, scroll() {},
+  show() {}, on() {}, check() {}, combo() {}, scroll() {},
   slider: (id, current, change) => sliders.set(id, change),
   setText: (id, text) => labels.set(id, text)
 };

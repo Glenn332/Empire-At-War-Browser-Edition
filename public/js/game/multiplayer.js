@@ -1720,7 +1720,7 @@ async function openStaging(args) {
     compact: true
   });
   dockSeedBar(dlg, seeds);
-  const starts = startMarks(dlg, team => `${T('TEXT_TEAM', 'Team')} ${team + 1}`);
+  const starts = startMarks(dlg, team => `${T('TEXT_MP_TEAM_NUMBER', 'Team')} ${team + 1}`);
   const preview = async m => {
     seeds.update();
     const teams = Math.max(2, usedTeams().length),
@@ -1836,8 +1836,8 @@ async function openStaging(args) {
 
   const extraRows = [];
   const kinds = [
-    ['open', T('TEXT_OPEN', 'Open')],
-    ['closed', T('TEXT_CLOSED', 'Closed')],
+    ['open', T('TEXT_OPEN_PLAYER', 'Open')],
+    ['closed', T('TEXT_NO_PLAYER', 'Closed')],
     ['easy', T('TEXT_EASY_AI_PLAYER', 'Easy AI')],
     ['medium', T('TEXT_MEDIUM_AI_PLAYER', 'Medium AI')],
     ['hard', T('TEXT_HARD_AI_PLAYER', 'Hard AI')]
@@ -1932,7 +1932,7 @@ async function openStaging(args) {
         `IDC_PLAYER_TEAM_${r}`,
         [
           ...(s.kind === 'human' && !campaign() ? [{ value: SPECTATOR_TEAM, label: T('TEXT_SPECTATOR', 'Spectator') }] : []),
-          ...[...Array(teamCount()).keys()].map(t => ({ value: t, label: `${T('TEXT_TEAM', 'Team')} ${t + 1}` }))
+          ...[...Array(teamCount()).keys()].map(t => ({ value: t, label: `${T('TEXT_MP_TEAM_NUMBER', 'Team')} ${t + 1}` }))
         ],
         s.team,
         v => change('team', v)

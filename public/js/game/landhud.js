@@ -304,7 +304,8 @@ export class LandUI {
         .join(' ')
         .split(/\s+/)
         .filter(Boolean);
-      this.bar.bWeapon.title = (tips[3] && db.t(tips[3])) || 'Bombing run';
+      this.bar.bWeapon._tip = () => (tips[3] && db.t(tips[3])) || 'Bombing run';
+      this.bar.bWeapon.title = this.bar.bWeapon._tip();
       this.bar.setButtonImage(this.bar.bWeapon, 'icon', this.bar.textureName('b_special_weapon', 'Icon_Alternate_Texture_Name', 3));
     }
     this.bar.bWeapon.onclick = () => {

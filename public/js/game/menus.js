@@ -1,6 +1,8 @@
 import { ticketPosition } from './battlefronttickets.js';
 import { modeTweakPages, pausePage, settingValue, storeSetting } from './gamemodes.js';
 import { expansion } from '../edition.js';
+import { languageChoices, chooseLanguage, LANGUAGE_TIP } from '../languagechoice.js';
+import { activeLanguage } from '../language.js';
 import { movieSubtitles, setMovieSubtitles } from './subtitles.js';
 import { db } from '../gamedata.js';
 import { openDialog, loadDialogs } from './dialogs.js';
@@ -68,6 +70,12 @@ const TWEAK_PAGES = [
     name: 'Interface',
     section: 'General',
     groups: [
+      {
+        title: 'Language',
+        settings: [
+          { id: 'IDC_TWEAK_LANGUAGE', label: 'Text and voices', tip: LANGUAGE_TIP, listChoices: languageChoices, chosen: () => activeLanguage, choose: chooseLanguage }
+        ]
+      },
       {
         title: 'Battle display',
         settings: [
@@ -176,8 +184,22 @@ export function widenInput(input, { min, max, step }) {
   if (input.dataset.kept) input.value = input.dataset.kept;
 }
 
+// A setting picked from a list that drops down.
+function bindChoice(dialog, { id, label, tip, choices, chosen, choose }) {
+  dialog.setText(id + '_LABEL', label);
+  dialog.ctl(id + '_LABEL').title = tip;
+  dialog.ctl(id).title = tip;
+  const list = dialog.combo(id, choices, chosen(), value =>
+    choose(value).catch(error => {
+      console.warn(label, error);
+      list.set(chosen());
+    })
+  );
+}
+
 function bindTweak(dialog, setting, texts) {
   if (setting.info) return showInfo(dialog, setting, texts);
+  if (setting.choices) return bindChoice(dialog, setting);
   const { id, label, min, max, step, show } = setting;
   const input = setting.input && $(setting.input);
   const own = setting.setting;
@@ -214,6 +236,15 @@ function bindTweak(dialog, setting, texts) {
   );
 }
 
+const CHOICE_HEIGHT = 26;
+
+// The page with the lists of its settings read, which are not known before the menu opens.
+async function withChoices(page) {
+  const readSetting = async setting => (setting.listChoices ? { ...setting, choices: await setting.listChoices() } : setting),
+    readGroup = async group => ({ ...group, settings: await Promise.all(group.settings.map(readSetting)) });
+  return { ...page, groups: await Promise.all(page.groups.map(readGroup)) };
+}
+
 function tweakPage(page, index) {
   const controls = [];
   const settings = [];
@@ -228,6 +259,11 @@ function tweakPage(page, index) {
       if (setting.info) {
         const extra = Math.min(200, setting.extraWidth || 0);
         controls.push({ kind: 'LTEXT', id: id + '_LABEL', x: 265, y: y + 4, w: 270 - extra, h: 22 }, { kind: 'RTEXT', id: id + '_VALUE', x: 540 - extra, y: y + 4, w: 180 + extra, h: 22 });
+      } else if (setting.choices) {
+        controls.push(
+          { kind: 'LTEXT', id: id + '_LABEL', x: 265, y: y + 4, w: 220, h: 22 },
+          { kind: 'COMBOBOX', id, x: 490, y, w: 215, h: 27 + setting.choices.length * CHOICE_HEIGHT }
+        );
       } else if (setting.show) {
         const extra = setting.extraWidth || 0;
         controls.push(
@@ -1061,7 +1097,7 @@ export class Menus {
 
   // first: the name of the page to begin with
   async tweaks(first) {
-    const pages = [...TWEAK_PAGES, ...(await modeTweakPages().catch(() => []))].map(tweakPage);
+    const pages = (await Promise.all([...TWEAK_PAGES, ...(await modeTweakPages().catch(() => []))].map(withChoices))).map(tweakPage);
     const extra = [{ kind: 'GROUPBOX', id: 'IDC_TWEAK_PANEL', x: 245, y: 45, w: 495, h: 348 }];
     let y = 54;
     const list = [];

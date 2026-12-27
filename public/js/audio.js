@@ -5,7 +5,7 @@ import { db } from './gamedata.js';
 import { fetchBinary, fetchText, mediaUrl } from './vfs.js';
 import { SpeechPlayer } from './speech.js';
 import { activeLanguage } from './language.js';
-import { localizedAudioFile } from './localizedmedia.js';
+import { localizedAudioFile, spokenLanguages } from './localizedmedia.js';
 
 const POSITIONAL_VOICES = 32;
 const FLAT_VOICES = 24;
@@ -338,6 +338,16 @@ export class Audio {
     return p;
   }
 
+  // One of an event's recordings in a language, or in the first other one that has it.
+  async recording(event, sample, language) {
+    const localized = event.bool('Localize');
+    for (const spoken of spokenLanguages(language)) {
+      const buffer = await this.buffer(localized ? localizedAudioFile(sample, spoken) : sample, spoken);
+      if (buffer) return buffer;
+    }
+    return null;
+  }
+
   loopable(buf) {
     const rate = buf.sampleRate,
       over = n => (n / rate) * rate > n;
@@ -494,14 +504,12 @@ export class Audio {
     gain = level * (placed && !spoken ? 1 : far);
     // a sound placed at a non-number (a bone of a broken pose) cannot be heard anywhere; Web Audio throws on it
     if (!Number.isFinite(gain) || (positional && !(Number.isFinite(x) && Number.isFinite(y)))) return true;
-    let file;
+    let sample;
     if (ev.bool('Play_Sequentially')) {
       const i = this.seq.get(key) || 0;
-      file = samples[i % samples.length];
+      sample = samples[i % samples.length];
       this.seq.set(key, i + 1);
-    } else file = samples[Math.floor(Math.random() * samples.length)];
-    const sample = file;
-    if (ev.bool('Localize')) file = localizedAudioFile(file, language);
+    } else sample = samples[Math.floor(Math.random() * samples.length)];
     if (replaced) this.stopInstance(replaced);
     if (displaced) this.stopInstance(displaced);
     const follows = positional && !!from && from.x !== undefined;
@@ -537,7 +545,7 @@ export class Audio {
       this.following.delete(instance);
       this.total = Math.max(0, this.total - 1);
     });
-    this.buffer(file, language).then(buf => {
+    this.recording(ev, sample, language).then(buf => {
       if (!buf || instance.stopped) {
         if (!buf) this.unloadable.add(language + '|' + sample);
         done();
@@ -697,7 +705,7 @@ export class Audio {
           target = gain,
           at = pan;
         const sample = samples[Math.floor(Math.random() * samples.length)];
-        this.buffer(ev.bool('Localize') ? localizedAudioFile(sample, l.language) : sample, l.language).then(buf => {
+        this.recording(ev, sample, l.language).then(buf => {
           if (!buf || !l.alive) {
             if (this.loops.get(id) === l) this.loops.delete(id);
             return;

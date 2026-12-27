@@ -1,7 +1,7 @@
 import { fetchText, fetchBinary } from './vfs.js';
 import { playableWave } from './wavadpcm.js';
 import { parseXML } from './xml.js';
-import { languageName, speechFile } from './localizedmedia.js';
+import { languageName, speechFile, spokenLanguages } from './localizedmedia.js';
 export { speechFile } from './localizedmedia.js';
 
 const key = s =>
@@ -122,6 +122,15 @@ export class SpeechPlayer {
     while (this.buffers.size > 4) this.buffers.delete(this.buffers.keys().next().value);
     return safe;
   }
+  // The recording of a line in its language, or in the first other one that has it.
+  async recording(record) {
+    for (const spoken of spokenLanguages(record.language)) {
+      record.file = speechFile(record.event.files[record.sample], spoken);
+      const buffer = await this.buffer(record.file, languageName(spoken));
+      if (buffer) return buffer;
+    }
+    return null;
+  }
   update(elapsed = 0) {
     if (this.suspended || !this.events || !this.queue.length) return;
     const record = this.queue[0];
@@ -162,9 +171,8 @@ export class SpeechPlayer {
         return;
       }
       record.sample = Math.min(event.files.length - 1, Math.floor(this.random() * event.files.length));
-      record.file = speechFile(event.files[record.sample], record.language);
       record.textId = event.files.length === event.textIds.length ? event.textIds[record.sample] : '';
-      this.buffer(record.file, record.language).then(buffer => {
+      this.recording(record).then(buffer => {
         if (record.state !== 'loading') return;
         if (!buffer) {
           this.fail(record, 'Speech sample could not be opened');

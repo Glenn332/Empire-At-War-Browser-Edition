@@ -1690,9 +1690,10 @@ export async function openDialog(
       const close = () => {
         c._drop.hidden = true;
         removeEventListener('mousedown', away, true);
+        removeEventListener('wheel', away, true);
       };
       const away = ev => {
-        if (!c.contains(ev.target) && !c._drop.contains(ev.target)) close();
+        if (!c._drop.contains(ev.target) && (ev.type === 'wheel' || !c.contains(ev.target))) close();
       };
       c._drop.replaceChildren();
       c._drop.classList.toggle('grid', options.length > 12 && options.every(o => o.color));
@@ -1719,7 +1720,10 @@ export async function openDialog(
         c._drop.style.left = c._drop.classList.contains('grid')
           ? Math.max(0, Math.min(parseFloat(c.style.left), el.offsetWidth - c._drop.offsetWidth - 4)) + 'px'
           : c.style.left;
+        // a box in a column that has been scrolled (scrollRows in menus.js) is drawn away from its own place
+        c._drop.style.transform = c.style.transform;
         addEventListener('mousedown', away, true);
+        addEventListener('wheel', away, true);
         if (window.game) window.game.audio.play('GUI_Button_Press_2_SFX');
       };
       set(value);

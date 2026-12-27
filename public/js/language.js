@@ -11,7 +11,13 @@ export const LANGUAGES = Object.freeze([
   'POLISH',
   'THAI'
 ]);
+// What each language calls itself, in the order of LANGUAGES.
+const LANGUAGE_NAMES = ['English', 'Deutsch', 'Français', 'Español', 'Italiano', '日本語', '한국어', '中文', 'Русский', 'Polski', 'ไทย'];
+export const languageLabel = id => LANGUAGE_NAMES[id];
+const STORED_LANGUAGE = 'swr-language';
 export let activeLanguage = 0;
+// The language of the installed game itself, whose recordings are there whatever text a mod brings.
+export let installedLanguage = 0;
 export let languageRevision = 0;
 const views = new Map();
 export function onLanguageChange(refresh, phase = 1) {
@@ -37,11 +43,34 @@ export function languageId(value) {
 export function setActiveLanguage(value) {
   activeLanguage = languageId(value) ?? 0;
 }
+export function setInstalledLanguage(value) {
+  installedLanguage = languageId(value) ?? 0;
+}
+
+// The language the player picked in the Tweaks menu, or null when they never did. A worker has no storage of its own: it
+// is told the language by the page.
+export function storedLanguage() {
+  try {
+    return languageId(localStorage.getItem(STORED_LANGUAGE));
+  } catch {
+    return null;
+  }
+}
+export function storeLanguage(id) {
+  try {
+    localStorage.setItem(STORED_LANGUAGE, LANGUAGES[id]);
+  } catch {}
+}
+export function onStoredLanguageChange(changed) {
+  globalThis.addEventListener?.('storage', event => {
+    if (event.key === STORED_LANGUAGE && languageId(event.newValue) !== null) changed(languageId(event.newValue));
+  });
+}
 export const textFile = id => `Data/Text/MasterTextFile_${LANGUAGES[id]}.dat`;
 
-export async function resolveLanguageText(read, requested = 0) {
-  const original = languageId(requested) ?? 0;
-  for (const language of new Set([original, 0, ...LANGUAGES.map((_, i) => i)])) {
+export async function resolveLanguageText(read, requested = 0, installed = 0) {
+  const original = languageId(requested) ?? installed;
+  for (const language of new Set([original, installed, 0, ...LANGUAGES.map((_, i) => i)])) {
     const bytes = await read(textFile(language));
     if (bytes) return { language, bytes };
   }

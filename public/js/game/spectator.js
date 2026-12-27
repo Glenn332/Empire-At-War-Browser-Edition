@@ -582,7 +582,7 @@ export class SpectatorView {
   }
 
   teamLabel(i) {
-    return `${T('TEXT_TEAM', 'Team')} ${i + 1}`;
+    return `${T('TEXT_MP_TEAM_NUMBER', 'Team')} ${i + 1}`;
   }
 
   factionLabel(team) {
