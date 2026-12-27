@@ -199,8 +199,17 @@ function checkedOrbital(galaxy, b, r) {
 }
 
 export function channel(session, tag) {
-  const offs = [];
-  const sub = off => (offs.push(off), off);
+  // What still listens. A handler that stops listening leaves this list at once: the galaxy's channel lasts the whole
+  // campaign and each battle listens through it, so a handler left here would keep that battle in memory.
+  const subscriptions = new Set();
+  const sub = off => {
+    const unsubscribe = () => {
+      subscriptions.delete(unsubscribe);
+      off();
+    };
+    subscriptions.add(unsubscribe);
+    return unsubscribe;
+  };
   return {
     get id() {
       return session.id;
@@ -235,7 +244,7 @@ export function channel(session, tag) {
     },
     linkMode: peer => session.linkMode?.(peer),
     close() {
-      for (const off of offs.splice(0)) off();
+      for (const unsubscribe of [...subscriptions]) unsubscribe();
     }
   };
 }

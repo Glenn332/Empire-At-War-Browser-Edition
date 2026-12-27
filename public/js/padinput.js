@@ -3,7 +3,7 @@
 // through padview.js. The controller drawn on the screen for touch goes the same way.
 import trap, { drivePointer, drivenEvent } from './pointertrap.js';
 import touch from './touch.js';
-import { inputState, setInputMethod, watchInputMethod } from './inputmethod.js';
+import { inputState, setInputMethod, sharePointerPlace, shareWantedMode, watchInputMethod } from './inputmethod.js';
 import { padSetting } from './padsettings.js';
 import { connectPadView, padView as view } from './padview.js';
 import { keysOf, scrollScale } from './game/keybinds.js';
@@ -222,7 +222,7 @@ function movePointer(x, y, real, held) {
   const event = { movementX, movementY, buttons, button: -1, ...heldModifiers(held) };
   drivenEvent('pointermove', event);
   drivenEvent('mousemove', { ...event, button: 0 });
-  inputState.pointer = { x: trap.x, y: trap.y };
+  sharePointerPlace(trap.x, trap.y);
   return true;
 }
 
@@ -231,7 +231,7 @@ function putPointer(x, y) {
   const event = { movementX: x - trap.x, movementY: y - trap.y, button: -1 };
   drivenEvent('pointermove', event);
   drivenEvent('mousemove', { ...event, button: 0 });
-  inputState.pointer = { x: trap.x, y: trap.y };
+  sharePointerPlace(trap.x, trap.y);
 }
 
 const elementAtPointer = () => document.elementFromPoint(trap.x, trap.y);
@@ -544,7 +544,7 @@ function sharePointer() {
   if (shared && inputState.method === 'pad' && !trap.driven) {
     trap.x = shared.x;
     trap.y = shared.y;
-  } else inputState.pointer = { x: trap.x, y: trap.y };
+  } else sharePointerPlace(trap.x, trap.y);
 }
 
 function usePad(pad) {
@@ -564,7 +564,7 @@ function step(now) {
     mode = modeNow(game);
   changeMode(mode);
   touch.isLeftOut = mode === 'own' || isPhoto(mode);
-  inputState.wanted = { mode, at: now };
+  shareWantedMode(mode, now);
   const pad = activePad();
   if (!pad) {
     if (state.pad) {

@@ -2,18 +2,29 @@
 // frames, so the state lives on the top page and every frame reads and writes the same one.
 import { topFrame } from './platform.js';
 
-const createState = () => ({ method: 'mouse', pointer: null, virtual: null, wanted: null });
-
-function sharedState() {
-  if (typeof window === 'undefined') return createState();
+// The page the state lives on. Everything stored in the state is made by that page: an object made by a frame would keep
+// the whole battle in that frame in memory after it closed.
+const statePage = (() => {
+  if (typeof window === 'undefined') return globalThis;
   try {
-    return (window.top.swrInput ||= createState());
+    window.top.swrInput;
+    return window.top;
   } catch {
-    return (window.swrInput ||= createState());
+    return window;
   }
+})();
+const madeByStatePage = values => Object.assign(new statePage.Object(), values);
+
+export const inputState = (statePage.swrInput ||= madeByStatePage({ method: 'mouse', pointer: null, virtual: null, wanted: null }));
+
+export function sharePointerPlace(x, y) {
+  inputState.pointer = madeByStatePage({ x, y });
 }
 
-export const inputState = sharedState();
+// what the page in front uses a controller for, and when it said so
+export function shareWantedMode(mode, at) {
+  inputState.wanted = madeByStatePage({ mode, at });
+}
 
 export function setInputMethod(method) {
   inputState.method = method;
