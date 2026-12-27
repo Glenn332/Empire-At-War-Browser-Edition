@@ -18,3 +18,20 @@ const start = color.index * 4;
 assert.deepEqual(Array.from(uniforms.sw_vc.value.slice(start, start + 4)), values);
 assert.ok(effect.glsl.vertexShader.includes(`sw_vc[${color.index}]`));
 assert.ok(uniforms.sw_wgsl.value.includes(`B.vc[${color.index}]`));
+
+// A picture the material leaves out is read as black by a shader, so an additive shell without one adds nothing.
+{
+  const { unsetAdditiveTexture } = await import('../public/js/model.js');
+  const { blackTexture, whiteTexture } = await import('../public/js/dds.js');
+  assert.equal(unsetAdditiveTexture(3), blackTexture());
+  assert.equal(unsetAdditiveTexture(0), whiteTexture());
+  const shield = compileEffectBytes(new Uint8Array(game.read(game.resolve('Data/Art/Shaders/MeshShield.fxo'))), 'meshshield.fx', 3);
+  const sources = { white: () => 'white', black: () => 'black', load: name => name };
+  const read = params =>
+    Object.entries(effectUniforms(shield, params, null, false, lighting, { value: 0 }, sources))
+      .filter(([name]) => name.startsWith('sw_tex'))
+      .map(([, uniform]) => uniform.value);
+  const unset = read({});
+  assert.deepEqual(unset.slice(0, 3), ['black', 'black', 'black'], 'the three pictures of the shield');
+  assert.ok(read({ BaseTexture: 'W_shield.dds' }).includes('W_shield.dds'));
+}
