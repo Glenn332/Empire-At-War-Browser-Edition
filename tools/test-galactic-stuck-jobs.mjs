@@ -30,6 +30,7 @@ const { loadCampaignData, startingGalaxy, isHumanFaction } = await import('../pu
   { stepFleets } = await import('../public/js/game/fleets.js'),
   { pauseGalactic } = await import('../public/js/game/galacticpause.js'),
   { GalacticBattles } = await import('../public/js/game/galacticbattles.js'),
+  { STATUS } = await import('../public/js/game/airoute.js'),
   { seedSim } = await import('../public/js/game/simrandom.js');
 seedSim(20261212);
 const data = await loadCampaignData(),
@@ -128,6 +129,24 @@ const resumed = await run(5, () => {
 });
 assert.equal(resumed, 'ordered', 'A plan unit idle away from its stage is sent to the stage again');
 console.log(JSON.stringify({ unit: travelling.record.type?.name, goal: travelling.inst.goal, stage: travelling.stage.name, resumed }));
+
+// 3. a force left over an enemy planet when its plan ends (a won space battle whose invasion never followed). The
+// scripts look up a friendly planet it can reach to send it home; without one it stayed there for good.
+let strandedPlaces = 0;
+for (const controller of ai.controllers.values()) {
+  const faction = controller.player.faction,
+    homes = galaxy.planets.filter(p => p.owner === faction);
+  for (const over of galaxy.planets) {
+    if (over.owner === faction || over.owner === 'Neutral' || over.restricted || over.background) continue;
+    const open = homes.filter(home => plans.network.reachable(controller, over, home, STATUS.FRIENDLY_ONLY)),
+      found = ai.findTarget(faction, 'One', 'Friendly', 1, over, 'Friendly_Only')?.__planet;
+    if (open.length) strandedPlaces++;
+    assert.equal(!!found, open.length > 0, `A ${faction} force over ${over.name} finds a way home when a route is open`);
+    if (found) assert(open.includes(found), `${found.name} can be reached from ${over.name}`);
+  }
+}
+assert(strandedPlaces > 0, 'Fixture needs an enemy planet with an open route home');
+console.log(JSON.stringify({ enemyPlanetsWithARouteHome: strandedPlaces }));
 assert.deepEqual(ai.report().errors, {});
 ai.dispose();
 game.story.dispose();

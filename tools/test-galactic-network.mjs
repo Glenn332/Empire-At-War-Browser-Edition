@@ -19,6 +19,7 @@ globalThis.fetch = async input => {
 const { loadGameData } = await import('../public/js/gamedata.js');
 await loadGameData();
 const { loadCampaignData, startingGalaxy } = await import('../public/js/game/galaxy.js');
+const { STATUS } = await import('../public/js/game/airoute.js');
 const { GalacticNetwork } = await import('../public/js/game/galacticnetwork.js');
 const data = await loadCampaignData();
 
@@ -72,6 +73,23 @@ for (const [name, c] of [...data.campaigns].slice(0, 12)) {
       assert.equal(sum, r.cost[j], `${name}: path ${i} -> ${j} costs the cheapest cost`);
     }
   }
+  // the strength met on the way decides what is reachable: the start never counts, and one hop into the unknown
+  // forgives only the last planet
+  const controller = ai.controllers.get('X'),
+    strength = path => path.reduce((total, p) => total + Math.trunc(power[p.index] / 100) * 100, 0);
+  for (let i = 0; i < n; i++)
+    for (let j = 0; j < n; j++) {
+      const from = g.planets[i],
+        to = g.planets[j],
+        path = net.path('X', from, to).slice(1),
+        open = (status, met) => assert.equal(net.reachable(controller, from, to, status), met, `${name}: ${status} ${i} -> ${j}`);
+      open(STATUS.ANY, true);
+      open(STATUS.FRIENDLY_IGNORE_THREAT, true);
+      for (const status of [STATUS.FRIENDLY_ONLY, STATUS.ENEMY_DESTINATION, STATUS.ENEMY_UNDEFENDED, STATUS.NO_THREAT])
+        open(status, i === j || (path.length > 0 && strength(path) === 0));
+      open(STATUS.SINGLE_HOP_DISCONNECTED, i === j || (path.length > 0 && strength(path.slice(0, -1)) === 0));
+      open(STATUS.LOW_THREAT, i === j || (path.length > 0 && strength(path) <= 1000));
+    }
   assert.equal(net.matrix(ai.controllers.get('X')).row(0), m.row(0), 'a cached matrix keeps its rows');
 }
 console.log(`galactic network ok: ${rows} rows, ${pairs} pairs`);
