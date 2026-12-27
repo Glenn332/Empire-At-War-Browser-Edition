@@ -625,6 +625,7 @@ export class GalacticGame {
         setSimRandomState(random);
       await this.startNet();
     }
+    this.begun = true;
     this.last = performance.now();
     requestAnimationFrame(this.frame);
   }

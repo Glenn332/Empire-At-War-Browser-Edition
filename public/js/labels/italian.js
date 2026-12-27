@@ -1400,6 +1400,8 @@ export default {
   'Systems offline · Return to the hangar': "Sistemi disattivati · Torna all'hangar",
   'T / middle button': 'T / centrale',
   'Taking the picture… {share}%': 'Scatto in corso… {share}%',
+  'The graphics card stopped answering and the game could not go on. Until you close the game it draws in a simpler way that more graphics cards can handle: you can start again now.':
+    'La scheda grafica ha smesso di rispondere e la partita non è potuta continuare. Finché non chiudi il gioco, la grafica usa un metodo più semplice, adatto a più schede grafiche: puoi ricominciare ora.',
   'The picture could not be taken.': 'Impossibile scattare la foto.',
   'THE SPACE BATTLE DID NOT LOAD': 'LA BATTAGLIA SPAZIALE NON SI È CARICATA',
   'THE SPACE BATTLE IS LOADING': 'CARICAMENTO DELLA BATTAGLIA SPAZIALE',

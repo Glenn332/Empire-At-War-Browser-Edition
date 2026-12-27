@@ -116,6 +116,7 @@ import {
   withEditorState
 } from './game/savegame.js';
 import { watchForResume, pendingResume, forgetResume } from './game/resume.js';
+import { keepGameThroughGraphicsLoss } from './game/graphicsloss.js';
 import { restoreBattleScripts, SCRIPTS_LOST_WARNING } from './game/tacticalsave.js';
 import { orderMove } from './game/orders.js';
 import { placeSpecialWeapons, placeCampaignSpecialWeapons, specialWeaponSource } from './game/superweapon.js';
@@ -902,6 +903,7 @@ class Game {
         if (!this.world.units.some(unit => unit.isStation && !unit.dead)) this.goalLine?.remove();
       }
     }
+    this.begun = true;
     this.last = performance.now();
     requestAnimationFrame(this.frame);
     window.game = this;
@@ -3884,6 +3886,10 @@ async function boot() {
     return;
   }
   if (window.parent === window) watchForResume(() => window.game);
+  keepGameThroughGraphicsLoss(
+    () => window.game,
+    text => sessionStorage.setItem(MENU_NOTICE, text)
+  );
   if (window.parent === window && !params.has('benchmark') && !gpuFallbackReason()) warnSlowGpu();
   let pending = null;
   try {

@@ -1406,6 +1406,8 @@ export default {
   'Systems offline · Return to the hangar': 'Systeme ausgefallen · Zurück zum Hangar',
   'T / middle button': 'T / Mitte',
   'Taking the picture… {share}%': 'Bild wird aufgenommen … {share} %',
+  'The graphics card stopped answering and the game could not go on. Until you close the game it draws in a simpler way that more graphics cards can handle: you can start again now.':
+    'Die Grafikkarte hat nicht mehr geantwortet, und das Spiel konnte nicht weitergehen. Bis Ihr das Spiel schließt, zeichnet es auf eine einfachere Art, mit der mehr Grafikkarten zurechtkommen: Ihr könnt jetzt neu beginnen.',
   'The picture could not be taken.': 'Das Bild konnte nicht aufgenommen werden.',
   'THE SPACE BATTLE DID NOT LOAD': 'DIE RAUMSCHLACHT WURDE NICHT GELADEN',
   'THE SPACE BATTLE IS LOADING': 'DIE RAUMSCHLACHT WIRD GELADEN',

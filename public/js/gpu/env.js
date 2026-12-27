@@ -47,8 +47,27 @@ export function wantGPU() {
   );
 }
 
+// What the page still does before the fallback loads it again, such as saving the game. It gets a limited time, and
+// the page is loaded again however it ends.
+const BEFORE_RELOAD_MS = 20000;
+let beforeReload = null;
+export function beforeFallbackReload(task) {
+  beforeReload = task;
+}
+
+async function finishBeforeReload() {
+  let timer;
+  const limit = new Promise(resolve => (timer = setTimeout(resolve, BEFORE_RELOAD_MS)));
+  try {
+    await Promise.race([beforeReload(), limit]);
+  } catch (error) {
+    console.warn('webgpu: the game could not be kept for the reload', error);
+  }
+  clearTimeout(timer);
+}
+
 let dropping = false;
-export function dropGPU(reason = 'Device recovery failed') {
+export async function dropGPU(reason = 'Device recovery failed') {
   if (dropping) return;
   dropping = true;
   if (typeof window === 'undefined') {
@@ -60,6 +79,7 @@ export function dropGPU(reason = 'Device recovery failed') {
     sessionStorage.setItem(DROPPED, '1');
     sessionStorage.setItem(LOSS_REASON, String(reason).slice(0, 1536));
   } catch {}
+  if (beforeReload) await finishBeforeReload();
   window.swrLeaving = true;
   location.reload();
 }
