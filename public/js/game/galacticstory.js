@@ -2557,7 +2557,12 @@ export class GalacticStoryHost extends StoryPlots {
         break;
       case 'ENABLE_EVENT':
       case 'DISABLE_EVENT':
-        if (key(p[0]) === 'TUTORIAL_CLICK_GUI') game.scriptUI?.enable(p[1] || '', e.reward === 'ENABLE_EVENT');
+        if (key(p[0]) === 'TUTORIAL_CLICK_GUI') {
+          const enable = [p[1] || '', e.reward === 'ENABLE_EVENT'];
+          game.scriptUI?.enable(...enable);
+          // whether a button works is the same for every player
+          game.campaignEvents?.add('control', ['enable', ...enable]);
+        }
         else if (/^(TUTORIAL_|STORY_)/.test(key(p[0]))) {
           const blocked = (game.blockedEvents ||= new Set());
           if (e.reward === 'ENABLE_EVENT') blocked.delete(key(p[0]));

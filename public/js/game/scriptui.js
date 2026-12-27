@@ -341,6 +341,61 @@ export class ScriptUI {
     return !!g.net && pid !== undefined && pid !== g.localPid;
   }
 
+  // In a conquest streamed from the host the story runs there alone, so a press that belongs on another player's screen
+  // (their own click carried out here, or a script pressing a button for them) is sent to that screen. `audience` is the
+  // player, or the side whose story pressed it.
+  relayPress(key, forced, audience) {
+    if (forced ? !VIEW_KEYS.test(key) : !yes(this.comps.get(key)?.val('Tab'))) return;
+    this.game.campaignEvents?.add('press', [key, forced], audience);
+  }
+
+  // A press the host sent to this screen: it shows here, its effects on the game already ran on the host.
+  showPress(key, forced) {
+    if (!this.comps.has(key)) return;
+    this.markPressed(key);
+    if (forced && VIEW_KEYS.test(key)) this.pressNative(this.nativeControls.get(key));
+  }
+
+  // Lights a pressed button; a tab stays lit and puts out the other tabs of its group.
+  markPressed(key, net = false) {
+    const c = this.comps.get(key),
+      s = this.state(key),
+      group = c.val('Group'),
+      tab = yes(c.val('Tab'));
+    if (tab) s.selected = !(s.selected && yes(c.val('Toggle')));
+    else {
+      s.selected = true;
+      clearTimeout(s.release);
+      s.release = setTimeout(() => {
+        s.selected = false;
+        this.apply(key);
+      }, 200);
+    }
+    if (tab && s.selected && group)
+      for (const [name, other] of this.states) {
+        const component = this.comps.get(name);
+        if (name === key || !other.selected || component?.val('Group') !== group || !yes(component.val('Tab'))) continue;
+        other.selected = false;
+        this.apply(name);
+        if (!net) this.handlers?.get(name)?.(name, { unselect: true });
+      }
+    this.apply(key);
+  }
+
+  // Presses one of the screen's own buttons for a script: the story does not hear it.
+  pressNative(control) {
+    if (!control) return;
+    this.forcedNativeDepth++;
+    const silent = this.game.scriptClickSilent;
+    if (this.game.paused) this.game.scriptClickSilent = true;
+    try {
+      control.click();
+    } finally {
+      this.forcedNativeDepth--;
+      this.game.scriptClickSilent = silent;
+    }
+  }
+
   click(name, forced = false, net = false) {
     const key = String(name).toUpperCase(),
       c = this.comps.get(key),
@@ -388,49 +443,22 @@ export class ScriptUI {
     // A forced press (FORCE_CLICK_GUI) never reaches the story's STORY_CLICK_GUI events, here or anywhere: menu scripts
     // press their own reset buttons from inside the click handlers those events run (Thrawn's Revenge Reset_Era), and
     // hearing the press would run the handler a second time and undo what it had just set.
+    const clicker = this.game.uiPid,
+      storySide = forced && clicker === undefined ? this.game.story?.sideContext || this.game.story?.current?.side : undefined;
+    if (net || forced) this.relayPress(key, forced, { pid: clicker, faction: storySide });
     if ((net || forced) && this.game.uiPid !== undefined && this.game.sameSide?.(this.game.uiPid) === false) {
       if (!forced) this.game.story?.clickGUI(key);
       return true;
     }
-    const group = c.val('Group'),
-      tab = yes(c.val('Tab')),
+    const tab = yes(c.val('Tab')),
       theirs = this.elsewhere();
-    if (theirs) {
-      // nothing on this screen changes; the click's effects on the game follow below
-    } else if (tab) s.selected = !(s.selected && yes(c.val('Toggle')));
-    else {
-      s.selected = true;
-      clearTimeout(s.release);
-      s.release = setTimeout(() => {
-        s.selected = false;
-        this.apply(key);
-      }, 200);
-    }
-    if (!theirs && tab && s.selected && group)
-      for (const [n, t] of this.states) {
-        const other = this.comps.get(n);
-        if (n === key || !t.selected || other?.val('Group') !== group || !yes(other.val('Tab'))) continue;
-        t.selected = false;
-        this.apply(n);
-        if (!net) this.handlers?.get(n)?.(n, { unselect: true });
-      }
-    this.apply(key);
+    // on another player's click nothing on this screen changes; the click's effects on the game follow below
+    if (!theirs) this.markPressed(key, net);
     const native = forced && this.nativeControls.get(key);
     // A script pressing a view-only button (the galaxy map's display filters, the command bar's space and planet tabs)
     // for a player's click presses it on that player's screen only; the other players keep their own filters and tab.
-    const clicker = this.game.uiPid;
     if (native && VIEW_KEYS.test(key) && clicker !== undefined && clicker !== this.game.localPid) return true;
-    const pressNative = () => {
-      this.forcedNativeDepth++;
-      const silent = this.game.scriptClickSilent;
-      if (this.game.paused) this.game.scriptClickSilent = true;
-      try {
-        native.click();
-      } finally {
-        this.forcedNativeDepth--;
-        this.game.scriptClickSilent = silent;
-      }
-    };
+    const pressNative = () => this.pressNative(native);
     // A filter script unpausing itself while the galaxy is paused only needs its own clock to run: the galaxy stays
     // paused while the script gets a short trial, and the press is carried out for real if the script does not take it
     // back (GalacticGame.scriptPauseToggle).
