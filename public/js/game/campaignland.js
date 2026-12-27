@@ -6,7 +6,8 @@ import { assignBaseLayout, layoutMarkerGroups } from './baselayoutdata.js';
 import { rosterUnitIds } from './battleunits.js';
 
 const normalize = s => s.toUpperCase().replace(/[\s_]+/g, ' ');
-const relevant = t => t.bool('Victory_Relevant', true) || t.bool('Land_Victory_Relevant');
+// Only a type that says it is victory relevant keeps a side in the battle; laid mines, for one, say nothing about it.
+const relevant = type => type.bool('Victory_Relevant', false) || type.bool('Land_Victory_Relevant', false);
 
 export function pathfinder(units, authoredHero = '') {
   const named = String(authoredHero).toUpperCase();

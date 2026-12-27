@@ -21,7 +21,7 @@ const { parseXML } = await import('../public/js/xml.js');
 await loadGameData();
 const { LandWorld, LandSquad, landUnit } = await import('../public/js/game/land.js');
 const { specialAttack } = await import('../public/js/game/landbase.js');
-const { landAbilities, useAbility, tickAbilities, abilityBlocked, blastFactor, remoteBombs } = await import(
+const { landAbilities, useAbility, tickAbilities, abilityBlocked, blastFactor, remoteBombs, setMine } = await import(
   '../public/js/game/landabilities.js'
 );
 
@@ -422,9 +422,36 @@ const synthetic = (base, xml) => {
   assert.equal(specialAttack(world, picky, snack, DT), false, 'Activation_Chance 0 never eats');
 }
 
+// Proximity mines wait until they are armed, go off when an enemy comes near and still work after a loaded battle.
+{
+  const layer = [...db.types.values()].find(type => landAbilities(type).some(def => def.kind === 'PROXIMITY_MINES'));
+  assert(layer, 'the game has a unit that lays proximity mines');
+  const world = makeWorld();
+  const carrier = world.make(layer, 0, 0, 0);
+  assert.equal(useAbility(world, carrier.squad, 'PROXIMITY_MINES', { x: 40, y: 0 }), null);
+  for (let i = 0; i < 40 && !world.units.some(unit => unit.mine); i++) await settle(world, 0.5);
+  const mines = world.units.filter(unit => unit.mine);
+  assert(mines.length > 1, 'the unit lays its mines');
+  assert(mines.every(mine => mine.squad.noAI && mine.squad.mine && mine.rooted && mine.mine.trigger > 0));
+  assert.notEqual(mines[0].mine, mines[1].mine, 'each mine keeps its own state');
+  await settle(world, 10);
+  assert(mines.every(mine => !mine.dead && mine.mine.armed), 'its own side does not set the mines off');
+
+  const loaded = makeWorld();
+  const saved = JSON.parse(JSON.stringify(mines[0].mine));
+  const restored = loaded.make(mines[0].type, 0, 0, 0);
+  setMine(loaded, restored, { ...saved, armed: false, armAt: loaded.time + 2 });
+  const foe = loaded.make(db.type('Stormtrooper'), 1, saved.trigger * 0.5, 0);
+  const health = foe.health;
+  await settle(loaded, 1);
+  assert(!restored.dead, 'a mine that is not armed yet stays');
+  await settle(loaded, 2);
+  assert(restored.dead && foe.health < health, 'an armed mine goes off under an enemy and hurts it');
+}
+
 console.log(
   JSON.stringify({
     checks:
-      'remote bomb: stick and ride, owner-only friendly damage, enemy-only tiered blast, shot bomb, orphan cleanup; vehicle thief: clone swap with health share, eject by thief damage, release beside the wreck, recharge on exit, reselection; demolition: behaviour and category gates, turn, spawn frame, offset, timer, damage; eat attack: squad order pick, attack-animation gate, attachment and destruction frames, fixed kill with damage type, heal, interrupted eat, chance 0'
+      'remote bomb: stick and ride, owner-only friendly damage, enemy-only tiered blast, shot bomb, orphan cleanup; vehicle thief: clone swap with health share, eject by thief damage, release beside the wreck, recharge on exit, reselection; demolition: behaviour and category gates, turn, spawn frame, offset, timer, damage; eat attack: squad order pick, attack-animation gate, attachment and destruction frames, fixed kill with damage type, heal, interrupted eat, chance 0; proximity mines: laying, arming, enemy trigger, restored from a save'
   })
 );

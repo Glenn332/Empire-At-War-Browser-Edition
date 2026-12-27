@@ -56,7 +56,7 @@ import { openRetreatDialog, resolveTactical, landRosters } from './tacticalautor
 import { landConquestRosters, loseLandPool } from './battlefrontresolve.js';
 import { tacticalSpeed } from './galacticspeed.js';
 import { RetreatCoordinator, createCountdownLabel, showRetreatLine, hasRetreatPrevention } from './retreat.js';
-import { aiAbilities } from './landabilities.js';
+import { aiAbilities, setMine } from './landabilities.js';
 import { commandArmy } from './landai.js';
 import { LandGoals } from './landgoals.js';
 import { DoubleClick } from './doubleclick.js';
@@ -1929,6 +1929,7 @@ export class LandGame {
             ...(u.rider ? { rider: u.rider.name } : {}),
             ...(u.limbo ? { limbo: 1 } : {}),
             ...(u.noOpportunity ? { nof: 1 } : {}),
+            ...(u.mine?.trigger ? { mine: { ...u.mine } } : {}),
             ...(fl => (fl ? { fl } : {}))(scriptFlags(u, w.time, false))
           })),
           ...(fl => (fl ? { fl } : {}))(scriptFlags(q))
@@ -2273,6 +2274,7 @@ export class LandGame {
               sq?.members?.forEach((u, i) => {
                 if (q.members[i]?.limbo) u.limbo = true;
                 if (q.members[i]?.nof) u.noOpportunity = true;
+                if (q.members[i]?.mine) setMine(w, u, q.members[i].mine);
                 if (q.members[i]?.en) energies.push([u, q.members[i].en]);
                 applyScriptFlags(u, q.members[i]?.fl);
               });
