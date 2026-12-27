@@ -118,7 +118,7 @@ import { watchForResume, pendingResume, forgetResume } from './game/resume.js';
 import { restoreBattleScripts, SCRIPTS_LOST_WARNING } from './game/tacticalsave.js';
 import { orderMove } from './game/orders.js';
 import { placeSpecialWeapons, placeCampaignSpecialWeapons, specialWeaponSource } from './game/superweapon.js';
-import { placeCampaignBattle, campaignIntro, giveEntryMarkersToAttacker } from './game/campaignbattle.js';
+import { placeCampaignBattle, campaignIntro, giveEntryMarkersToAttacker, orbitalBattleTypes } from './game/campaignbattle.js';
 import { storyTypes, scriptTypes } from './game/storyart.js';
 import { preloadBudget, ensureArtState, restoreEntityTypes } from './game/artpreload.js';
 import { openRetreatDialog } from './game/tacticalautoresolve.js';
@@ -404,7 +404,7 @@ class Game {
     if (cb)
       for (const n of [
         cb.defender.station,
-        ...(cb.defender.orbital || []).map(o => o.type ?? o),
+        ...orbitalBattleTypes((cb.defender.orbital || []).map(o => db.type(o.type ?? o))).map(type => type.name),
         ...(cb.planetWeapons || []),
         ...cb.attacker.units.map(u => u.type),
         ...cb.defender.units.map(u => u.type),
