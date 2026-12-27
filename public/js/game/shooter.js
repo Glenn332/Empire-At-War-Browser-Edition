@@ -596,7 +596,9 @@ export class Shooter {
     this.casualty = null;
     this.companyLives = 0;
     this.finalStand = false;
-    this.conquest = game.setup.campaign ? { ready: false, pools: new Map(), byUnit: new WeakMap(), crewed: new WeakSet() } : null;
+    this.conquest = game.setup.campaign
+      ? { ready: false, pools: new Map(), vehicleCompanies: new Map(), byUnit: new WeakMap(), crewed: new WeakSet() }
+      : null;
     this.ticketEl = null;
     this.radarAt = 0;
     this.ended = false;
@@ -607,7 +609,8 @@ export class Shooter {
     this.bornOf = new WeakMap();
     this.siblingOf = new WeakMap();
     this.madeBy = new WeakMap();
-    this.sizedBy = new WeakSet();
+    this.companyOf = new Map();
+    this.companyOfSquad = new WeakMap();
     this.studied = new WeakSet();
     this.mute = new WeakSet();
     this.spent = new Set();
@@ -774,6 +777,7 @@ export class Shooter {
   made(q) {
     for (const m of q.members) this.veil(m);
     if (this.netClient) return;
+    this.recordMembers(q);
     this.learnDummy(q);
     this.learnSibling(q);
     if (this.mute.has(q) && q.members[0]) {
@@ -810,6 +814,7 @@ export class Shooter {
     const from = by.squad || by;
     // A company spawner that has made its company is done: Battlefront gives it no part to play after that.
     if (from.members && !from.members.some(m => m.structure)) this.spent.add(from);
+    this.recordCompany(t, from, made || [q]);
     if (this.studied.has(from)) {
       for (const sq of made || [q]) {
         this.siblingOf.set(sq, t);
@@ -828,6 +833,46 @@ export class Shooter {
         if (sq.members[0]) this.learnSibling(sq);
       }
     if (q.members[0]) this.learnDummy(q);
+  }
+
+  // What a company spawner makes, as its script was first seen to do it. Squads still loading are added once they stand.
+  recordCompany(spawnerType, spawner, squads) {
+    let company = this.companyOf.get(spawnerType);
+    if (!company) this.companyOf.set(spawnerType, (company = { spawner, loading: new Set(), members: [] }));
+    if (company.spawner !== spawner) return;
+    for (const squad of squads) {
+      company.loading.add(squad);
+      this.companyOfSquad.set(squad, company);
+      this.recordMembers(squad);
+    }
+  }
+
+  recordMembers(squad) {
+    const company = this.companyOfSquad.get(squad);
+    if (!company || !squad.members.length) return;
+    this.companyOfSquad.delete(squad);
+    company.loading.delete(squad);
+    for (const member of squad.members) company.members.push(member.type);
+  }
+
+  // The units a company brings, with what its spawners make in their place (spawners made by spawners too), or null
+  // while one of them has not been seen at work yet.
+  fullCompany(types, side, depth = 0) {
+    const members = [];
+    for (const type of types) {
+      if (!this.isDummy(type)) {
+        members.push(type);
+        continue;
+      }
+      if (depth > 3) continue;
+      const company = this.companyOf.get(type);
+      if (!company) this.study(type, side);
+      if (!company || [...company.loading].some(squad => !squad.dead && !squad.scriptDespawned)) return null;
+      const made = this.fullCompany(company.members, side, depth + 1);
+      if (!made) return null;
+      members.push(...made);
+    }
+    return members;
   }
 
   learnSibling(q) {
@@ -859,6 +904,12 @@ export class Shooter {
     if (p) {
       const take = p.take;
       p.take = null;
+      if (!walksFoot(m.type)) {
+        // Whoever waits for this company wants a soldier, and it brings vehicles.
+        this.discard(q);
+        take(null);
+        return;
+      }
       this.kept.add(q);
       take(q);
     }
@@ -1387,27 +1438,56 @@ export class Shooter {
       }
   }
 
+  // Once it is known what a company's spawner brings, the company gets its real size. One that brings vehicles lives as
+  // long as they do: every vehicle counts once, those that have not landed yet come down like any other vehicle
+  // company, and it has no soldiers to deploy.
+  sortSpawnerCompanies() {
+    const { pools, vehicleCompanies } = this.conquest,
+      book = this.game.invasionBook;
+    for (const pool of [...pools.values()]) {
+      if (!pool.dummy || pool.members) continue;
+      const members = this.fullCompany(this.leafTypes(pool.type), pool.side);
+      if (!members) continue;
+      pool.members = members;
+      if (!members.some(type => this.isVehicleType(type))) continue;
+      const { gid, side } = pool;
+      pools.delete(gid);
+      vehicleCompanies.set(gid, { gid, side, size: members.length, units: new Set() });
+      const record = book.waiting.find(waiting => waiting.gid === gid && !waiting.vehicles);
+      if (!record) continue;
+      record.vehicles = members.slice();
+      (book.vehicleSizes ||= new Map()).set(gid, members.length);
+    }
+  }
+
+  // Every squad that came from a company spawner, also through a spawner it made.
+  companySquads(spawner) {
+    return (this.madeBy.get(spawner) || []).flatMap(squad => [squad, ...this.companySquads(squad)]);
+  }
+
   conquestMap() {
     const C = this.conquest,
       book = this.game.invasionBook;
     if (!C?.ready || !book) return;
+    this.sortSpawnerCompanies();
     for (const [gid, squads] of book.companies) {
-      const P = C.pools.get(gid);
-      if (!P) continue;
-      for (const q of squads || []) {
-        for (const m of q.members) if (!C.byUnit.has(m)) C.byUnit.set(m, gid);
-        // A company that arrives as a spawner: the soldiers its script made belong to the same company, and the
-        // company is as big as what was made (the data lists one spawner, so the pool started at one soldier).
-        const made = this.madeBy.get(q);
-        if (!made) continue;
-        for (const sq of made) for (const m of sq.members) if (!C.byUnit.has(m) && !this.isDummy(m.type)) C.byUnit.set(m, gid);
-        if (this.sizedBy.has(q) || !made.every(sq => sq.members.length || sq.dead || sq.scriptDespawned)) continue;
-        this.sizedBy.add(q);
-        const extra = made.reduce((a, sq) => a + Math.max(1, sq.expected || sq.members.length || 1), 0) - 1;
-        if (extra > 0) {
-          P.size += extra;
-          P.lives += Math.round(extra * this.conquestMult());
+      const pool = C.pools.get(gid),
+        vehicleCompany = C.vehicleCompanies.get(gid);
+      if (!pool && !vehicleCompany) continue;
+      for (const squad of squads || []) {
+        // A company that arrives as a spawner: the units its script made belong to the same company.
+        const made = this.companySquads(squad);
+        for (const unit of [squad, ...made].flatMap(part => part.members)) {
+          if (this.isDummy(unit.type)) continue;
+          if (!C.byUnit.has(unit)) C.byUnit.set(unit, gid);
+          vehicleCompany?.units.add(unit);
         }
+        // The company is as big as what was made (the data lists one spawner, so the pool started at one soldier).
+        if (!pool?.members || !made.length) continue;
+        const extra = pool.members.length - pool.size;
+        if (extra <= 0) continue;
+        pool.size += extra;
+        pool.lives += Math.round(extra * this.conquestMult());
       }
     }
   }
@@ -1427,7 +1507,8 @@ export class Shooter {
       if (u.dead || u.gone) continue;
       const P = C.pools.get(C.byUnit.get(u));
       if (P) P.alive++;
-      else if (u.squad && this.crewed.has(u.squad) && u === u.squad.members[0] && u.side >= 0) cars.set(u.side, (cars.get(u.side) || 0) + 1);
+      else if (u.side >= 0 && (C.vehicleCompanies.has(C.byUnit.get(u)) || (u.squad && this.crewed.has(u.squad) && u === u.squad.members[0])))
+        cars.set(u.side, (cars.get(u.side) || 0) + 1);
     }
     const cb = this.game.setup.campaign,
       teams = new Set([this.ticketTeam(cb.attacker.side), this.ticketTeam(cb.defender.side)]),
@@ -1447,10 +1528,11 @@ export class Shooter {
   }
 
   // A pool's soldiers, with its spawner swapped for the soldiers its script was seen to make.
+  // Vehicles it makes are nobody to deploy as, nor to crew another vehicle with.
   poolUnits(P) {
     if (!P.dummy) return P.units;
     const real = this.realTypes(P.dummy);
-    return real ? [...P.units.filter(u => u !== P.dummy && !this.isDummy(u)), ...real] : P.units;
+    return real ? [...new Set([...P.units, ...real])].filter(unit => !this.isDummy(unit) && walksFoot(unit)) : P.units;
   }
 
   conquestClasses(side) {
@@ -1463,6 +1545,7 @@ export class Shooter {
       const spare = Math.min(P.lives, P.size) - P.alive - P.pending;
       if (spare <= 0) continue;
       const units = this.poolUnits(P);
+      if (!units.length) continue;
       for (const [, c] of this.splitCard({ company: P.type, foot: true, cost: 0, gid: P.gid, spare, dummy: P.dummy }, units, units[0])) out.push(c);
     }
     return out;
@@ -1475,6 +1558,10 @@ export class Shooter {
       const k = this.poolUnits(P).find(u => !this.isDummy(u));
       if (k) return k;
     }
+    // A side that came with vehicles only: a soldier it has on the field, else the cheapest its faction trains.
+    const soldier = this.world.units.find(unit => unit.side === side && !unit.dead && unit.foot && !unit.structure && walksFoot(unit.type) &&
+      !this.isDummy(unit.type) && !this.isHeroType(unit.type));
+    if (soldier) return soldier.type;
     const faction = String(this.game.factions[side] || '').toUpperCase();
     let best = null,
       bc = Infinity;
@@ -1553,8 +1640,9 @@ export class Shooter {
     if (!C?.ready) return null;
     for (const P of C.pools.values()) {
       const spare = Math.min(P.lives, P.size) - P.alive - P.pending;
-      if (this.world.planetary?.cutOff(P.side) || spare <= 0 || !P.units[0]) continue;
+      if (this.world.planetary?.cutOff(P.side) || spare <= 0) continue;
       const units = this.poolUnits(P);
+      if (!units.length) continue;
       for (const [, c] of this.splitCard({ company: P.type, foot: true, cost: 0, gid: P.gid, spare, dummy: P.dummy }, units, units[0])) (out[P.side] ||= []).push([P.type.name, c.unit.name, spare, P.gid]);
     }
     return out;
@@ -1583,10 +1671,26 @@ export class Shooter {
       if (stranded ? P.alive > 0 : P.lives > 0) alive.add(P.gid);
       else alive.delete(P.gid);
     }
+    for (const company of C.vehicleCompanies.values()) {
+      if (this.vehicleCompanyHolds(company)) alive.add(company.gid);
+      else alive.delete(company.gid);
+    }
     if (out.reserves) out.reserves = out.reserves.filter(id => !C.pools.get(id)?.deployed);
     // Local recruits have no fleet or garrison id yet.
     for (const record of this.game.invasionBook?.trained || []) alive.delete(record.gid);
     out.alive = [...alive];
+  }
+
+  // Whether enough of a vehicle company is left, on the field, on its way down or not sent yet, to stay a company.
+  vehicleCompanyHolds({ gid, side, size, units }) {
+    const book = this.game.invasionBook;
+    this.conquestMap();
+    let left = 0;
+    for (const unit of units) if ((!unit.dead || unit.retreated) && unit.side === side) left++;
+    for (const record of book.waiting) if (record.gid === gid) left += record.vehicles?.length || 0;
+    for (const [transport, id] of book.transports)
+      if (id === gid && (transport.recalled || (transport.stage === 'land' && !transport.craft.dead))) left += transport.vehicleMembers?.length || 0;
+    return left > 0 && left / size >= db.constants.num('Transport_Refill_Threshold', 0.5);
   }
 
   // A team's units still in the fight, and whether more of them are on their way down.
@@ -6495,8 +6599,12 @@ export class Shooter {
   vehicleMembers(type) {
     if (!type || this.heroCompany(type) || this.isHeroType(type)) return [];
     const members = type.has('Company_Units') ? this.leafTypes(type) : [type];
-    return members.filter(member => !walksFoot(member) && !this.isHeroType(member) && !this.isDummy(member) &&
-      !inCategory(member, 'INFANTRY') && !inCategory(member, 'STRUCTURE') && member.tag !== 'GroundStructure');
+    return members.filter(member => this.isVehicleType(member));
+  }
+
+  isVehicleType(type) {
+    return !walksFoot(type) && !this.isHeroType(type) && !this.isDummy(type) &&
+      !inCategory(type, 'INFANTRY') && !inCategory(type, 'STRUCTURE') && type.tag !== 'GroundStructure';
   }
 
   incomingVehicles(side) {
