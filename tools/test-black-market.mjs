@@ -201,10 +201,36 @@ assert.equal(bm.abilityLocked(true, sold[0], [bm.itemFor(sold[0].gui).name]), fa
 assert.equal(bm.abilityLocked(false, sold[0], []), false);
 {
   const name = bm.itemFor(sold[0].gui).abilities[0],
-    fake = { attrs: { Name: name }, val: k => (k === 'Must_Be_Bought_On_Black_Market' ? 'Yes' : k === 'GUI_Activated_Ability_Name' ? name : '') };
+    fake = {
+      attrs: { Name: name },
+      val: k => (k === 'Must_Be_Bought_On_Black_Market' ? 'Yes' : k === 'GUI_Activated_Ability_Name' ? name : '')
+    };
   const g = { players: [{ faction: 'Underworld', blackMarket: [] }] };
   assert.equal(bm.galacticAbilityLocked(g, 'Underworld', fake), true, 'a galactic ability that must be bought waits for its item');
   g.players[0].blackMarket.push(bm.itemFor(sold[0].gui).name);
   assert.equal(bm.galacticAbilityLocked(g, 'Underworld', fake), false);
 }
 console.log('ok', items.length, 'items,', heroes.length, 'hero(es),', flagged.length, 'flagged land abilities');
+
+{
+  // The command bar asks a battle in space and one on land alike whether a side has bought an ability. On land it asks
+  // the battle behind the bar's own view, which knows the purchases per side.
+  const { abilityWithheld } = await import('../public/js/game/abilitywithheld.js');
+  const { LandWorld } = await import('../public/js/game/land.js');
+  const item = items.find(i => i.abilities.length);
+  const def = { kind: 'STIM_PACK', mustBuy: true, gui: item.abilities[0] };
+  const squad = { side: 1, type: { name: 'Squad' } };
+  const land = Object.assign(Object.create(LandWorld.prototype), {
+    campaign: true,
+    factions: ['Rebel', 'Empire'],
+    market: [[item.name], []]
+  });
+  assert.equal(abilityWithheld(land, def, [squad]), true, 'not bought by the side of the squad');
+  assert.equal(abilityWithheld(land, def, [{ ...squad, side: 0 }]), false, 'bought by the other side');
+  assert.equal(abilityWithheld(Object.assign(land, { campaign: false }), def, [squad]), false, 'skirmish does not ask for it');
+  assert.equal(abilityWithheld(land, { ...def, mustBuy: false }, [squad]), false);
+  land.powerOverrides = { EMPIRE: {} };
+  const { setBattlePower } = await import('../public/js/game/battlepowers.js');
+  setBattlePower(land, 'Empire', 'Squad', def.gui, true);
+  assert.equal(abilityWithheld(land, { ...def, mustBuy: false }, [squad]), true, 'switched off by a story');
+}

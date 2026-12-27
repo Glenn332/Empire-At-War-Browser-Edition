@@ -16,8 +16,7 @@ import { buildCost, isUpgradeType, companySpaceUnits, spacePop } from './sim.js'
 import { encyclopediaAbilityIcons } from './nativeabilityicons.js';
 import { encyclopediaHeader, encyclopediaLines, classColumns } from './encyclopedialayout.js';
 import { layoutSelectionPanels, slotClickSelection } from './commandbargroups.js';
-import { abilityLocked } from './blackmarket.js';
-import { powerSwitchedOff } from './battlepowers.js';
+import { abilityWithheld } from './abilitywithheld.js';
 import { battlePlanetName } from './battleplanet.js';
 import { playerSpecial } from './superweapon.js';
 import { SuperLaserSwitch } from './superlaserswitch.js';
@@ -2290,8 +2289,7 @@ export class CommandBar {
       );
       b.classList.toggle(
         'off',
-        (!!def.mustBuy && abilityLocked(this.world.campaign, def, this.world.marketOf(units[0]))) ||
-          (!!this.world.powerOverrides && units.every(u => powerSwitchedOff(this.world, u.player?.factionName ?? this.world.factions?.[u.side], u.type, def))) ||
+        abilityWithheld(this.world.battle || this.world, def, units) ||
           (!!this.world.abilityBlocked && units.every(u => u.dead || this.world.abilityBlocked(u, def.kind)))
       );
       const cd =

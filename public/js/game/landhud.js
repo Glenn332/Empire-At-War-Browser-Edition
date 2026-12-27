@@ -201,6 +201,7 @@ export class LandUI {
       return best;
     };
     const view = {
+      battle: w,
       get units() {
         return w.squads.filter(q => q.members.length && !q.arriving && !q.craft);
       },
