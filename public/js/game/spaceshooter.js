@@ -8,6 +8,9 @@ import { CapitalDeck } from './capitaldeck.js';
 import { BayFlight } from './bayflight.js';
 import { CapitalBays } from './capitalbay.js';
 import { lockMouse } from '../rawmouse.js';
+import { gamePad } from '../padview.js';
+import { FlightStick } from '../flightstick.js';
+import { FLIGHT_ACTIONS } from './flightkeys.js';
 import { db } from '../gamedata.js';
 import { LOGIC_FPS, shotDamage } from './sim.js';
 import { CAT, categoryOf } from './projflight.js';
@@ -46,6 +49,7 @@ import { crashOnGround, groundRules, meetGround, speedAfter, wayAfter } from './
 import { setHit } from './craftfit.js';
 import { pilotName } from './abilitytext.js';
 import { Crews } from './crews.js';
+import { ownText } from '../ownlabels.js';
 
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -116,9 +120,9 @@ const PAD_HELP = {
     ['L3', 'Wingmen: cover me / attack my target'],
     ['D-pad', 'Power: engines, weapons, shields; down balances; tap twice for all'],
     ['View + D-pad', 'Abilities 1 - 4'],
-    ['View + A', 'Tactical view (overlord mode); there A takes the selected ship'],
+    ['View + A', 'Tactical view (overlord mode); there R3 takes the selected ship'],
     ['View', 'Show or hide these controls'],
-    ['Menu', 'Change ship']
+    ['Menu', 'Change ship (hold: game menu)']
   ],
   ship: [
     ['Left stick', 'Turn; push up or down to change throttle step'],
@@ -136,9 +140,9 @@ const PAD_HELP = {
     ['D-pad', 'Power: engines, weapons, shields; down balances; tap twice for all'],
     ['View + D-pad', 'Abilities 1 - 4'],
     ['View + LB', 'Target your attacker'],
-    ['View + A', 'Tactical view (overlord mode); there A takes the selected ship'],
+    ['View + A', 'Tactical view (overlord mode); there R3 takes the selected ship'],
     ['View', 'Show or hide these controls'],
-    ['Menu', 'Change ship']
+    ['Menu', 'Change ship (hold: game menu)']
   ]
 };
 const STEP_NAMES = ['REVERSE', 'ALL STOP', '1/4', '1/2', '3/4', 'FULL'];
@@ -399,7 +403,7 @@ const FOOT_PAD_HELP = [
   ['Right stick', 'Look'],
   ['LT / RT', 'Aim / fire your blaster'],
   ['A', 'Board the fighter or bomber in front of you'],
-  ['Menu', 'Back to the ship list'],
+  ['Menu', 'Back to the ship list (hold: game menu)'],
   ['View', 'Show or hide these controls']
 ];
 const HELP = {
@@ -792,6 +796,7 @@ export class SpaceShooter extends CraftCommander {
     this.sa = 0;
     this.attackers = new Set();
     this.typeCount = new Map();
+    this.flightStick = new FlightStick();
     this.pad = { on: false, active: false, gp: null, held: [], was: [], lx: 0, ly: 0, rx: 0, ry: 0, rt: false, step: false, tapAt: [0, 0, 0, 0], combo: false };
     this.handlers = [];
     this.hook();
@@ -1194,7 +1199,7 @@ export class SpaceShooter extends CraftCommander {
     document.body.appendChild(card);
     const res = (this.resume = document.createElement('div'));
     res.className = 'ss-resume hidden';
-    res.textContent = 'Click to take the controls';
+    res.textContent = ownText('Click to take the controls');
     document.body.appendChild(res);
     const intro = (this.introEl = document.createElement('div'));
     intro.className = 'ss-intro hidden';
@@ -1249,8 +1254,14 @@ export class SpaceShooter extends CraftCommander {
   }
 
   keyDown(e) {
-    if (this.typing(e) || this.state === 'over' || (this.setEl && !this.setEl.classList.contains('hidden'))) return;
     const g = this.game;
+    if (this.setEl && !this.setEl.classList.contains('hidden')) {
+      if (e.code !== 'Escape' || g.menus?.open) return;
+      this.setEl.classList.add('hidden');
+      e.stopImmediatePropagation();
+      return;
+    }
+    if (this.typing(e) || this.state === 'over') return;
     if (g.menus && g.menus.open) return;
     if (e.code === 'Escape' || /^F\d+$/.test(e.code)) return;
     if (this.openChat(e)) return;
@@ -1456,7 +1467,10 @@ export class SpaceShooter extends CraftCommander {
   mouseMove(e) {
     if (this.isChatting) return;
     if (!(this.flying || this.state === 'foot' || this.state === 'gun') || !this.locks) return;
-    if (this.pad.active && Math.abs(e.movementX || 0) + Math.abs(e.movementY || 0) > 3) this.pad.active = false;
+    if (Math.abs(e.movementX || 0) + Math.abs(e.movementY || 0) > 3) {
+      this.pad.active = false;
+      if (this.flightStick.isActive) this.flightStick.sleep();
+    }
     this.mouse.dx += e.movementX || 0;
     this.mouse.dy += e.movementY || 0;
   }
@@ -1768,7 +1782,7 @@ export class SpaceShooter extends CraftCommander {
 
   mapName() {
     const m = this.game.map;
-    return (m && (db.t(m.textId) || m.planet)) || 'Space battle';
+    return (m && (db.t(m.textId) || m.planet)) || ownText('Space battle');
   }
 
   biggest(mine) {
@@ -1834,7 +1848,7 @@ export class SpaceShooter extends CraftCommander {
         el = this.introEl;
       el.querySelector('.ss-intro-k').textContent = this.screens.label('Mode_Name');
       el.querySelector('.ss-intro-t').textContent = this.mapName();
-      el.querySelector('.ss-intro-v').innerHTML = `<b>${esc(S.ours.join(' + ') || 'Allies')}</b><span>vs</span><i>${esc(S.theirs.join(' + ') || 'Enemy')}</i>`;
+      el.querySelector('.ss-intro-v').innerHTML = `<b>${esc(S.ours.join(' + ') || ownText('Allies'))}</b><span>vs</span><i>${esc(S.theirs.join(' + ') || ownText('Enemy'))}</i>`;
       el.classList.remove('hidden');
       this.introLine = -1;
       this.r.cameraOverride = dt => this.introCamera(dt);
@@ -1866,8 +1880,8 @@ export class SpaceShooter extends CraftCommander {
       sEl.textContent =
         line === 0
           ? sh.E
-            ? `Enemy ${sh.E.isStation ? 'station' : 'flagship'}: ${sh.E.name}${enemies ? ` \u00b7 ${enemies} warships` : ''}`
-            : 'Enemy forces inbound'
+            ? (sh.E.isStation ? ownText('Enemy station: {name}', { name: sh.E.name }) : ownText('Enemy flagship: {name}', { name: sh.E.name })) + (enemies ? ownText(' · Warships: {enemies}', { enemies }) : '')
+            : ownText('Enemy forces inbound')
           : (station && this.screens.label('Objective_Station')) || this.screens.label('Objective');
       sEl.style.animation = 'none';
       void sEl.offsetWidth;
@@ -2005,7 +2019,7 @@ export class SpaceShooter extends CraftCommander {
       }
       if (u.isStation && u.maxShield > 0) {
         const was = this.shieldWas.get(u) ?? u.shield;
-        if (was > 0 && u.shield <= 0) this.announce(mine ? 'Our station shields are down' : 'Enemy station shields down', mine ? 'bad' : 'good', u.name);
+        if (was > 0 && u.shield <= 0) this.announce(mine ? ownText('Our station shields are down') : ownText('Enemy station shields down'), mine ? 'bad' : 'good', u.name);
         this.shieldWas.set(u, u.shield);
       }
     }
@@ -2016,8 +2030,8 @@ export class SpaceShooter extends CraftCommander {
       if (tk) this.tkHist.push([w.time, tk.ours, tk.theirs]);
     }
     for (const [key, list, text, tone] of [
-      ['theirs', came.theirs, 'Enemy reinforcements', 'bad'],
-      ['ours', came.ours, 'Reinforcements arriving', 'good']
+      ['theirs', came.theirs, ownText('Enemy reinforcements'), 'bad'],
+      ['ours', came.ours, ownText('Reinforcements arriving'), 'good']
     ])
       if (list.length && w.time - this.reinforceAt[key] > ANN.reinforce) {
         this.reinforceAt[key] = w.time;
@@ -2028,11 +2042,11 @@ export class SpaceShooter extends CraftCommander {
     F.theirs = Math.max(F.theirs, theirs);
     if (!F.theirsSaid && F.theirs >= ANN.floor && theirs <= F.theirs * ANN.broken) {
       F.theirsSaid = true;
-      this.announce('The enemy fleet is breaking', 'good', 'Finish them');
+      this.announce(ownText('The enemy fleet is breaking'), 'good', ownText('Finish them'));
     }
     if (!F.oursSaid && F.ours >= ANN.floor && ours <= F.ours * ANN.broken) {
       F.oursSaid = true;
-      this.announce('Our fleet is taking heavy losses', 'bad', 'Hold the line');
+      this.announce(ownText('Our fleet is taking heavy losses'), 'bad', ownText('Hold the line'));
     }
   }
 
@@ -2042,11 +2056,13 @@ export class SpaceShooter extends CraftCommander {
       big = u.isStation || (u.isMobile && !u.isFighter && BIG.has(u.sizeClass));
     if (!big && !hero) return;
     const ally = u.player.team === this.game.human.team,
-      what = u.isStation ? 'station' : hero ? 'hero' : 'ship';
+      down = ally
+        ? (u.isStation ? ownText('Allied station down') : hero ? ownText('Allied hero down') : ownText('Allied ship down'))
+        : (u.isStation ? ownText('Enemy station down') : hero ? ownText('Enemy hero down') : ownText('Enemy ship down'));
     this.announce(
-      ally ? `${u.name} lost` : `${u.name} destroyed`,
+      ally ? ownText('{name} lost', { name: u.name }) : ownText('{name} destroyed', { name: u.name }),
       ally ? 'bad' : mine ? 'ace' : 'good',
-      mine ? 'Your kill' : ally ? `Allied ${what} down` : `Enemy ${what} down`
+      mine ? ownText('Your kill') : down
     );
   }
 
@@ -2901,7 +2917,7 @@ export class SpaceShooter extends CraftCommander {
     this.r.cameraOverride = dt => this.footCamera(dt);
     this.setNear(Math.max(0.3, P * 0.2));
     this.lockPointer();
-    if (!H.ship) this.say('Walk to any fighter or bomber and press E', COL.hud, 3);
+    if (!H.ship) this.say(`Walk to any fighter or bomber and press ${this.pad.active ? 'A' : 'E'}`, COL.hud, 3);
   }
 
   endFoot() {
@@ -3425,7 +3441,7 @@ export class SpaceShooter extends CraftCommander {
     if (new Set(kinds).size < 2) return this.say(kinds.length ? `Only ${kinds[0].toLowerCase()} on this craft` : 'No guns', COL.dim, 1.2);
     this.gunChoice = nextKind(kinds, this.gunChoice);
     this.pip.ok = false;
-    this.say(this.gunChoice || 'All guns', COL.own, 1.2);
+    this.say(this.gunChoice || ownText('All guns'), COL.own, 1.2);
     this.sound('GUI_Toggle_Generic');
   }
 
@@ -3436,7 +3452,7 @@ export class SpaceShooter extends CraftCommander {
     this.launcherChoice = nextKind(kinds, this.launcherChoice);
     this.lockT = 0;
     this.locked = false;
-    this.say(this.launcherChoice || 'All launchers', COL.own, 1.2);
+    this.say(this.launcherChoice || ownText('All launchers'), COL.own, 1.2);
     this.sound('GUI_Toggle_Generic');
   }
 
@@ -3488,8 +3504,8 @@ export class SpaceShooter extends CraftCommander {
   }
 
   emptyWord() {
-    if (this.control.Missile_Reload > 0) return 'Reloading';
-    return this.repairShips.canRearm ? 'Empty: rearm at your hangar ship' : 'Empty';
+    if (this.control.Missile_Reload > 0) return ownText('Reloading');
+    return this.repairShips.canRearm ? ownText('Empty: rearm at your hangar ship') : ownText('Empty');
   }
 
   // A ship that rearms gives back so many missiles.
@@ -3861,12 +3877,44 @@ export class SpaceShooter extends CraftCommander {
     this.card.classList.toggle('hidden', !this.help || !!this.flightHud?.replaces('Controls'));
   }
 
+  // Who has the controller: 'own' while Battlefront reads it itself, 'deploy' for the launch screen, where the right
+  // stick moves the pointer, 'map' for the tactical view and 'menu' for the settings.
+  padMode() {
+    if (this.setEl && !this.setEl.classList.contains('hidden')) return 'menu';
+    if (this.isChatting) return 'menu';
+    if (this.state === 'command') return 'map';
+    return this.state === 'deploy' || this.state === 'over' ? 'deploy' : 'own';
+  }
+
+  // The tactical view's own buttons over those of a battle from above; true for one it took.
+  padCommand(button, hasModifier) {
+    if (this.state !== 'command') return false;
+    if (button === BTN.RS && !hasModifier) this.ov.padTake();
+    else if (button === BTN.MENU && hasModifier) this.ov.toDeploy();
+    else return false;
+    return true;
+  }
+
+  // The flight stick, throttle and pedals: their buttons do what the same actions of a mode's own keys do.
+  flightStickStep() {
+    const { flightStick } = this;
+    flightStick.read();
+    const isPaused = !!this.game.paused || !!this.game.menus?.open;
+    for (const action of flightStick.released) this.keys.delete(FLIGHT_ACTIONS[action][0]);
+    if (isPaused || this.isChatting) return;
+    if (this.state === 'deploy' && !this.deployScreen?.runs && flightStick.pressed.includes('Fire')) return this.launch();
+    if (this.state !== 'fly' || this.scenes.isOn) return;
+    if (flightStick.isActive) this.resume.classList.add('hidden');
+    for (const action of flightStick.pressed) this.hold(FLIGHT_ACTIONS[action][0]);
+  }
+
   padStep(real) {
+    this.flightStickStep();
     const P = this.pad,
-      pads = navigator.getGamepads ? navigator.getGamepads() : [],
-      gp = [...pads].find(q => q && q.connected && q.mapping === 'standard') || [...pads].find(q => q && q.connected) || null;
+      gp = gamePad();
     P.gp = gp;
     if (!gp) {
+      P.was.length = 0;
       P.lx = P.ly = P.rx = P.ry = 0;
       P.rt = false;
       P.held.length = 0;
@@ -3886,13 +3934,14 @@ export class SpaceShooter extends CraftCommander {
     const any = P.lx || P.ly || P.rx || P.ry || P.held.some(Boolean);
     if (any && !P.active) {
       P.active = true;
+      this.flightStick.sleep();
       if (!P.on) {
         P.on = true;
         if (this.state === 'fly') this.say('Controller active', COL.dim, 1.4);
       }
       if (this.help) this.renderHelp();
       this.resume.classList.add('hidden');
-      this.launchBtn.textContent = 'Launch (A)';
+      this.launchBtn.textContent = ownText('Launch (A)');
     }
     const menu = !!(g.menus && g.menus.open);
     if (!menu) {
@@ -3929,9 +3978,11 @@ export class SpaceShooter extends CraftCommander {
           if (down(BTN.A) && this.kind === 'fighter' && this.landPad(this.me)) this.land();
           this.padFly(down, up);
         }
+      } else if (this.state === 'gun') {
+        if (down(BTN.MENU) || down(BTN.B)) this.leaveGun();
+        else if (this.ov.on && P.held[BTN.VIEW] && down(BTN.A)) this.ov.enterCommand();
       } else if (this.state === 'command') {
-        if (down(BTN.A)) this.ov.padTake();
-        if (down(BTN.MENU)) this.ov.toDeploy();
+        // (the pointer and the orders are those of a battle from above: see padCommand)
       }
     }
     for (let i = 0; i < gp.buttons.length; i++) was[i] = P.held[i];
@@ -4083,8 +4134,8 @@ export class SpaceShooter extends CraftCommander {
     return foot
       ? [
           ...rows,
-          [this.pad.active ? 'Y' : keyName(keysOf('DIRECT_VIEW')[0]), 'First / third person'],
-          [this.pad.active ? 'LB' : keyName(keysOf('SHOOTER_GRENADE')[0]), 'Inside ships, hold to aim a detonator and release to throw']
+          [this.pad.active ? 'Y' : keyName(keysOf('DIRECT_VIEW')[0]), ownText('First / third person')],
+          [this.pad.active ? 'LB' : keyName(keysOf('SHOOTER_GRENADE')[0]), ownText('Inside ships, hold to aim a detonator and release to throw')]
         ]
       : this.cockpit && this.kind === 'fighter'
         ? cockpitRows(this.weaponRows(rows), this.pad.active)
@@ -4096,20 +4147,20 @@ export class SpaceShooter extends CraftCommander {
     const { Weapon_Choice, Self_Aimed_Guns } = this.control;
     return rows
       .filter(([, text]) => Weapon_Choice || text !== SWITCH_TEXT)
-      .map(row => (row[1] === SWITCH_TEXT && this.cockpit && this.pad.active ? ['View + X', 'Switch guns'] : row[1] === FIRE_TEXT && Self_Aimed_Guns ? [row[0], `${FIRE_TEXT} (turrets and rear guns fire by themselves)`] : row));
+      .map(row => (row[1] === SWITCH_TEXT && this.cockpit && this.pad.active ? [ownText('View + X'), ownText('Switch guns')] : row[1] === FIRE_TEXT && Self_Aimed_Guns ? [row[0], ownText('{FIRE_TEXT} (turrets and rear guns fire by themselves)', { FIRE_TEXT })] : row));
   }
 
   secondWeaponText(text) {
     const { kind } = this.alternate;
-    if (kind) return `${kind} shot (hold, let go)`;
+    if (kind) return ownText('{kind} shot (hold, let go)', { kind });
     const [weapon] = this.gun2;
-    return weapon ? `Fire ${weapon.bomb ? 'bomb' : weapon.homing ? 'missile' : 'rocket'}` : text;
+    return weapon ? (weapon.bomb ? ownText('Fire bomb') : weapon.homing ? ownText('Fire missile') : ownText('Fire rocket')) : text;
   }
 
   renderHelp() {
     const foot = this.state === 'foot',
       controls = this.controlRows();
-    this.card.innerHTML = `<h2>${foot ? 'On foot' : this.kind === 'ship' ? 'Captain controls' : 'Pilot controls'}</h2><table>${controls.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>`;
+    this.card.innerHTML = `<h2>${foot ? ownText('On foot') : this.kind === 'ship' ? ownText('Captain controls') : ownText('Pilot controls')}</h2><table>${controls.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>`;
   }
 
   // The sound of the pilot's own hits, for a rule or the pilot to switch off. isLaunched: by a missile or torpedo
@@ -4177,7 +4228,7 @@ export class SpaceShooter extends CraftCommander {
     if (!points) return;
     if (from === this.me) {
       this.score.points += points;
-      this.popups.push({ text: `+${points}  HARDPOINT DESTROYED`, at: performance.now() });
+      this.popups.push({ text: ownText('+{points}  HARDPOINT DESTROYED', { points }), at: performance.now() });
       if (this.popups.length > 4) this.popups.shift();
     } else if (from.pilot?.isRemote) this.net?.sales?.award(from.pilot.peer, points);
   }
@@ -4206,7 +4257,7 @@ export class SpaceShooter extends CraftCommander {
       this.score.deaths++;
       this.stats.streak = 0;
       const by = this.hurtBy;
-      this.killer = this.oobKill ? 'Left the battle area' : this.crashed ? `Collision with ${this.crashed.name}` : by ? `by ${by.name}` : '';
+      this.killer = this.oobKill ? ownText('Left the battle area') : this.crashed ? ownText('Collision with {name}', { name: this.crashed.name }) : by ? `by ${by.name}` : '';
       this.deathAt = performance.now();
       this.lastPos = { x: u.x, y: u.y };
       this.deathPos = new THREE.Vector3(u.x, u.y, u.z);
@@ -4214,7 +4265,7 @@ export class SpaceShooter extends CraftCommander {
       this.state = 'dead';
       this.r.cameraOverride = dt => this.deadCamera(dt);
       this.rumble(1, 1, 450);
-      this.feedAdd(this.crashed ? `You crashed into ${this.crashed.name}` : `You were shot down${by ? ' by ' + by.name : ''}`, COL.foe);
+      this.feedAdd(this.crashed ? ownText('You crashed into {name}', { name: this.crashed.name }) : by ? ownText('You were shot down by {name}', { name: by.name }) : ownText('You were shot down'), COL.foe);
       return;
     }
     this.credit(u);
@@ -4243,10 +4294,10 @@ export class SpaceShooter extends CraftCommander {
         }
         if (this.score.kills % 5 === 0) {
           const n = this.score.kills / 5;
-          this.announce(n === 1 ? 'Ace' : `Ace \u00d7${n}`, 'ace', `${this.score.kills} kills`);
+          this.announce(n === 1 ? ownText('Ace') : ownText('Ace ×{n}', { n }), 'ace', ownText('{kills} kills', { kills: this.score.kills }));
         }
         this.popups.push({ text: `+${pts}  ${u.name.toUpperCase()} DESTROYED`, at: performance.now() });
-        this.feedAdd(`You destroyed ${u.name}`, COL.own);
+        this.feedAdd(ownText('You destroyed {name}', { name: u.name }), COL.own);
         this.hitTone('kill');
         this.voices?.say('Kill');
         this.rumble(0.2, 0.6, 140);
@@ -4267,7 +4318,7 @@ export class SpaceShooter extends CraftCommander {
     if (u === this.target) this.target = null;
     if (u.player.id >= 0 && !u.isFighter && ['FRIGATE', 'CAPITAL', 'SUPER', 'CORVETTE'].includes(u.sizeClass)) {
       const ally = u.player.team === human.team;
-      this.feedAdd(`${ally ? 'Allied' : 'Enemy'} ${u.name} destroyed`, ally ? COL.foe : COL.ally);
+      this.feedAdd(ally ? ownText('Allied {name} destroyed', { name: u.name }) : ownText('Enemy {name} destroyed', { name: u.name }), ally ? COL.foe : COL.ally);
     }
   }
 
@@ -4278,7 +4329,7 @@ export class SpaceShooter extends CraftCommander {
       key = mine ? 'me' : k,
       L = this.ledger;
     let r = L.get(key);
-    if (!r) L.set(key, (r = { name: mine ? 'You' : `${k.name} ${(k.id % 89) + 10}`, team: k.player.team, kills: 0, ships: 0, me: mine }));
+    if (!r) L.set(key, (r = { name: mine ? ownText('You') : `${k.name} ${(k.id % 89) + 10}`, team: k.player.team, kills: 0, ships: 0, me: mine }));
     if (u.isFighter) r.kills++;
     else r.ships++;
   }
@@ -4779,6 +4830,7 @@ export class SpaceShooter extends CraftCommander {
       ad = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
     let turnIn = shift ? 0 : ad;
     if (!turnIn && !view && P.active && Math.abs(P.lx) > 0.2) turnIn = P.lx;
+    if (!turnIn && this.flightStick.isActive) turnIn = this.flightStick.yaw || this.flightStick.roll;
     const rollIn = shift ? ad : view && Math.abs(P.lx) > 0.2 ? P.lx : 0,
       pitchIn = (this.keys.has('KeyS') ? 1 : 0) - (this.keys.has('KeyW') ? 1 : 0) || (view ? -P.ly : 0);
     const T0 = this.target && !this.target.dead ? this.target : null;
@@ -4939,8 +4991,8 @@ export class SpaceShooter extends CraftCommander {
       h = 32;
     const me = this.game.human,
       them = this.world.players.find(p => p.id >= 0 && p.team !== me.team);
-    const left = String(me.factionName || 'Allies'),
-      right = String((them && them.factionName) || 'Enemy');
+    const left = String(me.factionName || ownText('Allies')),
+      right = String((them && them.factionName) || ownText('Enemy'));
     g.save();
     let grad = g.createLinearGradient(cx, 0, cx - 220, 0);
     grad.addColorStop(0, COL.glass);
@@ -5069,6 +5121,11 @@ export class SpaceShooter extends CraftCommander {
         this.cam.lookYaw = clamp(this.cam.lookYaw - P.rx * real * PADC.look, -2.6, 2.6);
         this.cam.lookPitch = clamp(this.cam.lookPitch - P.ry * real * PADC.lift, -1.2, 1.2);
       }
+      const flightStick = this.flightStick.isActive ? this.flightStick : null;
+      if (flightStick) {
+        this.stick.x = CFG.mouseRoll ? flightStick.roll : flightStick.yaw;
+        this.stick.y = -flightStick.pitch;
+      }
       const dz = v => (Math.abs(v) < STICK.dead ? 0 : (v - Math.sign(v) * STICK.dead) / (1 - STICK.dead));
       const shape = v => Math.sign(v) * Math.pow(Math.abs(v), 1.25);
       const kAD = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0),
@@ -5082,7 +5139,12 @@ export class SpaceShooter extends CraftCommander {
         c.yaw = clamp(sx + kQE, -1, 1);
         c.roll = kAD;
       }
-      this.level(kAD || (P.active && P.lx));
+      const stickRoll = flightStick ? shape(CFG.mouseRoll ? flightStick.yaw : flightStick.roll) : 0;
+      if (stickRoll) {
+        if (CFG.mouseRoll) c.yaw = clamp(c.yaw + stickRoll, -1, 1);
+        else c.roll = clamp(c.roll + stickRoll, -1, 1);
+      }
+      this.level(kAD || (P.active && P.lx) || stickRoll);
       const ph = P.active && !this.flightKeys?.hasPad ? P.held : [];
       if (P.active && P.lx) {
         if (CFG.mouseRoll) c.yaw = clamp(c.yaw + P.lx, -1, 1);
@@ -5092,6 +5154,7 @@ export class SpaceShooter extends CraftCommander {
       if (!paused) {
         if (this.keys.has('KeyW')) this.throttle = Math.min(1, this.throttle + real * 0.7);
         if (this.keys.has('KeyS')) this.throttle = Math.max(0, this.throttle - real * 0.7);
+        if (flightStick && flightStick.throttle !== null) this.throttle = flightStick.throttle;
         if (P.active && P.ly) this.throttle = clamp(this.throttle - P.ly * real * 0.9, 0, 1);
       }
       // (noBoost: boosting held off from outside, e.g. the Orbital Battlefront's cloud on the way down)
@@ -5261,14 +5324,14 @@ export class SpaceShooter extends CraftCommander {
     g.globalAlpha = pulse;
     g.font = `600 ${Math.round(H * 0.026)}px ${FONT}`;
     g.fillStyle = COL.warn;
-    g.fillText('LEAVING THE BATTLE AREA', W / 2, H * 0.3);
+    g.fillText(ownText('LEAVING THE BATTLE AREA'), W / 2, H * 0.3);
     g.globalAlpha = 1;
     g.font = `300 ${Math.round(H * 0.07)}px ${FONT}`;
     g.fillStyle = left < 4 ? COL.foe : '#ffffff';
     g.fillText(String(Math.ceil(left)), W / 2, H * 0.3 + H * 0.08);
     g.font = `500 ${Math.round(H * 0.016)}px ${FONT}`;
     g.fillStyle = COL.dim;
-    g.fillText(this.returnPlace ? 'Turn back or you go back to where you began' : 'Turn back or your craft is lost', W / 2, H * 0.3 + H * 0.11);
+    g.fillText(this.returnPlace ? ownText('Turn back or you go back to where you began') : ownText('Turn back or your craft is lost'), W / 2, H * 0.3 + H * 0.11);
   }
 
   nearby(u, now) {
@@ -5799,20 +5862,20 @@ export class SpaceShooter extends CraftCommander {
     const L = this.lift;
     let text = '';
     let key = '';
-    if (L && L.mode === 'land') text = 'Landing';
-    else if (L?.H.ship) text = 'Lifting off';
+    if (L && L.mode === 'land') text = ownText('Landing');
+    else if (L?.H.ship) text = ownText('Lifting off');
     else if (!L && this.bayFlight.carrier) {
       if (this.landPad(u)) {
         key = this.pad.active ? 'A' : 'E';
-        text = 'Land on a pad';
-      } else if (this.capitalPad(u)) text = 'Slow down to land';
+        text = ownText('Land on a pad');
+      } else if (this.capitalPad(u)) text = ownText('Slow down to land');
     } else if (!L) {
       const Hg = this.director.hangarOf(this.game.human.team);
       if (Hg && Hg.inside(u.x, u.y, u.z, Hg.F * 2)) {
         if (this.landPad(u)) {
-          key = 'E';
-          text = 'Land on a pad';
-        } else text = u.speed > u.maxSpeed * DOCK.speed ? 'Slow down to land' : 'No free pad';
+          key = this.pad.active ? 'A' : 'E';
+          text = ownText('Land on a pad');
+        } else text = u.speed > u.maxSpeed * DOCK.speed ? ownText('Slow down to land') : ownText('No free pad');
       }
     }
     if (!text) return;
@@ -5820,6 +5883,10 @@ export class SpaceShooter extends CraftCommander {
     if (key) keyTip(g, key, text, W / 2, H * 0.68, { size: 13 });
     else label(g, text, W / 2, H * 0.68, { size: 13, color: COL.text, align: 'center' });
     g.restore();
+  }
+
+  footKeys() {
+    return this.pad.active ? ownText('L3 to run  ·  Menu for the ship list') : ownText('Shift to run  ·  Enter for the ship list');
   }
 
   drawFoot(g, W, H) {
@@ -5837,12 +5904,12 @@ export class SpaceShooter extends CraftCommander {
     else if (!prompt && F.near >= 0) {
       const sl = F.H.slots[F.near],
         t = sl.type;
-      keyTip(g, this.pad.active ? 'A' : 'E', `Board ${t ? db.t(t.str('Text_ID')) || t.name : 'craft'}`, W / 2, H * 0.64, { size: 13 });
+      keyTip(g, this.pad.active ? 'A' : 'E', t ? ownText('Board {name}', { name: db.t(t.str('Text_ID')) || t.name }) : ownText('Board craft'), W / 2, H * 0.64, { size: 13 });
     } else if (F.H.ship) {
       if (!prompt)
-        label(g, 'Return to your fighter  ·  Shift to run  ·  Enter for the ship list', W / 2, H - 34, { size: 10, align: 'center' });
+        label(g, `Return to your fighter  ·  ${this.footKeys()}`, W / 2, H - 34, { size: 10, align: 'center' });
     } else
-      label(g, 'Walk to a fighter or bomber  \u00b7  Shift to run  \u00b7  Enter for the ship list', W / 2, H - 34, {
+      label(g, `Walk to a fighter or bomber  ·  ${this.footKeys()}`, W / 2, H - 34, {
         size: 10,
         align: 'center'
       });
@@ -5855,7 +5922,7 @@ export class SpaceShooter extends CraftCommander {
       const left = Math.cos(F.yaw) * (offset.y - F.y) - Math.sin(F.yaw) * (offset.x - F.x) > 0;
       label(
         g,
-        visible ? 'Ship access' : left ? '‹ Ship access' : 'Ship access ›',
+        visible ? 'Ship access' : left ? ownText('‹ Ship access') : ownText('Ship access ›'),
         visible ? (_s.x * W) / this.r.width : left ? 90 : W - 90,
         visible ? (_s.y * H) / this.r.height : H / 2,
         { size: 12, color: COL.own, align: 'center' }
@@ -5891,12 +5958,12 @@ export class SpaceShooter extends CraftCommander {
     label(g, boarding.label(boarding.hostile ? 'Boarding_Attack' : 'Boarding_Defend'), left, top, { size: 13, color: COL.text });
     record.targets.forEach((target, index) => {
       const done = disabled(target)||target.health===0;
-      label(g, index + 1 + '   ' + target.name + (done ? '  ·  Offline' : '  '+Math.ceil(100*target.health/target.strength)+'%'), left, top + 25 + index * 20, {
+      label(g, index + 1 + '   ' + target.name + (done ? ownText('  ·  Offline') : '  '+Math.ceil(100*target.health/target.strength)+'%'), left, top + 25 + index * 20, {
         size: 11,
         color: done ? COL.own : COL.text
       });
     });
-    label(g, 'Health   ' + Math.ceil(boarding.health), left, top + 95, { size: 11, color: COL.text });
+    label(g, ownText('Health   ') + Math.ceil(boarding.health), left, top + 95, { size: 11, color: COL.text });
     meter(g, left, top + 110, 205, 5, boarding.health / 100, boarding.health > 30 ? COL.own : COL.foe);
     const middle = W - 124,
       scale = 8;
@@ -5929,7 +5996,7 @@ export class SpaceShooter extends CraftCommander {
     const viewKey = this.pad.active ? 'Y' : keyName(keysOf('DIRECT_VIEW')[0]);
     label(
       g,
-      `${grenadeKey}  ${foot.preparing ? 'Release to throw' : 'Detonators'}  ×${boarding.ammunition}    ${viewKey}  View`,
+      `${grenadeKey}  ${foot.preparing ? ownText('Release to throw') : ownText('Detonators')}  ×${boarding.ammunition}    ${viewKey}  View`,
       W / 2,
       H - 34,
       { size: 11, align: 'center', color: COL.text }
@@ -6348,7 +6415,7 @@ export class SpaceShooter extends CraftCommander {
     const O = this.under;
     if (O && !O.dead) {
       const foe = O.player.team !== u.player.team;
-      label(g, `${O.name}${O === this.target ? '' : foe ? '  \u00b7  click to target' : ''}`, cx, cy + 32, { size: 11, color: foe ? COL.foe : COL.ally, align: 'center' });
+      label(g, `${O.name}${O === this.target ? '' : foe ? ownText('  ·  click to target') : ''}`, cx, cy + 32, { size: 11, color: foe ? COL.foe : COL.ally, align: 'center' });
     }
     // Bottom centre between the status panel and the weapons column; off-centre only when the screen is too
     // narrow to keep it in the middle.
@@ -6377,12 +6444,12 @@ export class SpaceShooter extends CraftCommander {
     const vl = this.volleyAt + this.control.Volley_Delay - w.time,
       hdg = Math.round((((90 - u.heading / DEG) % 360) + 360) % 360),
       bits = [
-        [`Spd ${Math.round(this.sv)}`, COL.dim],
-        [`Hdg ${String(hdg).padStart(3, '0')}\u00b0`, COL.dim],
-        [this.helm ? 'Helm: guns to bear' : 'Helm: manual', this.helm ? COL.own : COL.dim],
-        [vl > 0 ? `Volley ${Math.ceil(vl)}s` : 'Volley ready', vl > 0 ? COL.dim : COL.own]
+        [ownText('Spd {sv}', { sv: Math.round(this.sv) }), COL.dim],
+        [ownText('Hdg {hdg}°', { hdg: String(hdg).padStart(3, '0') }), COL.dim],
+        [this.helm ? ownText('Helm: guns to bear') : ownText('Helm: manual'), this.helm ? COL.own : COL.dim],
+        [vl > 0 ? ownText('Volley {vl}s', { vl: Math.ceil(vl) }) : ownText('Volley ready'), vl > 0 ? COL.dim : COL.own]
       ];
-    if (this.fleet.size) bits.push([`Fleet ${this.fleet.size} \u00b7 ${this.fleetKind === 'attack' ? 'engaging' : 'escorting'} ${Math.ceil(this.fleetUntil - w.time)}s`, COL.ally]);
+    if (this.fleet.size) bits.push([this.fleetKind === 'attack' ? ownText('Fleet {size} · engaging {fleetUntil}s', { size: this.fleet.size, fleetUntil: Math.ceil(this.fleetUntil - w.time) }) : ownText('Fleet {size} · escorting {fleetUntil}s', { size: this.fleet.size, fleetUntil: Math.ceil(this.fleetUntil - w.time) }), COL.ally]);
     g.font = `600 9px ${FONT}`;
     g.letterSpacing = '1.4px';
     const widths = bits.map(([t]) => g.measureText(t.toUpperCase()).width);
@@ -6625,7 +6692,7 @@ export class SpaceShooter extends CraftCommander {
     glass(g, x, y, w, h, 'right');
     const xr = x + w - 16;
     label(g, 'Power', xr, y + 18, { size: 10, align: 'right' });
-    const names = ['Eng', 'Wpn', 'Shd'],
+    const names = [ownText('Eng'), ownText('Wpn'), ownText('Shd')],
       cols = [COL.warn, COL.foe, COL.shield],
       max = n === 3 ? 4 : 3,
       cw = 58;
@@ -6663,7 +6730,7 @@ export class SpaceShooter extends CraftCommander {
       label(g, String(i + 1), x + 14, y0 + 19, { size: 10, color: COL.text, align: 'center', spacing: 0 });
       label(g, pilotName(st.def).slice(0, 16), x + 28, y0 + 15, { size: 9, color: st.active ? COL.own : cd ? COL.dim : COL.text, spacing: 0.1 });
       const slow = st.active && (st.def.mods.get('WEAPON_DELAY_MULTIPLIER') ?? 1) > 1;
-      label(g, slow ? 'Active  \u00b7  slowed' : st.active ? 'Active' : cd ? `${Math.ceil(st.cooldown)}s` : 'Ready', x + 28, y0 + 28, { size: 8, color: slow ? COL.warn : st.active ? COL.own : COL.dim });
+      label(g, slow ? 'Active  \u00b7  slowed' : st.active ? ownText('Active') : cd ? `${Math.ceil(st.cooldown)}s` : ownText('Ready'), x + 28, y0 + 28, { size: 8, color: slow ? COL.warn : st.active ? COL.own : COL.dim });
     }
   }
 
@@ -6740,7 +6807,7 @@ export class SpaceShooter extends CraftCommander {
         const state = active ? 'on' : cooldown > 0 ? `${Math.ceil(cooldown)}s` : 'ready';
         abilities.push([`${i + 1} ${pilotName(def)} ${state}`, active ? COL.own : cooldown > 0 ? COL.dim : COL.text]);
       });
-    if (own('Weapon') && this.screens.shows('Weapon')) craft.push([cm > 0 ? `Countermeasures ${Math.ceil(cm)}s` : 'Countermeasures ready', cm > 0 ? COL.dim : COL.own]);
+    if (own('Weapon') && this.screens.shows('Weapon')) craft.push([cm > 0 ? ownText('Countermeasures {cm}s', { cm: Math.ceil(cm) }) : ownText('Countermeasures ready'), cm > 0 ? COL.dim : COL.own]);
     const rows = [craft, abilities].filter(row => row.length);
     // (as high as the instruments of this cockpit need)
     let y = 132;
@@ -6770,7 +6837,7 @@ export class SpaceShooter extends CraftCommander {
 
   drawFeed(g, W, H, opacity = 1, own = () => true) {
     const now = performance.now();
-    if (!this.help && this.state !== 'dead' && this.screens.shows('Controls') && own('Controls')) keyTip(g, 'I', 'Show controls', W - 28, 30, { size: 10, align: 'right', color: COL.dim });
+    if (!this.help && this.state !== 'dead' && this.screens.shows('Controls') && own('Controls')) keyTip(g, 'I', ownText('Show controls'), W - 28, 30, { size: 10, align: 'right', color: COL.dim });
     if (!this.screens.shows('Kill_Feed') || !own('Kill_Feed')) return;
     let y = 62;
     for (const f of this.feed) {
@@ -6837,7 +6904,7 @@ export class SpaceShooter extends CraftCommander {
     const xr = x + w - 16;
     if (this.kind === 'fighter') {
       const kinds = [...new Set(this.armedGuns.map(gunKind))],
-        name = kinds.join(' + ') || 'No guns',
+        name = kinds.join(' + ') || ownText('No guns'),
         charge = this.gunCharge,
         ok = this.gunsReady;
       label(g, name, xr, y + 22, { size: 11, align: 'right' });
@@ -6847,11 +6914,11 @@ export class SpaceShooter extends CraftCommander {
       const bits = [];
       if (this.gun2.length) {
         const g2 = this.armedLaunchers[0],
-          kind = g2.homing && this.locked ? 'Locked' : launcherKind(g2);
+          kind = g2.homing && this.locked ? ownText('Locked') : launcherKind(g2);
         bits.push([`${kind} ${this.ammo}/${this.ammoMax}`, this.locked ? COL.warn : this.ammo >= 1 ? COL.text : COL.dim]);
       }
       if (this.selfAimed) label(g, this.selfAimed.engaged ? 'Turret firing' : 'Turret ready', x + 30, y + 22, { size: 9, color: this.selfAimed.engaged ? COL.warn : COL.dim });
-      bits.push([this.cm > 0 ? `Countermeasures ${Math.ceil(this.cm)}s` : 'Countermeasures ready', this.cm > 0 ? COL.dim : COL.own]);
+      bits.push([this.cm > 0 ? ownText('Countermeasures {cm}s', { cm: Math.ceil(this.cm) }) : ownText('Countermeasures ready'), this.cm > 0 ? COL.dim : COL.own]);
       let bx = xr;
       for (const [t, c] of bits.reverse()) bx -= label(g, t, bx, y + h - 12, { size: 9, color: c, align: 'right' }) + 16;
       if (this.sq && this.sq.fighters.length > 1)
@@ -6867,7 +6934,7 @@ export class SpaceShooter extends CraftCommander {
         if (T && this.world.canBear(u, hp, T)) bear++;
       }
     if (u.weapon) all++;
-    label(g, T ? (this.focus ? 'Focus fire' : 'Batteries') : 'Batteries', xr, y + 22, { size: 11, align: 'right', color: T && this.focus ? COL.warn : COL.dim });
+    label(g, T ? (this.focus ? ownText('Focus fire') : ownText('Batteries')) : 'Batteries', xr, y + 22, { size: 11, align: 'right', color: T && this.focus ? COL.warn : COL.dim });
     const n = bigNum(g, T ? `${bear}/${all}` : `${all}`, xr, y + 54, { size: 24, align: 'right' });
     label(g, T ? 'Bear' : 'Weapons', xr - n - 10, y + 50, { size: 10, align: 'right' });
     meter(g, x + 30, y + 62, xr - x - 30, 4, all ? (T ? bear / all : 1) : 0, T && this.focus ? COL.warn : COL.text);
@@ -6879,13 +6946,13 @@ export class SpaceShooter extends CraftCommander {
       blink = Math.floor(now / 250) % 2 === 0,
       u = this.me;
     const lines = [];
-    if (this.warnings.six && !this.warnings.missile) lines.push([`Enemy on your six  \u00b7  ${Math.round(this.warnings.six)} m`, COL.foe, false]);
+    if (this.warnings.six && !this.warnings.missile) lines.push([ownText('Enemy on your six  ·  {six} m', { six: Math.round(this.warnings.six) }), COL.foe, false]);
     if (this.drifting) lines.push(['DRIFT', COL.warn, false]);
-    if (this.warnings.missile) lines.push([`Missile lock  \u00b7  ${Math.round(this.warnings.missile)} m  \u00b7  X`, COL.foeHot, true]);
-    if (this.warnings.edge && !this.oobAt) lines.push(['RETURN TO THE BATTLE AREA', COL.warn, true]);
-    if (u.healthFrac < 0.25) lines.push(['HULL CRITICAL', COL.foeHot, true]);
-    if (this.kind === 'fighter' && !this.gunsReady) lines.push(['WEAPONS DEPLETED', COL.warn, false]);
-    if (u.ionUntil > this.world.time) lines.push(['SYSTEMS IONIZED', COL.shield, true]);
+    if (this.warnings.missile) lines.push([ownText('Missile lock  ·  {missile} m  ·  X', { missile: Math.round(this.warnings.missile) }), COL.foeHot, true]);
+    if (this.warnings.edge && !this.oobAt) lines.push([ownText('RETURN TO THE BATTLE AREA'), COL.warn, true]);
+    if (u.healthFrac < 0.25) lines.push([ownText('HULL CRITICAL'), COL.foeHot, true]);
+    if (this.kind === 'fighter' && !this.gunsReady) lines.push([ownText('WEAPONS DEPLETED'), COL.warn, false]);
+    if (u.ionUntil > this.world.time) lines.push([ownText('SYSTEMS IONIZED'), COL.shield, true]);
     let y = H * 0.35;
     for (const [t, c, b] of lines) {
       if (!b || blink) label(g, t, W / 2, y, { size: 14, color: c, align: 'center', spacing: 0.18 });
@@ -6947,7 +7014,7 @@ export class SpaceShooter extends CraftCommander {
 // The controls card in a mode with cockpits: the key that otherwise changes the camera distance goes in and out.
 function cockpitRows(rows, pad) {
   const others = rows.filter(([key]) => key !== 'B / wheel');
-  return [...others, [pad ? 'View + Y' : keyName(keysOf('DIRECT_VIEW')[0]), 'Cockpit or view from behind'], ...(pad ? [] : [['Wheel', 'Camera distance']])];
+  return [...others, [pad ? ownText('View + Y') : keyName(keysOf('DIRECT_VIEW')[0]), ownText('Cockpit or view from behind')], ...(pad ? [] : [[ownText('Wheel'), ownText('Camera distance')]])];
 }
 
 function esc(s) {

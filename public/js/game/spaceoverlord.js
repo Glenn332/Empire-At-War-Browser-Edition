@@ -4,6 +4,7 @@
 // here hold against your side's AI and the fleet director until they are done.
 import * as THREE from 'three';
 import { keysOf, keyName } from './keybinds.js';
+import { ownText } from '../ownlabels.js';
 
 const OV = {
   pullStep: 0.34,
@@ -253,7 +254,7 @@ export class SpaceOverlord {
       u = seat ? seat.ship : ss.me;
     this.lastLeft = left;
     ss.dropRtsCams();
-    this.startBlend('out', 'Tactical view', 'Command your fleet');
+    this.startBlend('out', ownText('Tactical view'), ownText('Command your fleet'));
     if (seat) ss.leaveGun(false);
     else {
       ss.lift = null;
@@ -299,7 +300,7 @@ export class SpaceOverlord {
     const ss = this.ss;
     if (!this.takeable(e)) return;
     if (!ss.controlRules.allows('Take_Over') || !ss.controlRules.allowsCraft(e)) return ss.say('That craft cannot be taken over', '#eef3f8', 2);
-    this.startBlend('in', e.name || e.type?.name || 'Ship', 'Taking the controls');
+    this.startBlend('in', e.name || e.type?.name || ownText('Ship'), ownText('Taking the controls'));
     this.unhold(e);
     try {
       ss.game.ui.select([]);
@@ -314,20 +315,20 @@ export class SpaceOverlord {
     };
   }
 
-  // Controller: A takes the selected ship, else the one under the cursor, else the craft you just left.
+  // Controller: R3 takes the selected ship, else the one under the cursor, else the craft you just left.
   padTake() {
     if (!this.on || this.blend || this.ss.state !== 'command') return;
     const L = this.lastLeft,
       t = this.picked() || this.hover || (this.takeable(L) ? L : null);
     if (t) this.takeOver(t);
-    else this.ss.say('Select one of your ships, then press A', '#eef3f8', 2);
+    else this.ss.say('Select one of your ships, then press R3', '#eef3f8', 2);
   }
 
   banners(pad) {
     if (this.padBanner === pad) return;
     this.padBanner = pad;
     this.banner.innerHTML = pad
-      ? `<b>Overlord</b><span>Order your ships</span><i>|</i><span><kbd>A</kbd>Take selected</span><i>|</i><span><kbd>Menu</kbd>Ship list</span>`
+      ? `<b>Overlord</b><span>Order your ships</span><i>|</i><span><kbd>R3</kbd>Take selected</span><i>|</i><span><kbd>LB + Menu</kbd>Ship list</span>`
       : `<b>Overlord</b><span>Order your ships</span><i>|</i><span>Scroll in on a ship to take it</span><i>|</i><span><kbd>${html(this.key())}</kbd>Take selected</span><i>|</i><span><kbd>Enter</kbd>Ship list</span>`;
   }
 
@@ -384,7 +385,7 @@ export class SpaceOverlord {
     this.hover = t;
     if (t) {
       const zoomed = this.ss.r.rig.dist <= this.ss.r.rig.minDist * OV.takeZoom;
-      this.tip.innerHTML = `${html(t.name || t.type?.name)}<span>${zoomed ? 'Scroll in to take it' : `${html(this.key())} or zoom all the way in to take it`}</span>`;
+      this.tip.innerHTML = `${html(t.name || t.type?.name)}<span>${zoomed ? ownText('Scroll in to take it') : ownText('{key} or zoom all the way in to take it', { key: html(this.key()) })}</span>`;
       this.tip.style.left = `${this.mouse.x}px`;
       this.tip.style.top = `${this.mouse.y}px`;
       this.tip.style.display = 'block';
@@ -405,7 +406,7 @@ export class SpaceOverlord {
     g.letterSpacing = '1.4px';
     g.textAlign = 'center';
     g.fillStyle = 'rgba(225,234,244,0.62)';
-    g.fillText('KEEP SCROLLING OUT FOR THE TACTICAL VIEW', W / 2, y + 16);
+    g.fillText(ownText('KEEP SCROLLING OUT FOR THE TACTICAL VIEW'), W / 2, y + 16);
     g.letterSpacing = '0px';
   }
 }

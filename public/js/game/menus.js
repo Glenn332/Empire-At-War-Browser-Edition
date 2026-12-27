@@ -21,6 +21,10 @@ import { loadContent, contentDifferences } from '../content.js';
 import { readReplayFile, startReplay, REPLAY_EXT } from './replay.js';
 import { enterFullscreen, exitFullscreen, fullscreen, fullscreenCapture, setFullscreenCapture } from '../pointertrap.js';
 import { rawMouseInput, setRawMouseInput } from '../rawmouse.js';
+import { padSetting, setPadSetting } from '../padsettings.js';
+import { PAD_COLUMNS, PAD_ROWS } from '../padbuttons.js';
+import { FLIGHT_AXES, assignControl, controlName, flightDeviceNames, flightLayout, invertAxis, listenForControl, resetFlightLayout } from '../flightstick.js';
+import { FLIGHT_ACTIONS } from './flightkeys.js';
 import { hardwareMouse, setHardwareMouse } from '../softcursor.js';
 import { EXTRA_FX_NAME, EXTRA_FX_TIP, extraFxOn, setExtraFx } from './extrafx.js';
 import { windowSizes, pickWindowSize } from '../windowsize.js';
@@ -47,6 +51,7 @@ import {
   mouseCode,
   isMouseAction
 } from './keybinds.js';
+import { ownText } from '../ownlabels.js';
 
 const T = (id, fallback) => db.t(id) || fallback;
 const $ = id => document.getElementById(id);
@@ -64,6 +69,8 @@ function setInput(id, value) {
     el.dispatchEvent(new Event('change'));
   }
 }
+
+const percent = value => `${value}%`;
 
 const TWEAK_PAGES = [
   {
@@ -92,6 +99,31 @@ const TWEAK_PAGES = [
           { id: 'IDC_TWEAK_RECORD_BATTLES', input: 'optRecordBattles', label: 'Record space skirmishes for bug reports' },
           { id: 'IDC_TWEAK_DISCORD', input: 'optDiscord', label: 'Show what you are playing on Discord', app: true }
         ]
+      }
+    ]
+  },
+  {
+    name: 'Controllers',
+    groups: [
+      {
+        title: 'Controller',
+        settings: [
+          { id: 'IDC_TWEAK_PAD_POINTER', pad: 'pointerSpeed', label: 'Pointer speed', min: 40, max: 250, step: 10, show: percent },
+          { id: 'IDC_TWEAK_PAD_DEAD', pad: 'deadZone', label: 'Stick dead zone', min: 5, max: 40, step: 1, show: percent },
+          { id: 'IDC_TWEAK_PAD_RUMBLE', pad: 'vibration', label: 'Vibration' },
+          { id: 'IDC_TWEAK_PAD_BUTTONS', label: 'Show the buttons', opens: 'padButtons' }
+        ]
+      },
+      {
+        title: 'Touch',
+        settings: [
+          { id: 'IDC_TWEAK_PAD_SCREEN', pad: 'onScreen', label: 'Show a controller on the screen when playing by touch' },
+          { id: 'IDC_TWEAK_PAD_SIZE', pad: 'onScreenSize', label: 'Size on the screen', min: 60, max: 140, step: 5, show: percent }
+        ]
+      },
+      {
+        title: 'Flight stick (space Battlefront)',
+        settings: [{ id: 'IDC_TWEAK_FLIGHT_STICK', label: 'Set up stick and throttle', opens: 'flightStick' }]
       }
     ]
   },
@@ -127,12 +159,38 @@ const TWEAK_PAGES = [
       {
         title: 'Autosaves',
         settings: [
-          { id: 'IDC_TWEAK_AUTOSAVE', input: 'optAutosave', label: 'Save every', min: 0, max: 60, step: 1, show: value => (value > 0 ? `${value} min` : 'Off') },
+          { id: 'IDC_TWEAK_AUTOSAVE', input: 'optAutosave', label: 'Save every', min: 0, max: 60, step: 1, show: value => (value > 0 ? ownText('{value} min', { value }) : ownText('Off')) },
           { id: 'IDC_TWEAK_AUTOSAVE_KEEP', input: 'optAutosaveKeep', label: 'Autosaves to keep', min: 1, max: 20, step: 1, show: String }
         ]
       }
     ]
   }
+];
+
+// The actions of a craft a button of a flight stick can have.
+const FLIGHT_STICK_BUTTONS = [
+  'Fire',
+  'Second_Weapon',
+  'Target_Ahead',
+  'Next_Enemy',
+  'Target_Attacker',
+  'Next_Hardpoint',
+  'Boost',
+  'Drift',
+  'Countermeasures',
+  'Switch_Guns',
+  'Switch_Launcher',
+  'Wing_Switch',
+  'Change_View',
+  'Look_Around',
+  'Focus',
+  'Power_Engines',
+  'Power_Weapons',
+  'Power_Shields',
+  'Power_Balance',
+  'Ability_1',
+  'Ability_2',
+  'Land'
 ];
 
 const NATIVE = { nativeImages: true, nativeFonts: true, nativeLists: true };
@@ -197,14 +255,39 @@ function bindChoice(dialog, { id, label, tip, choices, chosen, choose }) {
   );
 }
 
+// A setting of the controller keeps its own value; everything else about its row is that of any other.
+function bindPadTweak(dialog, { id, label, pad, min, max, step, show }) {
+  if (!show) {
+    dialog.setText(id, label, '#fff5db');
+    dialog.check(id, padSetting(pad), checked => setPadSetting(pad, checked));
+    return;
+  }
+  const steps = (max - min) / step,
+    display = value => dialog.setText(id + '_VALUE', show(value));
+  dialog.setText(id + '_LABEL', label);
+  display(padSetting(pad));
+  dialog.slider(
+    id,
+    (padSetting(pad) - min) / (max - min),
+    fraction => {
+      const value = min + Math.round(fraction * steps) * step;
+      setPadSetting(pad, value);
+      display(value);
+    },
+    steps + 1
+  );
+}
+
 function bindTweak(dialog, setting, texts) {
+  if (setting.pad) return bindPadTweak(dialog, setting);
   if (setting.info) return showInfo(dialog, setting, texts);
   if (setting.choices) return bindChoice(dialog, setting);
   const { id, label, min, max, step, show } = setting;
+  if (setting.opens) return;
   const input = setting.input && $(setting.input);
   const own = setting.setting;
   if (setting.input) widenInput(input, setting);
-  const tip = setting.tip || (own ? '' : setting.input ? input?.parentElement?.title : 'Higher limits keep more smoke and sparks visible in large battles, at a cost in frame rate.');
+  const tip = setting.tip || (own ? '' : setting.input ? input?.parentElement?.title : ownText('Higher limits keep more smoke and sparks visible in large battles, at a cost in frame rate.'));
   if (tip) dialog.ctl(id).title = tip;
   if (!show) {
     dialog.setText(id, label, '#fff5db');
@@ -271,7 +354,8 @@ function tweakPage(page, index) {
           { kind: 'CONTROL', id, cls: 'msctls_trackbar32', style: 'TBS_HORZ', x: 490, y: y + 2, w: 158 - extra, h: 20 },
           { kind: 'RTEXT', id: id + '_VALUE', x: 654 - extra, y: y + 4, w: 66 + extra, h: 22 }
         );
-      } else controls.push(checkBox(id, 265, y, 455, 23));
+      } else if (setting.opens) controls.push({ kind: 'PUSHBUTTON', id, x: 265, y, w: 240, h: 23 });
+      else controls.push(checkBox(id, 265, y, 455, 23));
       y += 31;
     }
     y += 13;
@@ -415,9 +499,9 @@ export class Menus {
     dlg.enable('IDC_SAVE_GAME', !g.over && !g.setup.benchmark && !g.noSave && !(g.setup.net && g.setup.campaign && !g.galactic));
     const rehost = g.setup.net?.rehost;
     dlg.enable('IDC_LOAD_GAME', !g.setup.net || !!rehost);
-    if (rehost) dlg.setText('IDC_LOAD_GAME', 'Back to Game Setup');
+    if (rehost) dlg.setText('IDC_LOAD_GAME', ownText('Back to Game Setup'));
     dlg.on('IDC_SAVE_GAME', () => this.save());
-    dlg.on('IDC_LOAD_GAME', () => (rehost ? this.confirm('Bring every player back to the game setup?', () => rehost()) : this.load()));
+    dlg.on('IDC_LOAD_GAME', () => (rehost ? this.confirm(ownText('Bring every player back to the game setup?'), () => rehost()) : this.load()));
     dlg.on('IDC_INGAME_OPTIONS', () => this.options());
     dlg.on('IDC_GAME_OPTIONS_QUIT', () => this.confirm(T('TEXT_QUIT_SURE', 'Quit Current Game?'), () => this.quit()));
     dlg.on('IDC_GAME_OPTIONS_RESUME', () => this.pop());
@@ -447,9 +531,9 @@ export class Menus {
     else if (resolver) {
       const retreatDialog = (await loadDialogs())?.dialogs.get('IDD_RETREAT_DIALOG'),
         key = retreatDialog?.controls.find(c => c.id === 'IDC_AUTORESOLVE')?.text,
-        label = (key && (db.text.get(String(key).toUpperCase()) ?? key)) || 'Auto Resolve';
+        label = (key && (db.text.get(String(key).toUpperCase()) ?? key)) || ownText('Auto Resolve');
       extraButton('IDC_SWR_AUTO_RESOLVE', label, () =>
-        this.confirm('Auto resolve this battle now?', () => {
+        this.confirm(ownText('Auto resolve this battle now?'), () => {
           this.pop();
           resolver.autoResolve();
         })
@@ -521,8 +605,8 @@ export class Menus {
       startReplay(replay);
       return;
     }
-    const shown = differences.slice(0, 3).join(', ') + (differences.length > 3 ? ` and ${differences.length - 3} more` : '');
-    this.choose(`This replay was recorded with a different setup: ${shown}. It will not play back the same. Play it anyway?`, () => startReplay(replay));
+    const shown = differences.slice(0, 3).join(', ') + (differences.length > 3 ? ownText(' and {count} more', { count: differences.length - 3 }) : '');
+    this.choose(ownText('This replay was recorded with a different setup: {shown}. It will not play back the same. Play it anyway?', { shown }), () => startReplay(replay));
   }
 
   // yesLabel/noLabel: the two buttons' text; yesWithoutDialog: whether yes still happens when the dialog is missing
@@ -660,12 +744,12 @@ export class Menus {
       dlg.setText('IDC_CAPTION', command);
       dlg.setText(
         'IDC_USER_TEXT_STRING_1',
-        mouse ? 'Hold any modifiers and press a mouse button.' : 'Hold the keys for this command together.'
+        mouse ? ownText('Hold any modifiers and press a mouse button.') : ownText('Hold the keys for this command together.')
       );
-      dlg.setText('IDC_USER_TEXT_STRING_3', 'Now: ' + keyNames(current));
-      dlg.setText(LEFT, 'Set');
-      dlg.setText(ADD, 'Add');
-      dlg.setText(UNSET, 'Unset');
+      dlg.setText('IDC_USER_TEXT_STRING_3', ownText('Now: ') + keyNames(current));
+      dlg.setText(LEFT, ownText('Set'));
+      dlg.setText(ADD, ownText('Add'));
+      dlg.setText(UNSET, ownText('Unset'));
       dlg.setText(RIGHT, T('TEXT_BUTTON_CANCEL', 'Cancel'));
       dlg.enable(UNSET, current.length > 0);
       dlg.on(LEFT, () => {
@@ -736,7 +820,7 @@ export class Menus {
     ];
     const dlg = swap ? await this.swap(PAGES[page], { extra }) : await this.push(PAGES[page], { extra });
     if (!dlg) return;
-    dlg.setText(TABS[5], 'Other');
+    dlg.setText(TABS[5], ownText('Other'));
     for (const a of rows) if (a.extra) dlg.setText('IDC_STATIC_SWR_' + a.id, a.label);
     const fit = inp => {
       inp.style.fontSize = '';
@@ -760,7 +844,7 @@ export class Menus {
     };
     const mine = new Set(rows.map(editOf));
     if (own) {
-      dlg.setText('IDC_STATIC_MEDIUM', 'Game Controls');
+      dlg.setText('IDC_STATIC_MEDIUM', ownText('Game Controls'));
       for (const e of dlg.el.querySelectorAll('.dlg-txt[data-id="IDC_STATIC"], .dlg-edit')) if (!mine.has(e.dataset.id)) e.hidden = true;
     }
     for (const c of dlg.def.controls) {
@@ -913,7 +997,7 @@ export class Menus {
         });
     });
     const c = dlg.def.controls.find(x => x.id === 'IDC_SAVE_GAME_LIST');
-    const down = this.extra(dlg, 'IDC_SAVE_CANCEL_BUTTON', 'Download', c.x + c.w - 150 * dlg.kx, 38, 150 * dlg.kx, async () => {
+    const down = this.extra(dlg, 'IDC_SAVE_CANCEL_BUTTON', ownText('Download'), c.x + c.w - 150 * dlg.kx, 38, 150 * dlg.kx, async () => {
       const cur = list.selected();
       const s = cur && (await getSave(cur.key));
       if (s) downloadSave(s);
@@ -935,8 +1019,8 @@ export class Menus {
         loadSaved(row.key);
         return;
       }
-      const shown = differences.slice(0, 3).join(', ') + (differences.length > 3 ? ` and ${differences.length - 3} more` : '');
-      this.choose(`This save was made with a different setup: ${shown}. Load it anyway?`, () => loadSaved(row.key));
+      const shown = differences.slice(0, 3).join(', ') + (differences.length > 3 ? ownText(' and {count} more', { count: differences.length - 3 }) : '');
+      this.choose(ownText('This save was made with a different setup: {shown}. Load it anyway?', { shown }), () => loadSaved(row.key));
     };
     const pick = () => {
       const on = !!(list && list.selected());
@@ -962,7 +1046,7 @@ export class Menus {
         });
     });
     const c = dlg.def.controls.find(x => x.id === 'IDC_SAVE_GAME_LIST');
-    const down = this.extra(dlg, 'IDC_LOAD_CANCEL_BUTTON', 'Download', c.x + c.w - 150 * dlg.kx, 38, 150 * dlg.kx, async () => {
+    const down = this.extra(dlg, 'IDC_LOAD_CANCEL_BUTTON', ownText('Download'), c.x + c.w - 150 * dlg.kx, 38, 150 * dlg.kx, async () => {
       const cur = list.selected();
       const s = cur && (await getSave(cur.key));
       if (s) downloadSave(s);
@@ -989,7 +1073,7 @@ export class Menus {
         this.game.message(e.message, 'bad');
       }
     };
-    this.extra(dlg, 'IDC_LOAD_CANCEL_BUTTON', 'Import', c.x + c.w - 310 * dlg.kx, 38, 150 * dlg.kx, () => file.click());
+    this.extra(dlg, 'IDC_LOAD_CANCEL_BUTTON', ownText('Import'), c.x + c.w - 310 * dlg.kx, 38, 150 * dlg.kx, () => file.click());
     await refresh();
   }
 
@@ -1008,10 +1092,10 @@ export class Menus {
       adjust: c => (c.id === 'IDC_OK_IN_GAME' ? { ...c, y: ok.y + step * added.length } : null)
     });
     if (!dlg) return;
-    dlg.setText('IDC_IN_GAME_OPTIONS_TWEAKS', 'Tweaks');
+    dlg.setText('IDC_IN_GAME_OPTIONS_TWEAKS', ownText('Tweaks'));
     dlg.on('IDC_IN_GAME_OPTIONS_TWEAKS', () => this.tweaks());
     if (dlg.ctl('IDC_IN_GAME_OPTIONS_GC_SETTINGS')) {
-      dlg.setText('IDC_IN_GAME_OPTIONS_GC_SETTINGS', 'GC Settings');
+      dlg.setText('IDC_IN_GAME_OPTIONS_GC_SETTINGS', ownText('GC Settings'));
       dlg.on('IDC_IN_GAME_OPTIONS_GC_SETTINGS', () => this.gcSettings());
     }
     dlg.on('IDC_IN_GAME_OPTIONS_AUDIO', () => this.audio());
@@ -1062,7 +1146,7 @@ export class Menus {
               : { ...c, x: c.x + shift }
     });
     if (!dlg) return;
-    if (title) dlg.setText(title.id, 'GC Settings');
+    if (title) dlg.setText(title.id, ownText('GC Settings'));
     // everything else the dialog carries (the stock option buttons, or a mod's extras) stays out of the way
     for (const c of def?.controls || []) if (c !== title && c.id !== 'IDC_OK_IN_GAME' && c.kind !== 'GROUPBOX' && !/^IDC_STATIC$/.test(c.id)) dlg.show(c.id, false);
     const mayChange = !g.net || !!g.net.host;
@@ -1086,12 +1170,140 @@ export class Menus {
       enabled: mayChange
     });
     const tip = mayChange
-      ? "Most units each side may field in this campaign's battles. Default keeps the game's own limits."
-      : 'Only the host can change these.';
+      ? ownText("Most units each side may field in this campaign's battles. Default keeps the game's own limits.")
+      : ownText('Only the host can change these.');
     for (const id of ids) for (const part of [id + '_TEXT', id]) dlg.ctl(part) && (dlg.ctl(part).title = tip);
     dlg.on('IDC_OK_IN_GAME', () => {
       if (mayChange) send();
       this.pop();
+    });
+  }
+
+  async padButtons() {
+    const width = 765,
+      columns = [26, 190, 376, 556],
+      rows = [PAD_COLUMNS, ...PAD_ROWS],
+      extra = [];
+    rows.forEach((row, index) => {
+      row.forEach((_, column) => {
+        const next = columns[column + 1] ?? width - 20;
+        extra.push({ kind: 'LTEXT', id: `IDC_PAD_${index}_${column}`, x: columns[column], y: 52 + index * 21 + (index ? 5 : 0), w: next - columns[column] - 6, h: 20 });
+      });
+    });
+    const dialog = await this.push('IDD_IN_GAME_OPTIONS_DIALOG', {
+      size: { w: width, h: 458 },
+      extra,
+      adjust: control => {
+        if (control.id === 'IDC_OK_IN_GAME') return { ...control, x: (width - control.w) / 2, y: 407 };
+        if (control.id === 'IDC_STATIC_IN_GAME_OPTIONS') return { ...control, kind: 'CTEXT', x: 24, w: width - 48 };
+      }
+    });
+    if (!dialog) return;
+    dialog.setText('IDC_STATIC_IN_GAME_OPTIONS', ownText('Controller'));
+    rows.forEach((row, index) => row.forEach((text, column) => dialog.setText(`IDC_PAD_${index}_${column}`, text)));
+    for (const option of ['AUDIO', 'VIDEO', 'NETWORK', 'KEYBOARD', 'GAMEPLAY']) dialog.show('IDC_IN_GAME_OPTIONS_' + option, false);
+    dialog.on('IDC_OK_IN_GAME', () => this.pop());
+  }
+
+  // Which axis or button of the player's flight stick, throttle and pedals does what. A click on a row waits for the
+  // control to be moved.
+  async flightStick() {
+    const rows = [
+      ...FLIGHT_AXES.map(([action, label]) => ({ kind: 'axes', action, label })),
+      ...FLIGHT_STICK_BUTTONS.map(action => ({ kind: 'buttons', action, label: action === 'Wing_Switch' ? ownText('Wingmen: cover / attack') : FLIGHT_ACTIONS[action][1] }))
+    ];
+    const perColumn = Math.ceil(rows.length / 2),
+      rowHeight = 24;
+    rows.forEach((row, index) => {
+      row.id = 'IDC_FLIGHT_' + row.action;
+      row.x = index < perColumn ? 26 : 392;
+      row.y = 78 + (index % perColumn) * rowHeight;
+    });
+    const width = 765,
+      extra = [{ kind: 'CTEXT', id: 'IDC_FLIGHT_FOUND', x: 26, y: 50, w: 713, h: 20 }];
+    for (const { id, x, y, kind } of rows) {
+      const isAxis = kind === 'axes';
+      extra.push({ kind: 'LTEXT', id: id + '_LABEL', x, y: y + 3, w: isAxis ? 118 : 208, h: 20 }, { kind: 'PUSHBUTTON', id, x: x + (isAxis ? 120 : 210), y, w: isAxis ? 112 : 137, h: 21 });
+      if (isAxis) extra.push({ kind: 'PUSHBUTTON', id: id + '_INVERT', x: x + 235, y, w: 112, h: 21 });
+    }
+    extra.push({ kind: 'PUSHBUTTON', id: 'IDC_FLIGHT_RESET', x: 26, y: 407, w: 150, h: 24 });
+    const dialog = await this.push('IDD_IN_GAME_OPTIONS_DIALOG', {
+      size: { w: width, h: 458 },
+      extra,
+      adjust: control => {
+        if (control.id === 'IDC_OK_IN_GAME') return { ...control, x: (width - control.w) / 2, y: 407 };
+        if (control.id === 'IDC_STATIC_IN_GAME_OPTIONS') return { ...control, kind: 'CTEXT', x: 24, w: width - 48 };
+      }
+    });
+    if (!dialog) return;
+    dialog.setText('IDC_STATIC_IN_GAME_OPTIONS', ownText('Flight Stick'));
+    for (const option of ['AUDIO', 'VIDEO', 'NETWORK', 'KEYBOARD', 'GAMEPLAY']) dialog.show('IDC_IN_GAME_OPTIONS_' + option, false);
+    const show = () => {
+      const layout = flightLayout(),
+        found = flightDeviceNames().map((name, index) => `${index + 1}: ${name}`);
+      dialog.setText('IDC_FLIGHT_FOUND', found.length ? ownText('Connected: ') + found.join(', ') : ownText('No flight stick seen yet. Connect it and press one of its buttons.'));
+      for (const { id, kind, action, label } of rows) {
+        const control = layout[kind][action];
+        dialog.setText(id + '_LABEL', label);
+        dialog.setText(id, controlName(control, true));
+        dialog.ctl(id).title = controlName(control);
+        if (kind === 'axes') dialog.setText(id + '_INVERT', control?.isInverted ? ownText('Inverted') : ownText('Normal'));
+      }
+    };
+    for (const { id, kind, action, label } of rows) {
+      dialog.on(id, async () => {
+        const control = await this.listenFlightControl(kind, label);
+        if (control === undefined) return;
+        assignControl(kind, action, control);
+        show();
+      });
+      if (kind === 'axes')
+        dialog.on(id + '_INVERT', () => {
+          invertAxis(action);
+          show();
+        });
+    }
+    dialog.setText('IDC_FLIGHT_RESET', ownText('Usual Layout'));
+    dialog.on('IDC_FLIGHT_RESET', () => {
+      resetFlightLayout();
+      show();
+    });
+    dialog.on('IDC_OK_IN_GAME', () => this.pop());
+    show();
+    addEventListener('gamepadconnected', show);
+    addEventListener('gamepaddisconnected', show);
+    const { close } = dialog;
+    dialog.close = (...details) => {
+      removeEventListener('gamepadconnected', show);
+      removeEventListener('gamepaddisconnected', show);
+      return close.apply(dialog, details);
+    };
+  }
+
+  // The control the player moves, null to unset it, or undefined when nothing changes.
+  async listenFlightControl(kind, label) {
+    const dialog = await this.push('IDD_DIALOG_BOX_QUIT_CONFIRM');
+    if (!dialog) return undefined;
+    return new Promise(resolve => {
+      let stop = null;
+      const finish = control => {
+        stop();
+        if (this.stack[this.stack.length - 1] === dialog) this.pop();
+        resolve(control);
+      };
+      dialog.setText('IDC_CAPTION', label);
+      dialog.setText('IDC_USER_TEXT_STRING_1', kind === 'axes' ? ownText('Move the stick, lever or pedal all the way.') : ownText('Press the button or push the hat.'));
+      for (const id of ['IDC_USER_TEXT_STRING_2', 'IDC_USER_TEXT_STRING_3']) dialog.show(id, false);
+      dialog.setText('IDC_DIALOG_BOX_BUTTON_LEFT', ownText('Unset'));
+      dialog.setText('IDC_DIALOG_BOX_BUTTON_RIGHT', T('TEXT_BUTTON_CANCEL', 'Cancel'));
+      stop = listenForControl(kind, finish);
+      dialog.on('IDC_DIALOG_BOX_BUTTON_LEFT', () => finish(null));
+      dialog.on('IDC_DIALOG_BOX_BUTTON_RIGHT', () => finish(undefined));
+      const { close } = dialog;
+      dialog.close = (...details) => {
+        stop();
+        return close.apply(dialog, details);
+      };
     });
   }
 
@@ -1109,7 +1321,7 @@ export class Menus {
       }
       list.push({ id: page.button, y, h: 23 });
       extra.push({ kind: 'PUSHBUTTON', id: page.button, x: 26, y, w: 200, h: 23 }, ...page.controls, scrollBar(page.scroll, 722, 58, 330));
-      y += 30;
+      y += 28;
     }
     extra.push(scrollBar('IDC_TWEAK_SCROLL_LIST', 229, 54, 339));
     const width = 765;
@@ -1122,7 +1334,7 @@ export class Menus {
       }
     });
     if (!dialog) return;
-    dialog.setText('IDC_STATIC_IN_GAME_OPTIONS', 'Tweaks');
+    dialog.setText('IDC_STATIC_IN_GAME_OPTIONS', ownText('Tweaks'));
     for (const option of ['AUDIO', 'VIDEO', 'NETWORK', 'KEYBOARD', 'GAMEPLAY']) dialog.show('IDC_IN_GAME_OPTIONS_' + option, false);
     dialog.ctl('IDC_TWEAK_PANEL').style.backgroundColor = 'rgba(0, 0, 0, 0.44)';
     const highlight = '#ffda66';
@@ -1152,7 +1364,12 @@ export class Menus {
         button.click();
       });
       dialog.on(page.button, () => select(page));
-      for (const setting of page.settings) bindTweak(dialog, setting, this.game?.modeDisplay?.values);
+      for (const setting of page.settings) {
+        bindTweak(dialog, setting, this.game?.modeDisplay?.values);
+        if (!setting.opens) continue;
+        dialog.setText(setting.id, setting.label);
+        dialog.on(setting.id, () => this[setting.opens]());
+      }
       page.scrolls = scrollRows(dialog, page.scroll, page.controls, tweakPanel, () => current === page);
     }
     select(pages.find(page => page.name === first) || pages[0]);
@@ -1181,8 +1398,8 @@ export class Menus {
     const technology = dlg.combo(
       'IDC_AUDIO_3D_TECHNOLOGY_COMBOBOX',
       [
-        { value: 'headphones', label: 'Headphones (3D)' },
-        { value: 'speakers', label: 'Speakers' }
+        { value: 'headphones', label: ownText('Headphones (3D)') },
+        { value: 'speakers', label: ownText('Speakers') }
       ],
       A.headphones ? 'headphones' : 'speakers',
       value => A.setHeadphones(value === 'headphones')
@@ -1238,15 +1455,15 @@ export class Menus {
       wasCapture = fullscreenCapture(),
       wasRawInput = rawMouseInput(),
       wasHardware = hardwareMouse();
-    dlg.setText('IDC_RAW_MOUSE_INPUT', 'Raw Mouse Input');
+    dlg.setText('IDC_RAW_MOUSE_INPUT', ownText('Raw Mouse Input'));
     const rawInputBox = dlg.ctl('IDC_RAW_MOUSE_INPUT');
-    if (rawInputBox) rawInputBox.title = 'Use mouse movement without system acceleration in all modes, including direct control, where supported. Applies on the next mouse capture.';
-    dlg.setText('IDC_FULLSCREEN_MOUSE_CAPTURE', 'Capture the mouse');
+    if (rawInputBox) rawInputBox.title = ownText('Use mouse movement without system acceleration in all modes, including direct control, where supported. Applies on the next mouse capture.');
+    dlg.setText('IDC_FULLSCREEN_MOUSE_CAPTURE', ownText('Capture the mouse'));
     const captureBox = dlg.ctl('IDC_FULLSCREEN_MOUSE_CAPTURE');
     if (captureBox) captureBox.title = FULLSCREEN_MOUSE_TIP;
     const hardwareBox = dlg.ctl('IDC_HARDWARE_MOUSE');
     if (hardwareBox) hardwareBox.title = HARDWARE_MOUSE_TIP;
-    dlg.setText('IDC_VSYNC_ENABLED', 'Limit frame rate to 60 fps');
+    dlg.setText('IDC_VSYNC_ENABLED', ownText('Limit frame rate to 60 fps'));
     const capBox = dlg.ctl('IDC_VSYNC_ENABLED');
     if (capBox) capBox.title = FRAME_CAP_TIP;
     const apply = () => {
@@ -1358,7 +1575,7 @@ export class Menus {
 
   // The desktop app's VSync box: saved at once, used from the next start of the app, which it offers to do now.
   appVsyncBox(dlg, vsync) {
-    const label = saved => (saved === vsync.running ? 'VSync' : 'VSync (after a restart)');
+    const label = saved => (saved === vsync.running ? 'VSync' : ownText('VSync (after a restart)'));
     dlg.setText('IDC_APP_VSYNC', label(vsync.vsync));
     const box = dlg.ctl('IDC_APP_VSYNC');
     if (box) box.title = APP_VSYNC_TIP;
@@ -1369,9 +1586,9 @@ export class Menus {
       dlg.setText('IDC_APP_VSYNC', label(saved.vsync));
       if (saved.vsync === saved.running) return;
       this.choose(
-        'VSync changes when the app restarts. Restart now? A battle or galaxy in progress ends without being saved.',
+        ownText('VSync changes when the app restarts. Restart now? A battle or galaxy in progress ends without being saved.'),
         restartApp,
-        { yesLabel: 'Restart now', noLabel: 'Later', yesWithoutDialog: false }
+        { yesLabel: ownText('Restart now'), noLabel: ownText('Later'), yesWithoutDialog: false }
       );
     });
   }
@@ -1401,7 +1618,7 @@ export class Menus {
         : undefined
     );
     if (!dlg) return;
-    if (gap) dlg.setText('IDC_SHADOW_RANGE', 'Shadow Distance');
+    if (gap) dlg.setText('IDC_SHADOW_RANGE', ownText('Shadow Distance'));
     const was = { ...gfx };
     const apply = () => {
       storeGfx();
@@ -1431,11 +1648,11 @@ export class Menus {
       };
       return c;
     };
-    const flare = extra('IDC_LENS_FLARE', 'Lens Flare', null, below, () => {
+    const flare = extra('IDC_LENS_FLARE', ownText('Lens Flare'), null, below, () => {
       gfx.flare = !gfx.flare;
       apply();
     });
-    const soft = extra('IDC_SOFT_PARTICLES', 'Soft Particles', detect ? detect.x : null, moved(shadowsBox.y), () => {
+    const soft = extra('IDC_SOFT_PARTICLES', ownText('Soft Particles'), detect ? detect.x : null, moved(shadowsBox.y), () => {
       gfx.soft = gfx.soft === false;
       apply();
     });
@@ -1529,10 +1746,10 @@ export class Menus {
           : undefined
       );
     if (!dlg) return;
-    dlg.setText('IDC_EDGE_PAN', 'Pan the camera at the screen edges');
+    dlg.setText('IDC_EDGE_PAN', ownText('Pan the camera at the screen edges'));
     const edgeBox = dlg.ctl('IDC_EDGE_PAN');
     if (edgeBox) edgeBox.title = EDGE_PAN_TIP;
-    dlg.setText('IDC_GALACTIC_ZOOM_SPEED', 'Galactic Zoom Speed');
+    dlg.setText('IDC_GALACTIC_ZOOM_SPEED', ownText('Galactic Zoom Speed'));
     let simplified = false;
     try {
       simplified = localStorage.getItem('swr-simplified-faction-colors') === '1';

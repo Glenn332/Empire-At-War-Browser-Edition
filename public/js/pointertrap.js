@@ -36,7 +36,8 @@ const trap = {
   buttons: 0,
   cursorEl: null,
   look: null,
-  cursorFor: null
+  cursorFor: null,
+  driven: false
 };
 export default trap;
 
@@ -254,6 +255,34 @@ function locked(now) {
   }
 }
 
+// A controller moves the drawn pointer itself, without the browser's pointer lock. The real mouse takes over again as
+// soon as it moves.
+export function drivePointer(on) {
+  if (on === trap.driven) return;
+  trap.driven = on;
+  if (on) locked(true);
+  else if (document.pointerLockElement !== document.documentElement) locked(false);
+  dispatchEvent(new Event('swr-pointer-driven'));
+}
+
+const DRIVEN_EVENT = {
+  button: 0,
+  buttons: 0,
+  movementX: 0,
+  movementY: 0,
+  detail: 1,
+  deltaX: 0,
+  deltaY: 0,
+  deltaZ: 0,
+  deltaMode: 0,
+  cancelable: false,
+  stopImmediatePropagation() {},
+  preventDefault() {}
+};
+export function drivenEvent(type, props) {
+  if (trap.driven) handle({ ...DRIVEN_EVENT, type, target: document.documentElement, ...props });
+}
+
 trap.test = {
   lock: on => locked(!!on),
   event: (type, props = {}) =>
@@ -277,7 +306,14 @@ trap.test = {
 };
 
 function real(e) {
-  if (e.isTrusted && e.pointerType !== 'touch') handle(e);
+  if (!e.isTrusted) return;
+  if (e.pointerType === 'touch') {
+    // a finger beside the controller on the screen puts the drawn pointer away
+    if (e.type === 'pointerdown' && !e.target.closest?.('.vpad')) drivePointer(false);
+    return;
+  }
+  if (trap.driven && (e.type === 'pointerdown' || (e.type === 'pointermove' && (e.movementX || e.movementY)))) drivePointer(false);
+  handle(e);
 }
 
 function handle(e) {
@@ -410,6 +446,7 @@ function move(x, y, mx, my, e) {
   trap.y = Math.max(0, Math.min(innerHeight - 1, y));
   const to = document.elementFromPoint(trap.x, trap.y) || document.documentElement;
   if (to.tagName === 'IFRAME') {
+    drivePointer(false);
     document.exitPointerLock();
     return;
   }
@@ -611,7 +648,7 @@ if (typeof document !== 'undefined') {
     }
   });
 
-  document.addEventListener('pointerlockchange', () => locked(document.pointerLockElement === document.documentElement));
+  document.addEventListener('pointerlockchange', () => locked(trap.driven || document.pointerLockElement === document.documentElement));
 
   addEventListener(
     'keydown',

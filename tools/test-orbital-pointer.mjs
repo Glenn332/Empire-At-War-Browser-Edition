@@ -34,7 +34,7 @@ const land = Object.assign(Object.create(Shooter.prototype), {
 const element = { classList: { add() {}, remove() {}, toggle() {} } };
 const space = Object.assign(Object.create(SpaceShooter.prototype), {
   state: 'fly', me: {}, game: {}, resume: element, deploy: element, card: element,
-  mouse: { dx: 0, dy: 0 }, pad: {}, freeHome() {}, release() { this.me = null; },
+  mouse: { dx: 0, dy: 0 }, pad: {}, flightStick: {}, freeHome() {}, release() { this.me = null; },
   r: { rig: { dist: 0 }, camera: { updateProjectionMatrix() {} } }, setNear() {}, refreshList() {}
 });
 const link = Object.assign(Object.create(OrbitLink.prototype), {
