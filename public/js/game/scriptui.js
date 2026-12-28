@@ -18,6 +18,9 @@ const pair = s =>
 const css = s => (s ? `url("${s}")` : 'none');
 
 const LOCAL_KEYS = new Set(['B_OPTION_G', 'B_DROID_HELP', 'B_STORY_ARC_G']);
+// The two answers of the hack window, which mods also open from their scripts as an event pop-up. Either one closes it.
+const POPUP_SHELL = 'hack_shell';
+const POPUP_ANSWERS = new Set(['HACK_CLOSE', 'HACK_HACK']);
 // The galaxy map's four display filters and the command bar's space and planet tabs; a mod's further B_FILTERS buttons are plain story buttons
 const VIEW_KEYS = /^(B_FILTERS[0-3]|B_SPACE_TAB|B_PLANET_TAB)$/;
 function boneButton(matrix, bone, component, icon) {
@@ -349,6 +352,17 @@ export class ScriptUI {
     this.game.campaignEvents?.add('press', [key, forced], audience);
   }
 
+  // Closes the event pop-up on this screen once it is answered (the hack window of a super weapon closes itself).
+  closeAnsweredPopup(key) {
+    if (POPUP_ANSWERS.has(key) && !this.game.hackPanel?.open) this.visibility(POPUP_SHELL, false);
+  }
+
+  // The pop-up asks a side, and its script takes one answer: the first player to give it closes the window for everyone
+  // on that side.
+  relayPopupAnswer(key, faction) {
+    if (POPUP_ANSWERS.has(key)) this.game.campaignEvents?.add('control', ['visibility', POPUP_SHELL, false], { faction });
+  }
+
   // A press the host sent to this screen: it shows here, its effects on the game already ran on the host.
   showPress(key, forced) {
     if (!this.comps.has(key)) return;
@@ -426,6 +440,7 @@ export class ScriptUI {
     if (this.game.net && !forced && !net && !LOCAL_KEYS.has(key)) {
       this.game.audio?.play(c.val('Click_SFX') || 'GUI_Button_Press_2_SFX');
       this.game.order({ c: 'ui', name: key });
+      this.closeAnsweredPopup(key);
       // The click takes effect a few turns later on every machine; light the button now so it reads as pressed.
       if (!yes(c.val('Tab'))) {
         s.selected = true;
@@ -445,7 +460,10 @@ export class ScriptUI {
     // hearing the press would run the handler a second time and undo what it had just set.
     const clicker = this.game.uiPid,
       storySide = forced && clicker === undefined ? this.game.story?.sideContext || this.game.story?.current?.side : undefined;
-    if (net || forced) this.relayPress(key, forced, { pid: clicker, faction: storySide });
+    if (net || forced) {
+      this.relayPress(key, forced, { pid: clicker, faction: storySide });
+      this.relayPopupAnswer(key, this.game.setup?.players?.[clicker]?.faction ?? storySide);
+    }
     if ((net || forced) && this.game.uiPid !== undefined && this.game.sameSide?.(this.game.uiPid) === false) {
       if (!forced) this.game.story?.clickGUI(key);
       return true;
@@ -474,7 +492,7 @@ export class ScriptUI {
     if (!theirs && !this.game.net) this.game.pendingBattle?.click(key);
     if (!net && key === 'ATTACK_BUTTON' && this.game.pauseShellOpen) this.game.setUserPaused(false);
     if (key === 'B_DROID_HELP' && !net) this.game.galacticLog?.toggle();
-    if ((key === 'HACK_CLOSE' || key === 'HACK_HACK') && !this.game.hackPanel?.open) this.visibility('hack_shell', false);
+    this.closeAnsweredPopup(key);
     if (key === 'B_STORY_ARC_G' && !net) {
       this.game.storyButtonFlash?.(false);
       if (this.game.storyDialog?.opened) this.game.storyDialog.close();
