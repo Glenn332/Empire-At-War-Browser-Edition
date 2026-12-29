@@ -164,7 +164,10 @@ export class TacticalStream {
     this.sequence = through;
     lock.tick = common.tick;
     if (!lock.applyPause) return;
-    lock.game.speed = common.speed;
+    if (lock.game.speed !== common.speed) {
+      lock.game.speed = common.speed;
+      lock.network?.paceChanged?.();
+    }
     if (!!lock.game.userPaused !== common.paused) lock.applyPause(common.paused);
   }
 

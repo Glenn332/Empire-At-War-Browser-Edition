@@ -5,8 +5,9 @@ import { acceptsOrder } from './netorders.js';
 import { execute } from './commands.js';
 import { simRandomState, simRandomDraws } from './simrandom.js';
 import { unitHash, unitDetail, compareReports, galaxyDetail, compareGalaxyReports } from './desyncreport.js';
-import { HotJoin, leaveWithBattle } from './hotjoin.js';
+import { HotJoin, leaveWithBattle, closedText } from './hotjoin.js';
 import { rateGate, CHAT_BURST, CHAT_RATE } from '../net.js';
+import { askAsAdmin } from '../serverconsole.js';
 
 export const TURN = 3;
 export const CHAT_MAX = 160;
@@ -183,7 +184,7 @@ export class Lockstep {
     this.offLeave = this.session.on('leave', peer => this.dropped(peer));
     this.offClosed = this.session.on('closed', why => {
       if (!this.game.over)
-        this.game.message(why === 'host left' ? 'The host has left the game.' : 'The connection to the game was lost.', 'bad');
+        this.game.message(closedText(this.session, why), 'bad');
       this.lost = true;
     });
     for (let n = 0; n < DELAY; n++) this.turns.set(n, []);
@@ -627,6 +628,7 @@ export class Lockstep {
 
   togglePause() {
     if (!this.host) {
+      if (askAsAdmin(this.game.paused ? 'resume' : 'pause')) return;
       this.game.message('Only the host can pause the game.', 'bad');
       return;
     }
@@ -641,6 +643,7 @@ export class Lockstep {
   }
   setSpeed(s) {
     if (!this.host && !this.game.anyoneSetsSpeed) {
+      if (askAsAdmin(`speed ${s}`)) return;
       this.game.message('Only the host can change the game speed.', 'bad');
       return;
     }

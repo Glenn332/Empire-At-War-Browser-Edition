@@ -29,6 +29,8 @@ the file count from the folder the file is in.
 | `game` | `space`, `land`, `control`, `campaign`, `battlefront-space`, `battlefront-land`, `battlefront-planetary` or `planetary` |
 | `maps` | map files, or campaign names, played in turn. A part of a name is enough. A name that is not there lists what is |
 | `name`, `password`, `welcome` | what the room is called, what gets a player in, and a line said to everyone who joins |
+| `adminPassword` | makes the players who know it admins of the server (see below). At least 8 characters, without spaces |
+| `adminAddress` | the IP address, or a list of them, admins may log in from. Any if left out |
 | `slots` | the seats: `"open"`, `"easy"`, `"medium"`, `"hard"`, or `{ "kind": "open", "team": 1, "faction": "Empire" }`. One open seat for each player of the map if left out |
 | `teamFactions` | the faction of each team |
 | `settings` | the options of the room, such as `credits`, `popCap`, `fog`, `cheats`, `tech`, `maxTech`, `autoResolve` |
@@ -36,8 +38,10 @@ the file count from the folder the file is in.
 | `hotJoin` | players may join a game that is running (true) |
 | `listed` | shown in the game list (true) |
 | `resultsSeconds` | how long the results stay before the room opens again (20) |
-| `emptyMinutes` | how long a game nobody is in goes on (5) |
-| `autosaveMinutes`, `autosaveKeep` | how often a campaign is saved and how many saves are kept (10, 3) |
+| `emptyMinutes` | how long a campaign, or a battle with `hotJoin` off, goes on with nobody in it (5) |
+| `shutDownWhenEmpty` | stop the server once everyone has left a campaign for `emptyMinutes` (false) |
+| `autosaveMinutes` | a campaign is saved this often, in minutes (10). 0 for no autosaves |
+| `autosaveKeep` | how many autosaves are kept. A new one takes the place of the oldest (3) |
 | `resume` | go on with the campaign that was running when the server starts again (true) |
 | `directLinks` | players may connect to the server directly instead of through the lobby (true) |
 | `port` | the UDP port for direct links, shared by all players. Any free one if left out |
@@ -56,6 +60,47 @@ the file count from the folder the file is in.
 - The game runs in a process of its own. After a crash it starts again by itself. The lobby holds the old room for about
   45 seconds, so that long is the wait. A campaign goes on from its last autosave.
 
+## When everyone has left
+
+- A battle with `hotJoin` on goes on: the computer plays every side until somebody joins, or until the battle is decided.
+  The next map follows. A battle with `hotJoin` off ends after `emptyMinutes`.
+- A campaign is saved as the last player leaves. Unless somebody comes back within `emptyMinutes` it ends there: with
+  `shutDownWhenEmpty` the server stops, and without it the room opens again to go on from that save. With `resume` on, a
+  server you start again goes on from it too.
+- A player who is connected counts as there, also while they do nothing.
+- Battles are not saved, only campaigns. A battle fought in a campaign is not in its saves: the campaign goes on from
+  before it.
+
+## Admins
+
+Set `adminPassword`, join the server as a player and open the console with `` ` ``:
+
+```
+admin login <password>
+admin help
+```
+
+| Command | |
+|---|---|
+| `admin players` | who is connected, with their numbers and addresses |
+| `admin pause`, `admin resume`, `admin speed 2` | holds the game, lets it go on, sets how fast it runs |
+| `admin kick <number or name>` | sends a player away. They may come back |
+| `admin ban <number or name>`, `admin bans`, `admin unban <number>` | keeps a player out for good, lists who is, and lets one in again |
+| `admin say <text>` | tells everyone something |
+| `admin end` | ends the battle: everyone goes back to the room, with the next map |
+| `admin save` | saves the campaign now |
+| `admin shutdown` | saves the campaign and stops the server |
+| `admin logout` | gives up being an admin |
+
+- In battles and on the galaxy map the game's own pause and speed controls work for an admin too.
+- The password is always needed. `adminAddress` only narrows down where it is taken from, and needs `directLinks`: the
+  server does not see the address of a player who comes in through the lobby. For a player on your own network that is
+  their address there.
+- The password itself is never sent. After a few wrong ones a player has to wait.
+- Being an admin ends when the player leaves. When the last one does, the game goes on at its normal speed.
+- A ban holds for everyone at that address, and is kept in `dataFolder`. A lobby service from before bans does not tell
+  players apart: with one, a ban only works on players who connect directly.
+
 ## Good to know
 
 - Players must have the same version, game data and mods as the server. A server from the source calls its version `dev`.
@@ -65,7 +110,7 @@ the file count from the folder the file is in.
 - Behind a router or a firewall, set `port` and let that UDP port through. Every server on the machine needs its own.
 - Direct links use the optional package `node-datachannel`. Where it is not installed the server goes on without them.
 - The lobby lists only a few games for one address.
-- Nobody can pause a game or change its speed: those are the host's.
+- Only an admin can pause a game or change its speed.
 - A campaign that goes on from a save cannot be joined while it runs.
 - One server is one room. Start another with its own `dataFolder` for more. Expect 1 to 2 GB of memory each, and more
   with large mods.
@@ -81,6 +126,7 @@ the file count from the folder the file is in.
 | `frames.mjs`, `realm.mjs` | the windows a game opens (a campaign and its battles, the two fronts of a planet), each with globals and modules of its own |
 | `runtime.mjs`, `standins.mjs`, `headlesshost.mjs` | what the game expects of a page, a screen and speakers |
 | `directlinks.mjs` | direct links to the players |
+| `admins.mjs`, `bans.mjs`, `gameclock.mjs` | what admins may do, who is kept out, and the pause and speed of the running game |
 | `gamefiles.mjs`, `threads.mjs`, `workerthread.mjs`, `libraries.mjs` | the game's files, its worker threads and its libraries in Node |
 
 The rules are the game's own: the classes in `public/js/game/` run here as they do in a page, and what a room starts is put

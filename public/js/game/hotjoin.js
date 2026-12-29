@@ -125,7 +125,7 @@ export class HotJoin {
   hello(from, m) {
     if (this.browsing.has(from)) return this.showSlots(from);
     if (!this.open) return this.refuse(from, 'The battle is over.');
-    const refusal = helloRefusal(m, this.data, this.version);
+    const refusal = helloRefusal(m, this.data, this.version) || this.session.barred?.(from);
     if (refusal) return this.refuse(from, refusal);
     if (!this.session.passwordAccepted(from, m)) return;
     if (!this.seats.some(s => s.peer === null)) return this.refuse(from, 'The game is full.');
@@ -221,6 +221,12 @@ export class HotJoin {
     this.session.close();
   }
 }
+
+// What a player reads when the game ends under them: why they were sent away, or that the host is gone.
+export const closedText = (session, why) =>
+  session.raw?.sentAway ||
+  session.sentAway ||
+  (why === 'host left' ? 'The host has left the game.' : 'The connection to the game was lost.');
 
 // A player in a hot-join game leaves the game (and frees their seat) when they leave the battle; a battle put back on
 // the host's (session.relaunching) hands the watch to the battle that replaces it.

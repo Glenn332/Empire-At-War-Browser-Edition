@@ -59,6 +59,7 @@ import { loadGameFonts } from './fonts.js';
 import { diag } from './diag.js';
 import './aidebug.js';
 import './cheatconsole.js';
+import './admincommand.js';
 import { BenchOverlay } from './benchoverlay.js';
 import { texturesReady, eachTextureReady, loadTexture, textureBytes, dxtSupported, releaseKeptPictures } from './dds.js';
 import { loadParticles } from './particles.js';

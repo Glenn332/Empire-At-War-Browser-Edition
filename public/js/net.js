@@ -348,6 +348,9 @@ export class NetSession extends Emitter {
     return !!this.#access;
   }
 
+  // the reason a host does not let this peer in whatever they answer, set by a dedicated server
+  barred = null;
+
   passwordAccepted(peer, message) {
     if (!this.#access || this.admitted.has(peer)) return true;
     if ((this.tries.get(peer) || 0) >= PASSWORD_TRIES) return false;
@@ -474,12 +477,15 @@ export class NetSession extends Emitter {
     }
     this.closing = true;
     this.transfers.clear();
-    this.emit('closed', 'host left');
+    this.emit('closed', this.sentAway || 'host left');
   }
 
   control(msg) {
     if (msg.t === 'join' && this.host) {
-      this.links.set(msg.id, new Link(this, msg.id, !this.gated));
+      const link = new Link(this, msg.id, !this.gated);
+      // the lobby's mark for the player's address: the same one for whoever comes from there again
+      if (typeof msg.mark === 'string') link.mark = msg.mark;
+      this.links.set(msg.id, link);
       if (this.gated)
         this.waits.set(
           msg.id,
@@ -548,6 +554,7 @@ export class NetSession extends Emitter {
       msg = parse(got.s.join(''));
       if (msg === undefined) return;
     }
+    if (!this.host && msg?.k === 'kicked') this.sentAway = String(msg.why || 'The host removed you from the game.').slice(0, 200);
     this.emit('message', from, msg, wireLength);
   }
 
@@ -566,7 +573,7 @@ export class NetSession extends Emitter {
     if (this.host) this.emit('leave', peer);
     else if (!this.closing) {
       this.closing = true;
-      this.emit('closed', 'host left');
+      this.emit('closed', this.sentAway || 'host left');
     }
   }
 
@@ -622,8 +629,9 @@ export class NetSession extends Emitter {
     if (this.connected && this.ws?.readyState === 1) this.ws.send(JSON.stringify({ t: 'meta', meta }));
   }
 
-  kick(peer) {
-    this.send(peer, { k: 'kicked' });
+  // why: said to the player, in place of the host having sent them away
+  kick(peer, why) {
+    this.send(peer, { k: 'kicked', ...(why ? { why } : {}) });
     setTimeout(() => {
       this.lost(peer);
       this.out({ t: 'kick', id: peer });

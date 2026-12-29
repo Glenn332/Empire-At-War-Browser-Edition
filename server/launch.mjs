@@ -22,7 +22,9 @@ function keepTime(game) {
     const now = performance.now(),
       real = Math.min(LONGEST_FRAME, (now - last) / 1000);
     last = now;
-    game.unseenFrame(real);
+    // (a frame catches up on a few steps at most: at a higher speed the time is taken in smaller parts)
+    const parts = Math.max(1, Math.ceil(game.speed));
+    for (let part = 0; part < parts; part++) game.unseenFrame(real / parts);
   }, FRAME_MS);
 }
 

@@ -7005,19 +7005,27 @@ export class Shooter {
     let at = now;
     // stamped with the sender's clock: even spacing whatever the network did, and late or reordered samples dropped
     if (Number.isFinite(m.t)) {
-      const gap = now - m.t;
+      // (that clock runs in real time, the battle at its own speed)
+      const pace = this.game.speed || 1,
+        sent = m.t * pace,
+        gap = now - sent;
+      if (R.pace !== pace) {
+        R.pace = pace;
+        R.off = R.offAt = R.late = undefined;
+        R.s.length = 0;
+      }
       const since = R.offAt === undefined ? 0 : Math.max(0, now - R.offAt);
       R.off = R.off === undefined ? gap : Math.min(gap, R.off + since * REMOTE.drift);
       R.offAt = now;
       const fade = Math.max(0, 1 - since * REMOTE.forget),
         last = R.s.length ? R.s[R.s.length - 1].sent : undefined;
       R.late = Math.max(gap - R.off, (R.late || 0) * fade);
-      R.spacing = Math.max(last !== undefined ? m.t - last : 0, (R.spacing || 0) * fade);
+      R.spacing = Math.max(last !== undefined ? sent - last : 0, (R.spacing || 0) * fade);
       R.delay = Math.min(REMOTE.most, Math.max(REMOTE.delay, R.late + R.spacing + REMOTE.margin));
-      at = m.t + R.off;
+      at = sent + R.off;
       if (R.s.length && at <= R.s[R.s.length - 1].t) return;
     }
-    R.s.push({ t: at, sent: Number.isFinite(m.t) ? m.t : undefined, x: m.x, y: m.y, z: m.z, h: m.h, r: Number.isFinite(m.r) ? m.r : 0, p: Number.isFinite(m.p) ? m.p : 0, kind: typeof m.a === 'string' ? m.a.slice(0, 40) : R.kind });
+    R.s.push({ t: at, sent: Number.isFinite(m.t) ? m.t * (this.game.speed || 1) : undefined, x: m.x, y: m.y, z: m.z, h: m.h, r: Number.isFinite(m.r) ? m.r : 0, p: Number.isFinite(m.p) ? m.p : 0, kind: typeof m.a === 'string' ? m.a.slice(0, 40) : R.kind });
     if (R.s.length > REMOTE.keep) R.s.splice(0, R.s.length - REMOTE.keep);
   }
 

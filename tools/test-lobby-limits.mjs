@@ -278,6 +278,36 @@ const socketOf = async p => {
   const old = new Lobby(ctxFor(), env);
   assert.ok(!(await opens(old, 'hijklmn', null)), 'an owner key is mandatory');
 }
+// A host is told which players come from the same place, and not from where: to keep a banned one out.
+{
+  const reg = new Registry(ctxFor());
+  const env = { REGISTRY: { idFromName: () => 0, get: () => ({ fetch: (u, init) => reg.fetch(new Request(u, init)) }) } };
+  const marksOf = async (room, code, addresses) => {
+    await authenticate(room, req(`https://lobby/session/${code}?role=host&lobby=${code}&name=H`, '1.1.1.1'));
+    const host = room.ctx.sockets.at(-1);
+    for (const address of addresses) await room.fetch(req(`https://lobby/session/${code}?role=join&name=G`, address));
+    return host.sent.filter(message => message.t === 'join').map(message => message.mark);
+  };
+  const room = new Lobby(ctxFor(), env),
+    [first, other, again, v6, v6Neighbour, v6Other] = await marksOf(room, 'abcdefg', [
+      '5.5.5.5',
+      '6.6.6.6',
+      '5.5.5.5',
+      '2001:db8::1',
+      '2001:db8:0:0:5::1',
+      '2001:db8:0:1::1'
+    ]);
+  assert.match(first, /^[0-9a-f]{32}$/);
+  assert.equal(again, first, 'the same place has the same mark');
+  assert.notEqual(other, first);
+  assert.equal(v6Neighbour, v6, 'one IPv6 network is one place');
+  assert.notEqual(v6Other, v6);
+  await room.left(0);
+  assert.deepEqual(await marksOf(room, 'abcdefg', ['5.5.5.5']), [first], 'a server that opens its room again knows its players');
+  const [elsewhere] = await marksOf(new Lobby(ctxFor(), env), 'hijklmn', ['5.5.5.5']);
+  assert.notEqual(elsewhere, first, 'another game cannot follow a player by the mark');
+}
+
 // The edge checks happen before the room, hall or list is opened. Reconnects have their own allowance.
 {
   const keys = [];

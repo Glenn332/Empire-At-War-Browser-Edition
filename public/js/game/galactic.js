@@ -2797,7 +2797,7 @@ export class GalacticGame {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     (this.speedChanges ||= []).push(now);
     if (this.setup.net) this.setup.net.sessionSpeed = this.speed;
-    this.message(`${player?.name || ''}: ${db.t('TEXT_GAME_SPEED_CHANGED') || 'Game speed changed'}`);
+    this.message(`${player?.name ? `${player.name}: ` : ''}${db.t('TEXT_GAME_SPEED_CHANGED') || 'Game speed changed'}`);
     if (pid !== this.localPid) this.audio?.play('GUI_Common_Chat_Receive');
   }
   speedLocked() {

@@ -24,6 +24,7 @@ import { listingContent, listLocalPref, setListLocalPref, describeListing, detai
 import { listSaves, getSave, deleteSave, importSaveFile, validate, packSave, unpackMatchSave } from './savegame.js';
 import { inApp } from '../platform.js';
 import { browserMath, helloRefusal } from './mathcheck.js';
+import { openServerConsole } from '../serverconsole.js';
 import { dataFingerprint } from './datafingerprint.js';
 import { battleChecks, optionBoxes, offersRandomEvents, popCapRowsLayout, popCapSliders, popCapText, localCraftScale } from './campaignsettings.js';
 
@@ -716,6 +717,7 @@ export async function openMultiplayer({
         await registration;
       }
       await net.connect(gameId, { host, name: myName(), gated: true });
+      if (!host) openServerConsole(net);
     } catch (e) {
       busy = false;
       say((host ? 'Could not open the game: ' : 'Could not join: ') + e.message);
@@ -1494,7 +1496,7 @@ async function openStaging(args) {
         const proof = login.finish(m.response);
         login = null;
         hello({ proof });
-      } else if (m.k === 'kicked') leave('The host removed you from the game.');
+      } else if (m.k === 'kicked') leave(net.sentAway);
       else if (m.k === 'hot' || m.k === 'start') {
         if (left || started || loadingMatch) return;
         const joining = m.k === 'hot';
@@ -1525,7 +1527,7 @@ async function openStaging(args) {
     offs.push(() => clearInterval(helloAgain));
   }
   const offClosed = track('closed', why => {
-    if (!started) leave(why === 'host left' ? 'The host closed the game.' : 'The connection to the game was lost (' + why + ').');
+    if (!started) leave(net.sentAway || (why === 'host left' ? 'The host closed the game.' : 'The connection to the game was lost (' + why + ').'));
   });
 
   let loaded = null;

@@ -5,7 +5,7 @@ import { orderCompany, productionMenu } from './planetarydeploy.js';
 import { mapOrder } from './orbitalorders.js';
 import { NetSession, cleanName } from '../net.js';
 import { heightAt } from './terrain.js';
-import { HotJoin, battlefrontBinding, leaveWithBattle, connectDropIn } from './hotjoin.js';
+import { HotJoin, battlefrontBinding, leaveWithBattle, connectDropIn, closedText } from './hotjoin.js';
 
 // snapshots: played `delay` behind the host's clock, more when they come in with less than `spare` seconds of newer
 // play in hand (up to `most`; it eases back by `ease` a second); when they are late all the same, a moving unit goes
@@ -98,12 +98,12 @@ export class ShooterNet {
       this.listen('message', (from, m) => {
         if (!this.battle.receive(from, m) && !share.receive(from, m)) this.clientMessage(m);
       });
-      this.listen('closed', () => {
+      this.listen('closed', why => {
         const g = this.game;
-        g.shooter?.announce('The host left the game', 'bad');
+        g.shooter?.announce(closedText(S, why), 'bad');
         setTimeout(() => {
           if (g.over) return;
-          if (g.shooter) g.shooter.endTitle = 'Host left';
+          if (g.shooter) g.shooter.endTitle = why === 'host left' ? 'Host left' : 'Disconnected';
           g.end(false, { suppress: true });
         }, 3000);
       });
@@ -720,7 +720,8 @@ export class ShooterNet {
       if (!R) this.rateMark = { t: m.t, at: now };
       else if (now - R.at >= SNAP.window * 1000) {
         const rate = (m.t - R.t) / ((now - R.at) / 1000);
-        this.hostRate += (Math.min(SNAP.fastest, Math.max(SNAP.slowest, rate)) - this.hostRate) * SNAP.blend;
+        const pace = this.game.speed || 1;
+        this.hostRate += (Math.min(SNAP.fastest * pace, Math.max(SNAP.slowest * pace, rate)) - this.hostRate) * SNAP.blend;
         this.rateMark = { t: m.t, at: now };
       }
       this.hostT = m.t;
@@ -923,12 +924,20 @@ export class ShooterNet {
     }
   }
 
+  // The battle was held, let go on or set to another speed: the host's clock is measured anew.
+  paceChanged() {
+    this.hostRate = this.game.speed || 1;
+    this.rateMark = null;
+    this.recvAt = performance.now();
+  }
+
+  // dt: the time that passed in the battle, at its own speed
   clientStep(dt) {
     const w = this.world;
     if (this.clock === null) return;
     this.snapDelay = Math.max(SNAP.delay, this.snapDelay - SNAP.ease * dt);
     const est = this.hostT + ((performance.now() - this.recvAt) / 1000) * this.hostRate - this.snapDelay;
-    this.clock += dt * this.hostRate;
+    this.clock += (dt / (this.game.speed || 1)) * this.hostRate;
     if (Math.abs(est - this.clock) > SNAP.drift) this.clock = est;
     else this.clock += (est - this.clock) * Math.min(1, dt * 2);
     if (this.later && this.later.length) {

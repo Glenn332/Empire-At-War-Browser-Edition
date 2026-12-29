@@ -1392,8 +1392,9 @@ function drawPassMap() {
 const commands = new Map();
 // complete (optional): (args typed before the word, the word being typed) => the words that may go there; without it Tab
 // offers the plain words of the usage text, so '[on|off|show|hide]' completes its first argument to on, off, show or hide
-export function addCommand(name, args, help, run, complete = null) {
-  commands.set(name, { args, help, run, complete });
+// isSecret (optional): (the line typed) => whether it holds a password, which is then neither shown nor remembered
+export function addCommand(name, args, help, run, complete = null, isSecret = null) {
+  commands.set(name, { args, help, run, complete, isSecret });
 }
 
 function usageWords(usage, index) {
@@ -1781,11 +1782,14 @@ function print(s) {
   con.out.scrollTop = con.out.scrollHeight;
 }
 
+const commandOf = text => commands.get(text.trim().split(/\s+/)[0].toLowerCase());
+const isSecret = text => !!commandOf(text)?.isSecret?.(text);
+
 async function run(text) {
   const parts = text.trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return;
-  print('> ' + text);
-  const c = commands.get(parts[0].toLowerCase());
+  print('> ' + (isSecret(text) ? parts.slice(0, 2).join(' ') + ' ********' : text));
+  const c = commandOf(text);
   if (!c) {
     print('unknown command "' + parts[0] + '", "help" lists them');
     return;
@@ -1832,7 +1836,7 @@ if (globalThis.addEventListener && globalThis.document)
         closeSuggestions();
         const v = con.input.value;
         con.input.value = '';
-        if (v.trim()) {
+        if (v.trim() && !isSecret(v)) {
           history.push(v);
           hpos = history.length;
         }

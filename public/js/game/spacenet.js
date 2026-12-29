@@ -24,7 +24,7 @@ import { PilotHost, leadOf, spot } from './remotepilot.js';
 import { refusalText } from './battlefrontresolve.js';
 import { CraftDesk, CraftSales } from './craftsales.js';
 import { Hangar, Walker, crewOf } from './hangar.js';
-import { HotJoin, battlefrontBinding, leaveWithBattle, connectDropIn } from './hotjoin.js';
+import { HotJoin, battlefrontBinding, leaveWithBattle, connectDropIn, closedText } from './hotjoin.js';
 
 const SS = SpaceShooter.prototype;
 
@@ -177,9 +177,9 @@ export class SpaceNet extends PilotHost {
       this.hookClient();
       if (this.game.setup.hotjoin) leaveWithBattle(this.game, S);
       this.listen('message', (from, message) => { if (!this.battle.receive(from, message) && !share.receive(from, message)) this.clientMessage(message); });
-      this.listen('closed', () => {
+      this.listen('closed', why => {
         const g = this.game;
-        g.spaceShooter?.announce('The host left the game', 'bad');
+        g.spaceShooter?.announce(closedText(S, why), 'bad');
         setTimeout(() => {
           if (!g.over) g.gameOver(null);
         }, 3000);
@@ -1082,10 +1082,11 @@ export class SpaceNet extends PilotHost {
     const g = this.game,
       s = g.spaceShooter;
     if (!this.started || !s) return;
-    this.crew.step(real);
-    this.world.ground?.site?.step(real);
+    const passed = g.paused ? 0 : real * (g.speed || 1);
+    this.crew.step(passed);
+    this.world.ground?.site?.step(passed);
     this.sendFoot(s);
-    this.boarding.update(real);
+    this.boarding.update(passed);
     if (this.ended && !g.over) {
       g.gameOver(this.world.teams.find(t => t.id === this.ended.winner) || null);
       return;
@@ -1114,7 +1115,7 @@ export class SpaceNet extends PilotHost {
     if (s.me && s.ent && this.ownEnt !== s.ent) this.claim(s.ent);
     if (!s.me && this.own !== null) this.release();
     if (!s.me || this.own === null) return;
-    this.acc = Math.min((this.acc || 0) + real, 4 * TICK);
+    this.acc = Math.min((this.acc || 0) + passed, 4 * Math.max(1, g.speed || 1) * TICK);
     while (this.acc >= TICK) {
       this.acc -= TICK;
       const before = poseOf(s.me);

@@ -4,7 +4,8 @@
 //   node tools/test-dedicated-server.mjs --game land
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validMatchSetup } from '../public/js/game/matchdata.js';
@@ -54,7 +55,16 @@ async function runAll(games) {
 // The room's connection to its players, with nobody behind it.
 class FakeConnection {
   constructor() {
-    Object.assign(this, { id: 0, host: true, admitted: new Set(), peers: new Map(), handlers: new Map(), sent: [], locked: false });
+    Object.assign(this, {
+      id: 0,
+      host: true,
+      admitted: new Set(),
+      peers: new Map(),
+      handlers: new Map(),
+      sent: [],
+      locked: false,
+      links: new Map()
+    });
   }
   on(event, handler) {
     const handlers = this.handlers.get(event) || this.handlers.set(event, new Set()).get(event);
@@ -83,6 +93,9 @@ class FakeConnection {
     this.admitted.delete(peer);
     this.tell('leave', peer);
   }
+  drop(peer) {
+    if (this.admitted.has(peer)) this.leave(peer);
+  }
   linkMode() {
     return 'relay';
   }
@@ -91,7 +104,9 @@ class FakeConnection {
   }
   lock() {}
   setListing() {}
-  kick() {}
+  kick(peer) {
+    this.drop(peer);
+  }
   close() {}
 }
 
@@ -131,11 +146,63 @@ async function playOne(kind, connection, room, started) {
   return { rate, before, after, game };
 }
 
+// An admin holds the game, lets it go on and speeds it up.
+async function rule(desk, game, kind) {
+  const run = line => desk.answer(PLAYER, { line }).then(answer => answer.text),
+    passed = async time => {
+      const before = clocks(game);
+      await pause(time);
+      const after = clocks(game);
+      return { main: after.main - before.main, above: after.above - before.above };
+    },
+    // (the galaxy counts the same steps whatever its speed, and each covers more time)
+    time = () => (kind === 'campaign' ? game.galaxy.time : clocks(game).main),
+    aSecond = game.lock ? 30 : 1;
+  desk.admins.add(PLAYER);
+  assert.equal(await run('pause'), 'Paused.');
+  await until('held', () => game.paused);
+  await pause(300);
+  const held = await passed(1000);
+  assert.deepEqual(held, { main: 0, above: 0 }, 'nothing moves while it is held');
+  assert.equal(await run('pause'), 'The game is paused already.');
+  assert.equal(await run('resume'), 'Going on.');
+  await until('going on again', () => !game.paused);
+  assert.equal(await run('speed 2'), 'Speed 2.');
+  await until('sped up', () => game.speed === 2);
+  const since = time(),
+    fast = await passed(2000);
+  assert.ok(time() - since > aSecond * 2 * 1.5, `twice the speed is (${time() - since} in two seconds)`);
+  if (kind.includes('planetary')) assert.ok(fast.above > 3, `and above too (${fast.above})`);
+  await assert.rejects(run('speed 77'), /runs at speed/);
+  await run('pause');
+  await until('held again', () => game.paused);
+  await run('logout');
+  await until('let go of with the last admin', () => !game.paused && game.speed === 1);
+}
+
 function beatComputer({ world }) {
   // (a unit on land has a side, a ship in space a player)
   for (const unit of [...world.units])
     if (unit.side === 1) world.hurt(unit, unit.health * 1000);
     else if (unit.player && unit.player.team === world.teams[1] && !unit.dead) world.kill(unit);
+}
+
+// With a save every second or so there are soon as many as are kept, and new ones take the place of the oldest.
+async function keepsNewestSaves(listSaves) {
+  const autosaves = async () => (await listSaves()).filter(({ id }) => id.startsWith('gcmpauto')),
+    untilSaves = async (what, areThere) => {
+      waitingFor = what;
+      let saves;
+      do {
+        await pause(100);
+        saves = await autosaves();
+      } while (!areThere(saves));
+      return saves;
+    };
+  const first = await untilSaves('two autosaves', saves => saves.length === 2),
+    isNew = save => !first.some(({ saved }) => saved === save.saved),
+    later = await untilSaves('newer autosaves', saves => saves.length && saves.every(isNew));
+  assert.ok(later.length <= 2, 'never more than are kept');
 }
 
 // A player sends a fleet to an enemy planet and chooses to fight: the server runs that battle beside its galaxy, and
@@ -200,6 +267,7 @@ async function letsGo(kind, connection, room) {
   const watched = await playOne(kind, connection, room, 2).then(({ game }) => new WeakRef(game));
   connection.leave(PLAYER);
   connection.leave(LATE_PLAYER);
+  if (room.hot) room.endBattle();
   await until('over again', () => !room.match);
   // (this connection remembers what it was told, the setups of the games among it)
   connection.sent.length = 0;
@@ -216,15 +284,29 @@ async function playGame(kind) {
   }, LONGEST).unref();
   const { readConfig } = await import('../server/config.mjs'),
     { startRuntime } = await import('../server/runtime.mjs'),
-    config = readConfig(['--gameFolder', GAME_FOLDER, '--game', kind, '--emptyMinutes', '0', '--resultsSeconds', '4']);
-  await startRuntime({ gameFolder: config.gameFolder, mods: [] });
-  window.resultsSeconds = config.resultsSeconds;
+    { fileStorage } = await import('../server/storage.mjs'),
+    dataFolder = mkdtempSync(path.join(tmpdir(), 'dedicated-server-')),
+    config = readConfig([
+      ...['--gameFolder', GAME_FOLDER, '--game', kind, '--emptyMinutes', '0', '--resultsSeconds', '4'],
+      ...['--autosaveMinutes', '0.02', '--autosaveKeep', '2', '--shutDownWhenEmpty', 'true']
+    ]);
+  process.on('exit', () => rmSync(dataFolder, { recursive: true, force: true }));
+  await startRuntime({ gameFolder: config.gameFolder, mods: [] }, { storage: fileStorage(dataFolder) });
+  Object.assign(window, {
+    resultsSeconds: config.resultsSeconds,
+    autosaveMinutes: config.autosaveMinutes,
+    autosaveKeep: config.autosaveKeep
+  });
   window.gameFailed = error => {
     console.error(error);
     process.exit(1);
   };
   const { openCatalog } = await import('../server/catalog.mjs'),
     { Room } = await import('../server/room.mjs'),
+    { AdminDesk } = await import('../server/admins.mjs'),
+    { BanList } = await import('../server/bans.mjs'),
+    { GameClock } = await import('../server/gameclock.mjs'),
+    { listSaves } = await import('../public/js/game/savegame.js'),
     { browserMath } = await import('../public/js/game/multiplayer.js'),
     catalog = await openCatalog(),
     connection = new FakeConnection();
@@ -237,6 +319,15 @@ async function playGame(kind) {
     content: { edition: 'foc', mods: [] },
     log() {},
     finished: result => (finished = result)
+  });
+  const desk = new AdminDesk({
+    net: connection,
+    room,
+    clock: new GameClock(room),
+    bans: new BanList(localStorage),
+    config,
+    access: null,
+    log() {}
   });
   await room.open();
   const hello = { k: 'hello', name: 'Player', version: 'test', data: catalog.data, math: browserMath() };
@@ -254,6 +345,7 @@ async function playGame(kind) {
   if (kind.includes('planetary'))
     assert.ok(after.above > before.above + 2, `the battle above goes on too (${before.above} to ${after.above})`);
   assert.equal(connection.said('refuse'), 0);
+  await rule(desk, game, kind);
   const running = room.hot && kind !== 'campaign' ? await joinRunning(connection, room, hello) : game;
   if (kind === 'space' || kind === 'land') {
     beatComputer(running);
@@ -261,12 +353,24 @@ async function playGame(kind) {
     // (its players are still there, and go back to the room with it)
     await until('back in the room', () => !room.match);
   }
-  if (kind === 'campaign') await playCampaignBattle(connection, game);
+  if (kind === 'campaign') {
+    await keepsNewestSaves(listSaves);
+    await playCampaignBattle(connection, game);
+  }
+  const isJoinable = !!room.hot && !!room.match && kind !== 'campaign';
   connection.leave(PLAYER);
   connection.leave(LATE_PLAYER);
+  if (isJoinable) {
+    await pause(2500);
+    assert.ok(room.match, 'a battle players can still join goes on without any');
+    room.endBattle();
+  }
   await until('over', () => finished || !room.match);
-  if (kind === 'campaign') assert.ok(finished && !finished.over, 'a campaign everyone left can be gone on with');
-  else {
+  if (kind === 'campaign') {
+    assert.ok(finished.shutDown && !finished.over, 'the server stops once everyone has left the conquest');
+    const [newest] = await listSaves();
+    assert.ok(Date.now() - new Date(newest.saved) < 5000, 'which is saved as they left it');
+  } else {
     await until('open again', () => room.slots.every(slot => slot.kind === 'open'));
     assert.equal(connection.said('rehost'), 1);
     if (!room.humans().length) join();

@@ -1,13 +1,16 @@
 // One run of the server: opens the game's data, connects to the lobby and keeps a room. Started by dedicated.mjs, which
 // starts it again when it ends.
 import path from 'node:path';
+import { BanList } from './bans.mjs';
 import { readConfig } from './config.mjs';
-import { openDirectLinks } from './directlinks.mjs';
+import { GameClock } from './gameclock.mjs';
+import { addressOf, openDirectLinks } from './directlinks.mjs';
 import { startRuntime } from './runtime.mjs';
 import { fileStorage } from './storage.mjs';
 
 const AGAIN = 0,
   FAILED = 1,
+  SHUT_DOWN = 3,
   HELD_TRIES = 20,
   HELD_WAIT = 5000;
 const log = (...words) => console.log(new Date().toISOString().slice(0, 19).replace('T', ' '), ...words);
@@ -65,12 +68,13 @@ async function main() {
     autosaveKeep: config.autosaveKeep,
     resultsSeconds: config.resultsSeconds
   });
-  const [{ NetSession, newGameId }, { BUILD }, { LOBBY }, { openCatalog }, { Room }] = await Promise.all([
+  const [{ NetSession, newGameId }, { BUILD }, { LOBBY }, { openCatalog }, { Room }, { openAdminDesk }] = await Promise.all([
     import('../public/js/net.js'),
     import('../public/js/build.js'),
     import('../public/js/deploy.js'),
     import('./catalog.mjs'),
-    import('./room.mjs')
+    import('./room.mjs'),
+    import('./admins.mjs')
   ]);
   if (!config.lobby) localStorage.setItem('swr.lobby', LOBBY);
   const net = new NetSession(),
@@ -87,7 +91,9 @@ async function main() {
   await openRoom(net, code);
   net.on('away', () => log('Connection to the lobby lost, trying again'));
   net.on('back', () => log('Connected to the lobby again'));
-  net.on('link', (peer, mode) => log(`Player ${peer} is connected ${mode === 'direct' ? 'directly' : 'through the lobby'}`));
+  net.on('link', (peer, mode) =>
+    log(`Player ${peer} is connected ${mode === 'direct' ? `directly from ${addressOf(net.links.get(peer))}` : 'through the lobby'}`)
+  );
   net.on('closed', why => {
     log(`The room was closed: ${why}`);
     end(FAILED);
@@ -106,13 +112,16 @@ async function main() {
     },
     save,
     log,
-    finished({ over, error }) {
+    hadPlayers: !!process.env.DEDICATED_HAD_PLAYERS,
+    playerCame: () => process.send?.('player'),
+    finished({ over, error, shutDown }) {
       if (error) log('The room could not be opened again', error);
       if (over) localStorage.removeItem(LAST_KEY);
       room.close();
-      end(error ? FAILED : AGAIN);
+      end(error ? FAILED : shutDown ? SHUT_DOWN : AGAIN);
     }
   });
+  await openAdminDesk({ net, room, clock: new GameClock(room), bans: new BanList(localStorage), config, code, log });
   await room.open();
   if (config.game === 'campaign' && !save) localStorage.setItem(LAST_KEY, JSON.stringify({ since: Date.now(), maps: String(config.maps) }));
   log(`Join code: ${code}`);

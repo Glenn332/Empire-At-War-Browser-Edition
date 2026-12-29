@@ -8,16 +8,24 @@ const HOST = fileURLToPath(new URL('./host.mjs', import.meta.url)),
   // (without the compilation cache, which would keep the code of games that are over)
   NODE_OPTIONS = ['--experimental-vm-modules', '--disable-warning=ExperimentalWarning', '--no-compilation-cache'],
   QUICK = 30000,
-  LONGEST_WAIT = 60000;
+  LONGEST_WAIT = 60000,
+  // (what host.mjs ends with when the server is to stay down)
+  SHUT_DOWN = 3;
 let child = null,
   stopping = false,
-  failures = 0;
+  failures = 0,
+  hadPlayers = false;
 
 function start() {
   const started = Date.now();
-  child = spawn(process.execPath, [...NODE_OPTIONS, HOST, ...process.argv.slice(2)], { stdio: 'inherit' });
+  child = spawn(process.execPath, [...NODE_OPTIONS, HOST, ...process.argv.slice(2)], {
+    stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
+    env: { ...process.env, DEDICATED_HAD_PLAYERS: hadPlayers ? '1' : '' }
+  });
+  // (a server that shuts down once everyone has left still knows after a new start that someone was there)
+  child.on('message', message => (hadPlayers ||= message === 'player'));
   child.on('exit', code => {
-    if (stopping) process.exit(0);
+    if (stopping || code === SHUT_DOWN) process.exit(0);
     failures = code && Date.now() - started < QUICK ? failures + 1 : 0;
     if (failures > 5) {
       console.error('The server keeps failing as it starts. It is not tried again.');

@@ -20,6 +20,12 @@ function sendOrClose(channel) {
   return channel;
 }
 
+// The address behind a player's link: only a direct one shows it.
+export function addressOf(link) {
+  const address = link?.mode === 'direct' ? link.pc?.selectedCandidatePair?.()?.remote?.address : null;
+  return address ? address.replace(/^::ffff:/i, '') : undefined;
+}
+
 // Says what went wrong when there can be no direct links, and nothing otherwise.
 export async function openDirectLinks({ port, library = LIBRARY }) {
   let RTCPeerConnection;

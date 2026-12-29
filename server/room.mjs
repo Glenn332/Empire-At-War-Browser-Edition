@@ -23,21 +23,26 @@ const { CHAT_BURST, CHAT_RATE, cleanName, rateGate } = await import('../public/j
 
 const LISTING_EVERY = 30000,
   WATCH_EVERY = 1000,
+  SAVE_TRIES = 10,
   REFUSE_DELAY = 300,
   MAX_TEAMS = 10,
   SERVER = 0;
 
 export class Room {
   // content: the mods as the game list shows them; save: a campaign to go on with; finished: called when the room is
-  // over and the players have to come in anew.
-  constructor({ net, config, catalog, version, content, save = null, finished, log }) {
-    Object.assign(this, { net, config, catalog, version, content, save, finished, log });
+  // over and the players have to come in anew. hadPlayers: someone was in an earlier run of this server.
+  constructor({ net, config, catalog, version, content, save = null, hadPlayers = false, playerCame = () => {}, finished, log }) {
+    Object.assign(this, { net, config, catalog, version, content, save, hadPlayers, playerCame, finished, log });
     this.round = 0;
     this.match = null;
     this.hot = null;
     this.chatGate = rateGate(CHAT_BURST, CHAT_RATE);
     net.on('message', (peer, message) => !this.match && this.message(peer, message));
-    net.on('leave', peer => (this.match ? log(`Player ${peer} left the running game`) : this.left(peer)));
+    net.on('leave', peer => {
+      if (!this.match) return this.left(peer);
+      log(`Player ${peer} left the running game`);
+      this.keepEmptyCampaign();
+    });
     net.on('listing', (ok, why) => ok || log(`The lobby does not list this game: ${why}`));
     this.timers = [setInterval(() => !this.match && this.list(), LISTING_EVERY), setInterval(() => this.watch(), WATCH_EVERY)];
   }
@@ -107,7 +112,7 @@ export class Room {
   }
 
   hello(peer, message) {
-    const refusal = helloRefusal(message, this.catalog.data, this.version);
+    const refusal = helloRefusal(message, this.catalog.data, this.version) || this.net.barred?.(peer);
     if (refusal) return this.refuse(peer, refusal);
     if (!this.net.passwordAccepted(peer, message)) return;
     const name = cleanName(message.name),
@@ -176,6 +181,13 @@ export class Room {
     if (!text) return;
     this.net.broadcast({ k: 'chat', name, text });
     this.log(name ? `${name}: ${text}` : text);
+  }
+
+  // A line from the server itself, wherever the players are.
+  notice(text) {
+    if (!this.match) return this.say(text);
+    this.net.broadcast({ k: 'admin', notice: text });
+    this.log(text);
   }
 
   publish() {
@@ -302,17 +314,82 @@ export class Room {
     this.playing = setup.mode;
   }
 
-  // While a game runs: whether it is over, or nobody is left in it.
+  get isEmpty() {
+    return !this.net.admitted.size;
+  }
+
+  // An empty battle goes on where players may still join it. A conquest does not go on without its players.
+  get endsWhenEmpty() {
+    return this.playing === 'galactic' || !this.hot;
+  }
+
+  // Once a second: whether the game is over, or nobody is left in it.
   watch() {
+    const now = Date.now();
+    if (!this.hadPlayers && !this.isEmpty) {
+      this.hadPlayers = true;
+      this.playerCame();
+    }
+    this.emptySince = this.isEmpty ? (this.emptySince ?? now) : null;
+    const deserted = this.emptySince !== null && now - this.emptySince >= this.config.emptyMinutes * 60000,
+      isConquest = !!this.state && !!this.campaign;
+    if (deserted && isConquest && this.hadPlayers && this.config.shutDownWhenEmpty) {
+      this.shutDown('Everyone has left the conquest: the server shuts down').catch(error => this.finished({ error }));
+      return;
+    }
     if (!this.match) return;
-    const game = this.match.game(),
-      now = Date.now();
+    this.keepEmptyCampaign();
+    const game = this.match.game();
     // (a game put back on its save for a joining player ends for a moment)
     this.endedAt = game?.over ? (this.endedAt ?? now) : null;
-    this.emptySince = this.net.admitted.size ? null : (this.emptySince ?? now);
-    const ended = this.endedAt && now - this.endedAt >= this.config.resultsSeconds * 1000,
-      deserted = this.emptySince && now - this.emptySince >= this.config.emptyMinutes * 60000;
-    if (ended || deserted) this.backToRoom(deserted ? 'Everyone has left' : 'The game is over');
+    const ended = this.endedAt && now - this.endedAt >= this.config.resultsSeconds * 1000;
+    if (ended) this.backToRoom('The game is over');
+    else if (deserted && this.endsWhenEmpty) this.backToRoom('Everyone has left');
+  }
+
+  // Saves a conquest as its last player leaves it. Until someone is back the computer plays their sides, which is not
+  // what they want to come back to: no autosave takes its place.
+  keepEmptyCampaign() {
+    const autosave = this.playing === 'galactic' && this.match?.game()?.autosave;
+    if (!autosave) return;
+    autosave.held = this.isEmpty;
+    if (!this.isEmpty) this.keptEmpty = null;
+    else if (this.keptEmpty !== autosave && !this.keeping) {
+      this.keeping = autosave.saveNow().then(isSaved => {
+        this.keeping = null;
+        if (!isSaved) return;
+        this.keptEmpty = autosave;
+        this.log('Everyone has left: the conquest is saved');
+      });
+    }
+  }
+
+  // Returns whether there is a save now. The galaxy can refuse for a moment, while the computer makes its choices.
+  async saveCampaign() {
+    for (let left = SAVE_TRIES; left; left--) {
+      const game = this.playing === 'galactic' && this.match?.game();
+      if (!game?.autosave || game.over || game.mpBattles?.current) return false;
+      if (await game.autosave.saveNow()) return true;
+      await new Promise(resolve => setTimeout(resolve, WATCH_EVERY));
+    }
+    return false;
+  }
+
+  async shutDown(why) {
+    if (this.stopping) return;
+    this.stopping = true;
+    this.log(why);
+    await this.keeping;
+    const isRunning = this.playing === 'galactic' && this.match && !this.match.game()?.over;
+    if (isRunning && !this.keptEmpty && !(await this.saveCampaign()))
+      this.log('The conquest could not be saved now: its last autosave stays');
+    this.finished({ shutDown: true, over: this.playing === 'galactic' && !!this.match?.game()?.over });
+  }
+
+  endBattle() {
+    if (!this.match) throw new Error('No game is running right now.');
+    if (this.playing === 'galactic') throw new Error('A conquest is ended with shutdown, which saves it.');
+    this.backToRoom('An admin ended the game');
   }
 
   backToRoom(why) {

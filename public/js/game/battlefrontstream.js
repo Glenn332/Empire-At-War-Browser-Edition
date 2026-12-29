@@ -74,6 +74,15 @@ export class BattlefrontStream {
     return true;
   }
 
+  // The host held the battle or let it go on (tacticalstream.js). A menu open here keeps this page's own hold until it closes.
+  applyPause(isPaused) {
+    const { game, network } = this;
+    game.userPaused = isPaused;
+    if (game.menus?.pauseHeld) game.menus.wasPaused = isPaused;
+    else game.paused = isPaused;
+    network.paceChanged?.();
+  }
+
   // A correction refers to one predicted pose. Preserve movement made since
   // then and ignore older poses still in flight until the guest has applied it.
   correct(peer, id, offset) {
