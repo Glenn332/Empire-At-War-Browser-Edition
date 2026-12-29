@@ -12,7 +12,7 @@ import { limitsMaps, loadMapSizes, mapFits } from './mapsizes.js';
 import { DYNAMIC_SIZES, isDynamic, dynamicSize, resizeDynamic, liveMaps, seedBar, dockSeedBar } from './dynamicmap.js';
 import { ownLine, ownText } from '../ownlabels.js';
 
-const T = (id, fallback) => db.t(id) || ownText(fallback);
+const T = (id, fallback) => db.known(id) || ownText(fallback);
 
 // Skirmish starting credits range: GameConstants Min_/Max_Skirmish_Credits, with the maximum never below 15,000.
 export function skirmishCreditRange() {

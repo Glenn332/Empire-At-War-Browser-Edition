@@ -11,7 +11,7 @@ const LOG_MAX = 300;
 const HISTORY_STEP = 5;
 const HISTORY_MAX = 720;
 const CARD = 196;
-const T = (id, fallback) => db.t(id) || ownText(fallback);
+const T = (id, fallback) => db.known(id) || ownText(fallback);
 const SVG = {
   power:
     '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1 9.7 6.3 15 8l-5.3 1.7L8 15 6.3 9.7 1 8l5.3-1.7z" fill="currentColor"/></svg>',

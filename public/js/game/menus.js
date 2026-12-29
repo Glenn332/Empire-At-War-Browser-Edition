@@ -53,7 +53,7 @@ import {
 } from './keybinds.js';
 import { ownLine, ownText } from '../ownlabels.js';
 
-const T = (id, fallback) => db.t(id) || ownText(fallback);
+const T = (id, fallback) => db.known(id) || ownText(fallback);
 const $ = id => document.getElementById(id);
 const QUIT_AGAIN = 20000; // ms within which quitting again skips what a mode's script would show
 

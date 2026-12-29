@@ -81,7 +81,7 @@ export async function campaignMissions(campaign) {
       .filter((a, i, all) => a.act > 1 && all.findIndex(b => b.act === a.act) === i)
       .sort((a, b) => a.act - b.act);
     if (!acts.length) return [];
-    const raw = (db.t('TEXT_ACT') || ownText('Act')).trim(),
+    const raw = (db.known('TEXT_ACT') || ownText('Act')).trim(),
       word = raw === raw.toUpperCase() ? raw[0] + raw.slice(1).toLowerCase() : raw;
     return [{ event: null, act: 1, first: true }, ...acts].map(a => ({
       ...a,
@@ -396,7 +396,7 @@ export async function pickMission(campaign, { audio = null } = {}) {
   dlg.setText('IDC_LOAD_GAME_BUTTON', () => db.t('TEXT_BUTTON_BEGIN') || ownText('Begin'));
   const rows = missions.map((m, i) => ({
     key: i,
-    label: m.bonus ? ownText('Bonus:  ') + m.title : m.label || m.number + m.part + '.  ' + (m.title || db.t('TEXT_MISSION') || ownText('Mission')),
+    label: m.bonus ? ownText('Bonus:  ') + m.title : m.label || m.number + m.part + '.  ' + (m.title || db.known('TEXT_MISSION') || ownText('Mission')),
     note: ''
   }));
   return new Promise(done => {
