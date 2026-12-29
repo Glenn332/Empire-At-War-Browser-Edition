@@ -13,6 +13,15 @@ export function cinematicOffset(a, b, c, polar) {
     yaw = (c * Math.PI) / 180;
   return { x: a * Math.cos(pitch) * Math.sin(yaw), y: -a * Math.cos(pitch) * Math.cos(yaw), z: a * Math.sin(pitch) };
 }
+// Where a bone stands in the battle. The bones of a space unit whose meshes were merged hang under a model root that is
+// not part of the scene, so their matrices are measured from the model and are carried over by the unit's own.
+function boneMatrix(bone, entity, object) {
+  if (!bone?.matrixWorld) return null;
+  bone.updateWorldMatrix?.(true, false);
+  const root = entity.model?.root;
+  if (!root || root.parent || !object?.matrixWorld) return bone.matrixWorld.elements;
+  return root.matrixWorld.clone().invert().premultiply(object.matrixWorld).multiply(bone.matrixWorld).elements;
+}
 // Keep the last transform independently for the eye and the aim point. A later
 // key can use a different offset even after its subject has disappeared.
 export function cinematicKeyPosition(key, transform = (key.transform ||= {})) {
@@ -26,8 +35,7 @@ export function cinematicKeyPosition(key, transform = (key.transform ||= {})) {
       const bones = entity.inst?.bones || entity.model?.bones || [];
       const bone = bones.find(bone => bone.name?.toUpperCase() === 'MUZZLEA_00') ||
         bones.find(bone => bone.name?.toUpperCase() === 'MUZZLEA_01');
-      bone?.updateWorldMatrix?.(true, false);
-      matrix = bone?.matrixWorld?.elements || matrix;
+      matrix = boneMatrix(bone, entity, object) || matrix;
     }
     transform.x = matrix?.[12] ?? entity.x;
     transform.y = matrix?.[13] ?? entity.y;
