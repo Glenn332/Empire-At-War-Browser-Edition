@@ -1,7 +1,7 @@
 // Fleets that join a space battle of a conquest while it is fought, for mods that ask for it (<Late_Fleets> in
 // <Battle_Rules>). A fleet of either side that is already on its way to the planet comes in later the further out it is.
 // Fleets too far away, or later than the battle lasts, travel on and arrive on the map as usual. Without the rule, and in
-// multiplayer, the first fleet to arrive takes the others along at once as always (pullIn in fleets.js).
+// multiplayer, only computer fleets on their last jump come in with the first one to arrive (pullIn in fleets.js).
 //
 //   the map      lateFleets        goes into the battle's setup: [{ side, at, units }], `at` in seconds of battle
 //   the battle   placeLateFleets   where each comes in

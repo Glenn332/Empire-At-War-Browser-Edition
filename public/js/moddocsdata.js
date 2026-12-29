@@ -79,7 +79,7 @@ export const TAGS = [
   },
   {
     name: 'Late_Fleets',
-    intro: 'In a single-player conquest a fleet of either side that is on its way to the planet joins a space battle there while it is fought, later the further out it is. It comes in behind where its side began. What the population limit has no room for waits as reinforcements. The player sees a countdown for their own fleets. Fleets further away, or later than the battle lasts, arrive on the map as usual. Without this rule the first fleet to arrive takes the others along at once.',
+    intro: 'In a single-player conquest a fleet of either side that is on its way to the planet joins a space battle there while it is fought, later the further out it is. It comes in behind where its side began. What the population limit has no room for waits as reinforcements. The player sees a countdown for their own fleets. Fleets further away, or later than the battle lasts, arrive on the map as usual. Without this rule a fleet the player ordered arrives in its own time, and computer fleets on their last jump to the planet come in with the first fleet to arrive.',
     rows: [
       ['Window', 'How many seconds of travel away a fleet may be at the start of the battle. 30 when left out.'],
       ['Battle_Seconds', 'How many seconds of battle each second of travel takes. 10 when left out, so the last fleets come after 5 minutes.'],
