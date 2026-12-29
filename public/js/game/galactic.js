@@ -237,6 +237,8 @@ const nameTextHeight = () => Math.round(uiTextHeight() * textPixelRatio());
 const GOOD_NEWS = [0, 193, 91],
   BAD_NEWS = [255, 80, 60];
 
+const PLANET_UPLOAD_WAIT_MS = 20000;
+
 export class GalacticGame {
   constructor(setup, { audio, progress }) {
     this.setup = setup;
@@ -607,7 +609,7 @@ export class GalacticGame {
     await this.scriptUI?.ready();
     // Load in parallel with the campaign scripts. Drawing early would send all
     // visible textures at once, bypassing the upload batches.
-    if (renderer.uploadTextureBatches) await planetUploads;
+    if (renderer.uploadTextureBatches) await this.waitForPlanetUploads(planetUploads);
 
     hideSplash();
     if (this.setup.restore && !this.setup.result && !this.setup.net) this.setUserPaused?.(true);
@@ -4539,6 +4541,20 @@ export class GalacticGame {
         for (const u of Object.values(m.uniforms || {})) if (u?.value?.isTexture && u.value.userData.ready) out.add(u.value);
     });
     return out;
+  }
+
+  // The galaxy opens without the planet textures that are not in by then: they appear when they arrive.
+  async waitForPlanetUploads(uploads) {
+    let timer = 0;
+    const late = new Promise(resolve => {
+      timer = setTimeout(() => resolve('late'), PLANET_UPLOAD_WAIT_MS);
+    });
+    const result = await Promise.race([uploads, late]);
+    clearTimeout(timer);
+    if (result !== 'late') return;
+    const batch = this.renderer?.textureBatch;
+    const step = batch ? `${batch.completed} of ${batch.total} sent to the graphics card` : 'still reading or decoding pictures';
+    console.warn(`galaxy load: planet textures not ready after ${PLANET_UPLOAD_WAIT_MS} ms (${step}), starting anyway`);
   }
 
   // Send every planet's textures to the GPU once they are in, so their pictures leave the page's memory. A planet off

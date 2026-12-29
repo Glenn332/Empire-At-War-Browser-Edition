@@ -803,7 +803,11 @@ let decoders = null,
   decoderWatch = 0,
   decoderAnswered = false;
 const decoding = new Map();
-const DECODER_WAIT_MS = 4000;
+// How long the first worker may take to answer at all, and how long none may answer while pictures wait for them.
+const DECODER_WAIT_MS = 4000,
+  DECODER_STALL_MS = 15000,
+  DECODER_GRACE_MS = 1000;
+// Without the workers the page decodes the pictures itself, those already asked for too.
 function decodersFailed() {
   clearTimeout(decoderWatch);
   for (const d of decoders || []) d.terminate();
@@ -812,24 +816,50 @@ function decodersFailed() {
   for (const done of decoding.values()) done(null);
   decoding.clear();
 }
-function startDecoder() {
-  const w = new Worker(new URL('./ddsworker.js', import.meta.url), { type: 'module' });
+// A worker can stop without an error. Pictures it still had would never arrive, and a load waiting for them never ended.
+function watchDecoders() {
+  clearTimeout(decoderWatch);
+  if (!decoding.size) return;
+  decoderWatch = setTimeout(() => {
+    // answers that came in while the page was busy are handled first
+    decoderWatch = setTimeout(() => {
+      console.warn(`textures: ${decoding.size} pictures not decoded after ${DECODER_STALL_MS} ms, decoding on the page`);
+      decodersFailed();
+    }, DECODER_GRACE_MS);
+  }, DECODER_STALL_MS);
+}
+// Another worker gets pictures once it has answered: one that never starts gets none.
+function addDecoder() {
+  const worker = new Worker(new URL('./ddsworker.js', import.meta.url), { type: 'module' });
+  worker.onmessage = () => {
+    if (!decoders.length) return worker.terminate();
+    listenTo(worker);
+    decoders.push(worker);
+  };
+  worker.onerror = () => worker.terminate();
+  worker.postMessage({ hello: true });
+}
+function listenTo(w) {
   w.onmessage = e => {
     if (!decoderAnswered) {
       decoderAnswered = true;
-      clearTimeout(decoderWatch);
       try {
-        for (; decodersToCome > 0; decodersToCome--) startDecoder();
+        for (; decodersToCome > 0; decodersToCome--) addDecoder();
       } catch {
         decodersToCome = 0;
       }
     }
     const done = decoding.get(e.data.id);
     decoding.delete(e.data.id);
+    watchDecoders();
     if (done) done(e.data);
   };
   w.onerror = decodersFailed;
-  decoders.push(w);
+}
+function startDecoder() {
+  const worker = new Worker(new URL('./ddsworker.js', import.meta.url), { type: 'module' });
+  listenTo(worker);
+  decoders.push(worker);
 }
 function askDecoder(msg, copy) {
   if (decoders === null) {
@@ -848,6 +878,7 @@ function askDecoder(msg, copy) {
   return new Promise(done => {
     const id = ++decodeSeq;
     decoding.set(id, done);
+    if (decoderAnswered && decoding.size === 1) watchDecoders();
     decoders[nextDecoder++ % decoders.length].postMessage({ id, src: copy, ...msg }, [copy.buffer]);
   });
 }

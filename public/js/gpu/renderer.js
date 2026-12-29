@@ -201,6 +201,8 @@ const _proj = new THREE.Matrix4(),
   _v4 = new THREE.Vector4(),
   _cam = new THREE.Vector3();
 
+const UPLOAD_WAIT_MS = 10000;
+
 export class GPURenderer {
   static async open(wait = START_WAIT_MS, acceptAdapter = null) {
     let late = false;
@@ -512,15 +514,30 @@ export class GPURenderer {
         ? texture.mipmaps.reduce((sum, level) => sum + (level.data?.byteLength || 0), 0)
         : texture.image?.data?.byteLength || 0;
       if (bytes && (bytes + size > byteLimit || i - batch.completed >= 64)) {
-        await device.queue.onSubmittedWorkDone();
+        await this.uploadsDone(device);
         batch.completed = i;
         bytes = 0;
       }
       if (this.lost || this.disposed || device !== this.device) return;
       if (this.sent(texture)) bytes += size;
     }
-    if (bytes) await device.queue.onSubmittedWorkDone();
+    if (bytes) await this.uploadsDone(device);
     batch.completed = textures.length;
+  }
+
+  // The graphics card's word that it has the textures sent so far. It only paces the uploads, so a card (or browser)
+  // that never gives it does not hold them up for good; after one such wait the rest go without waiting.
+  async uploadsDone(device) {
+    if (this.uploadsUnpaced) return;
+    let timer = 0;
+    const late = new Promise(resolve => {
+      timer = setTimeout(() => resolve('late'), UPLOAD_WAIT_MS);
+    });
+    const result = await Promise.race([device.queue.onSubmittedWorkDone().catch(() => {}), device.lost, late]);
+    clearTimeout(timer);
+    if (result !== 'late') return;
+    this.uploadsUnpaced = true;
+    console.warn(`webgpu: no answer about sent textures in ${UPLOAD_WAIT_MS} ms, sending the rest without waiting`);
   }
 
   initTexture(t) {
