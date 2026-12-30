@@ -232,7 +232,9 @@ export function fleetObject(scripts) {
       const { Find_Way, Time, Apart } = tableOf(options),
         time = Time === undefined ? undefined : Math.min(60, Math.max(0.1, asNumber(Time))),
         apart = Math.min(10, Math.max(0, asNumber(Apart, 0)));
-      leaversOf(what).filter(unit => !unit.dead && !unit.hyper).forEach((unit, index) => jumpOut(unit, { findsWay: Find_Way === true, time, wait: index * apart }));
+      leaversOf(what)
+        .filter(unit => !unit.dead)
+        .forEach((unit, index) => jumpOut(unit, { findsWay: Find_Way === true, time, wait: index * apart }));
     },
     // the craft of a squadron nobody has seen yet, still far off in their jump, never come
     Call_Off: squadron => {

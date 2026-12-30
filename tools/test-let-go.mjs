@@ -62,6 +62,26 @@ assert.deepEqual([group(null, null), group({}, null), group(null, { isRemote: tr
 const pair = group(null, null, {});
 fleet.Jump_Out(handle(pair), { Time: 3, Apart: 0.12 });
 assert.deepEqual(pair.fighters.map(one => one.scriptCourse && [one.scriptCourse.spool, one.scriptCourse.wait]), [[3, 0], [3, 0.12], null], 'one a person flies stays');
+const inJump = group(null, null);
+inJump.fighters[0].hyper = { shown: true };
+fleet.Jump_Out(handle(inJump), { Time: 2 });
+assert(
+  inJump.fighters.every(one => one.scriptCourse?.spool === 2),
+  'one still in its jump leaves after it'
+);
+const landing = group(null, null);
+for (const one of landing.fighters) {
+  one.world = { ground: {} };
+  one.hyper = { f: 20, shown: true, speed: 90 };
+}
+fleet.Jump_Out(handle(landing));
+const [ways] = landing.fighters.map(one => one.hyper);
+assert(
+  landing.fighters.every(one => one.hyper.isLeaving),
+  'over the ground it turns its way in into the way out'
+);
+fleet.Jump_Out(handle(landing));
+assert(landing.fighters[0].hyper === ways, 'once is enough');
 const coming = group(null, null);
 coming.fighters[0].hyper = { shown: true };
 coming.fighters[1].hyper = { shown: false };
