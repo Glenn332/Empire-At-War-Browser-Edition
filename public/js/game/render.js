@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { revealApplies } from './fogreveal.js';
-import { setPlanetEnvironment, lighting, getModelData, buildModel, updateBillboards, planetClock, programSources } from '../model.js';
+import { CLOUD_GLSL, setPlanetEnvironment, lighting, getModelData, buildModel, updateBillboards, planetClock, programSources } from '../model.js';
 import { refreshModEffects } from '../d3d9/material.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
 import { inApp } from '../platform.js';
@@ -90,9 +90,9 @@ export class SpriteBatch {
     geo.setAttribute('center', this.aCenter);
     geo.setAttribute('tint', this.aColor);
     const mat = new THREE.ShaderMaterial({
-      uniforms: { map: { value: texture } },
-      vertexShader: `attribute vec4 center; attribute vec4 tint; varying vec2 vUv; varying vec4 vTint;
-        void main() { vUv = position.xy * 0.5 + 0.5; vTint = tint;
+      uniforms: { map: { value: texture }, cloudRange: lighting.cloudRange },
+      vertexShader: `attribute vec4 center; attribute vec4 tint; varying vec2 vUv; varying vec4 vTint; ${CLOUD_GLSL}
+        void main() { vUv = position.xy * 0.5 + 0.5; vTint = tint * vec4(1.0, 1.0, 1.0, throughCloud(center.xyz));
           vec4 mv = viewMatrix * vec4(center.xyz, 1.0); mv.xy += position.xy * center.w;
           gl_Position = projectionMatrix * mv; }`,
       fragmentShader: `uniform sampler2D map; varying vec2 vUv; varying vec4 vTint;
@@ -146,15 +146,15 @@ export class BoltBatch {
     geo.setAttribute('head', this.aB);
     geo.setAttribute('tint', this.aC);
     const mat = new THREE.ShaderMaterial({
-      uniforms: { map: { value: texture } },
-      vertexShader: `attribute vec4 tail; attribute vec4 head; attribute vec3 tint; varying vec2 vUv; varying vec3 vTint;
-        void main() { vTint = tint; vUv = vec2(position.x * 0.5 + 0.5, position.y);
+      uniforms: { map: { value: texture }, cloudRange: lighting.cloudRange },
+      vertexShader: `attribute vec4 tail; attribute vec4 head; attribute vec3 tint; varying vec2 vUv; varying vec3 vTint; varying float vThrough; ${CLOUD_GLSL}
+        void main() { vTint = tint; vUv = vec2(position.x * 0.5 + 0.5, position.y); vThrough = throughCloud(mix(tail.xyz, head.xyz, position.y));
           vec4 a = viewMatrix * vec4(tail.xyz, 1.0); vec4 b = viewMatrix * vec4(head.xyz, 1.0);
           vec2 d = b.xy - a.xy; float l = length(d); d = l > 1e-4 ? d / l : vec2(0.0, 1.0);
           vec4 p = mix(a, b, position.y); p.xy += vec2(-d.y, d.x) * position.x * tail.w;
           gl_Position = projectionMatrix * p; }`,
-      fragmentShader: `uniform sampler2D map; varying vec2 vUv; varying vec3 vTint;
-        void main() { vec4 t = texture2D(map, vUv); gl_FragColor = vec4(vTint * t.r * 2.2 + vec3(t.a) * 0.55, 1.0); }`,
+      fragmentShader: `uniform sampler2D map; varying vec2 vUv; varying vec3 vTint; varying float vThrough;
+        void main() { vec4 t = texture2D(map, vUv); gl_FragColor = vec4((vTint * t.r * 2.2 + vec3(t.a) * 0.55) * vThrough, 1.0); }`,
       transparent: true,
       side: THREE.DoubleSide,
       depthWrite: false,

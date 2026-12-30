@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import { globeGeometry } from './planetaryflight.js';
 import { CloudDeck } from './orbitclouds.js';
 import { heightAt } from './terrain.js';
+import { lighting } from '../model.js';
+
+const CLEAR_AIR = new THREE.Vector2(15000, 30000); // cloud that hides nothing (from, to)
 
 // Orbital Battlefront: the way into the atmosphere, for whatever carries the player down from the space battle (a
 // drop ship's bay, see orbitride.js; a fighter flown down, see orbitcraft.js). `k` runs from 0 (in the space battle)
@@ -244,6 +247,7 @@ export class OrbitEntry {
     if (!h) {
       L.fogTint.value.copy(this.fog.tint);
       L.fogRange.value.copy(this.fog.range);
+      L.cloudRange.value.set(0, 0);
     } else {
       // (its reach closes in evenly as the air thickens, from far beyond everything to a few ships' lengths, then
       // to the cloud about the craft)
@@ -253,6 +257,8 @@ export class OrbitEntry {
       // (outside the craft: what it keeps clear round the eye stays as clear as the craft itself)
       const inner = this.inner;
       L.fogRange.value.set(Math.max(inner, end * 0.66 * (1 - h)), end + inner);
+      // (ships' shadows, their bolts and glows go in it with the ships)
+      L.cloudRange.value.copy(L.fogRange.value);
       this.reach = end + inner;
       mixInto(L.fogTint.value, this.air(), ENTRY.white, c);
     }
@@ -295,6 +301,7 @@ export class OrbitEntry {
     if (L && this.fog) {
       L.fogTint.value.copy(this.fog.tint);
       L.fogRange.value.copy(this.fog.range);
+      L.cloudRange.value.set(0, 0);
     }
     for (const s of this.sky || []) {
       s.u.fogRange.value.copy(s.range);
@@ -682,6 +689,8 @@ export class OrbitEntry {
     this.up = 0;
     if (this.shooter.game.fogOver) this.shooter.game.fogOver = null;
     this.landSky(null, null, 0);
+    lighting.cloudRange.value.set(0, 0);
+    this.groundLevel = null;
     // A pilot can climb back into the same banks after clearing their underside.
     this.landDeck?.hide();
     this.crossingReach = null;
@@ -748,10 +757,12 @@ export class OrbitEntry {
       start = Math.min(inner, close * 0.9) * (1 - restore) + (own ? range.x : far * 0.5) * restore;
     const to = own ? [tint.r, tint.g, tint.b] : ENTRY.white;
     mixInto(tint, ENTRY.white, to, e);
-    range.set(Math.min(start, end - 0.001), end);
-    this.landSky(tint, 1 - e, close);
-    // (the deck's banks: streaming past, then overhead as the craft comes out under them, thinning away)
+    // (the banks: streaming past, then overhead as the craft comes out under them, thinning away)
     const cam = this.shooter.game.camera;
+    this.groundAir(range, Math.min(start, end - 0.001), end, e);
+    // (this one ends out of reach, not in the map's own fog, or things far off would jump into sight as it is lifted)
+    lighting.cloudRange.value.copy(range).lerp(CLEAR_AIR, smooth(0.5, 1, e));
+    this.landSky(tint, 1 - e, cam ? cam.far : close);
     if (cam && inner > 0) {
       this.prepareSurface();
       cam.updateMatrixWorld();
@@ -759,8 +770,24 @@ export class OrbitEntry {
     }
   }
 
-  // A fading veil just outside the cabin covers the sky and terrain together.
-  // Keeping its radius fixed prevents its edge sweeping across the ground.
+  // Air of `start` to `end` as it is with only `clear` (0 to 1) of the way out of the cloud behind the craft: thicker, so
+  // that the ground under the eye comes through by that much. All of it is distance fog, so whatever stands on the
+  // ground comes into sight, and goes, with the ground it stands on.
+  groundAir(range, start, end, clear) {
+    const cam = this.shooter.game.camera,
+      terrain = this.shooter.world?.terrain;
+    if (!cam || !terrain) return range.set(start, end);
+    // (the ground's height where the passage began: a ridge passed over must not thin the cloud at once)
+    this.groundLevel ??= heightAt(terrain, cam.position.x, cam.position.y);
+    const down = Math.max(1, cam.position.z - this.groundLevel),
+      seen = Math.max(0, Math.min(1, (end - down) / (end - start))) * clear,
+      near = Math.min(start, down * 0.5),
+      reach = seen < 1 ? Math.min(end, (down - near * seen) / (1 - seen)) : end,
+      own = smooth(0.5, 1, clear);
+    return range.set(near + (start - near) * own, reach + (end - reach) * own);
+  }
+
+  // A fading veil over the sky alone, behind everything on the ground (the fog hides that).
   landSky(tint, thick, reach) {
     const game = this.shooter.game,
       cam = game.camera;

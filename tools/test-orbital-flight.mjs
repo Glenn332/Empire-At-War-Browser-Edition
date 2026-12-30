@@ -301,7 +301,9 @@ for (const fogEnd of [0, 4800]) {
     const range = new Vector2(fogEnd * 0.4, fogEnd);
     entry.landAir(new Color(), range);
     const visibility = range.y ? Math.max(0, Math.min(1, (range.y - altitude) / (range.y - range.x))) : 1;
-    const ground = visibility * (1 - (entry.shell?.visible ? entry.shell.material.opacity : 0));
+    // (the veil lies behind the ground: what hides the ground hides what stands on it just as much)
+    if (entry.shell?.visible) assert.ok(entry.shell.scale.x > altitude);
+    const ground = visibility;
     assert.ok(ground >= previous - 0.001 && ground - previous < 0.04, JSON.stringify({ frame, previous, ground, fogEnd }));
     if (ground > 0.1 && ground < 0.9) hazyFrames++;
     previous = ground;

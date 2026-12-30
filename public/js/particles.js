@@ -5,7 +5,7 @@ import { loadTexture } from './dds.js';
 import { gfx } from './gfx.js';
 import { FRAME, PARTICLE_CAP } from './particlesim.js';
 import { loadModEffect, STAGE_TEXTURES } from './d3d9/material.js';
-import { gameEffectMaterial, lighting } from './model.js';
+import { CLOUD_GLSL, gameEffectMaterial, lighting } from './model.js';
 
 const TAU = Math.PI * 2;
 const SAMPLES = 32;
@@ -441,9 +441,9 @@ export class Batch {
     liveBatches.add(this);
     if (heat) additive = false;
     this.material = new THREE.ShaderMaterial({
-      uniforms: { map: { value: texture }, frames, ...(normals ? { normals: { value: normals }, ...Object.fromEntries(LIT_BY.map(name => [name, lighting[name]])) } : {}) },
+      uniforms: { map: { value: texture }, frames, cloudRange: lighting.cloudRange, ...(normals ? { normals: { value: normals }, ...Object.fromEntries(LIT_BY.map(name => [name, lighting[name]])) } : {}) },
       vertexShader: `attribute vec4 center; attribute vec4 tint; attribute vec4 cell; attribute float slot; attribute vec4 dir;
-        uniform highp sampler2D frames;
+        uniform highp sampler2D frames; ${CLOUD_GLSL}
         varying vec2 vUv; varying vec4 vTint;${normals ? LIT_VERTEX : ''}
         void main() { vTint = tint;
           vUv = (cell.xy + vec2(position.x * 0.5 + 0.5, 0.5 - position.y * 0.5)) * cell.z;
@@ -458,6 +458,7 @@ export class Batch {
             at = vec3(fa.x + cr * lx - sr * ly, fa.y + sr * lx + cr * ly, fa.z + lz);
           }
           ${normals ? 'light(at);' : ''}
+          vTint${additive ? '' : '.a'} *= throughCloud(at);
           vec4 mv = viewMatrix * vec4(at, 1.0);
           if (dir.w > 0.0) {
             vec3 v = mat3(viewMatrix) * dir.xyz;

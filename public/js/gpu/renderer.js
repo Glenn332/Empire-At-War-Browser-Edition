@@ -1051,6 +1051,8 @@ export class GPURenderer {
     v3(72, L.fogTint.value);
     f[o + 76] = L.fogRange.value.x;
     f[o + 77] = L.fogRange.value.y;
+    f[o + 78] = L.cloudRange?.value.x || 0;
+    f[o + 79] = L.cloudRange?.value.y || 0;
     v3(80, L.fillDir2.value);
     f[o + 83] = L.fillWrap.value;
     v3(84, L.fillColor2.value);

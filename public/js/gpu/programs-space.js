@@ -14,7 +14,7 @@ const sprites = simple({
   soft: true,
   match: m =>
     m.isShaderMaterial &&
-    only(m, 'map') &&
+    only(m, 'map', 'cloudRange') &&
     m.vertexShader.startsWith('attribute vec4 center; attribute vec4 tint; varying vec2 vUv; varying vec4 vTint;'),
   vertex: () => [['position', 3, 0]],
   perInstance: [
@@ -26,7 +26,7 @@ struct VIn { @location(0) position: vec3f, @location(1) center: vec4f, @location
 struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(1) vTint: vec4f, @location(2) vView: vec2f }
 @vertex fn vs(i: VIn) -> VOut {
   var o: VOut;
-  o.vUv = i.position.xy * 0.5 + 0.5; o.vTint = i.tint;
+  o.vUv = i.position.xy * 0.5 + 0.5; o.vTint = i.tint * vec4f(1.0, 1.0, 1.0, throughCloud(i.center.xyz));
   var mv = P.view * vec4f(i.center.xyz, 1.0);
   o.vView = vec2f(-mv.z, i.center.w);
   mv = vec4f(mv.xy + i.position.xy * i.center.w, mv.zw);
@@ -43,7 +43,7 @@ const beams = simple({
   name: 'beams',
   textures: ['map'],
   match: m =>
-    m.isShaderMaterial && only(m, 'map') && m.vertexShader.startsWith('attribute vec4 tail; attribute vec4 head; attribute vec3 tint;'),
+    m.isShaderMaterial && only(m, 'map', 'cloudRange') && m.vertexShader.startsWith('attribute vec4 tail; attribute vec4 head; attribute vec3 tint;'),
   vertex: () => [['position', 3, 0]],
   perInstance: [
     ['tail', 4, 1],
@@ -52,9 +52,10 @@ const beams = simple({
   ],
   code: () => `
 struct VIn { @location(0) position: vec3f, @location(1) tail: vec4f, @location(2) head: vec4f, @location(3) tint: vec3f }
-struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(1) vTint: vec3f }
+struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(1) vTint: vec3f, @location(2) vThrough: f32 }
 @vertex fn vs(i: VIn) -> VOut {
   var o: VOut;
+  o.vThrough = throughCloud(mix(i.tail.xyz, i.head.xyz, i.position.y));
   o.vTint = i.tint; o.vUv = vec2f(i.position.x * 0.5 + 0.5, i.position.y);
   let a = P.view * vec4f(i.tail.xyz, 1.0); let b = P.view * vec4f(i.head.xyz, 1.0);
   var d = b.xy - a.xy; let l = length(d); d = select(vec2f(0.0, 1.0), d / l, l > 1e-4);
@@ -64,7 +65,7 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(
 }
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
   let t = textureSample(mapT, mapS, v.vUv);
-  return vec4f(v.vTint * t.r * 2.2 + vec3f(t.a) * 0.55, 1.0);
+  return vec4f((v.vTint * t.r * 2.2 + vec3f(t.a) * 0.55) * v.vThrough, 1.0);
 }`
 });
 
@@ -254,7 +255,7 @@ function bayProgram(through) {
 struct VIn { @location(0) position: vec3f, @location(1) uv: vec2f, @location(2) tint: vec3f }
 struct VOut {
   @builtin(position) pos: vec4f,
-  @location(0) eye: vec3f, @location(1) local: vec3f, @location(2) tile: vec2f, @location(3) tint: vec3f
+  @location(0) eye: vec3f, @location(1) local: vec3f, @location(2) tile: vec2f, @location(3) tint: vec3f, @location(4) through: f32
 }
 @vertex fn vs(i: VIn) -> VOut {
   var o: VOut;
@@ -263,6 +264,7 @@ struct VOut {
   o.local = i.position;
   o.tile = i.uv;
   o.tint = i.tint;
+  o.through = throughCloud((D.model * vec4f(i.position, 1.0)).xyz);
   ${
     through
       ? 'o.pos = glDepth(P.proj * D.modelView * vec4f(i.position, 1.0));'
@@ -291,7 +293,7 @@ struct VOut {
     surface *= 0.74 + 0.26 * cos(lamp * 6.283);
     surface += vec3f(0.18, 0.55, 1.0) * haze + vec3f(0.62, 0.8, 1.0) * (0.32 * arch + 0.19 * reflection + 0.15 * side);
   }
-  return vec4f(surface, 1.0);
+  return vec4f(mix(P.fogTint, surface, v.through), 1.0);
 }`
   });
 }
@@ -328,9 +330,9 @@ const bayField = simple({
   params: [['time', 'f']],
   vertex: () => [['position', 3, 0]],
   code: () => `
-struct VOut { @builtin(position) pos: vec4f, @location(0) field: vec2f }
+struct VOut { @builtin(position) pos: vec4f, @location(0) field: vec2f, @location(1) through: f32 }
 @vertex fn vs(@location(0) position: vec3f) -> VOut {
-  return VOut(glDepth(P.proj * D.modelView * vec4f(position, 1.0)), position.xy / 0.948);
+  return VOut(glDepth(P.proj * D.modelView * vec4f(position, 1.0)), position.xy / 0.948, throughCloud((D.model * vec4f(position, 1.0)).xyz));
 }
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
   let p = abs(v.field);
@@ -341,7 +343,7 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) field: vec2f }
   let glow = exp(-edge * 13.0) * (0.38 + 0.10 * band);
   let veil = 0.064 + 0.028 * band + 0.012 * lines;
   let light = vec3f(0.06, 0.43, 1.0) * (veil + glow) + vec3f(0.46, 0.9, 1.0) * (exp(-edge * 115.0) + 0.19 * exp(-abs(edge - 0.053) * 125.0));
-  return vec4f(light, 1.0);
+  return vec4f(light * v.through, 1.0);
 }`
 });
 

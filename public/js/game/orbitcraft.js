@@ -1,5 +1,6 @@
 import { preloadModels } from '../model.js';
 import { ENTRY, smooth } from './orbitentry.js';
+import { showAtOnce } from './fogfade.js';
 import { db, ObjType } from '../gamedata.js';
 import { heightAt } from './terrain.js';
 import { AIR } from './shooter.js';
@@ -507,6 +508,8 @@ export class OrbitCraft {
     // (the battle area's edge timer from the dive down is over: the craft comes back well inside it)
     ss.oobAt = 0;
     if (ss.warnings) ss.warnings.edge = false;
+    const { world } = this.link.space;
+    showAtOnce(q.isSquad ? q.fighters[0] : q, world.viewer, world.time);
     ss.take(q);
   }
 

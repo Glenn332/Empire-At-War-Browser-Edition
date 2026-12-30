@@ -13,7 +13,7 @@ import { db, selectionBoxColors } from '../gamedata.js';
 import { switchTarget } from './switchsides.js';
 import { BattleEditor, editsBattle } from './battleeditor.js';
 import { applyMapAI, loadMap, startEnvironment } from '../ted.js';
-import { loadModel, lighting, setPlanetEnvironment, setWind, depthMaterial, programSources, planetClock } from '../model.js';
+import { loadModel, lighting, throughCloud, setPlanetEnvironment, setWind, depthMaterial, programSources, planetClock } from '../model.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
 import { loadALO } from '../alo.js';
 import { iconUrl, iconCanvasRect, iconAtlas, atlasIcon } from '../icons.js';
@@ -5665,6 +5665,7 @@ export class LandGame {
         this.shadows.setMatrixAt(n++, this.shadowM.compose(this.shadowP, this.shadowQ.setFromAxisAngle(Z, u.heading), this.shadowS));
       }
       this.shadows.count = lighting.shadowOn.value > 0.5 ? 0 : n;
+      this.shadows.material.opacity = throughCloud(this.camera.position.z);
       this.shadows.instanceMatrix.needsUpdate = true;
     }
     this.beams ||= [];

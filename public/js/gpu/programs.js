@@ -12,7 +12,7 @@ struct Pass {
   fillColor: vec3f, soft: f32,
   ambient: vec3f, _b: f32,
   fogTint: vec3f, _c: f32,
-  fogRange: vec2f, _d: vec2f,
+  fogRange: vec2f, cloudRange: vec2f,
   fillDir2: vec3f, fillWrap: f32,
   fillColor2: vec3f, _e: f32,
   sunSpecular: vec3f, boltN: f32,
@@ -21,6 +21,8 @@ struct Pass {
   shadowTint: vec3f, _f: f32,
 }
 @group(0) @binding(0) var<uniform> P: Pass;
+// (the share of a place's look that comes through cloud round the eye: throughCloud in model.js)
+fn throughCloud(at: vec3f) -> f32 { return select(1.0, clamp((P.cloudRange.y - distance(P.cameraPosition, at)) / max(1.0, P.cloudRange.y - P.cloudRange.x), 0.0, 1.0), P.cloudRange.y > 0.0); }
 @group(0) @binding(1) var shadowMap: texture_depth_2d;
 @group(0) @binding(2) var shadowS: sampler_comparison;
 @group(0) @binding(3) var fowMap: texture_2d<f32>;
@@ -391,7 +393,7 @@ fn rock(p: vec3f) -> f32 {
   if (D.dissolve > 0.0 && bayer4(fc) < D.dissolve) { discard; }
   ${on('FOW_DIM') ? 'if (P.fowSide > 0.0) { col *= mix(0.3, 1.0, textureSample(fowMap, fowS, v.vWorldPos.xy / P.fowSide).r); }' : ''}
   col = mix(P.fogTint, col, haze(v.vWorldPos));
-  if (mapShadow) { col *= mix(P.shadowTint, vec3f(1.0), shadowLit); }
+  if (mapShadow) { col *= mix(vec3f(1.0), mix(P.shadowTint, vec3f(1.0), shadowLit), throughCloud(v.vWorldPos)); }
   ${on('ALPHA') ? 'if (base.a * D.opacity <= D.alphaRef) { discard; }\n  return vec4f(col, base.a * D.opacity * ls.a);' : 'return vec4f(col, D.opacity * ls.a);'}
 }`);
   return L.join('');
@@ -722,8 +724,7 @@ ${SOFT_WGSL}
 fn reach(facing: vec3f, way: vec3f) -> f32 { let x = dot(facing, way); return 0.25 + 0.5 * x + 0.3125 * (1.5 * x * x - 0.5); }
 @vertex fn vs(i: VIn) -> VOut {
   var o: VOut;
-  o.vTint = i.tint;
- 
+
   o.vUv = (i.cell.xy + vec2f(i.position.x * 0.5 + 0.5, 0.5 - i.position.y * 0.5)) * i.cell.z;
   let c = cos(i.cell.w); let s = sin(i.cell.w);
   var corner = vec2f(i.position.x * c - i.position.y * s, i.position.x * s + i.position.y * c) * i.center.w;
@@ -747,6 +748,7 @@ fn reach(facing: vec3f, way: vec3f) -> f32 { let x = dot(facing, way); return 0.
   o.vAround = P.fillColor * reach(facing, P.fillDir) + P.fillColor2 * reach(facing, P.fillDir2) + P.ambient;`
       : ''
   }
+  o.vTint = i.tint * ${kind === 'add' ? 'throughCloud(at)' : 'vec4f(1.0, 1.0, 1.0, throughCloud(at))'};
   var mv = P.view * vec4f(at, 1.0);
   if (i.dir.w > 0.0) {
     let v = (P.view * vec4f(i.dir.xyz, 0.0)).xyz;
@@ -965,11 +967,12 @@ struct VIn { @location(0) position: vec3f, @location(1) uv: vec2f, @location(2) 
 struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(1) vLook: vec3f, @location(2) vT: vec3f, @location(3) vB: vec3f, @location(4) vN: vec3f, @location(5) vFlip: f32 }
 @vertex fn vs(i: VIn) -> VOut {
   var o: VOut;
-  o.vUv = i.uvRect.xy + i.uv * i.uvRect.zw; o.vLook = i.look; o.vFlip = sign(i.uvRect.w);
+  let place = D.model * mat4x4f(i.im0, i.im1, i.im2, i.im3) * vec4f(i.position, 1.0);
+  o.vUv = i.uvRect.xy + i.uv * i.uvRect.zw; o.vLook = vec3f(i.look.x * throughCloud(place.xyz), i.look.yz); o.vFlip = sign(i.uvRect.w);
   let im = mat4x4f(i.im0, i.im1, i.im2, i.im3);
   let m = mat3x3f(im[0].xyz, im[1].xyz, im[2].xyz);
   o.vT = normalize(m[0]); o.vB = normalize(m[1]); o.vN = normalize(cross(m[0], m[1]));
-  o.pos = glDepth(P.proj * P.view * D.model * im * vec4f(i.position, 1.0));
+  o.pos = glDepth(P.proj * P.view * place);
   return o;
 }`;
 
@@ -1047,12 +1050,13 @@ const shield = simple({
     const C = !!(m.defines && m.defines.USE_VCOLOR);
     return `
 struct VIn { @location(0) position: vec3f, @location(1) normal: vec3f, @location(2) uv: vec2f, ${C ? '@location(3) color: vec4f,' : ''} }
-struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(4) vNz: f32, ${C ? '@location(3) vColor: vec4f,' : ''} }
+struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(4) vNz: f32, @location(5) vThrough: f32, ${C ? '@location(3) vColor: vec4f,' : ''} }
 @vertex fn vs(i: VIn) -> VOut {
   var o: VOut;
   o.vUv = i.uv;
   o.vNz = i.normal.z;
   let wp = D.model * vec4f(i.position, 1.0);
+  o.vThrough = throughCloud(wp.xyz);
   ${C ? 'o.vColor = i.color;' : ''}
   o.pos = glDepth(P.proj * P.view * wp);
   return o;
@@ -1063,7 +1067,7 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(
   let sw = textureSample(waveMapT, waveMapS, vec2f(v.vUv.x * D.distortScale, v.vUv.y * D.distortScale + D.time * D.distortScroll));
   var sc = sb.rgb * sw.rgb * D.shieldColor * clamp(v.vNz + D.edgeBrightness, 0.0, 1.0);
   ${C ? 'sc *= v.vColor.rgb;' : ''}
-  return vec4f(sc * D.opacity, 1.0);
+  return vec4f(sc * D.opacity * v.vThrough, 1.0);
 }`;
   }
 });
@@ -1316,7 +1320,7 @@ const ice = simple({
 });
 
 const onlyLaser = m =>
-  !!m.uniforms && Object.keys(m.uniforms).length === 3 && 'map' in m.uniforms && 'zScale' in m.uniforms && 'depthSpan' in m.uniforms;
+  !!m.uniforms && Object.keys(m.uniforms).length === 4 && 'cloudRange' in m.uniforms && 'map' in m.uniforms && 'zScale' in m.uniforms && 'depthSpan' in m.uniforms;
 const LASER_HEAD =
   'attribute vec4 center; attribute vec4 dir; attribute vec4 cell; attribute vec3 tint; uniform float zScale; uniform vec2 depthSpan;';
 const laserIn = `
@@ -1353,7 +1357,7 @@ const beamSpec = {
     `
 @vertex fn vs(i: VIn) -> VOut {
   var o: VOut;
-  o.vTint = i.tint;
+  o.vTint = i.tint * throughCloud(i.center.xyz);
   let h = P.view * vec4f(i.center.xyz, 1.0); let f = normalize((P.view * vec4f(i.dir.xyz, 0.0)).xyz);
   let s = i.dir.w * max(0.0, 1.0 + (max(0.0, -h.z) * D.depthSpan.x - D.depthSpan.y) * D.zScale);
   let A = h.xyz + f * i.center.w * 0.5; let B = h.xyz - f * i.center.w * 0.5;
@@ -1402,7 +1406,7 @@ const kiteSpec = {
     `
 @vertex fn vs(i: VIn) -> VOut {
   var o: VOut;
-  o.vTint = i.tint;
+  o.vTint = i.tint * throughCloud(i.center.xyz);
   let h = P.view * vec4f(i.center.xyz, 1.0); let f = (P.view * vec4f(i.dir.xyz, 0.0)).xyz;
   let s = i.dir.w * max(0.0, 1.0 + (max(0.0, -h.z) * D.depthSpan.x - D.depthSpan.y) * D.zScale);
   let fl = length(f.xy);
@@ -1482,7 +1486,7 @@ fn bayLit(wp: vec3f, n: vec3f) -> f32 {
 }
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
   let t = textureSample(mapT, mapS, v.vUv);
-  return vec4f(t.rgb * D.tint * bayLit(v.wp, normalize(v.n)), 1.0);
+  return vec4f(mix(P.fogTint, t.rgb * D.tint * bayLit(v.wp, normalize(v.n)), throughCloud(v.wp)), 1.0);
 }`
 });
 

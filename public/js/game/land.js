@@ -2465,9 +2465,9 @@ export class LandWorld {
     model.root.traverse(node => {
       const material = node.isMesh && node.material;
       if (!material || !material.uniforms || !material.uniforms.colorization || !material.defines || !material.defines.COLORIZE) return;
+      // (its side's colour is its own; the map's lights, fog and shadows stay the ones everything is drawn with)
       const copy = material.clone();
-      for (const key in material.uniforms)
-        if (material.uniforms[key].value && material.uniforms[key].value.isTexture) copy.uniforms[key].value = material.uniforms[key].value;
+      copy.uniforms = { ...material.uniforms, colorization: { value: material.uniforms.colorization.value.clone() } };
       node.material = copy;
       point.paint.push(copy);
     });

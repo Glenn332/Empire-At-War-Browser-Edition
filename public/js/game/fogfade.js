@@ -5,6 +5,14 @@ const frequency = 8;
 const interval = frequency * step;
 const damping = 1 / (1 + interval + 0.48 * interval ** 2 + 0.235 * interval ** 3);
 
+// A craft put into the battle in full sight of `viewer`: drawn from its first frame, not faded in.
+export function showAtOnce(unit, viewer, time) {
+  unit.fogViewer = viewer;
+  unit.fogA = 1;
+  unit.fogV = 0;
+  unit.fogFrame = Math.floor(time * 30 + 1e-6);
+}
+
 export function fogOpacity(unit, visible, frame, viewer) {
   const goal = visible ? 1 : 0;
   if (unit.fogA === undefined || unit.fogViewer !== viewer || frame < unit.fogFrame) {

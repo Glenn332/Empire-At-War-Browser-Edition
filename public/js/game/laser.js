@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { loadTexture } from '../dds.js';
+import { CLOUD_GLSL, lighting } from '../model.js';
 
 export class LaserBatch {
   // over: the bolts are painted over what is behind them instead of added to it, so they still read against a bright
@@ -26,11 +27,11 @@ export class LaserBatch {
     };
     this.attrs = [attr('center', this.a, 4), attr('dir', this.b, 4), attr('cell', this.c, 4), attr('tint', this.d, 3)];
     const head =
-      'attribute vec4 center; attribute vec4 dir; attribute vec4 cell; attribute vec3 tint; uniform float zScale; uniform vec2 depthSpan;';
+      'attribute vec4 center; attribute vec4 dir; attribute vec4 cell; attribute vec3 tint; uniform float zScale; uniform vec2 depthSpan;' + CLOUD_GLSL;
     const vertex = kite
       ? head +
         `        varying vec2 vUv; varying vec3 vTint;
-        void main() { vTint = tint;
+        void main() { vTint = tint * throughCloud(center.xyz);
           vec4 h = viewMatrix * vec4(center.xyz, 1.0); vec3 f = (viewMatrix * vec4(dir.xyz, 0.0)).xyz;
           float s = dir.w * max(0.0, 1.0 + (max(0.0, -h.z) * depthSpan.x - depthSpan.y) * zScale);
           float fl = length(f.xy);
@@ -45,7 +46,7 @@ export class LaserBatch {
           gl_Position = projectionMatrix * vec4(h.xy + o, h.z, 1.0); }`
       : head +
         `        varying vec2 vUv; varying vec3 vTint;
-        void main() { vTint = tint;
+        void main() { vTint = tint * throughCloud(center.xyz);
           vec4 h = viewMatrix * vec4(center.xyz, 1.0); vec3 f = normalize((viewMatrix * vec4(dir.xyz, 0.0)).xyz);
           float s = dir.w * max(0.0, 1.0 + (max(0.0, -h.z) * depthSpan.x - depthSpan.y) * zScale);
           vec3 A = h.xyz + f * center.w * 0.5; vec3 B = h.xyz - f * center.w * 0.5;
@@ -66,7 +67,8 @@ export class LaserBatch {
       uniforms: {
         map: { value: loadTexture(kite ? 'p_particle_master.tga' : 'W_LASER_PILL.tga', { repeat: false }) },
         zScale: { value: kite ? 1.2 : 8 },
-        depthSpan: { value: new THREE.Vector2(1 / 90000, 20 / 90000) }
+        depthSpan: { value: new THREE.Vector2(1 / 90000, 20 / 90000) },
+        cloudRange: lighting.cloudRange
       },
       vertexShader: vertex,
       fragmentShader: over

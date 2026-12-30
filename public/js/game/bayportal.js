@@ -1,8 +1,9 @@
 import * as THREE from 'three';
+import { CLOUD_GLSL, lighting } from '../model.js';
 
 // Add light without dimming the runway or writing a solid surface into depth.
 export const containmentMaterial = new THREE.ShaderMaterial({
-  uniforms: { time: { value: 0 } },
+  uniforms: { time: { value: 0 }, cloudRange: lighting.cloudRange },
   transparent: true,
   depthWrite: false,
   side: THREE.DoubleSide,
@@ -10,12 +11,16 @@ export const containmentMaterial = new THREE.ShaderMaterial({
   blending: THREE.AdditiveBlending,
   vertexShader: `
     varying vec2 field;
+    varying float through;
+    ${CLOUD_GLSL}
     void main() {
       field = position.xy / 0.948;
+      through = throughCloud((modelMatrix * vec4(position, 1.0)).xyz);
       gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
     }`,
   fragmentShader: `
     varying vec2 field;
+    varying float through;
     uniform float time;
     void main() {
       vec2 p = abs(field);
@@ -26,7 +31,7 @@ export const containmentMaterial = new THREE.ShaderMaterial({
       float glow = exp(-edge * 13.0) * (0.38 + 0.10 * band);
       float veil = 0.064 + 0.028 * band + 0.012 * lines;
       vec3 light = vec3(0.06, 0.43, 1.0) * (veil + glow) + vec3(0.46, 0.9, 1.0) * (exp(-edge * 115.0) + 0.19 * exp(-abs(edge - 0.053) * 125.0));
-      gl_FragColor = vec4(light, 1.0);
+      gl_FragColor = vec4(light * through, 1.0);
     }`
 });
 containmentMaterial.userData.bayField = true;
@@ -40,7 +45,10 @@ varying vec3 eye;
 varying vec3 local;
 varying vec2 tile;
 varying vec3 tint;
+varying float through;
+${CLOUD_GLSL}
 void main() {
+  through = throughCloud((modelMatrix * vec4(position, 1.0)).xyz);
   mat3 basis = mat3(modelViewMatrix);
   eye = -(modelViewMatrix[3].xyz * basis) / dot(basis[0], basis[0]);
   local = position;
@@ -55,6 +63,8 @@ void main() {
 }`;
 const fragmentShader = `
 uniform sampler2D map;
+uniform vec3 fogTint;
+varying float through;
 varying vec3 eye;
 varying vec3 local;
 varying vec2 tile;
@@ -80,7 +90,7 @@ void main() {
     surface *= 0.74 + 0.26 * cos(lamp * 6.283);
     surface += vec3(0.18, 0.55, 1.0) * haze + vec3(0.62, 0.8, 1.0) * (0.32 * arch + 0.19 * reflection + 0.15 * side);
   }
-  gl_FragColor = vec4(surface, 1.0);
+  gl_FragColor = vec4(mix(fogTint, surface, through), 1.0);
 }`;
 
 export function portalMaterial(map, through = false) {
@@ -88,7 +98,7 @@ export function portalMaterial(map, through = false) {
     defines: through ? { THROUGH_DECK: 1 } : {},
     vertexShader,
     fragmentShader,
-    uniforms: { map: { value: map } },
+    uniforms: { map: { value: map }, fogTint: lighting.fogTint, cloudRange: lighting.cloudRange },
     side: THREE.DoubleSide
   });
   material.userData.bayPortal = true;

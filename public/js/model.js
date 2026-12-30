@@ -33,6 +33,9 @@ export const lighting = {
   shadowTint: { value: new THREE.Color(-1, -1, -1) },
   fogTint: { value: new THREE.Color(0.8, 0.8, 0.8) },
   fogRange: { value: new THREE.Vector2(0, 0) },
+  // where cloud round the eye takes from sight what the map's own fog leaves, such as particles, bolts and shields
+  // (from, to): 0, 0 without any
+  cloudRange: { value: new THREE.Vector2(0, 0) },
   fowMap: {
     value: (() => {
       const t = new THREE.DataTexture(new Uint8Array([255]), 1, 1, THREE.RedFormat);
@@ -64,6 +67,13 @@ export function setWind({ heading, speed } = { heading: 0, speed: 0 }) {
 const lightingAtStart = Object.fromEntries(
   Object.entries(lighting).map(([k, u]) => [k, u.value === null || u.value?.isTexture || typeof u.value !== 'object' ? u.value : u.value.clone()])
 );
+// The share of a place's look that comes through that cloud: in shaders, and for what is worked out here.
+export const CLOUD_GLSL = `uniform vec2 cloudRange;
+float throughCloud(vec3 at) { return cloudRange.y > 0.0 ? clamp((cloudRange.y - distance(cameraPosition, at)) / max(1.0, cloudRange.y - cloudRange.x), 0.0, 1.0) : 1.0; }`;
+export function throughCloud(distance) {
+  const { x: from, y: to } = lighting.cloudRange.value;
+  return to > 0 ? Math.min(1, Math.max(0, (to - distance) / Math.max(1, to - from))) : 1;
+}
 export function resetLighting() {
   for (const [k, v] of Object.entries(lightingAtStart)) {
     const u = lighting[k];
@@ -293,6 +303,7 @@ float sunlit(vec3 wp, vec3 n) {
 }
 #endif
 uniform vec3 fogTint; uniform vec2 fogRange;
+${CLOUD_GLSL}
 #ifdef FOW_DIM
 uniform sampler2D fowMap; uniform float fowSide;
 #endif
@@ -466,7 +477,7 @@ void main() {
   if (fowSide > 0.0) col *= mix(0.3, 1.0, texture2D(fowMap, vWorldPos.xy / fowSide).r);
   #endif
   col = mix(fogTint, col, haze(vWorldPos));
-  if (mapShadow) col *= mix(shadowTint, vec3(1.0), shadowLit);
+  if (mapShadow) col *= mix(vec3(1.0), mix(shadowTint, vec3(1.0), shadowLit), throughCloud(vWorldPos));
   #ifdef ALPHA
   if (base.a * opacity <= alphaRef) discard;
   gl_FragColor = vec4(col, base.a * opacity * ls.a);
@@ -592,6 +603,8 @@ function makePlanetMaterial(p) {
 }
 
 const SHIELD_VERT = `
+${CLOUD_GLSL}
+varying float vThrough;
 #ifdef USE_VCOLOR
 attribute vec4 color;
 varying vec4 vColor;
@@ -604,9 +617,12 @@ void main() {
 #ifdef USE_VCOLOR
   vColor = color;
 #endif
-  gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0);
+  vec4 place = modelMatrix * vec4(position, 1.0);
+  vThrough = throughCloud(place.xyz);
+  gl_Position = projectionMatrix * viewMatrix * place;
 }`;
 const SHIELD_FRAG = `
+varying float vThrough;
 uniform sampler2D map, waveMap, distortMap;
 uniform vec3 shieldColor;
 uniform float edgeBrightness, baseScale, waveScale, distortScale, baseScroll, waveScroll, distortScroll, time, opacity;
@@ -623,7 +639,7 @@ void main() {
 #ifdef USE_VCOLOR
   c *= vColor.rgb;
 #endif
-  gl_FragColor = vec4(c * opacity, 1.0);
+  gl_FragColor = vec4(c * opacity * vThrough, 1.0);
 }`;
 
 // The picture of an additive material that names none: black, so it adds nothing, as in the original game, where a
@@ -653,6 +669,7 @@ function makeShieldMaterial(p, format) {
       waveScroll: { value: p.WaveUVScrollRate ?? 1 },
       distortScroll: { value: p.DistortUVScrollRate ?? 1 },
       time: planetClock,
+      cloudRange: lighting.cloudRange,
       opacity: { value: 1 }
     },
     side: THREE.DoubleSide,
