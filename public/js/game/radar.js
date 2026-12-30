@@ -19,7 +19,8 @@ const yes = (t, k, def) => {
   return /^(yes|true|1)$/i.test(t.str(k).trim());
 };
 
-// Exact separable [1, 2, 1] x [1, 2, 1] >> 4 blur with clamped edges (bit-identical to the 9-tap 2D loop).
+// Softens the field: each cell takes a quarter of its light from both sides and half from itself, along the rows and then
+// along the columns. Past an edge the cells of the edge go on.
 export function blurRadarField(src, w0, h0) {
   const n = w0 * h0,
     row = new Uint16Array(n),

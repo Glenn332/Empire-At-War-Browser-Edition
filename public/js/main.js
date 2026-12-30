@@ -2882,7 +2882,9 @@ async function boot() {
       if (setup.campaign?.galaxy?.storyBonus) await provideBonus(setup.campaign.galaxy.storyBonus);
       return game.start();
     };
-    return start().catch(e => {
+    const started = start();
+    watchBoot(started.catch(() => {}));
+    return started.catch(e => {
       // a game left while it was still loading has let go of its parts (see endGame): its loading stops on them
       if (game.ended) return;
       console.error(e);

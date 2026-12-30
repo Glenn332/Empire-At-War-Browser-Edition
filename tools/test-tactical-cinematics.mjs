@@ -27,6 +27,28 @@ near(p.z, 40);
 entity.dead = true;
 obj.position.x = 50;
 assert.deepEqual(cinematicKeyPosition(key), p);
+{
+  // a shot fixed to a fighter's gun follows the fighter, whose model root is not in the scene once its meshes are merged
+  // (the X-wings in the opening of Awakening of the Rebellion's Felucia battle)
+  const ship = new THREE.Object3D(),
+    root = new THREE.Group(),
+    muzzle = new THREE.Object3D();
+  ship.position.set(-5000, 400, 35);
+  ship.rotation.z = Math.PI / 2;
+  muzzle.name = 'MuzzleA_01';
+  muzzle.position.set(3, 0, 1);
+  root.add(muzzle);
+  const fighter = { x: -5000, y: 400, z: 35, obj: ship, model: { root, bones: [muzzle] }, type: { num: () => 0 } },
+    shot = { entity: fighter, position: { x: 0, y: 0, z: 0 }, offset: { x: 0, y: -90, z: 40 }, rotate: true, muzzle: true };
+  let eye = cinematicKeyPosition(shot);
+  near(eye.x, -5000);
+  near(eye.y, 313);
+  near(eye.z, 76);
+  ship.add(root);
+  eye = cinematicKeyPosition({ ...shot, transform: undefined });
+  near(eye.x, -5000);
+  near(eye.y, 313);
+}
 const camera = new THREE.PerspectiveCamera(55, 1, 5, 40000);
 camera.position.set(0, 0, 100);
 const game = {

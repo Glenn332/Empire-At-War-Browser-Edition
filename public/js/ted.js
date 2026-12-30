@@ -81,7 +81,7 @@ const mapDirs = new Map();
 export const mapPath = name => (mapDirs.get(String(name).toUpperCase()) || MAP_FOLDER) + name;
 // The file of a map, from the folder of the game's own maps first, then the one for custom maps. Only the page that
 // listed the maps knows the folder beforehand: a battle thread or the page of a multiplayer battle looks in both.
-async function readMapFile(name, read = path => fetchBinary(path)) {
+async function readMapFile(name, read = path => fetchBinary(path, { keep: false })) {
   const file = await read(mapPath(name));
   return file || mapDirs.has(String(name).toUpperCase()) ? file : read(CUSTOM_MAP_FOLDER + name);
 }
@@ -195,7 +195,7 @@ export function loadMapLayoutHeader(name) {
   if (!markerHeaders.has(key))
     markerHeaders.set(
       key,
-      fetchBinary(mapPath(name), { keep: false }).then(b => (b ? parseMapLayoutHeader(b) : { markers: [], extent: 0 }))
+      readMapFile(name).then(b => (b ? parseMapLayoutHeader(b) : { markers: [], extent: 0 }))
     );
   return markerHeaders.get(key);
 }
@@ -556,7 +556,7 @@ export function startEnvironment(map, setup = {}) {
 
 export async function loadMap(name, opts = {}) {
   if (dynamicOf(name)) return dynamic.load(name, opts);
-  const buf = await fetchBinary(mapPath(name), { keep: false });
+  const buf = await readMapFile(name);
   if (!buf) throw new Error('map not found: ' + name);
   const map = parseTED(buf);
   map.file = name;

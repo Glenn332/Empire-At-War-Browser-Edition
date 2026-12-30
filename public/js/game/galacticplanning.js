@@ -19,10 +19,10 @@ import {
 } from './galacticproduction.js';
 import { adjustCredits } from './galacticeconomy.js';
 import { constructStory } from './galacticbattleevents.js';
-import { orderMove, blocks, LOGIC_FPS } from './fleets.js';
+import { orderMove, blocks, baseSpeed, LOGIC_FPS } from './fleets.js';
 import { isRaidForce } from './raid.js';
 import { statusOf, reachList } from './airoute.js';
-import { relation } from './galacticrelation.js';
+import { strategicStealth } from './galacticfog.js';
 import {
   canLand,
   landFriendly,
@@ -1412,7 +1412,7 @@ export class GalacticPlanning {
     }
     return job;
   }
-  detach(force, stage, records = force.units) {
+  detach(force, stage, records = force.units, arriveTogether = false) {
     const g = this.game.galaxy,
       owner = force.inst.ai.player.faction;
     this.refreshLocations();
@@ -1451,10 +1451,10 @@ export class GalacticPlanning {
       fleet.units.push(...units);
       fleets.push(fleet);
       this.game.fleetView?.(fleet)?.catch(error => this.ai.errors.set('Fleet model', error.message));
-      // a stage on the plan's own (unfriendly) target, as the stealthy Rebel tech theft stages, is reached the way the
-      // goal reaches its targets; other stages only through friendly space
-      const ours = stage && relation(owner, stage.politicalOwner ?? stage.owner) === 0,
-        status = statusOf(stage && !ours ? force.inst.gdef?.reach || 'ENEMY_DESTINATION' : 'FRIENDLY_ONLY');
+      // Units go to the stage through friendly space. A force that converges on a hostile stage also passes planets
+      // nobody defends, but never a defended one, and only stealthy units (the Rebel tech thieves) slip past anything.
+      const hidden = fleet.units.every(unit => strategicStealth(unit, owner)),
+        status = statusOf(hidden ? 'ANY' : arriveTogether ? 'ENEMY_UNDEFENDED' : 'FRIENDLY_ONLY');
       if (stage && stage !== planet && orderMove(g, fleet, stage.index, null, 0, { status })) {
         this.tally('moves');
         if (D.on) this.dbg('move', force.inst, 'fleet of ' + group(fleet.units) + ' from ' + planet.name + ' to stage at ' + stage.name);
@@ -1468,10 +1468,12 @@ export class GalacticPlanning {
     this.locationsByOwner = null;
     return fleets;
   }
-  assemble(force, stage) {
+  // Produce_Force(stage, true) has the units of the force arrive at the stage at the same time: they wait until all of
+  // them are built, and the ones with the shortest way leave last.
+  assemble(force, stage, arriveTogether = false) {
     if (!force.produced) {
       force.produced = true;
-      for (const entry of force.entries) this.queueJob(force, entry, stage);
+      for (const entry of force.entries) this.queueJob(force, entry, stage).arriveTogether = arriveTogether && !!stage;
       this.magicSpawn(force, stage || force.inst.thing || null);
     }
     for (const job of force.jobs)
@@ -1482,10 +1484,48 @@ export class GalacticPlanning {
             job.complete = true;
             continue;
           }
-          if (at?.planet && !at.fleet?.leg) this.detach(force, stage, [job.record]);
+          if (at?.planet && !at.fleet?.leg && !job.arriveTogether) this.detach(force, stage, [job.record]);
         } else job.complete = true;
       }
     return this.block({ k: 'assemble', force });
+  }
+  convergeForces() {
+    if (this.game.busy) return;
+    const forces = new Set();
+    for (const job of this.jobs) if (job.arriveTogether && !job.complete && job.inst.state === 'run') forces.add(job.force);
+    for (const force of forces) this.converge(force);
+  }
+  converge(force) {
+    const now = this.game.galaxy.time,
+      jobs = force.jobs.filter(job => !job.complete),
+      idle = job => {
+        const at = this.where(job.record);
+        return !!at?.planet && !at.fleet?.leg && !at.fleet?.path?.length;
+      };
+    if (jobs.some(job => job.departAt === undefined)) {
+      if (!jobs.every(job => job.record && idle(job))) return;
+      const travel = jobs.map(job => this.travelSeconds(force, job)),
+        longest = Math.max(...travel);
+      jobs.forEach((job, i) => (job.departAt = now + longest - travel[i]));
+    }
+    for (const job of jobs) {
+      if (!job.departed) {
+        if (now < job.departAt) continue;
+        job.departed = true;
+        this.detach(force, job.stage, [job.record], true);
+      }
+      // a unit that finds no way, or is stopped on it, stays with the force where it is
+      if (idle(job)) job.complete = true;
+    }
+  }
+  travelSeconds(force, job) {
+    const owner = force.inst.ai.player.faction,
+      { cost } = this.network.matrix(force.inst.ai).row(this.where(job.record).planet.index),
+      // the lower half of a route cost is its length, in tenths
+      length = (cost[job.stage.index] & 0xffff) / 10,
+      transport = job.record.carries ? null : db.type(job.record.type.list('Company_Transport_Unit')[0]),
+      speed = baseSpeed({ owner, units: [transport ? { type: transport } : job.record] }) * LOGIC_FPS;
+    return speed > 0 ? length / speed : 0;
   }
   magicSpawn(force, at) {
     const g = this.game.galaxy,
@@ -1575,7 +1615,7 @@ export class GalacticPlanning {
       Get_Self_Threat_Sum: () => this.alive(force).reduce((n, u) => n + strategicPower(u.carries || u.type), 0),
       Get_Self_Threat_Max: () => Math.max(0, ...this.alive(force).map(u => strategicPower(u.carries || u.type))),
       Are_All_Units_On_Free_Store: () => force.entries.every(e => !e.production || force.jobs.some(j => j.entry === e && j.record)),
-      Produce_Force: target => this.assemble(force, target?.__planet || force.stage),
+      Produce_Force: (target, arriveTogether) => this.assemble(force, target?.__planet || force.stage, arriveTogether === true),
       Form_Units: () => {
         const fleets = this.detach(force, null);
         return this.block({ k: 'fleets', fleets });
@@ -1799,7 +1839,8 @@ export class GalacticPlanning {
   }
   orderedType(planet, type) {
     const other = this.game.story?.mods?.ordered(planet, planet.owner, type) ?? type;
-    const usable = other !== type && baseOf(other) === baseOf(type) && !aiProductionBlock(this.game.galaxy, planet.index, planet.owner, other);
+    const usable =
+      other !== type && baseOf(other) === baseOf(type) && !aiProductionBlock(this.game.galaxy, planet.index, planet.owner, other);
     return usable ? other : type;
   }
   dispatch() {
@@ -1888,7 +1929,7 @@ export class GalacticPlanning {
     if (record && job.stage && !job.complete) {
       const at = this.where(record);
       if (at?.planet === job.stage || at?.structure) job.complete = true;
-      else this.detach(job.force, job.stage, [record]);
+      else if (!job.arriveTogether) this.detach(job.force, job.stage, [record]);
     }
     if (job.orphan) {
       job.complete = true;
@@ -1918,7 +1959,7 @@ export class GalacticPlanning {
       if (job.complete || job.orphan || job.inst.state !== 'run' || job.entry.magic) continue;
       if (job.queue) continue;
       if (job.entry.production && !job.record) this.recoverProduction(job);
-      else if (job.record && job.stage && !this.game.busy) this.recoverMove(job, g);
+      else if (job.record && job.stage && !job.arriveTogether && !this.game.busy) this.recoverMove(job, g);
     }
   }
   recoverProduction(job) {
@@ -2034,6 +2075,7 @@ export class GalacticPlanning {
         else if (!job.stage || (at.planet === job.stage && !at.fleet?.leg)) job.complete = true;
       }
     }
+    this.convergeForces();
     for (const inst of this.live.slice()) {
       if (inst.state !== 'run') continue;
       for (const force of inst.forces) {

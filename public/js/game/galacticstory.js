@@ -67,9 +67,8 @@ const SIDE_LIVE = new Set([
 
 // Story triggers measure straight-line distance in galactic coordinates.
 function storyDistance(origin, target) {
-  const destination = target?.__pos
-    ? [target.x, target.y, target.z]
-    : target?.__planet?.pos || target?.__object?.pos || target?.__object?.planet?.pos;
+  const destination = target?.__pos ? [target.x, target.y, target.z] :
+    target?.__planet?.pos || target?.__object?.pos || target?.__object?.planet?.pos;
   if (!origin || !destination) return undefined;
   const { fround } = Math;
   const x = fround(fround(origin[0]) - fround(destination[0]));
@@ -86,9 +85,7 @@ const key = s =>
 // A name with ../ parts is a path from the script folders, as the engine's require reads it: TR's Custom GC requires
 // "../../CustomFactionName", which is Data\CustomFactionName.lua.
 const moduleKey = s => {
-  const k = key(s)
-    .replace(/\\/g, '/')
-    .replace(/\.LUA$/i, '');
+  const k = key(s).replace(/\\/g, '/').replace(/\.LUA$/i, '');
   if (!/(^|\/)\.\.\//.test(k)) return k.replace(/\./g, '/');
   const out = ['DATA', 'SCRIPTS', 'LIBRARY'];
   for (const part of k.split('/'))
@@ -589,7 +586,8 @@ export class GalacticStoryHost extends StoryPlots {
       if (name === 'Get' && receiver?.__name === 'GlobalValue') {
         const name = String(parameters[0]);
         this.trackStoryValue(instance, name, entry.out);
-        if (!entry.out && this.scoringInboxes?.has(name) && this.values.get(name)) (instance.busyInboxes ||= new Set()).add(name);
+        if (!entry.out && this.scoringInboxes?.has(name) && this.values.get(name))
+          (instance.busyInboxes ||= new Set()).add(name);
         else instance.busyInboxes?.delete(name);
       }
       for (const show of entry.displays) show(instance.side);
@@ -1058,10 +1056,7 @@ export class GalacticStoryHost extends StoryPlots {
     });
     vm.global('Find_Object_Type', name => this.type(db.type(String(name || ''))));
     // Compatibility for scripts that pass unit names to global build controls.
-    for (const [command, enable] of [
-      ['Lock_Unit', false],
-      ['Unlock_Unit', true]
-    ]) {
+    for (const [command, enable] of [['Lock_Unit', false], ['Unlock_Unit', true]]) {
       vm.global(command, (player, name) => {
         if (player?.__faction && typeof name === 'string') this.tech(player.__faction, db.type(name), enable);
       });
@@ -1095,15 +1090,14 @@ export class GalacticStoryHost extends StoryPlots {
     // What a script shows in answer to one player's click (a menu opening, a label, a highlight) is drawn on that
     // player's screen only. Enabling a button stays shared: it decides whether a click is carried out at all.
     const controls = scriptControls(game);
-    const bindControl = (luaName, method) =>
-      vm.global(luaName, (...values) => {
-        const shared = method === 'enable';
-        const pid = shared ? undefined : game.uiPid;
-        const faction = shared || pid != null ? undefined : this.sideContext || this.current?.side;
-        game.campaignEvents?.add('control', [method, ...values], { pid, faction });
-        if (!shared && (game.scriptUI?.elsewhere?.() || (faction && game.storyAudience && !game.storyAudience(faction)))) return;
-        return controls[method](...values);
-      });
+    const bindControl = (luaName, method) => vm.global(luaName, (...values) => {
+      const shared = method === 'enable';
+      const pid = shared ? undefined : game.uiPid;
+      const faction = shared || pid != null ? undefined : this.sideContext || this.current?.side;
+      game.campaignEvents?.add('control', [method, ...values], { pid, faction });
+      if (!shared && (game.scriptUI?.elsewhere?.() || (faction && game.storyAudience && !game.storyAudience(faction)))) return;
+      return controls[method](...values);
+    });
     bindControl('GUI_Component_Visibility', 'visibility');
     bindControl('GUI_Component_Enable', 'enable');
     bindControl('GUI_Component_Text', 'text');
@@ -1167,16 +1161,14 @@ export class GalacticStoryHost extends StoryPlots {
       const text = db.t(String(name));
       this.present(() => game.message?.(text), 'message', [text]);
     });
-    vm.global(
-      'Play_Bink_Movie',
-      name =>
-        game.playScriptMovie?.(name) ?? {
-          __wrap: true,
-          __name: 'BinkMovieBlockStatus',
-          Is_Valid: () => true,
-          IsFinished: () => true,
-          Result: () => true
-        }
+    vm.global('Play_Bink_Movie', name =>
+      game.playScriptMovie?.(name) ?? {
+        __wrap: true,
+        __name: 'BinkMovieBlockStatus',
+        Is_Valid: () => true,
+        IsFinished: () => true,
+        Result: () => true
+      }
     );
     vm.global('Stop_Bink_Movie', () => {
       game.storyMovie?.stop();
@@ -1579,7 +1571,7 @@ export class GalacticStoryHost extends StoryPlots {
         Get_Type: () => this.type(p.type),
         Get_Owner: () => this.ownerPlayer(p.owner),
         Get_Position: () => this.position(...p.pos),
-        Get_Distance: (...targets) => (targets.length === 1 ? storyDistance(p.pos, targets[0]) : undefined),
+        Get_Distance: (...targets) => targets.length === 1 ? storyDistance(p.pos, targets[0]) : undefined,
         Get_Planet_Location: () => wrapper,
         Get_Parent_Object: () => undefined,
         Is_Category: category => p.type.categories().has(key(category)),
@@ -1922,8 +1914,7 @@ export class GalacticStoryHost extends StoryPlots {
       Get_Final_Blow_Player: () => this.player(object.finalBlowOwner || this.neutralOwner()),
       Force_Test_Space_Conflict: () => (object.planet ? this.game.battles?.testSpace(object.planet.index, object.owner) : undefined),
       Get_Position: () => this.position(...(object.pos || object.planet?.pos || [0, 0, 0])),
-      Get_Distance: (...targets) =>
-        !object.dead && targets.length === 1 ? storyDistance(object.pos || object.planet?.pos, targets[0]) : undefined,
+      Get_Distance: (...targets) => !object.dead && targets.length === 1 ? storyDistance(object.pos || object.planet?.pos, targets[0]) : undefined,
       Get_Game_Object: () => result,
       Service_Wrapper: () => {},
       Is_Category: category => object.type.categories().has(key(category)),
@@ -2250,8 +2241,7 @@ export class GalacticStoryHost extends StoryPlots {
       live.length &&
       live.every(unit => strategicStealth(unit, fleet.owner)) &&
       ![...object.types].some(name => db.type(name)?.bool('Is_Named_Hero'))
-    )
-      return true;
+    ) return true;
     const heroes = this.fleetHeroes(live);
     if (heroes.length && waiting('STORY_MOVE').some(e => heroes.some(h => this.heroMatches(e, h, planet)))) return true;
     return live.some(u => u.carries) && waiting('STORY_LAND_ON').some(e => this.arrivalMatches(e, planet, object));
@@ -2323,7 +2313,8 @@ export class GalacticStoryHost extends StoryPlots {
     // Keep its original offer, including its rolled prices and respawn times.
     if (this.choices?.size) {
       const record = object.record || object;
-      for (const choice of this.choices.values()) if ((choice.object.record || choice.object) === record) return true;
+      for (const choice of this.choices.values())
+        if ((choice.object.record || choice.object) === record) return true;
     }
     const rows = this.neutralizeRows(object, ability, planet),
       owner = g.players.find(p => key(p.faction) === key(object.owner));
@@ -2356,7 +2347,8 @@ export class GalacticStoryHost extends StoryPlots {
   showNextChoice() {
     // Prune on every peer before looking at the local window. Another order may
     // have consumed the activator of a queued or already displayed choice.
-    for (const [id, choice] of this.choices) if (choice.object?.dead || choice.object?.record?.dead) this.removeChoice(id);
+    for (const [id, choice] of this.choices)
+      if (choice.object?.dead || choice.object?.record?.dead) this.removeChoice(id);
     if (this.openChoice != null) return;
     const owner = key(this.game.localFaction ?? this.game.me);
     for (const [id, choice] of this.choices) {
@@ -2806,14 +2798,8 @@ export class GalacticStoryHost extends StoryPlots {
         const q = p.slice();
         if (q[0]) {
           const text = {
-            id: q[0],
-            textId: q[0],
-            text: db.t(q[0]),
-            duration: q[1] ? +q[1] : 5,
-            variable: q[2] || '',
-            remove: !!q[3],
-            teletype: !q[4] || +q[4] !== 0,
-            color: q[5] || ''
+            id: q[0], textId: q[0], text: db.t(q[0]), duration: q[1] ? +q[1] : 5,
+            variable: q[2] || '', remove: !!q[3], teletype: !q[4] || +q[4] !== 0, color: q[5] || ''
           };
           this.present(() => game.showScreenText?.(text), 'screen', [text]);
         }
@@ -3183,14 +3169,7 @@ export class GalacticStoryHost extends StoryPlots {
       seen.add(key);
       this.errors.set(inst.name + ' (skipped ' + s.call + ')', s.text);
       console.error(
-        'Story script ' +
-          inst.name +
-          ': the call into ' +
-          s.call +
-          ' from ' +
-          s.from +
-          ' failed and was skipped, the script goes on: ' +
-          s.text
+        'Story script ' + inst.name + ': the call into ' + s.call + ' from ' + s.from + ' failed and was skipped, the script goes on: ' + s.text
       );
     }
   }

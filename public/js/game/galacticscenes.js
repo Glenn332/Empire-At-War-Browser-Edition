@@ -39,8 +39,8 @@ const passes = m =>
   !m.depthTest || m.depthFunc === THREE.LessEqualDepth || m.depthFunc === THREE.LessDepth || m.depthFunc === THREE.AlwaysDepth;
 
 // Only alpha-blended meshes that write no depth or stencil, keep the default draw hooks and do not read their pixel
-// position, in scenes with no override material, background or hook, can be moved to the layer; anything else (an opaque model placed in the midground, an additive emitter, a
-// screen-space dither) keeps drawing straight onto the screen.
+// position, in scenes with no override material, background or hook, can be moved to the layer; anything else (an opaque
+// model placed in the midground, an additive emitter, a screen-space dither) keeps drawing straight onto the screen.
 export function layerable(...scenes) {
   let any = false,
     ok = true;
@@ -133,9 +133,14 @@ export function renderGalacticScenes(renderer, camera, main, background, midgrou
     restoreClip();
   };
   const hold = 'holdResolve' in renderer,
-    held = hold && renderer.holdResolve;
+    held = hold && renderer.holdResolve,
+    mids = [midground, midforeground].filter(s => s?.children.length),
+    // the plain material shader encodes to the output colour space on the screen, which would mangle premultiplied colour
+    linearOut = !renderer.outputColorSpace || renderer.outputColorSpace === THREE.LinearSRGBColorSpace,
+    layered = mids.length > 0 && linearOut && !!renderer.setRenderTarget && !renderer.getRenderTarget?.() && layerable(...mids);
   const drop = 'discardDepth' in renderer,
     dropped = drop && renderer.discardDepth;
+  let clearColor = null;
   try {
     renderer.autoClear = false;
     renderer.clear();

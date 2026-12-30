@@ -3,6 +3,7 @@ import { iconUrl, iconCanvasRect } from '../icons.js';
 import { loadTextureCanvas, canvasUrl } from '../dds.js';
 import { openDialog } from './dialogs.js';
 import { briefingFor } from './briefings.js';
+import { ownText } from '../ownlabels.js';
 import { releaseCanvas } from '../canvasrelease.js';
 
 let active = null;

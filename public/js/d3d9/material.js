@@ -1505,8 +1505,8 @@ ${HELPERS.wgsl}
 ${INVERSE_WGSL}
 ${SUPPORT_WGSL}
 ${palette ? paletteWgsl(palette, instanced) : ''}
-${vs.translation.relativeConstants ? relativeFunction('sw_vcr', 'B.vc', MAX_REGISTERS, true, palette) : ''}
-${ps.translation.relativeConstants ? relativeFunction('sw_pcr', 'B.pc', MAX_REGISTERS, true, null) : ''}
+${vs.translation.relativeConstants ? relativeFunction('sw_vcr', 'B.vc', vertexCount, true, palette) : ''}
+${ps.translation.relativeConstants ? relativeFunction('sw_pcr', 'B.pc', pixelCount, true, null) : ''}
 ${
   compiled.particles
     ? PARTICLE_WGSL

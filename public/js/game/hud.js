@@ -7,8 +7,8 @@ import { movieDefinitions } from './galacticmovies.js';
 import { parseXML } from '../xml.js';
 import { loadALO } from '../alo.js';
 import { loadTextureCanvas } from '../dds.js';
+import { iconUrl, iconCanvasRect, iconAtlas, drawIcon, iconAdditiveUrl, tintCanvas, atlasLayer, iconSource } from '../icons.js';
 import { releaseCanvas } from '../canvasrelease.js';
-import { iconUrl, iconCanvasRect, iconAtlas, drawIcon, warmIcons, iconAdditiveUrl, tintCanvas, atlasLayer, iconSource } from '../icons.js';
 import { fontPixels } from '../fontpolicy.js';
 import { fontFamily } from '../fonts.js';
 import { snapPictures } from './pixelsnap.js';
@@ -25,7 +25,7 @@ import { onLanguageChange } from '../language.js';
 import { withKey, keysOf, keyName, onBindingsChange, tacticalKeys } from './keybinds.js';
 import { TooltipGate } from './tooltipgate.js';
 import { offerReserve } from './reservechoice.js';
-import { loadBarSkins, textureKey, componentTextures, prepareBar, faceplateMeshes, faceplateTexture } from './barskins.js';
+import { loadBarSkins, textureKey, prepareBar, faceplateMeshes, faceplateTexture } from './barskins.js';
 import { ownLine, ownText } from '../ownlabels.js';
 
 const BAR_H = 330,
@@ -494,7 +494,10 @@ async function buildBaseHud() {
   if (padShell) assets.padMenu = uiMeshes(padShell);
   if (evil && good && evilTex && goodTex)
     assets.heroes = { evil: { meshes: uiMeshes(evil), tex: evilTex }, good: { meshes: uiMeshes(good), tex: goodTex } };
-  assets.skins = await loadBarSkins().catch(() => new Map());
+  assets.skins = await loadBarSkins().catch(e => {
+    console.warn('command bars', e);
+    return new Map();
+  });
   return assets;
 }
 

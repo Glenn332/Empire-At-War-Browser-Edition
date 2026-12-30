@@ -246,6 +246,8 @@ const nameTextHeight = () => Math.round(uiTextHeight() * textPixelRatio());
 const GOOD_NEWS = [0, 193, 91],
   BAD_NEWS = [255, 80, 60];
 
+const PLANET_UPLOAD_WAIT_MS = 20000;
+
 const TINT_CACHE_LIMIT = 512;
 let tintAtlas = null;
 const tintCache = new Map();
@@ -264,16 +266,10 @@ function cachedTint(name, col) {
     tintCache.set(key, hit);
     return hit;
   }
-  const r = iconCanvasRect(name);
-  let cv = null;
-  if (r) {
-    cv = document.createElement('canvas');
-    cv.width = r.w;
-    cv.height = r.h;
-    const x = cv.getContext('2d');
-    x.drawImage(atlas, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
-    if (col[0] !== 1 || col[1] !== 1 || col[2] !== 1) tintCanvas(x, r.w, r.h, col.map(v => v * 255));
-  }
+  const cv = tintedPiece(
+    iconCanvasRect(name),
+    col.map(v => v * 255)
+  );
   if (tintCache.size >= TINT_CACHE_LIMIT) tintCache.delete(tintCache.keys().next().value);
   tintCache.set(key, cv);
   return cv;
@@ -685,7 +681,7 @@ export class GalacticGame {
     await this.scriptUI?.ready();
     // Load in parallel with the campaign scripts. Drawing early would send all
     // visible textures at once, bypassing the upload batches.
-    if (renderer.uploadTextureBatches) await planetUploads;
+    if (renderer.uploadTextureBatches) await this.waitForPlanetUploads(planetUploads);
 
     hideSplash();
     if (this.setup.restore && !this.setup.result && !this.setup.net) this.setUserPaused?.(true);
@@ -1838,18 +1834,7 @@ export class GalacticGame {
   }
 
   tinted(name, col) {
-    const key = name + '|' + col.join(',');
-    const tints = this.tints || (this.tints = new Map());
-    if (tints.has(key)) return tints.get(key);
-    const r = iconCanvasRect(name),
-      cv = r
-        ? tintedPiece(
-            r,
-            col.map(v => v * 255)
-          )
-        : null;
-    tints.set(key, cv);
-    return cv;
+    return cachedTint(name, col);
   }
 
   fleetPoint(planet, slot, scale = this.overlayScale()) {
@@ -4643,6 +4628,20 @@ export class GalacticGame {
         for (const u of Object.values(m.uniforms || {})) if (u?.value?.isTexture && u.value.userData.ready) out.add(u.value);
     });
     return out;
+  }
+
+  // The galaxy opens without the planet textures that are not in by then: they appear when they arrive.
+  async waitForPlanetUploads(uploads) {
+    let timer = 0;
+    const late = new Promise(resolve => {
+      timer = setTimeout(() => resolve('late'), PLANET_UPLOAD_WAIT_MS);
+    });
+    const result = await Promise.race([uploads, late]);
+    clearTimeout(timer);
+    if (result !== 'late') return;
+    const batch = this.renderer?.textureBatch;
+    const step = batch ? `${batch.completed} of ${batch.total} sent to the graphics card` : 'still reading or decoding pictures';
+    console.warn(`galaxy load: planet textures not ready after ${PLANET_UPLOAD_WAIT_MS} ms (${step}), starting anyway`);
   }
 
   // Send every planet's textures to the GPU once they are in, so their pictures leave the page's memory. A planet off

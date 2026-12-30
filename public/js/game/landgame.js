@@ -1583,7 +1583,9 @@ export class LandGame {
         const R = this.gpuOn ? this.gpu : this.renderer;
         // Under WebGPU, skip synchronous texture uploads in compile() so sendTextures() keeps its 2-per-frame budget.
         const job = Promise.resolve(
-          R === this.gpu ? R.compileAsync(holder, this.camera, null, { upload: false }) : R.compileAsync(holder, this.camera, shaderScene(this.scene))
+          R === this.gpu
+            ? R.compileAsync(holder, this.camera, null, { upload: false })
+            : R.compileAsync(holder, this.camera, shaderScene(this.scene))
         )
           .catch(() => {})
           .then(() => {
@@ -4337,7 +4339,8 @@ export class LandGame {
       if (this.water) this.water.userData.mirror(R, cam, eye => this.mirrorCards(() => draw(eye)), didCast);
       // (up in an Orbital Battlefront's space battle the player sees the space game's frame: nothing drawn here)
       if (!this.shooter?.link?.spaceShown) {
-        const fx = this.shooter ? this.shooter.postFor(R) : this.extraPost(R);
+        const own = this.shooter ? this.shooter.postFor(R) : this.extraPost(R),
+          fx = photoMode.isOn ? photoMode.effectsFor(own, R, innerWidth, innerHeight) : own;
         if (!fx && 'canvasFlat' in R) R.canvasFlat = false;
         const off = fx ? fx.begin() : false;
         R.clear();
@@ -4954,7 +4957,7 @@ export class LandGame {
         bias: new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1)
       };
     }
-    const box = this.shooter ? this.shooter.shadowBox(S.size) : null;
+    const box = this.shooter && !photoMode.isOn ? this.shooter.shadowBox(S.size) : null;
     let didCast = false;
     if (S.frame++ % 2 === 0 || box?.every) {
       didCast = !box?.every;

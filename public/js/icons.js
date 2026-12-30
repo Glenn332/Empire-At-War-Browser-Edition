@@ -241,7 +241,7 @@ export function atlasLayer(name, x, y, w, h, tint = null) {
 const pictureData = new WeakMap();
 export function pictureLayer(source, x, y, w, h, tint = null) {
   if (!source?.width || !source?.height) return null;
-  let data = source.data && source.width && source.height ? source : pictureData.get(source);
+  let data = source.data ? source : pictureData.get(source);
   if (!data) {
     data = source.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, source.width, source.height);
     pictureData.set(source, data);
@@ -337,8 +337,38 @@ export function sampleLayer(image, r, x, y, w, h, tint) {
   return { canvas, x: x0, y: y0 };
 }
 
-// Fills a piece-sized RGBA buffer from the decoded atlas pixels, multiplying RGB by rgb (0-255) and keeping alpha.
-// Out-of-bounds pixels stay transparent (0). Never touches a 2D canvas, avoiding GPU readbacks.
+// Along one axis, the output pixels from the first to (not including) the second returned number have their centre
+// inside the box q..q+size (the centres rise by one, so they are contiguous). None gives from >= to.
+function covered(count, p0, q, size) {
+  const inside = p => p0 + p + 0.5 >= q && p0 + p + 0.5 < q + size;
+  let from = 0;
+  while (from < count && !inside(from)) from++;
+  let to = from;
+  while (to < count && inside(to)) to++;
+  return [from, to];
+}
+
+// For each of those pixels' k samples: the offsets of the two texels it falls between (wrapped at `limit`, times
+// `stride`) and the fraction between them, at index (p - from) * k + s. Only called when both axes cover a pixel.
+function taps(from, to, k, p0, q, start, scale, limit, stride) {
+  const at = new Int32Array((to - from) * k * 2),
+    frac = new Float64Array((to - from) * k);
+  for (let p = from; p < to; p++) {
+    const c = p0 + p + 0.5;
+    for (let s = 0; s < k; s++) {
+      const t = start + (c - q + ((s + 0.5) / k - 0.5)) * scale - 0.5,
+        f = Math.floor(t),
+        u = (p - from) * k + s;
+      frac[u] = t - f;
+      at[2 * u] = (((f % limit) + limit) % limit) * stride;
+      at[2 * u + 1] = ((((f + 1) % limit) + limit) % limit) * stride;
+    }
+  }
+  return { at, frac };
+}
+
+// Writes an atlas piece into dst (RGBA), each colour times rgb (0-255), alpha kept. What lies outside the atlas stays
+// clear. It takes the pixels from memory: to read them back from a canvas, the page has to wait for the graphics card.
 function fillTintedPiece(dst, r, rgb) {
   const src = pixels.data,
     W = pixels.width,
@@ -360,8 +390,7 @@ function fillTintedPiece(dst, r, rgb) {
   }
 }
 
-// An atlas piece at its own size, each colour times rgb (0-255), alpha kept. Reads the decoded atlas pixels in CPU
-// memory instead of drawImage + getImageData, avoiding synchronous GPU readback stalls.
+// An atlas piece at its own size on a canvas, each colour times rgb (0-255), alpha kept.
 export function tintedPiece(r, rgb) {
   if (!r || !pixels || !(r.w > 0) || !(r.h > 0)) return null;
   const out = new ImageData(r.w, r.h);
@@ -373,7 +402,7 @@ export function tintedPiece(r, rgb) {
   return cv;
 }
 
-// Same tinted atlas piece encoded directly as a data URL without a canvas readback (toDataURL).
+// The same as the address of a picture (data:), for CSS and <img>.
 export function tintedPieceUrl(r, rgb) {
   if (!r || !pixels || !(r.w > 0) || !(r.h > 0)) return '';
   return pixelsUrl(r.w, r.h, (bytes, at) => fillTintedPiece(new Uint8ClampedArray(bytes.buffer, at, r.w * r.h * 4), r, rgb));

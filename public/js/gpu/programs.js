@@ -140,7 +140,7 @@ fn skydomeColour(base: vec3f, cloud: vec4f, vertexColor: vec4f, normal: vec3f) -
   return clamp(mix(base, cloud.rgb, cloud.a * vertexColor.a) * light * 2.0, vec3f(0.0), vec3f(1.0));
 }`;
 
-function modelCode(D, instanced, depth, turned = false, depthOnly = false) {
+function modelCode(D, instanced, depth, turned = false, fades = true, depthOnly = false) {
   const L = [];
   const on = k => !!D[k];
   L.push(
@@ -244,9 +244,13 @@ fn haze(at: vec3f) -> f32 { return select(1.0, clamp((P.fogRange.y - distance(P.
       L.push(`
 @fragment fn fs(v: VOut) {
   ${!depth && on('ALPHA') ? 'let base = textureSample(mapT, mapS, v.vUv);' : ''}
-  let fc = v.pos.xy;
+  ${
+    fades
+      ? `let fc = v.pos.xy;
   if (D.ghost > 0.5 && glMod(floor(fc.x) + floor(fc.y), 2.0) < 1.0) { discard; }
-  if (D.dissolve > 0.0 && bayer4(fc) < D.dissolve) { discard; }
+  if (D.dissolve > 0.0 && bayer4(fc) < D.dissolve) { discard; }`
+      : ''
+  }
   ${!depth && on('ALPHA') ? 'if (base.a * D.opacity <= D.alphaRef) { discard; }' : ''}
 }`);
     }
@@ -440,6 +444,9 @@ export const vec4 = (f, o, v) => {
 };
 export const num = u => (u ? +u.value || 0 : 0);
 const hasFades = m => !(m.defines && m.defines.UNLIT) && !!(m.uniforms && (num(m.uniforms.ghost) > 0.5 || num(m.uniforms.dissolve) > 0));
+// What a material's code is asked for: { fades, depthOnly }, or true for depth alone. Left out, the material's own state says
+// whether it fades.
+const codeOptions = (m, opts) => ({ fades: opts?.fades ?? hasFades(m), depthOnly: opts === true || !!opts?.depthOnly });
 const D3D9_FADE_LINES =
   /[ \t]*if \(D\.ghost > 0\.5 && glMod\(floor\(v\.pos\.xy\.x\) \+ floor\(v\.pos\.xy\.y\), 2\.0\) < 1\.0\) \{ discard; \}\s*if \(D\.dissolve > 0\.0 && bayer4\(v\.pos\.xy\) < D\.dissolve\) \{ discard; \}\n?/;
 
@@ -454,27 +461,32 @@ const model = {
     return m.fragmentShader === P.FRAG || m.fragmentShader === P.DEPTH_FRAG || m.fragmentShader === turnedFrag();
   },
   light: m => (LIGHTING_KEYS.every(k => !m.uniforms[k] || m.uniforms[k] === env.lighting[k]) ? null : m.uniforms),
+  fades: hasFades,
   depthFragment(m) {
     const D = m.defines || {};
     return !D.UNLIT;
   },
-  key(m, instanced, depthOnly = false) {
-    const D = m.defines || {};
+  key(m, instanced, opts) {
+    const D = m.defines || {},
+      { fades, depthOnly } = codeOptions(m, opts);
     return (
       'model|' +
       MODEL_DEFINES.filter(k => D[k]).join(',') +
       (instanced ? '|I' : '') +
       (m.fragmentShader === env.programSources.DEPTH_FRAG ? '|Z' : '') +
       (m.fragmentShader === turnedFrag() ? '|T' : '') +
+      (fades ? '|F' : '') +
       (depthOnly ? '|DO' : '')
     );
   },
-  code(m, instanced, depthOnly = false) {
+  code(m, instanced, opts) {
+    const { fades, depthOnly } = codeOptions(m, opts);
     return modelCode(
       m.defines || {},
       instanced,
       m.fragmentShader === env.programSources.DEPTH_FRAG,
       m.fragmentShader === turnedFrag(),
+      fades,
       depthOnly
     );
   },
@@ -562,11 +574,17 @@ const d3d9Effect = {
   match: m => !!(m.isShaderMaterial && m.defines && m.defines.D3D9_EFFECT && m.uniforms && m.uniforms.sw_wgsl),
   // (the pass lighting: the material's own light directions are in its block)
   light: () => null,
+  fades: hasFades,
   depthFragment: (m, instanced = false) =>
     /\bdiscard\b/.test(((instanced ? m.uniforms.sw_wgslInstanced : m.uniforms.sw_wgsl) || {}).value || ''),
-  key: (m, instanced, depthOnly = false) => 'd3d9|' + m.defines.D3D9_EFFECT + (instanced ? '|I' : '') + (depthOnly ? '|DO' : ''),
-  code: (m, instanced, depthOnly = false) => {
-    const src = (instanced ? m.uniforms.sw_wgslInstanced : m.uniforms.sw_wgsl).value;
+  key: (m, instanced, opts) => {
+    const { fades, depthOnly } = codeOptions(m, opts);
+    return 'd3d9|' + m.defines.D3D9_EFFECT + (instanced ? '|I' : '') + (fades ? '|F' : '') + (depthOnly ? '|DO' : '');
+  },
+  code: (m, instanced, opts) => {
+    const { fades, depthOnly } = codeOptions(m, opts),
+      whole = (instanced ? m.uniforms.sw_wgslInstanced : m.uniforms.sw_wgsl).value,
+      src = fades ? whole : whole.replace(D3D9_FADE_LINES, '');
     return depthOnly ? depthOnlyWgsl(src) : src;
   },
   attributes(m) {
@@ -630,7 +648,7 @@ const terrainCode = () =>
   PASS_WGSL +
   `
 struct Draw { model: mat4x4f, modelView: mat4x4f }
-struct Terrain { texU: array<vec4f, ${TERRAIN_SLOTS}>, texV: array<vec4f, ${TERRAIN_SLOTS}>, matDiffuse: array<vec4f, ${TERRAIN_SLOTS}>, matSpecular: array<vec4f, ${TERRAIN_SLOTS}>, cloudAt: vec4f, side: vec4f, glowAt: array<vec4f, 8>, glowTint: array<vec4f, 8>, occAt: array<vec4f, 16> }
+struct Terrain { texU: array<vec4f, ${TERRAIN_SLOTS}>, texV: array<vec4f, ${TERRAIN_SLOTS}>, matDiffuse: array<vec4f, ${TERRAIN_SLOTS}>, matSpecular: array<vec4f, ${TERRAIN_SLOTS}>, cloudAt: vec4f, side: vec4f, glowAt: array<vec4f, 8>, glowTint: array<vec4f, 8>, occAt: array<vec4f, 16>, lit: vec4f }
 @group(1) @binding(0) var mapT: texture_2d_array<f32>;
 @group(1) @binding(1) var mapS: sampler;
 @group(1) @binding(2) var bumpT: texture_2d_array<f32>;
@@ -712,7 +730,7 @@ fn layer(slot: f32) -> vec3f {
   }
   c *= cl * sunlit(vWorld);
   var glow = vec3f(0.0);
-  let glowN = i32(T.side.z);
+  let glowN = i32(T.lit.x);
   if (glowN > 0) {
     for (var i = 0; i < glowN; i++) {
       let G = T.glowAt[i];
@@ -720,7 +738,7 @@ fn layer(slot: f32) -> vec3f {
     }
   }
   var occ = 1.0;
-  let occN = i32(T.side.w);
+  let occN = i32(T.lit.y);
   if (occN > 0) {
     for (var i = 0; i < occN; i++) {
       let O = T.occAt[i];
@@ -756,7 +774,7 @@ const terrain = {
   ],
   textures: m => [m.uniforms.map.value, m.uniforms.bump.value, m.uniforms.clouds.value, m.uniforms.fog.value],
   block: {
-    size: (TERRAIN_SLOTS * 4 + 2 + 32) * 16,
+    size: (TERRAIN_SLOTS * 4 + 2 + 32 + 1) * 16,
     fill(m, f) {
       const U = m.uniforms,
         S = TERRAIN_SLOTS * 4;
@@ -788,9 +806,9 @@ const terrain = {
         }
         return last;
       };
-      f[4 * S + 6] = lights(U.glowAt && U.glowAt.value, 4 * S + 8, 8, 'w');
+      f[4 * S + 136] = lights(U.glowAt && U.glowAt.value, 4 * S + 8, 8, 'w');
       lights(U.glowTint && U.glowTint.value, 4 * S + 40, 8, null);
-      f[4 * S + 7] = lights(U.occAt && U.occAt.value, 4 * S + 72, 16, 'z');
+      f[4 * S + 137] = lights(U.occAt && U.occAt.value, 4 * S + 72, 16, 'z');
     }
   },
   params() {}

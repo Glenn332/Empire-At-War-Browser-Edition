@@ -190,18 +190,47 @@ assert.equal(A.statusOf(undefined), 2);
     arriving = fleetOf('Rebel', 3),
     friend = fleetOf('Rebel', -1),
     foe = fleetOf('Empire', -1),
-    other = fleetOf('Rebel', -1);
+    other = fleetOf('Rebel', -1),
+    farOff = fleetOf('Empire', -1);
   g.planets[3].owner = 'Empire';
-  for (const f of [friend, foe, other]) {
+  for (const f of [friend, foe, other, farOff]) {
     f.leg = { a: 0, b: 3 };
     f.dest = 3;
     f.path = [3];
   }
-  other.dest = 1;
-  g.fleets.push(arriving, friend, foe, other);
+  other.dest = other.leg.b = 1;
+  farOff.leg.b = 1;
+  farOff.path = [1, 3];
+  g.fleets.push(arriving, friend, foe, other, farOff);
   const pulled = F.pullIn(g, 3, arriving);
   assert.deepEqual(pulled, [friend, foe], 'owned by the arriving owner or the planet owner, on their way to this planet');
   assert(pulled.every(f => f.planet === 3 && !f.leg && !f.path.length));
   assert(other.leg && other.planet === -1, 'one bound elsewhere is not');
+  assert(farOff.leg && farOff.planet === -1, 'one that still has a jump to go before the last is not');
+}
+{
+  // A player's fleet sent to defend a planet does not come in with the attacker, not even on its last jump.
+  const G = await import('../public/js/game/fleetretreat.js');
+  for (const from of [0, 1]) {
+    const g = mk('Empire', ['Empire', 'Empire', 'Empire', 'Empire']),
+      defender = fleetOf('Empire', from),
+      attacker = fleetOf('Rebel', 3);
+    g.fleets.push(defender, attacker);
+    assert(F.orderMove(g, defender, 3, null, null, { human: true }));
+    assert.deepEqual(F.pullIn(g, 3, attacker), [], 'it is still on its way');
+    assert(defender.leg && defender.planet === -1);
+    delete defender.routed;
+    assert.deepEqual(F.pullIn(g, 3, attacker), [], 'nor from a save made before routes were marked');
+    let frames = 0;
+    while (defender.leg && frames < 1e6) F.stepFleets(g, 1, () => {}), frames++;
+    assert(frames > 1 && defender.planet === 3, 'it arrives after its travel time');
+  }
+  const g = mk('Empire', ['Empire', 'Rebel', 'Rebel', 'Empire']),
+    retreating = fleetOf('Empire', 0),
+    attacker = fleetOf('Rebel', 3);
+  g.fleets.push(retreating, attacker);
+  G.retreatOrbit(g, 0, 'Empire');
+  assert(retreating.leg && retreating.dest > 0);
+  assert.deepEqual(F.pullIn(g, retreating.dest, attacker), [], 'a retreating fleet flies its route too');
 }
 console.log('ok');

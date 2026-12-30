@@ -81,7 +81,21 @@ export class Audio {
     this.speech = new SpeechPlayer(this);
     this.space3D = null;
     this.spatial = null;
-    this.ear = { x: 0, y: 0, z: 0, rightX: 1, rightY: 0, rightZ: 0, upX: 0, upY: 0, upZ: 1, aheadX: 0, aheadY: 1, aheadZ: 0, placed: false };
+    this.ear = {
+      x: 0,
+      y: 0,
+      z: 0,
+      rightX: 1,
+      rightY: 0,
+      rightZ: 0,
+      upX: 0,
+      upY: 0,
+      upZ: 1,
+      aheadX: 0,
+      aheadY: 1,
+      aheadZ: 0,
+      placed: false
+    };
     this.heightAt = null;
     // for a mode with sounds of its own (battlesounds.js, standinsounds.js): whether what happens above the ground is
     // heard from its own height, and what gives the event that is heard in place of another
@@ -430,6 +444,16 @@ export class Audio {
       });
     this.buffers.set(key, p);
     return p;
+  }
+
+  // One of an event's recordings in a language, or in the first other one that has it.
+  async recording(event, sample, language) {
+    const localized = event.bool('Localize');
+    for (const spoken of spokenLanguages(language)) {
+      const buffer = await this.buffer(localized ? localizedAudioFile(sample, spoken) : sample, spoken);
+      if (buffer) return buffer;
+    }
+    return null;
   }
 
   evictBuffers() {

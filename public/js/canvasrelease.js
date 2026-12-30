@@ -1,12 +1,13 @@
-// Shrink a canvas's backing store to 0x0 and detach it so GPU/IOSurface memory is released immediately
-// instead of waiting for GC across scene transitions.
-export function releaseCanvas(cv) {
-  if (!cv) return;
+// Gives back the memory of a canvas and takes it off the page. The browser would keep that memory until it next clears up,
+// which can be several battles later. The HUDs, screens and videos of game/ call this for theirs when
+// they close, dds.js and icons.js for the ones they only needed for a moment, and main.js between two scenes.
+export function releaseCanvas(canvas) {
+  if (!canvas) return;
   try {
-    if (cv.width) cv.width = 0;
-    if (cv.height) cv.height = 0;
+    if (canvas.width) canvas.width = 0;
+    if (canvas.height) canvas.height = 0;
   } catch {}
   try {
-    cv.remove?.();
+    canvas.remove?.();
   } catch {}
 }

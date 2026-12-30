@@ -2689,8 +2689,7 @@ export class LandWorld {
         }
       }
     };
-    // Deduplicate eyes onto the same integer cell, keeping max r: markViewCells only uses floor(x/C), floor(y/C),
-    // so a larger radius on the same cell strictly covers the smaller one with bit-identical output.
+    // Units that stand in the same cell see from its middle, so only the one that sees furthest is worked out.
     const eyeMax = (g.eyeMax ||= new Map()),
       eyeIdx = (g.eyeIdx ||= []),
       eyeR = (g.eyeR ||= []);

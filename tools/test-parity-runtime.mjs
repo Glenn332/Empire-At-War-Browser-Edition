@@ -81,6 +81,19 @@ for (const u of [sd, cal, neb]) {
   for (const h of u.hardpoints) h.isWeapon = false;
 }
 
+// ---- Find_Nearest finds a squadron by the name of the squadron type, not only by that of its fighters ----
+// (the X-wings a scripted battle of Awakening of the Rebellion spawns and then looks up at their marker)
+{
+  const squadron = w.spawn(T('Rebel_X-Wing_Squadron'), rebel, 2000, 2000, 0);
+  let found;
+  const env = vm.environment({ Probe: object => void (found = object), Start: wrap(neb) });
+  assert.equal(vm.run('Probe(Find_Nearest(Start, "Rebel_X-Wing_Squadron"))', 'nearest squadron', env), null);
+  assert(found === wrap(squadron), 'the squadron itself comes back');
+  assert.equal(vm.run('Probe(Find_Nearest(Start, "Star_Destroyer"))', 'nearest ship', env), null);
+  assert(found === wrap(sd), 'a ship is still found by its own type');
+  for (const fighter of [...squadron.fighters]) w.kill(fighter);
+}
+
 // ---- A table keyed by game objects reaches the engine with its values (lua.js) ----
 {
   let got;

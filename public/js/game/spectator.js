@@ -5,6 +5,7 @@ import { isUpgradeType } from './sim.js';
 import { isUpgrade } from './land.js';
 import { loadTextureCanvas, canvasUrl } from '../dds.js';
 import { battleLosses } from './summary.js';
+import { ownLine, ownText } from '../ownlabels.js';
 import { releaseCanvas } from '../canvasrelease.js';
 
 const LOG_MAX = 300;

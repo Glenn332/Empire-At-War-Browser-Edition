@@ -23,7 +23,11 @@ function drawLook(ctx, look, x, y, w, h) {
     return;
   }
   const tint = look.tint ? [...look.tint, 1] : null,
-    layer = look.data ? pictureLayer(look.data, x, y, w, h, tint) : look.canvas ? pictureLayer(look.canvas, x, y, w, h, tint) : atlasLayer(look.name, x, y, w, h, tint);
+    layer = look.data
+      ? pictureLayer(look.data, x, y, w, h, tint)
+      : look.canvas
+        ? pictureLayer(look.canvas, x, y, w, h, tint)
+        : atlasLayer(look.name, x, y, w, h, tint);
   if (!layer) return;
   if (look.additive) {
     // as iconAdditiveUrl shows it: the brightest channel becomes the alpha
@@ -102,7 +106,7 @@ function render(layers, r, pr, rk = rectKey(r, pr)) {
   }
   const url = cv.toDataURL();
   releaseCanvas(cv);
-  if (cache.size > 400) cache.clear();
+  if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value);
   cache.set(key, url);
   return url;
 }
@@ -213,7 +217,12 @@ export function snapPictures(root, pr = devicePixelRatio || 1) {
         rk = rectKey(tr, pr);
       if (!rk) continue;
       const sk = `tile|${urls[0]}|${tile.w}|${z}|${pr}|${rk}`;
-      if (now === el._bgSnapped && el._snapKey === sk && el.style.backgroundSize === el._snapSize && el.style.backgroundRepeat === 'no-repeat')
+      if (
+        now === el._bgSnapped &&
+        el._snapKey === sk &&
+        el.style.backgroundSize === el._snapSize &&
+        el.style.backgroundRepeat === 'no-repeat'
+      )
         continue;
       const url = render([[looks[0], 'tile:' + tile.w * z * pr, urls[0]]], tr, pr, rk);
       if (!url) continue;
@@ -281,8 +290,9 @@ export function snapPictures(root, pr = devicePixelRatio || 1) {
 
 // Snaps a root's pictures on the next frame, and again whenever a box in it changes style or shows.
 export function watchPictures(root) {
-  let frame = 0;
-  let observer = null;
+  let frame = 0,
+    snapping = false,
+    observer = null;
   const queue = () => {
     if (frame || snapping) return;
     frame = requestAnimationFrame(() => {
