@@ -22,6 +22,7 @@ import { LaserBatch } from './laser.js';
 import { hangOn, nozzlesNow } from './movingnozzles.js';
 import { isBehindPortal, portalOf } from './portalrules.js';
 import { PortalView } from './portalview.js';
+import { BoltBatch } from './render.js';
 import { ShotStyles } from './shotstyles.js';
 import { HYPER } from './sim.js';
 import { tipsAmong, WingVapor } from './wingvapor.js';
@@ -48,7 +49,7 @@ const FLASH_TIME = 0.05;
 const FLASH_LIGHT = { time: 0.08, reach: 40, power: 2.4 };
 
 const HURT = { most: 16, reach: 1500 };
-const DUST = { box: 500, near: 12, fade: 90, streak: 0.02, most: 7 };
+const DUST = { box: 500, near: 12, fade: 90, streak: 0.02, most: 7, front: 0.2, dots: 2.5 };
 const ARCS = { perSecond: 14, reach: 5000 };
 const JUMP = { lead: 5, flight: 10, shutter: 0.8, places: 96, craft: 22, threads: 8, mostThreads: 60, leaving: 2000 };
 const MOST_NOZZLES = 30;
@@ -80,6 +81,8 @@ export class FlightEffects {
     this.tips = new Map();
     this.jumped = new WeakSet();
     this.motes = Float32Array.from({ length: (effects.Dust?.amount || 0) * 4 }, (_, i) => wave(i, 12.9898));
+    this.streaks = this.motes.length ? new BoltBatch(this.motes.length / 4, streakTexture()) : null;
+    if (this.streaks) renderer.scene.add(this.streaks.mesh);
     this.hullFires = effects.Hull_Fires ? new HullFires(this, effects.Hull_Fires) : null;
     this.brokenCraft = effects.Broken_Craft ? new BrokenCraft(renderer, effects.Broken_Craft) : null;
     this.engineFlames = effects.Engine_Flames ? new EngineFlames(renderer) : null;
@@ -140,10 +143,13 @@ export class FlightEffects {
     this.cards?.dispose();
     this.hullTones?.dispose();
     this.abilityLooks?.dispose();
-    if (!this.batch) return;
-    this.renderer.scene.remove(this.batch.mesh);
-    this.batch.mesh.geometry.dispose();
-    this.batch.mesh.material.dispose();
+    for (const batch of [this.batch, this.streaks]) {
+      if (!batch) continue;
+      this.renderer.scene.remove(batch.mesh);
+      batch.mesh.geometry.dispose();
+      batch.mesh.material.dispose();
+    }
+    this.streaks?.mesh.material.uniforms.map.value.dispose();
   }
 
   begin(world, dt) {
@@ -184,7 +190,9 @@ export class FlightEffects {
     this.cards?.end();
     this.styles?.end(this.renderer.sprites, this.renderer.bolts);
     if (this.world) this.abilityLooks?.draw(this.world, this.dt);
+    this.streaks?.begin();
     this.drawDust();
+    this.streaks?.end();
     this.drawThreads();
     this.batch?.end();
   }
@@ -673,9 +681,11 @@ export class FlightEffects {
       half = DUST.box / 2,
       level = Math.cos(craft.pitch || 0),
       long = Math.min(DUST.most, (craft.speed || 0) * DUST.streak),
-      dx = Math.cos(craft.heading) * level * long,
-      dy = Math.sin(craft.heading) * level * long,
-      dz = Math.sin(craft.pitch || 0) * long,
+      dx = Math.cos(craft.heading) * level,
+      dy = Math.sin(craft.heading) * level,
+      dz = Math.sin(craft.pitch || 0),
+      // half the least width of a streak at a distance of 1: thinner than a dot of the screen it would break into dashes
+      thin = (DUST.dots * 2) / (this.renderer.camera.projectionMatrix.elements[5] * this.renderer.renderer.domElement.height),
       wrap = value => (((value % DUST.box) + DUST.box) % DUST.box) - half;
     for (let i = 0; i < motes.length; i += 4) {
       const x = wrap(motes[i] * DUST.box - eye.x),
@@ -685,14 +695,54 @@ export class FlightEffects {
       if (away > half || away < DUST.near) continue;
       const own = motes[i + 3],
         size = 0.3 + 0.5 * own,
-        strength = (0.15 + 0.2 * own) * Math.min(1, (half - away) / DUST.fade) * Math.min(1, (away - DUST.near) / 25),
-        links = 1 + Math.min(4, Math.floor(long / size / 1.2));
-      for (let link = 0; link < links; link++) {
-        const back = links > 1 ? link / (links - 1) : 0;
-        sprites.add(eye.x + x - dx * back, eye.y + y - dy * back, eye.z + z - dz * back, size, 0.78, 0.84, 0.95, strength * (1 - 0.6 * back));
-      }
+        strength = (0.15 + 0.2 * own) * Math.min(1, (half - away) / DUST.fade) * Math.min(1, (away - DUST.near) / 25);
+      // a streak seen from its end is a dot, and seen from the side only a line
+      const ahead = (x * dx + y * dy + z * dz) / away,
+        shown = (long * Math.sqrt(Math.max(0, 1 - ahead * ahead))) / size,
+        dot = strength * Math.max(0, 1 - shown / 3);
+      if (dot > 0) sprites.add(eye.x + x, eye.y + y, eye.z + z, size, 0.78, 0.84, 0.95, dot);
+      if (long <= size) continue;
+      const lead = long * DUST.front,
+        wide = Math.max(size, away * thin),
+        light = (strength * 1.3 * size) / wide / 2.2, // the material multiplies it by 2.2
+        tailX = eye.x + x - dx * long,
+        tailY = eye.y + y - dy * long,
+        tailZ = eye.z + z - dz * long;
+      this.streaks.add(
+        tailX,
+        tailY,
+        tailZ,
+        eye.x + x + dx * lead,
+        eye.y + y + dy * lead,
+        eye.z + z + dz * lead,
+        wide,
+        0.78 * light,
+        0.84 * light,
+        0.95 * light
+      );
     }
   }
+}
+
+// One streak of dust, its front at the top: soft across, and thinner toward its end. The colour alone is used: alpha is
+// the white core of a shot.
+function streakTexture() {
+  const wide = 32,
+    high = 64,
+    pixels = new Uint8Array(wide * high * 4);
+  for (let row = 0; row < high; row++) {
+    const along = row / (high - 1),
+      shown = Math.min(1, (along / (1 - DUST.front)) ** 0.7, (1 - along) / DUST.front);
+    for (let column = 0; column < wide; column++) {
+      const across = Math.abs((column / (wide - 1)) * 2 - 1),
+        i = (row * wide + column) * 4;
+      pixels[i] = pixels[i + 1] = pixels[i + 2] = 255 * shown * (1 - across) ** 2.2;
+    }
+  }
+  const texture = new THREE.DataTexture(pixels, wide, high, THREE.RGBAFormat);
+  texture.magFilter = texture.minFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
 }
 
 const distance = (eye, x, y, z) => Math.max(1, Math.hypot(eye.x - x, eye.y - y, eye.z - z));
