@@ -172,6 +172,7 @@ export const TAGS = [
       ['Picture', 'The texture shots and streaks are drawn with: four fields, two by two, with the glow of a laser shot, its core, the glow of an ion shot and its core. Shots fly to the top right in it.'],
       ['<Explosions Small Large Huge Huge_From>', 'For ships and craft whose own data has no explosion, made for a size of 100: `Small`, `Large` for ships, and `Huge` for ships from the size `Huge_From`.'],
       ['<Strikes Hull Shield Above Ships_Only>, <Strike Shots Size>', 'Where heavy shots land: the particle files `Hull` and `Shield`. Each `<Strike>` in it names `Shots` and their `Size`, which grows with the ship that fired. The other shots keep the look of the game, and so do those no larger than `Above` and, with `Ships_Only="Yes"`, all shots of craft.'],
+      ['<Hull_Marks>, <Hull_Mark Shots Size Color Seconds>', 'A scorch where heavy shots strike the hull of a ship. It lies on the hull and goes with it. Each `<Hull_Mark>` names `Shots`, how wide the mark is (`Size`, from 1 to 1000 units, 40 when left out), the `Color` it glows in at first, orange when left out, and the `Seconds` it stays, from 1 to 600 (45). Shots on a shield and on craft leave none.'],
       ['<Shots Thin_Models Ship_Size>, <Shot Shots Color>', 'The shape of laser and ion shots. `Thin_Models` draws shots whose model is thinner than that as light as well. `Ship_Size` makes those of ships larger or smaller than those of craft (0.85). Each `<Shot>` in it gives `Shots` a `Color`.'],
       ['<Shots File>', 'The name of a file in `Data/XML/Shots` with more `<Shot>` and `<Hit_Flash>` rows in a `<Shots>` of its own, so that several modes can share them. They come before the rows here.'],
       ['<Shot Length Width Glow Glow_Color Core Wake Side>', 'A row with a `Length`, a `Glow`, a `<Tracer>` or a `<Trail>` draws the shot in place of its model or particles. `Length` and `Width` are those of a streak in `Color`, and `Glow` is the size of the light at its front, in `Glow_Color` or `Color`, with a white middle of the size `Core`. `Wake` is how many seconds the whole way from the gun stays lit after it lands. With a `Side` the row is only for the shots of that faction.'],
@@ -186,13 +187,17 @@ export const TAGS = [
       ['<Damaged_Craft Smoke Smoke_Below Fire Fire_Below>', 'Trails of damaged craft: the particle file `Smoke` below the hull `Smoke_Below` (0.5 is half), and `Fire` below `Fire_Below`. Made for a craft of size 10.'],
       ['<Dust Amount>', 'Dust that flies past the pilot, up to an `Amount` of 1000.'],
       ['<Ion_Lightning>', 'Lightning over what an ion shot has stopped.'],
-      ['<Broken_Craft Pieces Seconds Fire>', 'The hull of a craft that is destroyed breaks into `Pieces`, 2 to 8 and 4 when left out, that fly on the way it had for about `Seconds`, 0.5 to 20 and 4 when left out. Over land they fall. `Fire` is a particle file each of them burns with, made for a piece of size 5. An example is `<Broken_Craft Fire="P_My_Smoke" />`.'],
+      ['<Broken_Craft Pieces Seconds Fire Wings>', 'The hull of a craft that is destroyed breaks into `Pieces`, 2 to 8 and 4 when left out, that fly on the way it had for about `Seconds`, 0.5 to 20 and 4 when left out. Over land they fall. `Fire` is a particle file each of them burns with, made for a piece of size 5. With `Wings="Yes"` the wings come off the body first, and the body breaks into what is left of the `Pieces`. An example is `<Broken_Craft Fire="P_My_Smoke" />`.'],
+      ['<Craft_Blasts Color Cool_Color Smoke_Color Sparks Arc_Color Seconds Blasts>', 'How craft go: a short flash, fire that keeps the way the craft had and cools to dark smoke, and sparks. With `<Broken_Craft>` the pieces are black with soot in patches. It is drawn without a file, and an example is `<Craft_Blasts />`. For craft it takes the place of `<Explosions>` and of the explosion in their own data; ships keep those. With `<Broken_Craft>` its pieces trail fire and smoke too, unless that names a `Fire`. A craft that spins away or falls burns on its way, and one that meets the ground burns there. The fire breaks out in `Color`, orange when left out, and dies in `Cool_Color`, which goes with `Color` when left out. `Smoke_Color` is a dark grey without it. `Sparks` is how many fly, up to 60 (16), a third of them in `Arc_Color` if there is one. The smoke lasts for `Seconds`, from 0.5 to 10 (2.6). `Blasts` is how many smaller ones follow the first, up to 6, for craft with torpedoes on board (none).'],
+      ['<Craft Types Color Cool_Color Smoke_Color Sparks Arc_Color Seconds Blasts>', 'In `<Craft_Blasts>`: the same for the `Types` it names.'],
       ['<Engine_Glow Size Color>, <Craft Types Color Engines>', 'Light at the engines of the pilot\'s craft, with a flare on boost, by `Size` and `Color`. Each `<Craft>` in it gives `Types` a `Color` or `Engines`: places as `forward left up` with commas between them, such as `"-3 0.5 0"`, for models that do not mark their engines. A place on the left also counts on the right.'],
       ['<Engine_Flames Color Length Boost_Length Glow Boost_Glow Idle>', 'Light in the engines of all craft and ships, a glow about them and a flame behind them that grow with the speed, in place of the effects on their models and of `<Engine_Glow>`. An example is `<Engine_Flames />`. `Length` and `Boost_Length` are how long flames of craft are at full speed (1) and in a boost (2.5), and `Glow` how wide the glow is (1.6), all in widths of the engine, up to 40. `Boost_Glow` is the share by which the glow grows in a boost (0.4), and `Idle` how much of its light an engine keeps at rest, from 0 to 1 (0.36). Those of ships are a quarter as long. Engines on a part of a craft that moves, such as a wing that opens, move with it.'],
       ['<Craft Types Color Length Boost_Length Glow Boost_Glow Idle Engines>', 'In `<Engine_Flames>`: the same for the `Types` it names, craft or ships. `Engines` are their places as in `<Engine_Glow>`, used instead of those on the model; they do not move with its parts. A fourth number is how wide an engine is, and a fifth how tall, for one that is a slot: `"-6 0 0.5 9 1"`.'],
+      ['<Wing_Vapor Seconds Color>', 'Over land: vapor that craft trail from their wing tips in hard turns, steep dives and a boost. It hangs for `Seconds`, from 0.1 to 5 (0.7), and is white when `Color` is left out, in the light of the map. An example is `<Wing_Vapor />`.'],
       ['<Missile_Glow Size Color Torpedo_Color Hide_Models>', 'Light and a trail on the missiles of craft, by `Size`, `Color` and `Torpedo_Color`. The models of those named in `Hide_Models` are not drawn.'],
       ['<Hyperspace_Streaks Color Stretch Burn_Up>', 'Ships become lines of light as they jump, in `Color`. With `Stretch="Yes"` their hulls are drawn out along their way too, come from farther off, and leave with their engines burning white. `Burn_Up` is how long before the jump that begins, in seconds (1.5), or `Whole` for a glow that grows from the moment they are sent away.'],
-      ['<Flak File Every Reach Size>', 'Bursts between ships of both sides, which hit nothing: the particle file `File`, one `Every` so many seconds ("0.65 1.35", from and to), between ships that are `Reach` apart ("400 3200"), of the size `Size` ("16 36").'],
+      ['<Portals>, <Portal Factions Color Rim Deep_Color>', 'Ships and craft of the `Factions` in a `<Portal>` come and go through an opening in space in place of a jump. A ship comes out of it bow first, larger ones slower: about 4 seconds for a craft and up to 13 for the largest ships, and at most 8 to leave. What is still behind the opening is not in the battle: it cannot be hit or aimed at and does not fire. `Color` is the light of its rim, `Rim` how wide that is for the opening, from 0.02 to 0.5 (0.1), and `Deep_Color` the colour inside, a darker `Color` when left out. Sides without a row jump as always, with `<Hyperspace_Streaks>` if you have them. An example is `<Portals><Portal Factions="*" /></Portals>`.'],
+      ['<Flak File Every Reach Size At_Craft Beside Craft_Size>', 'Bursts between ships of both sides, which hit nothing: the particle file `File`, one `Every` so many seconds ("0.65 1.35", from and to), between ships that are `Reach` apart ("400 3200"), of the size `Size` ("16 36"). With `At_Craft`, from and to as well, the guns of ships that may not aim at craft, those with both `Fighter` and `Bomber` in their `Fire_Category_Restrictions`, fire at those of the other side that are so near. `At_Craft="500 5200"` suits large ships, and without it they do not fire at craft. Their shots fly and are heard, and go off `Beside` a craft ("110 300") without harm, of the size `Craft_Size` (as `Size`).'],
       ['<Hull_Fires Fire Smoke Blast Size Worn After Wrecks Fresh>', 'Ships that have been in the battle for a while burn in places on their hull. `Worn` is how much of it burns in the end ("0.1 0.5", from and to) and `After` the seconds that takes ("500 1500"). The share `Fresh` of the ships hardly burns, and the share `Wrecks` burns all over. `Fire` and `Smoke` are particle files made for a craft of size 10, for the fires near the camera, and `Blast` one for small explosions now and then. `Size` makes all fires larger or smaller. See `Fleet.Set_Fires`.']
     ]
   },
@@ -435,6 +440,7 @@ export const TAGS = [
       ['Water_Setting="Detailed_Water"', 'The name of a setting of your mode with `Scope="Personal"`. When a player turns it off, water mirrors less sharply, every other frame and without craft.'],
       ['<Low_Flight Over Event Volume>', 'The sound a player hears when flying low and fast over `Dust`, `Snow` or `Water`: an event of `SFXEvents` that loops, and how loud it is at the most. `Dust` also counts for ground without a row.'],
       ['<Air Haze="1" Streaks="1">', 'Haze that hangs in the air and streams past a pilot, and thin streaks at high speed and in a boost. The numbers are how thick each is, from 0 to 4. Without the row there is neither.'],
+      ['<Low_Dust>', 'Finer dust and spray under craft that fly low, in place of the plain kind: water in sheets of drops with thin mist, earth over grass, thrown up behind the engines, thin where it would hide your own craft, and a few bits that go past the cockpit. An example is `<Low_Dust />`.'],
       ['<Depths From="0" To="-600">', 'Another haze and shade further down, for a city with deep streets: warm above the roofs and cold below. Above the height `From` everything is as it was, and below `To` only the new colours are left. Leave out one of them to change only the other. Where the low ground is open to the horizon, take colours near those of the sky, or its edge stands out. An example is `<Depths From="0" To="-600" Haze="0.05 0.14 0.16" Shade="0.1 0.22 0.25" />`.'],
       ['Haze="0.05 0.14 0.16"', 'In `<Depths>`: the colour of the haze down there, as red, green and blue.'],
       [
@@ -1153,7 +1159,7 @@ export const OBJECTS = [
       ['Get_Nose(distance)', 'The place so far ahead of the nose of the craft, such as where the shots of its guns meet.'],
       ['Get_Contact(range, pause)', 'The enemy that came within range last, or nil: `Name`, `Distance`, `Is_Craft` and `Age`. Each squadron and ship comes once, with at least `pause` seconds between two.'],
       ['Get_Scene()', 'The scene on the screen, or nil: `Kind` ("Opening", "Scene" or "Ending"), `Title`, `Detail`, `Age`, `Length`, `Can_Skip`, and `Is_Won` at the end.'],
-      ['Get_Arrival()', 'The ride through hyperspace, or nil: `Share` is 1 in the tunnel and goes to 0 as the craft leaves it. Also `Left` in seconds, `Name`, and `Time`, a clock for things that move.'],
+      ['Get_Arrival()', 'The ride through hyperspace, or nil: `Share` is 1 in the tunnel and goes to 0 as the craft leaves it. Also `Left` in seconds, `Name`, and `Time`, a clock for things that move. A side with a `<Portal>` has `Portal` too: its `Color` and `Deep_Color`, three numbers each, and `Opens_In`, the seconds until the view is through it.'],
       ['Play_Sound(name)', 'Plays a sound of the game or your mod for this player alone.'],
       ['Get_Message()', 'The short message to the pilot, or nil: `Text`, `Color` and `Left`, the seconds it stays.'],
       ['Get_Abilities()', 'Up to four abilities of the craft: `Name`, `Kind`, `Key`, `Is_Active` and `Wait` in seconds. Those of `<Pilot_Abilities>` also have `Status` (`On`, `Waiting`, `Blocked` or `Ready`), `Left` in seconds, and `Block`: what is in the way, such as `Lock a target`.'],
@@ -2489,13 +2495,28 @@ end`
 		</Shot>
 		<Hit_Flash Files="MASS_DRIVER" Size="120" Seconds="0.4" Color="1 0.7 0.3" />
 	</Shots>
+	<Hull_Marks>
+		<Hull_Mark Shots="TORPEDO" Size="60" />
+	</Hull_Marks>
 	<Damaged_Craft Smoke="P_My_Smoke" Smoke_Below="0.5" />
+	<Broken_Craft Wings="Yes" />
+	<Craft_Blasts>
+		<Craft Types="BOMBER, Y-WING" Blasts="4" />
+		<Craft Types="DROID" Sparks="26" Arc_Color="0.45 0.7 1" />
+	</Craft_Blasts>
 	<Engine_Glow Color="0.6 0.9 1">
 		<Craft Types="X-WING" Color="1 0.56 0.62" />
 		<Craft Types="TIE_FIGHTER" Engines="-3 0.5 0" />
 	</Engine_Glow>
 </Battle_Effects>
 <Battle_Music>Battle_Music/My_Music</Battle_Music>`
+  },
+  portals: {
+    title: 'In <Battle_Effects>',
+    code: `<Portals>
+	<Portal Factions="REBEL" Color="0.3 0.78 1" />
+	<Portal Factions="EMPIRE" Color="0.62 0.5 1" Rim="0.2" Deep_Color="0.1 0.13 0.42" />
+</Portals>`
   },
   'engine-flames': {
     title: 'In <Battle_Effects>',
@@ -2528,6 +2549,7 @@ end`
     code: `<Grounds Spread="2" Height="2" Ceiling="1100" Falling_Craft="Yes">
 	<Ground_Look>
 		<Air Haze="1" Streaks="1" />
+		<Low_Dust />
 	</Ground_Look>
 	<Weathers Setting="Weather">
 		<Weather Value="1" Name="Clear" />

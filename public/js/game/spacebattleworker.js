@@ -35,6 +35,7 @@ import { placeSpecialWeapons, specialWeaponSource } from './superweapon.js';
 import { InstantRules } from './instantrules.js';
 import { campaignBattle } from './spacecampaignworker.js';
 import { addBattlePilots } from './battlepilots.js';
+import { addPortals } from './portalrules.js';
 
 keepPositionsOnly();
 
@@ -199,6 +200,7 @@ async function setUp(m, events) {
     w.squadronPilots = new SquadronPilots(w, w.battleRules.squadronPiloting);
   }
   await addBattlePilots(w);
+  await addPortals(w, m.setup);
   w.modelOpts = { headless: true };
   w.artReady = () => true;
   w.onEvent = () => {};

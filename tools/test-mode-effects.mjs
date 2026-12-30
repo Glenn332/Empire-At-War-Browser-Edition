@@ -5,12 +5,17 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { rowFor } from '../public/js/game/battleeffects.js';
 import { BrokenCraft } from '../public/js/game/brokencraft.js';
+import { drawnSolidOf, nearestOn } from '../public/js/game/collmesh.js';
+import { CraftBlasts } from '../public/js/game/craftblasts.js';
+import { EffectCards } from '../public/js/game/effectcards.js';
 import { EngineFlames } from '../public/js/game/engineflames.js';
 import { hangOn, nozzlesNow } from '../public/js/game/movingnozzles.js';
+import { HullMarks } from '../public/js/game/hullmarks.js';
 import { BattleMusic } from '../public/js/game/battlemusic.js';
 import { findNozzles } from '../public/js/game/flighteffects.js';
 import { readGameModes } from '../public/js/game/gamemodes.js';
 import { addStandIns } from '../public/js/game/standinsounds.js';
+import { tipsAmong, WingVapor } from '../public/js/game/wingvapor.js';
 import { db, ObjType } from '../public/js/gamedata.js';
 import { loadFengari } from '../public/js/lua.js';
 import { SNIPPETS } from '../public/js/moddocsdata.js';
@@ -46,6 +51,13 @@ assert.equal(rowFor(effects.Engine_Glow.craft, 'A-WING'), undefined);
       `<Game_Modes><Game_Mode Name="A"><Direct_Control>Yes</Direct_Control><Battle_Effects>${row}</Battle_Effects></Game_Mode></Game_Modes>`
     )[0].battleEffects;
   assert.equal(effectsOf('<Dust />').Broken_Craft, undefined);
+  assert.deepEqual(effectsOf('<Broken_Craft />').Broken_Craft, { pieces: 4, seconds: 4, fire: '', wings: false });
+  assert.deepEqual(effectsOf('<Broken_Craft Pieces="90" Seconds="2" Fire="P_F" />').Broken_Craft, {
+    pieces: 8,
+    seconds: 2,
+    fire: 'P_F',
+    wings: false
+  });
 
   const scene = new THREE.Scene(),
     fires = [],
@@ -81,6 +93,18 @@ assert.equal(rowFor(effects.Engine_Glow.craft, 'A-WING'), undefined);
       `<Game_Modes><Game_Mode Name="A"><Direct_Control>Yes</Direct_Control><Battle_Effects>${row}</Battle_Effects></Game_Mode></Game_Modes>`
     )[0].battleEffects.Engine_Flames;
   assert.equal(flamesOf('<Dust />'), undefined);
+  assert.deepEqual(flamesOf('<Engine_Flames />'), {
+    usual: { color: [0.55, 0.8, 1], length: 1, boost: 2.5, glow: 1.6, boostGlow: 0.4, idle: 0.36 },
+    craft: []
+  });
+  const { craft } = flamesOf(
+    '<Engine_Flames Length="2" Boost_Glow="1" Idle="0.6"><Craft Types="FALCON" Color="1 1 1" Idle="7" Engines="-6 0 0.5 9 1" /></Engine_Flames>'
+  );
+  assert.deepEqual(
+    [craft[0].length, craft[0].boost, craft[0].boostGlow, craft[0].idle, craft[0].engines],
+    [2, 2.5, 1, 1, [{ x: -6, y: 0, z: 0.5, wide: 4.5, tall: 0.5 }]],
+    'a row takes what it leaves out from the tag'
+  );
 
   const scene = new THREE.Scene(),
     camera = new THREE.PerspectiveCamera(),
@@ -159,6 +183,206 @@ assert.equal(rowFor(effects.Engine_Glow.craft, 'A-WING'), undefined);
     ],
     'and then where the wing takes them'
   );
+}
+
+// ---- marks on the hull of a ship ----
+{
+  const marksOf = row =>
+    readGameModes(
+      `<Game_Modes><Game_Mode Name="A"><Direct_Control>Yes</Direct_Control><Battle_Effects>${row}</Battle_Effects></Game_Mode></Game_Modes>`
+    )[0].battleEffects.Hull_Marks;
+  assert.equal(marksOf('<Dust />'), undefined);
+  const { rows } = marksOf('<Hull_Marks><Hull_Mark Shots="TORPEDO" /><Hull_Mark Shots="TURBO" Size="wrong" Seconds="0" /></Hull_Marks>');
+  assert.deepEqual(
+    rows.map(({ size, seconds }) => [size, seconds]),
+    [
+      [40, 45],
+      [40, 1]
+    ]
+  );
+  assert.deepEqual(rows[0].color, [1, 0.62, 0.25]);
+
+  // a hull of 20 by 60 by 10, the corners of each side going round it as in the game's models
+  const box = new THREE.BoxGeometry(20, 60, 10),
+    model = {
+      bones: [{ parent: -1 }],
+      meshes: [
+        {
+          name: 'HULL',
+          bone: 0,
+          subs: [{ geometry: { nVerts: 24, vertices: { pos: box.attributes.position.array }, indices: box.index.array } }]
+        }
+      ]
+    },
+    near = nearestOn(drawnSolidOf(model), 14, 5, 2, 10);
+  assert.deepEqual([near.x, near.y, near.z, near.away], [10, 5, 2, 4]);
+  assert.equal(nearestOn(drawnSolidOf(model), 14, 5, 2, 3), null, 'nothing that near');
+  const corner = nearestOn(drawnSolidOf(model), 13, 34, 5, 10);
+  assert.deepEqual([corner.x, corner.y, corner.z, corner.away], [10, 30, 5, 5], 'on an edge');
+
+  const scene = new THREE.Scene(),
+    cards = new EffectCards(scene),
+    marks = new HullMarks(rows, () => model),
+    obj = new THREE.Group(),
+    ship = { x: 100, y: 0, z: 0, scale: 2, hitRadius: 60, type: { name: 'S' }, obj },
+    eye = new THREE.Vector3(100, 200, 0),
+    shown = seconds => {
+      marks.step(seconds, eye, cards);
+      cards.end();
+      return [cards.smoke, cards.fire].map(batch => batch.geometry.instanceCount);
+    };
+  obj.position.set(100, 0, 0);
+  obj.scale.setScalar(2);
+  obj.updateMatrix();
+  marks.struck([ship], 124, 10, 0, 'LASER_GREEN');
+  marks.struck([{ ...ship, isFighter: true }], 124, 10, 0, 'PROTON_TORPEDO');
+  assert.deepEqual(shown(0), [0, 0], 'none from other shots, or on craft');
+  marks.struck([ship], 124, 10, 0, 'PROTON_TORPEDO');
+  assert.deepEqual(shown(0.1), [1, 2], 'a scorch that glows');
+  const [center, , , way] = cards.smoke.fields;
+  assert(Math.abs(center.getX(0) - 121.6) < 1e-3 && way.getX(0) === 1 && way.getW(0) === 2, 'it lies on the outside of the hull');
+  obj.position.x = 300;
+  obj.updateMatrix();
+  assert.deepEqual(shown(20), [1, 0], 'later it is cold');
+  assert(Math.abs(center.getX(0) - 321.6) < 1e-3, 'and has gone with the ship');
+  assert.deepEqual(shown(30), [0, 0]);
+  cards.dispose();
+  assert.equal(scene.children.length, 0);
+}
+
+// ---- how craft go ----
+{
+  const blastsOf = row =>
+    readGameModes(
+      `<Game_Modes><Game_Mode Name="A"><Direct_Control>Yes</Direct_Control><Battle_Effects>${row}</Battle_Effects></Game_Mode></Game_Modes>`
+    )[0].battleEffects.Craft_Blasts;
+  assert.equal(blastsOf('<Dust />'), undefined);
+  const { usual, craft } = blastsOf('<Craft_Blasts Seconds="3"><Craft Types="TIE" Sparks="22" Color="1 0 0" Blasts="90" /></Craft_Blasts>');
+  assert.deepEqual([usual.color, usual.sparks, usual.seconds, usual.blasts, usual.arcs], [[1, 0.62, 0.24], 16, 3, 0, null]);
+  assert.deepEqual(
+    [craft[0].sparks, craft[0].seconds, craft[0].blasts, craft[0].cool],
+    [22, 3, 6, [0.6, 0, 0]],
+    'a row has what it leaves out from the others'
+  );
+
+  const scene = new THREE.Scene(),
+    cards = new EffectCards(scene),
+    blasts = new CraftBlasts(() => usual),
+    unit = { type: { name: 'A' }, visualRadius: 8 },
+    way = { x: 50, y: 0, z: 0 },
+    eye = { x: 0, y: -80, z: 100 },
+    drawn = (seconds, more) => {
+      blasts.step(seconds, { eye, cards, ...more });
+      cards.end();
+      return [cards.smoke, cards.fire].map(batch => batch.geometry.instanceCount);
+    };
+  // the blast the battle tells of first is not drawn when it was of a craft, and is when it was not
+  const shown = [];
+  blasts.hold({ x: 0, y: 0, z: 100 }, () => shown.push('craft'));
+  blasts.begin(unit, way, { x: 0, y: 0, z: 100 });
+  blasts.hold({ x: 900, y: 0, z: 100 }, () => shown.push('ship'));
+  const first = drawn(0.05);
+  assert(first[1] > 40, 'a flash, fire and sparks: ' + first);
+  assert.deepEqual(shown, ['ship']);
+  const [smoke, fire] = drawn(0.9);
+  assert(smoke > 10 && fire < 20, 'then smoke');
+  assert.deepEqual(drawn(4), [0, 0], 'and nothing of it stays');
+  // the share of flashes a player wants
+  const bright = flashes => {
+    blasts.blasts.length = 0;
+    blasts.begin(unit, way, { x: 0, y: 0, z: 100 });
+    return drawn(0.01, { flashes })[1];
+  };
+  assert(bright(0) < bright(1), 'a player can turn flashes off');
+  // over land: down on the ground it burns on, on water it does not
+  const ground = wet => ({ surfaceAt: () => 95, waterAt: () => (wet ? 95 : -Infinity) });
+  blasts.blasts.length = 0;
+  blasts.begin(unit, way, { x: 0, y: 0, z: 96 }, ground(false));
+  assert(drawn(4, { ground: ground(false) })[0] > 0);
+  blasts.blasts.length = 0;
+  blasts.begin(unit, way, { x: 0, y: 0, z: 96 }, ground(true));
+  assert.deepEqual(drawn(5, { ground: ground(true) }), [0, 0]);
+  // a trail behind a piece, and behind a craft that spins away
+  const piece = { piece: { position: new THREE.Vector3(0, 0, 100) }, size: 4, craft: 8, look: usual, isDown: false, life: 4, age: 0, way };
+  for (let i = 0; i < 20; i++) {
+    piece.age += 0.02;
+    piece.piece.position.x += 1;
+    drawn(0.02, { pieces: [piece] });
+  }
+  assert(drawn(0, { pieces: [piece] })[0] > 5, 'smoke hangs behind it');
+  const holder = new THREE.Group();
+  holder.position.set(0, 0, 100);
+  scene.add(holder);
+  blasts.follow(holder, unit);
+  for (let i = 0; i < 10; i++) {
+    holder.position.x += 3;
+    drawn(0.05);
+  }
+  scene.remove(holder);
+  assert(drawn(0.05)[0] > 5);
+  assert.deepEqual(drawn(2), [0, 0], 'its trail goes after it');
+  cards.dispose();
+}
+
+// ---- vapor off the wings ----
+{
+  const vaporOf = row =>
+    readGameModes(
+      `<Game_Modes><Game_Mode Name="A"><Direct_Control>Yes</Direct_Control><Battle_Effects>${row}</Battle_Effects></Game_Mode></Game_Modes>`
+    )[0].battleEffects.Wing_Vapor;
+  assert.equal(vaporOf('<Dust />'), undefined);
+  assert.deepEqual(vaporOf('<Wing_Vapor />'), { seconds: 0.7, color: [1, 1, 1] });
+  assert.deepEqual(vaporOf('<Wing_Vapor Seconds="90" Color="wrong" />'), { seconds: 5, color: [1, 1, 1] });
+  assert.deepEqual(
+    tipsAmong([
+      { x: 0, y: 1, z: 0 },
+      { x: -2, y: 6, z: 1 },
+      { x: -2, y: -6, z: -1 }
+    ]),
+    [
+      { x: -2, y: 6, z: 1 },
+      { x: -2, y: -6, z: 1 }
+    ],
+    'both tips are at the same height'
+  );
+
+  const scene = new THREE.Scene(),
+    vapor = new WingVapor({ scene, camera: new THREE.PerspectiveCamera() }, { seconds: 0.7, color: [1, 1, 1] }, () => [
+      { x: 0, y: 6, z: 0 },
+      { x: 0, y: -6, z: 0 }
+    ]),
+    unit = {
+      id: 1,
+      isFighter: true,
+      heading: 0,
+      speed: 100,
+      maxSpeed: 100,
+      turnRate: 1,
+      visualRadius: 8,
+      x: 100,
+      y: 0,
+      z: 0,
+      obj: { visible: true }
+    },
+    place = craft => (x, y, z) => ({ x: craft.x + x, y: craft.y + y, z: craft.z + z }),
+    fly = (turn, boosting = null) => {
+      for (let i = 0; i < 30; i++) {
+        unit.heading += turn / 30;
+        unit.x += 100 / 30;
+        vapor.step([unit], 1 / 30, place, boosting);
+      }
+      return vapor.geometry.instanceCount;
+    };
+  assert.equal(fly(0), 0, 'none in level flight');
+  assert(fly(1) > 10, 'some in a hard turn');
+  fly(0);
+  assert.equal(fly(0), 0, 'and none a while later');
+  assert(fly(0, unit) > 10, 'some in a boost');
+  unit.x = 9000;
+  fly(1);
+  assert.equal(fly(1), 0, 'none far off');
+  vapor.dispose();
+  assert.equal(scene.children.length, 0);
 }
 
 // ---- engines on the back of the hull of a craft that marks none ----

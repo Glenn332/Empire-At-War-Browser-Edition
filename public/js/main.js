@@ -4,6 +4,7 @@ import { useMadeTypes } from './game/madetypes.js';
 import { MapObjects } from './game/mapobjects.js';
 import { changeSkies } from './game/mapskies.js';
 import { addBattlePilots } from './game/battlepilots.js';
+import { addPortals } from './game/portalrules.js';
 import { typeCopiesOf } from './game/typecopies.js';
 import { ticketLimit } from './game/battlefronttickets.js';
 import { skySettings } from './game/skysettings.js';
@@ -584,6 +585,7 @@ class Game {
       world.controlScreens = new ControlScreens();
       world.controlRules = new ControlRules();
     }
+    if (spaceShooter) await addPortals(world, this.setup);
     if (spaceShooter) await this.useTrueSizes(world);
     if (spaceShooter) await this.usePilotAbilities(world);
     if (world.ground) await this.showGround(world);

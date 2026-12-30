@@ -8,17 +8,23 @@ import { rowFor } from './battleeffects.js';
 import { AbilityLooks } from './abilitylooks.js';
 import { BattleFlak } from './battleflak.js';
 import { BrokenCraft } from './brokencraft.js';
+import { CraftBlasts } from './craftblasts.js';
 import { hasLeapt } from './departure.js';
+import { EffectCards } from './effectcards.js';
 import { EngineFlames } from './engineflames.js';
 import { boltTint } from './extrafx.js';
 import { isJumping } from './groundarrival.js';
 import { HullFires } from './hullfires.js';
+import { HullMarks } from './hullmarks.js';
 import { HullTones } from './hulltones.js';
 import { isLeaving, JumpingHulls } from './jumpinghull.js';
 import { LaserBatch } from './laser.js';
 import { hangOn, nozzlesNow } from './movingnozzles.js';
+import { isBehindPortal, portalOf } from './portalrules.js';
+import { PortalView } from './portalview.js';
 import { ShotStyles } from './shotstyles.js';
 import { HYPER } from './sim.js';
+import { tipsAmong, WingVapor } from './wingvapor.js';
 
 const EFFECT_SIZE = 100; // the size explosion files are made for
 const MOST_SYSTEMS = 450;
@@ -71,11 +77,19 @@ export class FlightEffects {
     this.nozzles = new WeakMap();
     this.flameLooks = new Map();
     this.hulls = new Map();
+    this.tips = new Map();
     this.jumped = new WeakSet();
     this.motes = Float32Array.from({ length: (effects.Dust?.amount || 0) * 4 }, (_, i) => wave(i, 12.9898));
     this.hullFires = effects.Hull_Fires ? new HullFires(this, effects.Hull_Fires) : null;
     this.brokenCraft = effects.Broken_Craft ? new BrokenCraft(renderer, effects.Broken_Craft) : null;
     this.engineFlames = effects.Engine_Flames ? new EngineFlames(renderer) : null;
+    this.wingVapor = effects.Wing_Vapor ? new WingVapor(renderer, effects.Wing_Vapor, unit => this.tipsOf(unit)) : null;
+    this.craftBlasts = effects.Craft_Blasts
+      ? new CraftBlasts(type => rowFor(effects.Craft_Blasts.craft, type.name.toUpperCase()) || effects.Craft_Blasts.usual)
+      : null;
+    this.portals = effects.Portals?.length ? new PortalView(renderer.scene) : null;
+    this.cards = effects.Hull_Marks || effects.Craft_Blasts || this.portals ? new EffectCards(renderer.scene) : null;
+    this.hullMarks = effects.Hull_Marks ? new HullMarks(effects.Hull_Marks.rows) : null;
     this.flak = effects.Flak ? new BattleFlak(this, effects.Flak) : null;
     this.jumpingHulls = effects.Hyperspace_Streaks?.stretch ? new JumpingHulls(this) : null;
     if (effects.picture) this.takePicture(effects.picture);
@@ -97,7 +111,7 @@ export class FlightEffects {
 
   // Loads the files before they are needed.
   warm() {
-    const { Explosions, Strikes, Damaged_Craft, Broken_Craft, Engine_Flames, Flak, Hull_Fires } = this.effects;
+    const { Explosions, Strikes, Damaged_Craft, Broken_Craft, Flak, Hull_Fires } = this.effects;
     const files = [
       Explosions?.small,
       Explosions?.large,
@@ -121,6 +135,9 @@ export class FlightEffects {
     this.hullFires?.dispose();
     this.brokenCraft?.dispose();
     this.engineFlames?.dispose();
+    this.wingVapor?.dispose();
+    this.portals?.dispose();
+    this.cards?.dispose();
     this.hullTones?.dispose();
     this.abilityLooks?.dispose();
     if (!this.batch) return;
@@ -135,6 +152,7 @@ export class FlightEffects {
     this.hurt.length = 0;
     this.hullFires?.begin();
     this.engineFlames?.begin(this.dt);
+    this.portals?.begin(this.dt);
     if (world) this.flak?.step(this.dt);
     if (world) this.brokenCraft?.step(this.dt, world.ground);
     this.styles?.begin(world, this.dt, this.shooter.cockpit?.isInside ? this.flown : null);
@@ -146,11 +164,24 @@ export class FlightEffects {
 
   end() {
     this.drawHurt();
+    this.portals?.end(this.cards, this.renderer.sprites, this.renderer.bolts);
+    if (this.world) this.flak?.atCraft?.draw(this.renderer.sprites, this.renderer.bolts);
     if (this.world) {
       this.hullFires?.end();
       this.jumpingHulls?.end(this.dt, this.renderer.sprites);
     }
     this.engineFlames?.end();
+    if (this.world?.ground) this.wingVapor?.step(this.world.units, this.dt, placing, this.shooter.boosting ? this.flown : null);
+    if (this.world) this.hullMarks?.step(this.dt, this.eye, this.cards);
+    if (this.world)
+      this.craftBlasts?.step(this.dt, {
+        eye: this.eye,
+        cards: this.cards,
+        ground: this.world.ground,
+        pieces: this.brokenCraft?.flying,
+        flashes: this.shooter.liking.flashes
+      });
+    this.cards?.end();
     this.styles?.end(this.renderer.sprites, this.renderer.bolts);
     if (this.world) this.abilityLooks?.draw(this.world, this.dt);
     this.drawDust();
@@ -182,10 +213,12 @@ export class FlightEffects {
 
   // A craft that flew `way` is destroyed where its model `at` is: true when it goes to pieces.
   craftGone(unit, way, at = unit.obj) {
-    return !!this.brokenCraft?.begin(unit, way, at);
+    const look = this.craftBlasts?.begin(unit, way, at.position, this.world?.ground);
+    return !!this.brokenCraft?.begin(unit, way, at, look);
   }
 
   strike(x, y, z, shotName, absorbed, growth = 1) {
+    if (!absorbed && this.world) this.hullMarks?.struck(this.world.units, x, y, z || 0, shotName);
     const strikes = this.effects.Strikes,
       row = strikes && shotName && rowFor(strikes.shots, shotName.toUpperCase());
     if (!row || (strikes.shipsOnly && !growth)) return false;
@@ -319,8 +352,15 @@ export class FlightEffects {
 
   // ---- units ----
 
-  unit(unit, sprites, bolts) {
+  unit(unit, sprites, bolts, lights = null) {
     this.hullTones?.unit(unit);
+    this.hullMarks?.prepare(unit);
+    if (this.portals && unit.hyper && portalOf(unit)) {
+      const isOwn = this.isRiding(unit);
+      this.portals.unit(unit, isOwn, lights);
+      if (unit.hyper.shown && !isOwn) this.flames(unit);
+      return;
+    }
     if (isJumping(unit) || isLeaving(unit)) {
       this.jump(unit, sprites);
       return;
@@ -371,8 +411,18 @@ export class FlightEffects {
     const asked = isOwn && { throttle: shooter.throttle, boost: shooter.boosting ? 1 : 0 };
     let nozzles = this.nozzlesOf(unit);
     if (unit.isFighter) nozzles = nozzlesNow(nozzles, unit);
+    if (unit.hyper) nozzles = this.throughPortal(unit, nozzles);
     if (nozzles.length)
       engineFlames.draw(unit, nozzles, this.flameLook(unit.type), placing(unit), asked, stunnedUntil(unit) > this.world.time);
+  }
+
+  // The places of a unit that are on this side of the portal it comes through.
+  throughPortal(unit, places) {
+    const place = placing(unit);
+    return places.filter(({ x, y, z }) => {
+      place(x, y, z);
+      return !isBehindPortal(unit, _at.x, _at.y);
+    });
   }
 
   flameLook(type) {
@@ -488,7 +538,7 @@ export class FlightEffects {
 
   // Whether this unit's jump is drawn as streaks, so its hull is not darkened.
   lights(unit) {
-    return this.showsJumps && !this.isRiding(unit);
+    return this.showsJumps && !this.isRiding(unit) && !portalOf(unit);
   }
 
   // The pilot's own squadron rides along: they see the tunnel instead.
@@ -603,6 +653,13 @@ export class FlightEffects {
     let places = this.hulls.get(name);
     if (!places) this.hulls.set(name, (places = hullPlaces(unit)));
     return places;
+  }
+
+  // The wing tips of a kind of craft.
+  tipsOf(unit) {
+    const { name } = unit.type;
+    if (!this.tips.has(name)) this.tips.set(name, wingTips(unit));
+    return this.tips.get(name);
   }
 
   // ---- dust ----
@@ -808,6 +865,29 @@ function lineThrough(a, b, c, y, z) {
 }
 
 const NOT_HULL = /SHADOW|LIGHT|BLAST|SHIELD|STEALTH|GLOW|COLLISION|ENGINE|_ALT[1-9]/i;
+
+function wingTips(unit) {
+  const points = [];
+  for (const [name, group] of unit.model?.meshByName || []) {
+    if (NOT_HULL.test(name) || !group.visible) continue;
+    for (const mesh of group.children) {
+      const places = mesh.geometry?.attributes.position;
+      if (!places) continue;
+      const matrix = placeInModel(unit, group, mesh);
+      for (let i = 0; i < places.count; i++)
+        points.push(ofModel(_point.fromBufferAttribute(places, i).applyMatrix4(matrix), unit.scale || 1));
+    }
+  }
+  const half = (unit.visualRadius || 10) * 0.6;
+  return tipsAmong(
+    points.length
+      ? points
+      : [
+          { x: 0, y: half, z: 0 },
+          { x: 0, y: -half, z: 0 }
+        ]
+  );
+}
 
 function hullPlaces(unit) {
   const places = new Float32Array(JUMP.places * 6),

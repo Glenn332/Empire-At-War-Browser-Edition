@@ -144,12 +144,18 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(
 @vertex fn vs(i: VIn) -> VOut {
   var o: VOut;
   let c = cos(i.look.x); let s = sin(i.look.x);
-  o.vUv = (i.look.yz + i.position.xy * 0.48 + 0.5) / vec2f(4.0, 2.0); o.vTint = i.tint; o.vPlace = i.center.xyz;
+  o.vUv = (i.look.yz + i.position.xy * 0.48 + 0.5) / vec2f(4.0, 3.0); o.vTint = i.tint; o.vPlace = i.center.xyz;
   let corner = mat2x2f(c, s, -s, c) * i.position.xy * i.center.w;
-  let seen = P.view * vec4f(i.center.xyz + vec3f(corner * i.look.w, 0.0), 1.0);
+  let seen = P.view * vec4f(i.center.xyz + vec3f(corner * max(i.look.w, 0.0), 0.0), 1.0);
+  var card = corner * (1.0 - i.look.w);
+  if (i.look.w < 0.0) {
+    var up = (P.view * vec4f(0.0, 0.0, 1.0, 0.0)).xy; let l = length(up);
+    up = select(vec2f(-s, c), mat2x2f(c, s, -s, c) * up / max(l, 1e-4), l > 0.05);
+    card = (vec2f(up.y, -up.x) * i.position.x - up * i.position.y * i.look.w * max(l, 0.4)) * i.center.w;
+  }
   // (one that lies flat meets the water all over: it is not faded there)
   o.vView = vec2f(-seen.z, select(i.center.w, 0.0, i.look.w > 0.5));
-  o.pos = glDepth(P.proj * vec4f(seen.xy + corner * (1.0 - i.look.w), seen.zw));
+  o.pos = glDepth(P.proj * vec4f(seen.xy + card, seen.zw));
   return o;
 }
 @fragment fn fs(v: VOut) -> @location(0) vec4f {

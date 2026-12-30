@@ -34,6 +34,7 @@ const places = text =>
 // A colour no darker than black and no brighter than BRIGHTEST times white, so that a slip in a row does not fill the screen.
 const BRIGHTEST = 4;
 const tint = (node, name, fallback) => color(node, name, fallback)?.map(value => Math.min(BRIGHTEST, Math.max(0, value))) ?? null;
+
 const LONGEST = 40; // widths of the nozzle
 // How engines burn, in widths of the nozzle. What a row leaves out is as in `usual`.
 const flames = (node, usual) => ({
@@ -42,8 +43,23 @@ const flames = (node, usual) => ({
   boost: Math.min(LONGEST, number(node, 'Boost_Length', usual.boost)),
   glow: Math.min(LONGEST, number(node, 'Glow', usual.glow)),
   boostGlow: Math.min(LONGEST, number(node, 'Boost_Glow', usual.boostGlow)),
+  idle: Math.min(1, number(node, 'Idle', usual.idle))
 });
 
+const cooled = hot => hot.map(value => 0.6 * Math.min(1, value) ** 3);
+// How a craft goes. What a row leaves out is as in `usual`; what a fire cools to goes with its color.
+function blast(node, usual) {
+  const hot = tint(node, 'Color', usual.color);
+  return {
+    color: hot,
+    cool: tint(node, 'Cool_Color', cooled(hot)),
+    smoke: tint(node, 'Smoke_Color', usual.smoke),
+    sparks: Math.min(60, Math.round(number(node, 'Sparks', usual.sparks))),
+    arcs: tint(node, 'Arc_Color', usual.arcs),
+    seconds: Math.min(10, number(node, 'Seconds', usual.seconds, 0.5)),
+    blasts: Math.min(6, Math.round(number(node, 'Blasts', usual.blasts)))
+  };
+}
 
 const READERS = {
   // for ships and craft whose own data has no explosion
@@ -62,6 +78,15 @@ const READERS = {
     shipsOnly: isYes(node, 'Ships_Only'),
     shots: node.all('Strike').map(row => ({ ...scopeOf(row, 'Shots'), size: number(row, 'Size', 1, 0.1) }))
   }),
+  // a scorch where such a shot strikes the hull of a ship (hullmarks.js)
+  Hull_Marks: node => ({
+    rows: node.all('Hull_Mark').map(row => ({
+      ...scopeOf(row, 'Shots'),
+      size: Math.min(1000, number(row, 'Size', 40, 1)),
+      color: tint(row, 'Color', [1, 0.62, 0.25]),
+      seconds: Math.min(600, number(row, 'Seconds', 45, 1))
+    }))
+  }),
   Shots: readShots,
   // the effects on the models of ships and craft, larger or smaller than they are
   Effect_Sizes: node => node.all('Effect').map(row => ({ ...scopeOf(row, 'Files'), size: number(row, 'Size', 1) })),
@@ -79,8 +104,21 @@ const READERS = {
     fireBelow: number(node, 'Fire_Below', 0.25)
   }),
   // the hull of a craft goes to pieces as it is destroyed (brokencraft.js)
+  Broken_Craft: node => ({
+    pieces: Math.round(Math.min(8, number(node, 'Pieces', 4, 2))),
+    seconds: Math.min(20, number(node, 'Seconds', 4, 0.5)),
+    fire: file(node, 'Fire'),
+    wings: isYes(node, 'Wings')
+  }),
+  // a flash, fire, smoke and sparks where a craft is destroyed (craftblasts.js)
+  Craft_Blasts: node => {
+    const usual = blast(node, { color: [1, 0.62, 0.24], smoke: [0.17, 0.155, 0.145], sparks: 16, arcs: null, seconds: 2.6, blasts: 0 });
+    return { usual, craft: node.all('Craft').map(row => ({ ...scopeOf(row, 'Types'), ...blast(row, usual) })) };
+  },
   Dust: node => ({ amount: Math.min(1000, number(node, 'Amount', 300)) }),
   Ion_Lightning: () => ({}),
+  // off the wing tips over land (wingvapor.js)
+  Wing_Vapor: node => ({ seconds: Math.min(5, number(node, 'Seconds', 0.7, 0.1)), color: tint(node, 'Color', [1, 1, 1]) }),
   Engine_Glow: node => ({
     size: number(node, 'Size', 1),
     color: color(node, 'Color', [0.65, 0.9, 1]),
@@ -88,7 +126,7 @@ const READERS = {
   }),
   // light, glow and flame at the engines of all craft and ships (engineflames.js)
   Engine_Flames: node => {
-    const usual = flames(node, { color: [0.55, 0.8, 1], length: 1, boost: 2.5, glow: 1.6, boostGlow: 0.4, idle: 0.36, fire: '' });
+    const usual = flames(node, { color: [0.55, 0.8, 1], length: 1, boost: 2.5, glow: 1.6, boostGlow: 0.4, idle: 0.36 });
     return {
       usual,
       craft: node.all('Craft').map(row => ({ ...scopeOf(row, 'Types'), ...flames(row, usual), engines: places(row.attrs.Engines) }))
@@ -101,8 +139,31 @@ const READERS = {
     hidden: words(node.attrs.Hide_Models)
   }),
   Hyperspace_Streaks: node => ({ color: color(node, 'Color', [0.42, 0.5, 0.66]), stretch: isYes(node, 'Stretch'), burnUp: /^whole$/i.test(file(node, 'Burn_Up')) ? 'Whole' : number(node, 'Burn_Up', 1.5, 0.1) }),
-  // bursts between ships near each other
-  Flak: node => ({ file: file(node, 'File'), every: range(node, 'Every', [0.65, 1.35]).map(value => Math.max(0.1, value)), reach: range(node, 'Reach', [400, 3200]), size: range(node, 'Size', [16, 36]) }),
+  // sides whose ships come and go through a portal in place of a jump (portalrules.js)
+  Portals: node =>
+    node.all('Portal').map(row => {
+      const rim = tint(row, 'Color', [0.3, 0.78, 1]),
+        darker = rim.map(value => 0.2 * value * value);
+      return {
+        ...scopeOf(row, 'Factions'),
+        color: rim,
+        rim: Math.min(0.5, number(row, 'Rim', 0.1, 0.02)),
+        deep: tint(row, 'Deep_Color', darker)
+      };
+    }),
+  // bursts between ships near each other, and beside craft that fly at one
+  Flak: node => {
+    const size = range(node, 'Size', [16, 36]);
+    return {
+      file: file(node, 'File'),
+      every: range(node, 'Every', [0.65, 1.35]).map(value => Math.max(0.1, value)),
+      reach: range(node, 'Reach', [400, 3200]),
+      size,
+      atCraft: range(node, 'At_Craft', null),
+      beside: range(node, 'Beside', [110, 300]),
+      craftSize: range(node, 'Craft_Size', size)
+    };
+  },
   // fires on ships that have been in the battle for long
   Hull_Fires: node => {
     const [least, most] = range(node, 'Worn', [0.1, 0.5]).map(value => Math.min(1, value));

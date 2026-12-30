@@ -237,7 +237,8 @@ export function hullPoints(obj, dirs = 42) {
   return pts.filter(Boolean);
 }
 
-export function breakModel(obj, n, scene, rnd = Math.random) {
+// (`cut`: for a small craft, whose hull is open between its wings. { axis: 0 to 2, at: where along it, 0 to 1 each }, with no caps)
+export function breakModel(obj, n, scene, rnd = Math.random, cut = null) {
   obj.updateMatrixWorld(true);
   _inv.copy(obj.matrixWorld).invert();
   const meshes = [];
@@ -258,7 +259,7 @@ export function breakModel(obj, n, scene, rnd = Math.random) {
   }
   if (_box.isEmpty()) return null;
   const size = _box.getSize(new THREE.Vector3()),
-    ax = size.x >= size.y && size.x >= size.z ? 0 : size.y >= size.z ? 1 : 2,
+    ax = cut ? cut.axis : size.x >= size.y && size.x >= size.z ? 0 : size.y >= size.z ? 1 : 2,
     bx = (ax + 1) % 3,
     cx = (ax + 2) % 3,
     lo = _box.min.getComponent(ax),
@@ -272,7 +273,7 @@ export function breakModel(obj, n, scene, rnd = Math.random) {
     sc = Math.max(1e-3, size.getComponent(cx));
   for (let k = 1; k < n; k++)
     seams.push({
-      at: (k + (rnd() - 0.5) * 0.5) / n,
+      at: cut ? cut.at[k - 1] : (k + (rnd() - 0.5) * 0.5) / n,
       gb: ((rnd() - 0.5) * 0.4) / n,
       gc: ((rnd() - 0.5) * 0.4) / n,
       seed: rnd() * 100
@@ -408,7 +409,9 @@ export function breakModel(obj, n, scene, rnd = Math.random) {
   obj.matrixWorld.decompose(pos, quat, scl);
   // the caps: one across each seam, shared by the pieces either side of it (on the seam's own tilted plane)
   const caps = seams.map((s, k) =>
-    capGeometry(cuts[k], ax, bx, cx, (bb, cc) => lo + (s.at + (s.gb * (bb - bmid)) / sb + (s.gc * (cc - cmid)) / sc) * len, s.seed)
+    cut
+      ? null
+      : capGeometry(cuts[k], ax, bx, cx, (bb, cc) => lo + (s.at + (s.gb * (bb - bmid)) / sb + (s.gc * (cc - cmid)) / sc) * len, s.seed)
   );
   parts.forEach((P, i) => {
     P.caps = [caps[i - 1], caps[i]].filter(Boolean);

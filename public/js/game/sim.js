@@ -5,6 +5,8 @@ import { revealApplies } from './fogreveal.js';
 import { absorb, recharge, sharesOf, strengthen } from './shieldsides.js';
 import { leaveWreck, stepWrecks, stopShot, wreckBlocks, wreckStrike } from './wrecks.js';
 import { groundInFront, isBehindGround, isOnGround } from './groundhits.js';
+import { isBehindPortal, isPartBehind, isPartlyThrough, leaveStep, levelOut, portalLeft, portalOf, portalRate, strikeThrough } from './portalrules.js';
+import { takeAway } from './shipcourse.js';
 import { flyIn, flyStep } from './groundarrival.js';
 import { credit, noteHit } from './shiprecords.js';
 import { ScanAhead } from './scanjobs.js';
@@ -212,7 +214,8 @@ export function sizeClass(type) {
 
 // A unit still out in hyperspace: before its arrival streak shows it is not in the battle (it cannot be seen,
 // targeted or hit). Once it shows (HYPER.show) it fights while it finishes the jump.
-export const inJump = o => !!o.hyper && !o.hyper.shown;
+// Nor is one whose middle is still behind its portal, as that is where it is aimed at (portalrules.js).
+export const inJump = o => !!o.hyper && (!o.hyper.shown || isBehindPortal(o, o.x, o.y));
 // Units are more vulnerable right after they are brought in (GameConstants: "Units are more vulnerable right after
 // being unloaded"). The engine gives each reinforcement, and each member of a reinforced squadron, a timed DEFENSE
 // combat modifier named "Elevated_Vulnerability" of Space_Elevated_Vulnerability_Factor for
@@ -763,7 +766,7 @@ class Hardpoint {
     this.alive = true;
     this.mesh = def.str('Collision_Mesh').trim().toUpperCase();
     this.route = null;
-    this.targetable = def.bool('Is_Targetable', true);
+    this.canBeAimedAt = def.bool('Is_Targetable', true);
     this.destroyable = def.bool('Is_Destroyable', true);
     this.proj = db.type(def.str('Fire_Projectile_Type'));
     this.isWeapon = !!this.proj;
@@ -813,6 +816,11 @@ class Hardpoint {
     this.lookAt = undefined;
     this.repairers = null;
   }
+  // Never one behind the portal its ship comes through.
+  get targetable() {
+    return this.canBeAimedAt && !(this.unit.hyper && isPartBehind(this));
+  }
+
   worldPos(out) {
     const local = this.local;
     return placeOnUnit(this.unit, local.x, local.y, local.z, out);
@@ -4063,7 +4071,7 @@ export class World {
     if (this.repairs && this.repairs.size) this.tickRepairs(dt);
     const units = this.units;
     this.interdictors.length = 0;
-    this.obstacles = units.filter(o => !o.dead && !o.hyper && inLookTree(o.type));
+    this.obstacles = units.filter(o => !o.dead && (!o.hyper || isPartlyThrough(o)) && inLookTree(o.type));
     const grid = this.obstacleGrid || (this.obstacleGrid = new Map());
     for (const l of grid.values()) l.length = 0;
     for (const o of this.obstacles) {
@@ -4253,7 +4261,7 @@ export class World {
       this.scan(u);
     }
     this.updateWeapons(u, dt);
-    if (u.weapon) this.updateTurret(u, dt);
+    if (u.weapon && !isBehindPortal(u, u.x, u.y)) this.updateTurret(u, dt);
   }
 
   updateHyper(u, dt) {
@@ -4264,7 +4272,12 @@ export class World {
     }
     // A mission can bring one ship in while the arriving fleet waits for Resume_Hyperspace_In.
     if (this.holdHyperspace && !h.resumes) return;
-    h.f += dt * LOGIC_FPS;
+    if (this.portals) levelOut(u, dt);
+    if (h.out) {
+      if (leaveStep(u, dt)) takeAway(this, u);
+      return;
+    }
+    h.f += dt * LOGIC_FPS * portalRate(u);
     if (h.f < 0) return;
     if (h.f >= HYPER.frames) {
       u.x = h.tx;
@@ -4277,7 +4290,7 @@ export class World {
     }
     const i = Math.floor(h.f),
       gone = HYPER.gone[i] + (HYPER.gone[i + 1] - HYPER.gone[i]) * (h.f - i),
-      left = HYPER.far - gone;
+      left = portalLeft(u, h.f, HYPER.far - gone);
     u.x = h.tx - Math.cos(h.h) * left;
     u.y = h.ty - Math.sin(h.h) * left;
     u.syncObj();
@@ -5960,7 +5973,7 @@ export class World {
     if (u.hasTurretHardpoints) u.turnTurretHardpoints(dt);
     if (u.cloaked || u.holdFire) return;
     for (const hp of u.hardpoints) {
-      if (!hp.isWeapon || !hp.alive || !modeAllows(hp.modes, u.abilities)) continue;
+      if (!hp.isWeapon || !hp.alive || !modeAllows(hp.modes, u.abilities) || (u.hyper && isPartBehind(hp))) continue;
       if (hp.pulsesLeft > 0) {
         if (hp.pulseTimer > 0 && (hp.pulseTimer -= dt) > 0) continue;
       } else {
@@ -6670,7 +6683,7 @@ export class World {
       late = proj ? (proj._aeDelay ??= proj.num('Max_Secs_For_AE_Delayed_Damage', 0)) : 0;
     let victims = 0;
     for (const o of this.units.slice()) {
-      if (o.dead || inJump(o) || !o.targetableUnit) continue;
+      if (o.dead || !o.targetableUnit || (o.hyper && (!o.hyper.shown || isBehindPortal(o, x, y)))) continue;
       if (immune) {
         if (String(o.player.factionName || '').toUpperCase() === immune) continue;
       } else if (o.player.id < 0 || (owner && o.player.team === owner.team)) continue;
@@ -6690,13 +6703,13 @@ export class World {
       else {
         let n = 0;
         for (const h of o.hardpoints) {
-          if (!h.destroyable || (o === exclude && h === hitHp)) continue;
+          if (!h.destroyable || (o === exclude && h === hitHp) || (o.hyper && isPartBehind(h))) continue;
           h.worldPos(_p);
           if ((x - _p.x) ** 2 + (y - _p.y) ** 2 + (z - _p.z) ** 2 < radius * radius) n++;
         }
         if (n > 0)
           for (const h of o.hardpoints) {
-            if (!h.destroyable || (o === exclude && h === hitHp)) continue;
+            if (!h.destroyable || (o === exclude && h === hitHp) || (o.hyper && isPartBehind(h))) continue;
             h.worldPos(_p);
             const d3 = Math.hypot(x - _p.x, y - _p.y, z - _p.z);
             if (!(d3 < radius) || !h.alive) continue;
@@ -7106,7 +7119,7 @@ export class World {
             const ball = H.ball[index];
             tt = sweep(x0, y0, z0, x1, y1, z1, hitX[index], hitY[index], H.z[index], 0, ball, ball, ball);
           }
-          if (!(tt >= 0 && tt < ht)) continue;
+          if (!(tt >= 0 && tt < ht) || isBehindPortal(hitters[index], x0 + (x1 - x0) * tt, y0 + (y1 - y0) * tt)) continue;
           if (shape !== HIT_MESH) {
             const o = hitters[index];
             if (o.dead || o.player.team === team) continue;
@@ -7165,7 +7178,8 @@ export class World {
     const hx = x0 + (p.x - x0) * ht,
       hy = y0 + (p.y - y0) * ht,
       hz = z0 + (p.z - z0) * ht;
-    const hp = p.target === hit && p.targetHp ? p.targetHp : hitPart;
+    let hp = p.target === hit && p.targetHp ? p.targetHp : hitPart;
+    if (hp && hit.hyper && isPartBehind(hp)) hp = null;
     const armor = this.damage(hit, p.damage, {
       damageType: p.damageType,
       hp,
@@ -7362,7 +7376,11 @@ export class World {
     return c;
   }
 
-  meshStep(o, x0, y0, z0, x1, y1, z1, bare = false) {
+  meshStep(o, x0, y0, z0, x1, y1, z1, bare = false, isWhole = false) {
+    if (o.hyper && !isWhole && portalOf(o)) {
+      this.hitPart = null;
+      return strikeThrough(o, x0, y0, z0, x1, y1, z1, (...step) => this.meshStep(o, ...step, bare, true));
+    }
     const k = 1 / (o.scale || 1),
       a = -((o.heading || 0) + Math.PI / 2),
       c = Math.cos(a),

@@ -16,7 +16,7 @@ export const closeShip = (ship, isClosed) => closeTarget(ship, 'targetableUnit',
 
 // Only these hardpoints can be targeted, or all of them again without a list.
 export function openHardpoints(ship, open) {
-  for (const part of ship.hardpoints) closeTarget(part, 'targetable', !!open && !open.includes(part));
+  for (const part of ship.hardpoints) closeTarget(part, 'canBeAimedAt', !!open && !open.includes(part));
 }
 
 // Whether those who choose by themselves can go for this hardpoint, or stay with it.
@@ -27,5 +27,5 @@ export const stateOf = ({ alive, isClosed }) => (alive ? WORKS : 0) | (isClosed 
 export const worksIn = state => !!(state & WORKS);
 
 export function takeHardpointState(part, state) {
-  closeTarget(part, 'targetable', !!(state & CLOSED));
+  closeTarget(part, 'canBeAimedAt', !!(state & CLOSED));
 }

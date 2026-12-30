@@ -56,11 +56,11 @@ near(harmTo({ isFighter: false }, ship), 1, 'guns on ships');
 // ---- targets a script closes for a while ----
 const closing = Object.assign(makeShip(), { targetableUnit: true });
 closing.hardpoints.push(hardpoint(0));
-closing.hardpoints.forEach((part, index) => (part.targetable = index !== 2)); // (the last one never is, by its file)
+closing.hardpoints.forEach((part, index) => (part.canBeAimedAt = index !== 2)); // (the last one never is, by its file)
 const drawn = Object.assign(makeShip(), { targetableUnit: true });
 drawn.hardpoints.push(hardpoint(0));
-drawn.hardpoints.forEach((part, index) => (part.targetable = index !== 2));
-const open = ({ hardpoints }) => hardpoints.map(({ targetable }) => targetable);
+drawn.hardpoints.forEach((part, index) => (part.canBeAimedAt = index !== 2));
+const open = ({ hardpoints }) => hardpoints.map(({ canBeAimedAt }) => canBeAimedAt);
 // (what the row of the unit tells a page that only draws the battle)
 const tell = () => {
   closeShip(drawn, !!(closedFlag(closing) & CLOSED_FLAG));

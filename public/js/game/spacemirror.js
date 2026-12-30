@@ -5,6 +5,7 @@ import { spawnedType } from './groundbuildings.js';
 import { LEAVING_FLAG, takeDeparture } from './departure.js';
 import { CLOSED_FLAG, closeShip, takeHardpointState, worksIn } from './closedtargets.js';
 import { refreshMods } from './abilities.js';
+import { takeJump } from './portalrules.js';
 import { applySideRows } from './shieldsides.js';
 import { buildListFor, Player, Team } from './sim.js';
 import { UNIT, SHOT, POINT, ABILITY, beamFromMessage } from './spacerecord.js';
@@ -700,7 +701,7 @@ export class SpaceMirror {
       e.shieldFlash = U[o + 11];
       if (flags & 4) {
         e.hyper ||= { f: 0, tx: e.x, ty: e.y, h: e.heading, shown: true };
-        e.hyper.dark = U[o + 12];
+        takeJump(e, U[o + 12]);
         const shown = !(flags & 64);
         if (e.hyper.shown !== shown) {
           e.hyper.shown = shown;

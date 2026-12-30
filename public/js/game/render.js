@@ -28,6 +28,8 @@ import { BoltFeed, boltTint, clearBolts, extraFxOn, useGrade } from './extrafx.j
 import { unitOut, unitIn } from './sim.js';
 import { WreckView } from './wreckview.js';
 import { isJumping } from './groundarrival.js';
+import { isBehindPortal, isPartlyThrough, portalOf } from './portalrules.js';
+import { cutRemains, planeOf } from './portalview.js';
 import { releaseRenderer } from '../rendererrelease.js';
 import { releaseCanvas } from '../canvasrelease.js';
 
@@ -885,10 +887,16 @@ export class Renderer {
     return !!this.groundView?.blocksSun(o, d);
   }
 
+  // The plane a unit is cut at as it comes through a portal (portalview.js). The pilot's own craft are whole.
+  portalPlane(u) {
+    return u.world?.portals && this.flightEffects?.portals ? planeOf(u, this.flightEffects.isRiding(u)) : null;
+  }
+
   darken(u) {
     if (u.darkHooked) return;
     u.darkHooked = true;
-    const lit = () => !!this.flightEffects?.lights(u);
+    const lit = () => !!this.flightEffects?.lights(u),
+      plane = () => this.portalPlane(u);
     const dark = new THREE.Vector4(0, 0, 0, 0);
     u.obj.traverse(o => {
       const m = o.material;
@@ -899,7 +907,7 @@ export class Renderer {
         before.apply(this, a);
         if (u.hyper && !lit()) {
           dark.w = Math.max(0, Math.min(1, u.hyper.dark ?? 1));
-          this.material.uniforms.tint.value = dark;
+          this.material.uniforms.tint.value = plane() || dark;
           this.material.uniformsNeedUpdate = true;
         }
       };
@@ -1063,7 +1071,7 @@ export class Renderer {
     if (unit.squad) return false;
     const rig = this.shadowRig || this.rig,
       reach = shadowHalfExtent(rig.dist) * SHADOW_CASTER_REACH + (unit.visualRadius || 0);
-    return (unit.x - rig.x) ** 2 + (unit.y - rig.y) ** 2 <= reach * reach;
+    return (unit.x - rig.x) ** 2 + (unit.y - rig.y) ** 2 <= reach * reach && !(unit.hyper && portalOf(unit));
   }
 
   // Points the camera of the shadow map at what the battle's camera looks at.
@@ -1529,8 +1537,13 @@ export class Renderer {
     const per = type.num('Death_Persistence_Duration', 0),
       limit = spin ? T : per < 0 ? Infinity : (anim ? anim.duration : 0) + per + (end ? 0 : type.num('Death_Fade_Time', 0));
     const kept = spin || ((!!anim || !type.bool('Remove_Upon_Death')) && limit > 0);
-    const isBroken = !spin && u.isFighter && this.flightEffects?.craftGone(u, { x: vx, y: vy, z: vz });
+    const isBroken = !spin && u.isFighter && this.flightEffects?.craftGone(u, { x: vx, y: vy, z: vz }),
+      blasts = u.isFighter ? this.flightEffects?.craftBlasts : null;
     if (isBroken || !kept || !data || !u.obj.visible || this.clones.length - (this.wreckView ? this.wreckView.drawn : 0) >= 24) {
+      if (blasts) {
+        if (spin) this.flightEffects.craftGone(u, { x: vx, y: vy, z: vz });
+        return;
+      }
       if (rolled) this.explosion(u.x, u.y, u.z, size, false, boom);
       if (end && u.obj.visible) this.explosion(u.x, u.y, u.z, size, false, this.particleOf(end));
       return;
@@ -1543,6 +1556,7 @@ export class Renderer {
     holder.scale.setScalar(type === u.type ? u.scale : u.world?.trueSizes?.scaleOf(type) || type.num('Scale_Factor', u.scale));
     holder.add(inst.root);
     for (const [name, mesh] of inst.meshByName) if (/BLAST/.test(name)) mesh.visible = true;
+    if (u.hyper && portalOf(u)) cutRemains(u, holder);
     this.scene.add(holder);
     const proxies = inst.proxies.filter(p => !/engine/i.test(p.name)).map(p => ({ name: p.name, bone: p.bone, on: false }));
     const state = anim ? new AnimState(inst, anim, {}) : null;
@@ -1595,6 +1609,8 @@ export class Renderer {
       u.wreck = { x: u.x, y: u.y, gone: false };
       // (over land it falls: groundfalls.js)
       path.fall = this.groundView?.falls?.begin(holder, path, path.way, size);
+      blasts?.begin(u, path.way, holder.position, u.world?.ground, true);
+      blasts?.follow(holder, u);
     }
     this.clones.push({
       unit: u,
@@ -1781,6 +1797,7 @@ export class Renderer {
         return (
           u.obj.visible &&
           !this.flightEffects?.replaces(px.name) &&
+          (!isJumping(u) || (u.hyper.shown && (u === this.sceneShip || !!portalOf(u)) && !isBehindPortal(u, f.x, f.y))) &&
           (!px.engine || u.engineAlive()) &&
           (!px.turbo || u.turboOn()) &&
           (!px.plain || !u.turboOn()) &&
@@ -1800,6 +1817,13 @@ export class Renderer {
   explosion(x, y, z, size, big = false, file = '') {
     if (x === undefined) return;
     this.groundView?.blasted(x, y, z, size);
+    // (one that is of a craft may be drawn another way)
+    const blasts = this.flightEffects?.craftBlasts;
+    if (blasts && !big) blasts.hold({ x, y, z }, () => this.showExplosion(x, y, z, size, big, file));
+    else this.showExplosion(x, y, z, size, big, file);
+  }
+
+  showExplosion(x, y, z, size, big, file) {
     if (extraFxOn()) {
       const list = (this.blasts ||= []);
       list.push({ x, y, z, r: Math.max(SPACE_BOLT.blastMin, size * SPACE_BOLT.blastScale), until: performance.now() + SPACE_BOLT.blastTime * 1000 });
@@ -2082,7 +2106,9 @@ export class Renderer {
         const h = c.holder.position;
         c.path?.fall?.end();
         if (c.path) {
-        if (c.path) this.explosion(h.x, h.y, h.z, c.path.size, false, c.path.boom);
+          if (c.unit.isFighter && this.flightEffects?.craftBlasts) this.groundView?.blasted(h.x, h.y, h.z, c.path.size);
+          else this.explosion(h.x, h.y, h.z, c.path.size, false, c.path.boom);
+          if (c.unit.isFighter) this.flightEffects?.craftGone(c.unit, c.path.way, c.holder);
         }
         if (c.end) this.explosion(h.x, h.y, h.z, c.size, false, c.end);
         if (c.wreck) c.wreck.gone = true;
@@ -2363,9 +2389,13 @@ export class Renderer {
           if (u.shieldMesh.visible !== on) u.shieldMesh.visible = on;
         }
         if (u.hyper && !effects?.lights(u)) this.darken(u);
-        effects?.unit(u, sp, bolts);
+        effects?.unit(u, sp, bolts, lit);
         if (u.engineMeshes.length) {
-          const on = !isJumping(u) && (u.retreatFlight || u.speed > u.maxSpeed * 0.08) && u.engineAlive();
+          const on =
+            !effects?.engineFlames &&
+            (!isJumping(u) || isPartlyThrough(u)) &&
+            (u.retreatFlight || u.speed > u.maxSpeed * 0.08) &&
+            u.engineAlive();
           for (const m of u.engineMeshes) if (m.visible !== on) m.visible = on;
         }
         if (u.isMobile && !isJumping(u) && u.engineGlows.length && !effects?.engineFlames) {
@@ -2544,7 +2574,12 @@ export class Renderer {
         this.instances.gpu = r === this.gpu ? r : null;
         this.instances.renderer = r;
         this.instances.camera = cam;
-        this.instances.collect(world.units, cam, unit => this.castsShadowInView(unit));
+        this.instances.collect(
+          world.units,
+          cam,
+          unit => this.castsShadowInView(unit),
+          unit => this.portalPlane(unit)
+        );
         this.instances.hidden = this.instances.put.length;
         this.scene.matrixWorldAutoUpdate = false;
         r.render(this.scene, cam);

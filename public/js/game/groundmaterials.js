@@ -140,10 +140,14 @@ const PUFF_VERTEX = `
   varying vec2 vUv; varying vec4 vTint; varying vec3 vPlace;
   void main() {
     float c = cos(look.x), s = sin(look.x);
-    vUv = (look.yz + position.xy * 0.48 + 0.5) / vec2(4.0, 2.0); vTint = tint; vPlace = center.xyz;
+    vUv = (look.yz + position.xy * 0.48 + 0.5) / vec2(4.0, 3.0); vTint = tint; vPlace = center.xyz;
     vec2 corner = mat2(c, s, -s, c) * position.xy * center.w;
-    vec4 seen = viewMatrix * vec4(center.xyz + vec3(corner * look.w, 0.0), 1.0);
-    seen.xy += corner * (1.0 - look.w);
+    vec4 seen = viewMatrix * vec4(center.xyz + vec3(corner * max(look.w, 0.0), 0.0), 1.0);
+    if (look.w < 0.0) {
+      vec2 up = (viewMatrix * vec4(0.0, 0.0, 1.0, 0.0)).xy; float l = length(up);
+      up = l > 0.05 ? mat2(c, s, -s, c) * up / l : vec2(-s, c);
+      seen.xy += (vec2(up.y, -up.x) * position.x - up * position.y * look.w * max(l, 0.4)) * center.w;
+    } else seen.xy += corner * (1.0 - look.w);
     gl_Position = projectionMatrix * seen;
   }`;
 const PUFF_FRAGMENT = `

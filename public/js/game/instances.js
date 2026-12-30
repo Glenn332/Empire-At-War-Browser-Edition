@@ -330,6 +330,20 @@ export class Instances {
     u.instPlan = null;
   }
 
+  // A unit that was cut at a portal is whole again, and goes back into its batches.
+  isThrough(u, list) {
+    u.instCut = false;
+    u.instPlan = null;
+    for (const entry of list) {
+      if (!entry.away || entry.mesh.material !== entry.mat) continue;
+      entry.away = false;
+      if (entry.skin) continue;
+      this.taken.add(entry.mesh);
+      entry.mesh.layers.set(HIDDEN);
+    }
+    if (MERGE_PARTS && !u.instMergeOff) this.mergeParts(u, list);
+  }
+
   // The batches a still unit's parts go into, as [batch, where its offset is kept, ...] in drawing order: the offset is
   // a collect job slot with job threads, the part's matrix without (null for joined parts, which sit at the unit's
   // own place). Not plannable when a part is drawn outside the batches, is skinned, or cannot report a change.
@@ -407,7 +421,9 @@ export class Instances {
     u.obj.userData.ship = false;
   }
 
-  collect(units, cam, castsShadowInView = () => false) {
+  // planeOf: the plane a unit is cut at (portalview.js), or null. Such a unit is drawn by itself: a shader that can throw pixels
+  // away costs every ship that shares it.
+  collect(units, cam, castsShadowInView = () => false, planeOf = () => null) {
     const stamp = ++this.stamp,
       scene = this.scene,
       put = this.put;
@@ -466,6 +482,7 @@ export class Instances {
         tg = 0,
         tb = 0,
         ta = 0;
+      const plane = u.hyper ? planeOf(u) : null;
       if (u.hyper) ta = Math.max(0, Math.min(1, u.hyper.dark ?? 1));
       else if (u.haze && u.haze.color.w !== 0) {
         const c = u.haze.color;
@@ -476,7 +493,14 @@ export class Instances {
       }
       const fading = ta < -1.001;
       const world = obj.matrixWorld;
-      const plannable = Instances.drawPlans && !whole && !castsShadow && !u.shieldMesh;
+      if (plane) {
+        if (u.instMerges) {
+          this.unmerge(u);
+          u.instMergeOff = false;
+        }
+        u.instCut = true;
+      } else if (u.instCut) this.isThrough(u, list);
+      const plannable = Instances.drawPlans && !whole && !castsShadow && !u.shieldMesh && !plane;
       if (plannable && u.instPlan) {
         drawn += this.drawPlanned(u.instPlan, world.elements, fading, tr, tg, tb, ta);
         obj.visible = false;
@@ -552,7 +576,7 @@ export class Instances {
           e.pool = null;
           e.skin = null;
         }
-        const away = !!e.pool && m.material !== e.mat;
+        const away = !!e.pool && (!!plane || m.material !== e.mat);
         if (away !== !!e.away) {
           e.away = away;
           if (away) {

@@ -350,3 +350,58 @@ function triangle(T, o, ox, oy, oz, dx, dy, dz) {
   const t = (e2x * qx + e2y * qy + e2z * qz) * inv;
   return t >= 0 && t <= 1 ? t : -1;
 }
+
+// The nearest place on the triangles to a point: { x, y, z, triangle, away }, or null when none is within `reach`.
+export function nearestOn({ T, order, box, left, right, first, count }, x, y, z, reach) {
+  const waiting = [0],
+    outside = (id, axis, value) => Math.max(box[id * 6 + axis] - value, 0, value - box[id * 6 + 3 + axis]);
+  let best = reach * reach,
+    found = null;
+  while (waiting.length) {
+    const id = waiting.pop();
+    if (outside(id, 0, x) ** 2 + outside(id, 1, y) ** 2 + outside(id, 2, z) ** 2 > best) continue;
+    if (left[id] >= 0) {
+      waiting.push(left[id], right[id]);
+      continue;
+    }
+    for (let i = first[id]; i < first[id] + count[id]; i++) {
+      const near = nearestOnTriangle(T, order[i] * 9, x, y, z),
+        away = (near.x - x) ** 2 + (near.y - y) ** 2 + (near.z - z) ** 2;
+      if (away > best) continue;
+      best = away;
+      found = { ...near, triangle: order[i] };
+    }
+  }
+  return found && { ...found, away: Math.sqrt(best) };
+}
+
+function nearestOnTriangle(T, at, x, y, z) {
+  const corner = [T[at], T[at + 1], T[at + 2]],
+    one = [T[at + 3] - corner[0], T[at + 4] - corner[1], T[at + 5] - corner[2]],
+    two = [T[at + 6] - corner[0], T[at + 7] - corner[1], T[at + 8] - corner[2]],
+    to = [x - corner[0], y - corner[1], z - corner[2]],
+    dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+    share = value => Math.max(0, Math.min(1, value)),
+    a = dot(one, one),
+    b = dot(one, two),
+    c = dot(two, two),
+    d = dot(one, to),
+    e = dot(two, to),
+    area = a * c - b * b,
+    v = area > 1e-12 ? (c * d - b * e) / area : -1,
+    w = area > 1e-12 ? (a * e - b * d) / area : -1;
+  let ways = [[v, w]];
+  // (past an edge, the nearest is on one of the three edges)
+  if (v < 0 || w < 0 || v + w > 1) {
+    const along = share((a - b - d + e) / (a - 2 * b + c || 1));
+    ways = [[share(d / (a || 1)), 0], [0, share(e / (c || 1))], [1 - along, along]];
+  }
+  let nearest = null,
+    least = Infinity;
+  for (const [first, second] of ways) {
+    const point = corner.map((value, axis) => value + one[axis] * first + two[axis] * second),
+      away = (point[0] - x) ** 2 + (point[1] - y) ** 2 + (point[2] - z) ** 2;
+    if (away < least) [nearest, least] = [point, away];
+  }
+  return { x: nearest[0], y: nearest[1], z: nearest[2] };
+}
