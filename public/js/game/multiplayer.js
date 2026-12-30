@@ -17,6 +17,7 @@ import { loadCampaignData } from './galaxy.js';
 import { contentNow } from '../content.js';
 import { controlModes, frontModes, runningMods } from './gamemodes.js';
 import { decideGround, watchGrounds } from './battlegrounds.js';
+import { battleValues, openSetupScreen } from './setupscreen.js';
 import { tellPiloting } from './squadronpiloting.js';
 import { limitsMaps, loadMapSizes, mapFits } from './mapsizes.js';
 import { listedBehind, listingContent, listLocalPref, setListLocalPref, describeListing, detailLines } from './lobbycontent.js';
@@ -239,6 +240,12 @@ export function planetaryMapPicker(dialog, settings, official, custom, changed) 
     fill(!standardRows.length || customRows.some(matches) ? customRows : standardRows, true);
   };
   refresh();
+  refresh.rows = () => [...new Set([...standardRows, ...customRows])];
+  refresh.choose = row => {
+    choose(row);
+    refresh();
+    changed();
+  };
   return refresh;
 }
 
@@ -1493,6 +1500,7 @@ async function openStaging(args) {
         for (const s of slots) if (s && typeof s === 'object') for (const k of ['name', 'was']) if (s[k]) s[k] = cleanName(s[k], '');
         render();
         tellMods();
+        showSetupScreen();
       } else if (m.k === 'chat') addChat(cleanName(m.name, ''), m.text);
       else if (m.k === 'refuse') leave(m.why);
       else if (m.k === 'password') {
@@ -2076,12 +2084,13 @@ async function openStaging(args) {
     const id = await pickSave(st.type, text => addChat('', text));
     if (id) useSave(id);
   });
-  dlg.on('IDC_LAN_CANCEL_BUTTON', () => {
+  const goBack = () => {
     net.setListing(null);
     leave(null);
-  });
+  };
+  dlg.on('IDC_LAN_CANCEL_BUTTON', goBack);
   let building = false;
-  dlg.on(K.start, async () => {
+  const press = async () => {
     if (building) return;
     if (!host) {
       const s = slots[mine()];
@@ -2259,7 +2268,8 @@ async function openStaging(args) {
     net.setListing(null);
     net.broadcast({ k: 'start', setup });
     begin(setup);
-  });
+  };
+  dlg.on(K.start, press);
 
   let started = false,
     hotSeats = null;
@@ -2291,9 +2301,67 @@ async function openStaging(args) {
     launch({ ...setup, net: link });
   };
 
+  // A mode with a setup screen of its own draws it over this one, on the page of everyone in the game.
+  let asked = false;
+  const showSetupScreen = async () => {
+    if (asked || !st.rules || st.save) return;
+    asked = true;
+    const told = () => {
+      unready();
+      publish();
+    };
+    await openSetupScreen(st.rules, {
+      dialog: dlg,
+      isHost: host,
+      isShared: true,
+      invite: host ? inviteLink(net.gameId, kind) : undefined,
+      isReady: () => !!slots[mine()]?.ready,
+      isHotJoin: hotjoinOn,
+      setHotJoin: on => {
+        st.hotjoin = on;
+        told();
+      },
+      problem: () => note.textContent,
+      maps: () => (host ? fillMaps.rows?.() || [] : [{ file: st.mapFile, spaceMap: st.spaceMap }]),
+      map: () => st.mapFile,
+      chooseMap: row => fillMaps.choose?.(row),
+      factions: factions.map(faction => ({ name: faction, label: fLabel(faction) })),
+      seats: () =>
+        slots.map(({ kind: seat, name: who, team, peer, ready }, index) => ({
+          kind: seat,
+          name: who,
+          team,
+          faction: st.teamFactions[team],
+          isYou: index === mine(),
+          isReady: seat === 'human' && (ready || peer === 0),
+          canChange: host || index === mine()
+        })),
+      changeSeat: (index, what, value) => {
+        const seat = slots[index];
+        if (what === 'team' && (value >= teamCount() || (value < 0 && seat.kind !== 'human'))) return;
+        if (!host) return what === 'kind' ? undefined : net.send(0, { k: 'mine', [what]: value });
+        if (what === 'kind') {
+          if (seat.kind === 'human' || !kinds.some(([word]) => word === value)) return;
+          seat.kind = value;
+        } else if (what === 'team') seat.team = value;
+        else if (seat.team >= 0) st.teamFactions[seat.team] = value;
+        told();
+      },
+      values: () => (host ? undefined : st.values),
+      changed: async () => {
+        st.values = await battleValues(st.rules);
+        told();
+      },
+      start: press,
+      leave: goBack
+    });
+  };
+
   if (host) {
     net.lock(false);
+    if (planetaryType(st.type) && st.rules) st.values = await battleValues(st.rules);
     publish();
+    showSetupScreen();
   } else render();
   const beat = host && kind !== 'lan' ? setInterval(listing, 30000) : 0;
   if (host && st.type === 'campaign' && !campaigns.some(c => !c.variants))

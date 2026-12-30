@@ -9,6 +9,7 @@ import { embeddedOn } from '../embedded.js';
 import { watchGrounds } from './battlegrounds.js';
 import { controlModes, frontModes, modeSetup, offeredModes } from './gamemodes.js';
 import { limitsMaps, loadMapSizes, mapFits } from './mapsizes.js';
+import { openSetupScreen } from './setupscreen.js';
 import { DYNAMIC_SIZES, isDynamic, dynamicSize, resizeDynamic, liveMaps, seedBar, dockSeedBar } from './dynamicmap.js';
 import { ownLine, ownText } from '../ownlabels.js';
 
@@ -267,6 +268,9 @@ export async function openLobby({
     if (note) note.textContent = ownText('Battles with more than two teams are played on a Dynamic Map.');
     return true;
   };
+  // the maps on the lists now, and what chooses one of them
+  let offered = [],
+    pick = null;
   // the land maps the chosen mode fights over in space as it is set now, or null
   let groundMaps = null,
     stopWatching = () => {};
@@ -301,7 +305,8 @@ export async function openLobby({
       dlg.setImage('IDC_IMAGE', '');
     }
     const lists = split ? skirmishLists : [{ id: 'IDC_STAGING_MAP_LIST', variant: st.variant }];
-    fillMapLists(dlg, lists, rows, st.variant + ':' + st.mapFile, row => {
+    offered = rows;
+    pick = row => {
       const changedMode = st.mode !== row.mode;
       choose(row);
       if (changedMode) refresh();
@@ -311,7 +316,8 @@ export async function openLobby({
       }
       if (note && !isDynamic(row.file)) note.textContent = '';
       freshPreview();
-    });
+    };
+    fillMapLists(dlg, lists, rows, st.variant + ':' + st.mapFile, pick);
     shown = null;
     freshPreview();
   };
@@ -495,15 +501,15 @@ export async function openLobby({
   dlg.on('IDC_SELECT_OPTIONS', async () => {
     if (await advancedOptions(st)) remember();
   });
-  dlg.on('IDC_CANCEL_BUTTON', () => {
+  const leave = () => {
     remember();
     if (cancel) {
       stopWatching();
       dlg.close();
       cancel();
     } else leaveTo('./');
-  });
-  dlg.on('IDC_SKIRMISH_START_GAME_BUTTON', async () => {
+  };
+  dlg.on('IDC_CANCEL_BUTTON', leave);
   let begun = false;
   const begin = async () => {
     const spectate = slots.some(s => s.kind === 'you' && s.team === SPECTATOR_TEAM);
@@ -556,7 +562,33 @@ export async function openLobby({
     if (!begun) dlg.veil.style.display = '';
     atOnce = false;
   }
-  });
+  // a mode with a setup screen of its own draws it over this one
+  if (menu && !begun)
+    await openSetupScreen(st.control, {
+      dialog: dlg,
+      isHost: true,
+      isShared: false,
+      isReady: () => false,
+      problem: () => note.textContent,
+      maps: () => offered,
+      map: () => st.mapFile,
+      chooseMap: row => {
+        pick(row);
+        fillMaps();
+      },
+      factions: factions.map(name => ({ name, label: fLabel(name) })),
+      seats: () => slots.map(({ kind, team }) => ({ kind, team, faction: st.teamFactions[team], isYou: kind === 'you', canChange: true })),
+      changeSeat: (index, what, value) => {
+        const slot = slots[index];
+        if (what === 'kind' && slot.kind !== 'you' && value !== 'you' && KINDS.includes(value)) slot.kind = value;
+        else if (what === 'team' && value < (st.mode === 'space' ? MAX_TEAMS : 2) && (value >= 0 || slot.kind === 'you')) slot.team = value;
+        else if (what === 'faction' && slot.team >= 0) st.teamFactions[slot.team] = value;
+        refresh();
+      },
+      changed: () => {},
+      start: begin,
+      leave
+    });
   return true;
 }
 

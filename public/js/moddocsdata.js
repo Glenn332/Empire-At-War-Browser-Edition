@@ -146,6 +146,7 @@ export const TAGS = [
       ['<Flight_HUD>', 'With `<Direct_Control>` in space: the script that draws your own HUD while a player flies a craft, from `Data/Scripts` and without `.lua`: `Flight_HUD/My_HUD`. See A HUD of your own.'],
       ['<Ground_HUD>', 'With `<Direct_Control>` on land: the script that draws your own HUD while a player fights on foot or in a vehicle, from `Data/Scripts` and without `.lua`: `Ground_HUD/My_HUD`. See A HUD of your own on land.'],
       ['<Deploy_Screen>', 'With `<Direct_Control>` in space: the script that draws your own screen where a player chooses a craft, from `Data/Scripts` and without `.lua`: `Deploy_Screen/My_Hangar`. See A deploy screen of your own.'],
+      ['<Setup_Screen>', 'With `<Main_Menu>`: the script that draws your own screen where a battle is set up, alone and in multiplayer, from `Data/Scripts` and without `.lua`: `Setup_Screen/My_Setup`. See A setup screen of your own.'],
       ['<Score_Screen Countdown="20" Vary="Target">', 'With `<Direct_Control>` in space: the script that draws your own scoreboard and the choice of the next map, from `Data/Scripts` and without `.lua`: `Score_Screen/My_Scores`. `Countdown` is how many seconds players have to choose, 20 when left out. `Vary` names a number setting of your mode that each map on offer gets another value of, from 1 up. See A scoreboard of your own.'],
       ['<Shared_Notes>', 'A name. What the deploy screen and the scoreboard keep with `Save` then goes into one book of this name, up to 600 notes, for every mode that names it: a record of all battles a player flew, for example. Without it each script has 60 of its own.'],
       ['<Battle_Effects>', 'With `<Direct_Control>` in space: explosions, shots, engine glow and other effects of your own. See Effects and music of your own.'],
@@ -735,6 +736,15 @@ export const CALLBACKS = [
     ]
   },
   {
+    title: 'With Setup_Screen',
+    rows: [
+      [
+        'Draw_Setup(Pen)',
+        'Draw the whole window, which starts empty. Runs up to 20 times a second. `On_Press`, `On_Key` and `On_Wheel` work as on a deploy screen. Escape and the button B leave the screen when you did not use them. After an error the screen of the game is back.'
+      ]
+    ]
+  },
+  {
     title: 'With Score_Screen',
     rows: [
       ['Draw_Result(Pen)', 'Draw the whole window after the battle, up to 20 times a second. `On_Press`, `On_Key` and `On_Wheel` work as on a deploy screen, but only now.'],
@@ -1119,6 +1129,65 @@ export const OBJECTS = [
     }
   },
   {
+    name: 'Setup_Screen',
+    needs: 'Setup_Screen',
+    intro:
+      'What can be chosen before a battle, for a setup screen of your own. In multiplayer the host decides: on other computers a player can change their own side and their personal settings.',
+    rows: [
+      [
+        'Get_State()',
+        'A table with `Mode` (its name), `Map` (the one chosen), `Is_Host` (true when alone), `Is_Multiplayer`, `Is_Hot_Join`, `Is_Ready` (the player said so), `Problem` (why the battle cannot start, or nil), `Invite` (the link for others, for the host), `Is_Battle` (opened from the pause menu), `Has_Pad`, `Time` in seconds and `Pointer`, the name of the marked place under the mouse.'
+      ],
+      [
+        'Get_Maps()',
+        'The maps your mode can be played on now, as a list. Each has `Map`, `Name`, `Players`, `Is_Land` and `Has_Both` when a space map belongs to it. On other computers only the one the host chose. `Pen.Draw_Map` draws one by its `Map`.'
+      ],
+      ['Choose_Map(map)', 'Chooses a map by its `Map`. Returns whether it did: only the host can, and only one of `Get_Maps`.'],
+      ['Get_Factions()', 'The factions there are, each with `Faction` and `Name`.'],
+      ['Get_Seats()', 'The players as a list. See below.'],
+      [
+        'Set_Seat(number, changes)',
+        'Changes the seat with this `Number`, 1 for the first: a table with `Kind`, `Side` or `Faction`, such as `{ Kind = "Hard" }`. Side 0 is for a person who only watches. All seats on a side share its faction. Returns whether the player may change this seat.'
+      ],
+      ['Get_Settings()', 'The settings on the Tweaks pages of your mode, as a list. See below.'],
+      [
+        'Set_Setting(name, value)',
+        'Changes one of them and keeps it, as on the Tweaks page: true or false for a toggle, else a number. Returns whether the player may change it.'
+      ],
+      [
+        'Set_Hot_Join(yes)',
+        'Whether others can still join after the battle began: true for yes, anything else for no. Only for the host of a multiplayer game; otherwise nothing happens.'
+      ],
+      [
+        'Start()',
+        'Starts the battle. If it cannot start, your screen stays and `Problem` says why. On other computers it tells the host that the player is ready, or no longer.'
+      ],
+      ['Leave()', 'Back to the menu.'],
+      ['Show_Game_Screen()', 'Closes your screen and shows the one of the game under it, which has the chat and saved games.'],
+      [
+        'Save(name, value)',
+        'Keeps a number or a short text on this computer. Without a value it is thrown away. With `<Shared_Notes>` the deploy screen and the scoreboard read it too.'
+      ],
+      ['Load(name)', 'What `Save` kept, or nil.']
+    ],
+    fields: {
+      title: 'What each seat and each setting tells',
+      rows: [
+        [
+          'Number, Kind, Name, Side, Faction',
+          'Of a seat: `Kind` is `Person`, `Open`, `Closed`, `Easy`, `Medium` or `Hard`. `Side` counts from 1 and is nil for a person who only watches.'
+        ],
+        ['Is_You, Is_Ready, Can_Change', 'Of a seat: whose it is, and whether this player can change it.'],
+        ['Name, Label, Tip, Page, Group, Kind', 'Of a setting: what its row says. `Kind` is `Toggle`, `Choice` or `Slider`.'],
+        [
+          'Value, Text, Choices, Min, Max, Step',
+          'Of a setting: its value now, that value in words, and what is allowed. The value of a choice is its number in `Choices`.'
+        ],
+        ['Is_Personal, Can_Change', 'Of a setting: whether it is for this player only, and whether they can change it here.']
+      ]
+    }
+  },
+  {
     name: 'Score_Screen',
     needs: 'Score_Screen',
     intro: 'Who did what in the battle, and the choice of the next one, for a scoreboard of your own. In multiplayer everyone votes and the host decides, so on other computers a screen can only ask.',
@@ -1168,8 +1237,14 @@ export const OBJECTS = [
     rows: [
       ['Get_Cockpit()', 'The name of the cockpit. Only for a screen.'],
       ['Get_Mesh()', 'The mesh the picture is on. Only for a screen.'],
-      ['Mark_Area(name, x, y, width, height)', 'A place that answers to the mouse, until the next drawing. One marked later lies on top. Only for a deploy screen and after the battle on a scoreboard.'],
-      ['Draw_Map(number, x, y, width, height)', 'The picture of a map on offer, cut to fill the box. False while there is none. Only for a scoreboard.'],
+      [
+        'Mark_Area(name, x, y, width, height)',
+        'A place that answers to the mouse, until the next drawing. One marked later lies on top. Only for a setup screen, a deploy screen and, after the battle, a scoreboard.'
+      ],
+      [
+        'Draw_Map(number, x, y, width, height)',
+        'The picture of a map on offer, cut to fill the box. False while there is none. Only for a scoreboard, and for a setup screen with the `Map` of `Get_Maps` as the first value.'
+      ],
       ['Get_Width()', 'The width of the picture.'],
       ['Get_Height()', 'The height of the picture.'],
       ['Clear(color)', 'Empties the picture, or fills it with a colour.'],
@@ -2524,6 +2599,78 @@ function On_Press(name)
 		Deploy_Screen.Launch()
 	else
 		Deploy_Screen.Select(tonumber(number))
+	end
+end`
+  },
+  'setup-screen': {
+    title: 'Data/Scripts/Setup_Screen/My_Setup.lua',
+    code: `local ROW = 40
+local first = 1
+
+local function Button(Pen, name, text, x, y, width)
+	Pen.Set_Color(Setup_Screen.Get_State().Pointer == name and "#6a5418" or "#1c190f")
+	Pen.Fill_Box(x, y, width, ROW - 4)
+	Pen.Mark_Area(name, x, y, width, ROW - 4)
+	Pen.Set_Color("#ffffff")
+	Pen.Write(text, x + 12, y + 24, 16, "left", width - 24)
+end
+
+function Draw_Setup(Pen)
+	local state = Setup_Screen.Get_State()
+	Pen.Set_Font("Game")
+	Pen.Clear("#0a0905")
+	if not state.Is_Battle then
+		local maps = Setup_Screen.Get_Maps()
+		first = math.max(1, math.min(first, table.getn(maps) - 9))
+		for row = 0, 9 do
+			local map = maps[first + row]
+			if map then
+				Button(Pen, "Map_" .. map.Map, (map.Map == state.Map and "> " or "") .. map.Name, 60, 60 + row * ROW, 320)
+			end
+		end
+		if state.Map then
+			Pen.Draw_Map(state.Map, 420, 60, 400, 400)
+		end
+		Button(Pen, "Start", state.Is_Host and "Start" or state.Is_Ready and "Not ready" or "Ready", 60, 500, 320)
+	end
+	for row, setting in ipairs(Setup_Screen.Get_Settings()) do
+		local value = setting.Text or (setting.Value and "On" or "Off")
+		Button(Pen, "Setting_" .. setting.Name, setting.Label .. ": " .. value, 860, 20 + row * ROW, 360)
+	end
+	Button(Pen, "Leave", "Back", 60, 540, 320)
+	Pen.Set_Color("#ff6a5a")
+	Pen.Write(state.Problem or "", 60, 610, 16)
+end
+
+function On_Wheel(steps)
+	first = first + steps
+end
+
+-- A click on a setting goes on to its next value.
+local function Change(name)
+	for _, setting in ipairs(Setup_Screen.Get_Settings()) do
+		if setting.Name == name then
+			if setting.Kind == "Toggle" then
+				Setup_Screen.Set_Setting(name, not setting.Value)
+			else
+				local value = setting.Value + setting.Step
+				Setup_Screen.Set_Setting(name, value > setting.Max and setting.Min or value)
+			end
+		end
+	end
+end
+
+function On_Press(name)
+	local _, _, map = string.find(name, "^Map_(.+)")
+	local _, _, setting = string.find(name, "^Setting_(.+)")
+	if map then
+		Setup_Screen.Choose_Map(map)
+	elseif setting then
+		Change(setting)
+	elseif name == "Start" then
+		Setup_Screen.Start()
+	elseif name == "Leave" then
+		Setup_Screen.Leave()
 	end
 end`
   },

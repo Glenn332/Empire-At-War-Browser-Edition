@@ -53,6 +53,7 @@ import {
   isMouseAction
 } from './keybinds.js';
 import { ownLine, ownText } from '../ownlabels.js';
+import { openSetupScreen } from './setupscreen.js';
 
 const T = (id, fallback) => db.t(id) || ownText(fallback);
 const $ = id => document.getElementById(id);
@@ -72,6 +73,7 @@ function setInput(id, value) {
 }
 
 const percent = value => `${value}%`;
+const battleSettings = (setup, modes) => setup.modes?.find(entry => modes.includes(entry.id))?.settings;
 
 const TWEAK_PAGES = [
   {
@@ -517,7 +519,7 @@ export class Menus {
     dlg.on('IDC_GAME_OPTIONS_RESUME', () => this.pop());
     if (page) {
       dlg.setText('IDC_SWR_MODE_PAGE', page.name);
-      dlg.on('IDC_SWR_MODE_PAGE', () => this.tweaks(page.name));
+      dlg.on('IDC_SWR_MODE_PAGE', () => this.modePage(page, dlg));
     }
     // One extra button in the gap above Quit, made from Resume: the battle report once a battle is over, and auto
     // resolve during a Battlefront battle that offers it.
@@ -550,6 +552,27 @@ export class Menus {
       );
     }
     return true;
+  }
+
+  // The page of a mode in the pause menu: the mode's own screen for it, or the one in the Tweaks.
+  async modePage(page, dialog) {
+    const room = {
+      dialog,
+      isBattle: true,
+      isHost: false,
+      isShared: !!(this.game.setup.net || this.game.setup.shooterNet),
+      factions: [],
+      maps: () => [],
+      map: () => null,
+      seats: () => [],
+      isReady: () => false,
+      problem: () => '',
+      values: () => battleSettings(this.game.setup, page.modes),
+      start: () => this.pop()
+    };
+    let screen = null;
+    for (const id of page.modes) screen ||= await openSetupScreen(id, room);
+    if (!screen) this.tweaks(page.name);
   }
 
   // A mode's script can have something to show first (On_Quit). Who quits again soon after does so, so nobody is

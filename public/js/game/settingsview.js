@@ -21,8 +21,8 @@ export function settingReader(mode, setup) {
   };
 }
 
-// A value another page sent, held to what the row allows.
-function allowed(setting, value) {
+// A value from another page or a script, held to what the row allows.
+export function heldTo(setting, value) {
   if (setting.toggle) return typeof value === 'boolean' ? value : setting.initial;
   return Number.isFinite(value) ? Math.min(setting.maximum, Math.max(setting.minimum, value)) : setting.initial;
 }
@@ -36,7 +36,7 @@ export function playerValue(game, player, setting, person) {
   if (isOwn) return ownValue(setting);
   const net = game.spaceShooter?.net,
     told = person === undefined ? net?.toldSettings?.get(player.id) : net?.toldByPeer?.get(person);
-  return allowed(setting, told?.[keyOf(setting)]);
+  return heldTo(setting, told?.[keyOf(setting)]);
 }
 
 // What a page tells the host.

@@ -178,6 +178,8 @@ export function readGameModes(text) {
       groundHud: node.val('Ground_HUD').trim(),
       // the script that draws the screen where a player chooses a craft (deployscreen.js)
       deployScreen: node.val('Deploy_Screen').trim(),
+      // the script that draws the screen where a battle is set up (setupscreen.js)
+      setupScreen: node.val('Setup_Screen').trim(),
       // the script that draws the scoreboard and the choice of the next map, or null (scorescreen.js)
       scoreScreen: readScoreScreen(node),
       // the notes its deploy screen and its scoreboard share, by name (pagenotes.js)

@@ -484,6 +484,7 @@
           <li><a href="#ground-hud">A HUD of your own on land</a></li>
           <li><a href="#flight-keys">Keys of your own</a></li>
           <li><a href="#pilot-views">More cameras for pilots</a></li>
+          <li><a href="#setup-screen">A setup screen of your own</a></li>
           <li><a href="#deploy-screen">A deploy screen of your own</a></li>
           <li><a href="#score-screen">A scoreboard of your own</a></li>
           <li><a href="#effects-and-music">Effects and music of your own</a></li>
@@ -872,6 +873,22 @@
             Only the picture changes. The craft flies and aims as before, and the crosshair goes away while a camera looks the other way.
             Over land a camera stays above the ground.
           </p>
+        </section>
+
+        <section id="setup-screen">
+          <h2>A setup screen of your own</h2>
+          <p>
+            A mode behind a <a href="#main-menu">main menu button of your own</a> can draw the screen where a battle is set up, with its
+            maps, players and settings. Name a script in your mode,
+            <code>&lt;Setup_Screen&gt;Setup_Screen/My_Setup&lt;/Setup_Screen&gt;</code>:
+          </p>
+          <div data-snippet="setup-screen"></div>
+          <p>
+            The game keeps what is chosen and starts the battle. The same script draws the screen alone and in multiplayer, where the host
+            decides and the others get ready. On the page <code>&lt;Tweaks_Page Pause_Menu="Yes"&gt;</code> of your mode, the button in the
+            pause menu opens it too, with <code>Is_Battle</code>: then a player can change their personal settings.
+          </p>
+          <p>If your script has an error, the screen of the game comes up in its place and the error is in the console.</p>
         </section>
 
         <section id="deploy-screen">
