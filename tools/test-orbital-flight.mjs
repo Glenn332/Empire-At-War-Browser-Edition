@@ -206,7 +206,7 @@ for (let i = 1; i < 50; i++) {
   const entry = new OrbitEntry({ space, lib: { THREE } });
   assert.equal(entry.mapPlanet(), planet);
   entry.planet = { prop: planet, fades: [] };
-  entry.borrowPlanet(planet);
+  await entry.borrowPlanet(planet);
   assert.equal(entry.planet.root.children.length, 1);
   assert.ok(Math.abs(entry.planet.r0 - 5) < 0.001);
   glow.geometry.addEventListener('dispose', () => assert.fail('map glow must survive the descent'));

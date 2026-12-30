@@ -40,14 +40,21 @@ export class SwitchCover {
     this.timer = setTimeout(() => this.end(), LONGEST);
   }
 
+  // The pictures of the battle waited for are passed over until `isReady`, which is asked at each of them.
+  holdUntil(isReady) {
+    if (this.waitsFor) this.isReady = isReady;
+  }
+
   // A battle has drawn a picture.
   drawn(battle) {
-    if (battle === this.waitsFor) this.end();
+    if (battle !== this.waitsFor || (this.isReady && !this.isReady())) return;
+    this.end();
   }
 
   end() {
     clearTimeout(this.timer);
     this.waitsFor = null;
+    this.isReady = null;
     this.frame.classList.remove('held', 'waiting');
     for (const menu of this.hidden || []) menu.style.visibility = '';
     this.hidden = null;

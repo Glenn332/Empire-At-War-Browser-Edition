@@ -4020,7 +4020,7 @@ export class Shooter {
     const u = this.lens.uniforms,
       sc = lighting.sunColor.value,
       top = Math.max(1e-3, sc.r, sc.g, sc.b),
-      orbitalLight = this.ownHandling()?.orbitalLight || 0,
+      orbitalLight = this.link?.entry?.spaceLight(this.ownHandling()?.orbitalLight) || 0,
       surface = 1 - orbitalLight,
       k = GRADE.sun * surface,
       real = this.realDt || 0.016;

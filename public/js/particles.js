@@ -791,6 +791,8 @@ class EffectBatch {
   }
 }
 
+const FIRST_ROUNDS = 3; // one may be under way when an effect is made, and its first particles start out small
+
 class Handle {
   constructor(id, frame, slot, leave) {
     this.id = id;
@@ -883,6 +885,7 @@ export class ParticleManager {
   drawn(m) {
     if (this.disposed) return;
     this.busy = false;
+    this.rounds = (this.rounds || 0) + 1;
     this.total = m.total;
     if (m.framesBuf) this.framesSpare = m.framesBuf;
     const spare = (this.spare ||= []);
@@ -914,6 +917,11 @@ export class ParticleManager {
       this.byId.delete(id);
       if (h.slot >= 0) this.freeSlots.push(h.slot);
     }
+  }
+
+  // Whether an effect has had time to put out its first particles (they are worked out in a thread of their own).
+  hasStarted(system) {
+    return system.gone || (this.rounds || 0) - system.madeAt >= FIRST_ROUNDS;
   }
 
   state(name) {
@@ -967,6 +975,7 @@ export class ParticleManager {
         slot: h.slot
       }
     });
+    h.madeAt = this.rounds || 0;
     this.byId.set(h.id, h);
     this.systems.push(h);
     // a new effect is drawn on the next update even with no time passing, so one that starts pre-run (an emitter's

@@ -65,6 +65,7 @@ import {
 import { fireNum, startingWeapon, fireSound, weaponFireSound, fixedMuzzle, swapMode } from './weaponswap.js';
 import { leadPoint, fieldPassed, mergeWings, recheckForces, wingSpeed, dropEscort } from './orders.js';
 import { basisOf } from '../particlesim.js';
+import { emitterPoints } from './emitterpoints.js';
 import { unitNameFor } from './unitnames.js';
 import { CombatMods, MOD, SPACE, bonusSourceDefs, bonusTypeFits, bonusOwnerFits } from './combatmods.js';
 import { powerOn } from './battlepowers.js';
@@ -1686,41 +1687,7 @@ export class Unit {
   }
 
   proxyPoints(proxy) {
-    if (proxy.points !== undefined) return proxy.points;
-    proxy.points = null;
-    let mesh = null,
-      group = null;
-    for (const b of [proxy.bone, proxy.bone.parent]) {
-      if (!b) continue;
-      for (const g of this.model.meshByName.values()) {
-        if ((g.userData.bone || g.parent) === b && g.children.some(m => m.isMesh)) {
-          group = g;
-          mesh = g.children.find(m => m.isMesh);
-          break;
-        }
-      }
-      if (mesh) break;
-    }
-    if (!mesh) return null;
-    const pos = mesh.geometry.attributes.position;
-    const mw = (group.userData.bone ? group.matrix : this.modelMatrix(mesh, _m1)).elements,
-      pw = this.modelMatrix(proxy.bone, _m2).elements;
-    const seen = new Set(),
-      pts = [];
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i),
-        y = pos.getY(i),
-        z = pos.getZ(i);
-      const wx = mw[0] * x + mw[4] * y + mw[8] * z + mw[12] - pw[12],
-        wy = mw[1] * x + mw[5] * y + mw[9] * z + mw[13] - pw[13],
-        wz = mw[2] * x + mw[6] * y + mw[10] * z + mw[14] - pw[14];
-      const key = Math.round(wx) + ',' + Math.round(wy) + ',' + Math.round(wz);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      pts.push([wx * this.scale, wy * this.scale, wz * this.scale]);
-    }
-    const step = Math.max(1, Math.ceil(pts.length / 40));
-    proxy.points = pts.filter((_, i) => i % step === 0);
+    if (proxy.points === undefined) proxy.points = emitterPoints(this.model, proxy.bone, this.scale);
     return proxy.points;
   }
 

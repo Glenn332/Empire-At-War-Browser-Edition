@@ -22,6 +22,15 @@ cover.toLand();
 assert.equal(looks.size, 0, 'the space battle never came in sight, so there is nothing to hold');
 
 cover.toSpace();
+let isReady = false;
+cover.holdUntil(() => isReady);
+cover.drawn('space');
+assert.ok(looks.has('waiting'), 'a picture that is passed over is not shown');
+isReady = true;
+cover.drawn('space');
+assert.equal(looks.size, 0);
+
+cover.toSpace();
 await new Promise(resolve => setTimeout(resolve, 500));
 assert.equal(looks.size, 0, 'shown in any case after the time limit');
 console.log('switch cover: ok');

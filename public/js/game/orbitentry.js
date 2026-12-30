@@ -24,6 +24,7 @@ const CLEAR_AIR = new THREE.Vector2(15000, 30000); // cloud that hides nothing (
 // far: the fog's reach (space units) before the haze; thick: inside the cloud (either side's units), past what
 // the craft keeps clear round the eye (its bay, or the craft in front of the camera); patch: how much the cloud's
 // thickness varies as it streams past
+// leave: how long (s) the cloud's white takes to go from the air a craft climbs back into
 // deck: the banks of the cloud deck (see orbitclouds.js): where the eye is in it (0 its underside, 1 its top) on the
 // way down, from `look` (its tops far below) to the hand-over, `show` (from, to) how they come into view; on the
 // land battle's side from the middle of it down to `under` below it, `go` of the way out of the cloud before the
@@ -31,7 +32,7 @@ const CLEAR_AIR = new THREE.Vector2(15000, 30000); // cloud that hides nothing (
 // deep in the cloud, lit all round; seen from under the deck at least `below` of that, the sky's light on them), and in space how far past the air's reach anything is drawn
 // (`cut` times it: none of the space battle shows through the cloud)
 export const ENTRY = {
-  planet: { from: 0.40, to: 0.055, altitude: 2400, size: 0.45, light: 0.5, cut: 6, haze: 0.45, gone: 0.95, reach: 0.4 },
+  planet: { from: 0.40, to: 0.055, altitude: 2400, size: 0.45, light: 0.5, cut: 6, haze: 0.45, gone: 0.95, reach: 0.4, rim: 0.3 },
   haze: 0.35,
   sky: 0.3,
   cloud: 0.70,
@@ -43,6 +44,7 @@ export const ENTRY = {
   thick: 45,
   patch: 0.6,
   // the colour inside the cloud, and the air's when the battlefield has no fog of its own
+  leave: 1.2,
   white: [0.86, 0.88, 0.91],
   air: [0.62, 0.74, 0.88],
   deck: {
@@ -260,9 +262,18 @@ export class OrbitEntry {
       // (ships' shadows, their bolts and glows go in it with the ships)
       L.cloudRange.value.copy(L.fogRange.value);
       this.reach = end + inner;
-      mixInto(L.fogTint.value, this.air(), ENTRY.white, c);
+      mixInto(L.fogTint.value, this.air(), ENTRY.white, Math.max(c, this.whiteLeft()));
     }
     this.spaceSky(L, h, smooth(ENTRY.haze, ENTRY.haze + ENTRY.sky, k));
+  }
+
+  // A craft back from the land battle leaves the cloud it came through: as white as there, then the air's own colour.
+  comeUp() {
+    this.cameUpAt = performance.now();
+  }
+
+  whiteLeft() {
+    return 1 - smooth(0, ENTRY.leave, (performance.now() - (this.cameUpAt ?? -Infinity)) / 1000);
   }
 
   // The space game's sky in the same air: its domes (each with its own copy of the fog) and the sun's flare, gone
@@ -432,6 +443,7 @@ export class OrbitEntry {
       P = this.planet;
     if (!show) {
       if (P?.root) P.root.removeFromParent();
+      for (const { copy } of P?.rim || []) copy.removeFromParent();
       if (P?.prop) P.prop.visible = P.propSeen;
       if (P?.sun && lib) {
         lib.planetLighting.sunDir.value.copy(P.sun);
@@ -472,12 +484,66 @@ export class OrbitEntry {
     root.position.set(0, 0, 0);
     root.quaternion.identity();
     root.scale.set(1, 1, 1);
-    root.visible = false;
     this.prepGlobe(root, true);
     const P = this.planet;
-    P.root = root;
+    P.rim = this.borrowRim(prop);
     P.from = { pos: prop.position.clone(), scale: prop.scale.x, quat: prop.quaternion.clone() };
     P.base = prop.quaternion.clone();
+    return this.readyToDraw(root);
+  }
+
+  // The glow round the map's planet: flat cards that only fit it seen from afar, so they fade as the craft nears it.
+  borrowRim(prop) {
+    const rim = [];
+    prop.traverseVisible(card => {
+      const material = card.isMesh && card.material;
+      if (!material?.uniforms?.opacity || !material.userData.additive || globeGeometry(card.geometry)) return;
+      const copy = card.clone(false);
+      copy.material = ownMaterial(material);
+      copy.material.depthTest = false;
+      copy.matrixAutoUpdate = copy.frustumCulled = false;
+      copy.renderOrder = 9;
+      rim.push({ card, copy, opacity: material.uniforms.opacity.value });
+    });
+    return rim;
+  }
+
+  // The rim round the globe where it is now, `k` of the way there from its place in the sky.
+  placeRim(k) {
+    const { rim, from, root, r0 } = this.planet,
+      left = 1 - smooth(0, ENTRY.planet.rim, k),
+      size = (root.scale.x * r0) / (from.scale * r0);
+    for (const { card, copy, opacity } of rim) {
+      copy.visible = k > 0 && left > 0;
+      if (!copy.visible) continue;
+      if (copy.parent !== root.parent) root.parent.add(copy);
+      card.updateWorldMatrix(true, false);
+      copy.matrix.copy(card.matrixWorld);
+      const place = copy.matrix.elements;
+      for (let i = 0; i < 12; i++) place[i] *= size;
+      place[12] = root.position.x + (place[12] - from.pos.x) * size;
+      place[13] = root.position.y + (place[13] - from.pos.y) * size;
+      place[14] = root.position.z + (place[14] - from.pos.z) * size;
+      copy.updateMatrixWorld(true);
+      copy.material.uniforms.opacity.value = opacity * left;
+    }
+  }
+
+  // The globe once it can be drawn: until then the map's own planet stays, or the sky would be empty for a moment.
+  async readyToDraw(root) {
+    const P = this.planet,
+      { renderer, camera, bgScene, post } = this.ss?.r || {};
+    if (renderer?.compileAsync) {
+      const parts = [root, ...(P.rim || []).map(({ copy }) => copy)],
+        target = renderer.getRenderTarget();
+      if (post?.active) renderer.setRenderTarget(post.ensureTargets().scene);
+      const made = parts.map(part => renderer.compileAsync(part, camera, bgScene));
+      renderer.setRenderTarget(target);
+      await Promise.all(made).catch(() => {});
+    }
+    if (this.planet !== P) return;
+    root.visible = false;
+    P.root = root;
   }
 
   async loadPlanet(file) {
@@ -485,8 +551,9 @@ export class OrbitEntry {
       P = this.planet;
     if (!inst || this.planet !== P) return;
     this.prepGlobe(inst.root, false);
-    P.root = inst.root;
     P.base = inst.root.quaternion.clone();
+    await this.readyToDraw(inst.root);
+    inst.root.visible = true;
   }
 
   // a globe drawn behind the battle as the sky is, its layers in their order, round enough to come close to, faded
@@ -577,6 +644,7 @@ export class OrbitEntry {
     P.rotation.premultiply(P.increment.setFromAxisAngle(P.axis, -angle)).normalize();
     root.quaternion.copy(P.rotation);
     root.updateMatrixWorld(true);
+    if (P.rim) this.placeRim(b);
     // hazier as the air thickens (`planet.haze` of it at most, the sky's colour showing through), gone in the cloud
     const seen = (1 - E.haze * smooth(ENTRY.haze, ENTRY.cloud, kk)) * (1 - smooth(ENTRY.cloud, E.gone, kk));
     for (const u of P.fades) u.value = seen;
@@ -595,6 +663,10 @@ export class OrbitEntry {
     this.planet = null;
     if (!P?.root) return;
     P.root.removeFromParent();
+    for (const { copy } of P.rim || []) {
+      copy.removeFromParent();
+      copy.material.dispose();
+    }
     if (P.prop) {
       P.prop.visible = P.propSeen ?? P.prop.visible;
       // (the copy's own geometry and materials; its textures are the map's)
@@ -614,8 +686,13 @@ export class OrbitEntry {
 
   crossing(bearing) {
     this.prepareSurface();
+    this.takeSpaceLights(bearing);
     this.landDeck.followDeck(Number.isFinite(this.spaceDeck?.x) ? this.spaceDeck : null, bearing);
     this.crossingReach = this.inner > 0 && this.reach ? this.reach / this.inner : null;
+  }
+
+  // The space battle's lights, turned to the battlefield (`bearing`): a craft in the cloud is lit the same on both sides.
+  takeSpaceLights(bearing) {
     const source = this.link.lib?.lighting;
     if (!source) return;
     const up = new THREE.Vector3(0, 0, 1);
@@ -626,6 +703,12 @@ export class OrbitEntry {
       this.flightLights.push({name, value, saved:value.clone()});
     }
     this.wrap = source.fillWrap.value;
+  }
+
+  // How much of them there is on the land side: all of it on arrival, wearing off with `arrival`, and again on the way up
+  // through the cloud.
+  spaceLight(arrival) {
+    return this.flightLights ? Math.max(arrival || 0, smooth(0.4, 0.95, this.up)) : 0;
   }
 
   // Limit the override to the visible surface pass. Shadows, other views and

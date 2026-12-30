@@ -4326,7 +4326,7 @@ export class LandGame {
           off = fx ? fx.begin() : false;
         R.clear();
         const entry = this.shooter?.link?.entry;
-        const orbitalLight = entry?.flightLights && this.shooter.ownHandling()?.orbitalLight;
+        const orbitalLight = entry?.spaceLight(this.shooter.ownHandling()?.orbitalLight);
         if (orbitalLight) {
           entry.lightFlight(lighting, orbitalLight);
           try {

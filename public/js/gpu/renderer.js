@@ -543,8 +543,9 @@ export class GPURenderer {
   initTexture(t) {
     this.sent(t);
   }
+  // (for the target set now, as a program is made for one kind of picture)
   compile(scene, camera) {
-    const T = this.targetOf(null);
+    const T = this.targetOf(this.target);
     scene.traverseVisible(o => {
       if (!o.isMesh) return;
       for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
