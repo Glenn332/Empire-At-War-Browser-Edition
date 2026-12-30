@@ -1,6 +1,7 @@
 // How computer pilots use the ways of a land map (groundways.js): they fly into one to get away from whoever is behind them, or
 // after an enemy who is in one. They line up with it before they go in, slow down for its bends, and climb out of it at its
 // end, or anywhere when nothing is over it. How often they think of it is Ways of their level (pilotlevels.js).
+import { clamp } from './groundshape.js';
 import { STEP } from './groundways.js';
 import { canFight, distance } from './pilotsenses.js';
 import { simRandom } from './simrandom.js';
@@ -25,7 +26,6 @@ const CALM = 3; // seconds without a reason until it leaves
 const OUT = { far: 320, clear: 700, seconds: 6, speed: 0.7, climbs: [0.7, 0.35, 0.1], turns: [0, 0.4, -0.4, 0.8, -0.8, 1.3, -1.3] };
 const FORK = 1.3; // the sharpest turn into another way
 
-const clamp = (value, least, most) => Math.min(most, Math.max(least, value));
 const wrap = angle => Math.atan2(Math.sin(angle), Math.cos(angle));
 
 // One pilot on a way.
@@ -133,7 +133,9 @@ export class PilotWays {
       heading = Math.atan2(place.y - craft.y, place.x - craft.x),
       toward = Math.abs(wrap(heading - craft.heading)),
       along = Math.abs(wrap(way.headingAt(at, turn) - heading));
-    return far < ENTRY.least || far > ENTRY.most || toward > ENTRY.side || along > ENTRY.side ? Infinity : far + (toward + along) * ENTRY.cost;
+    return far < ENTRY.least || far > ENTRY.most || toward > ENTRY.side || along > ENTRY.side
+      ? Infinity
+      : far + (toward + along) * ENTRY.cost;
   }
 
   // The place it lines up at, with a free line from there into the way.
@@ -173,7 +175,11 @@ export class PilotWays {
     const heading = Math.atan2(place.y - craft.y, place.x - craft.x),
       climb = Math.atan2(place.z - (craft.z || 0), Math.hypot(place.x - craft.x, place.y - craft.y)),
       isAhead = Math.abs(wrap(heading - craft.heading)) < LINED_UP && Math.abs(climb - (craft.pitch || 0)) < LINED_UP * 1.5;
-    if (isAhead && Math.abs(wrap(way.headingAt(at, turn) - heading)) < LINED_UP && this.isFree(craft, place, this.roomIn(pilot, way) * NARROWER)) {
+    if (
+      isAhead &&
+      Math.abs(wrap(way.headingAt(at, turn) - heading)) < LINED_UP &&
+      this.isFree(craft, place, this.roomIn(pilot, way) * NARROWER)
+    ) {
       ride.isIn = true;
       ride.lookAt = 0;
       return;
@@ -230,7 +236,8 @@ export class PilotWays {
     order.k = Math.max(order.k, level.Turn);
     order.v = Math.min(order.v, this.speedFor(craft, ride, order.k));
     order.low = level.Ground_Room;
-    order.isOnWay = true;
+    // (one with Foresight sees for itself what is on its way down to it)
+    order.isOnWay = ride.isInside || !level.Foresight;
   }
 
   goAlong(craft, ride) {
@@ -260,7 +267,8 @@ export class PilotWays {
     const top = craft.maxSpeed,
       many = Math.ceil((top * BRAKES) / STEP);
     let radius = Infinity;
-    for (let step = 0, index = at; step <= many && index >= 0 && index <= way.last; step++, index += turn) radius = Math.min(radius, way.places[index].radius);
+    for (let step = 0, index = at; step <= many && index >= 0 && index <= way.last; step++, index += turn)
+      radius = Math.min(radius, way.places[index].radius);
     return Math.max(top * LEAST_SPEED, radius * craft.turnRate * k * GRIP);
   }
 
@@ -316,7 +324,8 @@ export class PilotWays {
     this.steerFor(order, ride.out);
     order.k = Math.max(order.k, pilot.level.Turn);
     order.v = Math.min(order.v, craft.maxSpeed * OUT.speed);
-    order.isOnWay = true;
+    order.low = pilot.level.Ground_Room;
+    order.isOnWay = !pilot.level.Foresight;
   }
 
   // Whether it is high enough here and where its nose points.

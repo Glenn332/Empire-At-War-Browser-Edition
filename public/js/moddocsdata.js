@@ -322,7 +322,7 @@ export const TAGS = [
   {
     name: 'Ways',
     intro:
-      'The ways computer pilots know through a land map: along a tunnel, under a street or between trees. Without them they stay above everything. The file goes in `Data/XML/Grounds/Ways`, and the `<Ground>` of the map names it.',
+      'The ways computer pilots know through a land map: along a tunnel, under a street or between trees. Without them they stay above everything. The file goes in `Data/XML/Grounds/Ways`, and the `<Ground>` of the map names it. Give the pilots `<Foresight>` too, in Computer_Pilots. Without it many of them crash on a map with ways.',
     rows: [
       ['<Ground Ways="My_Ways">', 'The file with the ways of this map, without `.xml`.'],
       [
@@ -672,6 +672,10 @@ export const TAGS = [
       ['<Chase_Gap>, <Chase_Turn>, <Chase_Time>', 'How it lets a person chase it: how far ahead it stays, how hard it turns meanwhile, and for how long.'],
       ['<Ground_Room>, <Cover>', 'In a battle over land. Craft keep clear of the ground, and only go low after an enemy that does or to get away from one. `Ground_Room` is how near they then come to the ground and to what stands on it, and `Cover` the chance, from 0 to 1, that a pilot who is chased down there looks for something to hide behind. It is 0 when left out.'],
       ['<Ways>', 'The chance, from 0 to 1, that a pilot takes a way of the land when one helps. It is 0.5 when left out. See Ways.'],
+      [
+        '<Foresight>',
+        'For land with much standing on it, such as a city. The pilot looks so many seconds ahead along the way its craft will really fly, and takes the smallest detour round, between, under or over what is there. `1` does well for most, and `0.6` is less careful. A map with Ways should have it. It takes more time the more stands close by: try a battle on your fullest map. At 0, or when left out, it goes along a wall it meets.'
+      ],
       [
         '<Chase_Blindness>',
         'How much later, up to 1.5 seconds, it sees a wall while it is low and close behind an enemy. Whoever is chased can then make it crash by flying close round things. An example is `0.8`. It is 0 when left out.'

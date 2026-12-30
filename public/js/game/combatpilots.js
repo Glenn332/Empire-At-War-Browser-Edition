@@ -220,6 +220,7 @@ export class CombatPilots {
     pilot.top = top;
     if (craft.fstate.fireDelay !== level.Fire_Delay) craft.fstate.fireDelay = level.Fire_Delay;
     if (craft.fstate.missileReach !== level.Missile_Reach) craft.fstate.missileReach = level.Missile_Reach;
+    if ((craft.fstate.foresight || 0) !== level.Foresight) craft.fstate.foresight = level.Foresight;
     this.feel(pilot, seconds);
     this.dodge(pilot);
     pilot.lookIn -= seconds;
@@ -262,7 +263,8 @@ export class CombatPilots {
       { around, stay } = this.choiceFor(craft) || {};
     if (!stay || around.dead) return true;
     const isKept = target === enemy;
-    if (distance(craft, around) < stay && distance(craft, enemy) < (attacks ? POST.attacker : POST.atHand) * (isKept ? POST.keep : 1)) return true;
+    if (distance(craft, around) < stay && distance(craft, enemy) < (attacks ? POST.attacker : POST.atHand) * (isKept ? POST.keep : 1))
+      return true;
     return distance(enemy, around) < stay * (isKept ? POST.keep : POST.take);
   }
 
@@ -431,7 +433,10 @@ export class CombatPilots {
     const attacker = squadron?.isBomber ? null : this.wingmansAttacker(pilot);
     if (attacker && this.isInPost(pilot, attacker, true) && !this.finishes(pilot, attacker)) return pilot.take(attacker);
     const { target } = pilot,
-      kept = canFight(craft, target) && distance(craft, target) < KEEP_WITHIN && this.isInPost(pilot, target, target === pilot.behind || target === pilot.hitBy);
+      kept =
+        canFight(craft, target) &&
+        distance(craft, target) < KEEP_WITHIN &&
+        this.isInPost(pilot, target, target === pilot.behind || target === pilot.hitBy);
     if (kept && pilot.now - pilot.targetAt < HOLD_TARGET) return;
     const sector = this.sectors.of(craft);
     if (sector) return this.keepTo(pilot, squadron, sector);
@@ -513,7 +518,14 @@ export class CombatPilots {
       least = HELP_WITHIN;
     if (!this.helpsFriends(pilot)) return null;
     this.senses.near(craft, HELP_WITHIN, (enemy, far) => {
-      if (far >= least || !canFight(craft, enemy) || !this.isInPost(pilot, enemy, true) || !this.isUnanswered(pilot, enemy) || this.crowded(pilot, enemy, level)) return;
+      if (
+        far >= least ||
+        !canFight(craft, enemy) ||
+        !this.isInPost(pilot, enemy, true) ||
+        !this.isUnanswered(pilot, enemy) ||
+        this.crowded(pilot, enemy, level)
+      )
+        return;
       best = enemy;
       least = far;
     });

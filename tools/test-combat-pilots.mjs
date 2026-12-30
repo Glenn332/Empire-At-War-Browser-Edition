@@ -26,7 +26,10 @@ assert.deepEqual([levels.get('SHARPER').Reaction, levels.get('SHARPER').Missile_
 
 // a word, nothing, less than the least and more than the most, for every value
 {
-  const all = value => Object.keys(PILOT_VALUES).map(name => `<${name}>${value}</${name}>`).join(''),
+  const all = value =>
+      Object.keys(PILOT_VALUES)
+        .map(name => `<${name}>${value}</${name}>`)
+        .join(''),
     wrong = readPilotLevels(`<Computer_Pilots>
       <Level><Turn>1</Turn></Level>
       <Level Name="Word" Like="Nobody">${all('much')}</Level>
@@ -38,7 +41,11 @@ assert.deepEqual([levels.get('SHARPER').Reaction, levels.get('SHARPER').Missile_
     </Computer_Pilots>`);
   assert.deepEqual([...wrong.keys()], ['WORD', 'EMPTY', 'LESS', 'MORE', 'TWICE'], 'a level without a name is left out');
   for (const [name, [standard, least, most]] of Object.entries(PILOT_VALUES))
-    assert.deepEqual(['WORD', 'EMPTY', 'LESS', 'MORE'].map(level => wrong.get(level)[name]), [standard, standard, least, most], name);
+    assert.deepEqual(
+      ['WORD', 'EMPTY', 'LESS', 'MORE'].map(level => wrong.get(level)[name]),
+      [standard, standard, least, most],
+      name
+    );
   assert.equal(wrong.get('TWICE').Turn, 0.5, 'the last of two counts');
 }
 
@@ -92,7 +99,9 @@ function run(scene, seconds, each) {
     const first = craft(scene, 1, 600, 200, 0, { straight: true });
     for (let count = 0; count < 8; count++) craft(scene, 1, 850, count * 60, 0, { straight: true });
     most[level] = 0;
-    run(scene, 3, () => { most[level] = Math.max(most[level], ...scene.world.units.map(unit => scene.pilots.senses.huntersOf(unit))); });
+    run(scene, 3, () => {
+      most[level] = Math.max(most[level], ...scene.world.units.map(unit => scene.pilots.senses.huntersOf(unit)));
+    });
     assert(!first.dead);
   }
   assert(most.Sharp > 3 && most.Sharing <= 2, `${most.Sharp} without a limit, ${most.Sharing} with one`);
@@ -143,7 +152,15 @@ function run(scene, seconds, each) {
       escort = craft(scene, 0, 0, 200, 0),
       enemy = craft(scene, 1, 950, 200, 0, { straight: true, speed: away });
     squadron(escort);
-    if (choice) scene.world.controlRules.setPilot(escort.squad, { level: 'SHARP', passive: false, around: bomber, radius: 500, speed: 1, stay: 1200 });
+    if (choice)
+      scene.world.controlRules.setPilot(escort.squad, {
+        level: 'SHARP',
+        passive: false,
+        around: bomber,
+        radius: 500,
+        speed: 1,
+        stay: 1200
+      });
     let farthest = 0;
     run(scene, 25, () => {
       farthest = Math.max(farthest, escort.x);

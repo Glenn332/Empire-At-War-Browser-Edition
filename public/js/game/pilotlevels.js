@@ -4,7 +4,8 @@
 import { fetchText } from '../vfs.js';
 import { parseXML } from '../xml.js';
 
-// Every value of a level as [when it is left out (null: as another value says), least, most]. Times are seconds, distances units, shares are of 1.
+// Every value of a level as [when it is left out (null: as another value says), least, most]. Times are seconds,
+// distances units, shares are of 1.
 export const PILOT_VALUES = {
   Reaction: [1, 0, 20], // an enemy behind it this long is noticed
   Turn: [0.9, 0.2, 1.5], // the share of its turn rate it uses in a fight
@@ -78,6 +79,7 @@ export const PILOT_VALUES = {
   Ground_Room: [45, 5, 500],
   Cover: [0, 0, 1],
   Ways: [0.5, 0, 1], // the chance that it takes a way of the land (groundways.js) when one helps
+  Foresight: [0, 0, 4], // it looks this many seconds ahead along the way it really flies, and for a way round (groundforesight.js)
   Chase_Blindness: [0, 0, 1.5] // so many seconds later it sees what is in its way there while it is close behind an enemy
 };
 

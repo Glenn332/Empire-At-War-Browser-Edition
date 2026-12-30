@@ -8624,11 +8624,13 @@ export class World {
     let loops = !(mode === 'idle' && !tgt),
       leastZ = NaN;
     if (this.ground) {
-      const way = (this.groundFlight ||= new GroundFlight(this)).guide(u, gx, gy, gz !== gz ? gzDefault : gz, lowRoom, isOnWay);
+      const way = (this.groundFlight ||= new GroundFlight(this)).guide(u, gx, gy, gz !== gz ? gzDefault : gz, lowRoom, isOnWay, want, k);
       gx = way.x;
       gy = way.y;
       gz = way.z;
       leastZ = way.least;
+      want = way.speed;
+      k = way.turn;
       loops &&= way.canLoop && !st.leaving;
     }
     this.fighterMoves.request(u, gx, gy, gz, gzDefault, want, wantIfHit, k, loops, lead === u, leastZ);

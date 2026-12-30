@@ -7,6 +7,7 @@
 //   way.joins          where another way starts, ends or goes on from here: { at, way, to }, two places of the two lines
 import { fetchText } from '../vfs.js';
 import { parseXML } from '../xml.js';
+import { isYes, numberIn } from './effectrows.js';
 import { distance, pointsOf, roundedLine } from './groundline.js';
 
 export const STEP = 40; // from one place of a line to the next
@@ -15,14 +16,7 @@ const BEND = 3; // places to either side that a bend is measured over
 const STRAIGHT = 1e5;
 const FARTHEST = 1e5; // no land reaches as far from its middle
 
-const isYes = text => /^\s*(yes|true|1)\s*$/i.test(text || '');
-
-function numberOf(attrs, name) {
-  const [standard, least, most] = LIMITS[name],
-    value = parseFloat(attrs[name]);
-  return Number.isFinite(value) ? Math.min(most, Math.max(least, value)) : standard;
-}
-
+const numberOf = (attrs, name) => numberIn(attrs[name], ...LIMITS[name]);
 const between = (from, to, share) => ({
   x: from.x + (to.x - from.x) * share,
   y: from.y + (to.y - from.y) * share,
@@ -98,7 +92,11 @@ function join(way, other) {
   for (const at of [0, way.last]) {
     const place = way.places[at],
       to = other.nearest(place);
-    if (Math.hypot(place.x - other.places[to].x, place.y - other.places[to].y) > (way.width + other.width) / 2 || Math.abs(place.z - other.places[to].z) > other.height / 2) continue;
+    if (
+      Math.hypot(place.x - other.places[to].x, place.y - other.places[to].y) > (way.width + other.width) / 2 ||
+      Math.abs(place.z - other.places[to].z) > other.height / 2
+    )
+      continue;
     way.joins.push({ at, way: other, to });
     if (to > 0 && to < other.last) other.joins.push({ at: to, way, to: at });
   }
