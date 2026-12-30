@@ -75,7 +75,7 @@ export function findPlace(ground, { around, within, room, apart = 0, from = [] }
 
 const shotOfHardpoints = type => type.list('HardPoints').map(name => db.hardpoint(name)?.str('Fire_Projectile_Type')).find(name => name && db.type(name)) || '';
 
-const GUN_OPTIONS = { Reach: [100, 10000], Damage: [0, 100000], Speed: [100, 20000], Shots: [1, 100], Between: [0.02, 10], Every: [0.05, 60], Turn: [1, 720], Sway: [0, 1000] };
+const GUN_OPTIONS = { Reach: [100, 10000], Damage: [0, 100000], Speed: [100, 20000], Shots: [1, 100], Between: [0.02, 10], Every: [0.05, 60], Turn: [1, 720], Sway: [0, 1000], Strike: [0, 1] };
 
 // Without a shot of the game's named they fire the one the building has in land battles.
 function gunOptions(given, { of }) {

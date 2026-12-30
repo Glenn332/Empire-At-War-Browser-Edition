@@ -83,8 +83,19 @@ const isTarget = (craft, unit) => craft.isFighter && !craft.dead && !craft.hyper
 const farFrom = (one, other) => Math.hypot(one.x - other.x, one.y - other.y, (one.z || 0) - (other.z || 0));
 
 export class GroundGun {
-  constructor({ reach = 1500, damage = 5, speed = 1400, shots = 6, between = 0.1, every = 1.4, turn = 50, sway = 20, shot = '' } = {}) {
-    this.options = { reach, damage, speed, shots, between, every, turn: turn * DEGREES, sway, shot };
+  constructor({
+    reach = 1500,
+    damage = 5,
+    speed = 1400,
+    shots = 6,
+    between = 0.1,
+    every = 1.4,
+    turn = 50,
+    sway = 20,
+    strike = 1,
+    shot = ''
+  } = {}) {
+    this.options = { reach, damage, speed, shots, between, every, turn: turn * DEGREES, sway, strike, shot };
     this.target = null;
     this.parts = undefined;
     this.middle = null;
