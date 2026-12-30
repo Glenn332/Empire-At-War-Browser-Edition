@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { openGame } from './megfs.mjs';
+import { db } from '../public/js/gamedata.js';
 
 const MATCHUPS = ['Rebel,Empire', 'Empire,Rebel', 'Rebel,Rebel', 'Empire,Empire'],
   BATTLES_AT_ONCE = 6,
@@ -116,19 +117,26 @@ export async function checkBattlefrontStart(game) {
   }
   for (const side of sides) assert.ok(troops(side).length > initial[side]);
 
-  // Even with scripted command active and no mining goals, bots research
-  // through the normal production queue before stronger units can respawn.
-  const enemy = 1;
+  // Both sides research through the normal production queue before stronger units can respawn: the computer's with
+  // scripted command active and no mining goals, and the player's by itself.
+  assert.ok(game.players[0].human && !game.players[1].human);
+  game.ai[1].led = true;
+  for (const side of sides) checkResearch(game, side);
+  await checkVehicles(game);
+}
+
+function checkResearch(game, enemy) {
+  const { world, shooter } = game,
+    think = () => game.stepBattlefrontTech(3);
   const initialCompanies = new Set(shooter.classes(enemy, true).map(card => card.company.name));
   const credits = world.credits[enemy];
-  game.ai[enemy].led = true;
   world.credits[enemy] = 0;
-  game.think(enemy, false);
+  think();
   const queue = world.queues[enemy].upgrades;
   assert.equal(queue.length, 0);
   world.credits[enemy] = credits;
-  game.think(enemy, false);
-  game.think(enemy, false);
+  think();
+  think();
   assert.equal(queue.length, 1);
   const research = queue[0];
   assert.ok(research.type.bool('Tactical_Build_Increments_Tech_Level'));
@@ -137,4 +145,29 @@ export async function checkBattlefrontStart(game) {
   world.updateEconomy(research.left);
   assert.ok(world.owned[enemy].has(research.type.name));
   assert.ok(shooter.classes(enemy, true).some(card => !initialCompanies.has(card.company.name)));
+}
+
+// With every tech level each side sends all its vehicles in turn, the AT-AT too, and none again before the others came.
+async function checkVehicles(game) {
+  const { world, shooter } = game;
+  for (const type of db.types.values()) if (type.bool('Tactical_Build_Increments_Tech_Level')) for (const owned of world.owned) owned.add(type.name);
+  for (const side of [0, 1]) {
+    const cars = shooter.classes(side, true).filter(card => !card.foot && !card.hero && !card.heroSpawn),
+      feet = shooter.classes(side, true).filter(card => card.foot && !card.hero && !card.heroSpawn);
+    // neither side is ahead
+    shooter.vehiclePower = () => 0;
+    const names = new Set(cars.map(card => card.unit.name)),
+      sent = [];
+    for (let i = 0; sent.length < names.size * 4 && i < 5000; i++) {
+      const card = shooter.chooseUnit(side, feet, cars);
+      if (!card.foot) sent.push(card.unit.name);
+    }
+    assert.ok(names.size > 3, `${world.factions[side]} has ${names.size} kinds of vehicles`);
+    // the first round may have begun before
+    for (const name of names) {
+      const times = sent.filter(other => other === name).length;
+      assert.ok(times >= 3 && times <= 5, `${world.factions[side]} sent ${name} ${times} times in 4 rounds`);
+    }
+    if (/empire/i.test(world.factions[side])) assert.ok(names.has('AT_AT_Walker'));
+  }
 }

@@ -30,14 +30,14 @@ const { withControlRules } = await import('../public/js/game/gamemodes.js');
 globalThis.document = page;
 
 const typeNamed = name => ({ name, str: () => '', num: () => 0, has: () => false });
-async function battle({ id, campaign, land = true, fleets = [0, 0] } = {}) {
+async function battle({ id, campaign, land = true, fleets = [0, 0], power = [0, 0] } = {}) {
   const setup = { controlRules: id, campaign };
   setup.modes = await withControlRules(setup);
   const players = [0, 1].map(side => ({ id: side, team: { id: side + 5, players: [] }, factionName: 'SIDE' + side, faction: { name: 'SIDE' + side }, upgrades: new Set() }));
   const rules = await ForceRules.of(setup);
   const w = { sidePlayers: players, team: [5, 6], beaten: new Set(), points: [], transports: [], units: [], forceRules: rules, controlScreens: new ControlScreens(), controlRules: new ControlRules() };
   const world = { time: 0, units: [], squads: [], players, teams: players.map(player => player.team), viewer: players[0], reveals: [], projectiles: [], onEvent() {}, ...(land ? { w } : { forceRules: rules, controlScreens: new ControlScreens(), controlRules: new ControlRules() }) };
-  const shooter = { world: w, tickets: [9, 9], ticketStart: 9, announceTo() {}, standing: () => 1, arriving: () => false, grantTickets() {}, spend() {} };
+  const shooter = { world: w, tickets: [9, 9], ticketStart: 9, announceTo() {}, standing: () => 1, arriving: () => false, grantTickets() {}, spend() {}, vehiclePower: side => power[side] };
   const director = { reserve: () => 9, grant() {}, flying: () => 1, fleetValue: team => fleets[team.id - 5] };
   const game = { land, world, map: {}, setup, human: players[0], ais: [], ...(land ? { shooter } : { spaceShooter: { director } }) };
   // loading the scripts asks for a page of its own
@@ -72,17 +72,37 @@ const share = (modes, player, choices, rounds = 6000) => {
 };
 const near = (found, expected, what) => found.forEach((value, i) => assert(Math.abs(value - expected[i]) < 0.03, `${what}: ${found.map(v => v.toFixed(3))}, expected ${expected}`));
 const soldier = (name, Cost, Range, more) => ({ Type: typeNamed(name), Kind: 'Soldier', Cost, Range, ...more });
-const vehicle = (name, Cost) => ({ Type: typeNamed(name), Kind: 'Vehicle', Cost, Range: 300 });
+const vehicle = (name, Power) => ({ Type: typeNamed(name), Kind: 'Vehicle', Cost: 300, Range: 300, Power });
 
-// land: 12% vehicles by tier, 20% specialists, no melee soldier while there is a ranged one
+// land: 12% vehicles, each kind as often as the others, 20% specialists, no melee soldier while there is a ranged one
 {
   const { modes, players, clean } = await battle();
   const feet = [soldier('Trooper', 20, 200), soldier('Officer', 80, 200), soldier('Wookiee', 20, 20)];
   near(share(modes, players[0], feet), [0.8, 0.2, 0], 'soldiers');
   near(share(modes, players[0], [soldier('Wookiee', 20, 20)], 50), [1], 'only melee');
-  near(share(modes, players[0], [...feet, vehicle('Scout', 200), vehicle('Tank', 700), vehicle('Walker', 2000)]), [0.704, 0.176, 0, 0.072, 0.036, 0.012], 'with vehicles');
-  near(share(modes, players[0], [soldier('Trooper', 20, 200), vehicle('Walker', 2000)]), [0.88, 0.12], 'an empty tier takes the nearest');
+  near(share(modes, players[0], [...feet, vehicle('Scout', 70), vehicle('Tank', 200), vehicle('Walker', 600)]), [0.704, 0.176, 0, 0.04, 0.04, 0.04], 'with vehicles');
+  near(share(modes, players[0], [soldier('Trooper', 20, 200), vehicle('Walker', 600)]), [0.88, 0.12], 'one kind of vehicle');
   near(share(modes, players[0], [soldier('A', 0, 200, { Reserve: 30 }), soldier('B', 0, 200, { Reserve: 10 }), soldier('C', 0, 20, { Reserve: 0 })]), [0.75, 0.25, 0], 'companies');
+  clean();
+}
+
+// land: the side with the weaker vehicles gets them more often, within limits, and a new kind comes before the known ones
+{
+  const kinds = [soldier('Trooper', 20, 200), vehicle('Tank', 200)];
+  const { modes, players, clean } = await battle({ power: [0, 200] });
+  near(share(modes, players[0], kinds), [0.64, 0.36], 'weaker vehicles');
+  // one of the only kind, then none until the enemy has caught up
+  assert.equal(Array.from({ length: 2000 }, () => modes.chooseUnit(players[1], kinds)).filter(chosen => chosen === 1).length, 1);
+  const next = choices => {
+    for (;;) {
+      const chosen = choices[modes.chooseUnit(players[0], choices)];
+      if (chosen.Kind === 'Vehicle') return chosen.Type.name;
+    }
+  };
+  const known = [soldier('Trooper', 20, 200), vehicle('Bike', 40), vehicle('Crawler', 70)];
+  next(known);
+  next(known);
+  assert.equal(next([...known, vehicle('Walker', 600)]), 'Walker');
   clean();
 }
 
@@ -106,6 +126,18 @@ const vehicle = (name, Cost) => ({ Type: typeNamed(name), Kind: 'Vehicle', Cost,
   assert.deepEqual(side.map(one => modes.chooseRole(one, side)), ['Trooper', 'Scout', 'Heavy', 'Heavy', 'Rocket', 'Trooper']);
   assert.equal(modes.chooseRole(side[2], [side[2]]), 'Trooper', 'alone there is nothing to stand out from');
   clean();
+}
+
+// the vehicles a team has: craft from the space battle over the ground, heroes and soldiers do not count
+{
+  const { Shooter } = await import('../public/js/game/shooter.js');
+  const type = (power, more) => ({ ...typeNamed('T' + power), num: key => (key === 'AI_Combat_Power' ? power : 0), ...more });
+  const unit = (side, power, more, typeMore) => ({ side, speed: 1, type: type(power, typeMore), ...more });
+  const shooter = Object.assign(Object.create(Shooter.prototype), {
+    game: { factions: ['A', 'B', 'A'] }, powerComing: [0, 50], isHeroType: one => !!one.hero,
+    world: { ally: (a, b) => a % 2 === b % 2, units: [unit(0, 600), unit(2, 200), unit(0, 900, {}, { orbitSpace: true }), unit(0, 900, {}, { hero: true }), unit(0, 900, { foot: true }), unit(0, 900, { dead: true }), unit(1, 70)] }
+  });
+  assert.deepEqual([0, 1, 2].map(side => shooter.vehiclePower(side)), [400, 120, 400]);
 }
 
 // a card of an earlier list, as the deploy screen keeps it, still gets its role

@@ -8,11 +8,11 @@ local SPECIALISTS = 0.2
 local BASIC_PRICE = 1.6
 -- A melee soldier rarely gets across open ground, so few of them are sent.
 local MELEE_RANGE, MELEE_WEIGHT = 80, 0.15
--- Light, medium and heavy vehicles by price, and how often each is sent.
-local LIGHT, MEDIUM = 300, 800
-local TIERS = { 0.6, 0.3, 0.1 }
--- The tiers to look in when the wanted one is empty, the nearest first.
-local NEAREST = { 0, -1, 1, -2, 2 }
+-- A side with weaker vehicles on the field than its strongest enemy gets them more often, one with stronger vehicles less
+-- often: from a third to three times the share above. So one AT-AT faces several tanks. The first vehicles hardly tip
+-- the scales: this much power counts for each side from the start.
+local LEAST_OFTEN, MOST_OFTEN = 1 / 3, 3
+local POWER_AT_START = 200
 
 -- A soldier is a scout or heavy when it is this many times better than the usual soldier of its side.
 local SCOUT_RANGE, HEAVY_HEALTH, HEAVY_FIREPOWER = 1.25, 1.6, 1.8
@@ -46,10 +46,6 @@ local function Draw(places, weight_of)
 		end
 	end
 	return places[table.getn(places)]
-end
-
-local function Any_Of(places)
-	return places[GameRandom(1, table.getn(places))]
 end
 
 local function Is_Melee(choice)
@@ -96,19 +92,44 @@ local function Choose_From_Companies(soldiers, choices)
 	end)
 end
 
-local function Choose_Vehicle(vehicles, choices)
-	local tiers = { {}, {}, {} }
+-- Every type takes its turn: none comes again before all the others the side has now were sent. The strongest tend to come
+-- first, so a big walker does not wait for the end of a short battle. A side with the stronger vehicles that has sent
+-- every type starts over only once the enemy has caught up; until then this returns nothing.
+local function Choose_Vehicle(player, vehicles, choices, lead)
+	Vehicles_Sent = Vehicles_Sent or {}
+	local id = player.Get_ID()
+	local sent = Vehicles_Sent[id] or {}
+	local waiting = {}
 	for _, place in ipairs(vehicles) do
-		local cost = choices[place].Cost
-		table.insert(tiers[cost <= LIGHT and 1 or cost <= MEDIUM and 2 or 3], place)
-	end
-	local wanted = Draw({ 1, 2, 3 }, function(tier) return TIERS[tier] end)
-	for _, step in ipairs(NEAREST) do
-		local tier = tiers[wanted + step]
-		if tier and table.getn(tier) > 0 then
-			return Any_Of(tier)
+		if not sent[choices[place].Type.Get_Name()] then
+			table.insert(waiting, place)
 		end
 	end
+	if table.getn(waiting) == 0 then
+		if lead > 1 then
+			return nil
+		end
+		sent, waiting = {}, vehicles
+	end
+	local place = Draw(waiting, function(place) return math.max(1, choices[place].Power or 0) end)
+	sent[choices[place].Type.Get_Name()] = true
+	Vehicles_Sent[id] = sent
+	return place
+end
+
+-- How many times stronger the vehicles of a player's team are than those of its strongest enemy.
+local function Vehicle_Lead(player)
+	local strongest = 0
+	for _, other in pairs(Teams()) do
+		if not other.Is_Ally(player) then
+			strongest = math.max(strongest, Reinforcements.Get_Vehicle_Power(other))
+		end
+	end
+	return (Reinforcements.Get_Vehicle_Power(player) + POWER_AT_START) / (strongest + POWER_AT_START)
+end
+
+local function Vehicle_Share(lead)
+	return VEHICLES * math.min(MOST_OFTEN, math.max(LEAST_OFTEN, 1 / (lead * lead)))
 end
 
 local function Is_Behind(player)
@@ -150,8 +171,12 @@ function On_Choose_Unit(player, choices)
 		table.insert(choice.Kind == "Vehicle" and vehicles or soldiers, place)
 		companies = companies or choice.Reserve ~= nil
 	end
-	if table.getn(vehicles) > 0 and GameRandom.Get_Float() < VEHICLES then
-		return Choose_Vehicle(vehicles, choices)
+	if table.getn(vehicles) > 0 then
+		local lead = Vehicle_Lead(player)
+		local vehicle = GameRandom.Get_Float() < Vehicle_Share(lead) and Choose_Vehicle(player, vehicles, choices, lead)
+		if vehicle then
+			return vehicle
+		end
 	end
 	if companies then
 		return Choose_From_Companies(soldiers, choices)

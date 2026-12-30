@@ -197,6 +197,8 @@ import { modePage, shareOf } from './modshare.js';
 import { ownLine, ownText } from '../ownlabels.js';
 
 const LAND_TICK = 1 / 30;
+// how often a Battlefront side looks whether it can research the next tech level, in seconds
+const TECH_CHECK = 3;
 // The engine blends into an ability's attack animation over 0.2 s before its model proxy starts emitting.
 const PROXY_FX_BLEND_SECONDS = 0.2;
 // cos of 10 degrees: how far a unit's proxy bone may turn before its particle system is made again
@@ -3688,16 +3690,25 @@ export class LandGame {
 
   // Battlefront replaces skirmish mining and unit production with income and
   // respawns, so the usual upgrade goals can stay inactive for the whole match.
-  researchBattlefrontTech(side, buildings) {
-    const world = this.world;
-    if (!this.shooter || world.campaign || this.players[side].human) return;
-    const advancesTech = type => isUpgrade(type) && type.bool('Tactical_Build_Increments_Tech_Level');
+  // A player's side researches by itself too, or its bigger vehicles would never come.
+  researchBattlefrontTech(side) {
+    const world = this.world,
+      buildings = world.units.filter(unit => unit.structure && !unit.dead && world.ally(unit.side, side)),
+      advancesTech = type => isUpgrade(type) && type.bool('Tactical_Build_Increments_Tech_Level');
     if (world.teamSides(side).some(ally => world.queues[ally].upgrades.some(item => advancesTech(item.type)))) return;
     for (const building of buildings) {
       for (const type of world.productionOptions(building.type, side)) {
         if (advancesTech(type) && !world.owned[side].has(type.name) && !world.buy(building, type, side)) return;
       }
     }
+  }
+
+  stepBattlefrontTech(dt) {
+    const world = this.world;
+    if (!this.shooter || world.campaign || world.aiSuspended || this.setup.benchmark || (this.techTimer = (this.techTimer ?? TECH_CHECK) - dt) > 0) return;
+    this.techTimer = TECH_CHECK;
+    for (let side = 0; side < this.players.length; side++)
+      if (!world.beaten.has(this.teams[side]) && !this.ai[side].disabled && !this.editor?.commanderIdle(side)) this.researchBattlefrontTech(side);
   }
 
   think(side, army = true) {
@@ -3793,7 +3804,6 @@ export class LandGame {
       }
       ai.wait = { credits: [2000, 3000, 4000][Math.min(2, tech)], until: w.time + [30, 45, 60][Math.min(2, tech)] };
     }
-    this.researchBattlefrontTech(side, mine);
     const home = w.points.find(p => p.reinforce && p.side >= 0 && w.ally(p.side, side)) || this.shooter?.home(side) || null;
     if (
       home &&
@@ -3819,6 +3829,7 @@ export class LandGame {
     const w = this.world;
     if (this.setup.benchmark && !this.shooter) this.benchOrders(dt);
     this.shooter?.tick(dt);
+    this.stepBattlefrontTech(dt);
     this.players.forEach((p, i) => {
       if (this.ai[i].disabled || (p.human && !this.ai[i].playerType && !(this.shooter && i === this.me))) return;
       if (w.aiSuspended || w.beaten.has(this.teams[i]) || this.setup.benchmark) return;
