@@ -115,7 +115,7 @@ export class FlightSight {
       hardpoint.worldPos(_hardpoint);
       list.push({
         ...this.screenOf(_hardpoint.x, _hardpoint.y, _hardpoint.z),
-        Name: pretty(hardpoint.kind || hardpoint.def?.name || 'Hardpoint'),
+        Name: pretty((hardpoint.kind || hardpoint.def?.name || 'Hardpoint').replace(/^HARD_POINT_(WEAPON_)?/, '')),
         Hull: share(hardpoint.health, hardpoint.maxHealth),
         Is_Chosen: index === sub
       });
@@ -265,7 +265,14 @@ export class FlightSight {
       Get_Scene: () => shooter.scenes.state(),
       Get_Arrival: () => shooter.scenes.arrival(),
       Play_Sound: name => this.playSound(name),
-      Get_Aim: () => ({ X: shooter.aimScreen?.x, Y: shooter.aimScreen?.y, Is_Behind: !!shooter.aimScreen?.isBehind, Stick_X: shooter.stick.x, Stick_Y: shooter.stick.y, Has_Pad: shooter.pad.active }),
+      Get_Aim: () => ({
+        X: shooter.aimScreen?.x,
+        Y: shooter.aimScreen?.y,
+        Is_Behind: !!shooter.aimScreen?.isBehind,
+        Stick_X: shooter.stick.x,
+        Stick_Y: shooter.stick.y,
+        Has_Pad: shooter.pad.active
+      }),
       Get_Markers: () => this.markers(),
       Get_Value: name => shooter.game.modeDisplay?.values.get(String(name)),
       Get_Warnings: () => this.warnings(),
