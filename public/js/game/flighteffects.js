@@ -19,6 +19,7 @@ import { HullMarks } from './hullmarks.js';
 import { HullTones } from './hulltones.js';
 import { isLeaving, JumpingHulls } from './jumpinghull.js';
 import { LaserBatch } from './laser.js';
+import { LostEngines } from './lostengines.js';
 import { hangOn, nozzlesNow } from './movingnozzles.js';
 import { isBehindPortal, portalOf } from './portalrules.js';
 import { PortalView } from './portalview.js';
@@ -86,6 +87,7 @@ export class FlightEffects {
     this.hullFires = effects.Hull_Fires ? new HullFires(this, effects.Hull_Fires) : null;
     this.brokenCraft = effects.Broken_Craft ? new BrokenCraft(renderer, effects.Broken_Craft) : null;
     this.engineFlames = effects.Engine_Flames ? new EngineFlames(renderer) : null;
+    this.lostEngines = effects.Engine_Flames ? new LostEngines(this) : null;
     this.wingVapor = effects.Wing_Vapor ? new WingVapor(renderer, effects.Wing_Vapor, unit => this.tipsOf(unit)) : null;
     this.craftBlasts = effects.Craft_Blasts
       ? new CraftBlasts(type => rowFor(effects.Craft_Blasts.craft, type.name.toUpperCase()) || effects.Craft_Blasts.usual)
@@ -114,7 +116,7 @@ export class FlightEffects {
 
   // Loads the files before they are needed.
   warm() {
-    const { Explosions, Strikes, Damaged_Craft, Broken_Craft, Flak, Hull_Fires } = this.effects;
+    const { Explosions, Strikes, Damaged_Craft, Broken_Craft, Engine_Flames, Flak, Hull_Fires } = this.effects;
     const files = [
       Explosions?.small,
       Explosions?.large,
@@ -124,6 +126,8 @@ export class FlightEffects {
       Damaged_Craft?.smoke,
       Damaged_Craft?.fire,
       Broken_Craft?.fire,
+      Engine_Flames?.usual.fire,
+      ...(Engine_Flames?.craft || []).map(row => row.fire),
       Flak?.file,
       Hull_Fires?.fire,
       Hull_Fires?.smoke,
@@ -138,6 +142,7 @@ export class FlightEffects {
     this.hullFires?.dispose();
     this.brokenCraft?.dispose();
     this.engineFlames?.dispose();
+    this.lostEngines?.dispose();
     this.wingVapor?.dispose();
     this.portals?.dispose();
     this.cards?.dispose();
@@ -177,6 +182,7 @@ export class FlightEffects {
       this.jumpingHulls?.end(this.dt, this.renderer.sprites);
     }
     this.engineFlames?.end();
+    this.lostEngines?.end();
     if (this.world?.ground) this.wingVapor?.step(this.world.units, this.dt, placing, this.shooter.boosting ? this.flown : null);
     if (this.world) this.hullMarks?.step(this.dt, this.eye, this.cards);
     if (this.world)
@@ -413,15 +419,15 @@ export class FlightEffects {
   flames(unit) {
     const { engineFlames, shooter } = this,
       isOwn = unit === this.flown;
-    if (!engineFlames || !unit.isMobile || !unit.engineAlive() || (isOwn && shooter.cockpit?.isInside)) return;
+    if (!engineFlames || !unit.isMobile || (isOwn && shooter.cockpit?.isInside)) return;
     // (over land water may mirror what is behind the camera)
     if (unit.isFighter && !isOwn && !this.world.ground && engineFlames.isBehind(unit)) return;
     const asked = isOwn && { throttle: shooter.throttle, boost: shooter.boosting ? 1 : 0 };
-    let nozzles = this.nozzlesOf(unit);
-    if (unit.isFighter) nozzles = nozzlesNow(nozzles, unit);
+    const look = this.flameLook(unit.type),
+      all = this.nozzlesOf(unit);
+    let nozzles = this.lostEngines.working(unit, unit.isFighter ? nozzlesNow(all, unit) : all, look.fire);
     if (unit.hyper) nozzles = this.throughPortal(unit, nozzles);
-    if (nozzles.length)
-      engineFlames.draw(unit, nozzles, this.flameLook(unit.type), placing(unit), asked, stunnedUntil(unit) > this.world.time);
+    if (nozzles.length) engineFlames.draw(unit, nozzles, look, placing(unit), asked, stunnedUntil(unit) > this.world.time, all.length);
   }
 
   // The places of a unit that are on this side of the portal it comes through.

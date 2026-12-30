@@ -9,6 +9,7 @@ import { drawnSolidOf, nearestOn } from '../public/js/game/collmesh.js';
 import { CraftBlasts } from '../public/js/game/craftblasts.js';
 import { EffectCards } from '../public/js/game/effectcards.js';
 import { EngineFlames } from '../public/js/game/engineflames.js';
+import { LostEngines } from '../public/js/game/lostengines.js';
 import { hangOn, nozzlesNow } from '../public/js/game/movingnozzles.js';
 import { HullMarks } from '../public/js/game/hullmarks.js';
 import { BattleMusic } from '../public/js/game/battlemusic.js';
@@ -94,7 +95,7 @@ assert.equal(rowFor(effects.Engine_Glow.craft, 'A-WING'), undefined);
     )[0].battleEffects.Engine_Flames;
   assert.equal(flamesOf('<Dust />'), undefined);
   assert.deepEqual(flamesOf('<Engine_Flames />'), {
-    usual: { color: [0.55, 0.8, 1], length: 1, boost: 2.5, glow: 1.6, boostGlow: 0.4, idle: 0.36 },
+    usual: { color: [0.55, 0.8, 1], length: 1, boost: 2.5, glow: 1.6, boostGlow: 0.4, idle: 0.36, fire: '' },
     craft: []
   });
   const { craft } = flamesOf(
@@ -150,6 +151,63 @@ assert.equal(rowFor(effects.Engine_Glow.craft, 'A-WING'), undefined);
   assert.equal(drawn(100).count, 1, 'far off all engines of a craft are one light');
   flames.dispose();
   assert.equal(scene.children.length, 0);
+}
+
+// ---- engines of a ship that are shot away ----
+{
+  const fires = [],
+    particles = {
+      systems: [],
+      state: () => 'ready',
+      spawn: (name, follow, { scale }) => {
+        const fire = { name, scale, frame: {} };
+        follow(fire.frame);
+        fires.push(fire);
+        return { release: () => fires.splice(fires.indexOf(fire), 1) };
+      }
+    },
+    flight = {
+      eye: { x: 0, y: 0, z: 0 },
+      renderer: { fxParticles: particles },
+      atPlaces: (unit, places, use) => places.forEach(({ x, y, z }, i) => use({ x: unit.x + x, y: unit.y + y, z }, i))
+    },
+    engines = new LostEngines(flight),
+    hardpoint = (kind, y) => ({ kind, alive: true, local: { x: -90, y, z: 0 }, unit: { id: 7 } }),
+    left = hardpoint('HARD_POINT_ENGINE', 30),
+    right = hardpoint('HARD_POINT_ENGINE', -30),
+    ship = { id: 7, x: 500, y: 0, z: 0, heading: 0, visualRadius: 200, hardpoints: [hardpoint('HARD_POINT_WEAPON_LASER', 0), left, right] },
+    nozzles = [40, 20, -20, -40].map(y => ({ x: -100, y, z: 0 })),
+    shown = fire => {
+      const working = engines.working(ship, nozzles, fire);
+      engines.end();
+      return working.map(({ y }) => y);
+    };
+  assert.equal(engines.working({ x: 0, y: 0 }, nozzles, 'P_F'), nozzles, 'a craft without hardpoints has all of them');
+  assert.deepEqual([shown('P_F'), fires.length], [[40, 20, -20, -40], 0]);
+  left.alive = false;
+  assert.deepEqual([shown(''), fires.length], [[-20, -40], 0], 'those of a lost hardpoint are dark');
+  shown('P_F');
+  assert.deepEqual(
+    fires.map(({ name, scale, frame }) => [name, scale, frame.x, frame.y]),
+    [
+      ['P_F', 4, 400, 40],
+      ['P_F', 4, 400, 20]
+    ],
+    'and burn'
+  );
+  shown('P_F');
+  assert.equal(fires.length, 2, 'each once');
+  right.alive = false;
+  assert.deepEqual([shown('P_F'), fires.length], [[], 3], 'three on a ship at most');
+  left.alive = right.alive = true;
+  assert.deepEqual([shown('P_F').length, fires.length], [4, 0], 'none once they are repaired');
+  left.alive = false;
+  shown('P_F');
+  engines.end();
+  assert.equal(fires.length, 0, 'none when the ship is gone');
+  shown('P_F');
+  engines.dispose();
+  assert.equal(fires.length, 0);
 }
 
 // ---- engines on wings that open ----

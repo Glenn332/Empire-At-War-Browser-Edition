@@ -43,7 +43,8 @@ const flames = (node, usual) => ({
   boost: Math.min(LONGEST, number(node, 'Boost_Length', usual.boost)),
   glow: Math.min(LONGEST, number(node, 'Glow', usual.glow)),
   boostGlow: Math.min(LONGEST, number(node, 'Boost_Glow', usual.boostGlow)),
-  idle: Math.min(1, number(node, 'Idle', usual.idle))
+  idle: Math.min(1, number(node, 'Idle', usual.idle)),
+  fire: file(node, 'Fire') || usual.fire
 });
 
 const cooled = hot => hot.map(value => 0.6 * Math.min(1, value) ** 3);
@@ -126,7 +127,7 @@ const READERS = {
   }),
   // light, glow and flame at the engines of all craft and ships (engineflames.js)
   Engine_Flames: node => {
-    const usual = flames(node, { color: [0.55, 0.8, 1], length: 1, boost: 2.5, glow: 1.6, boostGlow: 0.4, idle: 0.36 });
+    const usual = flames(node, { color: [0.55, 0.8, 1], length: 1, boost: 2.5, glow: 1.6, boostGlow: 0.4, idle: 0.36, fire: '' });
     return {
       usual,
       craft: node.all('Craft').map(row => ({ ...scopeOf(row, 'Types'), ...flames(row, usual), engines: places(row.attrs.Engines) }))

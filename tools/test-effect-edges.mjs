@@ -24,7 +24,7 @@ const effectsOf = rows =>
 const TAGS = {
   Broken_Craft: ['Pieces Seconds Fire Wings'],
   Craft_Blasts: ['Color Cool_Color Smoke_Color Sparks Arc_Color Seconds Blasts', 'Craft', 'Types'],
-  Engine_Flames: ['Color Length Boost_Length Glow Boost_Glow Idle', 'Craft', 'Types'],
+  Engine_Flames: ['Color Length Boost_Length Glow Boost_Glow Idle Fire', 'Craft', 'Types'],
   Hull_Marks: ['', 'Hull_Mark', 'Shots', 'Size Color Seconds'],
   Portals: ['', 'Portal', 'Factions', 'Color Rim Deep_Color'],
   Wing_Vapor: ['Seconds Color']

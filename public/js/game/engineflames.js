@@ -2,6 +2,7 @@
 // glow about it and a flame behind it, as bright and as long as the engine works. Drawn by each page for itself, in one
 // batch with one entry for each nozzle (flighteffects.js asks for it). Its WebGPU twin is engineFlames in gpu/programs-space.js.
 import * as THREE from 'three';
+import { clamp } from './groundshape.js';
 
 const MOST = 3000; // nozzles drawn at once
 const FAR = { one: 2, each: 3.5 }; // a nozzle this many pixels wide or less is one light for the whole craft, and each its own from there
@@ -14,11 +15,10 @@ const BEHIND = 12; // a craft this many of its radii behind the camera has no fl
 const FORGETS = 0.5; // seconds out of view after which an engine is as hard at work as its craft is fast
 const COUGHS_BELOW = 0.35; // hull below which an engine sputters
 
-const clamp = (value, least = 0, most = 1) => Math.max(least, Math.min(most, value));
 const FIELDS = ['at', 'back', 'side', 'tint', 'look'];
 
 // A corner is (x, y, part): the light in the nozzle, the glow, the flame. at: the nozzle and half its width. back: the way its
-// flame goes and how far. side: across it and half its height. tint: its color and strength. look: heat, a number of its own, the
+// flame goes and how far. side: across it and half its height. tint: its colour and strength. look: heat, a number of its own, the
 // width of the glow, and 1 for a ship.
 const VERTEX = `uniform float time; uniform float pixel;
   attribute vec4 at; attribute vec4 back; attribute vec4 side; attribute vec4 tint; attribute vec4 look;
@@ -98,8 +98,16 @@ export class EngineFlames {
     geometry.instanceCount = 0;
     this.uniforms = { time: { value: 0 }, pixel: { value: 0.001 } };
     const material = new THREE.ShaderMaterial({
-      name: 'engineFlames', uniforms: this.uniforms, vertexShader: VERTEX, fragmentShader: FRAGMENT, transparent: true, depthWrite: false, side: THREE.DoubleSide,
-      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor
+      name: 'engineFlames',
+      uniforms: this.uniforms,
+      vertexShader: VERTEX,
+      fragmentShader: FRAGMENT,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.OneFactor,
+      blendDst: THREE.OneFactor
     });
     this.mesh = new THREE.Mesh(geometry, material);
     this.mesh.frustumCulled = false;
@@ -142,8 +150,9 @@ export class EngineFlames {
     return work;
   }
 
-  // Draws the engines of a unit. `place` gives a place of its own frame as it is in the world, `isStunned` that ion holds it.
-  draw(unit, nozzles, look, place, asked, isStunned) {
+  // Draws the engines of a unit that burn now, of `count` it has. `place` gives a place of its own frame as it is in
+  // the world, `isStunned` that ion holds it.
+  draw(unit, nozzles, look, place, asked, isStunned, count = nozzles.length) {
     const { thrust, boost } = this.workOf(unit, asked),
       { isFighter } = unit,
       { eye } = this,
@@ -151,27 +160,33 @@ export class EngineFlames {
       { x, y, z } = place(0, 0, 0),
       ahead = turned(place(1, 0, 0), x, y, z),
       left = turned(place(0, 1, 0), x, y, z),
-      width = ((isFighter ? NOZZLE.craft : NOZZLE.ship) * (unit.visualRadius || 10)) / Math.sqrt(Math.max(2, nozzles.length)),
+      width = ((isFighter ? NOZZLE.craft : NOZZLE.ship) * (unit.visualRadius || 10)) / Math.sqrt(Math.max(2, count)),
       pixels = (2 * (nozzles[0].wide || width)) / (Math.max(1, Math.hypot(eye.x - x, eye.y - y, eye.z - z)) * this.uniforms.pixel.value),
       own = nozzles.length > 1 ? clamp((pixels - FAR.one) / (FAR.each - FAR.one)) : 1,
       beat = Math.sin(time * 23 + (unit.id % 97)) * Math.sin(time * 9.1 + (unit.id % 31)),
       isHurt = isFighter && unit.health < unit.maxHealth * COUGHS_BELOW && beat > 0.45;
-    const strength = (look.idle + (1 - look.idle) * thrust ** 1.25 + 0.7 * boost) * (unit.cloaked ? 0.3 : 1) * (isHurt ? 0.45 : 1) * (isStunned ? (beat > 0.1 ? 0.5 : 0.08) : 1),
+    const strength =
+        (look.idle + (1 - look.idle) * thrust ** 1.25 + 0.7 * boost) *
+        (unit.cloaked ? 0.3 : 1) *
+        (isHurt ? 0.45 : 1) *
+        (isStunned ? (beat > 0.1 ? 0.5 : 0.08) : 1),
       long = (look.length * thrust ** 1.15 * (1 - boost) + look.boost * boost) * (isFighter ? 1 : SHIP),
       heat = clamp(0.55 * thrust + 0.45 * boost),
       grown = 0.8 + 0.2 * thrust + 0.06 * boost,
       glow = look.glow * (1 + look.boostGlow * boost);
-    const put = (at, wide, tall, share, reach, seed) => this.put(at, wide * grown, ahead, reach, left, tall * grown, look.color, strength * share, heat, seed, glow, isFighter ? 0 : 1);
+    const put = (at, wide, tall, share, reach, seed) =>
+      this.put(at, wide * grown, ahead, reach, left, tall * grown, look.color, strength * share, heat, seed, glow, isFighter ? 0 : 1);
     if (own < 1) {
       const middle = key => nozzles.reduce((sum, nozzle) => sum + nozzle[key], 0) / nozzles.length,
         wide = Math.max(width * Math.sqrt(nozzles.length), width * (2.2 / Math.max(0.01, pixels)));
       put(place(middle('x'), middle('y'), middle('z')), wide, wide, 1 - own, 0, 0);
     }
-    if (own > 0) nozzles.forEach((nozzle, i) => {
-      const wide = nozzle.wide || width,
-        tall = nozzle.tall || wide;
-      put(place(nozzle.x, nozzle.y, nozzle.z), wide, tall, own, long * 2 * Math.min(wide, tall), i * 2.4 + (unit.id % 50));
-    });
+    if (own > 0)
+      nozzles.forEach((nozzle, i) => {
+        const wide = nozzle.wide || width,
+          tall = nozzle.tall || wide;
+        put(place(nozzle.x, nozzle.y, nozzle.z), wide, tall, own, long * 2 * Math.min(wide, tall), i * 2.4 + (unit.id % 50));
+      });
   }
 
   put(at, wide, ahead, long, left, tall, color, strength, heat, seed, glow, isShip) {
