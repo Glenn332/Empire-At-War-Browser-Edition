@@ -3,6 +3,10 @@ import { buildMips } from './ddsmips.js';
 import { decodePNG } from './png.js';
 
 onmessage = async ({ data: m }) => {
+  if (m.hello) {
+    postMessage({ hello: true });
+    return;
+  }
   if (m.png) {
     let png = null;
     try {

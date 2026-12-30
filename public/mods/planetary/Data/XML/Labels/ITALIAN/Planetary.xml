@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The texts of Planetary in Italian, looked up by the English one. What stands in braces is filled in. -->
+<Labels>
+	<Label Text="Planetary">Planetario</Label>
+	<Label Text="RTS camera">Telecamera RTS</Label>
+	<Label Text="Fly through clouds when switching between land and space">Vola tra le nuvole nel passare da terra a spazio</Label>
+	<Label Text="Command land and space forces in one RTS match. Switch fronts independently while both battles continue.">Comanda forze di terra e spaziali in un'unica partita RTS. Passa liberamente da un fronte all'altro mentre entrambe le battaglie proseguono.</Label>
+	<Label Text="Orbit is ours. Take the surface.">L'orbita è nostra. Prendete la superficie.</Label>
+	<Label Text="The enemy holds orbit. Hold the surface.">Il nemico controlla l'orbita. Tenete la superficie.</Label>
+	<Label Text="Orbit lost. No further reinforcements or air support.">Orbita persa. Niente più rinforzi né supporto aereo.</Label>
+	<Label Text="Orbit is held.">L'orbita è salva.</Label>
+	<Label Text="The planet is ours. Win in space to secure orbit.">Il pianeta è nostro. Vincete nello spazio per assicurare l'orbita.</Label>
+	<Label Text="The surface is lost. Hold orbit.">La superficie è perduta. Tenete l'orbita.</Label>
+	<Label Text="The invasion is beaten back. Win in space to hold orbit.">L'invasione è respinta. Vincete nello spazio per tenere l'orbita.</Label>
+	<Label Text="The surface is held.">La superficie è salva.</Label>
+	<Label Text="The planet has been destroyed.">Il pianeta è stato distrutto.</Label>
+	<Label Text="Planet destroyed">Pianeta distrutto</Label>
+	<Label Text="The planet is ours.">Il pianeta è nostro.</Label>
+	<Label Text="The planet has fallen.">Il pianeta è caduto.</Label>
+	<Label Text="Victory: planet taken">Vittoria: pianeta conquistato</Label>
+	<Label Text="Defeat: planet lost">Sconfitta: pianeta perso</Label>
+	<Label Text="Orbit is ours, but the planet holds.">L'orbita è nostra, ma il pianeta resiste.</Label>
+	<Label Text="The planet holds.">Il pianeta resiste.</Label>
+	<Label Text="Space victory">Vittoria nello spazio</Label>
+	<Label Text="Invasion repelled">Invasione respinta</Label>
+	<Label Text="Planet held">Pianeta difeso</Label>
+	<Label Text="Orbit lost">Orbita persa</Label>
+	<Label Text="Orbit is ours.">L'orbita è nostra.</Label>
+	<Label Text="Orbit is lost, but the planet holds.">L'orbita è persa, ma il pianeta resiste.</Label>
+	<Label Text="Victory: orbit taken">Vittoria: orbita conquistata</Label>
+	<Label Text="Orbit lost, planet held">Orbita persa, pianeta difeso</Label>
+	<Label Text="Planet captured under blockade.">Pianeta conquistato sotto blocco.</Label>
+	<Label Text="Planet lost. We still hold orbit.">Pianeta perso. Teniamo ancora l'orbita.</Label>
+	<Label Text="Planet captured">Pianeta conquistato</Label>
+	<Label Text="Enemy blockade">Blocco nemico</Label>
+	<Label Text="Planet lost">Pianeta perso</Label>
+	<Label Text="Orbit held">Orbita mantenuta</Label>
+	<Label Text="The invasion has failed.">L'invasione è fallita.</Label>
+	<Label Text="Defeat: space battle lost">Sconfitta: battaglia spaziale persa</Label>
+	<Label Text="Victory: orbit held">Vittoria: orbita mantenuta</Label>
+	<Label Text="Land won">Terra vinta</Label>
+	<Label Text="Land lost">Terra persa</Label>
+	<Label Text="Space won">Spazio vinto</Label>
+	<Label Text="Space lost">Spazio perso</Label>
+	<Label Text="Land battle won">Battaglia terrestre vinta</Label>
+	<Label Text="Land battle lost">Battaglia terrestre persa</Label>
+	<Label Text="Space battle won">Battaglia spaziale vinta</Label>
+	<Label Text="Space battle lost">Battaglia spaziale persa</Label>
+</Labels>

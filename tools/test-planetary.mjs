@@ -212,7 +212,7 @@ function battlefrontFixture(orbital = true) {
   const shooter = Object.assign(Object.create(Shooter.prototype), {
     game, world, me: 0, crewed: new Set(), tickets: [0, 0], spawningN: [0, 0],
     sizes: new Map(), madeBy: new Map(), sizedBy: new Set(), dummyOf: new Map(),
-    conquest: { pools: new Map(), byUnit: new WeakMap(), crewed: new WeakSet() }
+    conquest: { pools: new Map(), vehicleCompanies: new Map(), byUnit: new WeakMap(), crewed: new WeakSet() }
   });
   game.shooter = world.shooter = shooter;
   shooter.waves = new ShuttleWaves(shooter);

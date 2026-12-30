@@ -1,6 +1,7 @@
 import '../detmath.js';
-import { useMadeTypes } from './madetypes.js';
+// before anything that reads files: it links this thread to the mods the player added
 import './workeroverlay.js';
+import { useMadeTypes } from './madetypes.js';
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { loadGameData, db } from '../gamedata.js';
 import { useEdition } from '../edition.js';
@@ -197,6 +198,7 @@ async function setUp(m, events) {
   w.cheats = !!m.cheats;
   w.autofire = m.autofire;
   w.skirmish = !!m.skirmish;
+  w.sharedStarts = !!m.sharedStarts; // this thread writes the saves
   w.campaign = !!m.campaign;
   w.tacticalRules = setTacticalRules(m.rules || { campaign: w.campaign });
   const teams = m.teams.map((tm, i) => {
@@ -251,14 +253,14 @@ async function setUp(m, events) {
   m.teams.forEach((tm, i) => {
     if (tm.station !== null) {
       const u = w.units.find(u => u.mapIndex === tm.station);
-      if (u) teams[i].station = teams[i].firstStation = u;
+      if (u) teams[i].beginWith(u);
     }
   });
   const { refs } = restore({ world: w }, m.save);
   for (const [i, tm] of m.teams.entries())
     if (!teams[i].station && tm.station !== null) {
       const u = refs.get('m' + tm.station);
-      if (u) teams[i].station = teams[i].firstStation = u;
+      if (u) teams[i].beginWith(u);
     }
   const thing = r => {
     const [e, n] = String(r).split('.'),

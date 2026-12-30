@@ -1,6 +1,7 @@
 // On a ship's icon in orbit: a bar for the damage it still has and a star for each rank, for mods whose ships remember their
 // battles (shiprecords.js).
 import { hullOf, lostHardpoints, rankAt } from './shiprecords.js';
+import { ownText } from '../ownlabels.js';
 
 const UNHARMED = 0.999;
 const colorOf = hull => (hull >= 0.75 ? '#5fe067' : hull >= 0.4 ? '#f2c744' : '#ff5a4d');
@@ -19,7 +20,7 @@ const hide = element => {
 };
 
 const damageText = (count, hull, lost, hint) =>
-  [`${count > 1 ? 'Most damaged ship: hull' : 'Hull'} ${Math.round(hull * 100)}%`, lost ? `${lost} hardpoint${lost > 1 ? 's' : ''} destroyed` : '', hint].filter(Boolean).join(' · ');
+  [`${count > 1 ? ownText('Most damaged ship: hull') : ownText('Hull')} ${Math.round(hull * 100)}%`, lost ? ownText('Hardpoints destroyed: {lost}', { lost }) : '', hint].filter(Boolean).join(' · ');
 
 // A slot can hold several ships of one kind: it shows the worst damage and the highest rank.
 export function shipBadges(slot, records, rules) {

@@ -56,7 +56,7 @@ import { openRetreatDialog, resolveTactical, landRosters } from './tacticalautor
 import { landConquestRosters, loseLandPool } from './battlefrontresolve.js';
 import { tacticalSpeed } from './galacticspeed.js';
 import { RetreatCoordinator, createCountdownLabel, showRetreatLine, hasRetreatPrevention } from './retreat.js';
-import { aiAbilities } from './landabilities.js';
+import { aiAbilities, setMine } from './landabilities.js';
 import { commandArmy } from './landai.js';
 import { LandGoals } from './landgoals.js';
 import { DoubleClick } from './doubleclick.js';
@@ -95,8 +95,10 @@ import { gfx, pixelRatio, shadowSize, shadowReach, gammaOn, frameCap, menuFrameC
 import { fitShadowToView } from './shadowfit.js';
 import { tickGarrisons, adoptGarrisons, applyMapGarrison } from './landgarrison.js';
 import { PostFX } from './post.js';
+import { photoMode } from './photoslot.js';
 import { BoltFeed, boltTint, clearBolts, extraFxOn, useGrade, GRADE } from './extrafx.js';
 import { categoryOf, CAT } from './projflight.js';
+import { padCounterparts } from './landpads.js';
 import { placeLandInvasion, invasionWinner, landInvasionResult, invasionStructureDeath, restoreSheltered } from './campaignland.js';
 import { campaignSetup } from './savegame.js';
 import { trySaveBattleScripts, restoreBattleScripts, scriptFlags, applyScriptFlags } from './tacticalsave.js';
@@ -192,6 +194,7 @@ import { releaseRenderer } from '../rendererrelease.js';
 import { TacticalMovies } from './tacticalmovies.js';
 import { escapeStoryCutscene, stepCutsceneSkip } from './cutsceneskip.js';
 import { modePage, shareOf } from './modshare.js';
+import { ownLine, ownText } from '../ownlabels.js';
 
 const LAND_TICK = 1 / 30;
 // The engine blends into an ability's attack animation over 0.2 s before its model proxy starts emitting.
@@ -265,6 +268,24 @@ function landStartOwners(objects, teams, factions, setup) {
     remaining.delete(side);
   }
   return owners;
+}
+
+// Finds the pad a start area's build pad becomes for the side that starts there: the map's own pad, or in a same-faction
+// match the counterpart of the side's faction for a pad made for the other one (landpads.js).
+function startPads(startOwners, factions) {
+  const mapFactions = [...db.factions.values()],
+    counterparts = new Map();
+  for (const [owner, side] of startOwners) {
+    const areaFaction = mapFactions[owner].name;
+    if (areaFaction.toUpperCase() !== factions[side].toUpperCase()) counterparts.set(owner, padCounterparts(areaFaction, factions[side]));
+  }
+  const padFor = object => {
+    const side = startOwners.get(object.owner);
+    if (side === undefined || !beh(object.type).has('TACTICAL_BUILD_OBJECTS')) return null;
+    if (buildsFor(object.type, factions[side]).length) return object.type;
+    return counterparts.get(object.owner)?.(object.type) || null;
+  };
+  return { padFor, exchanged: counterparts.size > 0 };
 }
 
 function hostileOwner(t, o) {
@@ -354,6 +375,7 @@ async function spawnMapLoadTables(game, world, map) {
 
 function readyDrawsOnly(R) {
   if (!R.extensions.get('KHR_parallel_shader_compile')) return;
+  R.skippedDraws = 0;
   const props = R.properties,
     direct = R.renderBufferDirect.bind(R),
     building = new WeakSet();
@@ -361,8 +383,10 @@ function readyDrawsOnly(R) {
     const prog = props.get(material).currentProgram;
     if (prog) {
       if (prog.isReady()) return direct(camera, scene, geometry, material, object, group);
+      R.skippedDraws++;
       return;
     }
+    R.skippedDraws++;
     if (!scene || building.has(material)) return;
     building.add(material);
     queueMicrotask(() =>
@@ -528,7 +552,7 @@ export class LandGame {
   command(cmd) {
     if (this.observer) return null;
     if (this.spectator) {
-      this.message?.('You are watching this battle.', 'bad');
+      this.message?.(ownText('You are watching this battle.'), 'bad');
       return null;
     }
     if (this.lock) {
@@ -886,7 +910,7 @@ export class LandGame {
       if ((this.stalled = (this.stalled || 0) + real) > 2 && !this.stallSaid) {
         this.stallSaid = true;
         const who = lock.waitingFor();
-        this.say(who.length ? `Waiting for ${who.join(', ')}…` : 'Waiting…', 'bad');
+        this.say(who.length ? ownText('Waiting for {who}…', { who: who.join(', ') }) : ownText('Waiting…'), 'bad');
       }
     } else {
       this.stalled = 0;
@@ -1113,6 +1137,14 @@ export class LandGame {
     });
     const captain = team => this.teams.indexOf(team);
     const startOwners = landStartOwners(map.objects, this.teams, this.factions, setup);
+    const savedBattle = setup.restore?.battle;
+    const { padFor, exchanged } = startPads(startOwners, this.factions);
+    // A battle saved before same-faction matches had a second base continues without it: its sites are kept by their place.
+    this.exchangedPads = exchanged && (!savedBattle || !!savedBattle.exchangedPads);
+    const startPad = object => {
+      const pad = padFor(object);
+      return pad === object.type || this.exchangedPads ? pad : null;
+    };
     const preBuilt = setup.preBuilt !== false;
     this.wildlife = new Wildlife(world, scene, setup.fog !== false);
     this.lightning = new Bolts(scene);
@@ -1128,11 +1160,10 @@ export class LandGame {
           if (t) roots.push(t);
         }
       this.preloaded = await preloadLand(roots, this.factions, (d, n) => P(`Loading units (${d}/${n})`, 0.3 + (0.1 * d) / Math.max(1, n)), [
-        ...new Set(map.objects.map(o => o.type))
+        ...new Set(map.objects.map(o => startPad(o) || o.type))
       ], map);
       world.fixed = true;
     }
-    const savedBattle = setup.restore?.battle;
     const savedStructures = savedBattle?.mapStructures && new Map(savedBattle.mapStructures.map(record => [record.index, record]));
     P('Placing the map', 0.4);
     let done = 0;
@@ -1142,7 +1173,8 @@ export class LandGame {
           team = /^TEAM_(\d\d)_(.+)$/i.exec(name),
           side = team ? captain(+team[1]) : -1,
           startSide = startOwners.get(o.owner) ?? -1,
-          padOptions = startSide >= 0 && beh(o.type).has('TACTICAL_BUILD_OBJECTS') ? buildsFor(o.type, this.factions[startSide]) : null;
+          pad = startPad(o),
+          padOptions = pad && buildsFor(pad, this.factions[startSide]);
         try {
           if (beh(o.type).has('MARKER') || o.type.bool('Is_Marker')) {
             const marker = new TacticalMarker(o, () => world.sidePlayers[side >= 0 ? side : world.wild]);
@@ -1161,7 +1193,7 @@ export class LandGame {
             if (side >= 0 && !/SPACE_STATION/i.test(team[2])) await world.addBaseSite(o, side, preBuilt && !/BUILDPADS/i.test(team[2]));
           } else if (padOptions?.length) {
             // Fixed base buildings have one choice. Leave multi-purpose defence pads empty.
-            await world.addBaseSite(o, startSide, preBuilt && padOptions.length === 1, padOptions);
+            await world.addBaseSite(pad === o.type ? o : { ...o, type: pad }, startSide, preBuilt && padOptions.length === 1, padOptions);
           } else if (isAmbient(o.type)) {
             await this.wildlife.add(o.type, o.pos[0], o.pos[1], o.rot[2] * DEG, o.scale || 1);
           } else if (
@@ -1258,7 +1290,7 @@ export class LandGame {
           } else {
             // walls and indigenous houses are map objects too: a mission finds them by their hint (Fondor's houses)
             const placed =
-              (beh(o.type).has('WALL') && (await addWall(world, o))) ||
+              (beh(o.type).has('WALL') && (await addWall(world, o, startSide))) ||
               (o.type.has('Spawned_Indigenous_Units_Type') && (await addHouse(world, o)));
             if (placed) {
               startHealth([placed], o);
@@ -1616,7 +1648,7 @@ export class LandGame {
         await this.shooterNet.start();
       } catch (e) {
         console.warn('shooter net', e);
-        this.say('Could not open the battle to other players: ' + e.message, 'bad');
+        this.say(ownText('Could not open the battle to other players: ') + e.message, 'bad');
       }
     }
     this.fit();
@@ -1788,7 +1820,7 @@ export class LandGame {
       ...(lost ? { scriptsLost: lost } : {}),
       name:
         name ||
-        `${db.t(this.map.textId) || this.map.planet || 'Land skirmish'} — ${Math.floor(w.time / 60)}:${String(Math.floor(w.time % 60)).padStart(2, '0')}`,
+        `${db.t(this.map.textId) || this.map.planet || ownText('Land skirmish')} — ${Math.floor(w.time / 60)}:${String(Math.floor(w.time % 60)).padStart(2, '0')}`,
       setup: {
         mode: 'land',
         preBuilt: s.preBuilt !== false,
@@ -1815,6 +1847,7 @@ export class LandGame {
         kind: 'land',
         ...(this.setupPhase ? { setupPhase: { ...this.setupPhase, ready: [...this.setupPhase.ready] } } : {}),
         environment: this.savedEnvironment ? this.savedEnvironment.index : this.map.activeEnvironment,
+        ...(this.exchangedPads ? { exchangedPads: true } : {}),
         time: r1(w.time),
         speed: this.speed,
         view: {
@@ -1901,6 +1934,7 @@ export class LandGame {
             ...(u.rider ? { rider: u.rider.name } : {}),
             ...(u.limbo ? { limbo: 1 } : {}),
             ...(u.noOpportunity ? { nof: 1 } : {}),
+            ...(u.mine?.trigger ? { mine: { ...u.mine } } : {}),
             ...(fl => (fl ? { fl } : {}))(scriptFlags(u, w.time, false))
           })),
           ...(fl => (fl ? { fl } : {}))(scriptFlags(q))
@@ -2245,6 +2279,7 @@ export class LandGame {
               sq?.members?.forEach((u, i) => {
                 if (q.members[i]?.limbo) u.limbo = true;
                 if (q.members[i]?.nof) u.noOpportunity = true;
+                if (q.members[i]?.mine) setMine(w, u, q.members[i].mine);
                 if (q.members[i]?.en) energies.push([u, q.members[i].en]);
                 applyScriptFlags(u, q.members[i]?.fl);
               });
@@ -2323,7 +2358,7 @@ export class LandGame {
         garrison.entries[index].out = groups.map(group => group.map(squadIndex => squads[squadIndex]).filter(Boolean)).filter(group => group.length);
       });
     }
-    this.say(`Loaded: ${this.setup.restore.name}`);
+    this.say(ownText('Loaded: {name}', { name: this.setup.restore.name }));
     const groups = (b.groups || [])
       .map(([n, list]) => [n, list.map(i => squads[i]).filter(q => q && !q.dead)])
       .filter(([, l]) => l.length);
@@ -2467,8 +2502,9 @@ export class LandGame {
     $('view').appendChild(bars);
   }
 
-  say(text, cls = '', color = '', life = 6000) {
-    if (!text) return;
+  say(line, cls = '', color = '', life = 6000) {
+    if (!line) return;
+    const text = ownLine(line);
     const box = $('messages');
     if (box.lastChild && box.lastChild.textContent === text) return;
     const d = document.createElement('div');
@@ -2703,7 +2739,7 @@ export class LandGame {
         'position:fixed;left:50%;top:56px;transform:translateX(-50%);z-index:50;pointer-events:none;font:13px "Segoe UI",sans-serif;color:#ffd76a;text-shadow:0 0 3px #000,0 0 3px #000';
       document.body.appendChild(d);
     }
-    this.directEl.textContent = `Direct control: W A S D to steer, hold the left button to fire, ${keyName(keysOf('DIRECT_VIEW')[0] || null)} for the view behind it, V or Esc to let go`;
+    this.directEl.textContent = ownText('Direct control: W A S D to steer, hold the left button to fire, {key} for the view behind it, V or Esc to let go', { key: keyName(keysOf('DIRECT_VIEW')[0] || null) });
     this.directEl.style.display = on ? 'block' : 'none';
   }
 
@@ -3284,7 +3320,7 @@ export class LandGame {
         from = ex !== undefined ? this.groundAt(sx, sy) : null;
       const g = ex !== undefined ? this.groundAt(ex, ey) : this.groundAt(sx, sy),
         at = g && (ex === undefined || from) && this.placeSlots(list, g.x, g.y, from);
-      const why = !g ? 'Not on the map' : at.find(p => p.why)?.why;
+      const why = !g ? ownText('Not on the map') : at.find(p => p.why)?.why;
       if (why) {
         this.say(why, 'bad');
         this.audio.play('GUI_Bad_Sound');
@@ -3827,7 +3863,7 @@ export class LandGame {
     const was = d.left;
     d.left -= dt;
     const f = db.faction(this.factions[this.me]),
-      whose = d.side === this.me ? 'Owned' : this.world.ally(d.side, this.me) ? 'Ally_Owned' : 'Enemy_Owned';
+      whose = d.side === this.me ? ownText('Owned') : this.world.ally(d.side, this.me) ? 'Ally_Owned' : 'Enemy_Owned';
     for (const mark of [60, 30, 15, 5])
       if (was > mark && d.left <= mark && f) this.audio.play(f.str(`SFXEvent_HUD_Reinforcement_Point_${whose}_${String(mark).padStart(2, '0')}_Seconds`));
     if (d.left <= 0) {
@@ -4017,7 +4053,7 @@ export class LandGame {
       v.y = Math.min(hi[1], Math.max(lo[1], v.y));
     }
     w.look =
-      this.warming || this.tacticalCinematics?.on || this.cine?.on
+      this.warming || this.tacticalCinematics?.on || this.cine?.on || photoMode.isOn
         ? null
         : { x: v.x, y: v.y, r: this.lookReach(v) + (this.chase?.active ? 3000 : 0) };
     if (w.look && !this.noCull) w.look.see = viewTest(this.camera);
@@ -4106,6 +4142,7 @@ export class LandGame {
       if (this.chase && this.chase.active) this.chase.frame(cam, v.x, v.y, z, (x, y) => heightAt(this.terrain, x, y) + 3);
       if (this.shooter) this.shooter.frame(real, cam);
     }
+    if (photoMode.isOn) photoMode.place(cam);
     this.tacticalCinematics?.update(dt);
     stepCutsceneSkip(this);
     this.tacticalCinematics?.paint();
@@ -4267,7 +4304,8 @@ export class LandGame {
       if (this.water) this.water.userData.mirror(R, cam, eye => this.mirrorCards(() => draw(eye)));
       // (up in an Orbital Battlefront's space battle the player sees the space game's frame: nothing drawn here)
       if (!this.shooter?.link?.spaceShown) {
-        const fx = this.shooter ? this.shooter.postFor(R) : this.extraPost(R),
+        const own = this.shooter ? this.shooter.postFor(R) : this.extraPost(R),
+          fx = photoMode.isOn ? photoMode.effectsFor(own, R, innerWidth, innerHeight) : own,
           off = fx ? fx.begin() : false;
         R.clear();
         const entry = this.shooter?.link?.entry;
@@ -4281,10 +4319,12 @@ export class LandGame {
           }
         } else draw(cam);
         if (off) fx.end(cam);
+        if (photoMode.isOn) photoMode.finish();
       }
       if (R === this.gpu) R.endFrame();
       if (this.sameFrame) this.sameFrame(cam);
     }
+    if (photoMode.isOn) photoMode.restore();
     if (B) {
       this.scene.matrixWorldAutoUpdate = true;
       B.restore();
@@ -4849,11 +4889,11 @@ export class LandGame {
         bias: new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1)
       };
     }
-    const box = this.shooter ? this.shooter.shadowBox(S.size) : null;
+    const box = this.shooter && !photoMode.isOn ? this.shooter.shadowBox(S.size) : null;
     if (S.frame++ % 2 === 0 || box?.every) {
       const look = this.tacticalCinematics?.on ? this.tacticalCinematics.evaluate('target') : null,
         eye = this.camera.position;
-      const v = look ? { x: look.x, y: look.y, dist: Math.hypot(eye.x - look.x, eye.y - look.y, eye.z - (look.z || 0)) } : this.view;
+      const v = look ? { x: look.x, y: look.y, dist: Math.hypot(eye.x - look.x, eye.y - look.y, eye.z - (look.z || 0)) } : photoMode.isOn ? photoMode.shadowView() : this.view;
       const R = this.gpuOn ? this.gpu : this.renderer,
         cam = S.camera,
         cx = box ? box.x : v.x,
@@ -5323,7 +5363,7 @@ export class LandGame {
     if (!suppress && !ownEnd)
       this.showEndNotice(
         this.fronts?.title || (this.observer
-          ? this.spectatorView?.winnerTitle(this.tacticalWinner) || 'Battle over'
+          ? this.spectatorView?.winnerTitle(this.tacticalWinner) || ownText('Battle over')
           : db.t(won ? 'TEXT_WIN_TACTICAL' : 'TEXT_LOSE_TACTICAL')),
         won || this.observer
       );

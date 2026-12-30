@@ -8,6 +8,7 @@ import { componentFont, loadComponentFont, paintNativeText } from '../nativefont
 import { dialogFontPixels, textPixelRatio, uiTextHeight } from './dialogtext.js';
 import { encyclopediaLines } from './galacticencyclopedia.js';
 import { activeLanguage } from '../language.js';
+import { ownText } from '../ownlabels.js';
 
 const yes = s => /^(yes|true|1)$/i.test(String(s || '').trim());
 const pair = (c, k, fallback) => {
@@ -54,7 +55,7 @@ export class ObjectivePanel {
     this.root.className = 'objective-panel';
     this.root.hidden = true;
     this.root.setAttribute('role', 'status');
-    this.root.setAttribute('aria-label', 'Objectives');
+    this.root.setAttribute('aria-label', ownText('Objectives'));
     this.root.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;pointer-events:none;z-index:8';
     document.body.appendChild(this.root);
     // its pictures are drawn one to one at the device pixels they land on (pixelsnap.js)

@@ -95,6 +95,27 @@ class LandAuthority {
   }
 }
 
+// Which squads are in each vehicle or building, from where the host says every soldier is. The command bar, the
+// slot marks and the exit pointer all read it. A squad already inside keeps its place in the row.
+export function fillHolders(units) {
+  const riding = new Map();
+  for (const unit of units) {
+    const holder = unit.inside;
+    if (!holder?.holds || unit.dead || !unit.squad) continue;
+    if (!riding.has(holder)) riding.set(holder, new Set());
+    riding.get(holder).add(unit.squad);
+  }
+  for (const unit of units) {
+    if (!unit.holds || (!unit.holds.length && !riding.has(unit))) continue;
+    const squads = riding.get(unit) || new Set();
+    const stayed = unit.holds.filter(squad => squads.has(squad));
+    // (going in ends a squad's selection, as on the host)
+    for (const squad of squads)
+      if (!unit.holds.includes(squad) && squad.members.every(member => member.inside)) squad.selected = false;
+    unit.holds = [...new Set([...stayed, ...squads])];
+  }
+}
+
 class LandReplica {
   constructor(game, poses) {
     this.game = game;
@@ -227,6 +248,7 @@ class LandReplica {
       unit.maxShield = member[7];
       unit.inside = poses.byId.get(member[8]) || null;
     }
+    fillHolders([...poses.byId.values()]);
     for (const [id, squad] of squads) if (!active.has(id) && squad.dead) squads.delete(id);
     // An item still in the works stays the same object, so what is ordered counts once.
     const same = (known, row) => known && row && known.type?.name === row[0] && known.side === row[3] && row[1] <= known.left;

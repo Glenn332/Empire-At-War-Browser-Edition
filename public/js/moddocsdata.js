@@ -79,7 +79,7 @@ export const TAGS = [
   },
   {
     name: 'Late_Fleets',
-    intro: 'In a single-player conquest a fleet of either side that is on its way to the planet joins a space battle there while it is fought, later the further out it is. It comes in behind where its side began. What the population limit has no room for waits as reinforcements. The player sees a countdown for their own fleets. Fleets further away, or later than the battle lasts, arrive on the map as usual. Without this rule the first fleet to arrive takes the others along at once.',
+    intro: 'In a single-player conquest a fleet of either side that is on its way to the planet joins a space battle there while it is fought, later the further out it is. It comes in behind where its side began. What the population limit has no room for waits as reinforcements. The player sees a countdown for their own fleets. Fleets further away, or later than the battle lasts, arrive on the map as usual. Without this rule a fleet the player ordered arrives in its own time, and computer fleets on their last jump to the planet come in with the first fleet to arrive.',
     rows: [
       ['Window', 'How many seconds of travel away a fleet may be at the start of the battle. 30 when left out.'],
       ['Battle_Seconds', 'How many seconds of battle each second of travel takes. 10 when left out, so the last fleets come after 5 minutes.'],
@@ -1136,8 +1136,8 @@ export const OBJECTS = [
       ['Count_Forces(player)', 'How many units still fight.'],
       ['Are_Arriving(player)', 'Land: whether units are on their way.'],
       ['Are_Cut_Off(player)', 'Land: whether nothing can come down from orbit.'],
-      ['Set_Last_Stand(on)', 'Land: with true, units go straight for the nearest enemy.'],
-      ['Set_Lives_Per_Soldier(lives)', 'Land conquest: how many reinforcements each soldier of a company is worth.'],
+      ['Set_Last_Stand(on)', 'Land: with true, units go straight for the nearest enemy that is not cloaked. In a Galactic Conquest they go for the nearest point to take or save instead when that is closer, and patrol their own points when there is neither.'],
+      ['Set_Lives_Per_Soldier(lives)', 'Land conquest: how many reinforcements each soldier of a company is worth. A vehicle always counts as one.'],
       ['Get_Limit(kind, player)', 'How many units of a kind a side may have. The kinds are those of `<Limit>`.'],
       ['Set_Limit(kind, amount, player)', 'Changes that limit. A negative number means no limit. Without a player it is for everyone.'],
       ['Set_Available(type, on, player)', 'Whether a unit can be sent and chosen. `type` is a type or its XML name.'],
@@ -1154,7 +1154,7 @@ export const OBJECTS = [
       ['Attack_Point(squad, point)', 'Land: take a command post.'],
       ['Defend_Point(squad, point)', 'Land: hold a command post.'],
       ['Hunt(squad, contact)', 'Land: go after an enemy.'],
-      ['Advance(squad)', 'Land: move towards the enemy. A squad without an order does this too.'],
+      ['Advance(squad)', 'Land: go for a near point to take, or where `Reinforcements.Set_Last_Stand` sends the units while it is on. A squad without an order does this too.'],
       ['Set_Rally_Point(player, point)', 'Land: new soldiers arrive as close to this point as they can. With nil they arrive anywhere.'],
       ['Attack(group, target)', 'Space: a flight or a group of warships attacks a target.'],
       ['Attack_Move(group, x, y)', 'Space: move to a place and fight on the way.'],
@@ -1165,7 +1165,7 @@ export const OBJECTS = [
       rows: [
         ['battle.Squads', '`Id`, `X`, `Y`, `Size`, `Role` (its order: "Attack", "Defend", "Hunt" or "Advance"), `Point` (the id of the point it goes to), `Anti_Armor` (soldiers with rockets) and `Avoids` (ids of the points it cannot reach).'],
         ['battle.Points', '`Id`, `X`, `Y`, `Owned`, `Locked`, `Reinforcements` (units can land there), `Source` (this side can land there now), `Enemy_Taking` and `We_Are_Taking`.'],
-        ['battle.Contacts', 'The enemies the side knows of: `Id`, `X`, `Y`, `Kind` and `Soldier`.'],
+        ['battle.Contacts', 'The enemies the side knows of: `Id`, `X`, `Y`, `Kind` and `Soldier`. An enemy that cloaks is lost to those shooting at it. It stays in the list for up to six seconds, at the place it was last seen.'],
         ['battle.Losses', 'Recent losses: `X`, `Y` and `Age` in seconds.'],
         ['battle', 'Also `Vehicles`, `Tickets_Left` (a share of 1), `Incoming` (soldiers arriving within five seconds), `Supplied` and `Last_Stand`.'],
         ['flights', '`Id`, `X`, `Y`, `Size`, `Bombers`, `Fighting`, `Chasing`, `Calm` (seconds without a fight) and `Since_Order`.'],
@@ -1662,12 +1662,22 @@ export const FONT_TAGS = [
   ['GameConstants.xml', '`<Text_Button_Default_Font_Name>` for buttons without a font, `<Win_Lose_Message_Font>`, `<Credits_Font>`, `<Game_Play_UI_Countdown_Font_Name>` for countdowns and `<Bink_Player_Caption_Font_Name>` for subtitles.']
 ];
 
-export const BAR_FILES = [
-  ['Data/Art/Textures/CommandBar/<faction>/', 'Textures (`.dds`, `.tga` or `.png`) that replace the ones with the same name.'],
-  ['Data/Art/Models/CommandBar/<faction>/i_tactical_controls.alo', 'The bar in battles, in space and on land.'],
-  ['Data/Art/Models/CommandBar/<faction>/i_galactic_controls.alo', 'The bar on the galaxy map.'],
-  ['Data/Art/Models/CommandBar/<faction>/i_main_reinforce.alo', 'The reinforcements panel in battles.'],
-  ['Data/XML/CommandBar/<faction>/', 'XML files with parts that replace the ones with the same name. They can have any name.']
+export const BAR_TAGS = [
+  ['<Faction>', 'The faction the bar is for, or a list of them with commas or spaces between. The names are the ones in the `<Faction Name="...">` of your factions XML.'],
+  ['<Tactical_Model_Name>', 'The control model in battles, in space and on land. Without it the bar keeps `i_tactical_controls.alo`.'],
+  ['<Galactic_Model_Name>', 'The control model on the galaxy map. Without it the bar keeps `i_galactic_controls.alo`.'],
+  ['<Reinforcements_Model_Name>', 'The model of the reinforcements panel in battles. Without it the bar keeps `i_main_reinforce.alo`.'],
+  ['<Texture_...>', 'The art that is part of the control models: the backgrounds, the reinforcements panel and the lines over the radar. See the table below.'],
+  ['<Faceplate_Faction>', 'The shape of the background: `Empire`, `Rebel` or `Underworld`. Without it the bar has the shape its faction already gets, which is the one of the Empire for a new faction.'],
+  ['<CommandBarComponent Name="...">', 'A part of the bar, written as in `CommandBarComponents.xml`. It takes the place of the part with the same name.']
+];
+
+// [tag, what it is, where it is seen]
+export const BAR_TEXTURES = [
+  ['Texture_Skirmish', 'The background of the bar', 'Battles in space and on land, also those of Galactic Conquest'],
+  ['Texture_Galactic', 'The background of the bar', 'The galaxy map'],
+  ['Texture_Reinforcements', 'The background of the reinforcements panel', 'Battles'],
+  ['Texture_Radar_Scan', 'The lines over the radar', 'Battles and the galaxy map']
 ];
 
 export const BAR_SHAPES = [
@@ -1778,6 +1788,15 @@ export const SHARED_FIELDS = [
 // ---- examples -------------------------------------------------------------------------------------------------------
 
 export const SNIPPETS = {
+  'label-file': {
+    title: 'Data/XML/Labels/GERMAN/My_Mod.xml',
+    file: 'My_Mod.xml',
+    code: `<?xml version="1.0" encoding="utf-8"?>
+<Labels>
+	<Label Text="Hold the Centre">Haltet die Mitte</Label>
+	<Label Text="Wave {number} arrives in {seconds} s">In {seconds} s kommt Welle {number}</Label>
+</Labels>`
+  },
   'font-files': {
     title: 'The files of a font mod',
     plain: true,
@@ -1804,38 +1823,92 @@ export const SNIPPETS = {
 }`
   },
   'bar-files': {
-    title: 'A command bar for the faction Hutts',
+    title: 'A mod with two command bars',
     plain: true,
     code: `Data/
 	Art/
-		Models/CommandBar/Hutts/
-			i_tactical_controls.alo
-			i_galactic_controls.alo
-		Textures/CommandBar/Hutts/
-			i_galactic_dashboard_skirmish_under.dds
-			i_galactic_dashboard_wide_under.dds
-			hutt_button_options.tga
-	XML/CommandBar/Hutts/
-		Hutt_Command_Bar.xml`
+		Models/
+			chiss_tactical_controls.alo
+			chiss_galactic_controls.alo
+		Textures/
+			hutt_dashboard_skirmish.dds
+			hutt_dashboard_wide.dds
+			hutt_reinforcement.dds
+			hutt_scan_lines.dds
+			hutt_options.tga
+			hutt_options_over.tga
+			hutt_options_press.tga
+			hutt_options_disabled.tga
+	XML/
+		CommandBarFiles.xml
+		Command_Bars_Criminals.xml
+		Command_Bars_Chiss.xml`
+  },
+  'bar-list': {
+    title: 'Data/XML/CommandBarFiles.xml',
+    file: 'CommandBarFiles.xml',
+    code: `<?xml version="1.0"?>
+<CommandBar_Files>
+	<File>Command_Bars_Criminals.xml</File>
+	<File>Command_Bars_Chiss.xml</File>
+</CommandBar_Files>`
   },
   'bar-xml': {
-    title: 'Data/XML/CommandBar/Hutts/Hutt_Command_Bar.xml',
-    file: 'Hutt_Command_Bar.xml',
+    title: 'Data/XML/Command_Bars_Criminals.xml',
+    file: 'Command_Bars_Criminals.xml',
     code: `<?xml version="1.0"?>
-<CommandBarComponents>
-	<CommandBarComponent Name="b_option_t">
-		<Type>TextButton</Type>
-		<Icon_Texture_Name>hutt_button_options.tga</Icon_Texture_Name>
-		<Mouse_Over_Texture_Name>i_button_command_bar_options_over.tga</Mouse_Over_Texture_Name>
-		<Selected_Texture_Name>i_button_command_bar_options_press.tga</Selected_Texture_Name>
-		<Disabled_Texture_Name>i_button_command_bar_options_disabled.tga</Disabled_Texture_Name>
-		<Tooltip_Text>TEXT_BUTTON_MAIN_MENU</Tooltip_Text>
-		<Mouse_Over_SFX>GUI_Highlight_Mouse_Over</Mouse_Over_SFX>
-		<Click_SFX>GUI_Button_Press_2_SFX</Click_SFX>
-		<Selected_Alpha>True</Selected_Alpha>
-		<Click_Shift>True</Click_Shift>
-	</CommandBarComponent>
-</CommandBarComponents>`
+<CommandBars>
+	<CommandBar Name="Hutt_Command_Bar">
+		<Faction>Hutts, Black_Sun, Pykes</Faction>
+
+		<!-- the shape of the Underworld with its own art -->
+		<Faceplate_Faction>Underworld</Faceplate_Faction>
+		<Texture_Skirmish>hutt_dashboard_skirmish.dds</Texture_Skirmish>
+		<Texture_Galactic>hutt_dashboard_wide.dds</Texture_Galactic>
+		<Texture_Reinforcements>hutt_reinforcement.dds</Texture_Reinforcements>
+		<Texture_Radar_Scan>hutt_scan_lines.dds</Texture_Radar_Scan>
+
+		<!-- the options button in battles -->
+		<CommandBarComponent Name="b_option_t">
+			<Type>TextButton</Type>
+			<Icon_Texture_Name>hutt_options.tga</Icon_Texture_Name>
+			<Mouse_Over_Texture_Name>hutt_options_over.tga</Mouse_Over_Texture_Name>
+			<Selected_Texture_Name>hutt_options_press.tga</Selected_Texture_Name>
+			<Disabled_Texture_Name>hutt_options_disabled.tga</Disabled_Texture_Name>
+			<Tooltip_Text>TEXT_BUTTON_MAIN_MENU</Tooltip_Text>
+			<Mouse_Over_SFX>GUI_Highlight_Mouse_Over</Mouse_Over_SFX>
+			<Click_SFX>GUI_Button_Press_2_SFX</Click_SFX>
+			<Selected_Alpha>True</Selected_Alpha>
+			<Click_Shift>True</Click_Shift>
+		</CommandBarComponent>
+
+		<!-- the options button on the galaxy map -->
+		<CommandBarComponent Name="b_option_g">
+			<Type>TextButton</Type>
+			<Icon_Texture_Name>hutt_options.tga</Icon_Texture_Name>
+			<Mouse_Over_Texture_Name>hutt_options_over.tga</Mouse_Over_Texture_Name>
+			<Selected_Texture_Name>hutt_options_press.tga</Selected_Texture_Name>
+			<Disabled_Texture_Name>hutt_options_disabled.tga</Disabled_Texture_Name>
+			<Mouse_Over_SFX>GUI_Highlight_Mouse_Over</Mouse_Over_SFX>
+			<Click_SFX>GUI_Button_Press_2_SFX</Click_SFX>
+			<Selected_Alpha>True</Selected_Alpha>
+			<Tooltip_Text>TEXT_BUTTON_MAIN_MENU</Tooltip_Text>
+			<Click_Shift>True</Click_Shift>
+		</CommandBarComponent>
+	</CommandBar>
+</CommandBars>`
+  },
+  'bar-models': {
+    title: 'Data/XML/Command_Bars_Chiss.xml',
+    file: 'Command_Bars_Chiss.xml',
+    code: `<?xml version="1.0"?>
+<CommandBars>
+	<CommandBar Name="Chiss_Command_Bar">
+		<Faction>Chiss</Faction>
+		<Tactical_Model_Name>chiss_tactical_controls.alo</Tactical_Model_Name>
+		<Galactic_Model_Name>chiss_galactic_controls.alo</Galactic_Model_Name>
+	</CommandBar>
+</CommandBars>`
   },
   'change-control': {
     title: 'Data/Scripts/Modes/Battlefront_Control.lua (a part)',

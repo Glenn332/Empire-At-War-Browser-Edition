@@ -1,3 +1,4 @@
+import { ownText } from '../ownlabels.js';
 // Local observations only. A missing echo can mean loss in either direction.
 const labels = ['Connected', 'Unstable connection', 'Poor connection', 'Reconnecting…'];
 
@@ -90,12 +91,12 @@ export function monitorConnection(lock) {
     const recent = quality.recentPing(now);
     const ping = recent === undefined || level === 3 ? '' : ' · ' + Math.round(recent) + ' ms';
     panel.dataset.level = level;
-    status.textContent = '● ' + labels[level] + ping;
+    status.textContent = '● ' + ownText(labels[level]) + ping;
     if (level === 2 && now >= nextWarning) {
       warningUntil = now + 5000;
       nextWarning = now + 30000;
     }
-    const text = level === 2 && now < warningUntil ? 'Commands and movement may be delayed.' : '';
+    const text = level === 2 && now < warningUntil ? ownText('Commands and movement may be delayed.') : '';
     if (warning.textContent !== text) warning.textContent = text;
   };
   const timer = setInterval(refresh, 500);

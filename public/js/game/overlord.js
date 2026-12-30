@@ -4,6 +4,7 @@ import { inCategory } from './land.js';
 import { keysOf, keyName } from './keybinds.js';
 import { heightAt } from './terrain.js';
 import { controlRulesOf } from './controlrules.js';
+import { ownText } from '../ownlabels.js';
 // game and mod text goes into markup escaped, so a unit name can't carry HTML
 const html = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -83,7 +84,7 @@ export class Overlord {
     this.els = [css];
     document.head.appendChild(css);
     this.banner = mk('ov-banner eaw-frame-s');
-    this.banner.innerHTML = `<b>Overlord</b>Order your squads<i>|</i>Scroll in on a unit to take it<i>|</i><span class="eaw-key">${this.key()}</span>Take selected<i>|</i><span class="eaw-key">Enter</span>Deploy`;
+    this.banner.innerHTML = `<b>${ownText('Overlord')}</b>${ownText('Order your squads')}<i>|</i>${ownText('Scroll in on a unit to take it')}<i>|</i><span class="eaw-key">${this.key()}</span>${ownText('Take selected')}<i>|</i><span class="eaw-key">Enter</span>${ownText('Deploy')}`;
     this.tip = mk('ov-tip eaw-frame-s');
     this.veil = mk('ov-veil');
     this.scan = mk('ov-scan eaw-scan');
@@ -321,7 +322,7 @@ export class Overlord {
     if (sh.state === 'command') {
       const u = this.hover || this.picked();
       if (u) this.takeOver(u);
-      else sh.flash(`Point at one of your units, or select one, then press ${this.key()}`);
+      else sh.flash(ownText('Point at one of your units, or select one, then press {key}', { key: this.key() }));
       return;
     }
     this.enterCommand();
@@ -477,7 +478,7 @@ export class Overlord {
       seat = b ? sh.seatOf() : null,
       at = seat || b || sh.fellAt || null,
       yaw = sh.yaw;
-    this.startBlend('out', 'Tactical view', 'Command your squads');
+    this.startBlend('out', ownText('Tactical view'), ownText('Command your squads'));
     sh.waves.releaseCamera();
     const left = b ? this.release() : null;
     sh.state = 'command';
@@ -511,7 +512,7 @@ export class Overlord {
     const sh = this.sh;
     if ((!this.on && !fromMap) || this.blend || !this.takeable(u)) return false;
     if (!controlRulesOf(sh.world).allowsUnit(u)) {
-      sh.flash('That unit cannot be taken over');
+      sh.flash(ownText('That unit cannot be taken over'));
       return false;
     }
     if (sh.netClient) {
@@ -533,7 +534,7 @@ export class Overlord {
     const sh = this.sh,
       g = sh.game;
     if (this.on) {
-      this.startBlend('in', sh.nameOf(shown.type), 'Taking control');
+      this.startBlend('in', sh.nameOf(shown.type), ownText('Taking control'));
       this.leaveCommand();
     }
     g.ui?.select?.([]);
@@ -558,7 +559,7 @@ export class Overlord {
     this.taking = false;
     if (sh.state !== 'command') return;
     if (!got || !got.unit || got.unit.dead) {
-      sh.flash('That unit cannot be taken over');
+      sh.flash(ownText('That unit cannot be taken over'));
       return;
     }
     const body = got.unit,
@@ -643,7 +644,7 @@ export class Overlord {
 
   possessed(u, landed = false) {
     if (!this.on) return;
-    if (!this.blend && u && !landed) this.startBlend('in', this.sh.nameOf(u.type), 'Deployed');
+    if (!this.blend && u && !landed) this.startBlend('in', this.sh.nameOf(u.type), ownText('Deployed'));
     if (document.body.classList.contains('shooter-command')) this.look(false);
     this.wantDeploy = false;
     this.pull = 0;
@@ -663,7 +664,7 @@ export class Overlord {
       this.tip.style.left = m.x + 'px';
       this.tip.style.top = m.y + 'px';
       const near = g.view.dist <= this.minDist() * OV.takeDist;
-      this.tip.innerHTML = `${html(sh.nameOf(this.hover.type))}<span>${near ? 'Scroll in' : 'Zoom in'} or ${this.key()} to take control</span>`;
+      this.tip.innerHTML = `${html(sh.nameOf(this.hover.type))}<span>${near ? ownText('Scroll in or {key} to take control', { key: this.key() }) : ownText('Zoom in or {key} to take control', { key: this.key() })}</span>`;
     } else this.tip.style.display = 'none';
   }
 

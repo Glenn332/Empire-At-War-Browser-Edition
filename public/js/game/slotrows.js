@@ -1,3 +1,4 @@
+import { ownText } from '../ownlabels.js';
 export const MAX_SLOTS = 100;
 export const ROWS = 8;
 export function rowsOf(dlg) {
@@ -91,7 +92,7 @@ export function slotWindow(dlg, { rows = rowsOf(dlg), count, draw, add = null, c
     return b;
   };
   const addBtn = add
-    ? button('Add Slot', first.x, first.w, () => {
+    ? button(ownText('Add Slot'), first.x, first.w, () => {
         add();
         update();
         go(count() - rows);
@@ -125,7 +126,7 @@ export function slotWindow(dlg, { rows = rowsOf(dlg), count, draw, add = null, c
     up.hidden = down.hidden = !scroll;
     up.classList.toggle('off', off <= 0);
     down.classList.toggle('off', off >= max());
-    label.textContent = scroll ? `Players ${off + 1}-${off + rows} of ${n}` : '';
+    label.textContent = scroll ? ownText('Players {off}-{off2} of {n}', { off: off + 1, off2: off + rows, n }) : '';
     if (addBtn) addBtn.classList.toggle('off', n >= MAX_SLOTS || !canAdd());
   }
   update();

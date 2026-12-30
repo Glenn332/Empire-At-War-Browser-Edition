@@ -6,6 +6,7 @@ import { answerWorkerFile } from '../vfs.js';
 import { scriptedLoadout, spaceLoadout } from './battleera.js';
 import { createdTeam, isFighterFlight } from './sim.js';
 import { labelOf } from './objectcatalogue.js';
+import { ownText } from '../ownlabels.js';
 
 export function fighterCounts(groups, resolveIcon = iconUrl) {
   const flights = new Map();
@@ -128,11 +129,11 @@ export class CarrierPreview {
       tip.style.left = Math.max(6, Math.min(left, innerWidth - tip.offsetWidth - 6)) + 'px';
       tip.style.top = Math.max(6, Math.min(bounds.top, innerHeight - tip.offsetHeight - 6)) + 'px';
     };
-    const heading = 'Carrier fighters · ' + (era == null ? 'Default' : 'Era ' + era);
+    const heading = `${ownText('Carrier fighters')} · ${era == null ? ownText('Default') : ownText('Era {era}', { era })}`;
     let unavailable = false;
     if (scripts.length) {
       line('b', heading);
-      line('small', 'Checking scripted loadout…');
+      line('small', ownText('Checking scripted loadout…'));
       position();
       for (const ship of scripts) {
         const flights = await this.scripted(ship.name, player.factionName, era, signal);
@@ -146,7 +147,7 @@ export class CarrierPreview {
     if (!rows.length && !unavailable) return this.hover.abort();
     line('b', label);
     line('small', heading);
-    if (!enabled) line('strong', 'Launches off · 0 craft launch automatically');
+    if (!enabled) line('strong', ownText('Launches off · 0 craft launch automatically'));
     for (const row of rows) {
       const entry = line('div', row.name);
       if (row.icon) {
@@ -155,12 +156,12 @@ export class CarrierPreview {
         image.src = row.icon;
         entry.prepend(image);
       }
-      const count = row.count + (row.count === 1 ? ' flight' : ' flights');
-      const reserve = row.reserve ? ' · ' + (row.reserve === Infinity ? 'Unlimited' : row.reserve) + (row.reserve === 1 ? ' reserve flight' : ' reserve flights') : '';
-      line('small', count + ' · ' + row.count * row.size + ' craft' + reserve, entry);
+      const count = ownText('Flights: {count}', { count: row.count });
+      const reserve = row.reserve ? ' · ' + ownText('Reserve: {count}', { count: row.reserve === Infinity ? ownText('Unlimited') : row.reserve }) : '';
+      line('small', count + ' · ' + ownText('Craft: {count}', { count: row.count * row.size }) + reserve, entry);
     }
-    if (unavailable) line('small', 'Scripted loadout unavailable');
-    else if (scripts.length) line('footer', 'Estimated opening wave · Scripts may vary');
+    if (unavailable) line('small', ownText('Scripted loadout unavailable'));
+    else if (scripts.length) line('footer', ownText('Estimated opening wave · Scripts may vary'));
     line('footer', hint);
     position();
   }

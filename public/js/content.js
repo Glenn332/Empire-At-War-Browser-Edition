@@ -1,4 +1,5 @@
 import { edition, EDITIONS } from './edition.js';
+import { ownText } from './ownlabels.js';
 
 let gathered = null;
 let current = null;
@@ -61,19 +62,19 @@ export function contentDifferences(saved, running) {
   if (!saved || !running) return [];
   const out = [];
   if (saved.edition && running.edition && saved.edition !== running.edition)
-    out.push(`${EDITION_NAMES[saved.edition] || saved.edition} save, running ${EDITION_NAMES[running.edition] || running.edition}`);
+    out.push(ownText('{edition} save, running {running}', { edition: EDITION_NAMES[saved.edition] || saved.edition, running: EDITION_NAMES[running.edition] || running.edition }));
   const savedMods = saved.mods || [],
     runningMods = running.mods || [];
   const runningByKey = new Map(runningMods.map(mod => [modKey(mod), mod]));
   const savedKeys = new Set(savedMods.map(modKey));
   for (const mod of savedMods) {
     const here = runningByKey.get(modKey(mod));
-    if (!here) out.push(`missing ${mod.name}${mod.version ? ' ' + mod.version : ''}`);
-    else if (mod.version && here.version && mod.version !== here.version) out.push(`${mod.name} ${mod.version} save, running ${here.version}`);
-    else if (mod.files && here.files && mod.files !== here.files) out.push(`${mod.name} changed since the save`);
+    if (!here) out.push(ownText('missing {mod}', { mod: mod.name + (mod.version ? ' ' + mod.version : '') }));
+    else if (mod.version && here.version && mod.version !== here.version) out.push(ownText('{name} {version} save, running {version2}', { name: mod.name, version: mod.version, version2: here.version }));
+    else if (mod.files && here.files && mod.files !== here.files) out.push(ownText('{name} changed since the save', { name: mod.name }));
   }
-  for (const mod of runningMods) if (!savedKeys.has(modKey(mod))) out.push(`${mod.name} is loaded but was not in the save`);
+  for (const mod of runningMods) if (!savedKeys.has(modKey(mod))) out.push(ownText('{name} is loaded but was not in the save', { name: mod.name }));
   const sameSet = savedMods.length === runningMods.length && savedMods.every(mod => runningByKey.has(modKey(mod)));
-  if (sameSet && savedMods.some((mod, i) => modKey(mod) !== modKey(runningMods[i]))) out.push('mods in a different order');
+  if (sameSet && savedMods.some((mod, i) => modKey(mod) !== modKey(runningMods[i]))) out.push(ownText('mods in a different order'));
   return out;
 }

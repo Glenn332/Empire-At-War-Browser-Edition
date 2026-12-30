@@ -1,0 +1,272 @@
+/* Photo mode (js/game/photomode.js): everything but the battle, its own panel and the controller on the screen goes. */
+.photo-mode > :not(#view):not(iframe):not(.photo-ui):not(.vpad):not(#softCursor) {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+.photo-mode > :not(#view):not(iframe):not(.photo-ui):not(.vpad):not(#softCursor) * {
+  pointer-events: none !important;
+}
+.photo-mode #view canvas.overlay,
+.photo-mode #view > :not(canvas) {
+  display: none !important;
+}
+.photo-mode,
+.photo-mode #view,
+.photo-mode #view canvas {
+  cursor: crosshair !important;
+  --cursor-hidden: 0;
+}
+.photo-mode.photo-clean,
+.photo-mode.photo-clean #view,
+.photo-mode.photo-clean #view canvas {
+  cursor: none !important;
+  --cursor-hidden: 1;
+}
+.photo-ui {
+  position: fixed;
+  inset: 0;
+  z-index: 2147481000;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  color: var(--ink);
+  font: 500 13px/1.3 'EmpireAtWar-Medium', 'Segoe UI', sans-serif;
+  overflow: hidden;
+}
+.photo-frame {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.72);
+}
+.photo-clean .photo-frame {
+  box-shadow: 0 0 0 100vmax #000;
+}
+.photo-frame i {
+  position: absolute;
+  display: none;
+  background: rgba(255, 255, 255, 0.45);
+  box-shadow: 0 0 2px #000;
+}
+.photo-frame .across {
+  left: 0;
+  right: 0;
+  height: 1px;
+}
+.photo-frame .down {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+.photo-frame[data-guides='thirds'] i,
+.photo-frame[data-guides='cross'] i:nth-child(odd) {
+  display: block;
+}
+.photo-frame .across:nth-child(1) {
+  top: 33.333%;
+}
+.photo-frame .across:nth-child(2) {
+  top: 66.667%;
+}
+.photo-frame .down:nth-child(3) {
+  left: 33.333%;
+}
+.photo-frame .down:nth-child(4) {
+  left: 66.667%;
+}
+.photo-frame[data-guides='cross'] .across {
+  top: 50%;
+}
+.photo-frame[data-guides='cross'] .down {
+  left: 50%;
+}
+.photo-panel {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  width: min(370px, calc(100vw - 32px));
+  max-height: calc(100vh - 110px);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  pointer-events: auto;
+  background: rgba(4, 12, 23, 0.86);
+  border: 1px solid #577b9d;
+  box-shadow: inset 0 0 12px #203c58, 0 2px 8px #0009;
+}
+.photo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 16px;
+}
+.photo-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.photo-buttons button {
+  flex: 1 1 auto;
+}
+.photo-panel button {
+  padding: 5px 9px;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+  background: rgba(38, 66, 96, 0.75);
+  border: 1px solid #577b9d;
+}
+.photo-panel button:hover {
+  background: rgba(66, 108, 150, 0.9);
+}
+.photo-panel button.main {
+  color: #fff;
+  background: rgba(44, 110, 170, 0.95);
+}
+.photo-rows {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.photo-panel.closed .photo-rows {
+  display: none;
+}
+.photo-rows h4 {
+  margin: 8px 0 3px;
+  color: #8fb6da;
+  font: inherit;
+  font-size: 12px;
+}
+.photo-row {
+  display: grid;
+  grid-template-columns: 132px 1fr 52px;
+  align-items: center;
+  gap: 6px;
+  min-height: 25px;
+  padding: 0 4px;
+}
+.photo-row.photo-choice {
+  grid-template-columns: 132px 26px 1fr 26px;
+}
+.photo-row.photo-choice button {
+  padding: 1px 0;
+}
+.photo-row.photo-choice .photo-value {
+  text-align: center;
+}
+.photo-row.chosen {
+  background: rgba(80, 140, 200, 0.35);
+}
+.photo-row input {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+}
+.photo-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.photo-controls {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  translate: -50% 0;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px 14px;
+  padding: 7px 12px;
+  background: rgba(4, 12, 23, 0.8);
+  border: 1px solid #577b9d;
+}
+.photo-controls span {
+  white-space: nowrap;
+}
+.photo-controls kbd {
+  display: inline-block;
+  margin-right: 5px;
+  padding: 1px 6px;
+  color: #fff;
+  font: inherit;
+  background: rgba(60, 96, 134, 0.9);
+  border-radius: 3px;
+}
+.photo-message {
+  position: absolute;
+  left: 16px;
+  top: 16px;
+  max-width: calc(100vw - 450px);
+  padding: 7px 14px;
+  background: rgba(4, 12, 23, 0.86);
+  border: 1px solid #577b9d;
+  opacity: 0;
+  transition: opacity 0.25s;
+}
+.photo-message.shown {
+  opacity: 1;
+}
+.photo-clean .photo-panel,
+.photo-clean .photo-controls,
+.photo-clean .photo-message,
+.photo-clean .photo-frame i {
+  display: none;
+}
+.photo-ring {
+  position: absolute;
+  width: 46px;
+  height: 46px;
+  translate: -50% -50%;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 6px #000;
+  animation: photo-ring 0.9s ease-out forwards;
+}
+.photo-clean .photo-ring {
+  display: none;
+}
+.photo-flash {
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  animation: photo-flash 0.35s ease-out forwards;
+}
+@keyframes photo-ring {
+  from {
+    scale: 1.7;
+    opacity: 0;
+  }
+  30% {
+    scale: 1;
+    opacity: 1;
+  }
+  to {
+    scale: 1;
+    opacity: 0;
+  }
+}
+@keyframes photo-flash {
+  from {
+    opacity: 0.7;
+  }
+  to {
+    opacity: 0;
+  }
+}
+/* the controller on the screen has the lower corners */
+.photo-ui.touch .photo-controls {
+  top: 16px;
+  bottom: auto;
+  left: 16px;
+  translate: none;
+  flex-direction: column;
+  font-size: 11px;
+}
+.photo-ui.touch .photo-panel {
+  max-height: max(150px, calc(100vh - 300px));
+}

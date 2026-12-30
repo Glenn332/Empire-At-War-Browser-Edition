@@ -14,6 +14,7 @@ import { parseStoryDialog } from './galacticstorydialog.js';
 import { openDialog } from './dialogs.js';
 import { bonusMissions } from './bonusmissions.js';
 import { obliterate } from './galacticobliterate.js';
+import { ownText } from '../ownlabels.js';
 
 const key = s =>
   String(s || '')
@@ -80,7 +81,7 @@ export async function campaignMissions(campaign) {
       .filter((a, i, all) => a.act > 1 && all.findIndex(b => b.act === a.act) === i)
       .sort((a, b) => a.act - b.act);
     if (!acts.length) return [];
-    const raw = (db.t('TEXT_ACT') || 'Act').trim(),
+    const raw = (db.t('TEXT_ACT') || ownText('Act')).trim(),
       word = raw === raw.toUpperCase() ? raw[0] + raw.slice(1).toLowerCase() : raw;
     return [{ event: null, act: 1, first: true }, ...acts].map(a => ({
       ...a,
@@ -385,17 +386,17 @@ export async function pickMission(campaign, { audio = null } = {}) {
   const dlg = await openDialog('IDD_LOAD_GAME_DIALOG', { stretch: true, nativeFrame: true });
   if (!dlg) return missions[0];
   for (const id of ['IDC_CHECK_RECORDINGS', 'IDC_DELETE_GAME_BUTTON']) dlg.show(id, false);
-  const name = db.t(campaign.str('Text_ID')) || 'Campaign',
+  const name = db.t(campaign.str('Text_ID')) || ownText('Campaign'),
     heading = dlg.ctl('IDC_STATIC_MEDIUM');
   // a dialog whose heading has no room for a line of its own (its box is lower than its text) names the campaign
   // above the list instead
   const room = !!heading && parseFloat(heading.style.height) >= parseFloat(heading.style.fontSize);
   dlg.setText('IDC_STATIC_MEDIUM', room ? name : '');
-  dlg.setText('IDC_SAVED_GAMES_TEXT', room ? 'Missions' : name);
-  dlg.setText('IDC_LOAD_GAME_BUTTON', db.t('TEXT_BUTTON_BEGIN') || 'Begin');
+  dlg.setText('IDC_SAVED_GAMES_TEXT', () => room ? ownText('Missions') : name);
+  dlg.setText('IDC_LOAD_GAME_BUTTON', () => db.t('TEXT_BUTTON_BEGIN') || ownText('Begin'));
   const rows = missions.map((m, i) => ({
     key: i,
-    label: m.bonus ? 'Bonus:  ' + m.title : m.label || m.number + m.part + '.  ' + (m.title || db.t('TEXT_MISSION') || 'Mission'),
+    label: m.bonus ? ownText('Bonus:  ') + m.title : m.label || m.number + m.part + '.  ' + (m.title || db.t('TEXT_MISSION') || ownText('Mission')),
     note: ''
   }));
   return new Promise(done => {

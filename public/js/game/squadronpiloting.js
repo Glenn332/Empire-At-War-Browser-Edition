@@ -2,6 +2,7 @@
 // the key for direct control puts them in the first living craft of the squadron they selected, and gives it back. The rest
 // loads with the first use. What the battle itself does about it is in squadronpilots.js.
 import { battleRulesFor } from './gamemodes.js';
+import { ownText } from '../ownlabels.js';
 
 // The other pages of a multiplayer battle in space know from its setup whether the host's mods let them fly.
 export async function tellPiloting(setup) {
@@ -23,7 +24,7 @@ export function pilotSquadron(game, selection) {
   const squad = selection.find(entity => canFly(entity, game.human));
   if (!squad) {
     if (globalThis.directControl && selection.length) return false;
-    game.message('Select one of your starfighter squadrons to fly it', 'bad');
+    game.message(ownText('Select one of your starfighter squadrons to fly it'), 'bad');
     return true;
   }
   game.squadronPiloting ||= new SquadronPiloting(game, rule);

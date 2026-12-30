@@ -23,6 +23,7 @@ import { raiseTech } from './galacticproduction.js';
 import { placeStartingForce } from './galaxy.js';
 import { announceAutosave } from './galacticautosave.js';
 import { shareOf } from './modshare.js';
+import { ownText } from '../ownlabels.js';
 
 export const GTICK = 1 / 30;
 const key = x => String(x || '').toUpperCase();
@@ -399,7 +400,7 @@ export function runCommand(game, faction, cmd) {
         // another player's save lands in one slot per player here, so a flood of saves can't fill this disk
         const slot = mine ? (cmd.slot != null ? String(cmd.slot) : null) : 'net-' + key(faction).replace(/[^A-Z0-9_]/g, '');
         putSave(snapshot(game, name), slot)
-          .then(() => game.message?.(`${db.t('TEXT_SAVE_GAME_TITLE') || 'Save Game'}: ${name}`, 'good'))
+          .then(() => game.message?.(`${db.t('TEXT_SAVE_GAME_TITLE') || ownText('Save Game')}: ${name}`, 'good'))
           .catch(error => console.error(error));
       } catch (error) {
         console.error(error);
@@ -564,7 +565,7 @@ export class GalacticNet {
       if ((this.stalled += real) > 2 && !this.stallSaid) {
         this.stallSaid = true;
         const who = held ? [] : L.waitingFor();
-        g.message(who.length ? `Waiting for ${who.join(', ')}...` : 'Waiting...');
+        g.message(who.length ? ownText('Waiting for {who}...', { who: who.join(', ') }) : ownText('Waiting...'));
       }
     } else {
       this.stalled = 0;

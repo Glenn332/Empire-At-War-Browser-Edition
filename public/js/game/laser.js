@@ -74,7 +74,7 @@ export class LaserBatch {
         void main() { vec4 t = texture2D(map, vUv); vec3 c = t.rgb * vTint * t.a; float m = max(c.r, max(c.g, c.b));
           float a = clamp(m * 1.6, 0.0, 1.0); gl_FragColor = vec4(c / max(m, 1e-3) * a, a); }`
         : `uniform sampler2D map; varying vec2 vUv; varying vec3 vTint;
-        void main() { vec4 t = texture2D(map, vUv); gl_FragColor = vec4(t.rgb * vTint * t.a, 1.0); }`,
+        void main() { gl_FragColor = vec4(texture2D(map, vUv).rgb * vTint, 1.0); }`,
       transparent: true,
       side: THREE.DoubleSide,
       depthWrite: false,
@@ -97,17 +97,17 @@ export class LaserBatch {
       const file = projectile.str('Space_Model_Name') || projectile.str('Land_Model_Name');
       column = projectile.has('Projectile_Laser_Color') ? 2 : /G\.ALO$/i.test(file) ? 3 : 0;
     }
-    // Beam colours come from the atlas. Only kites take the projectile tint.
-    const [red, green, blue, alpha = 255] = kite ? projectile.vec('Projectile_Laser_Color', [255, 255, 255, 255]) : [255, 255, 255];
-    const intensity = alpha / (255 * 255);
+    // Beam colours come from the atlas. Only kites take the projectile tint. Bolts are light added to the picture, so
+    // the alpha of the tint and of the texture is left out, as in the original game.
+    const [red, green, blue] = kite ? projectile.vec('Projectile_Laser_Color', [255, 255, 255]) : [255, 255, 255];
     return (projectile._laser = {
       kite,
       u: (column || 0) * size,
       v: (row || 0) * size,
       size,
-      r: red * intensity,
-      g: green * intensity,
-      b: blue * intensity
+      r: red / 255,
+      g: green / 255,
+      b: blue / 255
     });
   }
   begin() {

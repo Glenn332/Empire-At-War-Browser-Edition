@@ -21,6 +21,7 @@ import { BeaconView } from './beacons.js';
 import { DoubleClick } from './doubleclick.js';
 import { PICKS_UNIT, SILENT, bribeCost } from './landabilities.js';
 import { ControlGroups } from './controlgroups.js';
+import { ownText } from '../ownlabels.js';
 
 const $ = id => document.getElementById(id);
 const up = n => String(n).toUpperCase();
@@ -201,6 +202,7 @@ export class LandUI {
       return best;
     };
     const view = {
+      battle: w,
       get units() {
         return w.squads.filter(q => q.members.length && !q.arriving && !q.craft);
       },
@@ -232,17 +234,17 @@ export class LandUI {
       },
       cantBuild: (b, t) => {
         const own = this.siteOf(b);
-        if (own && own.building) return 'Already building';
-        if (siteFor(b, t)) return w.credits[this.me] < costOf(t) ? 'Not enough credits' : null;
-        if (own) return 'Cannot be built there';
+        if (own && own.building) return ownText('Already building');
+        if (siteFor(b, t)) return w.credits[this.me] < costOf(t) ? ownText('Not enough credits') : null;
+        if (own) return ownText('Cannot be built there');
         const u = b.members[0];
-        return u ? w.cantBuy(u, t, this.me) : 'Cannot be built there';
+        return u ? w.cantBuy(u, t, this.me) : ownText('Cannot be built there');
       },
       startBuild: (b, t) => {
         const s = siteFor(b, t);
         if (s) return w.startSite(s, t, this.me);
         const u = b.members[0];
-        return u ? w.buy(u, t, this.me, true) : 'Cannot be built there';
+        return u ? w.buy(u, t, this.me, true) : ownText('Cannot be built there');
       },
       queuesOf: b => {
         if (b.isPad) return b.buildQueues;
@@ -304,7 +306,8 @@ export class LandUI {
         .join(' ')
         .split(/\s+/)
         .filter(Boolean);
-      this.bar.bWeapon.title = (tips[3] && db.t(tips[3])) || 'Bombing run';
+      this.bar.bWeapon._tip = () => (tips[3] && db.t(tips[3])) || ownText('Bombing run');
+      this.bar.bWeapon.title = this.bar.bWeapon._tip();
       this.bar.setButtonImage(this.bar.bWeapon, 'icon', this.bar.textureName('b_special_weapon', 'Icon_Alternate_Texture_Name', 3));
     }
     this.bar.bWeapon.onclick = () => {
@@ -412,7 +415,7 @@ export class LandUI {
     const own = this.mine().filter(s => !s.isPad);
     if (own.length) this.groups.set(n, own);
     else this.groups.delete(n);
-    this.game.message(own.length ? `Group ${n} set` : `Group ${n} cleared`);
+    this.game.message(own.length ? ownText('Group {n} set', { n }) : ownText('Group {n} cleared', { n }));
   }
   // the digit: selects group n's living squads; pressed again on the same selection, the camera goes to them
   recallGroup(n) {
@@ -543,7 +546,7 @@ export class LandUI {
     this.game.command({ c: 'bomb', x: g.x, y: g.y });
   }
   orbitalWhy(g) {
-    return !g ? 'Not on the map' : bombardTargetWhy(this.world, this.me, g.x, g.y);
+    return !g ? ownText('Not on the map') : bombardTargetWhy(this.world, this.me, g.x, g.y);
   }
   orbitalAt(g) {
     const why = this.orbitalWhy(g);

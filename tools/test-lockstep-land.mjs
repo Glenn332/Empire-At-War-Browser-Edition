@@ -181,7 +181,7 @@ globalThis.Worker = class {
 };
 const maps = [...archive.index.keys()].filter(n => /MAPS.*_LAND.*\.TED$/i.test(n)).map(n => n.split(String.fromCharCode(92)).pop());
 const mapFile = maps.filter(m => m.toUpperCase().includes(mapPick.toUpperCase())).sort()[0] || maps.sort()[0];
-const sides = ['Empire', 'Rebel'];
+const sides = arg('--sides', 'Empire,Rebel').split(',');
 const setup = {
   mode: 'land',
   mapFile,
@@ -227,8 +227,9 @@ const g = new LandGame(setup, { audio, progress() {} });
 await g.start();
 if (flag('--delay-points') && !delayedPoints) throw new Error('No capture point models to delay');
 if (battlefrontStart) {
-  const { checkBattlefrontStart } = await import('./test-land-battlefront-start.mjs');
-  await checkBattlefrontStart(g);
+  const { checkBattlefrontStart, startReport } = await import('./test-land-battlefront-start.mjs');
+  if (flag('--start-report')) quiet(JSON.stringify({ result: startReport(g) }));
+  else await checkBattlefrontStart(g);
   process.exit(0);
 }
 const w = g.world,

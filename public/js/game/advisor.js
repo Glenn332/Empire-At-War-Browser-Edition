@@ -1,7 +1,8 @@
 import { db } from '../gamedata.js';
 import { iconUrl } from '../icons.js';
+import { ownText } from '../ownlabels.js';
 
-const T = (id, fallback = '') => db.t(id) || fallback;
+const T = (id, fallback = '') => db.t(id) || ownText(fallback);
 const rgb = (s, def) => {
   const c = (s || '')
     .split(/[\s,]+/)

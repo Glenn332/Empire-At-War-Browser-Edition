@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SPREAD, RETICLE, CFG_KEY, loadCfg, updateSpread, scatterShot } from './infantryaim.js';
 import { lockMouse } from '../rawmouse.js';
+import { gamePad } from '../padview.js';
 import { db, spawnList } from '../gamedata.js';
 import { heightAt } from './terrain.js';
 import { buildsFor, costOf, inCategory, isUpgrade, missingFor, isHeroCompany, animReady, animClip, turretWalker, airborne } from './land.js';
@@ -43,6 +44,7 @@ import { OrbitLink, orbitalWanted, orbitalPlayable } from './orbitlink.js';
 import { NO_RULES } from './forcerules.js';
 import { NO_SCREENS } from './controlscreens.js';
 import { modesWith } from './gamemodes.js';
+import { ownLine, ownText } from '../ownlabels.js';
 
 // a seeded random source (the same numbers for the same seed on every screen)
 function seededRandom(seed) {
@@ -108,6 +110,7 @@ const REACH = 1600,
   // spreads over the posts instead of all running at the nearest, often the enemy's stronghold.
   OBJECTIVE = { held: 1.35, crowd: 60, near: 250 },
   IDLE_GO = 1.5,
+  PATROL_TIME = 40, // how long a team guards one post before it walks to the next (s), see patrolGoal
   BOT_TICK = 0.25,
   LIGHT_HIT = 14,
   AIR = { slow: 0.35, cruise: 0.7, accel: 0.8, floor: 12, ceil: 380, climb: 0.9, lift: 0.6, roll: 0.9, look: 60 },
@@ -266,6 +269,23 @@ function usePalette(safe) {
   r.setProperty('--sh-enemy', PAL.enemy);
 }
 const SOLDIER_ROLES = new Set(['trooper', 'rocket', 'scout', 'heavy']);
+// The controller's buttons for the actions the screen names.
+const PAD_NAMES = {
+  SHOOTER_ENTER: 'X',
+  SHOOTER_SPRINT: 'L3',
+  SHOOTER_CROUCH: 'B',
+  SHOOTER_JUMP: 'A',
+  SHOOTER_DODGE: 'RB',
+  SHOOTER_GRENADE: 'LB',
+  SHOOTER_SCORES: 'View',
+  SHOOTER_SETTINGS: 'Menu',
+  SHOOTER_MAP: 'D-pad down',
+  DIRECT_VIEW: 'Y',
+  SHOOTER_ABILITY_1: 'D-pad up',
+  SHOOTER_ABILITY_2: 'D-pad left',
+  SHOOTER_ABILITY_3: 'D-pad right',
+  SHOOTER_OVERLORD: 'View + A'
+};
 const PAD = { dead: 0.16, look: 2.8, adsLook: 0.5, assist: 0.45, cone: 0.07, trigger: 0.4 };
 
 const LOWER_BONES = /ROOT|PELVIS|HIP|THIGH|CALF|SHIN|FOOT|TOE|LEG/i;
@@ -310,7 +330,7 @@ const SHOOTER_CSS = `
 .sh-wpn-bar { order: 2; width: 100%; }
 .sh-wpn-x { order: 3; margin-top: 6px; font-size: calc(10px * var(--eaw-k, 1)); letter-spacing: .1em; }
 .sh-wpn-x:empty { display: none; }
-.sh-wpn.heat .sh-wpn-s::before { content: 'Heat'; margin-right: 10px; font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--sh-dim); vertical-align: middle; }
+.sh-wpn.heat .sh-wpn-s::before { content: attr(data-label); margin-right: 10px; font: 600 calc(11px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--sh-dim); vertical-align: middle; }
 .sh-wpn.hot .sh-wpn-s { color: var(--sh-enemy, #ff5040); animation: sh-blink .5s steps(2) infinite; }
 @keyframes sh-blink { 50% { opacity: .4; } }
 .sh-pop { position: absolute; left: 50%; top: 50%; margin: -52px 0 0 24px; font: 600 calc(15px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .1em; color: var(--sh-text); text-shadow: var(--sh-shade); pointer-events: none; animation: sh-pop-up .9s linear forwards; }
@@ -389,7 +409,7 @@ const SHOOTER_CSS = `
 .sh-bigmap-box { padding-top: calc(14px * var(--eaw-k, 1)); }
 .sh-bigmap canvas { display: block; width: min(74vh, 74vw); height: min(74vh, 74vw); margin-top: 10px; box-shadow: 0 0 0 1px rgba(255,255,255,.12); }
 .sh-intro { position: fixed; inset: 0; z-index: 62; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding-bottom: 14vh; pointer-events: none; background: linear-gradient(180deg, rgba(0,0,0,.45), transparent 22%, transparent 60%, rgba(0,0,0,.6)); font-family: var(--sh-ui); }
-.sh-intro-t { font: 600 calc(48px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .3em; text-transform: uppercase; color: var(--sh-text); text-shadow: 0 2px 12px rgba(0,0,0,.6); animation: sh-fade-in 1s linear; }
+.sh-intro-t { font: 600 calc(48px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .3em; text-align: center; text-transform: uppercase; color: var(--sh-text); text-shadow: 0 2px 12px rgba(0,0,0,.6); animation: sh-fade-in 1s linear; }
 .sh-intro-s { margin-top: 10px; font: 600 calc(13px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .24em; text-transform: uppercase; color: var(--sh-dim); text-shadow: var(--sh-shade); }
 .sh-intro-c { margin-top: 18px; font: 600 calc(28px * var(--eaw-k, 1)) var(--sh-ui); font-variant-numeric: tabular-nums; color: var(--sh-text); text-shadow: var(--sh-shade); }
 .sh-intro-k { margin-top: 10px; font: 600 calc(10px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .2em; text-transform: uppercase; color: var(--sh-dim); }
@@ -409,8 +429,8 @@ const SHOOTER_CSS = `
 .sh-tbl tr.me td:first-child { box-shadow: inset 2px 0 0 var(--sh-text); }
 .sh-tbl td:not(:first-child), .sh-tbl th:not(:first-child) { text-align: right; }
 .sh-card.ride::after, .sh-card.hero::after { position: absolute; top: 5px; right: 6px; padding: 1px 5px; font: 600 calc(8px * var(--eaw-k, 1)) var(--sh-ui); letter-spacing: .14em; text-transform: uppercase; color: #0a0f16; background: var(--sh-text); }
-.sh-card.ride::after { content: 'Ride'; }
-.sh-card.hero::after { content: 'Hero'; background: #ffd76a; }
+.sh-card.ride::after { content: attr(data-badge); }
+.sh-card.hero::after { content: attr(data-badge); background: #ffd76a; }
 .sh-card.locked { opacity: .4; }
 .sh-set { position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center; background: rgba(2,4,8,.6); }
 .sh-panel.sh-set-box { width: min(calc(580px * var(--eaw-k, 1)), 94vw); max-height: 94vh; display: flex; flex-direction: column; }
@@ -576,7 +596,9 @@ export class Shooter {
     this.casualty = null;
     this.companyLives = 0;
     this.finalStand = false;
-    this.conquest = game.setup.campaign ? { ready: false, pools: new Map(), byUnit: new WeakMap(), crewed: new WeakSet() } : null;
+    this.conquest = game.setup.campaign
+      ? { ready: false, pools: new Map(), vehicleCompanies: new Map(), byUnit: new WeakMap(), crewed: new WeakSet() }
+      : null;
     this.ticketEl = null;
     this.radarAt = 0;
     this.ended = false;
@@ -587,7 +609,8 @@ export class Shooter {
     this.bornOf = new WeakMap();
     this.siblingOf = new WeakMap();
     this.madeBy = new WeakMap();
-    this.sizedBy = new WeakSet();
+    this.companyOf = new Map();
+    this.companyOfSquad = new WeakMap();
     this.studied = new WeakSet();
     this.mute = new WeakSet();
     this.spent = new Set();
@@ -614,6 +637,7 @@ export class Shooter {
     this.watchAt = 0;
     this.watchCam = null;
     this.padWas = [];
+    this.padActive = false;
     this.padOn = false;
     this.padMove = { f: 0, s: 0, run: false };
     this.carriers = new Map();
@@ -753,6 +777,7 @@ export class Shooter {
   made(q) {
     for (const m of q.members) this.veil(m);
     if (this.netClient) return;
+    this.recordMembers(q);
     this.learnDummy(q);
     this.learnSibling(q);
     if (this.mute.has(q) && q.members[0]) {
@@ -789,6 +814,7 @@ export class Shooter {
     const from = by.squad || by;
     // A company spawner that has made its company is done: Battlefront gives it no part to play after that.
     if (from.members && !from.members.some(m => m.structure)) this.spent.add(from);
+    this.recordCompany(t, from, made || [q]);
     if (this.studied.has(from)) {
       for (const sq of made || [q]) {
         this.siblingOf.set(sq, t);
@@ -807,6 +833,46 @@ export class Shooter {
         if (sq.members[0]) this.learnSibling(sq);
       }
     if (q.members[0]) this.learnDummy(q);
+  }
+
+  // What a company spawner makes, as its script was first seen to do it. Squads still loading are added once they stand.
+  recordCompany(spawnerType, spawner, squads) {
+    let company = this.companyOf.get(spawnerType);
+    if (!company) this.companyOf.set(spawnerType, (company = { spawner, loading: new Set(), members: [] }));
+    if (company.spawner !== spawner) return;
+    for (const squad of squads) {
+      company.loading.add(squad);
+      this.companyOfSquad.set(squad, company);
+      this.recordMembers(squad);
+    }
+  }
+
+  recordMembers(squad) {
+    const company = this.companyOfSquad.get(squad);
+    if (!company || !squad.members.length) return;
+    this.companyOfSquad.delete(squad);
+    company.loading.delete(squad);
+    for (const member of squad.members) company.members.push(member.type);
+  }
+
+  // The units a company brings, with what its spawners make in their place (spawners made by spawners too), or null
+  // while one of them has not been seen at work yet.
+  fullCompany(types, side, depth = 0) {
+    const members = [];
+    for (const type of types) {
+      if (!this.isDummy(type)) {
+        members.push(type);
+        continue;
+      }
+      if (depth > 3) continue;
+      const company = this.companyOf.get(type);
+      if (!company) this.study(type, side);
+      if (!company || [...company.loading].some(squad => !squad.dead && !squad.scriptDespawned)) return null;
+      const made = this.fullCompany(company.members, side, depth + 1);
+      if (!made) return null;
+      members.push(...made);
+    }
+    return members;
   }
 
   learnSibling(q) {
@@ -838,6 +904,12 @@ export class Shooter {
     if (p) {
       const take = p.take;
       p.take = null;
+      if (!walksFoot(m.type)) {
+        // Whoever waits for this company wants a soldier, and it brings vehicles.
+        this.discard(q);
+        take(null);
+        return;
+      }
       this.kept.add(q);
       take(q);
     }
@@ -1254,6 +1326,12 @@ export class Shooter {
     for (let s = 0; s < this.tickets.length; s++) if (this.ticketTeam(s) === k) this.tickets[s] = v;
   }
 
+  // The faction of a side as the game names it.
+  sideName(side) {
+    const name = this.game.factions[side];
+    return db.t(db.faction(name)?.str('Text_ID') || '') || name || ownText('Side {side}', { side });
+  }
+
   teamTickets() {
     const T = this.tickets,
       g = this.game,
@@ -1268,8 +1346,7 @@ export class Shooter {
         seen.set(k, e);
         out.push(e);
       }
-      const faction = db.faction(g.factions[s]);
-      const displayName = (faction && db.t(faction.str('Text_ID'))) || g.factions[s] || 'Side ' + s;
+      const displayName = this.sideName(s);
       if (!e.names.includes(displayName)) e.names.push(displayName);
       if (s === this.me) e.mine = true;
     }
@@ -1361,26 +1438,64 @@ export class Shooter {
       }
   }
 
+  // Once it is known what a company's spawner brings, the company gets its real size, landed or not: the data lists one
+  // spawner, so it started as one soldier, and it is worth every soldier it holds. One that brings vehicles lives as
+  // long as they do: every vehicle counts once, those that have not landed yet come down like any other vehicle
+  // company, and it has no soldiers to deploy.
+  sortSpawnerCompanies() {
+    const { pools, vehicleCompanies } = this.conquest,
+      book = this.game.invasionBook;
+    for (const pool of [...pools.values()]) {
+      if (!pool.dummy || pool.members) continue;
+      const members = this.fullCompany(this.leafTypes(pool.type), pool.side);
+      if (!members) continue;
+      pool.members = members;
+      const { gid, side } = pool;
+      if (!members.some(type => this.isVehicleType(type))) {
+        const extra = Math.max(0, members.length - pool.size),
+          lives = Math.round(extra * this.conquestMult());
+        pool.size += extra;
+        pool.lives += lives;
+        this.raiseStart(side, lives);
+        continue;
+      }
+      this.raiseStart(side, members.length - pool.lives);
+      pools.delete(gid);
+      vehicleCompanies.set(gid, { gid, side, size: members.length, units: new Set() });
+      const record = book.waiting.find(waiting => waiting.gid === gid && !waiting.vehicles);
+      if (!record) continue;
+      record.vehicles = members.slice();
+      (book.vehicleSizes ||= new Map()).set(gid, members.length);
+    }
+  }
+
+  // What a team started with, corrected when one of its companies turns out bigger or smaller than its data said.
+  raiseStart(side, amount) {
+    const { start } = this.conquest;
+    for (const other of start?.keys() || []) if (this.ticketTeam(other) === this.ticketTeam(side)) start.set(other, start.get(other) + amount);
+    if (start) this.ticketStart = Math.max(1, ...start.values());
+  }
+
+  // Every squad that came from a company spawner, also through a spawner it made.
+  companySquads(spawner) {
+    return (this.madeBy.get(spawner) || []).flatMap(squad => [squad, ...this.companySquads(squad)]);
+  }
+
   conquestMap() {
     const C = this.conquest,
       book = this.game.invasionBook;
     if (!C?.ready || !book) return;
+    this.sortSpawnerCompanies();
     for (const [gid, squads] of book.companies) {
-      const P = C.pools.get(gid);
-      if (!P) continue;
-      for (const q of squads || []) {
-        for (const m of q.members) if (!C.byUnit.has(m)) C.byUnit.set(m, gid);
-        // A company that arrives as a spawner: the soldiers its script made belong to the same company, and the
-        // company is as big as what was made (the data lists one spawner, so the pool started at one soldier).
-        const made = this.madeBy.get(q);
-        if (!made) continue;
-        for (const sq of made) for (const m of sq.members) if (!C.byUnit.has(m) && !this.isDummy(m.type)) C.byUnit.set(m, gid);
-        if (this.sizedBy.has(q) || !made.every(sq => sq.members.length || sq.dead || sq.scriptDespawned)) continue;
-        this.sizedBy.add(q);
-        const extra = made.reduce((a, sq) => a + Math.max(1, sq.expected || sq.members.length || 1), 0) - 1;
-        if (extra > 0) {
-          P.size += extra;
-          P.lives += Math.round(extra * this.conquestMult());
+      const pool = C.pools.get(gid),
+        vehicleCompany = C.vehicleCompanies.get(gid);
+      if (!pool && !vehicleCompany) continue;
+      for (const squad of squads || []) {
+        // A company that arrives as a spawner: the units its script made belong to the same company.
+        for (const unit of [squad, ...this.companySquads(squad)].flatMap(part => part.members)) {
+          if (this.isDummy(unit.type)) continue;
+          if (!C.byUnit.has(unit)) C.byUnit.set(unit, gid);
+          vehicleCompany?.units.add(unit);
         }
       }
     }
@@ -1401,7 +1516,8 @@ export class Shooter {
       if (u.dead || u.gone) continue;
       const P = C.pools.get(C.byUnit.get(u));
       if (P) P.alive++;
-      else if (u.squad && this.crewed.has(u.squad) && u === u.squad.members[0] && u.side >= 0) cars.set(u.side, (cars.get(u.side) || 0) + 1);
+      else if (u.side >= 0 && (C.vehicleCompanies.has(C.byUnit.get(u)) || (u.squad && this.crewed.has(u.squad) && u === u.squad.members[0])))
+        cars.set(u.side, (cars.get(u.side) || 0) + 1);
     }
     const cb = this.game.setup.campaign,
       teams = new Set([this.ticketTeam(cb.attacker.side), this.ticketTeam(cb.defender.side)]),
@@ -1421,10 +1537,11 @@ export class Shooter {
   }
 
   // A pool's soldiers, with its spawner swapped for the soldiers its script was seen to make.
+  // Vehicles it makes are nobody to deploy as, nor to crew another vehicle with.
   poolUnits(P) {
     if (!P.dummy) return P.units;
     const real = this.realTypes(P.dummy);
-    return real ? [...P.units.filter(u => u !== P.dummy && !this.isDummy(u)), ...real] : P.units;
+    return real ? [...new Set([...P.units, ...real])].filter(unit => !this.isDummy(unit) && walksFoot(unit)) : P.units;
   }
 
   conquestClasses(side) {
@@ -1437,6 +1554,7 @@ export class Shooter {
       const spare = Math.min(P.lives, P.size) - P.alive - P.pending;
       if (spare <= 0) continue;
       const units = this.poolUnits(P);
+      if (!units.length) continue;
       for (const [, c] of this.splitCard({ company: P.type, foot: true, cost: 0, gid: P.gid, spare, dummy: P.dummy }, units, units[0])) out.push(c);
     }
     return out;
@@ -1449,6 +1567,10 @@ export class Shooter {
       const k = this.poolUnits(P).find(u => !this.isDummy(u));
       if (k) return k;
     }
+    // A side that came with vehicles only: a soldier it has on the field, else the cheapest its faction trains.
+    const soldier = this.world.units.find(unit => unit.side === side && !unit.dead && unit.foot && !unit.structure && walksFoot(unit.type) &&
+      !this.isDummy(unit.type) && !this.isHeroType(unit.type));
+    if (soldier) return soldier.type;
     const faction = String(this.game.factions[side] || '').toUpperCase();
     let best = null,
       bc = Infinity;
@@ -1527,8 +1649,9 @@ export class Shooter {
     if (!C?.ready) return null;
     for (const P of C.pools.values()) {
       const spare = Math.min(P.lives, P.size) - P.alive - P.pending;
-      if (this.world.planetary?.cutOff(P.side) || spare <= 0 || !P.units[0]) continue;
+      if (this.world.planetary?.cutOff(P.side) || spare <= 0) continue;
       const units = this.poolUnits(P);
+      if (!units.length) continue;
       for (const [, c] of this.splitCard({ company: P.type, foot: true, cost: 0, gid: P.gid, spare, dummy: P.dummy }, units, units[0])) (out[P.side] ||= []).push([P.type.name, c.unit.name, spare, P.gid]);
     }
     return out;
@@ -1557,10 +1680,26 @@ export class Shooter {
       if (stranded ? P.alive > 0 : P.lives > 0) alive.add(P.gid);
       else alive.delete(P.gid);
     }
+    for (const company of C.vehicleCompanies.values()) {
+      if (this.vehicleCompanyHolds(company)) alive.add(company.gid);
+      else alive.delete(company.gid);
+    }
     if (out.reserves) out.reserves = out.reserves.filter(id => !C.pools.get(id)?.deployed);
     // Local recruits have no fleet or garrison id yet.
     for (const record of this.game.invasionBook?.trained || []) alive.delete(record.gid);
     out.alive = [...alive];
+  }
+
+  // Whether enough of a vehicle company is left, on the field, on its way down or not sent yet, to stay a company.
+  vehicleCompanyHolds({ gid, side, size, units }) {
+    const book = this.game.invasionBook;
+    this.conquestMap();
+    let left = 0;
+    for (const unit of units) if ((!unit.dead || unit.retreated) && unit.side === side) left++;
+    for (const record of book.waiting) if (record.gid === gid) left += record.vehicles?.length || 0;
+    for (const [transport, id] of book.transports)
+      if (id === gid && (transport.recalled || (transport.stage === 'land' && !transport.craft.dead))) left += transport.vehicleMembers?.length || 0;
+    return left > 0 && left / size >= db.constants.num('Transport_Refill_Threshold', 0.5);
   }
 
   // A team's units still in the fight, and whether more of them are on their way down.
@@ -1576,14 +1715,14 @@ export class Shooter {
     return w.transports.some(t => t.stage === 'land' && w.team[t.side] === team) || w.team.some((other, s) => other === team && (this.spawningN[s] || 0) > 0);
   }
 
-  // In a last stand (a team out of reinforcements), where a unit goes: the nearest foe standing.
+  // In a last stand (a team out of reinforcements), where a unit goes: the nearest foe standing that is not cloaked.
   huntGoal(u) {
     if (!this.finalStand) return null;
     const w = this.world;
     let best = null,
       bd = Infinity;
     for (const e of w.units) {
-      if (e.dead || e.gone || e.inside || e.side < 0 || e.structure || e.squad?.native || !w.enemy(u, e)) continue;
+      if (e.dead || e.gone || e.inside || e.cloaked || e.side < 0 || e.structure || e.squad?.native || !w.enemy(u, e)) continue;
       const d = Math.hypot(e.x - u.x, e.y - u.y);
       if (d < bd) {
         bd = d;
@@ -1591,6 +1730,35 @@ export class Shooter {
       }
     }
     return best ? { x: best.x, y: best.y } : null;
+  }
+
+  // Whether a Galactic Conquest battle is down to a team without reinforcements.
+  get conquestStand() {
+    return this.finalStand && !!this.game.setup.campaign;
+  }
+
+  // Where a unit goes then: to the nearest foe or the nearest post its side does not hold safely, whichever is closer.
+  standGoal(u) {
+    const w = this.world,
+      team = this.teamOf.get(u),
+      away = place => Math.hypot(place.x - u.x, place.y - u.y),
+      held = post => post.side >= 0 && w.ally(post.side, u.side),
+      safe = post => held(post) && (post.taker === -1 || (post.taker >= 0 && w.ally(post.taker, u.side)));
+    let nearest = null;
+    for (const post of w.points) {
+      if (post.locked || safe(post) || (team && !this.canGo(team, post))) continue;
+      if (!nearest || away(post) < away(nearest)) nearest = post;
+    }
+    const foe = team?.pushFoe > w.time ? null : this.huntGoal(u);
+    if (foe && (!nearest || away(foe) < away(nearest))) return foe;
+    return nearest || this.tactics.lastContact(u) || this.patrolGoal(u, w.points.filter(held));
+  }
+
+  // With nothing to take and nobody in sight, the teams walk from one of their posts to the next.
+  patrolGoal(u, posts) {
+    if (!posts.length) return this.points(u.side)[0] || null;
+    const turn = this.teamOf.get(u)?.n ?? this.world.units.indexOf(u);
+    return posts[(turn + Math.floor(this.world.time / PATROL_TIME)) % posts.length];
   }
 
   ticketBar() {
@@ -1837,9 +2005,9 @@ export class Shooter {
     const i = q.abilities.filter(a => !/^(SELL|SPREAD_OUT)$/.test(a.def.kind)).findIndex(a => a.def.kind === 'DEPLOY'),
       key = i >= 0 && i < 3 ? this.keyText('SHOOTER_ABILITY_' + (i + 1)) : '';
     let text = '';
-    if (lead.setup && moving) text = lead.deployed ? `Deployed - ${key ? key + ' to ' : ''}pack up and drive` : 'Deploying';
-    else if (!lead.setup && !lead.deployed && this.fire) text = `${key ? key + ' to ' : ''}deploy before firing`;
-    else if (!lead.setup && lead.cast > w.time) text = 'Packing up';
+    if (lead.setup && moving) text = lead.deployed ? key ? ownText('Deployed - {key} to pack up and drive', { key }) : ownText('Deployed - pack up and drive') : ownText('Deploying');
+    else if (!lead.setup && !lead.deployed && this.fire) text = key ? ownText('{key} to deploy before firing', { key }) : ownText('Deploy before firing');
+    else if (!lead.setup && lead.cast > w.time) text = ownText('Packing up');
     if (!text) return;
     this.deployHintAt = w.time + 1.2;
     this.flash(text);
@@ -1883,7 +2051,11 @@ export class Shooter {
   giveUp(T) {
     const now = this.world.time;
     if (T.post) (T.avoid ||= new Map()).set(T.post, now + STALL.avoid);
-    if (T.role === 'push') T.pushFoe = now + STALL.avoid;
+    if (T.role === 'push') {
+      const goal = this.conquestStand ? this.standGoal(T.lead) : null;
+      if (this.world.points.includes(goal)) (T.avoid ||= new Map()).set(goal, now + STALL.avoid);
+      else T.pushFoe = now + STALL.avoid;
+    }
     const live = T.mates.filter(m => !m.dead && m !== T.lead);
     if (live.length) T.lead = live[Math.floor(Math.random() * live.length)];
     T.post = null;
@@ -2464,7 +2636,7 @@ export class Shooter {
     const S = this.shelterOf(T.lead);
     if (S) return this.shelterSpot(T, S, T.lead);
     if (T.role === 'hunt') return T.prey && !T.prey.dead ? T.prey : null;
-    if (T.role === 'push') return T.pushFoe > this.world.time ? this.tactics.lastContact(T.lead) : this.objective(T.lead);
+    if (T.role === 'push') return T.pushFoe > this.world.time && !this.conquestStand ? this.tactics.lastContact(T.lead) : this.objective(T.lead);
     const p = T.post;
     if (!p) return null;
     if (!T.spot) {
@@ -2787,7 +2959,7 @@ export class Shooter {
     let best = null,
       bd = Infinity;
     for (const e of w.units) {
-      if (e.dead || e.inside || e.side < 0 || e.structure || !w.enemy(u, e)) continue;
+      if (e.dead || e.inside || e.cloaked || e.side < 0 || e.structure || !w.enemy(u, e)) continue;
       const d = Math.hypot(e.x - u.x, e.y - u.y);
       if (d < bd) {
         bd = d;
@@ -2817,6 +2989,7 @@ export class Shooter {
   objective(u) {
     const S = this.shelterOf(u);
     if (S) return this.shelterSpot(u, S, u);
+    if (this.conquestStand) return this.standGoal(u);
     const hunt = this.huntGoal(u);
     if (hunt) return hunt;
     const w = this.world,
@@ -2840,7 +3013,7 @@ export class Shooter {
     if (best) return best;
     if (!u.flies) return this.tactics.lastContact(u) || this.points(u.side)[0] || null;
     for (const e of w.units) {
-      if (e.dead || e.inside || e.side < 0 || !w.enemy(u, e)) continue;
+      if (e.dead || e.inside || e.cloaked || e.side < 0 || !w.enemy(u, e)) continue;
       const d = Math.hypot(e.x - u.x, e.y - u.y);
       if (d < bd) {
         bd = d;
@@ -3321,7 +3494,7 @@ export class Shooter {
     this.A.land = { t: 0 };
     this.A.boost = false;
     this.A.barrel = null;
-    this.note('Setting down');
+    this.note(ownText('Setting down'));
   }
 
   // Setting down: slowing to a stop and sinking to the ground (the parked height) with the wings level, then out.
@@ -3475,7 +3648,7 @@ export class Shooter {
     const E = (this.setEl = document.createElement('div'));
     E.className = 'sh-set';
     E.style.display = 'none';
-    E.innerHTML = '<div class="sh-panel sh-set-box"><div class="sh-head"><div class="sh-title">Battlefront Settings</div></div><div class="sh-set-body"></div><div class="sh-foot"><div></div><button class="sh-btn sh-go">Done</button></div></div>';
+    E.innerHTML = `<div class="sh-panel sh-set-box"><div class="sh-head"><div class="sh-title">${ownText('Battlefront Settings')}</div></div><div class="sh-set-body"></div><div class="sh-foot"><div></div><button class="sh-btn sh-go">${ownText('Done')}</button></div></div>`;
     document.body.appendChild(E);
     const body = E.querySelector('.sh-set-body'),
       C = this.cfg;
@@ -3523,35 +3696,35 @@ export class Shooter {
       for (const [v, t] of opts) {
         const o = document.createElement('option');
         o.value = v;
-        o.textContent = t;
+        o.textContent = ownText(t);
         i.appendChild(o);
       }
       i.value = C[key];
       i.onchange = () => this.setCfg(key, i.value);
       row(label, i);
     };
-    range('Field of view', 'fov', 55, 100, 1, v => `${v} deg`);
-    range('Mouse sensitivity', 'sens', 0.3, 2.5, 0.05, v => `${v.toFixed(2)}x`);
-    range('Aiming sensitivity', 'ads', 0.3, 2, 0.05, v => `${v.toFixed(2)}x`);
-    check('Invert look', () => C.invert, v => this.setCfg('invert', v));
-    pick('Default view', 'view', [
-      ['third', 'Third person'],
-      ['first', 'First person']
+    range(ownText('Field of view'), 'fov', 55, 100, 1, v => ownText('{v} deg', { v }));
+    range(ownText('Mouse sensitivity'), 'sens', 0.3, 2.5, 0.05, v => `${v.toFixed(2)}x`);
+    range(ownText('Aiming sensitivity'), 'ads', 0.3, 2, 0.05, v => `${v.toFixed(2)}x`);
+    check(ownText('Invert look'), () => C.invert, v => this.setCfg('invert', v));
+    pick(ownText('Default view'), 'view', [
+      ['third', ownText('Third person')],
+      ['first', ownText('First person')]
     ]);
-    pick('Reticle shape', 'crosshair', RETICLE.shapes);
+    pick(ownText('Reticle shape'), 'crosshair', RETICLE.shapes);
     pick(
-      'Reticle colour',
+      ownText('Reticle colour'),
       'crossColor',
       RETICLE.colors.map(([v, t]) => [v, t])
     );
-    range('Reticle size', 'crossSize', 0.6, 1.8, 0.05, v => `${v.toFixed(2)}x`);
-    check('Reticle centre dot', () => C.crossDot !== false, v => this.setCfg('crossDot', v));
-    check('Damage numbers', () => C.dmgNumbers !== false, v => this.setCfg('dmgNumbers', v));
-    check('Mouse aim assist', () => !!C.mouseAssist, v => this.setCfg('mouseAssist', v));
-    check('Head bob', () => C.bob, v => this.setCfg('bob', v));
-    check('Full-body soldier animation', () => C.rig !== false, v => this.setCfg('rig', v));
-    check('Shuttle deploys', () => C.shuttle !== false, v => this.setCfg('shuttle', v));
-    check('Air battle overhead', () => C.sky !== false, v => {
+    range(ownText('Reticle size'), 'crossSize', 0.6, 1.8, 0.05, v => `${v.toFixed(2)}x`);
+    check(ownText('Reticle centre dot'), () => C.crossDot !== false, v => this.setCfg('crossDot', v));
+    check(ownText('Damage numbers'), () => C.dmgNumbers !== false, v => this.setCfg('dmgNumbers', v));
+    check(ownText('Mouse aim assist'), () => !!C.mouseAssist, v => this.setCfg('mouseAssist', v));
+    check(ownText('Head bob'), () => C.bob, v => this.setCfg('bob', v));
+    check(ownText('Full-body soldier animation'), () => C.rig !== false, v => this.setCfg('rig', v));
+    check(ownText('Shuttle deploys'), () => C.shuttle !== false, v => this.setCfg('shuttle', v));
+    check(ownText('Air battle overhead'), () => C.sky !== false, v => {
       this.setCfg('sky', v);
       this.sky?.setOn(v);
     });
@@ -3560,7 +3733,7 @@ export class Shooter {
         i = document.createElement('input'),
         v = document.createElement('b'),
         now = Math.round((typeof globalThis[name] === 'number' ? globalThis[name] : globalThis[name] === false ? 0 : name === 'shooterFocus' ? 1 : 0) * 100),
-        txt = n => (n > 0 ? `${n}%` : 'Off');
+        txt = n => (n > 0 ? `${n}%` : ownText('Off'));
       wrapEl.className = 'sh-set-range';
       i.type = 'range';
       i.className = 'sh-range';
@@ -3584,20 +3757,40 @@ export class Shooter {
       wrapEl.append(i, v);
       row(label, wrapEl);
     };
-    level('Aim focus blur', 'shooterFocus', 'swr-shooter-focus', 'optShooterFocus');
-    level('Motion blur', 'shooterBlur', 'swr-shooter-blur', 'optShooterBlur');
-    check('Colourblind-safe markers', () => C.colorblind, v => this.setCfg('colorblind', v));
-    check('Gamepad aim assist', () => C.assist, v => this.setCfg('assist', v));
+    level(ownText('Aim focus blur'), 'shooterFocus', 'swr-shooter-focus', 'optShooterFocus');
+    level(ownText('Motion blur'), 'shooterBlur', 'swr-shooter-blur', 'optShooterBlur');
+    check(ownText('Colourblind-safe markers'), () => C.colorblind, v => this.setCfg('colorblind', v));
+    check(ownText('Gamepad aim assist'), () => C.assist, v => this.setCfg('assist', v));
     E.querySelector('.sh-go').onclick = () => this.closeSettings();
     E.addEventListener('mousedown', e => e.stopPropagation());
     E.addEventListener('keydown', e => e.stopPropagation());
   }
 
+  // Who has the controller: 'own' while Battlefront reads it itself, 'deploy' for the deploy screen, where the right
+  // stick moves the pointer, 'map' for the tactical view and 'menu' for the settings. In space the craft there says it.
+  padMode() {
+    if (this.link?.inSpace && !this.link.maps.open) return this.link.space?.spaceShooter?.padMode() || 'own';
+    if (this.setEl && this.setEl.style.display !== 'none') return 'menu';
+    if (this.state === 'command') return 'map';
+    return this.state === 'alive' || this.waves?.inRoom() ? 'own' : 'deploy';
+  }
+
+  // The tactical view's own buttons over those of a battle from above; true for one it took.
+  padCommand(button, hasModifier) {
+    if (this.link?.inSpace && !this.link.maps.open) return !!this.link.space?.spaceShooter?.padCommand(button, hasModifier);
+    if (this.state !== 'command') return false;
+    if (button === 11 && !hasModifier) this.ov.keyPress();
+    else if (button === 9 && hasModifier) this.ov.deployMenu();
+    else return false;
+    return true;
+  }
+
   gamepad(real) {
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [],
-      gp = [...pads].find(p => p && p.connected && p.mapping === 'standard') || [...pads].find(p => p && p.connected);
-    const M = this.padMove;
-    if (!gp) {
+    const gp = gamePad(),
+      M = this.padMove;
+    if (!gp || (this.link?.inSpace && !this.link.maps.open)) {
+      if (this.padOn) this.fire = this.zoom = false;
+      this.padWas.length = 0;
       M.f = M.s = 0;
       return;
     }
@@ -3612,11 +3805,15 @@ export class Shooter {
       rx = ax(2),
       ry = ax(3);
     const any = lx || ly || rx || ry || gp.buttons.some(b => b && b.pressed);
+    if (any) this.padActive = true;
+    if (this.hintEl?.closesOnPress && gp.buttons.some((button, i) => down(i))) this.hintEl.close();
     if (any && !this.padOn) {
       this.padOn = true;
-      this.note('Gamepad connected - left stick moves, right stick looks, triggers aim and fire');
+      this.note(ownText('Gamepad connected - left stick moves, right stick looks, triggers aim and fire'));
     }
-    if (this.state !== 'alive') {
+    if (this.state === 'command') {
+      M.f = M.s = 0;
+    } else if (this.state !== 'alive') {
       M.f = M.s = 0;
       if (this.link?.maps.choosing && this.panel.style.display !== 'none') {
         if (down(14) || down(15)) this.link.maps.focusBattle(down(15));
@@ -3630,7 +3827,7 @@ export class Shooter {
       if ((down(14) || down(15)) && this.panel.style.display !== 'none') {
         const cls = this.cards();
         if (cls.length) {
-          const i = Math.max(0, cls.findIndex(c => c === this.pick));
+          const i = Math.max(0, cls.findIndex(c => c.unit === this.pick?.unit && c.vehicle === this.pick.vehicle));
           this.pick = cls[(i + (down(15) ? 1 : cls.length - 1)) % cls.length];
           this.refreshDeploy(true);
         }
@@ -3658,7 +3855,8 @@ export class Shooter {
       if (up(7)) this.fire = false;
       if (down(6)) this.zoom = true;
       if (up(6)) this.zoom = false;
-      if (down(0)) this.P.jump = true;
+      if (B(8) && down(0) && this.ov?.on) this.ov.keyPress();
+      else if (down(0)) this.P.jump = true;
       if (down(1) && !this.seatOf()) this.crouched = !this.crouched;
       if (down(2)) this.seated() ? this.leave() : this.enter();
       if (down(3)) {
@@ -3730,25 +3928,25 @@ export class Shooter {
 
   showControls(closeAfter) {
     this.hintEl?.close?.();
-    const K = id => this.keyText(id),
+    const K = id => keyName(keysOf(id)[0] || null),
       E = document.createElement('div');
     E.className = 'sh-hints';
     const rows = [
-      ['Move', `${K('SCROLL_UP')} ${K('SCROLL_LEFT')} ${K('SCROLL_DOWN')} ${K('SCROLL_RIGHT')}`, 'Left stick'],
-      ['Look, fire, aim', 'Mouse, left and right button', 'Right stick, RT, LT'],
-      ['Sprint, crouch, jump', `${K('SHOOTER_SPRINT')}, ${K('SHOOTER_CROUCH')}, ${K('SHOOTER_JUMP')}`, 'L3, B, A'],
-      ['Dodge', K('SHOOTER_DODGE'), 'RB'],
-      ['Scope in / out', 'Wheel up / down while aiming', ''],
-      ['Thermal detonator', `hold ${K('SHOOTER_GRENADE')}`, 'hold LB'],
-      ['Reload / cell swap', K('SHOOTER_RELOAD'), 'automatic when empty or overheated'],
-      ['Enter or leave', K('SHOOTER_ENTER'), 'X'],
-      ['Abilities', `${K('SHOOTER_ABILITY_1')} ${K('SHOOTER_ABILITY_2')} ${K('SHOOTER_ABILITY_3')}`, 'D-pad'],
-      ['View, map, scores', `${K('DIRECT_VIEW')}, ${K('SHOOTER_MAP')}, ${K('SHOOTER_SCORES')}`, 'Y, D-pad down, View'],
-      ['Settings', K('SHOOTER_SETTINGS'), 'Menu'],
-      ['Show controls', K('SHOOTER_CONTROLS'), '-'],
-      ...(this.ov?.on ? [['Tactical view', `${K('SHOOTER_OVERLORD')}, scroll out`, '-']] : [])
+      [ownText('Move'), `${K('SCROLL_UP')} ${K('SCROLL_LEFT')} ${K('SCROLL_DOWN')} ${K('SCROLL_RIGHT')}`, ownText('Left stick')],
+      [ownText('Look, fire, aim'), ownText('Mouse, left and right button'), ownText('Right stick, RT, LT')],
+      [ownText('Sprint, crouch, jump'), `${K('SHOOTER_SPRINT')}, ${K('SHOOTER_CROUCH')}, ${K('SHOOTER_JUMP')}`, 'L3, B, A'],
+      [ownText('Dodge'), K('SHOOTER_DODGE'), 'RB'],
+      [ownText('Scope in / out'), ownText('Wheel up / down while aiming'), ''],
+      [ownText('Thermal detonator'), ownText('hold {key}', { key: K('SHOOTER_GRENADE') }), ownText('hold LB')],
+      [ownText('Reload / cell swap'), K('SHOOTER_RELOAD'), ownText('automatic when empty or overheated')],
+      [ownText('Enter or leave'), K('SHOOTER_ENTER'), 'X'],
+      [ownText('Abilities'), `${K('SHOOTER_ABILITY_1')} ${K('SHOOTER_ABILITY_2')} ${K('SHOOTER_ABILITY_3')}`, ownText('D-pad')],
+      [ownText('View, map, scores'), `${K('DIRECT_VIEW')}, ${K('SHOOTER_MAP')}, ${K('SHOOTER_SCORES')}`, ownText('Y, D-pad down, View')],
+      [ownText('Settings'), K('SHOOTER_SETTINGS'), ownText('Menu (hold: game menu)')],
+      [ownText('Show controls'), K('SHOOTER_CONTROLS'), '-'],
+      ...(this.ov?.on ? [[ownText('Tactical view'), ownText('{key}, scroll out', { key: K('SHOOTER_OVERLORD') }), ownText('View + A; there R3 takes a unit')]] : [])
     ];
-    E.innerHTML = '<div class="sh-hints-t">Controls</div><table></table><div class="sh-hints-k">Click or press any key to close</div>';
+    E.innerHTML = `<div class="sh-hints-t">${ownText('Controls')}</div><table></table><div class="sh-hints-k">${ownText('Click or press any key to close')}</div>`;
     const t = E.querySelector('table');
     for (const [a, k, p] of rows) {
       const tr = document.createElement('tr');
@@ -3763,6 +3961,7 @@ export class Shooter {
     const close = () => {
       if (!E.isConnected) return;
       E.remove();
+      E.closesOnPress = false;
       this.hintClosedAt = performance.now();
       removeEventListener('keydown', close, true);
       removeEventListener('mousedown', close, true);
@@ -3771,6 +3970,7 @@ export class Shooter {
     const timer = closeAfter > 0 ? setTimeout(close, closeAfter) : 0;
     setTimeout(() => {
       if (!E.isConnected) return;
+      E.closesOnPress = true;
       addEventListener('keydown', close, true);
       addEventListener('mousedown', close, true);
     }, 600);
@@ -3790,7 +3990,7 @@ export class Shooter {
         const u = this.lens.uniforms;
         u.map.value = mid.texture;
         u.texel.value.set(1 / mid.width, 1 / mid.height);
-        P.pass(this.lens, null);
+        P.pass(this.lens, P.output);
       };
       this.postCompiled = !R.compileAsync || !!R.isMirror || R === this.game.gpu;
       if (!this.postCompiled)
@@ -4154,14 +4354,14 @@ export class Shooter {
       if (s.done || s.target !== v || !s.from || !w.enemy(v, s.from)) continue;
       const c = categoryOf(s.w.proj);
       if (c === CAT.ROCKET || c === CAT.MPTL_ROCKET || c === CAT.MISSILE) {
-        msg = 'MISSILE INCOMING';
+        msg = ownText('MISSILE INCOMING');
         break;
       }
     }
     if (!msg)
       for (const u of this.bots.keys())
         if (!u.dead && u.target === v && this.antiArmor(u) && w.enemy(v, u)) {
-          msg = 'LOCK-ON WARNING';
+          msg = ownText('LOCK-ON WARNING');
           break;
         }
     return msg;
@@ -4501,13 +4701,13 @@ export class Shooter {
     if (def.aim === 'point') tgt = { x: this.aim.x, y: this.aim.y, ...(hit ? { unit: hit } : {}) };
     else if (def.aim && def.aim !== 'none') {
       if (!hit) {
-        this.flash('Aim at a target');
+        this.flash(ownText('Aim at a target'));
         return;
       }
       tgt = { unit: hit };
       const c = sq.members.find(u => !u.dead && u.abilityKinds?.has(def.kind)) || this.body;
       if (!this.rideQ && def.range > 0 && c && Math.hypot(hit.x - c.x, hit.y - c.y) > def.range) {
-        this.flash('Get closer');
+        this.flash(ownText('Get closer'));
         return;
       }
     }
@@ -4521,7 +4721,8 @@ export class Shooter {
     if (typeof why === 'string' && why) this.flash(why);
   }
 
-  flash(text) {
+  flash(line) {
+    const text = ownLine(line);
     this.note(text);
     clearTimeout(this.noteTimer);
     this.noteTimer = setTimeout(() => this.tip.textContent === text && this.note(''), 1800);
@@ -4553,7 +4754,7 @@ export class Shooter {
     this.sfx('kill');
     this.kills++;
     this.matchScore += pts;
-    this.popup(`${now < this.headUntil && soldier(u) ? 'HEADSHOT' : 'KILL'} +${pts}`, 'kill');
+    this.popup(`${now < this.headUntil && soldier(u) ? ownText('HEADSHOT') : ownText('KILL')} +${pts}`, 'kill');
   }
 
   creditAssist(u, dealt) {
@@ -4562,7 +4763,7 @@ export class Shooter {
       pts = Math.max(SCORE.assistMin, Math.min(Math.round(full * SCORE.assistMax / 100), Math.round(raw) * SCORE.assistStep));
     this.assists++;
     this.matchScore += pts;
-    this.popup(`ASSIST +${pts}`, 'assist');
+    this.popup(`${ownText('ASSIST')} +${pts}`, 'assist');
   }
 
   hurtSeen(u, from) {
@@ -5036,12 +5237,14 @@ export class Shooter {
       b.gunner = false;
       this.post = h;
       this.yaw = h.heading || this.yaw;
-      this.note(`${this.nameOf(h.type)}: fire from inside, ${this.keyText('SHOOTER_ENTER')} to get out`);
+      this.note(ownText('{name}: fire from inside, {key} to get out', { name: this.nameOf(h.type), key: this.keyText('SHOOTER_ENTER') }));
       return;
     }
   }
 
+  // The key of an action, or its button while the player uses a controller.
   keyText(id) {
+    if (this.padActive && PAD_NAMES[id]) return PAD_NAMES[id];
     return keyName(keysOf(id)[0] || null);
   }
 
@@ -5074,14 +5277,14 @@ export class Shooter {
       lead.pilot = A;
       this.pitch = 0.15;
       if (lead.handling)
-        this.note(`${this.nameOf(lead.type)}: mouse to fly, A D roll, Q E turn, W S throttle, ${this.keyText('SHOOTER_SPRINT')} boost, ${lead.handling.pit?.switchHint || ''}${this.keyText('SHOOTER_ENTER')} to set down`);
+        this.note(ownText('{name}: mouse to fly, A D roll, Q E turn, W S throttle, {key} boost, {switchHint}{key2} to set down', { name: this.nameOf(lead.type), key: this.keyText('SHOOTER_SPRINT'), switchHint: lead.handling.pit?.switchHint || '', key2: this.keyText('SHOOTER_ENTER') }));
       else this.note(
-        `${this.nameOf(lead.type)}: mouse to steer and climb, W S speed, ${this.keyText('SHOOTER_SPRINT')} boost, ${this.keyText('SHOOTER_DODGE')} barrel roll, ${this.keyText('SHOOTER_JUMP')} ${this.keyText('SHOOTER_CROUCH')} up and down, ${this.keyText('SHOOTER_ENTER')} to get out`
+        ownText('{name}: mouse to steer and climb, W S speed, {key} boost, {key2} barrel roll, {key3} {key4} up and down, {key5} to get out', { name: this.nameOf(lead.type), key: this.keyText('SHOOTER_SPRINT'), key2: this.keyText('SHOOTER_DODGE'), key3: this.keyText('SHOOTER_JUMP'), key4: this.keyText('SHOOTER_CROUCH'), key5: this.keyText('SHOOTER_ENTER') })
       );
     } else {
       this.pitch = -0.05;
       this.kickDebt = 0;
-      this.note(`${this.nameOf(lead.type)}: W S to drive, A D to turn, mouse to aim, ${this.keyText('DIRECT_VIEW')} cockpit view, ${this.keyText('SHOOTER_ENTER')} to get out`);
+      this.note(ownText('{name}: W S to drive, A D to turn, mouse to aim, {key} cockpit view, {key2} to get out', { name: this.nameOf(lead.type), key: this.keyText('DIRECT_VIEW'), key2: this.keyText('SHOOTER_ENTER') }));
     }
   }
 
@@ -5100,7 +5303,7 @@ export class Shooter {
     }
     if (q.crew) q.crew.gunner = b;
     this.gunD = { turn: 0, throttle: 0, firing: false, target: null, lead: v, slots: new Map(), spot: this.spot, far: true };
-    this.note(`${this.nameOf(v.type)} gunner: mouse to aim, ${this.keyText('DIRECT_VIEW')} barrel view, ${this.keyText('SHOOTER_ENTER')} to get out`);
+    this.note(ownText('{name} gunner: mouse to aim, {key} barrel view, {key2} to get out', { name: this.nameOf(v.type), key: this.keyText('DIRECT_VIEW'), key2: this.keyText('SHOOTER_ENTER') }));
   }
 
   leave(lost = false) {
@@ -5190,7 +5393,7 @@ export class Shooter {
     if (!h || this.seated() || h.dead || !h.holds?.includes(b.squad)) return;
     b.gunner = false;
     this.post = h;
-    this.note(`${this.nameOf(h.type)}: fire from inside, ${this.keyText('SHOOTER_ENTER')} to get out`);
+    this.note(ownText('{name}: fire from inside, {key} to get out', { name: this.nameOf(h.type), key: this.keyText('SHOOTER_ENTER') }));
   }
 
   // Leaving a bunker puts the soldier at its door and orders a walk out, but the
@@ -6255,7 +6458,7 @@ export class Shooter {
   captured(pt, was) {
     const w = this.world,
       L = pt.reinforce ? this.letterOf(pt) : '',
-      label = L ? `Command post ${L}` : 'Capture point';
+      label = L ? ownText('Command post {L}', { L }) : ownText('Capture point');
     if (pt.side >= 0) {
       for (const u of w.units)
         if (!u.dead && !u.inside && !u.structure && u.captures !== false && u.side >= 0 && w.ally(u.side, pt.side) && Math.hypot(u.x - pt.x, u.y - pt.y) <= (pt.radius || 100) * 1.2) {
@@ -6263,14 +6466,14 @@ export class Shooter {
           if (u === this.body) {
             this.caps++;
             this.matchScore += this.rewards.Capture;
-            this.popup(`CAPTURE +${this.rewards.Capture}`, 'kill');
+            this.popup(`${ownText('CAPTURE')} +${this.rewards.Capture}`, 'kill');
           }
         }
     }
     if (!pt.reinforce) return;
-    if (pt.side >= 0 && w.ally(pt.side, this.me)) this.announce(`${label} captured`, 'good');
-    else if (was >= 0 && w.ally(was, this.me)) this.announce(`${label} lost`, 'bad');
-    else if (pt.side >= 0) this.announce(`Enemy took ${label}`, 'bad');
+    if (pt.side >= 0 && w.ally(pt.side, this.me)) this.announce(ownText('{label} captured', { label }), 'good');
+    else if (was >= 0 && w.ally(was, this.me)) this.announce(ownText('{label} lost', { label }), 'bad');
+    else if (pt.side >= 0) this.announce(ownText('Enemy took {label}', { label }), 'bad');
   }
 
   letterOf(p) {
@@ -6286,7 +6489,7 @@ export class Shooter {
 
   nameFor(u) {
     if (!u) return '';
-    if (u === this.body || (this.rideQ && u.squad === this.rideQ)) return 'You';
+    if (u === this.body || (this.rideQ && u.squad === this.rideQ)) return ownText('You');
     let n = this.names.get(u);
     if (!n) {
       const s = u.side >= 0 ? u.side : 9,
@@ -6300,7 +6503,7 @@ export class Shooter {
   record(u) {
     const key = u === this.body || (this.rideQ && u.squad === this.rideQ) ? 'me' : u;
     let r = this.ledger.get(key);
-    if (!r) this.ledger.set(key, (r = { name: key === 'me' ? 'You' : this.nameFor(u), side: u.side, kills: 0, vkills: 0, caps: 0, me: key === 'me' }));
+    if (!r) this.ledger.set(key, (r = { name: key === 'me' ? ownText('You') : this.nameFor(u), side: u.side, kills: 0, vkills: 0, caps: 0, me: key === 'me' }));
     return r;
   }
 
@@ -6319,7 +6522,7 @@ export class Shooter {
     this.feed.push({
       a: killer && killer.x !== undefined ? this.nameFor(killer) : '',
       as: killer ? killer.side : -1,
-      v: me ? 'You' : this.nameFor(victim),
+      v: me ? ownText('You') : this.nameFor(victim),
       vs: victim.side,
       mine: mine || me,
       at: performance.now()
@@ -6328,7 +6531,8 @@ export class Shooter {
     this.feedDirty = true;
   }
 
-  announce(text, tone = 'info') {
+  announce(line, tone = 'info') {
+    const text = ownLine(line);
     this.announces.push({ text, tone, at: performance.now() });
     if (this.announces.length > 3) this.announces.shift();
     this.annDirty = true;
@@ -6404,8 +6608,12 @@ export class Shooter {
   vehicleMembers(type) {
     if (!type || this.heroCompany(type) || this.isHeroType(type)) return [];
     const members = type.has('Company_Units') ? this.leafTypes(type) : [type];
-    return members.filter(member => !walksFoot(member) && !this.isHeroType(member) && !this.isDummy(member) &&
-      !inCategory(member, 'INFANTRY') && !inCategory(member, 'STRUCTURE') && member.tag !== 'GroundStructure');
+    return members.filter(member => this.isVehicleType(member));
+  }
+
+  isVehicleType(type) {
+    return !walksFoot(type) && !this.isHeroType(type) && !this.isDummy(type) &&
+      !inCategory(type, 'INFANTRY') && !inCategory(type, 'STRUCTURE') && type.tag !== 'GroundStructure';
   }
 
   incomingVehicles(side) {
@@ -6518,7 +6726,7 @@ export class Shooter {
     if (!p || w.credits[this.me] < cost) return;
     if (w.planetary?.cutOff(this.me)) return;
     if (this.netClient) return this.netDeploy(c, p);
-    if (c.gid && this.soldierFull(this.me)) return this.flash('Soldier limit reached. Take over a friendly unit.');
+    if (c.gid && this.soldierFull(this.me)) return this.flash(ownText('Soldier limit reached. Take over a friendly unit.'));
     if (this.waves.on() && !heroic) {
       if (this.waves.waiting(this.me, 'me')) return;
       this.probe(c, this.me);
@@ -6542,7 +6750,7 @@ export class Shooter {
       return;
     }
     if (heroic && !walksFoot(u.type)) {
-      if (!(await this.rideHero(q))) this.flash('Could not deploy');
+      if (!(await this.rideHero(q))) this.flash(ownText('Could not deploy'));
       return;
     }
     if (heroic) this.heroUsed();
@@ -6559,7 +6767,7 @@ export class Shooter {
     if (this.boardCost) this.world.credits[this.me] += this.boardCost;
     this.boardCost = 0;
     if (this.world.planetary?.surface) return;
-    this.flash(shot ? 'Your shuttle was shot down' : 'Could not deploy');
+    this.flash(shot ? ownText('Your shuttle was shot down') : ownText('Could not deploy'));
     if (this.state !== 'alive' && !this.game.over) this.openDeploy();
   }
 
@@ -6612,7 +6820,7 @@ export class Shooter {
           this.waves.endRoom();
           if (this.state !== 'alive' && !this.game.over) this.openDeploy();
         }
-        if (this.state !== 'command') this.flash('Could not deploy');
+        if (this.state !== 'command') this.flash(ownText('Could not deploy'));
       }
       return;
     }
@@ -6629,7 +6837,7 @@ export class Shooter {
     const u = await N.requestDeploy(foot ? foot.company.name : '', v.x, v.y, N.ids.get(v));
     this.spawning = false;
     if (!u || u.dead || this.state === 'alive') {
-      if (!u) this.flash('Could not deploy');
+      if (!u) this.flash(ownText('Could not deploy'));
       return;
     }
     this.role = foot ? this.roleOf(foot, this.classes()) : 'trooper';
@@ -6646,7 +6854,7 @@ export class Shooter {
     this.entering = false;
     const t = got && got.unit;
     if (!got || !t || !this.body || this.body.dead || t.dead) {
-      if (!got) this.flash('Nothing to enter here');
+      if (!got) this.flash(ownText('Nothing to enter here'));
       return;
     }
     if (got.seat === 'drive') this.drive(t.squad);
@@ -6659,7 +6867,7 @@ export class Shooter {
       b.holder.visible = false;
       this.post = t;
       this.yaw = t.heading || this.yaw;
-      this.note(`${this.nameOf(t.type)}: fire from inside, ${this.keyText('SHOOTER_ENTER')} to get out`);
+      this.note(ownText('{name}: fire from inside, {key} to get out', { name: this.nameOf(t.type), key: this.keyText('SHOOTER_ENTER') }));
     }
   }
 
@@ -6935,11 +7143,11 @@ export class Shooter {
       this.matchScore += pts;
       if (m.head) this.stats.heads++;
       if (m.car) this.stats.vehicles++;
-        this.popup(`${m.head && m.inf ? 'HEADSHOT' : 'KILL'} +${pts}`, 'kill');
+        this.popup(`${m.head && m.inf ? ownText('HEADSHOT') : ownText('KILL')} +${pts}`, 'kill');
     } else if (m.c === 'assist') {
       this.assists++;
       this.matchScore += pts;
-      this.popup(`ASSIST +${pts}`, 'assist');
+      this.popup(`${ownText('ASSIST')} +${pts}`, 'assist');
     }
   }
 
@@ -7350,7 +7558,7 @@ export class Shooter {
     this.crouched = false;
     this.hud.style.display = 'none';
     if (document.pointerLockElement) document.exitPointerLock?.();
-    if (this.killerName) this.banner(`Killed by ${this.killerName}`);
+    if (this.killerName) this.banner(ownText('Killed by {killerName}', { killerName: this.killerName }));
     this.game.keys?.clear?.();
   }
 
@@ -7397,8 +7605,8 @@ export class Shooter {
     if (!this.introAt) {
       this.introAt = now;
       this.introUntil = now + INTRO.ms;
-      const name = (db.t(this.game.map?.textId) || this.game.map?.planet || 'Battle').replace(/^.*?[-\u2013:]\s*/, '');
-      this.introEl.innerHTML = '<div class="sh-intro-t"></div><div class="sh-intro-s"></div><div class="sh-intro-c"></div><div class="sh-intro-k">Press any key to skip</div>';
+      const name = (db.t(this.game.map?.textId) || this.game.map?.planet || ownText('Battle')).replace(/^.*?[-\u2013:]\s*/, '');
+      this.introEl.innerHTML = `<div class="sh-intro-t"></div><div class="sh-intro-s"></div><div class="sh-intro-c"></div><div class="sh-intro-k">${ownText('Press any key to skip')}</div>`;
       this.introEl.querySelector('.sh-intro-t').textContent = name;
       this.introEl.querySelector('.sh-intro-s').textContent = this.screens.label('Objective');
       this.introEl.style.display = 'flex';
@@ -7426,7 +7634,7 @@ export class Shooter {
     this.setFov(cam, 55, 5);
     const left = Math.ceil((this.introUntil - now) / 1000),
       c = this.introEl.querySelector('.sh-intro-c'),
-      t = `Deploying in ${left}`;
+      t = ownText('Deploying in {left}', { left });
     if (c && c.textContent !== t) c.textContent = t;
     return true;
   }
@@ -7870,7 +8078,7 @@ export class Shooter {
     waiting.splice(at, 1);
     this.heroLanding = play ? { unit: c.unit, until: w.time + HERO.landingWait } : null;
     w.reinforce(side, c.company.name, o.x, o.y, Math.atan2(w.n * 10 - o.y, w.n * 10 - o.x));
-    this.announce(`${this.cardName(c)} is landing`, 'good');
+    this.announce(ownText('{name} is landing', { name: this.cardName(c) }), 'good');
     this.refreshDeploy(true);
   }
 
@@ -7905,11 +8113,11 @@ export class Shooter {
     const q = await this.spawnClass(c, o, Math.atan2(w.n * 10 - o.y, w.n * 10 - o.x), this.me);
     this.spawning = false;
     if (!q || !q.members[0]) {
-      this.flash('Could not deploy');
+      this.flash(ownText('Could not deploy'));
       return;
     }
     this.spendHeroUnlock();
-    this.announce(`${this.cardName(c)} joins the battle`, 'good');
+    this.announce(ownText('{name} joins the battle', { name: this.cardName(c) }), 'good');
     this.refreshDeploy(true);
   }
 
@@ -8258,7 +8466,7 @@ export class Shooter {
       const px = (_ndc.x * 0.5 + 0.5) * x.canvas.width,
         py = (-_ndc.y * 0.5 + 0.5) * x.canvas.height,
         m = Math.round(Math.hypot(t.x - v.x, t.y - v.y)),
-        label = !ready ? 'deploy to fire' : t.out === 'far' ? `max range ${m}` : t.out === 'near' ? `min range ${m}` : loaded ? `${m}` : 'reloading';
+        label = !ready ? ownText('deploy to fire') : t.out === 'far' ? ownText('max range {m}', { m }) : t.out === 'near' ? ownText('min range {m}', { m }) : loaded ? `${m}` : ownText('reloading');
       x.font = `bold ${Math.round(14 * dpr)}px sans-serif`;
       x.textAlign = 'center';
       x.lineWidth = 3 * dpr;
@@ -8300,7 +8508,7 @@ export class Shooter {
     }
     const t = this.nadeTarget();
     if (w.fire(b, t, W) === false) {
-      this.flash('Out of reach');
+      this.flash(ownText('Out of reach'));
       return;
     }
     this.nades--;
@@ -8383,7 +8591,7 @@ export class Shooter {
         x.textAlign = 'center';
         x.textBaseline = 'top';
         x.fillStyle = x.strokeStyle;
-        x.fillText(locked ? 'LOCKED' : `LOCKING ${Math.round(this.lockK * 100)}%`, px, py + r + 4 * dpr);
+        x.fillText(locked ? ownText('LOCKED') : ownText('LOCKING {percent}%', { percent: Math.round(this.lockK * 100) }), px, py + r + 4 * dpr);
       }
     }
   }
@@ -8571,10 +8779,15 @@ export class Shooter {
     on('keydown', e => {
       if (e.code === 'Escape') this.escAt = performance.now();
       if (e.code === 'Escape' && document.pointerLockElement === this.canvas()) document.exitPointerLock?.();
+      if (e.code === 'Escape' && !this.game.menus?.open && this.setEl && this.setEl.style.display !== 'none') {
+        this.closeSettings();
+        e.stopImmediatePropagation();
+        return;
+      }
       if (!this.owns(e)) return;
       if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
       if (this.setEl && this.setEl.style.display !== 'none') {
-        if (e.code === 'Escape' || pressed(e, 'SHOOTER_SETTINGS')) this.closeSettings();
+        if (pressed(e, 'SHOOTER_SETTINGS')) this.closeSettings();
         e.stopImmediatePropagation();
         return;
       }
@@ -8682,6 +8895,7 @@ export class Shooter {
       // mouse aim assist (a setting): slower over or near a foe
       const a = C.mouseAssist && this.state === 'alive' && !this.seatOf() && this.assistNow() ? MOUSE_ASSIST.slow : 1;
       // (a craft with handling of its own takes the mouse as its stick)
+      if (Math.abs(e.movementX || 0) + Math.abs(e.movementY || 0) > 3) this.padActive = false;
       const own = this.ownHandling();
       if (own) return own.mouse(e.movementX, e.movementY);
       this.yaw = wrap(this.yaw - e.movementX * SENS * k * a);
@@ -9299,7 +9513,7 @@ export class Shooter {
       artyOn = !!artyV && artyV.deployed,
       overWant = artyOn && this.cockpit,
       AB = (this.artyBlend ||= { raise: 0, over: 0, was: false });
-    if (artyOn && !AB.was) this.flash(`${this.keyText('DIRECT_VIEW')} for the artillery view`);
+    if (artyOn && !AB.was) this.flash(ownText('{key} for the artillery view', { key: this.keyText('DIRECT_VIEW') }));
     AB.was = artyOn;
     if (artyV) {
       const k = Math.min(1, real * ARTY_CAM.blend);
@@ -9656,16 +9870,16 @@ export class Shooter {
       el = document.createElement('div');
     el.className = 'sh-end';
     el.innerHTML = `<div class="sh-panel sh-end-box"><div class="sh-head"><div class="sh-title"></div><div class="sh-sub"></div></div>
-      <div class="sh-end-body"><div><div class="sh-label">Reinforcements</div><div class="sh-end-graph"><canvas width="420" height="200"></canvas></div><div class="sh-end-you"></div><div class="sh-end-pl" style="margin-top:10px"></div></div>
-      <div><div class="sh-label">Top Soldiers</div><table class="sh-end-t sh-tbl"></table><div class="sh-label" style="margin-top:12px">Awards</div><div class="sh-end-aw"></div></div></div>
-      <div class="sh-foot"><div></div><button class="sh-btn sh-go">Continue</button></div></div>`;
-    el.querySelector('.sh-title').textContent = this.endTitle || (won ? 'Victory' : 'Defeat');
+      <div class="sh-end-body"><div><div class="sh-label">${ownText('Reinforcements')}</div><div class="sh-end-graph"><canvas width="420" height="200"></canvas></div><div class="sh-end-you"></div><div class="sh-end-pl" style="margin-top:10px"></div></div>
+      <div><div class="sh-label">${ownText('Top Soldiers')}</div><table class="sh-end-t sh-tbl"></table><div class="sh-label" style="margin-top:12px">${ownText('Awards')}</div><div class="sh-end-aw"></div></div></div>
+      <div class="sh-foot"><div></div><button class="sh-btn sh-go">${ownText('Continue')}</button></div></div>`;
+    el.querySelector('.sh-title').textContent = ownLine(this.endTitle) || (won ? ownText('Victory') : ownText('Defeat'));
     el.querySelector('.sh-sub').textContent = this.tickets ? this.teamTickets().map(e => `${e.label} ${e.t}`).join('   ') : g.factions.join('   ');
     el.querySelector('.sh-end-pl').replaceChildren(...this.rowsTable(this.playerTable()));
-    el.querySelector('.sh-end-you').textContent = `You: ${this.kills} kills, ${this.assists} assists, ${this.stats.heads} headshots, ${this.stats.vehicles} vehicles, ${this.caps} captures, ${this.deaths} deaths, score ${this.matchScore}`;
+    el.querySelector('.sh-end-you').textContent = ownText('You: {kills} kills, {assists} assists, {heads} headshots, {vehicles} vehicles, {caps} captures, {deaths} deaths, score {matchScore}', { kills: this.kills, assists: this.assists, heads: this.stats.heads, vehicles: this.stats.vehicles, caps: this.caps, deaths: this.deaths, matchScore: this.matchScore });
     const rows = [...this.ledger.values()].sort((p, q) => q.kills + q.vkills * 2 + q.caps - (p.kills + p.vkills * 2 + p.caps)),
       t = el.querySelector('.sh-end-t');
-    t.innerHTML = '<tr><th>Name</th><th>Kills</th><th>Vehicles</th><th>Captures</th></tr>';
+    t.innerHTML = `<tr><th>${ownText('Name')}</th><th>${ownText('Kills')}</th><th>${ownText('Vehicles')}</th><th>${ownText('Captures')}</th></tr>`;
     for (const r of rows.slice(0, 5)) {
       const tr = document.createElement('tr');
       if (r.me) tr.className = 'me';
@@ -9680,9 +9894,9 @@ export class Shooter {
     const best = key => rows.reduce((m, r) => (r[key] > (m ? m[key] : 0) ? r : m), null),
       aw = el.querySelector('.sh-end-aw'),
       list = [
-        ['Most kills', best('kills'), 'kills'],
-        ['Vehicle hunter', best('vkills'), 'vkills'],
-        ['Point taker', best('caps'), 'caps']
+        [ownText('Most kills'), best('kills'), 'kills'],
+        [ownText('Vehicle hunter'), best('vkills'), 'vkills'],
+        [ownText('Point taker'), best('caps'), 'caps']
       ];
     for (const [title, r, key] of list) {
       const d = document.createElement('div'),
@@ -9814,7 +10028,7 @@ export class Shooter {
     this.bigMap = el('div', '', document.body);
     this.bigMap.className = 'sh-bigmap';
     this.bigMap.style.display = 'none';
-    this.bigMap.innerHTML = '<div class="sh-panel sh-bigmap-box"><div class="sh-title">Battlefield</div><canvas width="760" height="760"></canvas><div class="sh-maphint">M to close</div></div>';
+    this.bigMap.innerHTML = `<div class="sh-panel sh-bigmap-box"><div class="sh-title">${ownText('Battlefield')}</div><canvas width="760" height="760"></canvas><div class="sh-maphint">${ownText('M to close')}</div></div>`;
     this.bigCv = this.bigMap.querySelector('canvas');
     this.introEl = el('div', '', document.body);
     this.introEl.className = 'sh-intro';
@@ -9827,6 +10041,7 @@ export class Shooter {
     this.wpnN = this.wpn.querySelector('.sh-wpn-n');
     this.wpnBar = this.wpn.querySelector('i');
     this.wpnS = this.wpn.querySelector('.sh-wpn-s');
+    this.wpnS.dataset.label = ownText('Heat');
     this.wpnX = el('div', '', this.wpn);
     this.wpnX.className = 'sh-wpn-x sh-ui-label';
     this.mark = el('div', '', this.hud);
@@ -9892,7 +10107,7 @@ export class Shooter {
     this.panel.style.display = 'none';
     this.panel.innerHTML = `
       <div class="sh-frame sh-panel">
-        <div class="sh-head"><div class="sh-title">Deploy</div><div class="sh-sub"></div></div>
+        <div class="sh-head"><div class="sh-title">${ownText('Deploy')}</div><div class="sh-sub"></div></div>
         <div class="sh-body">
           <div class="sh-mapbox"><div class="sh-mapwrap"><canvas class="sh-map" width="460" height="460"></canvas></div><div class="sh-maphint"></div></div>
           <div class="sh-side">
@@ -9902,7 +10117,7 @@ export class Shooter {
               <div class="sh-portrait"></div>
               <div class="sh-dtext"><div class="sh-dname"></div><div class="sh-dkind"></div><div class="sh-stats"></div></div>
             </div>
-            <div class="sh-foot"><div class="sh-status"></div><button class="sh-btn sh-ai">Send In as AI</button><button class="sh-btn sh-go">Deploy</button></div>
+            <div class="sh-foot"><div class="sh-status"></div><button class="sh-btn sh-ai">${ownText('Send In as AI')}</button><button class="sh-btn sh-go">${ownText('Deploy')}</button></div>
           </div>
         </div>
       </div>`;
@@ -9922,7 +10137,7 @@ export class Shooter {
     this.go = q('.sh-go');
     this.go.onclick = () => this.deploy();
     this.goAI = q('.sh-ai');
-    this.goAI.title = 'Put this hero in the field under the control of your side, without playing it yourself';
+    this.goAI.title = ownText('Put this hero in the field under the control of your side, without playing it yourself');
     this.goAI.onclick = () => this.sendHeroAsAI();
     this.mapCv.addEventListener('mousedown', e => this.mapClick(e));
     this.mapCv.addEventListener('mousemove', e => {
@@ -9934,7 +10149,7 @@ export class Shooter {
   }
 
   note(text) {
-    this.tip.textContent = text;
+    this.tip.textContent = ownLine(text);
   }
 
   groundImage() {
@@ -10204,11 +10419,12 @@ export class Shooter {
         group = split;
         const b = document.createElement('button');
         const heroic = c.hero || c.heroSpawn;
+        b.dataset.badge = heroic ? ownText('Hero') : ownText('Ride');
         b.className = 'sh-card' + (c === this.pick ? ' on' : '') + (heroic ? ' hero' : '') + (c.vehicle ? ' ride' : '') + (heroic && !heroOk ? ' locked' : '');
         const icon = this.iconOf(c.unit);
         b.innerHTML = `<div class="sh-icon"${icon ? ` style="background-image:url('${icon}')"` : ''}></div><div class="sh-cname"></div><div class="sh-cost"></div>`;
         b.querySelector('.sh-cname').textContent = this.cardLabel(c, cls);
-        b.querySelector('.sh-cost').textContent = heroic ? (heroOk ? 'Hero' : screens.label('Hero_Cost', { points: this.heroAt })) : c.vehicle ? 'Vehicle' : this.tickets ? screens.label('Free') : `${c.cost} credits`;
+        b.querySelector('.sh-cost').textContent = heroic ? (heroOk ? ownText('Hero') : screens.label('Hero_Cost', { points: this.heroAt })) : c.vehicle ? ownText('Vehicle') : this.tickets ? screens.label('Free') : ownText('{cost} credits', { cost: c.cost });
         b.onclick = () => {
           this.pick = c;
           this.refreshDeploy(true);
@@ -10230,10 +10446,10 @@ export class Shooter {
         const all = cls.map(x => this.statsOf(x)),
           mine = this.statsOf(c),
           rows = [
-            ['Health', 'health'],
-            ['Firepower', 'fire'],
-            ['Range', 'range'],
-            ['Speed', 'speed']
+            [ownText('Health'), 'health'],
+            [ownText('Firepower'), 'fire'],
+            [ownText('Range'), 'range'],
+            [ownText('Speed'), 'speed']
           ];
         this.statBars.textContent = '';
         for (const [label, key2] of rows) {
@@ -10250,7 +10466,7 @@ export class Shooter {
     const left = Math.ceil(this.readyAt - w.time),
       money = Math.floor(w.credits[this.me]);
     const out = this.tickets && this.tickets[this.me] <= 0;
-    this.sub.textContent = `${g.factions[this.me]}${this.tickets ? `  -  ${screens.label('Amount', { amount: this.tickets[this.me] })}` : `  -  ${money} credits`}`;
+    this.sub.textContent = `${this.sideName(this.me)}${this.tickets ? `  -  ${screens.label('Amount', { amount: this.tickets[this.me] })}` : ownText('  -  {money} credits', { money })}`;
     const pc = this.pick,
       locked = !!pc && (pc.hero || pc.heroSpawn) && !heroOk,
       free = !!pc && (pc.hero || pc.vehicle);
@@ -10267,14 +10483,14 @@ export class Shooter {
       foot.parentElement.insertBefore(this.tipEl, foot);
       const b = document.createElement('button');
       b.className = 'sh-btn sh-setbtn';
-      b.textContent = 'Settings';
+      b.textContent = ownText('Settings');
       b.onclick = () => this.openSettings();
       foot.insertBefore(b, this.goAI);
       if (this.ov?.on) {
         const t = document.createElement('button');
         t.className = 'sh-btn sh-setbtn';
-        t.textContent = 'Tactical View';
-        t.title = `${this.ov.key()}: command your squads from the tactical view`;
+        t.textContent = ownText('Tactical View');
+        t.title = ownText('{key}: command your squads from the tactical view', { key: this.ov.key() });
         t.onclick = () => this.ov.keyPress();
         foot.insertBefore(t, b);
       }
@@ -10290,7 +10506,7 @@ export class Shooter {
     const boarding = this.waves.waiting(this.me, 'me') || (this.netClient && this.waves.clientWait > performance.now());
     if (boarding) {
       const left = this.netClient ? Math.max(0, Math.ceil((this.waves.clientWait - performance.now()) / 1000)) : this.waves.launchIn(this.me);
-      this.wait.textContent = left > 0 ? `Boarding - shuttle launches in ${left} s` : 'Boarding - shuttle launching';
+      this.wait.textContent = left > 0 ? ownText('Boarding - shuttle launches in {left} s', { left }) : ownText('Boarding - shuttle launching');
       this.go.disabled = true;
       return;
     }
@@ -10303,26 +10519,26 @@ export class Shooter {
     }
     if (this.coverEl) {
       this.coverEl.style.display = coverGuns ? '' : 'none';
-      this.coverEl.textContent = coverGuns ? `Drop zone under fire from ${coverGuns} enemy anti-air ${coverGuns === 1 ? 'gun' : 'guns'}: your shuttle may be shot down on the way in` : '';
+      this.coverEl.textContent = coverGuns ? ownText('Drop zone under fire (enemy anti-air guns: {coverGuns}): your shuttle may be shot down on the way in', { coverGuns }) : '';
     }
     this.wait.textContent = this.heroLanding
-      ? 'Your hero is landing - you take command when they reach the ground'
+      ? ownText('Your hero is landing - you take command when they reach the ground')
       : w.planetary?.cutOff(this.me) && !free
-      ? 'Orbit lost · No reinforcements. Use M to take over a surviving unit.'
+      ? ownText('Orbit lost · No reinforcements. Use M to take over a surviving unit.')
       : out
       ? screens.label('No_Reinforcements')
       : locked
         ? screens.label('Hero_Locked', { points: this.heroAt, score: this.matchScore })
       : pc?.aiOnly
-        ? 'This hero cannot be played on foot - send them in as AI'
+        ? ownText('This hero cannot be played on foot - send them in as AI')
       : left > 0
-        ? `Ready in ${left} s`
+        ? ownText('Ready in {left} s', { left })
         : this.pick && !this.tickets && !this.pick.hero && money < this.pick.cost
-          ? 'Not enough credits'
+          ? ownText('Not enough credits')
           : !this.from && !free
-            ? 'Hold a reinforcement point to spawn'
+            ? ownText('Hold a reinforcement point to spawn')
             : this.from?.squad && !free
-              ? `Spawn with squad ${this.from.n} - press Enter or Deploy`
+              ? ownText('Spawn with squad {n} - press Enter or Deploy', { n: this.from.n })
               : screens.label('Ready');
     this.go.disabled = !!this.heroLanding || !!pc?.aiOnly || out || locked || left > 0 || !this.pick || (!this.from && !free) || (!this.tickets && !this.pick?.hero && money < (this.pick?.cost || 0));
   }
@@ -10345,7 +10561,7 @@ export class Shooter {
       u = ride ? ride.members[0] : b;
     if (!u) return;
     this.name.textContent = this.nameOf(u.type);
-    const tip = `<b>${this.keyText('SHOOTER_CONTROLS')}</b> Show controls`;
+    const tip = `<b>${this.keyText('SHOOTER_CONTROLS')}</b> ${ownText('Show controls')}`;
     if (this.controlsTip.innerHTML !== tip) this.controlsTip.innerHTML = tip;
     const hpK = Math.max(0, Math.min(1, u.health / (u.maxHealth || 1))),
       low = hpK < 0.3,
@@ -10359,7 +10575,7 @@ export class Shooter {
     if (sh) this.shBar.style.width = `${Math.max(0, Math.min(1, u.shield / u.maxShield)) * 100}%`;
     this.showParts();
     this.score.textContent = this.screens.label('Score', { kills: this.kills, deaths: this.deaths, score: this.matchScore });
-    this.credit.textContent = this.tickets ? `${this.screens.label('Reinforcements')} ${this.tickets[this.me]}` : `Credits ${Math.floor(this.world.credits[this.me])}`;
+    this.credit.textContent = this.tickets ? `${this.screens.label('Reinforcements')} ${this.tickets[this.me]}` : ownText('Credits {credits}', { credits: Math.floor(this.world.credits[this.me]) });
     {
       const hit = Math.max(this.hitUntil, this.killUntil, this.headUntil);
       if (hit !== this.markShown && now < hit) {
@@ -10403,25 +10619,25 @@ export class Shooter {
       if (this.drawsPart('Radar')) this.drawRadar(u);
       if (this.scoreEl.style.display === 'block') this.drawBoard();
     }
-    const locked = document.pointerLockElement === this.canvas();
-    let hint = this.healing ? 'Healing' : '';
-    if (this.post && !this.post.dead) hint = `${this.keyText('SHOOTER_ENTER')}: leave ${this.nameOf(this.post.type)}`;
+    const locked = this.padActive || document.pointerLockElement === this.canvas();
+    let hint = this.healing ? ownText('Healing') : '';
+    if (this.post && !this.post.dead) hint = ownText('{key}: leave {name}', { key: this.keyText('SHOOTER_ENTER'), name: this.nameOf(this.post.type) });
     if (locked && !ride && !this.post && b) {
       for (const q of this.crewed) {
         const v = q.members[0];
         if (v && !q.crew.in && this.mayTake('Vehicle') && this.world.ally(q.side, this.me) && Math.hypot(v.x - b.x, v.y - b.y) - v.hitRadius < 45) {
-          hint = `${this.keyText('SHOOTER_ENTER')}: get in ${this.nameOf(v.type)}`;
+          hint = ownText('{key}: get in {name}', { key: this.keyText('SHOOTER_ENTER'), name: this.nameOf(v.type) });
           break;
         }
         if (v && q.crew.in && !q.crew.gunner && this.mayTake('Gunner') && this.world.ally(q.side, this.me) && v.guns && v.guns.length && Math.hypot(v.x - b.x, v.y - b.y) - v.hitRadius < 45) {
-          hint = `${this.keyText('SHOOTER_ENTER')}: man the guns of ${this.nameOf(v.type)}`;
+          hint = ownText('{key}: man the guns of {name}', { key: this.keyText('SHOOTER_ENTER'), name: this.nameOf(v.type) });
           break;
         }
       }
       if (!hint && this.mayTake('Building'))
         for (const h of this.world.units)
           if (!h.dead && h.slots && this.world.ally(h.side, this.me) && this.near(h, 60) && canGarrison(this.world, b.squad, h)) {
-            hint = `${this.keyText('SHOOTER_ENTER')}: go into ${this.nameOf(h.type)}`;
+            hint = ownText('{key}: go into {name}', { key: this.keyText('SHOOTER_ENTER'), name: this.nameOf(h.type) });
             break;
           }
     }
@@ -10608,13 +10824,13 @@ export class Shooter {
           k = S ? 1 - (S.end - this.world.time) / Math.max(0.01, S.end - S.t0) : 1 - Math.max(0, wp.cooldown) / Math.max(0.05, wp.recharge || 1);
         this.wpnBar.style.width = `${Math.round(Math.max(0, Math.min(1, k)) * 100)}%`;
         this.wpnBar.style.background = S && S.last ? '#ffa040' : '';
-        const t = S ? (S.last ? 'FINISHER' : `COMBO ${S.idx + 1}`) : b.blockBoost ? 'GUARD' : 'READY';
+        const t = S ? (S.last ? ownText('FINISHER') : ownText('COMBO {hit}', { hit: S.idx + 1 })) : b.blockBoost ? ownText('GUARD') : ownText('READY');
         if (this.wpnS.textContent !== t) this.wpnS.textContent = t;
         this.wpn.classList.remove('hot', 'heat');
       } else if (g.kind === 'heat') {
         this.wpnBar.style.width = `${Math.round(g.heat * 100)}%`;
         this.wpnBar.style.background = g.hot ? '#ff4a32' : g.heat > 0.7 ? '#ffa040' : '';
-        const t = g.hot ? 'OVERHEATED' : g.swapAt ? 'SWAPPING CELL' : `${Math.round(g.heat * 100)}%`;
+        const t = g.hot ? ownText('OVERHEATED') : g.swapAt ? ownText('SWAPPING CELL') : `${Math.round(g.heat * 100)}%`;
         if (this.wpnS.textContent !== t) this.wpnS.textContent = t;
         this.wpn.classList.toggle('hot', g.hot);
         this.wpn.classList.toggle('heat', !g.hot && !g.swapAt);
@@ -10622,23 +10838,23 @@ export class Shooter {
         const R = g.reloadAt ? 1 - Math.max(0, g.reloadAt - this.world.time) / this.control.Rocket_Reload : 0;
         this.wpnBar.style.width = `${Math.round((g.reloadAt ? R : g.ammo / Math.max(1, g.max)) * 100)}%`;
         this.wpnBar.style.background = g.reloadAt ? '#ffa040' : g.ammo ? '' : '#ff4a32';
-        const t = g.reloadAt ? 'RELOADING' : `${g.ammo} / ${g.max}${g.ammo < g.max && this.healing ? '  restocking' : ''}`;
+        const t = g.reloadAt ? ownText('RELOADING') : `${g.ammo} / ${g.max}${g.ammo < g.max && this.healing ? ownText('  restocking') : ''}`;
         if (this.wpnS.textContent !== t) this.wpnS.textContent = t;
         this.wpn.classList.toggle('hot', !g.ammo && !g.reloadAt);
         this.wpn.classList.remove('heat');
       }
       const extra = this.melee
-        ? 'Click to swing, hold to chain a combo, right mouse to guard'
+        ? ownText('Click to swing, hold to chain a combo, right mouse to guard')
         : this.role === 'trooper' && this.nadeW
-          ? `Thermal detonators ${this.nades} / ${this.control.Grenades}  (${this.keyText('SHOOTER_GRENADE')})`
+          ? ownText('Thermal detonators {nades} / {Grenades}  ({key})', { nades: this.nades, Grenades: this.control.Grenades, key: this.keyText('SHOOTER_GRENADE') })
           : this.role === 'rocket'
             ? this.lockK >= 1
-              ? 'Target locked'
-              : 'Aim at a vehicle to lock on'
+              ? ownText('Target locked')
+              : ownText('Aim at a vehicle to lock on')
             : this.role === 'scout'
-              ? 'Right mouse for the scope'
+              ? ownText('Right mouse for the scope')
               : this.role === 'hero'
-                ? 'Hero - kills restore health'
+                ? ownText('Hero - kills restore health')
                 : '';
       if (this.wpnX && this.wpnX.textContent !== extra) this.wpnX.textContent = extra;
     }
@@ -10724,7 +10940,7 @@ export class Shooter {
         const a = document.createElement('span'),
           k = document.createElement('i'),
           v = document.createElement('span');
-        a.textContent = f.a || 'Unknown';
+        a.textContent = f.a || ownText('Unknown');
         a.style.color = tint(f.as);
         k.textContent = '\u2715';
         v.textContent = f.v;
@@ -10765,21 +10981,21 @@ export class Shooter {
       return;
     }
     this.cap.style.display = 'block';
-    const name = s => (s >= 0 ? String(g.factions[s] || 'Side ' + s) : 'Neutral'),
-      kind = pt.reinforce ? 'Reinforcement point' : 'Capture point',
+    const name = s => (s >= 0 ? this.sideName(s) : ownText('Neutral')),
+      kind = pt.reinforce ? ownText('Reinforcement point') : ownText('Capture point'),
       mine = pt.side >= 0 && w.ally(pt.side, this.me);
     let text, fill, color;
     if (pt.taker === -1) {
-      text = `${kind} - ${pt.side >= 0 ? 'held by ' + name(pt.side) : 'neutral'}`;
+      text = `${kind} - ${pt.side >= 0 ? ownText('held by ') + name(pt.side) : 'neutral'}`;
       fill = pt.side >= 0 ? 1 : 0;
       color = pt.side < 0 ? '#9a9a9a' : mine ? PAL.friend : PAL.enemy;
     } else if (pt.taker >= 0) {
       const us = w.ally(pt.taker, this.me);
-      text = `${kind} - ${us ? 'capturing' : name(pt.taker) + ' capturing'}`;
+      text = `${kind} - ${us ? 'capturing' : name(pt.taker) + ownText(' capturing')}`;
       fill = Math.min(1, pt.progress);
       color = us ? PAL.friend : PAL.enemy;
     } else {
-      text = `${kind} - contested`;
+      text = ownText('{kind} - contested', { kind });
       fill = Math.min(1, pt.progress);
       color = '#ffd76a';
     }
@@ -10795,14 +11011,14 @@ export class Shooter {
   }
 
   abilityName(state) {
-    return state.def.kind.replace(/_/g, ' ').toLowerCase().replace(/^./, c => c.toUpperCase());
+    return ownText(state.def.kind.replace(/_/g, ' ').toLowerCase().replace(/^./, c => c.toUpperCase()));
   }
 
   drawAbilities() {
     const text = this.shownAbilities
       .map((st, i) => {
         const name = this.abilityName(st);
-        const left = st.waitExit ? ' (in use)' : st.cooldown > 0 ? ` (${Math.ceil(st.cooldown)} s)` : st.active ? ' (on)' : '';
+        const left = st.waitExit ? ownText(' (in use)') : st.cooldown > 0 ? ` (${Math.ceil(st.cooldown)} s)` : st.active ? ownText(' (on)') : '';
         return `${this.keyText('SHOOTER_ABILITY_' + (i + 1))}  ${name}${left}`;
       })
       .join('\n');
@@ -10919,7 +11135,7 @@ export class Shooter {
     const w = this.world,
       g = this.game,
       rows = [];
-    rows.push(['Side', 'Soldiers', 'Vehicles', 'Lost', 'Points']);
+    rows.push([ownText('Side'), ownText('Soldiers'), ownText('Vehicles'), ownText('Lost'), ownText('Points')]);
     for (let s = 0; s < g.factions.length; s++) {
       let foot = 0,
         cars = 0;
@@ -10929,11 +11145,11 @@ export class Shooter {
         else cars++;
       }
       const pts = w.points.filter(p => p.side === s).length;
-      rows.push([String(g.factions[s] || 'Side ' + s), foot, cars, this.losses[s] || 0, pts, s === this.me]);
+      rows.push([this.sideName(s), foot, cars, this.losses[s] || 0, pts, s === this.me]);
     }
     const lines = [];
     if (this.tickets) lines.push(this.screens.label('Reinforcements') + ': ' + this.teamTickets().map(e => `${e.label} ${e.t}`).join('   '));
-    lines.push(`You: ${this.kills} kills   ${this.stats.heads} headshots   ${this.stats.vehicles} vehicles   ${this.deaths} deaths`);
+    lines.push(ownText('You: {kills} kills   {heads} headshots   {vehicles} vehicles   {deaths} deaths', { kills: this.kills, heads: this.stats.heads, vehicles: this.stats.vehicles, deaths: this.deaths }));
     const players = this.playerTable(),
       key = JSON.stringify([rows, lines, players]);
     if (this.boardKey === key) return;
@@ -10941,7 +11157,7 @@ export class Shooter {
     const head = document.createElement('div'),
       t = document.createElement('table');
     head.className = 'sh-title';
-    head.textContent = 'Scores';
+    head.textContent = ownText('Scores');
     t.className = 'sh-tbl';
     rows.forEach((r, i) => {
       const tr = document.createElement('tr');
@@ -10986,7 +11202,7 @@ export class Shooter {
     const N = this.game.shooterNet,
       P = N ? N.playerRows() : null;
     if (!P || P.length < 2) return [];
-    const out = [['Player', 'Kills', 'Assists', 'Deaths', 'Score']];
+    const out = [[ownText('Player'), ownText('Kills'), ownText('Assists'), ownText('Deaths'), ownText('Score')]];
     for (const p of [...P].sort((a, b) => (b.st?.[3] || 0) - (a.st?.[3] || 0))) {
       const st = p.st || [0, 0, 0, 0, 0],
         row = [String(p.n || '').slice(0, 24), st[0], st[1], st[2], st[3]];

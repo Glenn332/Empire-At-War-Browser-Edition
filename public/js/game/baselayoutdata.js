@@ -35,7 +35,10 @@ export function layoutMarkerGroups(markers) {
 export const canViewBaseLayout = (g, p, viewer) =>
   !!p && surfaceReachable(p) && (p.owner === viewer || !!intelligence(g, p)?.groundContents);
 
-export function assignBaseLayout(p, markers, persist = false) {
+// The base layout map and the battle place structures alike, except for the Tactical_Additional_Structure_Type of a
+// structure: the map leaves it out when the structure also places another type at every marker, the battle always
+// builds it, and gives it an ordinary position when the map has no marker of its own for it (`battle`).
+export function assignBaseLayout(p, markers, persist = false, battle = false) {
   const groups = layoutMarkerGroups(markers);
   const buildings = [...groups.inside, ...groups.specific, ...groups.outside].map(marker => ({
     marker,
@@ -63,13 +66,24 @@ export function assignBaseLayout(p, markers, persist = false) {
     if (other) {
       for (const slot of buildings) if (!slot.record && compatible(slot.marker, other)) put(slot, u, u.type, true);
       assigned.add(u);
-      // the engine shows a structure's additional type only when the structure places no other type itself
-      continue;
+      if (!battle) continue;
     }
     for (const n of u.type.list('Tactical_Additional_Structure_Type')) {
       const type = db.type(n);
-      if (type && !additional.some(a => a.type === type)) additional.push({ type, source: u });
+      if (!type || additional.some(a => a.type === type)) continue;
+      if (battle && (structures.some(structure => structure.type === type) || !type.behaviors().has('DUMMY_GROUND_STRUCTURE'))) continue;
+      additional.push({ type, source: u });
     }
+  }
+  const putAdditional = (slot, { type, source }) => {
+    put(slot, source, type, true);
+    slot.additional = true;
+  };
+  const single = [];
+  for (const extra of additional) {
+    const other = battle && db.type(extra.type.str('Place_Other_Type_At_Every_Specific_Marker_Position'));
+    if (!other) single.push(extra);
+    else for (const slot of buildings) if (!slot.record && compatible(slot.marker, other)) putAdditional(slot, { type: other, source: extra.source });
   }
   for (const u of structures.slice().reverse()) {
     if (assigned.has(u)) continue;
@@ -82,10 +96,11 @@ export function assignBaseLayout(p, markers, persist = false) {
       assigned.add(u);
     }
   }
-  for (const a of additional.reverse()) {
-    const slot = buildings.find(s => !s.record && compatible(s.marker, a.type));
-    if (slot) put(slot, a.source, a.type, true);
-  }
+  const unplaced = single.reverse().filter(extra => {
+    const slot = buildings.find(s => !s.record && compatible(s.marker, extra.type));
+    if (slot) putAdditional(slot, extra);
+    return !slot;
+  });
   const ordinary = u =>
     /^OUT_BASE$/i.test(u.type.str('Base_Position')) ? [...groups.outside, ...groups.inside] : [...groups.inside, ...groups.outside];
   for (const u of structures.slice().reverse()) {
@@ -104,6 +119,11 @@ export function assignBaseLayout(p, markers, persist = false) {
       }
     }
   }
+  if (battle)
+    for (const extra of unplaced) {
+      const free = ordinary(extra).map(marker => buildings.find(s => s.marker === marker)).find(slot => !slot.record);
+      if (free) putAdditional(free, extra);
+    }
   assigned.clear();
   for (const u of troops) {
     const slot = units.find(s => !s.record && s.marker.id === u.markerId);

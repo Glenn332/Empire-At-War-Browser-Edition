@@ -1508,7 +1508,8 @@ export function effectUniforms(compiled, params, teamColor, vertexColor, lightin
     else if (sampler?.cube) uniform.value = sources.black();
     else if (sampler && params[sampler.texture]?.isTexture) uniform.value = params[sampler.texture];
     else if (sampler && typeof params[sampler.texture] === 'string' && params[sampler.texture]) uniform.value = sources.load(params[sampler.texture]);
-    else uniform.value = sources.white();
+    // (a shader reads black from a texture the material leaves out; without a shader the stage is drawn as if white)
+    else uniform.value = sampler && plan.program ? sources.black() : sources.white();
     uniforms['sw_tex' + slot] = uniform;
   }
   const state = {

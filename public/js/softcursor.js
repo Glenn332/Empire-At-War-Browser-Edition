@@ -1,4 +1,5 @@
 import { onPointerFrame } from './game/pointers.js';
+import trap from './pointertrap.js';
 
 // Hardware Mouse, as in the original game's video options. On (the default), Windows draws the
 // game's pointer as the system cursor. Off, the page hides the system cursor and draws the pointer
@@ -65,8 +66,11 @@ function hide() {
   if (canvas) canvas.style.display = 'none';
 }
 
+// The system cursor cannot follow a controller, so its pointer is always drawn by the page.
+const usesSystemCursor = () => hardwareMouse() && (!trap.driven || !!document.pointerLockElement);
+
 function draw() {
-  if (hardwareMouse()) {
+  if (usesSystemCursor()) {
     setSoft(false);
     hide();
     return;
@@ -139,6 +143,7 @@ export function initSoftCursor() {
   });
   document.addEventListener('pointerlockchange', draw);
   addEventListener('blur', draw);
+  addEventListener('swr-pointer-driven', draw);
   // the option set in another frame
   addEventListener('storage', e => {
     if (e.key !== KEY) return;
@@ -146,7 +151,7 @@ export function initSoftCursor() {
     draw();
   });
   onPointerFrame(el => {
-    if (inside && target && !hardwareMouse() && (el === target || el.contains(target))) draw();
+    if (inside && target && !usesSystemCursor() && (el === target || el.contains(target))) draw();
   });
   draw();
 }

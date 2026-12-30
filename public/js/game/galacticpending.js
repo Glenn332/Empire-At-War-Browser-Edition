@@ -8,6 +8,7 @@ import { openDialog } from './dialogs.js';
 import { intelligence, VIS } from './galacticfog.js';
 import { fleetsVisibleAt } from './orbitpanes.js';
 import { allied } from './galacticrelation.js';
+import { ownText } from '../ownlabels.js';
 
 const key = x => String(x || '').toUpperCase();
 export const PENDING_SHELLS = ['PENDING_BATTLE_SHELL', 'STORY_PENDING_BATTLE_SHELL'];
@@ -260,7 +261,7 @@ export class PendingBattle {
       dlg.show(`IDC_RESULT_PLAYER_${i}`, here);
       if (!here) continue;
       const a = r.answers.get(v);
-      dlg.setText(`IDC_NAME_PLAYER_${i}`, this.game.setup.players?.[v]?.name || 'Player');
+      dlg.setText(`IDC_NAME_PLAYER_${i}`, this.game.setup.players?.[v]?.name || ownText('Player'));
       dlg.setText(
         `IDC_RESULT_PLAYER_${i}`,
         a ? db.t(a === 'fight' ? 'TEXT_ASK_BUTTON_TACTICAL' : 'TEXT_ASK_BUTTON_AUTO_RESOLVE') : db.t('TEXT_WAITING')

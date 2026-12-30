@@ -80,7 +80,7 @@ assert.equal(G0.perFrame(100000, 3), 7);
 assert.equal(G0.perFrame(0, 2), 1);
 
 const cat = (name, category, extra = {}) => [name, { name, category, like: [], exclusions: [], perFailure: 0, perStartFailure: 0, bits: 16, mode: '', ...extra }];
-function rig({ defs, desire, budget, ext = 1, catOrder = [], removable = {} }) {
+function rig({ defs, desire, budget, ext = 1, catOrder = [], removable = {}, free = [] }) {
   const live = [],
     started = [];
   const cmdr = { player: { credits: 1000 } };
@@ -96,7 +96,8 @@ function rig({ defs, desire, budget, ext = 1, catOrder = [], removable = {} }) {
       return inst;
     },
     stop: inst => (inst.state = 'over'),
-    sleep: () => 0
+    sleep: () => 0,
+    costsNothing: name => free.includes(name)
   };
   const b = { defs: new Map(defs), fnOf: new Map(defs.map(([n]) => [n, n])), player: { ext }, catOrder };
   const mind = { desire: n => desire[n] ?? 0, fn: eq => budget[eq] ?? 0 };
@@ -201,12 +202,35 @@ function rig({ defs, desire, budget, ext = 1, catOrder = [], removable = {} }) {
   assert.equal(r.G.exhausted(S, 'BUDGETED'), false);
 }
 {
-  // Kessel's Dark Troopers: Tactical_Targeted's budget is Game.ForceVisibility, 0 while no enemy is seen, and a
-  // category its budget can't pay for starts nothing in the drawn phase either
+  // Tactical_Targeted's budget is Game.ForceVisibility, 0 while no enemy is seen: a goal it can't pay for does not start
+  // in the drawn phase either
   const r = rig({ defs: [cat('X', 'BROKE'), cat('Y', 'PAID')], desire: { X: 5, Y: 5 }, budget: { BROKE: 0, PAID: 1 } });
   r.run();
-  assert(!r.started.includes('X'), 'a budgeted category with no share and nothing allocated starts no goal');
+  assert(!r.started.includes('X'), 'a goal that has to buy units does not start in a category with no money and no share');
   assert(r.started.includes('Y'));
+}
+{
+  // a scout uses a unit already in the battle and costs nothing, so it goes out with that same empty budget
+  const r = rig({ defs: [cat('X', 'BROKE'), cat('Y', 'PAID')], desire: { X: 5, Y: 5 }, budget: { BROKE: 0, PAID: 1 }, free: ['X'] });
+  r.run();
+  assert(r.started.includes('X'), 'a goal that costs nothing starts in a category with no money and no share');
+}
+{
+  // the plans of the game itself: those that look for an unseen enemy cost nothing, those that build units do
+  const index = new Map();
+  for (const file of archive.index.keys()) {
+    const found = /\\SCRIPTS\\AI\\.*?([^\\]+)\.LUA$/i.exec(file);
+    if (found) index.set(found[1].toUpperCase(), file);
+  }
+  assert(index.size > 20, 'the AI scripts are found');
+  const sources = new Map([...index].map(([key, file]) => [key, Buffer.from(archive.read(file)).toString('latin1')]));
+  const host = { world: { players: [] }, index, sources, fetching: 0, fetch() {}, vm: { compile() {} } };
+  const plans = new Plans(host);
+  while (!plans.ready) await new Promise(done => setTimeout(done, 5));
+  for (const goal of ['Space_Scout', 'Sweep_Area', 'Destroy_Unit'])
+    assert.equal(plans.costsNothing(goal), true, goal + ' uses units already in the battle');
+  for (const goal of ['Tactical_Multiplayer_Build_Space_Units_Generic', 'Build_Refinery_Space'])
+    assert.equal(plans.costsNothing(goal), false, goal + ' has to buy');
 }
 
 seedSim(5);

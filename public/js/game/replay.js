@@ -2,6 +2,7 @@ import { BUILD } from '../build.js';
 import { contentNow } from '../content.js';
 import { stageStart } from './transit.js';
 import { isPlainObject } from './plainobject.js';
+import { ownText } from '../ownlabels.js';
 
 export const REPLAY_FORMAT = 'sw-revival-replay';
 export const REPLAY_EXT = '.swrreplay';
@@ -47,10 +48,10 @@ export async function captureReplay(game) {
 }
 
 export function validateReplay(replay) {
-  if (!replay || replay.format !== REPLAY_FORMAT) return 'That file is not a battle replay.';
-  if (replay.version > REPLAY_VERSION) return 'That replay was made by a newer version of the game.';
+  if (!replay || replay.format !== REPLAY_FORMAT) return ownText('That file is not a battle replay.');
+  if (replay.version > REPLAY_VERSION) return ownText('That replay was made by a newer version of the game.');
   if (!replay.setup || !Array.isArray(replay.inputs) || !Number.isFinite(replay.until) || !Number.isFinite(replay.setup.seed))
-    return 'That replay is incomplete.';
+    return ownText('That replay is incomplete.');
   return null;
 }
 

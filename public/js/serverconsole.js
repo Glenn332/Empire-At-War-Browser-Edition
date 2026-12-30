@@ -1,6 +1,7 @@
 // This page's line to the admin desk of a dedicated server (server/admins.mjs). It belongs to the page that holds the
 // connection, and the frames a game opens reach it through their parents.
 import { startRoomLogin } from './roompassword.js';
+import { ownLine } from './ownlabels.js';
 
 // (a conquest may take a while to save)
 const LONGEST_ANSWER = 20000,
@@ -29,7 +30,7 @@ export class ServerConsole {
   }
 
   receive({ r, ...answer }) {
-    if (typeof answer.notice === 'string') return showNotice(answer.notice.slice(0, 300));
+    if (typeof answer.notice === 'string') return showNotice(ownLine(answer.notice.slice(0, 300)));
     this.waiting.get(r)?.(answer);
     this.waiting.delete(r);
   }

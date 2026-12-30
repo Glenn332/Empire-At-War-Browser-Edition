@@ -18,11 +18,13 @@ const pair = s =>
 const css = s => (s ? `url("${s}")` : 'none');
 
 const LOCAL_KEYS = new Set(['B_OPTION_G', 'B_DROID_HELP', 'B_STORY_ARC_G']);
+// The two answers of the hack window, which mods also open from their scripts as an event pop-up. Either one closes it.
+const POPUP_SHELL = 'hack_shell';
+const POPUP_ANSWERS = new Set(['HACK_CLOSE', 'HACK_HACK']);
 // The galaxy map's four display filters and the command bar's space and planet tabs; a mod's further B_FILTERS buttons are plain story buttons
 const VIEW_KEYS = /^(B_FILTERS[0-3]|B_SPACE_TAB|B_PLANET_TAB)$/;
-function boneButton(matrix, bone, component) {
-  const icon = iconCanvasRect(token(component, 'Icon_Texture_Name')),
-    scale = component.num('Scale', 1),
+function boneButton(matrix, bone, component, icon) {
+  const scale = component.num('Scale', 1),
     w = Math.max(1, (icon?.w || 0) * scale),
     h = Math.max(1, (icon?.h || 0) * scale),
     x = matrix[3],
@@ -91,6 +93,11 @@ export class ScriptUI {
       if (!existing.has(name) && /^(TextButton|Button)$/i.test(type || '') && !/^B_(CREATE_|FILTERS[0-3]$|SCROLL_|DIAL$)/.test(name))
         this.buildControl(this.main, name, mesh);
     }
+  }
+
+  // a texture as the command bar of the player's faction shows it
+  picture(name) {
+    return this.game.ui?.picture?.(name) || { url: iconUrl(name), rect: iconCanvasRect(name) };
   }
 
   snapshot() {
@@ -250,7 +257,7 @@ export class ScriptUI {
         const key = bone.name.toUpperCase(),
           component = this.comps.get(key);
         if (data.shell.has(key) || this.controls.has(key) || !/^(TextButton|Button)$/i.test(component?.val('Type') || '')) return;
-        this.buildControl(shell, key, boneButton(transforms[index], index, component));
+        this.buildControl(shell, key, boneButton(transforms[index], index, component, this.picture(token(component, 'Icon_Texture_Name')).rect));
       });
       shell.anim = await Promise.resolve(loadALA(animName(c.val('Model_Name'), 'IDLE'))).catch(() => null);
       this.resize();
@@ -337,6 +344,72 @@ export class ScriptUI {
     return !!g.net && pid !== undefined && pid !== g.localPid;
   }
 
+  // In a conquest streamed from the host the story runs there alone, so a press that belongs on another player's screen
+  // (their own click carried out here, or a script pressing a button for them) is sent to that screen. `audience` is the
+  // player, or the side whose story pressed it.
+  relayPress(key, forced, audience) {
+    if (forced ? !VIEW_KEYS.test(key) : !yes(this.comps.get(key)?.val('Tab'))) return;
+    this.game.campaignEvents?.add('press', [key, forced], audience);
+  }
+
+  // Closes the event pop-up on this screen once it is answered (the hack window of a super weapon closes itself).
+  closeAnsweredPopup(key) {
+    if (POPUP_ANSWERS.has(key) && !this.game.hackPanel?.open) this.visibility(POPUP_SHELL, false);
+  }
+
+  // The pop-up asks a side, and its script takes one answer: the first player to give it closes the window for everyone
+  // on that side.
+  relayPopupAnswer(key, faction) {
+    if (POPUP_ANSWERS.has(key)) this.game.campaignEvents?.add('control', ['visibility', POPUP_SHELL, false], { faction });
+  }
+
+  // A press the host sent to this screen: it shows here, its effects on the game already ran on the host.
+  showPress(key, forced) {
+    if (!this.comps.has(key)) return;
+    this.markPressed(key);
+    if (forced && VIEW_KEYS.test(key)) this.pressNative(this.nativeControls.get(key));
+  }
+
+  // Lights a pressed button; a tab stays lit and puts out the other tabs of its group.
+  markPressed(key, net = false) {
+    const c = this.comps.get(key),
+      s = this.state(key),
+      group = c.val('Group'),
+      tab = yes(c.val('Tab'));
+    if (tab) s.selected = !(s.selected && yes(c.val('Toggle')));
+    else {
+      s.selected = true;
+      clearTimeout(s.release);
+      s.release = setTimeout(() => {
+        s.selected = false;
+        this.apply(key);
+      }, 200);
+    }
+    if (tab && s.selected && group)
+      for (const [name, other] of this.states) {
+        const component = this.comps.get(name);
+        if (name === key || !other.selected || component?.val('Group') !== group || !yes(component.val('Tab'))) continue;
+        other.selected = false;
+        this.apply(name);
+        if (!net) this.handlers?.get(name)?.(name, { unselect: true });
+      }
+    this.apply(key);
+  }
+
+  // Presses one of the screen's own buttons for a script: the story does not hear it.
+  pressNative(control) {
+    if (!control) return;
+    this.forcedNativeDepth++;
+    const silent = this.game.scriptClickSilent;
+    if (this.game.paused) this.game.scriptClickSilent = true;
+    try {
+      control.click();
+    } finally {
+      this.forcedNativeDepth--;
+      this.game.scriptClickSilent = silent;
+    }
+  }
+
   click(name, forced = false, net = false) {
     const key = String(name).toUpperCase(),
       c = this.comps.get(key),
@@ -367,6 +440,7 @@ export class ScriptUI {
     if (this.game.net && !forced && !net && !LOCAL_KEYS.has(key)) {
       this.game.audio?.play(c.val('Click_SFX') || 'GUI_Button_Press_2_SFX');
       this.game.order({ c: 'ui', name: key });
+      this.closeAnsweredPopup(key);
       // The click takes effect a few turns later on every machine; light the button now so it reads as pressed.
       if (!yes(c.val('Tab'))) {
         s.selected = true;
@@ -384,49 +458,25 @@ export class ScriptUI {
     // A forced press (FORCE_CLICK_GUI) never reaches the story's STORY_CLICK_GUI events, here or anywhere: menu scripts
     // press their own reset buttons from inside the click handlers those events run (Thrawn's Revenge Reset_Era), and
     // hearing the press would run the handler a second time and undo what it had just set.
+    const clicker = this.game.uiPid,
+      storySide = forced && clicker === undefined ? this.game.story?.sideContext || this.game.story?.current?.side : undefined;
+    if (net || forced) {
+      this.relayPress(key, forced, { pid: clicker, faction: storySide });
+      this.relayPopupAnswer(key, this.game.setup?.players?.[clicker]?.faction ?? storySide);
+    }
     if ((net || forced) && this.game.uiPid !== undefined && this.game.sameSide?.(this.game.uiPid) === false) {
       if (!forced) this.game.story?.clickGUI(key);
       return true;
     }
-    const group = c.val('Group'),
-      tab = yes(c.val('Tab')),
+    const tab = yes(c.val('Tab')),
       theirs = this.elsewhere();
-    if (theirs) {
-      // nothing on this screen changes; the click's effects on the game follow below
-    } else if (tab) s.selected = !(s.selected && yes(c.val('Toggle')));
-    else {
-      s.selected = true;
-      clearTimeout(s.release);
-      s.release = setTimeout(() => {
-        s.selected = false;
-        this.apply(key);
-      }, 200);
-    }
-    if (!theirs && tab && s.selected && group)
-      for (const [n, t] of this.states) {
-        const other = this.comps.get(n);
-        if (n === key || !t.selected || other?.val('Group') !== group || !yes(other.val('Tab'))) continue;
-        t.selected = false;
-        this.apply(n);
-        if (!net) this.handlers?.get(n)?.(n, { unselect: true });
-      }
-    this.apply(key);
+    // on another player's click nothing on this screen changes; the click's effects on the game follow below
+    if (!theirs) this.markPressed(key, net);
     const native = forced && this.nativeControls.get(key);
     // A script pressing a view-only button (the galaxy map's display filters, the command bar's space and planet tabs)
     // for a player's click presses it on that player's screen only; the other players keep their own filters and tab.
-    const clicker = this.game.uiPid;
     if (native && VIEW_KEYS.test(key) && clicker !== undefined && clicker !== this.game.localPid) return true;
-    const pressNative = () => {
-      this.forcedNativeDepth++;
-      const silent = this.game.scriptClickSilent;
-      if (this.game.paused) this.game.scriptClickSilent = true;
-      try {
-        native.click();
-      } finally {
-        this.forcedNativeDepth--;
-        this.game.scriptClickSilent = silent;
-      }
-    };
+    const pressNative = () => this.pressNative(native);
     // A filter script unpausing itself while the galaxy is paused only needs its own clock to run: the galaxy stays
     // paused while the script gets a short trial, and the press is carried out for real if the script does not take it
     // back (GalacticGame.scriptPauseToggle).
@@ -442,7 +492,7 @@ export class ScriptUI {
     if (!theirs && !this.game.net) this.game.pendingBattle?.click(key);
     if (!net && key === 'ATTACK_BUTTON' && this.game.pauseShellOpen) this.game.setUserPaused(false);
     if (key === 'B_DROID_HELP' && !net) this.game.galacticLog?.toggle();
-    if ((key === 'HACK_CLOSE' || key === 'HACK_HACK') && !this.game.hackPanel?.open) this.visibility('hack_shell', false);
+    this.closeAnsweredPopup(key);
     if (key === 'B_STORY_ARC_G' && !net) {
       this.game.storyButtonFlash?.(false);
       if (this.game.storyDialog?.opened) this.game.storyDialog.close();
@@ -604,16 +654,15 @@ export class ScriptUI {
       [replaced ? '' : normal, 'icon'],
       [overlay, 'overlay']
     ]) {
-      const url = iconUrl(image),
-        r = iconCanvasRect(image);
+      const { url, rect: r, ownArt } = this.picture(image);
       if (!url || !r) continue;
       const tint = kind === 'icon' ? s.tint : s.layerTint || [1, 1, 1, 1];
       const additive =
         kind === 'icon'
           ? yes(c.val('Draw_Additive'))
           : kind === 'overlay' && s.enabled && !swap && (!s.selected || !yes(c.val('Selected_Alpha')));
-      const tinted = !additive && tint.slice(0, 3).some(v => v !== 1) ? this.game.tinted(image, tint.slice(0, 3)) : null;
-      const picture = additive ? iconAdditiveUrl(image, tint) : tinted ? this.tintedUrl(tinted) : url;
+      const tinted = !additive && !ownArt && tint.slice(0, 3).some(v => v !== 1) ? this.game.tinted(image, tint.slice(0, 3)) : null;
+      const picture = additive && !ownArt ? iconAdditiveUrl(image, tint) : tinted ? this.tintedUrl(tinted) : url;
       const i = document.createElement('span');
       i.style.cssText = `position:absolute;left:${(-r.w * scale) / 2}px;top:${(-r.h * scale) / 2}px;width:${r.w * scale}px;height:${r.h * scale}px;background:${css(picture)} center / 100% 100% no-repeat`;
       i.style.opacity = String(tint[3] ?? 1);
@@ -790,8 +839,7 @@ export class ScriptUI {
     }
     f.style.cssText = `position:absolute;left:${rec.art.style.left};top:${rec.art.style.top};${pulse}`;
     const image = token(rec.c, 'Flash_Texture_Name'),
-      url = image && iconUrl(image),
-      r = url && iconCanvasRect(image),
+      { url, rect: r } = this.picture(image),
       scale = rec.c.num('Scale', 1);
     if (r) {
       const i = document.createElement('span');

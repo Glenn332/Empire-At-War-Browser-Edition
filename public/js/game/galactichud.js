@@ -21,6 +21,16 @@ import {
 const css = url => (url ? `url("${url}")` : 'none');
 const label = t => db.t(t.str('Text_ID')) || t.name;
 const truth = value => /^(true|yes|1)$/i.test(value || '');
+// The picture and offset tags of a build tab for each of its states. As in the original game a tab with Swap_Texture shows
+// only the picture of the state it is in, and nothing when it has none: the pictures of the base game show both tabs at
+// once, so the closed tab draws the pair and the open one, without a Selected_Texture_Name, stays out of its way.
+const TAB_PICTURES = {
+  normal: ['Icon_Texture_Name', 'Icon_Offset'],
+  over: ['Mouse_Over_Texture_Name', 'Mouse_Over_Offset'],
+  selected: ['Selected_Texture_Name', ''],
+  disabled: ['Disabled_Texture_Name', 'Disabled_Offset']
+};
+
 const rounded = n => Math.sign(n) * Math.floor(Math.abs(n) + 0.5);
 
 // The ten cycle pips (balance_pip): their art, the step between them and the flash on the newest one. The engine lays the
@@ -42,21 +52,22 @@ export function cyclePipArt(pip) {
     flash: (pip.val('Flash_Texture_Name') || pip.val('Selected_Texture_Name') || '').trim().split(/\s+/)[0]
   };
 }
-export function addPipFlash(el, flash) {
-  if (!flash || !iconCanvasRect(flash)) return;
+export function addPipFlash(el, flash, urlOf = iconUrl) {
+  const url = urlOf(flash);
+  if (!url) return;
   const f = document.createElement('div');
   f.className = 'pip-flash';
   f.hidden = true;
-  f.style.backgroundImage = css(iconUrl(flash));
+  f.style.backgroundImage = css(url);
   el.appendChild(f);
 }
-export function paintCyclePips(pips, textures, level, paused) {
+export function paintCyclePips(pips, textures, level, paused, urlOf = iconUrl) {
   pips.forEach((el, i) => {
     const lit = i <= level ? '1' : '0';
     let changed = false;
     if (el.dataset.lit !== lit) {
       el.dataset.lit = lit;
-      el.style.backgroundImage = css(iconUrl(textures[Number(lit)] || textures[0]));
+      el.style.backgroundImage = css(urlOf(textures[Number(lit)] || textures[0]));
       changed = true;
     }
     const flash = el.firstChild,
@@ -94,7 +105,7 @@ export class GalacticBar extends CommandBar {
   }
 
   drawFaceplate() {
-    return super.drawFaceplate({ exclude: ['RADAR_GALACTIC'], splitTop: true }).then(() => {
+    return super.drawFaceplate({ control: 'I_GALACTIC_CONTROLS', exclude: ['RADAR_GALACTIC'], splitTop: true }).then(() => {
       if (!this.game.ended) this.resize();
     });
   }
@@ -368,7 +379,7 @@ export class GalacticBar extends CommandBar {
   }
 
   glyph(texture, control, x, y) {
-    const r = iconCanvasRect(texture);
+    const { url, rect: r } = this.picture(texture);
     if (!r) return null;
     const el = document.createElement('div');
     el.className = 'hicon';
@@ -378,7 +389,7 @@ export class GalacticBar extends CommandBar {
       bottom: y - r.h / 2 + 'px',
       width: r.w + 'px',
       height: r.h + 'px',
-      backgroundImage: css(iconUrl(texture))
+      backgroundImage: css(url)
     });
     this.root.appendChild(el);
     return el;
@@ -404,7 +415,7 @@ export class GalacticBar extends CommandBar {
       const el = this.glyph(this.pipTextures[0], 'FIGHT_BAR_G', x + i * gap[0] + at[0], y + i * (gap[1] || 0) + (at[1] || 0));
       if (!el) continue;
       el.dataset.lit = '0';
-      addPipFlash(el, flash);
+      addPipFlash(el, flash, texture => this.picture(texture).url);
       this.pips.push(el);
     }
   }
@@ -412,7 +423,7 @@ export class GalacticBar extends CommandBar {
   updatePips() {
     const level = cyclePipLevel(this.game.galaxy);
     if (!this.pips?.length || level < 0) return;
-    paintCyclePips(this.pips, this.pipTextures, level, this.game.userPaused);
+    paintCyclePips(this.pips, this.pipTextures, level, this.game.userPaused, texture => this.picture(texture).url);
   }
 
   // As in the engine, the ground tab is disabled (and the space tab chosen) for a planet whose surface cannot be reached.
@@ -428,21 +439,12 @@ export class GalacticBar extends CommandBar {
         c = this.comp(name),
         m = this.shell.get(name.toUpperCase());
       const state = this.tabDisabled(kind) ? 'disabled' : kind === this.tab ? 'selected' : this.tabHover === kind ? 'over' : 'normal';
-      // a tab without a picture of its own for a state keeps its usual one
-      const prop =
-        state === 'disabled' && c?.val('Disabled_Texture_Name')
-          ? 'Disabled_Texture_Name'
-          : state === 'selected' && c?.val('Selected_Texture_Name')?.trim()
-          ? 'Selected_Texture_Name'
-          : state === 'over' && c?.val('Mouse_Over_Texture_Name')
-            ? 'Mouse_Over_Texture_Name'
-            : 'Icon_Texture_Name';
-      const texture = c?.val(prop).trim().split(/\s+/)[0],
-        r = texture && iconCanvasRect(texture);
+      const [textureTag, offsetTag] = TAB_PICTURES[state];
+      const texture = (c?.val(textureTag) || '').trim().split(/\s+/)[0],
+        { url, rect: r } = this.picture(texture);
       img.hidden = !r || !m || !truth(c?.val('Swap_Texture'));
       if (img.hidden) continue;
-      const offsetTag = { Mouse_Over_Texture_Name: 'Mouse_Over_Offset', Disabled_Texture_Name: 'Disabled_Offset' }[prop] || 'Icon_Offset';
-      const off = (c.val(offsetTag) || '0 0').split(/[\s,]+/).map(Number),
+      const off = ((offsetTag && c.val(offsetTag)) || '0 0').split(/[\s,]+/).map(Number),
         scale = c.num('Scale', 1);
       const place = {
         left: m.origin.x + (off[0] || 0) - (r.w * scale) / 2 + 'px',
@@ -454,7 +456,7 @@ export class GalacticBar extends CommandBar {
       const key = texture + '|' + Object.values(place).join('|');
       if (img._tabKey === key) continue;
       img._tabKey = key;
-      img.src = iconUrl(texture);
+      img.src = url;
       Object.assign(img.style, place);
       // the tab picture redrawn at the device pixels it lands on (pixelsnap.js); again after a resize (snapAllArt)
       snapPictures(img);

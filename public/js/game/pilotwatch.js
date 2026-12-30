@@ -55,11 +55,15 @@ export class PilotWatch {
   // Before the craft reads the controls: what is locked is let go.
   hold() {
     if (!this.locked.size) return;
-    const { keys, mouse, stick, pad } = this.shooter;
+    const { keys, mouse, stick, pad, flightStick } = this.shooter;
     for (const code of keys) if (this.locked.has(keyOf(code))) keys.delete(code);
     if (this.isLocked(AIM)) mouse.dx = mouse.dy = stick.x = stick.y = pad.rx = pad.ry = 0;
     if (this.isLocked(pad.ly < 0 ? 'Throttle_Up' : 'Throttle_Down')) pad.ly = 0;
     if (this.isLocked(pad.lx < 0 ? 'Roll_Left' : 'Roll_Right')) pad.lx = 0;
+    if (!flightStick?.isActive) return;
+    if (this.isLocked(AIM)) flightStick.pitch = flightStick.yaw = 0;
+    if (this.isLocked('Throttle_Up') || this.isLocked('Throttle_Down')) flightStick.throttle = null;
+    if (this.isLocked(flightStick.roll < 0 ? 'Roll_Left' : 'Roll_Right')) flightStick.roll = 0;
   }
 
   // After it did: the mouse buttons and triggers, and what the pilot did in this frame.

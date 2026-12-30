@@ -349,6 +349,36 @@ if (repeated) {
   assert.equal(book.persistent.size, 1, 'Saved positions never duplicate');
   assert.equal(landInvasionResult(tactical, book, cb, cb.defender.side).tacticalStructures.length, 1);
 }
+{
+  // A structure's Tactical_Additional_Structure_Type stands in the battle also when the structure places another type at
+  // every marker (the Remake outposts), and without a marker of its own it takes an ordinary position.
+  const otherOf = type => db.type(type.str('Place_Other_Type_At_Every_Specific_Marker_Position')),
+    additionalOf = type => db.type(type.list('Tactical_Additional_Structure_Type')[0]),
+    types = [...db.types.values()],
+    markerTypeFor = type => types.find(t => t.list('Marker_For_Specific_Object_Type').some(n => n.toUpperCase() === type.name.toUpperCase())),
+    ordinaryMarker = types.find(t => t.name.toUpperCase().replace(/[_\s]+/g, ' ') === 'IN BASE SPECIAL STRUCTURE POSITION'),
+    marker = (type, id) => ({ type, id, x: id * 100, y: 0 }),
+    builtTypes = (type, markers, battle) =>
+      assignBaseLayout({ owner, groundStructures: [{ type, owner, markerId: -1 }], garrison: [] }, markers, false, battle)
+        .buildings.filter(slot => slot.additional)
+        .map(slot => slot.type);
+  const single = type => type && !otherOf(type) && type.behaviors().has('DUMMY_GROUND_STRUCTURE');
+  const spreading = types.find(t => otherOf(t) && single(additionalOf(t)) && markerTypeFor(otherOf(t)) && markerTypeFor(additionalOf(t)));
+  if (spreading) {
+    const markers = [marker(markerTypeFor(otherOf(spreading)), 1), marker(markerTypeFor(additionalOf(spreading)), 2)];
+    if (markers[0].type !== markers[1].type) {
+      assert.deepEqual(builtTypes(spreading, markers, true), [additionalOf(spreading)], 'the battle builds the additional structure too');
+      assert.deepEqual(builtTypes(spreading, markers, false), [], 'the base layout map leaves it out');
+    }
+  }
+  const unmarked = types.find(t => !otherOf(t) && single(additionalOf(t)) && !markerTypeFor(additionalOf(t)));
+  if (unmarked) {
+    const markers = [marker(ordinaryMarker, 1), marker(ordinaryMarker, 2)];
+    assert.deepEqual(builtTypes(unmarked, markers, true), [additionalOf(unmarked)], 'without its own marker it takes an ordinary position');
+    assert.deepEqual(builtTypes(unmarked, markers.slice(0, 1), true), [], 'the planet structure itself comes first');
+  }
+  assert(spreading || unmarked, 'the game data has an additional structure to check');
+}
 stepVisibility(g, owner);
 assert(canViewBaseLayout(g, p, owner));
 p.owner = foe;

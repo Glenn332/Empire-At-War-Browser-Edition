@@ -1,4 +1,5 @@
 import { db } from '../gamedata.js';
+import { ownText } from '../ownlabels.js';
 
 const known = id => !!id && db.text.has(id.trim().toUpperCase());
 
@@ -16,4 +17,4 @@ export function abilityText(ability, kind, fallback) {
 
 const pretty = kind => String(kind).replace(/_/g, ' ').toLowerCase().replace(/^\w/, letter => letter.toUpperCase());
 // What a HUD or screen of a mode flown by players calls an ability: the name a mod gave it (Own_Name), else its kind.
-export const pilotName = def => def.ownName || pretty(def.kind);
+export const pilotName = def => def.ownName || ownText(pretty(def.kind));

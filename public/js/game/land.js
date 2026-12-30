@@ -53,6 +53,7 @@ import {
   sweep,
   leadTurning
 } from './projflight.js';
+import { ownText } from '../ownlabels.js';
 
 const LOGIC_FPS = 30,
   DEG = Math.PI / 180;
@@ -1609,8 +1610,17 @@ export class LandWorld {
   targetEnemy(a, b) {
     if (b.untargetable || b.limbo || (b.steady && !this.reachesHigh(a))) return false;
     if (this.fowOn && !this.sightOf(a.side, b)) return false;
+    // Battlefront has no fog, so nothing else there takes the sight of a cloaked unit from those already shooting at it
+    if (this.shooter && b.cloaked && !this.ally(a.side, b.side)) return false;
     if (!(a.confuseUntil > this.time)) return this.enemy(a, b);
     return this.ally(a.side, b.side) && (a.side !== this.wild || !!a.squad?.native) && (b.side !== this.wild || !!b.squad?.native);
+  }
+  // Whether a squad cannot see anyone of the squad it was sent after.
+  lostFoe(squad) {
+    if (squad.pursuit) return false;
+    const { members } = squad.foe;
+    if (this.fowOn) return !members.some(member => !member.dead && this.sightOf(squad.side, member));
+    return !!this.shooter && members.every(member => member.dead || member.cloaked);
   }
   registerUnit(unit) {
     this.units.push(unit);
@@ -3299,8 +3309,8 @@ export class LandWorld {
       squad.abilities.push({
         def: {
           kind: 'SELL',
-          label: `${db.t('TEXT_TOOLTIP_SELL_STRUCTURE') || 'Sell the current structure'} (${u.sellFor})`,
-          text: db.t('TEXT_BUTTON_SELL') || 'Sell',
+          label: `${db.t('TEXT_TOOLTIP_SELL_STRUCTURE') || ownText('Sell the current structure')} (${u.sellFor})`,
+          text: db.t('TEXT_BUTTON_SELL') || ownText('Sell'),
           aim: 'none',
           target: 'none',
           recharge: 0
@@ -7378,13 +7388,13 @@ export class LandWorld {
     }
     if (!w && u.guns && u.squad.foe && !u.squad.direct) {
       const q = u.squad;
-      if (!q.foe.members.length || (this.fowOn && !q.pursuit && !q.foe.members.some(m => !m.dead && this.sightOf(q.side, m)))) q.foe = null;
+      if (!q.foe.members.length || this.lostFoe(q)) q.foe = null;
       else if (this.time >= (q.advance || 0)) this.advance(q);
     }
     if (!w || (u.cloaked && !u.squad.foe)) return false;
     w.cooldown -= dt;
     const sq = u.squad;
-    if (sq.foe && this.fowOn && !sq.pursuit && !sq.foe.members.some(m => !m.dead && this.sightOf(sq.side, m))) sq.foe = null;
+    if (sq.foe && this.lostFoe(sq)) sq.foe = null;
     const foe = sq.foe && sq.foe.members.length ? sq.foe : (sq.foe = null);
     const team = sq.box && !sq.ext ? sq.box : null,
       reach = u.range + (team ? team.slack : 0);

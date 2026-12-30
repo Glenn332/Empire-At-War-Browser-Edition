@@ -17,6 +17,7 @@ import { canSell, sellPrice } from './galacticsell.js';
 import { allied } from './galacticrelation.js';
 import { Pointers } from './pointers.js';
 import { surfaceReachable } from './galacticpolitics.js';
+import { ownText } from '../ownlabels.js';
 
 const nameOf = type => type && (db.t(type.str('Text_ID')) || type.name);
 
@@ -174,7 +175,7 @@ export const loadOverviewAssets = () => loadNativePanelAssets('i_main_organize',
 
 export class PlanetOverview extends NativePanel {
   constructor(game, data) {
-    super(game, data, 'planet-overview', 'Planet overview');
+    super(game, data, 'planet-overview', ownText('Planet overview'));
     this.indices = this.fleetIndices = {
       get: u => u?.guiIndex,
       set: (u, i) => {
@@ -587,7 +588,7 @@ export class PlanetOverview extends NativePanel {
     const game = this.game,
       p = game.galaxy.planets[game.view.planet];
     if (this.root.hidden || !p) return;
-    this.root.setAttribute('aria-label', nameOf(p.type) + ' — planet overview');
+    this.root.setAttribute('aria-label', nameOf(p.type) + ownText(' — planet overview'));
     if (this.planet !== p.index) {
       this.planet = p.index;
       this.paintKey = '';

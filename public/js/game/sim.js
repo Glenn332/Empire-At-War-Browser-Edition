@@ -84,6 +84,19 @@ export function stationLevel(unit) {
   if (gone >= total) return 0;
   return Math.max(0, Math.min(base, base - Math.trunc((gone * base) / total)));
 }
+
+// The station level a computer player goes by: it falls with the lost hard points, and a station that has no
+// smaller station of that level to fall back to counts as none at all.
+export function standingStationLevel(unit) {
+  if (!unit || unit.dead || !(unit.health > 0)) return 0;
+  const level = stationLevel(unit);
+  let type = unit.type;
+  for (const seen = new Set(); type && !seen.has(type); type = db.type(type.str('Prev_Level_Base').trim())) {
+    if (type.num('Base_Level', 0) === level) return level;
+    seen.add(type);
+  }
+  return 0;
+}
 const PROBE_CELL = 1024,
   PROBE_PAD = 80;
 const _seek = { p: null, best: null, bi: 0, bd: 0 },
@@ -653,6 +666,13 @@ export class Team {
     this.defeated = false;
     this.bit = id >= 0 ? 1 << id : 0;
     this.mapSide = false;
+  }
+
+  // The station a skirmish begins with. One made at a team's marker counts for nothing to the computer players until
+  // it is upgraded; one that stands on the map itself (every map of the first game) counts from the start.
+  beginWith(station, { fromMarker = false } = {}) {
+    this.station = station;
+    this.firstStation = fromMarker ? station : null;
   }
 }
 
@@ -2973,6 +2993,14 @@ export class World {
     }
   }
 
+  // A side is only beaten when the last of its star bases is gone: a map can give it several (a station and a
+  // drydock). While another one stands, that one becomes the main one.
+  nextStation(team, lost) {
+    const left = s =>
+      s !== lost && s.isStation && !s.dead && s.player.team === team && s.type.behaviors().has('DUMMY_STAR_BASE') && spaceVictoryRelevant(s.type);
+    return this.units.find(left) || null;
+  }
+
   recountPop() {
     for (const p of this.players) {
       p.pop = 0;
@@ -3494,6 +3522,7 @@ export class World {
       padOwner = pad && pad.padOwner,
       padShown = pad && pad.obj.visible;
     this.removeUnit(old);
+    if (old.mapIndex !== undefined) this.mapGone.add(old.mapIndex);
     const st = this.spawn(next, old.player, old.x, old.y, old.heading);
     if (pad) {
       st.padOf = pad;
@@ -3996,7 +4025,11 @@ export class World {
         this.onEvent('died', { entity: pad });
       } else pad.obj.visible = true;
     }
-    if (u.isStation && u.player.team.station === u && !this.campaign) this.checkVictory(u.player.team);
+    if (u.isStation && u.player.team.station === u && !this.campaign) {
+      const next = this.nextStation(u.player.team, u);
+      if (next) u.player.team.station = next;
+      else this.checkVictory(u.player.team);
+    }
     this.recountPop();
   }
 

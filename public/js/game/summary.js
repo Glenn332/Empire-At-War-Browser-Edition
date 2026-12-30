@@ -2,6 +2,7 @@ import { db } from '../gamedata.js';
 import { iconUrl } from '../icons.js';
 import { openDialog } from './dialogs.js';
 import { battlePlanetName } from './battleplanet.js';
+import { ownText } from '../ownlabels.js';
 
 const isHero = ty => [...ty.categories()].some(c => c.includes('HERO'));
 let ranked = null,
@@ -25,7 +26,7 @@ export function summaryRows(lost) {
 
 export function bountyLine(collected, collects) {
   if (!(collected >= 1) && !collects) return null;
-  return (db.t('TEXT_SUMMARY_BOUNTY_COLLECTED') || 'Salvage collected: $ %d').replace('%d', String(Math.trunc(collected || 0)));
+  return (db.t('TEXT_SUMMARY_BOUNTY_COLLECTED') || ownText('Salvage collected: $ %d')).replace('%d', String(Math.trunc(collected || 0)));
 }
 
 export function fillSummary(dlg, { title, time, planet, yours, enemy, bounty = 0, collects = false, icon = ty => ty.str('Icon_Name') }) {
@@ -77,7 +78,7 @@ export function openSummary() {
 export function battleTime(seconds) {
   const t = Math.max(0, Math.floor(seconds || 0)),
     two = n => String(n).padStart(2, '0');
-  return `${db.t('TEXT_BATTLE_TIME') || 'Battle Time:'} ${two(Math.floor(t / 3600))}:${two(Math.floor(t / 60) % 60)}:${two(t % 60)}`;
+  return `${db.t('TEXT_BATTLE_TIME') || ownText('Battle Time:')} ${two(Math.floor(t / 3600))}:${two(Math.floor(t / 60) % 60)}:${two(t % 60)}`;
 }
 
 // The units each team lost: as the scoring script counted them, or else as the battle did.
@@ -106,7 +107,7 @@ function reportScreen(game, won, me, again = false) {
   const rehost = !game.campaignOutcome && game.setup?.net?.rehost;
   game.summary = view.report({
     planet: game.setup?.campaign ? battlePlanetName(game) : '',
-    ...(watching ? {} : { me, won, exitLabel: db.t('TEXT_CONTINUE') || 'Continue' }),
+    ...(watching ? {} : { me, won, exitLabel: db.t('TEXT_CONTINUE') || ownText('Continue') }),
     onExit: () => {
       resume();
       if (watching || again) return game.toggleMenu();
@@ -138,7 +139,7 @@ export async function showSummary(game, won, me) {
   fillSummary(dlg, {
     title: game.spectatorView
       ? game.spectatorView.winnerTitle(me)
-      : db.t(won ? 'TEXT_WIN_BATTLE' : 'TEXT_LOST_BATTLE') || (won ? 'Victory!' : 'Defeat!'),
+      : db.t(won ? 'TEXT_WIN_BATTLE' : 'TEXT_LOST_BATTLE') || (won ? ownText('Victory!') : ownText('Defeat!')),
     time: battleTime(t),
     planet: game.setup?.campaign ? battlePlanetName(game) : '',
     yours: losses.get(me),
@@ -170,7 +171,7 @@ export async function showSummary(game, won, me) {
   const rehost = !game.campaignOutcome && game.setup?.net?.rehost;
   if (rehost) {
     dlg.show('IDC_SAVE_REPLAY_BUTTON', true);
-    dlg.setText('IDC_SAVE_REPLAY_BUTTON', 'Back to Game Setup');
+    dlg.setText('IDC_SAVE_REPLAY_BUTTON', () => ownText('Back to Game Setup'));
     dlg.on('IDC_SAVE_REPLAY_BUTTON', () => {
       dlg.close();
       resume();

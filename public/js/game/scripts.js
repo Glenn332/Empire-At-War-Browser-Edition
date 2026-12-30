@@ -2227,8 +2227,11 @@ export class ScriptHost {
           .map(n => n.trim())
           .filter(Boolean),
         p = playerOf(name ? b : a),
-        mine = (name ? c : b) !== false;
+        mine = (name ? c : b) !== false,
+        type = name && names.length === 1 ? typeOf(name) : null;
       const kindOf = x => {
+        // a squadron or company answers to its own type's name as well, not only to that of its members
+        if (type && ofType(x, type)) return true;
         const u = lead(x),
           t = u && (u.scriptType || u.type);
         if (!t) return false;

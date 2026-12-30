@@ -341,7 +341,8 @@ function savePlansPlaced(plans, live, rowIndex) {
             failed: j.failed,
             orphan: j.orphan,
             allocated: j.allocated,
-            created: j.created
+            created: j.created,
+            ...(j.arriveTogether ? { arriveTogether: true, departAt: j.departAt, departed: !!j.departed } : {})
           }))
           .filter(j => j.e >= 0)
       })),
@@ -585,7 +586,8 @@ export function restorePlans(plans, data, rowsOf) {
           failed: jd.failed,
           orphan: jd.orphan,
           allocated: jd.allocated,
-          created: jd.created
+          created: jd.created,
+          ...(jd.arriveTogether ? { arriveTogether: true, departAt: jd.departAt, departed: jd.departed } : {})
         };
         force.jobs.push(job);
         plans.jobs.add(job);

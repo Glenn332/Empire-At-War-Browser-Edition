@@ -1,5 +1,6 @@
 import { db } from '../gamedata.js';
 import { planetRevealed } from './planetstats.js';
+import { STATUS } from './airoute.js';
 const INF = 0xffffffff,
   key = x => String(x || '').toUpperCase(),
   edgeCache = new WeakMap();
@@ -73,6 +74,14 @@ function routeRow(m, from) {
   for (let j = 0; j < n; j++) if (j !== from && best[j] < Infinity) cost[j] = best[j] >= INF ? INF - 1 : best[j];
   return row;
 }
+const THREAT_TOLERANCES = new Map([
+  [STATUS.LOW_THREAT, ['Low_Threat_Reachability_Tolerance', 1000]],
+  [STATUS.MEDIUM_THREAT, ['Medium_Threat_Reachability_Tolerance', 3000]],
+  [STATUS.HIGH_THREAT, ['High_Threat_Reachability_Tolerance', 5000]]
+]);
+const threatTolerance = status => (THREAT_TOLERANCES.has(status) ? db.constants.num(...THREAT_TOLERANCES.get(status)) : 0);
+// The upper half of a route cost is the enemy strength met on the way, in hundreds.
+const routeThreat = cost => (cost >>> 16) * 100;
 export class GalacticNetwork {
   constructor(ai) {
     this.ai = ai;
@@ -134,5 +143,16 @@ export class GalacticNetwork {
       out.unshift(this.ai.game.galaxy.planets[at]);
     }
     return out;
+  }
+  // Whether the cheapest route between two planets stays within the enemy strength the status allows. The planet the
+  // route starts from is not counted, so a fleet over an enemy planet can still find its way home.
+  reachable(controller, from, to, status) {
+    if (from === to) return true;
+    if (status === STATUS.FRIENDLY_IGNORE_THREAT || status === STATUS.ANY || status === STATUS.ANY_THREAT) return true;
+    const matrix = this.matrix(controller),
+      { cost, prev } = matrix.row(from.index),
+      beforeLastHop = status === STATUS.SINGLE_HOP_DISCONNECTED && cost[to.index] !== INF,
+      last = beforeLastHop ? prev[to.index] : to.index;
+    return cost[last] !== INF && routeThreat(cost[last]) <= threatTolerance(status);
   }
 }

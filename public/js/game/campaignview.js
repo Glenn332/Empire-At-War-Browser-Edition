@@ -51,6 +51,7 @@ export function presentCampaignEvent(game, kind, args) {
       if (Object.hasOwn(controls, method)) return controls[method](...values);
       break;
     }
+    case 'press': return game.scriptUI?.showPress(...args);
     case 'screen': return game.showScreenText?.(...args);
     case 'speech': return game.audio?.speech?.replace(...args);
     case 'movie': return game.movies?.play(...args);

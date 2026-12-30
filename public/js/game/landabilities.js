@@ -1166,31 +1166,17 @@ function start(world, q, st, c, tgt) {
         n = Math.max(1, sn('Number_Of_Mines', 6)),
         ring = ab.num('Area_Effect_Decal_Distance', 50) * 0.5;
       if (!mine) break;
-      const P = db.type(mine.list('Death_Explosions')[0]),
-        trigger = sn('Trigger_Radius', 30),
-        armAt = world.time + sn('Activation_Time_In_Seconds', 3);
+      const charge = {
+        trigger: sn('Trigger_Radius', 30),
+        armAt: world.time + sn('Activation_Time_In_Seconds', 3),
+        armed: false,
+        activateSound: sv('Activate_SFX')
+      };
       for (let i = 0; i < n; i++) {
         const a = (i / n) * Math.PI * 2,
           mx = tgt.x + Math.cos(a) * ring,
           my = tgt.y + Math.sin(a) * ring;
-        lay(world, mine, mx, my, side, u => {
-          {
-            let armed = false;
-            effect(world, () => {
-              if (u.dead) {
-                blast(world, P, u.x, u.y, side);
-                return true;
-              }
-              if (!armed) {
-                if (world.time < armAt) return false;
-                armed = true;
-                sound(world, sv('Activate_SFX'), u);
-              }
-              if (near(world, u.x, u.y, trigger, o => !o.mine && !o.structure && !world.ally(o.side, side)).length) world.hurt(u, 1e9);
-              return false;
-            });
-          }
-        });
+        lay(world, mine, mx, my, side, unit => setMine(world, unit, charge));
       }
       break;
     }
@@ -1397,14 +1383,40 @@ export function tickAbilities(world, dt) {
   }
 }
 
+// Makes `unit` a laid mine: once armed it goes off when an enemy that is not a building comes within its trigger range.
+// `charge` is kept on the unit, so a saved battle can set the mine again.
+export function setMine(world, unit, charge) {
+  const mine = (unit.mine = { ...charge });
+  holdAsMine(unit);
+  const explosion = db.type(unit.type.list('Death_Explosions')[0]);
+  effect(world, () => {
+    if (unit.dead) {
+      blast(world, explosion, unit.x, unit.y, unit.side);
+      return true;
+    }
+    if (!mine.armed) {
+      if (world.time < mine.armAt) return false;
+      mine.armed = true;
+      sound(world, mine.activateSound, unit);
+    }
+    const triggers = other => !other.mine && !other.structure && !world.ally(other.side, unit.side);
+    if (near(world, unit.x, unit.y, mine.trigger, triggers).length) world.hurt(unit, 1e9);
+    return false;
+  });
+}
+
+function holdAsMine(unit) {
+  unit.squad.noAI = true;
+  unit.squad.mine = true;
+  unit.rooted = true;
+}
+
 function lay(world, type, x, y, side, then) {
   Promise.resolve(world.spawn(type.name, x, y, 0, side))
     .then(() => {
       for (const u of world.units.filter(o => !o.dead && o.type === type && !o.mine && Math.hypot(o.x - x, o.y - y) < 6)) {
         u.mine = true;
-        u.squad.noAI = true;
-        u.squad.mine = true;
-        u.rooted = true;
+        holdAsMine(u);
         then(u);
       }
     })

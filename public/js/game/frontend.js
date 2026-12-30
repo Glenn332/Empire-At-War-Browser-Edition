@@ -7,6 +7,7 @@ import { TacticalMovies } from './tacticalmovies.js';
 import { tutorialFinished } from './tutorialprofile.js';
 import { loadDialogs } from './dialogs.js';
 import { registerPicture } from '../icons.js';
+import { ownText } from '../ownlabels.js';
 
 const PANEL = { cls: 'front', stretch: true };
 
@@ -118,8 +119,8 @@ export class FrontEnd {
   async extraModes() {
     const own = this.ownMode ? (await offeredModes()).filter(mode => mode.ownMenu) : [];
     return [
-      this.instant && { id: 'IDC_INSTANT_BATTLE_BUTTON', label: 'Instant Battle', open: this.instant },
-      ...own.map(mode => ({ id: `IDC_MODE_${mode.id}_BUTTON`, label: mode.name, open: cancel => this.ownMode(mode, cancel) }))
+      this.instant && { id: 'IDC_INSTANT_BATTLE_BUTTON', label: ownText('Instant Battle'), open: this.instant },
+      ...own.map(mode => ({ id: `IDC_MODE_${mode.id}_BUTTON`, label: ownText(mode.name), open: cancel => this.ownMode(mode, cancel) }))
     ].filter(Boolean);
   }
 
@@ -242,7 +243,7 @@ export class FrontEnd {
     });
     if (!dlg) return;
     if (column.replaces) dlg.ctl(column.replaces).hidden = true;
-    dlg.setText('IDC_MAIN_OPTIONS_TWEAKS', 'Tweaks');
+    dlg.setText('IDC_MAIN_OPTIONS_TWEAKS', () => ownText('Tweaks'));
     dlg.on('IDC_MAIN_OPTIONS_TWEAKS', () => this.menus.tweaks());
     dlg.on('IDC_MAIN_OPTIONS_KEYBOARD', () => this.menus.keyboard());
     dlg.enable('IDC_MAIN_OPTIONS_MODS', false);

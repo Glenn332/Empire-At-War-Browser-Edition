@@ -161,6 +161,21 @@ for (const closed of [false, true]) {
   assert.deepEqual(shooter.tickets, [48, 20]);
 }
 
+// Galactic Conquest: a side whose only unit is a hero has no reinforcements from the start. It is beaten when the hero
+// falls, not when a clock runs out, whether it attacks or defends.
+for (const lone of [0, 1]) {
+  const { w, shooter, step, soldier, fall } = await land({ settings: { Land_Tickets: 150, Conquest_Tickets: 20 }, campaign: { attacker: { side: 0 }, defender: { side: 1 } } });
+  const hero = soldier(lone);
+  soldier(1 - lone);
+  shooter.setTickets(lone, 0);
+  shooter.setTickets(1 - lone, 43);
+  for (let time = 0; time <= 600; time++) step(time);
+  assert(!w.beaten.size && w.winner === undefined);
+  fall(hero);
+  step(601);
+  assert.deepEqual([w.winner, w.loser], [1 - lone, lone]);
+}
+
 // space: craft that fill the ranks are free, replacements and warships are not
 async function space(campaign) {
   const players = playersOf([0, 1]);

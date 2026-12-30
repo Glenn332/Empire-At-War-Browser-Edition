@@ -1,6 +1,7 @@
 import { protectRoom } from './roompassword.js';
 import { RelayQueue } from './relayqueue.js';
 import { LOBBY } from './deploy.js';
+import { ownText } from './ownlabels.js';
 
 const STUN = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
 const DIRECT_TIMEOUT = 8000;
@@ -40,7 +41,7 @@ export function lobbyFromLink() {
   let ok = false;
   try {
     ok = confirm(
-      `This link uses another lobby server:\n\n${u.host}\n\nIt will see your player name and can control which game you join. Use it?`
+      ownText('This link uses another lobby server:\n\n{host}\n\nIt will see your player name and can control which game you join. Use it?', { host: u.host })
     );
   } catch {}
   return (linkLobby = ok ? url : null);

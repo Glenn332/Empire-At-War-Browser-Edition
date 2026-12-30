@@ -9,6 +9,7 @@ import { snapshotGalaxy } from './galaxy.js';
 import { plainGlobalValues } from './globalvalues.js';
 import { plainGalaxyRewards, plainPowers } from './battlepowers.js';
 import { rosterUnitIds } from './battleunits.js';
+import { ownText } from '../ownlabels.js';
 
 const key = x => String(x || '').toUpperCase();
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -198,8 +199,17 @@ function checkedOrbital(galaxy, b, r) {
 }
 
 export function channel(session, tag) {
-  const offs = [];
-  const sub = off => (offs.push(off), off);
+  // What still listens. A handler that stops listening leaves this list at once: the galaxy's channel lasts the whole
+  // campaign and each battle listens through it, so a handler left here would keep that battle in memory.
+  const subscriptions = new Set();
+  const sub = off => {
+    const unsubscribe = () => {
+      subscriptions.delete(unsubscribe);
+      off();
+    };
+    subscriptions.add(unsubscribe);
+    return unsubscribe;
+  };
   return {
     get id() {
       return session.id;
@@ -234,7 +244,7 @@ export function channel(session, tag) {
     },
     linkMode: peer => session.linkMode?.(peer),
     close() {
-      for (const off of offs.splice(0)) off();
+      for (const unsubscribe of [...subscriptions]) unsubscribe();
     }
   };
 }
@@ -429,7 +439,7 @@ export class MpBattles {
     game.audio?.hold?.();
     this.noteMemory(b, 'beforeMB');
     const frame = (b.frame = document.createElement('iframe'));
-    frame.title = 'Tactical battle';
+    frame.title = ownText('Tactical battle');
     frame.allow = 'autoplay';
     frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;z-index:2147483646;background:#000';
     this.covered = Array.from(document.body.children || []).map(el => [el, el.inert]);
@@ -447,7 +457,8 @@ export class MpBattles {
     const g = this.game.galaxy,
       planet = g.planets[b.p],
       name = db.t(planet?.type.str('Text_ID')) || planet?.name || '';
-    return `${new Intl.ListFormat('en', { type: 'conjunction' }).format(b.humans.map(f => this.game.playerName(f)))} ${b.humans.length > 1 ? 'are' : 'is'} fighting at ${name}. The galaxy waits until the battle is over.`;
+    const names = b.humans.map(f => this.game.playerName(f)).join(', ');
+    return ownText('Battle at {name}: {names}. The galaxy waits until the battle is over.', { name, names });
   }
 
   returned(result) {
@@ -480,7 +491,7 @@ export class MpBattles {
 
   waitForOutcome(battle) {
     this.closeFrame(battle);
-    this.game.message('Waiting for the battle to be taken into the galaxy...');
+    this.game.message(ownText('Waiting for the battle to be taken into the galaxy...'));
   }
 
   hostPeer(b) {

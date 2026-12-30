@@ -505,14 +505,24 @@ class System {
     s.time += dt;
     if (e.weather) return this.stepWeather(s, dt);
     if (this.emitting && !e.slave) {
+      const cadence = e.emitMode === 3 && !e.burst ? Math.max(e.interval, Math.min(0.25, e.lifetime)) : e.interval;
       while (s.time + 1e-4 >= s.next && (!e.burst || e.nBursts === 0 || s.bursts < e.nBursts)) {
+        // a particle that would already have run out within this frame is never made (a bolt's glow lasts a hundredth of
+        // a second: made anyway, several of them pile up on every slow frame and the glow grows with the frame time);
+        // an effect still shows at least one on its first frame, so a short flash is not lost
+        const overdue = s.time - s.next,
+          following = s.next + cadence;
+        if (overdue + 1e-4 >= e.lifetime && (s.bursts || s.time + 1e-4 >= following)) {
+          s.next = following;
+          continue;
+        }
         const n = (e.burst ? e.perBurst : 1) * (e.emitMode === 3 && this.points ? this.points.length : 1);
-        const age = Math.min(s.time - s.next, e.lifetime * 0.9) - dt;
+        const age = Math.min(overdue, e.lifetime * 0.9) - dt;
         const dens = this.density * (e.burst && n <= 2 ? 1 : this.sim.detail);
-        const frameRemaining = !s.bursts || e.objectSpace || e.burst ? 0 : Math.max(0, Math.min(1, (s.time - s.next) / dt));
+        const frameRemaining = !s.bursts || e.objectSpace || e.burst ? 0 : Math.max(0, Math.min(1, overdue / dt));
         for (let i = 0; i < n; i++) if (dens >= 1 || Math.random() < dens) this.spawn(s, age, null, frameRemaining);
         s.bursts++;
-        s.next += e.emitMode === 3 && !e.burst ? Math.max(e.interval, Math.min(0.25, e.lifetime)) : e.interval;
+        s.next = following;
       }
     }
     const parts = s.parts;

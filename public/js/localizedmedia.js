@@ -1,4 +1,4 @@
-import { activeLanguage, languageId, LANGUAGES } from './language.js';
+import { activeLanguage, installedLanguage, languageId, LANGUAGES } from './language.js';
 
 const suffixes = ['ENG', 'GER', 'FRE', 'SPA', 'ITA', 'JAP', 'KOR', 'CHI', 'RUS', 'POL', 'THA'];
 export function languageName(language = activeLanguage) {
@@ -16,6 +16,11 @@ export function localizedAudioFile(file, language = activeLanguage) {
     if (at >= 0) return upper.slice(0, at) + '_' + suffixes[id] + '.' + extension;
   }
   return file;
+}
+// The languages to look for a recording in: the one asked for, then that of the installed game, then English. A mod often
+// has its own recordings in English only, and one can bring text in a language the game is not spoken in.
+export function spokenLanguages(language = activeLanguage) {
+  return [...new Set([languageId(language) ?? 0, installedLanguage, 0])];
 }
 export function speechFile(file, language = activeLanguage) {
   return 'Data/Audio/Speech/' + languageName(language) + '/' + localizedAudioFile(file, language).replace(/\\/g, '/');

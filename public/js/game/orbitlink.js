@@ -21,6 +21,7 @@ import { Fronts } from './fronts.js';
 import { CompanyFlights } from './orbitdrops.js';
 import * as THREE from 'three';
 import { heightAt } from './terrain.js';
+import { ownText } from '../ownlabels.js';
 
 // Whether a land battle is an Orbital Battlefront: a galactic conquest battle is when the galaxy made it one (see
 // galactic.js orbitalWanted), any other land battle by the option or the page's address.
@@ -257,7 +258,7 @@ export class OrbitLink {
     const deploy = this.space.spaceShooter.deploy;
     const button = deploy.ownerDocument.createElement('button');
     button.className = 'ss-btn';
-    button.textContent = 'Back';
+    button.textContent = ownText('Back');
     button.style.display = 'none';
     button.onclick = () => this.returnToMaps();
     deploy.querySelector('.ss-head').prepend(button);

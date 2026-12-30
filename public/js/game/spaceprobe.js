@@ -61,6 +61,7 @@ export function battleSnapshot(game, save = null, refs = null) {
     fog: !!w.fog,
     cheats: !!w.cheats,
     skirmish: !!w.skirmish,
+    sharedStarts: !!w.sharedStarts,
     campaign: !!w.campaign,
     rules: w.tacticalRules || null,
     setup,

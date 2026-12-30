@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { GPURenderer } from '../public/js/gpu/renderer.js';
-import { gpuFallbackReason, lastGpuLoss, wantGPU } from '../public/js/gpu/env.js';
+import { beforeFallbackReload, gpuFallbackReason, lastGpuLoss, wantGPU } from '../public/js/gpu/env.js';
 import { classify, showGraphicsFailure } from '../public/js/gpucheck.js';
 
 const settings = new Map();
@@ -88,8 +88,16 @@ GPURenderer.open = async () => {
   requests++;
   throw new Error('unavailable');
 };
+// The game is saved before the page is loaded again, and a save that fails does not keep the page from it.
+let reloadsAtSave = null;
+beforeFallbackReload(async () => {
+  await new Promise(resolve => setTimeout(resolve, 5));
+  reloadsAtSave = reloads;
+  throw new Error('no room for the save');
+});
 await renderer.restore('device reset');
 assert.equal(requests, 2);
+assert.equal(reloadsAtSave, 0);
 assert.equal(reloads, 1);
 assert(!wantGPU());
 assert.match(gpuFallbackReason(), /device reset/);

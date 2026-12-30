@@ -82,10 +82,13 @@ export class PostFX {
     this.flareLevel = 0;
     this.finish = null;
     this.strength = BLOOM_STRENGTH;
+    // where the finished frame goes: the screen, or the texture photo mode works with
+    this.output = null;
+    this.sceneSamples = undefined;
   }
 
   get active() {
-    return this.bloom || this.heat || !!this.finish;
+    return this.bloom || this.heat || !!this.finish || !!this.output;
   }
 
   resize(w, h) {
@@ -97,13 +100,26 @@ export class PostFX {
     }
   }
 
+  // Draws into `output`, at its size, until this is called with null. samples: other than the player's setting.
+  photograph(output, samples = undefined) {
+    const { output: last } = this,
+      isOtherSize = last?.width !== output?.width || last?.height !== output?.height;
+    this.output = output;
+    this.sceneSamples = samples;
+    if (isOtherSize) this.resize(this.w, this.h);
+  }
+
   ensureTargets() {
-    const samples = gfx.aa !== false ? SCENE_SAMPLES : 0;
+    const samples = this.sceneSamples ?? (gfx.aa !== false ? SCENE_SAMPLES : 0);
     if (this.targets && this.targets.scene.samples !== samples) this.resize(this.w, this.h);
     if (this.targets) return this.targets;
     const pr = this.r.getPixelRatio(),
-      W = Math.max(2, Math.round(this.w * pr)),
-      H = Math.max(2, Math.round(this.h * pr));
+      { output } = this,
+      W = output ? output.width : Math.max(2, Math.round(this.w * pr)),
+      H = output ? output.height : Math.max(2, Math.round(this.h * pr)),
+      // the glow keeps the reach it has on the screen in a picture of any size
+      glowH = output ? Math.round(this.h * pr) >> 2 : H >> 2,
+      glowW = output ? Math.round((glowH * W) / H) : W >> 2;
     const rt = (w, h, opts = {}) => {
       const t = new THREE.WebGLRenderTarget(Math.max(2, w), Math.max(2, h), { depthBuffer: false, ...opts });
       t.texture.colorSpace = THREE.NoColorSpace;
@@ -115,9 +131,9 @@ export class PostFX {
       // the passes below only read the scene's colour; resolving its multisampled stencil as well is slow on
       // Direct3D (WebGL through ANGLE on Windows) and ran on every draw into this target
       scene: rt(W, H, { depthBuffer: true, stencilBuffer: true, samples, resolveStencilBuffer: false }),
-      a1: rt(W >> 2, H >> 2),
-      a2: rt(W >> 2, H >> 2),
-      heat: rt(W >> 2, H >> 2)
+      a1: rt(glowW, glowH),
+      a2: rt(glowW, glowH),
+      heat: rt(glowW, glowH)
     };
     if (this.finish) this.targets.mid = rt(W, H);
     return this.targets;
@@ -169,7 +185,7 @@ export class PostFX {
     if (this.finish && t.mid) {
       this.pass(this.mCombine, t.mid);
       this.finish(t.mid);
-    } else this.pass(this.mCombine, null);
+    } else this.pass(this.mCombine, this.output);
   }
 
   async loadFlares() {
@@ -228,8 +244,8 @@ export class PostFX {
     const want = inFront && !blocked ? 1 - THREE.MathUtils.smoothstep(edge, 0.85, 1.15) : 0;
     this.flareLevel += (want - this.flareLevel) * Math.min(1, dt * 6);
     if (this.flareLevel < 0.01) return;
-    const w = this.w,
-      h = this.h,
+    const h = this.h,
+      w = this.output ? (h * this.output.width) / this.output.height : this.w,
       cam = fl.camera;
     cam.right = w;
     cam.top = h;
@@ -244,8 +260,9 @@ export class PostFX {
       s.mesh.scale.set(s.radius * unit, s.radius * unit, 1);
       s.mesh.material.uniforms.level.value = this.flareLevel * (s.fraction === 0 ? 0.9 : 0.45);
     }
-    this.r.setRenderTarget(null);
+    this.r.setRenderTarget(this.output);
     this.r.render(fl.scene, cam);
+    if (this.output) this.r.setRenderTarget(null);
   }
 }
 const _v = new THREE.Vector3();

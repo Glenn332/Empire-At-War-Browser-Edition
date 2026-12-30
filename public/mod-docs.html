@@ -476,6 +476,7 @@
           <li><a href="#mode">Add a game mode</a></li>
           <li><a href="#change">Change a shipped mod</a></li>
           <li><a href="#fonts">Use your own fonts</a></li>
+          <li><a href="#languages">Your texts in other languages</a></li>
           <li><a href="#command-bars">A command bar per faction</a></li>
           <li><a href="#cockpits">Cockpits for craft</a></li>
           <li><a href="#flight-hud">A HUD of your own</a></li>
@@ -520,6 +521,7 @@
               and a <a href="#flight-hud">HUD of your own</a>, and players can choose them on a
               <a href="#deploy-screen">deploy screen of your own</a>.
             </li>
+            <li><b>Speak other languages.</b> The texts of your scripts can be <a href="#languages">translated</a> with a file for each language.</li>
             <li><b>Add settings.</b> A mod can have its own pages in the Tweaks menu, and its script reads what the player chose.</li>
             <li><b>Show things on the screen.</b> Texts, bars, marks on the battlefield, panels, menus and buttons.</li>
             <li><b>React to a battle.</b> A script hears when a battle starts, a unit is built or lost, or a front is won.</li>
@@ -658,6 +660,32 @@
           </ul>
         </section>
 
+        <section id="languages">
+          <h2>Your texts in other languages</h2>
+          <p>
+            Players can choose the language of the game. The names and descriptions of your units come from your
+            <code>MasterTextFile</code>, one per language, as in the original. Texts that stand in your scripts and in the XML of a game mode, such as
+            its name, its settings and what a panel says, can be translated with a label file. It takes no change to your script.
+          </p>
+          <p>
+            Write the texts in English and put the translations in <code>Data/XML/Labels</code>, in a folder for each language:
+            <code>GERMAN</code>, <code>FRENCH</code>, <code>SPANISH</code> or <code>ITALIAN</code>. The files can have any name that ends in
+            <code>.xml</code>.
+          </p>
+          <div data-snippet="label-file"></div>
+          <ul>
+            <li><code>Text</code> is the English text exactly as you wrote it, with the same capitals and spaces.</li>
+            <li>
+              Put braces where a value stands, with any name in them. The line above fits <code>"Wave 3 arrives in 20 s"</code>, and the values
+              move to their place in the translation.
+            </li>
+            <li>A line with <code> · </code> between its parts can also be translated part by part.</li>
+            <li>In a text, write <code>&amp;amp;</code> for <code>&amp;</code> and <code>&amp;quot;</code> for <code>"</code>. Save the file as UTF-8.</li>
+            <li>A text without a translation stays English.</li>
+            <li>Your files can also change the translations of the shipped mods and of this edition itself.</li>
+          </ul>
+        </section>
+
         <section id="command-bars">
           <h2>A command bar per faction</h2>
           <p>
@@ -666,31 +694,58 @@
           </p>
           <h3>Where the files go</h3>
           <p>
-            Make a folder with the faction's name in one or more of these places. The name is the one in the <code>&lt;Faction Name="..."&gt;</code> of your
-            factions XML. A faction without a folder keeps the bar it had.
+            <code>Data/XML/CommandBarFiles.xml</code> lists the XML files with your command bars, as <code>GameObjectFiles.xml</code> does for units.
+            Those files can have any name. The models and textures of a bar go where all others do, in <code>Data/Art/Models</code> and
+            <code>Data/Art/Textures</code>, also with names of your choice.
           </p>
           <div data-snippet="bar-files"></div>
-          <div id="barFiles"></div>
-          <h3>Other art, the same layout</h3>
+          <div data-snippet="bar-list"></div>
+          <h3>A command bar</h3>
           <p>
-            Copy the textures you want to change, keep their names and put them in the faction's texture folder. They then replace the
-            original ones on the bar of that faction only. This works for the background and for every button.
+            Each file holds one or more <code>&lt;CommandBar&gt;</code> entries. An entry has a name, the factions it is for and what is different on it.
+            Everything you leave out stays as it is on the original's bar.
           </p>
-          <p>The game's control models hold three shapes, each with a background texture of its own. The texture you replace also picks the shape:</p>
+          <div data-snippet="bar-xml"></div>
+          <p>The two <code>&lt;CommandBarComponent&gt;</code> entries are copies of the original's with other textures:</p>
+          <ul>
+            <li><code>b_option_t</code> gives the button that opens the game menu in battles, at the bottom right of the radar, its own picture for each state.</li>
+            <li><code>b_option_g</code> does the same for that button on the galaxy map.</li>
+          </ul>
+          <div id="barTags"></div>
+          <p>
+            A faction that no bar names keeps the bar it had. Of two bars with the same name, or for the same faction, the last one is used. The
+            browser's console (F12) tells you about a file, texture or model that was not found and about a faction with two bars.
+          </p>
+          <h3>Other art, the same layout</h3>
+          <p>These textures are part of the control models. Each has a tag of its own, which holds only the name of your file:</p>
+          <div id="barTextures"></div>
+          <p>
+            All other art, such as the buttons, their pads, the tabs and the symbols, belongs to a part of the bar and goes through
+            <code>&lt;CommandBarComponent&gt;</code>.
+          </p>
+          <p>
+            The control models hold three shapes of the background, for the Empire, the Rebels and the Underworld.
+            <code>&lt;Faceplate_Faction&gt;</code> picks one, as the Hutts above do. Paint yours over a copy of the original's texture, as
+            everything has to be in the same place:
+          </p>
           <div id="barShapes"></div>
-          <p>So a fourth faction can use the Rebel shape with its own art, by replacing the Rebel texture in its own folder.</p>
           <h3>Another layout</h3>
           <p>
-            For a bar with its radar, buttons or info box in other places, make the faction its own control models. The places come from the
+            For a bar with its radar, buttons or info box in other places, give it control models of its own. The places come from the
             bones of the model, as in a mod that replaces the bar for everyone. Keep the names of the original's bones and meshes.
+          </p>
+          <div data-snippet="bar-models"></div>
+          <p>
+            Such a model shows the textures it names itself, so it needs no texture tags. With one, that texture takes the place of the
+            model's own. <code>&lt;Faceplate_Faction&gt;</code> is for models with more than one shape: it picks the meshes with the
+            faction's name in theirs, such as <code>REBEL_FACEPLATE_ALT1</code>.
           </p>
           <h3>Other buttons and texts</h3>
           <p>
-            An XML file in the faction's folder can replace single parts of <code>CommandBarComponents.xml</code>. Write each part whole, as it takes the place
-            of the one with the same name. The textures it names may be loose files in the faction's texture folder, so they do not need
+            Copy a <code>&lt;CommandBarComponent&gt;</code> from <code>CommandBarComponents.xml</code> into your bar and change it. Write each part whole, as it
+            takes the place of the one with the same name. The textures it names may be loose files, so they do not need
             to be in the big command bar texture. A button takes the size of its texture.
           </p>
-          <div data-snippet="bar-xml"></div>
           <p>Names that end in <code>_g</code> are for the galaxy map and names that end in <code>_t</code> for battles, so most buttons have two parts.</p>
         </section>
 
@@ -949,8 +1004,8 @@
           <h2>Good to know</h2>
           <ul>
             <li>
-              <b>Only in this edition.</b> The original game does not read <code>Data/XML/ModScripts</code>, <code>Data/XML/Modes</code>, <code>Data/Fonts</code> or the
-              <code>CommandBar</code> folders of the factions. What you add there does not appear in it, and the
+              <b>Only in this edition.</b> The original game does not read <code>Data/XML/ModScripts</code>, <code>Data/XML/Modes</code>, <code>Data/Fonts</code> or
+              <code>Data/XML/CommandBarFiles.xml</code>. What you add there does not appear in it, and the
               rest of your mod works as before.
             </li>
             <li>

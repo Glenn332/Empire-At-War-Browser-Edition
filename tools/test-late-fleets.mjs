@@ -156,7 +156,7 @@ const battle = fight(setup);
   world.time = at - 1;
   L.stepLateFleets(battle);
   assert.ok(!book.entity.has(first), 'not before its time');
-  assert.deepEqual(lateFleetLines(cb, 1, world.time), ['Reinforcements in 0:01 (2 units)']);
+  assert.deepEqual(lateFleetLines(cb, 1, world.time), ['Reinforcements in 0:01 (units: 2)']);
   assert.deepEqual(lateFleetLines(cb, 0, world.time), [], 'the enemy hears nothing');
   assert.ok(!('cameLate' in battleResult(world, book, cb, 1)));
   world.time = at;

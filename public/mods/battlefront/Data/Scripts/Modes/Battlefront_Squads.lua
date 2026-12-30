@@ -260,6 +260,15 @@ function On_Command_Squads(player, battle)
 	end
 	local safest = defending[1] and defending[1].Point
 	Orders.Set_Rally_Point(player, emergency or target or safest)
+	-- When a side of a conquest has no reinforcements left, or a raid never had any, every squad goes for the nearest
+	-- enemy it can see or the nearest point to take or save, whichever is closer.
+	if battle.Last_Stand and Battle.Is_Conquest() then
+		plan.Reserve = nil
+		for _, squad in ipairs(battle.Squads) do
+			Orders.Advance(squad)
+		end
+		return
+	end
 
 	local free = {}
 	for _, squad in ipairs(battle.Squads) do

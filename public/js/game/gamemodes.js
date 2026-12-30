@@ -11,6 +11,7 @@ import { readBriefings } from './briefings.js';
 import { readMapObjects } from './mapobjects.js';
 import { readSkies } from './mapskies.js';
 import { readBattleGround, withKnownGrounds } from './groundfiles.js';
+import { ownText } from '../ownlabels.js';
 
 const STORE = 'swr-mode-settings';
 const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
@@ -430,9 +431,9 @@ function tweakRow(setting, key) {
 
 const trimmed = number => String(Math.round(number * 100) / 100);
 export function settingText(setting, value) {
-  if (setting.choices?.length) return setting.choices[value - 1] || '';
-  if (setting.zeroText && value === 0) return setting.zeroText;
-  if (setting.maximumText && value === setting.maximum) return setting.maximumText;
+  if (setting.choices?.length) return ownText(setting.choices[value - 1] || '');
+  if (setting.zeroText && value === 0) return ownText(setting.zeroText);
+  if (setting.maximumText && value === setting.maximum) return ownText(setting.maximumText);
   switch (setting.format.toLowerCase()) {
     case 'percent':
       return trimmed(value) + '%';

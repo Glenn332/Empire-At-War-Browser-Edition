@@ -1268,8 +1268,7 @@ struct VIn { @location(0) position: vec3f, @location(1) center: vec4f, @location
 struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(1) vTint: vec3f }`;
 const laserOut = `
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
-  let t = textureSample(mapT, mapS, v.vUv);
-  return vec4f(t.rgb * v.vTint * t.a, 1.0);
+  return vec4f(textureSample(mapT, mapS, v.vUv).rgb * v.vTint, 1.0);
 }`;
 const laserOverOut = `
 @fragment fn fs(v: VOut) -> @location(0) vec4f {

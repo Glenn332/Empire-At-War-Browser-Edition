@@ -361,20 +361,60 @@ export function markers(map, name) {
 // free map marker whose Marker_For_Specific_Object_Type lists its type (mods such as Awakening of the Rebellion put
 // those between the station and the attacker's approach), otherwise the next free Orbital Special Structure Position
 // in map order. A structure left over once its own markers are taken uses the general markers too (our own guess).
-// Returns a picker: type -> marker, or null when every marker is taken.
+// `first` picks a marker for a type, or null when every marker is taken; `every` takes all free markers that list it.
 export function orbitalStructureSlots(map) {
   const general = markers(map, 'Orbital Special Structure Position'),
     specific = map.objects
       .filter(o => o.type.list('Marker_For_Specific_Object_Type').length)
       .map(o => ({ ...markerAt(o), types: new Set(o.type.list('Marker_For_Specific_Object_Type').map(n => n.toUpperCase())) }));
   const taken = new Set();
-  return type => {
-    const name = type.name.toUpperCase(),
-      marker = specific.find(m => !taken.has(m) && m.types.has(name)) || general.find(m => !taken.has(m));
-    if (!marker) return null;
-    taken.add(marker);
-    return marker;
+  const listing = type => specific.filter(m => !taken.has(m) && m.types.has(type.name.toUpperCase()));
+  return {
+    first(type) {
+      const marker = listing(type)[0] || general.find(m => !taken.has(m));
+      if (!marker) return null;
+      taken.add(marker);
+      return marker;
+    },
+    every(type) {
+      const free = listing(type);
+      for (const marker of free) taken.add(marker);
+      return free;
+    }
   };
+}
+
+const placedInstead = type => db.type(type.str('Place_Other_Type_At_Every_Specific_Marker_Position'));
+
+// The structures that stand in a planet's space battle, as [{ type, index }]: the planet's own by their index, then
+// the ones they bring along (Tactical_Additional_Structure_Type), each kind once and with index -1.
+function orbitalStructuresInBattle(types) {
+  const all = types.map((type, index) => ({ type, index }));
+  for (const type of types) {
+    const extra = type && db.type(type.list('Tactical_Additional_Structure_Type')[0]);
+    if (extra?.behaviors().has('DUMMY_ORBITAL_STRUCTURE') && !all.some(entry => entry.type === extra)) all.push({ type: extra, index: -1 });
+  }
+  return all.filter(entry => entry.type);
+}
+
+// Every type a planet's orbital structures put into the battle, for loading their models.
+export const orbitalBattleTypes = types => orbitalStructuresInBattle(types).map(({ type }) => placedInstead(type) || type);
+
+// What is built where: a structure that places another type (the Golan stations of the Remake mod) is only a stand-in,
+// and the other type goes to every marker that lists it; without such a marker nothing of it is in the battle.
+export function orbitalStructurePlan(map, types) {
+  const slots = orbitalStructureSlots(map),
+    all = orbitalStructuresInBattle(types),
+    plan = [];
+  for (const { type, index } of all) {
+    const other = placedInstead(type);
+    if (other) for (const marker of slots.every(other)) plan.push({ type: other, index, marker });
+  }
+  for (const { type, index } of all) {
+    const marker = !placedInstead(type) && slots.first(type);
+    if (marker) plan.push({ type, index, marker });
+  }
+  return plan;
 }
 
 // The attacker's entry markers belong to the attacking player, so story scripts counting that player's objects
@@ -629,15 +669,17 @@ export function placeCampaignBattle(w, map, teams, cb, random = simRandom) {
   if (d.station) {
     const st = stations[Math.floor(random() * stations.length)] || defend; // seeded: every peer puts the station in the same place
     const team = teams[d.team];
-    book.station = team.station = team.firstStation = w.spawn(db.type(d.station), owner(team), st.x, st.y, st.heading);
+    // not the team's firstStation: only the station a skirmish begins with counts for nothing to the computer player
+    book.station = team.station = w.spawn(db.type(d.station), owner(team), st.x, st.y, st.heading);
   }
-  const orbitalSlot = orbitalStructureSlots(map);
-  for (const n of d.orbital || []) {
-    const t = db.type(n.type ?? n),
-      at = t && orbitalSlot(t),
-      e = at && w.spawn(t, owner(teams[d.team]), at.x, at.y, at.heading);
-    if (n.gid) book.orbital.set(n.gid, e || null);
-    takeUnitName(e, n.unitName);
+  const orbital = d.orbital || [];
+  for (const record of orbital) if (record.gid) book.orbital.set(record.gid, null);
+  for (const { type, index, marker } of orbitalStructurePlan(map, orbital.map(record => db.type(record.type ?? record)))) {
+    const structure = w.spawn(type, owner(teams[d.team]), marker.x, marker.y, marker.heading),
+      record = orbital[index];
+    if (!record) continue;
+    if (record.gid && !book.orbital.get(record.gid)) book.orbital.set(record.gid, structure || null);
+    takeUnitName(structure, record.unitName);
   }
   side(d, defend, Math.atan2(entry.y - defend.y, entry.x - defend.x), false);
   side(cb.attacker, entry, Math.atan2(defend.y - entry.y, defend.x - entry.x), true);
@@ -735,8 +777,15 @@ export function battleResult(w, book, cb, winnerTeam, { fieldLost = false } = {}
   }
   const stationLevel =
     book.station && !book.station.dead ? (book.station.stationLevel ?? book.station.type.num('Base_Level', 0)) : undefined;
-  // orbital structures that never spawned (no marker) count as surviving
-  for (const [gid, e] of book.orbital || []) if (!e || !e.dead) alive.push(gid);
+  // Orbital structures that never spawned (no marker) count as surviving, and so does one that placed another type
+  // while any of that type is left on its side.
+  const orbitalTypes = new Map((cb.defender.orbital || []).map(record => [record.gid, db.type(record.type ?? record)]));
+  const placedLives = gid => {
+    const type = orbitalTypes.get(gid),
+      other = type && placedInstead(type);
+    return !!other && w.units.some(unit => !unit.dead && unit.type === other && unit.player.team === w.teams[cb.defender.team]);
+  };
+  for (const [gid, structure] of book.orbital || []) if (!structure || !structure.dead || placedLives(gid)) alive.push(gid);
   return {
     planet: cb.planet,
     alive,

@@ -83,6 +83,14 @@ export function watchForResume(game) {
   });
 }
 
+// Saves the running game for the page that is about to be loaded, which goes on with it at once.
+export async function keepForNextPage(game) {
+  if (!saveable(game)) return false;
+  await putSave(await snapshotNow(game), ID);
+  sessionStorage.setItem('swr-load', ID);
+  return true;
+}
+
 export async function pendingResume() {
   const m = getMark();
   setMark(null);

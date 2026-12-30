@@ -8,12 +8,13 @@ import { unitHash, unitDetail, compareReports, galaxyDetail, compareGalaxyReport
 import { HotJoin, leaveWithBattle, closedText } from './hotjoin.js';
 import { rateGate, CHAT_BURST, CHAT_RATE } from '../net.js';
 import { askAsAdmin } from '../serverconsole.js';
+import { ownLine, ownText } from '../ownlabels.js';
 
 export const TURN = 3;
 export const CHAT_MAX = 160;
 
 export function chatText(from, text, team) {
-  const where = team && from.spectator ? '(Spectators)' : db.t(team ? 'TEXT_CHAT_MESSAGE_TEAM' : 'TEXT_CHAT_MESSAGE_ALL') || (team ? '(Team)' : '(All)');
+  const where = team && from.spectator ? ownText('(Spectators)') : db.t(team ? 'TEXT_CHAT_MESSAGE_TEAM' : 'TEXT_CHAT_MESSAGE_ALL') || (team ? ownText('(Team)') : ownText('(All)'));
   return `${from.name}${where}: ${text}`;
 }
 const SPECTATOR_COLOR = '#c3ab02';
@@ -76,22 +77,27 @@ export function loadBeacon(net, stage = loadStage) {
   const timer = setInterval(say, BEACON_MS);
   return () => clearInterval(timer);
 }
+// What another machine is doing: it names its loading stage in English.
+const stageWords = stage => {
+  const text = ownLine(stage);
+  return text === stage ? stage.toLowerCase() : text;
+};
 // The loading screen's words for a lockstep's waitInfo().
 export function waitText(info) {
   if (!info) return '';
   if (info.leftOut)
-    return 'The host went on without you.' + (info.campaign ? ' You are back in the galaxy once the battle is over.' : '');
-  if (info.lost) return 'The connection to the host was lost.';
+    return ownText('The host went on without you.') + (info.campaign ? ownText(' You are back in the galaxy once the battle is over.') : '');
+  if (info.lost) return ownText('The connection to the host was lost.');
   if (!info.pending.length) return '';
   const one = e =>
     e.failed
-      ? `${e.name} (the battle could not start on their machine)`
+      ? ownText('{name} (the battle could not start on their machine)', { name: e.name })
       : e.quiet * 1000 >= LOAD_QUIET_MS
-        ? `${e.name} (no word for ${e.quiet} s)`
-        : `${e.name}${e.stage ? ` (${e.stage.toLowerCase()})` : ''}`;
-  let text = 'Waiting for ' + info.pending.map(one).join(', ');
+        ? ownText('{name} (no word for {quiet} s)', { name: e.name, quiet: e.quiet })
+        : `${e.name}${e.stage ? ` (${stageWords(e.stage)})` : ''}`;
+  let text = ownText('Waiting for {one}', { one: info.pending.map(one).join(', ') });
   const left = Math.ceil(LOAD_SKIP_MS / 1000) - info.waited;
-  if (info.host && !info.canSkip && info.waited >= 10 && left > 0) text += `. You can go on without them in ${left} s.`;
+  if (info.host && !info.canSkip && info.waited >= 10 && left > 0) text += '. ' + ownText('You can go on without them in {left} s.', { left });
   return text;
 }
 function loadStage() {
@@ -357,8 +363,8 @@ export class Lockstep {
       waited = now - (this.waitSince ?? now),
       name = p =>
         p === 0 && !this.host
-          ? this.player(this.hostPlayer)?.name || 'the host'
-          : this.watcherNames.get(p) || this.player(this.playerOf.get(p))?.name || 'a player';
+          ? this.player(this.hostPlayer)?.name || ownText('the host')
+          : this.watcherNames.get(p) || this.player(this.playerOf.get(p))?.name || ownText('a player');
     const ids = this.host ? this.peers.filter(p => !this.loaded.has(p) && !this.gone.has(p)) : this.leftOut || this.lost ? [] : [0];
     const pending = ids.map(p => {
       const h = this.heardAt.get(p);
@@ -470,7 +476,7 @@ export class Lockstep {
       return;
     }
     if (m.k === 'stalls') {
-      const who = this.host ? this.player(this.playerOf.get(from))?.name || 'A player' : this.player(this.hostPlayer)?.name || 'The host';
+      const who = this.host ? this.player(this.playerOf.get(from))?.name || 'A player' : this.player(this.hostPlayer)?.name || ownText('The host');
       this.stalls.show(`${who}: ${String(m.text || '').slice(0, 600)}`);
       return;
     }
@@ -629,7 +635,7 @@ export class Lockstep {
   togglePause() {
     if (!this.host) {
       if (askAsAdmin(this.game.paused ? 'resume' : 'pause')) return;
-      this.game.message('Only the host can pause the game.', 'bad');
+      this.game.message(ownText('Only the host can pause the game.'), 'bad');
       return;
     }
     if (this.game.paused) {
@@ -644,7 +650,7 @@ export class Lockstep {
   setSpeed(s) {
     if (!this.host && !this.game.anyoneSetsSpeed) {
       if (askAsAdmin(`speed ${s}`)) return;
-      this.game.message('Only the host can change the game speed.', 'bad');
+      this.game.message(ownText('Only the host can change the game speed.'), 'bad');
       return;
     }
     this.command({ c: 'speed', s });
@@ -660,7 +666,7 @@ export class Lockstep {
     this.game.networkPauseChanged?.(paused);
     if (paused && !this.host) {
       const name = this.net.hostName || this.watcherNames.get(0) || this.game.setup.players[this.hostPlayer]?.name;
-      this.game.message(name ? `The host (${name}) has paused the game.` : 'The host has paused the game.');
+      this.game.message(name ? ownText('The host ({name}) has paused the game.', { name }) : ownText('The host has paused the game.'));
     }
   }
 
@@ -707,11 +713,11 @@ export class Lockstep {
 
   waitingFor() {
     if (this.authoritative) return [];
-    if (!this.host) return [this.player(this.hostPlayer)?.name || 'the host'];
+    if (!this.host) return [this.player(this.hostPlayer)?.name || ownText('the host')];
     const n = Math.floor(this.tick / TURN);
     return this.peers
       .filter(p => !this.gone.has(p) && (this.ackOf.get(p) ?? -1) < n - MAX_AHEAD)
-      .map(p => this.player(this.playerOf.get(p))?.name || 'a player');
+      .map(p => this.player(this.playerOf.get(p))?.name || ownText('a player'));
   }
 
   // alone: only this player's battle drifted from the others'; nobody reloads for it
@@ -727,16 +733,16 @@ export class Lockstep {
       this.collected.push([this.hostPlayer, { c: 'desyncdump', n }]);
       this.reportTimer = setTimeout(() => this.finishReport(), REPORT_WAIT);
     }
-    const what = this.game.galactic ? 'galaxy' : 'battle';
+    const { galactic } = this.game;
     if (this.canResync()) {
-      this.game.message(`The ${what} has drifted apart between the players (turn ${n}). Everyone will reload the host's ${what}…`, 'bad');
+      this.game.message(galactic ? ownText("The galaxy has drifted apart between the players (turn {n}). Everyone will reload the host's galaxy…", { n }) : ownText("The battle has drifted apart between the players (turn {n}). Everyone will reload the host's battle…", { n }), 'bad');
       if (this.host && !report) this.wantResync = true;
       return;
     }
     this.game.message(
       alone
-        ? `Your ${what} has drifted apart from the other players' (turn ${n}). It goes on, but no longer in agreement.`
-        : `The ${what} has drifted apart between the players (turn ${n}). It goes on, but no longer in agreement.`,
+        ? galactic ? ownText("Your galaxy has drifted apart from the other players' (turn {n}). It goes on, but no longer in agreement.", { n }) : ownText("Your battle has drifted apart from the other players' (turn {n}). It goes on, but no longer in agreement.", { n })
+        : galactic ? ownText('The galaxy has drifted apart between the players (turn {n}). It goes on, but no longer in agreement.', { n }) : ownText('The battle has drifted apart between the players (turn {n}). It goes on, but no longer in agreement.', { n }),
       'bad'
     );
   }
@@ -921,8 +927,8 @@ export class Lockstep {
     if (!validMatchSetup(m.setup, this.cheatsEnabled, this.game.setup, this.me)) return this.giveUp();
     this.resyncing = true;
     if (typeof m.report === 'string' && m.report) this.showReport(m.report);
-    if (typeof m.join === 'string' && m.join) this.game.message(`${m.join.slice(0, 80)} joined the game. Loading the host's ${this.game.galactic ? 'galaxy' : 'battle'}…`);
-    else this.game.message(this.galactic ? "Loading the host's galaxy…" : "Loading the host's battle…", 'bad');
+    if (typeof m.join === 'string' && m.join) this.game.message(this.game.galactic ? ownText("{join} joined the game. Loading the host's galaxy…", { join: m.join.slice(0, 80) }) : ownText("{join} joined the game. Loading the host's battle…", { join: m.join.slice(0, 80) }));
+    else this.game.message(this.galactic ? ownText("Loading the host's galaxy…") : ownText("Loading the host's battle…"), 'bad');
     import('./savegame.js')
       .then(({ unpackMatchSave }) => unpackMatchSave(m.save, m.setup))
       .then(
@@ -940,7 +946,7 @@ export class Lockstep {
     this.resyncing = false;
     this.wantResync = false;
     this.noResync = true;
-    this.game.message(`The ${this.galactic ? 'galaxy' : 'battle'} could not be put back in agreement. It goes on, but no longer in agreement.`, 'bad');
+    this.game.message(this.galactic ? ownText('The galaxy could not be put back in agreement. It goes on, but no longer in agreement.') : ownText('The battle could not be put back in agreement. It goes on, but no longer in agreement.'), 'bad');
   }
 
   relaunch(setup, snap, epoch) {
@@ -990,7 +996,7 @@ export class Lockstep {
       if (this.host) {
         const late = this.authoritative ? [] : this.peers.filter(p => !this.gone.has(p) && (this.ackOf.get(p) ?? -1) < n - MAX_AHEAD);
         if (late.length) {
-          this.blocked = 'waiting for ' + late.map(p => this.player(this.playerOf.get(p))?.name || 'a player').join(', ');
+          this.blocked = 'waiting for ' + late.map(p => this.player(this.playerOf.get(p))?.name || ownText('a player')).join(', ');
           return false;
         }
         while (this.issued < n + DELAY) {
@@ -1052,7 +1058,7 @@ export class Lockstep {
         if (cmd.c === 'left') {
           if (player.left) continue;
           const ai = this.game.takeOver(player, pid);
-          this.game.message(`${player.name} has left the game.${ai ? ' The computer takes over their forces.' : ''}`, 'bad');
+          this.game.message(ai ? ownText('{name} has left the game. The computer takes over their forces.', { name: player.name }) : ownText('{name} has left the game.', { name: player.name }), 'bad');
         }
         let r;
         try {

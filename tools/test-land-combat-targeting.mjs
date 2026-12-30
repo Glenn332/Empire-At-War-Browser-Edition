@@ -311,6 +311,20 @@ bursts = [];
 world.fireGuns(mode, 1 / 30);
 assert.deepEqual(bursts, [rocketGun], 'Rocket mode: only the hard point with Fire_When_In_Rocket_Attack_Mode fires');
 
+// Battlefront has no fog: a unit that cloaks is lost to those already shooting at it, and can be shot again once it shows.
+{
+  world = newWorld();
+  world.shooter = {};
+  const guard = make(trooper, 0, 0),
+    raider = make(trooper, 1, 50);
+  guard.squad.foe = raider.squad;
+  assert(world.targetEnemy(guard, raider) && !world.lostFoe(guard.squad));
+  raider.cloaked = true;
+  assert(!world.targetEnemy(guard, raider) && world.lostFoe(guard.squad));
+  raider.cloaked = false;
+  assert(world.targetEnemy(guard, raider) && !world.lostFoe(guard.squad));
+}
+
 console.log(
   JSON.stringify({
     checks:

@@ -29,6 +29,7 @@ import { SPECTATOR_TEAM, listingNote } from './lobby.js';
 import { cleanName, rateGate, CHAT_BURST, CHAT_RATE } from '../net.js';
 import { tellPiloting } from './squadronpiloting.js';
 import { paintCrest } from './spectator.js';
+import { ownLine, ownText } from '../ownlabels.js';
 
 // chat lines from each joiner, a few at once and then one every two seconds
 const chatGate = rateGate(CHAT_BURST, CHAT_RATE);
@@ -274,24 +275,24 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
   const head = el('div', 'ib-head');
   const titleBox = el('div', 'ib-title');
   titleBox.append(
-    el('h1', '', net ? 'Instant Battle · Multiplayer' : 'Instant Battle'),
+    el('h1', '', net ? ownText('Instant Battle · Multiplayer') : ownText('Instant Battle')),
     el(
       'p',
       '',
       net
-        ? mp.gameName || 'Pick your fleet and wait for the host to start.'
-        : 'Pick your fleets, choose the field and fight to the last ship.'
+        ? mp.gameName || ownText('Pick your fleet and wait for the host to start.')
+        : ownText('Pick your fleets, choose the field and fight to the last ship.')
     )
   );
   const budgetBox = el('label', 'ib-budget');
-  budgetBox.append(el('span', '', 'Starting budget'));
+  budgetBox.append(el('span', '', ownText('Starting budget')));
   const budgetIn = el('input', 'ib-num');
   budgetIn.type = 'number';
   budgetIn.min = INSTANT_BUDGET_MIN;
   budgetIn.max = INSTANT_BUDGET_MAX;
   budgetIn.step = 500;
   budgetIn.value = st.budget;
-  const applyAll = button('Apply to all', () => {
+  const applyAll = button(ownText('Apply to all'), () => {
     st.budget = clampBudget(budgetIn.value);
     budgetIn.value = st.budget;
     for (const p of players) {
@@ -315,15 +316,15 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
 
   const foot = el('div', 'ib-foot');
   const error = el('div', 'ib-error');
-  const back = button('Back', () => close(false), 'ib-wide');
-  const go = button(host ? 'Start Battle' : 'Ready', () => (host ? launch() : toggleReady()), 'ib-wide ib-go');
+  const back = button(ownText('Back'), () => close(false), 'ib-wide');
+  const go = button(host ? ownText('Start Battle') : ownText('Ready'), () => (host ? launch() : toggleReady()), 'ib-wide ib-go');
   foot.append(back, error, go);
   panel.append(head, body, foot);
 
   const fleetsHead = el('div', 'ib-colhead');
-  fleetsHead.append(el('h2', '', 'Fleets'));
+  fleetsHead.append(el('h2', '', ownText('Fleets')));
   const fleetTools = el('div', 'ib-tools');
-  const addBtn = button('Add AI', () => {
+  const addBtn = button(ownText('Add AI'), () => {
     const taken = new Set(players.map(p => p.team));
     let team = 0;
     while (taken.has(team) && team < INSTANT_MAX_TEAMS - 1) team++;
@@ -335,7 +336,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
     view.sel = players.length - 1;
     changed(null, true);
   });
-  const rollAll = button('Randomize All', () => {
+  const rollAll = button(ownText('Randomize All'), () => {
     for (const p of players) if (canEdit(p) && p.kind !== 'open' && !watching(p)) p.army = randomArmy(rosterOf(p), p.budget);
     changed(null, false);
   });
@@ -348,17 +349,17 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
   const chat = el('div', 'ib-chat');
   const chatLog = el('div', 'ib-chatlog');
   const chatIn = el('input', 'ib-num ib-chatin');
-  chatIn.placeholder = 'Say something…';
+  chatIn.placeholder = ownText('Say something…');
   chatIn.maxLength = 200;
   chat.append(chatLog, chatIn);
   if (net) fleetsCol.append(chat);
   const say = (who, text, link = null) => {
     const line = el('div', 'ib-chatline' + (link ? ' link' : ''));
     if (who) line.append(el('b', '', who + ': '));
-    line.append(document.createTextNode(text));
+    line.append(document.createTextNode(who ? text : ownLine(text)));
     if (link)
       line.onclick = () => {
-        const done = ok => say('', ok ? 'Copied: ' + link : 'Copy it by hand: ' + link);
+        const done = ok => say('', ok ? ownText('Copied: ') + link : ownText('Copy it by hand: ') + link);
         if (navigator.clipboard?.writeText)
           navigator.clipboard.writeText(link).then(
             () => done(true),
@@ -385,12 +386,12 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
   const armyHead = el('div', 'ib-colhead');
   const armyTitle = el('h2');
   const armyTools = el('div', 'ib-tools');
-  const rollOne = button('Random', () => {
+  const rollOne = button(ownText('Random'), () => {
     const p = players[view.sel];
     p.army = randomArmy(rosterOf(p), p.budget);
     changed(p);
   });
-  const clearOne = button('Clear', () => {
+  const clearOne = button(ownText('Clear'), () => {
     const p = players[view.sel];
     p.army = [];
     changed(p);
@@ -410,7 +411,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
   armyCol.append(armyHead, meter, nextEra, chips, catalog);
 
   const mapHead = el('div', 'ib-colhead');
-  mapHead.append(el('h2', '', 'Battlefield'));
+  mapHead.append(el('h2', '', ownText('Battlefield')));
   const preview = el('div', 'ib-preview');
   const previewImg = el('div', 'ib-preview-img');
   const previewMarks = el('div', 'ib-preview-marks');
@@ -426,14 +427,14 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
     changed(null, true);
   });
   launches.disabled = !host;
-  launches.title = 'Turn off automatic fighter and bomber launches for all teams. You can still add squadrons to fleets.';
+  launches.title = ownText('Turn off automatic fighter and bomber launches for all teams. You can still add squadrons to fleets.');
   const mapOpts = el('div', 'ib-tools ib-mapopts');
   const fogBtn = button('', () => {
     st.fog = !st.fog;
     drawOpts();
     changed(null, true);
   });
-  const spinBtn = button('Shuffle Entry', () => {
+  const spinBtn = button(ownText('Shuffle Entry'), () => {
     if (isDynamic(st.mapFile)) {
       const k = Math.max(2, teamsUsed().length);
       st.turn = entryTurn() + ((1 + Math.floor(Math.random() * (k - 1))) * Math.PI * 2) / k;
@@ -450,7 +451,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
   if (net) mapOpts.append(hotBtn);
   const dynOpts = el('div', 'ib-tools ib-mapopts ib-dynopts');
   const sizeBtns = DYNAMIC_SIZES.map(s =>
-    button(s.label, () => {
+    button(ownText(s.label), () => {
       if (!isDynamic(st.mapFile) || dynamicSize(st.mapFile).key === s.key) return;
       st.mapFile = resizeDynamic(s.key);
       changed(null, true);
@@ -470,11 +471,11 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
   mapCol.append(mapHead, preview, mapName, mapOpts, era, launches, dynOpts, seeds.el, mapList);
   const drawOpts = () => {
     era.value = st.battleEra ?? '';
-    launches.textContent = st.carrierFighters ? 'Carrier fighters: On' : 'Carrier fighters: Off';
+    launches.textContent = st.carrierFighters ? ownText('Carrier fighters: On') : ownText('Carrier fighters: Off');
     launches.classList.toggle('on', st.carrierFighters);
-    fogBtn.textContent = st.fog ? 'Fog of War: On' : 'Fog of War: Off';
+    fogBtn.textContent = st.fog ? ownText('Fog of War: On') : ownText('Fog of War: Off');
     fogBtn.classList.toggle('on', st.fog);
-    hotBtn.textContent = st.hotjoin ? 'Hot Join: On' : 'Hot Join: Off';
+    hotBtn.textContent = st.hotjoin ? ownText('Hot Join: On') : ownText('Hot Join: Off');
     hotBtn.classList.toggle('on', !!st.hotjoin);
     const dyn = isDynamic(st.mapFile);
     dynOpts.classList.toggle('hidden', !dyn);
@@ -488,17 +489,17 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
   const nameOf = (p, i) =>
     watching(p)
       ? p.kind === 'you' || mine(p)
-        ? 'You'
+        ? ownText('You')
         : p.name || 'Player'
       : p.kind === 'you'
-      ? 'Your fleet'
+      ? ownText('Your fleet')
       : p.kind === 'human'
         ? mine(p)
-          ? 'Your fleet'
-          : `${p.name}'s fleet`
+          ? ownText('Your fleet')
+          : ownText("{name}'s fleet", { name: p.name })
         : p.kind === 'open'
-          ? 'Open slot'
-          : `${AI_KINDS.find(k => k[0] === p.kind)[1]} ${i}`;
+          ? ownText('Open slot')
+          : `${ownText(AI_KINDS.find(k => k[0] === p.kind)[1])} ${i}`;
 
   const fleetRows = [];
   const typing = e => document.activeElement === e;
@@ -522,19 +523,19 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
     const crest = el('div', 'ib-crest');
     if (!watching(p)) paintCrest(crest, p.faction);
     let who;
-    if (p.kind === 'you') who = el('div', 'ib-who', 'You');
+    if (p.kind === 'you') who = el('div', 'ib-who', ownText('You'));
     else if (p.kind === 'human') {
       who = el('div', 'ib-who' + (mine(p) ? '' : ' other'), p.name || 'Player');
-      if (p.peer === 0) who.title = 'Host';
+      if (p.peer === 0) who.title = ownText('Host');
     } else if (host)
-      who = select(net ? [OPEN, ...AI_KINDS] : AI_KINDS, p.kind, v => {
+      who = select((net ? [OPEN, ...AI_KINDS] : AI_KINDS).map(([kind, name]) => [kind, ownText(name)]), p.kind, v => {
         const q = P();
         q.kind = v;
         if (v === 'open') q.army = [];
         else if (!q.army.length) q.army = randomArmy(rosterOf(q), q.budget);
         changed(null, true);
       });
-    else who = el('div', 'ib-who other', p.kind === 'open' ? 'Open' : AI_KINDS.find(k => k[0] === p.kind)[1]);
+    else who = el('div', 'ib-who other', p.kind === 'open' ? ownText('Open') : ownText(AI_KINDS.find(k => k[0] === p.kind)[1]));
     const fac = select(
       factions.map(f => [f, fLabel(f)]),
       p.faction,
@@ -549,8 +550,8 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
     );
     const team = select(
       [
-        ...(p.kind === 'you' || p.kind === 'human' ? [[SPECTATOR_TEAM, 'Spectator']] : []),
-        ...Array.from({ length: INSTANT_MAX_TEAMS }, (_, t) => [t, `Team ${t + 1}`])
+        ...(p.kind === 'you' || p.kind === 'human' ? [[SPECTATOR_TEAM, ownText('Spectator')]] : []),
+        ...Array.from({ length: INSTANT_MAX_TEAMS }, (_, t) => [t, ownText('Team {t}', { t: t + 1 })])
       ],
       p.team,
       v => {
@@ -565,7 +566,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
     const color = el('input', 'ib-color');
     color.type = 'color';
     color.value = colorOf(p, i);
-    color.title = 'Fleet colour';
+    color.title = ownText('Fleet colour');
     color.disabled = !edit;
     color.onclick = e => e.stopPropagation();
     color.oninput = () => {
@@ -578,9 +579,9 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
     const bottom = el('div', 'ib-fleet-bottom');
     const refs = { row };
     if (p.kind === 'open') {
-      bottom.append(el('div', 'ib-sum', 'Waiting for a player to join'));
+      bottom.append(el('div', 'ib-sum', ownText('Waiting for a player to join')));
     } else if (watching(p)) {
-      bottom.append(el('div', 'ib-sum', 'Spectating · no fleet of their own'));
+      bottom.append(el('div', 'ib-sum', ownText('Spectating · no fleet of their own')));
       if (net) {
         refs.ready = el('div', 'ib-ready');
         bottom.append(refs.ready);
@@ -603,7 +604,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
     bud.max = INSTANT_BUDGET_MAX;
     bud.step = 500;
     bud.value = p.budget;
-    bud.title = 'Budget for this fleet';
+    bud.title = ownText('Budget for this fleet');
     bud.disabled = !host;
     bud.onclick = e => e.stopPropagation();
     bud.onchange = () => {
@@ -622,7 +623,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
       },
       'ib-icon'
     );
-    dice.title = 'Random fleet within the budget';
+    dice.title = ownText('Random fleet within the budget');
     dice.disabled = !edit || p.kind === 'open' || watching(p);
     const del = button(
       '✕',
@@ -637,7 +638,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
       },
       'ib-icon'
     );
-    del.title = p.kind === 'human' ? 'Remove this player from the game' : 'Remove';
+    del.title = p.kind === 'human' ? ownText('Remove this player from the game') : ownText('Remove');
     if (p.kind === 'you' || !host || mine(p)) del.style.visibility = 'hidden';
     if (watching(p)) bottom.append(del);
     else if (p.kind !== 'open') bottom.append(bud, dice, del);
@@ -650,18 +651,18 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
       if (refs.ready) {
         const ok = p.peer === 0 || p.ready;
         refs.ready.className = 'ib-ready' + (ok ? ' on' : '');
-        refs.ready.textContent = p.peer === 0 ? 'Host' : ok ? 'Ready' : 'Not ready';
+        refs.ready.textContent = p.peer === 0 ? ownText('Host') : ok ? ownText('Ready') : ownText('Not ready');
       }
       return;
     }
     if (p.kind !== 'open') {
       const spent = armyCost(rosterOf(p), p.army);
       refs.fill.style.width = Math.min(100, (100 * spent) / Math.max(1, p.budget)) + '%';
-      refs.sum.textContent = `${p.army.length} ${p.army.length === 1 ? 'unit' : 'units'} · ${money(spent)} / ${money(p.budget)}`;
+      refs.sum.textContent = `${ownText('Units: {count}', { count: p.army.length })} · ${money(spent)} / ${money(p.budget)}`;
       if (refs.ready) {
         const ok = p.peer === 0 || p.ready;
         refs.ready.className = 'ib-ready' + (ok ? ' on' : '');
-        refs.ready.textContent = p.peer === 0 ? 'Host' : ok ? 'Ready' : 'Not ready';
+        refs.ready.textContent = p.peer === 0 ? ownText('Host') : ok ? ownText('Ready') : ownText('Not ready');
       }
     }
     if (!typing(refs.bud)) refs.bud.value = p.budget;
@@ -686,9 +687,9 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
       watchers = players.filter(watching).length;
     teamNote.textContent =
       (used.length < 2
-        ? 'Put at least two teams on the field.'
-        : `${filled().length} ${filled().length === 1 ? 'fleet' : 'fleets'} on ${used.length} teams · players on one team share a faction`) +
-      (watchers ? ` · ${watchers} ${watchers === 1 ? 'spectator' : 'spectators'}` : '');
+        ? ownText('Put at least two teams on the field.')
+        : ownText('Fleets: {count} · Teams: {count2} · players on one team share a faction', { count: filled().length, count2: used.length })) +
+      (watchers ? ` · ${ownText('Spectators: {count}', { count: watchers })}` : '');
     teamNote.classList.toggle('bad', used.length < 2);
   };
 
@@ -708,20 +709,20 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
     armyCol.classList.toggle('watch', watching(p));
     nextEra.hidden = watching(p) || !edit;
     if (watching(p)) {
-      armyTitle.textContent = `${nameOf(p, i)} — Spectator`;
+      armyTitle.textContent = ownText('{name} — Spectator', { name: nameOf(p, i) });
       rollOne.disabled = clearOne.disabled = true;
       meterFill.style.width = '0%';
-      meterText.textContent = 'No fleet · no budget';
+      meterText.textContent = ownText('No fleet · no budget');
       chips.replaceChildren();
       const info = el('div', 'ib-watch');
       info.append(
-        el('div', 'ib-watch-head', 'Spectator seat'),
+        el('div', 'ib-watch-head', ownText('Spectator seat')),
         el(
           'p',
           '',
-          'This seat brings no ships. It watches the whole battle with the spectator overlay: follow any team, see its credits and combat power, read the battle log, and turn the fog of war on or off.'
+          ownText('This seat brings no ships. It watches the whole battle with the spectator overlay: follow any team, see its credits and combat power, read the battle log, and turn the fog of war on or off.')
         ),
-        el('p', '', 'Pick a team number instead to fight with a fleet of your own.')
+        el('p', '', ownText('Pick a team number instead to fight with a fleet of your own.'))
       );
       catalog.replaceChildren(info);
       return;
@@ -729,13 +730,13 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
     armyTitle.textContent = `${nameOf(p, i)} — ${fLabel(p.faction)}`;
     rollOne.disabled = clearOne.disabled = !edit;
     meterFill.style.width = Math.min(100, (100 * spent) / Math.max(1, p.budget)) + '%';
-    meterText.textContent = `${money(spent)} of ${money(p.budget)} · ${money(p.budget - spent)} left`;
+    meterText.textContent = ownText('{spent} of {budget} · {budget2} left', { spent: money(spent), budget: money(p.budget), budget2: money(p.budget - spent) });
     chips.replaceChildren();
     for (const f of FILTERS) {
       const has = f.key === 'all' || roster.some(r => (f.key === 'hero' ? r.hero : !r.hero && f.of?.(r.cls)));
       if (!has) continue;
       const c = button(
-        f.label,
+        ownText(f.label),
         () => {
           view.filter = f.key;
           drawArmy();
@@ -749,10 +750,10 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
     );
     const scroll = catalog.scrollTop;
     catalog.replaceChildren();
-    if (!roster.length) catalog.appendChild(el('div', 'ib-empty', 'This faction has no space units to choose from.'));
+    if (!roster.length) catalog.appendChild(el('div', 'ib-empty', ownText('This faction has no space units to choose from.')));
     let group = null;
     for (const r of shown) {
-      const g = r.hero ? 'Heroes' : CLASS_GROUPS.find(c => c.of(r.cls))?.label || 'Other';
+      const g = r.hero ? ownText('Heroes') : ownText(CLASS_GROUPS.find(c => c.of(r.cls))?.label) || ownText('Other');
       if (view.filter === 'all' && g !== group) {
         group = g;
         catalog.appendChild(el('div', 'ib-group', g));
@@ -766,7 +767,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
       const info = el('div', 'ib-unit-info');
       info.append(
         el('div', 'ib-unit-name', r.label),
-        el('div', 'ib-unit-meta', `${money(r.cost)}${r.pop ? ` · pop ${r.pop}` : ''}${r.hero ? ' · unique' : ''}`)
+        el('div', 'ib-unit-meta', `${money(r.cost)}${r.pop ? ownText(' · pop {pop}', { pop: r.pop }) : ''}${r.hero ? ownText(' · unique') : ''}`)
       );
       if (picks.some(pick => pickEra(pick) !== null)) {
         const counts = new Map();
@@ -774,7 +775,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
           const selected = pickEra(pick);
           counts.set(selected, (counts.get(selected) || 0) + 1);
         }
-        const summary = [...counts].map(([selected, count]) => (selected === null ? 'Default' : 'Era ' + selected) + ' × ' + count);
+        const summary = [...counts].map(([selected, count]) => (selected === null ? ownText('Default') : ownText('Era ') + selected) + ' × ' + count);
         info.appendChild(el('div', 'ib-unit-meta', summary.join(' · ')));
       }
       const count = el('div', 'ib-count', n ? String(n) : '');
@@ -795,12 +796,12 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
       const plus = button('+', e => add(r, e?.shiftKey ? 5 : 1), 'ib-icon');
       plus.disabled = !edit || !canAdd(roster, p.army, p.budget, r);
       row.title = !edit
-        ? 'Only this fleet’s owner can change it'
+        ? ownText('Only this fleet’s owner can change it')
         : plus.disabled
           ? r.hero && n
-            ? 'Heroes are unique'
-            : 'Not enough budget left'
-          : 'Click to add · right-click to remove · hold Shift for 5 at a time';
+            ? ownText('Heroes are unique')
+            : ownText('Not enough budget left')
+          : ownText('Click to add · right-click to remove · hold Shift for 5 at a time');
       carrierPreview.bind(row, () => ({
         label: r.label,
         ships: shipsOf(r.type),
@@ -865,7 +866,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
       mk.style.setProperty('--rot', -at.facing + 'rad');
       const arrow = el('div', 'ib-mark-arrow');
       const label = el('div', 'ib-mark-label', String(team + 1));
-      mk.title = `Team ${team + 1} — ${fLabel(p.faction)}`;
+      mk.title = ownText('Team {team} — {faction}', { team: team + 1, faction: fLabel(p.faction) });
       mk.append(arrow, label);
       previewMarks.appendChild(mk);
     });
@@ -878,8 +879,8 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
     shownMap = key;
     mapName.textContent = mapTitle(m);
     const n = mapHeader(m)?.players;
-    if (isDynamic(m)) mapName.appendChild(el('span', '', ' · generated for every fleet'));
-    else if (n) mapName.appendChild(el('span', '', ` · ${n} player map`));
+    if (isDynamic(m)) mapName.appendChild(el('span', '', ownText(' · generated for every fleet')));
+    else if (n) mapName.appendChild(el('span', '', ownText(' · {n} player map', { n })));
     if (!previews.has(key))
       previews.set(
         key,
@@ -899,11 +900,11 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
       .filter(m => !isDynamic(m))
       .map(m => ({ m, name: mapTitle(m) }))
       .sort((a, b) => a.name.localeCompare(b.name));
-    if (maps.some(isDynamic)) rows.unshift({ m: null, name: 'Dynamic Map' });
+    if (maps.some(isDynamic)) rows.unshift({ m: null, name: ownText('Dynamic Map') });
     for (const { m, name } of rows) {
       const on = m ? m === st.mapFile : isDynamic(st.mapFile);
       const r = el('div', 'ib-maprow' + (m ? '' : ' ib-dynamic') + (on ? ' sel' : ''), name);
-      if (!m) r.appendChild(el('span', 'ib-maptag', 'Generated'));
+      if (!m) r.appendChild(el('span', 'ib-maptag', ownText('Generated')));
       if (!host) r.classList.add('locked');
       r.onclick = () => {
         const next = m || (isDynamic(st.mapFile) ? st.mapFile : resizeDynamic('medium'));
@@ -930,7 +931,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
     if (!typing(budgetIn)) budgetIn.value = st.budget;
     if (!host) {
       const me = players.find(mine);
-      go.textContent = me?.ready ? 'Not Ready' : 'Ready';
+      go.textContent = me?.ready ? ownText('Not Ready') : ownText('Ready');
       go.classList.toggle('on', !!me?.ready);
     }
   };
@@ -979,7 +980,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
     const me = players.find(mine);
     if (!me) return;
     if (!me.ready && !me.army.length && !watching(me)) {
-      error.textContent = 'Add some ships to your fleet first.';
+      error.textContent = ownText('Add some ships to your fleet first.');
       return;
     }
     me.ready = !me.ready;
@@ -995,18 +996,18 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
     const inBattle = p => (p.kind !== 'open' || hot) && !watching(p);
     const used = [...new Set(players.filter(inBattle).map(p => p.team))].sort((a, b) => a - b);
     if (used.length < 2) {
-      error.textContent = 'At least two teams are needed for a battle.';
+      error.textContent = ownText('At least two teams are needed for a battle.');
       return;
     }
     const empty = players.findIndex(p => p.kind !== 'open' && !watching(p) && !p.army.length);
     if (empty >= 0) {
       view.sel = empty;
       draw();
-      error.textContent = `${nameOf(players[empty], empty)} has no ships yet — add some or press Random.`;
+      error.textContent = ownText('{name} has no ships yet — add some or press Random.', { name: nameOf(players[empty], empty) });
       return;
     }
     if (net && players.some(p => p.kind === 'human' && p.peer !== 0 && !p.ready)) {
-      error.textContent = 'Waiting for every player to press Ready.';
+      error.textContent = ownText('Waiting for every player to press Ready.');
       return;
     }
     const index = new Map(used.map((t, k) => [t, k]));
@@ -1041,11 +1042,11 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
       setup.spaceWorker = !new URLSearchParams(location.search).has('nospaceworker');
       if (isDynamic(setup.mapFile)) {
         building = true;
-        error.textContent = 'Building the map...';
+        error.textContent = ownText('Building the map...');
         try {
           await shareDynamicMap(setup);
         } catch (e) {
-          error.textContent = 'The map could not be built: ' + e.message;
+          error.textContent = ownText('The map could not be built: ') + e.message;
           return;
         } finally {
           building = false;
@@ -1145,7 +1146,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
         publish();
         draw();
       }),
-      net.on('closed', why => close(false, 'The connection to the game was lost (' + why + ').'))
+      net.on('closed', why => close(false, ownText('The connection to the game was lost (') + why + ').'))
     );
     if (mp.kind !== 'lan') beat = setInterval(listing, 30000);
   } else if (net) {
@@ -1158,16 +1159,16 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
           for (const p of players) if (p && typeof p === 'object') for (const k of ['name', 'was']) if (p[k]) p[k] = cleanName(p[k], '');
           draw();
         } else if (m.k === 'chat') say(cleanName(m.name, ''), m.text);
-        else if (m.k === 'refuse') close(false, m.why);
+        else if (m.k === 'refuse') close(false, ownLine(m.why));
         else if (m.k === 'start' && m.setup && players.find(mine)?.ready) {
-          if (!validMatchSetup(m.setup, false, null, net.id) || m.setup.type !== 'instant') return close(false, 'Invalid instant battle settings.');
+          if (!validMatchSetup(m.setup, false, null, net.id) || m.setup.type !== 'instant') return close(false, ownText('Invalid instant battle settings.'));
           close(true);
           audio?.unlock?.();
           start(m.setup);
         }
       }),
       net.on('closed', why =>
-        close(false, why === 'host left' ? 'The host closed the game.' : 'The connection to the game was lost (' + why + ').')
+        close(false, why === 'host left' ? ownText('The host closed the game.') : ownText('The connection to the game was lost (') + why + ').')
       )
     );
   }

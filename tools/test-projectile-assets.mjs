@@ -67,6 +67,12 @@ for (const type of projectiles) {
       type.name
     );
     assert([look.r, look.g, look.b].every(Number.isFinite), type.name);
+    const [red, green, blue] = look.kite ? type.vec('Projectile_Laser_Color', [255, 255, 255]) : [255, 255, 255];
+    assert.deepEqual(
+      [look.r, look.g, look.b],
+      [red / 255, green / 255, blue / 255],
+      type.name + ' keeps its full tint, whatever its alpha'
+    );
   } else collectFiles(type);
   for (const tag of tags) for (const name of type.list(tag)) effects.add(name.toUpperCase());
   const surface = type.str('Projectile_Ground_Detonation_SurfaceFX').toUpperCase();

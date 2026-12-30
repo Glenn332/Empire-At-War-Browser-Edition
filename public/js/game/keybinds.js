@@ -1,4 +1,5 @@
 import { db } from '../gamedata.js';
+import { ownText } from '../ownlabels.js';
 
 const STORE = 'swr-keys';
 export const MAX_KEYS = 3;
@@ -74,6 +75,7 @@ export const ACTIONS = [
   { id: 'PREV_PLANET', page: 5, extra: { col: 1, row: 17 }, label: 'Previous Own Planet', keys: ['Comma'] },
   // held while panning: the galaxy map and battle cameras scroll faster (Battlefront keeps Shift for sprinting)
   { id: 'SCROLL_FAST', page: 5, extra: { col: 0, row: 19 }, label: 'Fast Camera Scroll (hold)', keys: ['ShiftLeft', 'ShiftRight'] },
+  { id: 'PHOTO_MODE', page: 5, extra: { col: 1, row: 19 }, label: 'Photo Mode', keys: ['F8'] },
   // Held while dragging the mouse: sideways turns the camera, up and down tilts it.
   { id: 'CAMERA_ORBIT', page: 5, extra: { col: 0, row: 16 }, label: 'Turn / Tilt Camera (drag)', keys: ['Ctrl+MouseMiddle'], mouse: true }
 ];
@@ -275,20 +277,20 @@ const FALLBACK = {
 function codeName(code) {
   let m;
   if ((m = /^Key([A-Z])$/.exec(code)) || (m = /^Digit(\d)$/.exec(code))) return m[1];
-  if ((m = /^Numpad(\d)$/.exec(code))) return db.t('TEXT_KEY_NUMPAD_' + m[1]) || 'Num ' + m[1];
+  if ((m = /^Numpad(\d)$/.exec(code))) return db.t('TEXT_KEY_NUMPAD_' + m[1]) || ownText('Num ') + m[1];
   if ((m = /^F(\d+)$/.exec(code)) && +m[1] <= 24) return db.t('TEXT_KEY_F' + m[1]) || code;
-  return (NAMES[code] && db.t(NAMES[code])) || FALLBACK[code] || code;
+  return (NAMES[code] && db.t(NAMES[code])) || (FALLBACK[code] && ownText(FALLBACK[code])) || code;
 }
 
 export function keyName(k) {
-  if (!k) return db.t('TEXT_KEY_UNDEFINED') || 'Not Set!';
+  if (!k) return db.t('TEXT_KEY_UNDEFINED') || ownText('Not Set!');
   const [mods, codes] = split(k);
   return mods.map(m => db.t(`TEXT_KEY_${m.toUpperCase()}_MODIFIER`) || m + ' + ').join('') + codes.map(codeName).join(' + ');
 }
 
 export function actionName(id) {
   const a = byId.get(id);
-  return a ? (/^TEXT_/.test(a.label) ? db.t(a.label) || a.label : a.label) : id;
+  return a ? (/^TEXT_/.test(a.label) ? db.t(a.label) || a.label : ownText(a.label)) : id;
 }
 
 export function keyNames(keys) {

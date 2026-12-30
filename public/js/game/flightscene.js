@@ -8,6 +8,7 @@ import { HYPER, LOGIC_FPS } from './sim.js';
 import { cameraAt, craftOf, Follower, halfOf, isHidden, lensFor, planShot, planWide } from './sceneshots.js';
 import { releaseAt } from './releaseshot.js';
 import { lighting } from '../model.js';
+import { ownLine } from '../ownlabels.js';
 
 export const LONGEST_SCENE = 20;
 const BARS = 0.11; // of the height
@@ -362,7 +363,7 @@ export class FlightScenes {
     const opening = this.scene ? null : this.shooter.openingScene(),
       { kind, title, detail, isWon, length, began } = this.scene || opening || {};
     if (!kind) return undefined;
-    return { Kind: kind, Title: title, Detail: detail || undefined, Is_Won: isWon, Length: length, Age: seconds() - began, Can_Skip: opening ? true : this.canSkip };
+    return { Kind: kind, Title: ownLine(title), Detail: ownLine(detail) || undefined, Is_Won: isWon, Length: length, Age: seconds() - began, Can_Skip: opening ? true : this.canSkip };
   }
 
   // The ride: Share is 1 in the tunnel and goes to 0 as the craft leaves it.
@@ -412,9 +413,9 @@ function drawBars(g, width, height, { title, detail, began }) {
   g.textAlign = 'center';
   g.fillStyle = '#eef3f8';
   g.font = `600 ${Math.round(high * 0.26)}px sans-serif`;
-  g.fillText(title || '', width / 2, height - high * 0.55, width * 0.9);
+  g.fillText(ownLine(title) || '', width / 2, height - high * 0.55, width * 0.9);
   g.fillStyle = 'rgba(225, 234, 244, 0.7)';
   g.font = `600 ${Math.round(high * 0.15)}px sans-serif`;
-  g.fillText(detail || '', width / 2, height - high * 0.24, width * 0.9);
+  g.fillText(ownLine(detail) || '', width / 2, height - high * 0.24, width * 0.9);
   g.restore();
 }

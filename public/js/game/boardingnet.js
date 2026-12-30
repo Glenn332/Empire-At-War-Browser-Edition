@@ -19,6 +19,7 @@ import {
   shelterFighter,
   shotContact
 } from './boarding.js';
+import { ownLine } from '../ownlabels.js';
 
 const distance = (first, second) => Math.hypot(first.x - second.x, first.y - second.y);
 const vector = values =>
@@ -261,7 +262,7 @@ export class BoardingNet {
     if (!damageConsole(this.net.world, room.ship, member.fighter, index, amount)) return;
     member.hit = true;
     const target = room.record.targets[index];
-    if (disabled(target)) member.result = (this.net.world.controlScreens || NO_SCREENS).label('Console_Destroyed', { name: target.name });
+    if (disabled(target)) member.result = (this.net.world.controlScreens || NO_SCREENS).words('Console_Destroyed').replace('{name}', target.name);
   }
 
   strike(member, victim, explosion = false) {
@@ -425,7 +426,7 @@ export class BoardingNet {
       pilot.tone('hit');
     }
     if (message.result) {
-      party.message = message.result;
+      party.message = ownLine(message.result);
       party.messageTime = 2;
       pilot.tone('ann');
     }

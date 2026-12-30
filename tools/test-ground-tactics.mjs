@@ -232,13 +232,13 @@ async function scenario(count) {
     const lead = spawn(true, { x: 200 + i * 40 });
     shooter.teams.push({ n: i + 1, side: 0, lead, mates: [lead] });
   }
-  const { clean } = await battlefrontModes({ shooter });
+  const { clean, host } = await battlefrontModes({ shooter });
   const command = shooter.tactics.command;
   const plan = () => {
     command.update();
     clean();
   };
-  return { ...match, base, near, far, command, plan };
+  return { ...match, base, near, far, command, plan, host };
 }
 
 {
@@ -403,6 +403,64 @@ async function scenario(count) {
   world.reaches = () => true;
   command.update();
   assert.ok(command.vehicleGroups.has(vehicle));
+}
+
+// Galactic Conquest with a side out of reinforcements: every squad goes for the nearest post to take or the nearest foe,
+// whichever is closer, and nobody knows where a cloaked foe is.
+{
+  const { world, shooter, spawn, plan, host, base, near, far } = await scenario(4);
+  host.game.setup.campaign = {};
+  shooter.game.setup = { campaign: {} };
+  shooter.finalStand = true;
+  for (const post of world.points) post.taker = -1;
+  for (const team of shooter.teams) shooter.teamOf.set(team.lead, team);
+  const raider = spawn(true, { side: 1, x: 1400, y: 230 });
+  const goals = () => shooter.teams.map(team => shooter.goalOf(team));
+  plan();
+  assert.ok(shooter.teams.every(team => team.role === 'push'));
+  assert.ok(goals().every(goal => goal === near), 'the post is closer than the raider');
+  raider.x = 700;
+  assert.ok(goals().every(goal => goal.x === 700), 'the raider is closer than the post');
+  raider.cloaked = true;
+  assert.ok(goals().every(goal => goal === near), 'a cloaked raider is left out');
+  assert.equal(shooter.nearestFoe(shooter.teams[0].lead), null);
+  raider.cloaked = false;
+  assert.ok(goals().every(goal => goal.x === 700), 'and hunted again once it shows itself');
+  raider.cloaked = true;
+
+  // a post of its own that the raider is taking counts, a safe one does not
+  base.taker = 1;
+  assert.ok(goals().every(goal => goal === base));
+  base.taker = -1;
+
+  // a post a squad cannot reach is left alone for a while
+  const [team] = shooter.teams;
+  shooter.giveUp(team);
+  plan();
+  assert.equal(shooter.goalOf(team), far);
+
+  // nothing to take and nobody in sight: the squads walk from post to post, wherever the raider is
+  near.side = far.side = 0;
+  const posts = goals();
+  assert.ok(posts.every(post => world.points.includes(post)) && new Set(posts).size === 3);
+  raider.x = 100;
+  assert.deepEqual(goals(), posts);
+  world.time += 40;
+  assert.ok(goals().every((post, index) => post !== posts[index]));
+
+  // where it was last seen is searched as long as the report lasts
+  raider.cloaked = false;
+  shooter.tactics.observe(team.lead, raider, world.time);
+  raider.cloaked = true;
+  raider.x = 900;
+  assert.equal(shooter.goalOf(team).x, 100);
+
+  // a skirmish still goes for the nearest foe alone
+  shooter.game.setup = {};
+  near.side = 1;
+  raider.cloaked = false;
+  raider.x = 1400;
+  assert.equal(shooter.objective(team.lead).x, 1400);
 }
 
 console.log('Blocked routes, delayed exits, escort retries and player control passed');

@@ -3,6 +3,7 @@ import { iconUrl, iconCanvasRect } from '../icons.js';
 import { loadTextureCanvas, canvasUrl } from '../dds.js';
 import { openDialog } from './dialogs.js';
 import { briefingFor } from './briefings.js';
+import { ownText } from '../ownlabels.js';
 
 let active = null;
 
@@ -79,7 +80,7 @@ export async function showLoadScreen({ setup, map, land, staged = false, briefin
           .join(',')})`
       : white;
   const name = planet ? db.t(planet.str('Text_ID')) || planet.name : db.t(map.textId) || map.planet || '';
-  const briefing = setup.campaign?.orbital ? 'Planetary Battle' : db.t(land ? 'TEXT_PREPARE_FOR_LAND_BATTLE' : 'TEXT_PREPARE_FOR_SPACE_BATTLE');
+  const briefing = setup.campaign?.orbital ? ownText('Planetary Battle') : db.t(land ? 'TEXT_PREPARE_FOR_LAND_BATTLE' : 'TEXT_PREPARE_FOR_SPACE_BATTLE');
   const told = briefingFor(setup, briefings, { planet: db.type(map.planet) ? name : '', map: db.t(map.textId) || name });
   dlg.setText('IDC_STATIC_PLANET_NAME', told?.title || `${briefing} ${name}`, colour);
   if (owner) dlg.setText('IDC_STATIC_FACTION', db.t(owner.str('Text_ID')) || owner.name, colour);
@@ -144,7 +145,7 @@ export function battleProgress(dlg, setup) {
     if (up) {
       up.classList.toggle('off', off <= 0);
       down.classList.toggle('off', off >= max());
-      label.textContent = `Players ${off + 1}-${off + rows} of ${players.length}`;
+      label.textContent = ownText('Players {off}-{off2} of {count}', { off: off + 1, off2: off + rows, count: players.length });
     }
   };
   const go = n => {
@@ -258,7 +259,7 @@ export function showLoadWait(text, skip = null) {
     if (skip && t && !b) {
       b = document.createElement('button');
       b.id = 'loadSkip';
-      b.textContent = 'Continue without them';
+      b.textContent = ownText('Continue without them');
       t.after(b);
     }
     if (b) {
@@ -284,7 +285,7 @@ export function showLoadWait(text, skip = null) {
       button = dlg.clone('IDC_BEGIN_BUTTON', 'IDC_LOAD_SKIP', left + width - wide);
       if (button) {
         button.style.width = wide + 'px';
-        dlg.setText('IDC_LOAD_SKIP', 'Continue without them');
+        dlg.setText('IDC_LOAD_SKIP', () => ownText('Continue without them'));
         dlg.on('IDC_LOAD_SKIP', () => w.skip?.());
       }
     }

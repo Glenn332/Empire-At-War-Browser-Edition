@@ -5,6 +5,7 @@ import { keysOf, pressed } from './keybinds.js';
 import { PlanetaryOverview } from './planetaryoverview.js';
 import { PlanetaryFlight } from './planetaryflight.js';
 import { quiet } from './orbitlink.js';
+import { ownText } from '../ownlabels.js';
 
 export function orbitalSpaceSetup(setup) {
   const { players, teamFactions, credits, popCap, fog, preBuilt, spectate } = setup;
@@ -81,7 +82,7 @@ export class OrbitalRTS {
   loadSpace(retry) {
     this.retry = retry;
     const frame = (this.frame = document.createElement('iframe'));
-    frame.title = 'Planetary space battle';
+    frame.title = ownText('Planetary space battle');
     frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;visibility:hidden;z-index:60';
     const webgl = new URLSearchParams(location.search).has('webgl');
     frame.src = location.pathname + '?orbital-space' + (retry ? '&webgl&nowarm' : webgl ? '&webgl' : '');

@@ -2,6 +2,7 @@ import { loadMapPreview } from '../ted.js';
 import { keyNames, keysOf, onBindingsChange } from './keybinds.js';
 import { Radar } from './radar.js';
 import { minimapPoint } from './landhud.js';
+import { ownText } from '../ownlabels.js';
 
 // The two overview radars keep their own scale-dependent textures. Opening the
 // map must not resize either command bar's icon, field or grid layers.
@@ -10,13 +11,13 @@ export class PlanetaryOverview {
     this.link = link;
     this.hint = document.createElement('div');
     this.hint.className = 'planetary-hint';
-    this.hint.innerHTML = '<kbd></kbd><span></span><kbd></kbd><span>Battle maps</span>';
+    this.hint.innerHTML = `<kbd></kbd><span></span><kbd></kbd><span>${ownText('Battle maps')}</span>`;
     this.dialog = document.createElement('dialog');
     this.dialog.className = 'planetary-overview';
-    this.dialog.setAttribute('aria-label', 'Planetary battle maps');
+    this.dialog.setAttribute('aria-label', ownText('Planetary battle maps'));
     this.dialog.innerHTML = '<div class="planetary-fronts"></div><footer></footer>';
-    this.land = this.panel('Land', false);
-    this.space = this.panel('Space', true);
+    this.land = this.panel(ownText('Land'), false);
+    this.space = this.panel(ownText('Space'), true);
     document.body.append(this.hint, this.dialog);
     this.dialog.oncancel = event => {
       event.preventDefault();
@@ -76,11 +77,11 @@ export class PlanetaryOverview {
     const mapKey = keyNames(keysOf('ORBITAL_MAP'));
     const [switchBadge, destination, mapBadge] = this.hint.children;
     switchBadge.textContent = switchKey;
-    destination.textContent = inSpace ? 'Switch to land' : 'Switch to space';
+    destination.textContent = inSpace ? ownText('Switch to land') : ownText('Switch to space');
     mapBadge.textContent = mapKey;
     this.land.button.setAttribute('aria-current', String(!inSpace));
     this.space.button.setAttribute('aria-current', String(inSpace));
-    this.dialog.lastChild.textContent = 'Click a map to center the camera  ·  ' + switchKey + ' to switch  ·  ' + mapKey + ' or Esc to close';
+    this.dialog.lastChild.textContent = ownText('Click a map to center the camera  ·  ') + switchKey + ownText(' to switch  ·  ') + mapKey + ownText(' or Esc to close');
   }
 
   toggle() {
@@ -117,8 +118,8 @@ export class PlanetaryOverview {
     if (!this.open || performance.now() < this.nextDraw) return;
     this.nextDraw = performance.now() + 120;
     const { fronts } = this.link;
-    this.land.button.firstChild.textContent = fronts.label('Land', fronts.surface);
-    this.space.button.firstChild.textContent = fronts.label('Space', fronts.space);
+    this.land.button.firstChild.textContent = fronts.label(ownText('Land'), fronts.surface);
+    this.space.button.firstChild.textContent = fronts.label(ownText('Space'), fronts.space);
     game.ui.drawRadar(this.land.canvas, this.land.radar);
     // The hidden space renderer skips its normal fog pass. Refresh the visibility grid
     // without drawing a 3D frame, including on the first look from the surface.

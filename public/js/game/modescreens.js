@@ -6,6 +6,7 @@ import { OrderButton } from './orderbutton.js';
 import { db } from '../gamedata.js';
 import { CarrierPreview } from './carrierpreview.js';
 import { companySpaceUnits, isCompanyType } from './sim.js';
+import { ownLine, ownText } from '../ownlabels.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const made = (tag, className) => {
@@ -14,10 +15,12 @@ const made = (tag, className) => {
   if (tag === 'button') node.type = 'button';
   return node;
 };
-const setText = (node, text = '') => {
+const setText = (node, line = '') => {
+  const text = ownLine(line);
   if (node.textContent !== text) node.textContent = text;
 };
-const setTip = (node, tip = '') => {
+const setTip = (node, line = '') => {
+  const tip = ownLine(line);
   if (node.title !== tip) node.title = tip;
 };
 const isNumber = text => /^\s*-?\d+(\.\d+)?\s*$/.test(text);
@@ -48,7 +51,7 @@ function textBox(record, report) {
 }
 const fillBox = (input, element) => {
   if (document.activeElement !== input) input.value = element.text ?? '';
-  input.placeholder = element.placeholder || '';
+  input.placeholder = ownLine(element.placeholder || '');
 };
 
 // What stands in a scene while it loads, or when there is nothing to show.
@@ -209,8 +212,8 @@ const KINDS = {
     },
     update({ node }, element) {
       node.className = 'ms-tool' + (element.selected ? ' ms-on' : '');
-      node.dataset.tip = element.tip || '';
-      node.setAttribute('aria-label', element.tip || '');
+      node.dataset.tip = ownLine(element.tip || '');
+      node.setAttribute('aria-label', ownLine(element.tip || ''));
       node.querySelector('path').setAttribute('d', element.drawing || '');
     }
   },
@@ -252,11 +255,11 @@ const KINDS = {
         key = JSON.stringify(element.options);
       if (record.options !== key) {
         record.options = key;
-        node.replaceChildren(...element.options.map(option => Object.assign(new Option(option.text), { title: option.tip ?? '' })));
+        node.replaceChildren(...element.options.map(option => Object.assign(new Option(ownLine(option.text)), { title: ownLine(option.tip ?? '') })));
       }
       node.selectedIndex = Math.max(0, element.options.findIndex(option => option.value === element.value));
       setTip(node, element.tip);
-      node.setAttribute('aria-label', element.tip || '');
+      node.setAttribute('aria-label', ownLine(element.tip || ''));
     }
   },
   slider: {
@@ -409,7 +412,7 @@ const KINDS = {
       record.input = node.appendChild(textBox(record, report));
       record.reset = node.appendChild(made('button', 'ms-reset'));
       record.reset.textContent = '↺';
-      record.reset.title = 'Back to the game value';
+      record.reset.title = ownText('Back to the game value');
       record.reset.onclick = () => report(record.element.reset, record.element.value);
       return node;
     },
@@ -673,7 +676,7 @@ class ModeScreens {
       screen.head = head.appendChild(made('div', 'ms-head-parts'));
       const close = head.appendChild(made('button', 'ms-close'));
       close.textContent = '×';
-      close.title = 'Close (Esc)';
+      close.title = ownText('Close (Esc)');
       close.onclick = () => screen.report(screen.data.close);
       screen.body = node.appendChild(made('div', 'ms-body-column'));
       screen.foot = node.appendChild(made('div', 'ms-foot'));

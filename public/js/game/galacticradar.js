@@ -18,6 +18,7 @@ import {
   recenterRadar,
   advanceRadarFlash
 } from './galacticradardata.js';
+import { ownText } from '../ownlabels.js';
 
 const token = (c, key) => c?.val(key).trim().split(/\s+/)[0] || '';
 const label = p => db.t(p.type.str('Text_ID')) || p.name;
@@ -37,7 +38,7 @@ export async function loadGalacticRadarAssets(hud) {
   const scan = hud.shell.get('RADAR_GALACTIC'),
     scanMaterials = new Map();
   for (const mesh of hud.model.meshes) for (const sub of mesh.subs) scanMaterials.set(mesh.name.toUpperCase(), sub.material);
-  const scanTexture = scan?.texture ? await loadTextureCanvas(scan.texture).catch(() => null) : null;
+  const scanTexture = scan?.texture ? await loadTextureCanvas(hud.bar?.radarScan || scan.texture).catch(() => null) : null;
   return {
     comps: hud.comps,
     indicator: { model, shell, materials, textures, move, attack },
@@ -56,7 +57,7 @@ export class GalacticRadar {
     this.root = document.createElement('div');
     this.root.className = 'galactic-radar';
     this.root.setAttribute('role', 'group');
-    this.root.setAttribute('aria-label', 'Galactic radar');
+    this.root.setAttribute('aria-label', ownText('Galactic radar'));
     this.root.style.pointerEvents = 'none';
     this.backgroundHit = document.createElement('div');
     this.backgroundHit.setAttribute('aria-hidden', 'true');

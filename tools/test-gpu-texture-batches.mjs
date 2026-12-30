@@ -11,6 +11,7 @@ function makeRenderer() {
   renderer.submitted = [];
   renderer.waits = [];
   renderer.device = {
+    lost: new Promise(() => {}),
     queue: {
       onSubmittedWorkDone() {
         return new Promise(resolve => renderer.waits.push(resolve));
@@ -26,17 +27,19 @@ function makeRenderer() {
   return renderer;
 }
 
+const settled = () => new Promise(resolve => setImmediate(resolve));
+
 const renderer = makeRenderer();
 const textures = [makeTexture(7), makeTexture(7), { image: { data: { byteLength: megabyte } } }, makeTexture(19)];
 const uploading = renderer.uploadTextureBatches(textures);
 assert.equal(renderer.submitted.length, 2);
 assert.equal(renderer.textureBatch.completed, 0);
 renderer.waits.shift()();
-await Promise.resolve();
+await settled();
 assert.equal(renderer.submitted.length, 3);
 assert.equal(renderer.textureBatch.completed, 2);
 renderer.waits.shift()();
-await Promise.resolve();
+await settled();
 assert.equal(renderer.submitted.length, 4);
 assert.equal(renderer.textureBatch.completed, 3);
 renderer.waits.shift()();
@@ -55,4 +58,24 @@ for (const interruption of ['disposed', 'lost', 'replaced']) {
   assert.equal(interrupted.submitted.length, 64);
 }
 
-console.log('Campaign texture batches, final queue wait and interrupted uploads passed');
+// A graphics card that never answers holds the uploads up once, not for good.
+const realTimeout = globalThis.setTimeout,
+  realWarn = console.warn;
+const waits = [],
+  warnings = [];
+globalThis.setTimeout = (callback, ms) => {
+  waits.push(ms);
+  return realTimeout(callback, 0);
+};
+console.warn = text => warnings.push(text);
+const silent = makeRenderer();
+const silentTextures = Array.from({ length: 200 }, () => ({ image: { data: { byteLength: 4 } } }));
+await silent.uploadTextureBatches(silentTextures);
+globalThis.setTimeout = realTimeout;
+console.warn = realWarn;
+assert.equal(silent.submitted.length, 200);
+assert.equal(silent.textureBatch.completed, 200);
+assert.equal(waits.length, 1);
+assert.equal(warnings.length, 1);
+
+console.log('Campaign texture batches, final queue wait, interrupted uploads and a silent graphics card passed');

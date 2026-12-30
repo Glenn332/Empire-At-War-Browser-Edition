@@ -16,6 +16,7 @@ import {
   popCapRowsLayout,
   popCapSliders
 } from './campaignsettings.js';
+import { ownText } from '../ownlabels.js';
 
 const key = s =>
   String(s || '')
@@ -272,8 +273,8 @@ export async function campaignOptionsDialog(st, campaign, faction) {
     dlg.combo(
       'IDC_ALLOW_AUTORESOLVE_COMBO',
       [
-        { value: 0, label: db.t('TEXT_ALLOW_AUTORESOLVE_ALWAYS') || 'Always' },
-        { value: 2, label: db.t('TEXT_ALLOW_AUTORESOLVE_ASK') || 'Ask' }
+        { value: 0, label: db.t('TEXT_ALLOW_AUTORESOLVE_ALWAYS') || ownText('Always') },
+        { value: 2, label: db.t('TEXT_ALLOW_AUTORESOLVE_ASK') || ownText('Ask') }
       ],
       st.autoResolve,
       v => {
@@ -281,7 +282,7 @@ export async function campaignOptionsDialog(st, campaign, faction) {
         mark();
       }
     );
-    optionBoxes(dlg, st, 'Auto-resolve all ground battles');
+    optionBoxes(dlg, st, ownText('Auto-resolve all ground battles'));
     // not a custom setting: the caps leave credits and tech at the campaign's own values
     popCapSliders(dlg, st);
     battleChecks(dlg, st);

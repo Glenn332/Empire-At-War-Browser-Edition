@@ -10,33 +10,34 @@ export function mipsFit(width, height) {
   return true;
 }
 
-export function buildMips(src, width, height, kind) {
-  let rgba = decodeDXT(src, width, height, kind),
-    w = width,
-    h = height;
-  const out = [];
-  while (w > 1 || h > 1) {
-    const nw = Math.max(1, w >> 1),
-      nh = Math.max(1, h >> 1),
-      next = new Uint8Array(nw * nh * 4);
-    for (let y = 0; y < nh; y++) {
-      const y0 = Math.min(h - 1, y * 2),
-        y1 = Math.min(h - 1, y * 2 + 1);
-      for (let x = 0; x < nw; x++) {
-        const x0 = Math.min(w - 1, x * 2),
-          x1 = Math.min(w - 1, x * 2 + 1);
-        const a = (y0 * w + x0) * 4,
-          b = (y0 * w + x1) * 4,
-          c = (y1 * w + x0) * 4,
-          d = (y1 * w + x1) * 4,
-          o = (y * nw + x) * 4;
-        for (let i = 0; i < 4; i++) next[o + i] = (rgba[a + i] + rgba[b + i] + rgba[c + i] + rgba[d + i] + 2) >> 2;
-      }
+// A picture at half its size, each pixel the mean of the four it stands for.
+export function halved({ data, width, height }) {
+  const smallWidth = Math.max(1, width >> 1),
+    smallHeight = Math.max(1, height >> 1),
+    small = new Uint8Array(smallWidth * smallHeight * 4);
+  for (let y = 0; y < smallHeight; y++) {
+    const y0 = Math.min(height - 1, y * 2),
+      y1 = Math.min(height - 1, y * 2 + 1);
+    for (let x = 0; x < smallWidth; x++) {
+      const x0 = Math.min(width - 1, x * 2),
+        x1 = Math.min(width - 1, x * 2 + 1);
+      const a = (y0 * width + x0) * 4,
+        b = (y0 * width + x1) * 4,
+        c = (y1 * width + x0) * 4,
+        d = (y1 * width + x1) * 4,
+        o = (y * smallWidth + x) * 4;
+      for (let i = 0; i < 4; i++) small[o + i] = (data[a + i] + data[b + i] + data[c + i] + data[d + i] + 2) >> 2;
     }
-    rgba = next;
-    w = nw;
-    h = nh;
-    out.push({ data: encodeDXT(rgba, w, h, kind), width: w, height: h });
+  }
+  return { data: small, width: smallWidth, height: smallHeight };
+}
+
+export function buildMips(src, width, height, kind) {
+  let picture = { data: decodeDXT(src, width, height, kind), width, height };
+  const out = [];
+  while (picture.width > 1 || picture.height > 1) {
+    picture = halved(picture);
+    out.push({ data: encodeDXT(picture.data, picture.width, picture.height, kind), width: picture.width, height: picture.height });
   }
   return out;
 }
@@ -65,28 +66,7 @@ export function encodeDXT(rgba, width, height, kind) {
         al[i] = rgba[o + 3];
       }
       if (kind === 5) {
-        let lo = 255,
-          hi = 0;
-        for (let i = 0; i < 16; i++) {
-          if (al[i] < lo) lo = al[i];
-          if (al[i] > hi) hi = al[i];
-        }
-        out[p] = hi;
-        out[p + 1] = lo;
-        let bits0 = 0,
-          bits1 = 0;
-        for (let i = 0; i < 16; i++) {
-          const k = hi === lo ? 7 : Math.round(((al[i] - lo) * 7) / (hi - lo));
-          const idx = k === 7 ? 0 : k === 0 ? 1 : 8 - k;
-          if (i < 8) bits0 |= idx << (3 * i);
-          else bits1 |= idx << (3 * (i - 8));
-        }
-        out[p + 2] = bits0 & 255;
-        out[p + 3] = (bits0 >> 8) & 255;
-        out[p + 4] = (bits0 >> 16) & 255;
-        out[p + 5] = bits1 & 255;
-        out[p + 6] = (bits1 >> 8) & 255;
-        out[p + 7] = (bits1 >> 16) & 255;
+        alphaBlock(al, out, p);
         p += 8;
       } else if (kind === 3) {
         for (let i = 0; i < 8; i++) out[p + i] = Math.round(al[i * 2] / 17) | (Math.round(al[i * 2 + 1] / 17) << 4);
@@ -102,6 +82,44 @@ export function encodeDXT(rgba, width, height, kind) {
       colorBlock(px, use, n, holes, out, p);
       p += 8;
     }
+  return out;
+}
+
+// The alpha half of a DXT5 block: the highest and lowest of 16 alphas, and each one's step between them.
+function alphaBlock(alphas, out, at) {
+  let lowest = 255,
+    highest = 0;
+  for (let i = 0; i < 16; i++) {
+    if (alphas[i] < lowest) lowest = alphas[i];
+    if (alphas[i] > highest) highest = alphas[i];
+  }
+  out[at] = highest;
+  out[at + 1] = lowest;
+  let firstBits = 0,
+    lastBits = 0;
+  for (let i = 0; i < 16; i++) {
+    const step = highest === lowest ? 7 : Math.round(((alphas[i] - lowest) * 7) / (highest - lowest));
+    const index = step === 7 ? 0 : step === 0 ? 1 : 8 - step;
+    if (i < 8) firstBits |= index << (3 * i);
+    else lastBits |= index << (3 * (i - 8));
+  }
+  out[at + 2] = firstBits & 255;
+  out[at + 3] = (firstBits >> 8) & 255;
+  out[at + 4] = (firstBits >> 16) & 255;
+  out[at + 5] = lastBits & 255;
+  out[at + 6] = (lastBits >> 8) & 255;
+  out[at + 7] = (lastBits >> 16) & 255;
+}
+
+// DXT3 blocks as DXT5: the colours are stored the same way, only the alphas are written differently.
+export function dxt3To5(blocks) {
+  const out = new Uint8Array(blocks.length),
+    alphas = new Uint8Array(16);
+  for (let at = 0; at < blocks.length; at += 16) {
+    for (let i = 0; i < 16; i++) alphas[i] = ((blocks[at + (i >> 1)] >> ((i & 1) * 4)) & 15) * 17;
+    alphaBlock(alphas, out, at);
+    out.set(blocks.subarray(at + 8, at + 16), at + 8);
+  }
   return out;
 }
 

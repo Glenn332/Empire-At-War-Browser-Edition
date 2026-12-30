@@ -25,6 +25,7 @@ import { refusalText } from './battlefrontresolve.js';
 import { CraftDesk, CraftSales } from './craftsales.js';
 import { Hangar, Walker, crewOf } from './hangar.js';
 import { HotJoin, battlefrontBinding, leaveWithBattle, connectDropIn, closedText } from './hotjoin.js';
+import { ownText } from '../ownlabels.js';
 
 const SS = SpaceShooter.prototype;
 

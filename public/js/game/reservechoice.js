@@ -7,6 +7,7 @@
 import { db } from '../gamedata.js';
 import { hullOf, lostHardpoints, rankAt, strengthOf } from './shiprecords.js';
 import { takeUnitName } from './unitnames.js';
+import { ownText } from '../ownlabels.js';
 
 // The rules of the battle on this page. A player who joined simulates nothing and only has the host's to read.
 const rulesOf = game => game.setup?.battleRules || game.setup?.hostRules;
@@ -29,8 +30,8 @@ export function describeShip(record, rules) {
     rank = levels ? rankAt(levels, record.kept?.experience) : 0;
   return [
     record.unitName || nameOf(record.type),
-    `Strength ${Math.round(strengthOf(record))}/${record.type.num('AI_Combat_Power', 0) || 0}`,
-    ...(rules.lastingDamage ? [hull > 0.999 && !lost ? 'Full strength' : `Hull ${percent(hull)}` + (lost ? `, ${lost} hardpoint${lost > 1 ? 's' : ''} lost` : '')] : []),
+    ownText('Strength {record}/{value}', { record: Math.round(strengthOf(record)), value: record.type.num('AI_Combat_Power', 0) || 0 }),
+    ...(rules.lastingDamage ? [hull > 0.999 && !lost ? ownText('Full strength') : ownText('Hull {hull}', { hull: percent(hull) }) + (lost ? ownText(', hardpoints lost: {lost}', { lost }) : '')] : []),
     ...(levels ? [`${starsOf(rank)} ${levels[rank].name}`.trim()] : [])
   ];
 }
@@ -50,7 +51,7 @@ function openReserve(ui, type, ships, rules, { clientX, clientY }, full) {
     title = document.createElement('p');
   list.className = 'reserve-list';
   list.setAttribute('role', 'menu');
-  title.textContent = nameOf(type) + (full ? ': no room to call one in yet' : ': choose a ship');
+  title.textContent = nameOf(type) + (full ? ownText(': no room to call one in yet') : ownText(': choose a ship'));
   list.append(title);
   for (const record of ships) {
     const line = document.createElement('button');

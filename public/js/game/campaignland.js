@@ -6,7 +6,8 @@ import { assignBaseLayout, layoutMarkerGroups } from './baselayoutdata.js';
 import { rosterUnitIds } from './battleunits.js';
 
 const normalize = s => s.toUpperCase().replace(/[\s_]+/g, ' ');
-const relevant = t => t.bool('Victory_Relevant', true) || t.bool('Land_Victory_Relevant');
+// Only a type that says it is victory relevant keeps a side in the battle; laid mines, for one, say nothing about it.
+const relevant = type => type.bool('Victory_Relevant', false) || type.bool('Land_Victory_Relevant', false);
 
 export function pathfinder(units, authoredHero = '') {
   const named = String(authoredHero).toUpperCase();
@@ -223,11 +224,13 @@ export async function placeLandInvasion(w, map, cb) {
   });
   const layout = assignBaseLayout(
     { owner: d.side, groundStructures: records, garrison: [] },
-    map.objects.map(o => ({ ...o, x: o.pos[0], y: o.pos[1] }))
+    map.objects.map(o => ({ ...o, x: o.pos[0], y: o.pos[1] })),
+    false,
+    true
   );
   const build = async slot => {
     const record = slot.record,
-      additional = slot.type !== record.type,
+      additional = !!slot.additional,
       other = !additional && db.type(record.type.str('Place_Other_Type_At_Every_Specific_Marker_Position'));
     const type = other || slot.type,
       mark = slot.marker;
@@ -259,11 +262,11 @@ export async function placeLandInvasion(w, map, cb) {
     }
   };
   const slots = layout.buildings.filter(s => s.record);
-  for (const s of slots.filter(s => s.type === s.record.type && s.record.type.str('Place_Other_Type_At_Every_Specific_Marker_Position')))
+  for (const s of slots.filter(s => !s.additional && s.record.type.str('Place_Other_Type_At_Every_Specific_Marker_Position')))
     await build(s);
-  for (const s of slots.filter(s => s.type === s.record.type && !s.record.type.str('Place_Other_Type_At_Every_Specific_Marker_Position')))
+  for (const s of slots.filter(s => !s.additional && !s.record.type.str('Place_Other_Type_At_Every_Specific_Marker_Position')))
     await build(s);
-  for (const s of slots.filter(s => s.type !== s.record.type)) await build(s);
+  for (const s of slots.filter(s => s.additional)) await build(s);
   for (const record of records) if (!book.structures.has(record.gid)) book.absent.push(record.gid);
   const vehicles = w.shooter?.conquest ? vehicleReserves(w, book, cb) : null;
   if (vehicles) book.vehicles = vehicles;

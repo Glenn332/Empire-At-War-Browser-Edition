@@ -1,4 +1,5 @@
 import { enterFullscreen, exitFullscreen, fullscreen } from './pointertrap.js';
+import { ownText } from './ownlabels.js';
 
 const ID = 7;
 const SLOP = 10;
@@ -7,7 +8,8 @@ const TWICE = 350;
 const TURN_START = 0.15;
 const NOTCH = Math.log(1.12);
 
-const touch = { used: false, capture: null, over: null, el: null };
+// isLeftOut: a finger on the picture does nothing, as Battlefront is played with the controller on the screen
+const touch = { used: false, capture: null, over: null, el: null, isLeftOut: false };
 export default touch;
 
 const fingers = new Map();
@@ -19,8 +21,10 @@ const onCanvas = el => !!el && el.tagName === 'CANVAS';
 
 function down(e) {
   seen();
+  if (e.target?.closest?.('.vpad')) return;
   if (!g && !onCanvas(e.target)) return;
   own(e);
+  if (touch.isLeftOut) return;
   fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (!g) {
     g = { kind: 'wait', x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, button: 0, timer: setTimeout(hold, HOLD) };
@@ -283,7 +287,7 @@ function seen() {
   const shown = () => {
     const on = fullscreen();
     b.innerHTML = svg(on ? 'window' : 'full');
-    b.title = on ? 'Leave fullscreen' : 'Fullscreen';
+    b.title = on ? ownText('Leave fullscreen') : ownText('Fullscreen');
     b.setAttribute('aria-label', b.title);
   };
   shown();
@@ -309,14 +313,14 @@ function homeScreen() {
   b.type = 'button';
   b.className = 'touch-full';
   b.innerHTML = svg('full');
-  b.title = 'Fullscreen: add to Home Screen';
+  b.title = ownText('Fullscreen: add to Home Screen');
   b.setAttribute('aria-label', b.title);
   b.dataset.page = hint.dataset.page = '';
   hint.className = 'touch-hint';
   hint.hidden = true;
   hint.setAttribute('role', 'status');
   hint.innerHTML =
-    'For fullscreen, add the game to your Home Screen: open the browser <b>Share</b> menu, choose <b>Add to Home Screen</b>, then start the game from its icon there.';
+    ownText('For fullscreen, add the game to your Home Screen: open the browser <b>Share</b> menu, choose <b>Add to Home Screen</b>, then start the game from its icon there.');
   b.addEventListener('click', e => {
     e.stopPropagation();
     hint.hidden = !hint.hidden;

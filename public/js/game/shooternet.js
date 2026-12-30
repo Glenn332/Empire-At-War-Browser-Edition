@@ -6,6 +6,7 @@ import { mapOrder } from './orbitalorders.js';
 import { NetSession, cleanName } from '../net.js';
 import { heightAt } from './terrain.js';
 import { HotJoin, battlefrontBinding, leaveWithBattle, connectDropIn, closedText } from './hotjoin.js';
+import { ownText } from '../ownlabels.js';
 
 // snapshots: played `delay` behind the host's clock, more when they come in with less than `spare` seconds of newer
 // play in hand (up to `most`; it eases back by `ease` a second); when they are late all the same, a moving unit goes
@@ -103,7 +104,7 @@ export class ShooterNet {
         g.shooter?.announce(closedText(S, why), 'bad');
         setTimeout(() => {
           if (g.over) return;
-          if (g.shooter) g.shooter.endTitle = why === 'host left' ? 'Host left' : 'Disconnected';
+          if (g.shooter) g.shooter.endTitle = why === 'host left' ? ownText('Host left') : ownText('Disconnected');
           g.end(false, { suppress: true });
         }, 3000);
       });

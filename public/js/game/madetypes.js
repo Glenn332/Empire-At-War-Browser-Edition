@@ -6,6 +6,7 @@
 import { db, ObjType } from '../gamedata.js';
 import { XNode } from '../xml.js';
 import { markedIconName } from '../icons.js';
+import { onLanguageChange } from '../language.js';
 
 const NAME = /^[A-Z0-9_]{1,96}$/;
 const COLOR = /^#[0-9a-f]{6}$/i;
@@ -143,10 +144,17 @@ function nodeOf({ tag, attrs, text, children }) {
   return node;
 }
 
+const textIdOf = definition => 'TEXT_' + definition.name;
+
+// The text of another language comes without the lines of the made types.
+onLanguageChange(() => {
+  for (const definition of madeTypes()) if (definition.text) db.text.set(textIdOf(definition), definition.text);
+}, 0);
+
 function build(definition) {
   const base = db.type(definition.base),
     type = withTags(new ObjType(base.tag, definition.name), base, definition.tags),
-    textId = 'TEXT_' + definition.name;
+    textId = textIdOf(definition);
   for (const part of definition.parts) {
     const from = db.hardpoint(part.base);
     db.hardpoints.set(part.name, withTags(new ObjType(from.tag, part.name), from, part.tags));
@@ -168,7 +176,7 @@ function build(definition) {
 
 function takeAway({ definition }) {
   for (const part of definition.parts) db.hardpoints.delete(part.name);
-  db.text.delete('TEXT_' + definition.name);
+  db.text.delete(textIdOf(definition));
   db.removeType(definition.name);
 }
 

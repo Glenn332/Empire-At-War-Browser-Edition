@@ -201,6 +201,8 @@ const _proj = new THREE.Matrix4(),
   _v4 = new THREE.Vector4(),
   _cam = new THREE.Vector3();
 
+const UPLOAD_WAIT_MS = 10000;
+
 export class GPURenderer {
   static async open(wait = START_WAIT_MS, acceptAdapter = null) {
     let late = false;
@@ -512,15 +514,30 @@ export class GPURenderer {
         ? texture.mipmaps.reduce((sum, level) => sum + (level.data?.byteLength || 0), 0)
         : texture.image?.data?.byteLength || 0;
       if (bytes && (bytes + size > byteLimit || i - batch.completed >= 64)) {
-        await device.queue.onSubmittedWorkDone();
+        await this.uploadsDone(device);
         batch.completed = i;
         bytes = 0;
       }
       if (this.lost || this.disposed || device !== this.device) return;
       if (this.sent(texture)) bytes += size;
     }
-    if (bytes) await device.queue.onSubmittedWorkDone();
+    if (bytes) await this.uploadsDone(device);
     batch.completed = textures.length;
+  }
+
+  // The graphics card's word that it has the textures sent so far. It only paces the uploads, so a card (or browser)
+  // that never gives it does not hold them up for good; after one such wait the rest go without waiting.
+  async uploadsDone(device) {
+    if (this.uploadsUnpaced) return;
+    let timer = 0;
+    const late = new Promise(resolve => {
+      timer = setTimeout(() => resolve('late'), UPLOAD_WAIT_MS);
+    });
+    const result = await Promise.race([device.queue.onSubmittedWorkDone().catch(() => {}), device.lost, late]);
+    clearTimeout(timer);
+    if (result !== 'late') return;
+    this.uploadsUnpaced = true;
+    console.warn(`webgpu: no answer about sent textures in ${UPLOAD_WAIT_MS} ms, sending the rest without waiting`);
   }
 
   initTexture(t) {
@@ -730,6 +747,7 @@ export class GPURenderer {
         t.addEventListener('dispose', (this.onTargetDispose ||= ev => this.dropTarget(ev.target)));
       const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC;
       const tx = t.texture,
+        format = tx.type === THREE.HalfFloatType ? 'rgba16float' : 'rgba8unorm',
         levels = tx.generateMipmaps && MIP_FILTERS.has(tx.minFilter) ? Math.floor(Math.log2(Math.max(t.width, t.height))) + 1 : 1;
       // gen is unique over every target, so a bind group cached under it (pass groups key on the shadow map's gen)
       // never outlives the textures it was made with
@@ -737,17 +755,17 @@ export class GPURenderer {
         w: t.width,
         h: t.height,
         samples,
-        format: 'rgba8unorm',
+        format,
         resolve: null,
         multisampled: null,
         gen: (this.targetGen = (this.targetGen || 0) + 1),
         levels
       };
-      s.color = this.device.createTexture({ size: [t.width, t.height], format: 'rgba8unorm', mipLevelCount: levels, usage });
+      s.color = this.device.createTexture({ size: [t.width, t.height], format, mipLevelCount: levels, usage });
       if (samples > 1) {
         s.multisampled = this.device.createTexture({
           size: [t.width, t.height],
-          format: 'rgba8unorm',
+          format,
           sampleCount: samples,
           usage: GPUTextureUsage.RENDER_ATTACHMENT
         });
@@ -764,7 +782,7 @@ export class GPURenderer {
         });
         s.depthView = s.depth.createView();
       }
-      s.key = 'rt|rgba8unorm|' + (t.depthBuffer ? 'd' : '') + (samples > 1 ? '|ms' + samples : '');
+      s.key = `rt|${format}|` + (t.depthBuffer ? 'd' : '') + (samples > 1 ? '|ms' + samples : '');
       this.targets.set(t, s);
       if (t.depthTexture && s.depth)
         this.depthViews.set(t.depthTexture, { view: s.depth.createView({ aspect: 'depth-only' }), gen: s.gen });

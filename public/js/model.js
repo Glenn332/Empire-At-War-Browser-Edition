@@ -573,8 +573,13 @@ void main() {
   gl_FragColor = vec4(c * opacity, 1.0);
 }`;
 
+// The picture of an additive material that names none: black, so it adds nothing, as in the original game, where a
+// shader reads black from a texture that is not set. (At the lowest shader detail the material's colour is drawn.) Mods
+// put meshshield.fx without any picture round their planets as an atmosphere, which would be a white disc otherwise.
+export const unsetAdditiveTexture = detail => (detail > 0 ? blackTexture() : whiteTexture());
+
 function makeShieldMaterial(p, format) {
-  const tex = name => (name ? loadTexture(name) : whiteTexture());
+  const tex = name => (name ? loadTexture(name) : unsetAdditiveTexture(gfx.shader | 0));
   const defines = {};
   if (format.endsWith('C')) defines.USE_VCOLOR = 1;
   const c = p.Color || [1, 1, 1];
@@ -769,7 +774,7 @@ function makeMaterial(mat, format, teamColor, selfShadow = false) {
     uniforms: {
       ...lighting,
       ...boltLights,
-      map: { value: p.BaseTexture ? loadTexture(p.BaseTexture) : whiteTexture() },
+      map: { value: p.BaseTexture ? loadTexture(p.BaseTexture) : additive ? unsetAdditiveTexture(detail) : whiteTexture() },
       normalMap: {
         value:
           (defines.BUMP || defines.SPECGLOW || defines.REFLECT) && p.NormalTexture

@@ -5,6 +5,7 @@
 //
 // A front is 'surface' or 'space' and its result { side }, the land battle's player index of the winner. The scripts run
 // on one machine; the others get the same state from it (state, apply).
+import { ownText } from '../ownlabels.js';
 const key = text => String(text ?? '').toUpperCase();
 const FRONTS = ['surface', 'space'];
 
@@ -68,9 +69,9 @@ export class Fronts {
 
   // A front's heading on the maps, with its result for this player.
   label(title, result) {
-    if (!result) return title;
+    if (!result) return ownText(title);
     const { teams, me } = this.game;
-    return title + (teams[result.side] === teams[me] ? ' · Victory' : ' · Defeat');
+    return ownText(title) + ' · ' + (teams[result.side] === teams[me] ? ownText('Victory') : ownText('Defeat'));
   }
 
   // ---- what the battles ask ----------------------------------------------------------------------------------------

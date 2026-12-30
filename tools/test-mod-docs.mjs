@@ -206,18 +206,38 @@ same(stylesOf('Button'), keysOf('buttonClass'), 'the styles of a button');
 const hud = docs.OBJECTS.find(object => object.name === 'HUD').fields.rows.map(([code]) => code.split(' ')[0]);
 same(hud, found(source('scriptdisplay.js'), /\boptions\.([A-Z]\w+)/g), 'the options of the HUD');
 
+// ---- label files ----
+const { ownLine, readLabelFile, useOwnLabels } = await import('../public/js/ownlabels.js');
+useOwnLabels({ own: [], ofMods: readLabelFile(docs.SNIPPETS['label-file'].code) });
+assert.equal(ownLine('Hold the Centre'), 'Haltet die Mitte');
+assert.equal(ownLine('Wave 3 arrives in 20 s'), 'In 20 s kommt Welle 3');
+useOwnLabels({ own: [], ofMods: [] });
+
 // ---- fonts and the command bars of factions ----
 const page = file => readFileSync(here('../public/js/' + file), 'utf8');
 const readers = ['componenttext.js', 'dialogs.js', 'victorynotice.js', 'creditsroll.js', 'retreat.js', 'tacticalmovies.js'].map(source).join('\n');
 for (const [, text] of docs.FONT_TAGS) for (const tag of quoted(text)) if (/_/.test(tag)) assert(readers.includes(`'${tag.slice(1, -1)}'`), tag);
 assert(readers.includes("'Fonts'"));
 assert(page('fonts.js').includes('includes_credit_symbol') && docs.SNIPPETS['font-credit'].code.includes('"includes_credit_symbol": true'));
-const bars = source('hud.js') + source('galactichud.js') + source('barskins.js').replaceAll('\\', '');
-for (const [path] of docs.BAR_FILES) {
-  const [folder, file] = path.split('CommandBar/<faction>/');
-  assert(bars.includes(`sub('${folder.slice('Data/'.length, -1).toUpperCase().replace('/', '')}')`), path);
-  if (file) assert(bars.includes(`loadFactionModel(`) && bars.includes(`'${file.replace('.alo', '').toUpperCase()}'`), path);
-}
+const { parseCommandBars, componentTextures } = await import('../public/js/game/barskins.js');
+const tagOf = ([code]) => code.match(/^<(\w+)/)[1];
+const barTags = [...docs.BAR_TAGS.map(tagOf).filter(tag => tag !== 'Texture_'), ...docs.BAR_TEXTURES.map(([tag]) => tag)];
+same(barTags, [...found(source('barskins.js'), /tag: '(\w+)'/g), ...found(source('barskins.js'), /\bnode\s*\.(?:all|val)\('(\w+)'\)/g)], 'the tags of a command bar');
+const [criminals] = parseCommandBars(docs.SNIPPETS['bar-xml'].code, 'the example');
+assert.deepEqual(criminals.factions, ['HUTTS', 'BLACK_SUN', 'PYKES']);
+assert.equal(criminals.faceplateFaction, 'UNDERWORLD');
+assert.deepEqual(criminals.components.map(component => component.attrs.Name), ['b_option_t', 'b_option_g']);
+const [chiss] = parseCommandBars(docs.SNIPPETS['bar-models'].code, 'the example');
+// every file the two examples name is in the mod, and every file of the mod is used
+const barFolder = docs.SNIPPETS['bar-files'].code;
+const modFiles = found(barFolder, /([\w.]+\.\w+)$/gm);
+const listedFiles = found(docs.SNIPPETS['bar-list'].code, /<File>([^<]+)</g);
+same(listedFiles, ['bar-xml', 'bar-models'].map(name => docs.SNIPPETS[name].file), 'the listed files');
+same(
+  modFiles,
+  ['CommandBarFiles.xml', ...listedFiles, ...new Set(componentTextures(criminals.components)), ...[criminals, chiss].flatMap(bar => [...bar.models.values(), ...bar.faceplates.values(), bar.radarScan, bar.reinforcements].filter(Boolean))],
+  'the files of the example'
+);
 
 // ---- the examples ----
 const example = file => here('../public/example-mods/' + file);

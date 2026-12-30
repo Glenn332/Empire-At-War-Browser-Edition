@@ -21,6 +21,7 @@ import {
   accessPoint
 } from './boarding.js';
 import { accessDoor, buildRoom, disposeRoom, marker } from './boardingroom.js';
+import { ownText } from '../ownlabels.js';
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const exit = { x: -1.64, y: 0 };
@@ -212,7 +213,7 @@ export class BoardingParty {
     this.hit = 0.16;
     const target = this.record.targets[index];
     if (disabled(target)) {
-      this.message = this.label('Console_Destroyed', { name: target.name });
+      this.message = this.label('Console_Destroyed', { name: ownText(target.name) });
       this.messageTime = 2;
       pilot.tone('ann');
     }

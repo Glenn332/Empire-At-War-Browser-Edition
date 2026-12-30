@@ -38,7 +38,7 @@ import { loadALA, animName, AnimState } from '../ala.js';
 import { fontFamily, loadGameFonts } from '../fonts.js';
 import { fontPixels } from '../fontpolicy.js';
 import { gfx, pixelRatio, gammaOn, frameCap, FrameGate } from '../gfx.js';
-import { loadCampaignData, startingGalaxy, snapshotGalaxy, applyGalaxy, stampIds, PLANET_RADIUS, isHumanFaction, onOrbit, placeStartingForce, nameGalacticUnits } from './galaxy.js';
+import { loadCampaignData, findCampaign, missingCampaignText, MissingCampaignError, startingGalaxy, snapshotGalaxy, applyGalaxy, stampIds, PLANET_RADIUS, isHumanFaction, onOrbit, placeStartingForce, nameGalacticUnits } from './galaxy.js';
 import { CampaignEvents } from './campaignview.js';
 import { GalacticNet, orders, runCommand, galaxyHash, recordRef, fromRecordRef } from './galacticnet.js';
 import { MpBattles } from './galacticmpbattle.js';
@@ -141,6 +141,7 @@ import { releaseRenderer } from '../rendererrelease.js';
 import { plainGlobalValues, takeBattleGlobalValues } from './globalvalues.js';
 import { campaignPowers, campaignFog, campaignReinforcementsOff, replayGalaxyRewards, takeBattlePowers } from './battlepowers.js';
 import { shipOwner } from './galacticowner.js';
+import { ownLine, ownText } from '../ownlabels.js';
 
 // the planet labels on the galaxy map show income with its sign, "+12" or "-3", as in the original game
 const signedIncome = income => {
@@ -235,6 +236,8 @@ const nameTextHeight = () => Math.round(uiTextHeight() * textPixelRatio());
 
 const GOOD_NEWS = [0, 193, 91],
   BAD_NEWS = [255, 80, 60];
+
+const PLANET_UPLOAD_WAIT_MS = 20000;
 
 export class GalacticGame {
   constructor(setup, { audio, progress }) {
@@ -338,14 +341,9 @@ export class GalacticGame {
     const data = (this.data = await loadCampaignData());
     await loadBlackMarket();
     if (this.setup.net) seedSim(this.setup.seed >>> 0);
-    const want = String(this.setup.campaign || '').toUpperCase();
-    let camp =
-      data.campaigns.get(want) ||
-      [...data.campaigns.values()].find(c => c.name.toUpperCase().includes(want)) ||
-      [...data.campaigns.values()][0];
-    // the first campaign in the files can be an empty menu page, so a report has to show it was not the one asked for
-    if (want && camp && !camp.name.toUpperCase().includes(want))
-      console.warn(`Campaign ${this.setup.campaign} is not in this game data, ${camp.name} started instead`);
+    let camp = findCampaign(data, this.setup.campaign);
+    // never another campaign in its place: the first one in a mod's files can be an empty menu page
+    if (!camp && this.setup.campaign) throw new MissingCampaignError(this.setup.campaign);
     const side = db.faction(this.setup.faction);
     if (camp && side && !this.setup.net) {
       const set = camp.str('Campaign_Set').toUpperCase();
@@ -464,7 +462,7 @@ export class GalacticGame {
     await Promise.all(
       g.planets.map(async (p, i) => {
         const file = destroyedPlanetModel(p);
-        const inst = file && (await loadModel(file, { alts: p.background ? false : [0, 1, 2] }).catch(() => null));
+        const inst = file ? await loadModel(file, { alts: p.background ? false : [0, 1, 2] }).catch(() => null) : null;
         if (inst) {
           placeGalacticModel(inst.root, p);
           new GalacticModelFade(inst, p.type, p.type.bool('In_Background'));
@@ -617,7 +615,7 @@ export class GalacticGame {
     await this.scriptUI?.ready();
     // Load in parallel with the campaign scripts. Drawing early would send all
     // visible textures at once, bypassing the upload batches.
-    if (renderer.uploadTextureBatches) await planetUploads;
+    if (renderer.uploadTextureBatches) await this.waitForPlanetUploads(planetUploads);
 
     hideSplash();
     if (this.setup.restore && !this.setup.result && !this.setup.net) this.setUserPaused?.(true);
@@ -635,6 +633,7 @@ export class GalacticGame {
         setSimRandomState(random);
       await this.startNet();
     }
+    this.begun = true;
     this.last = performance.now();
     requestAnimationFrame(this.frame);
   }
@@ -653,7 +652,7 @@ export class GalacticGame {
 
   saveName() {
     const g = this.galaxy;
-    return `${db.t(g.campaign.str('Text_ID')) || g.campaign.name} - ${db.t('TEXT_CYCLES') || 'Cycle'} ${cycleNumber(g)}`;
+    return `${db.t(g.campaign.str('Text_ID')) || g.campaign.name} - ${db.t('TEXT_CYCLES') || ownText('Cycle')} ${cycleNumber(g)}`;
   }
 
   galacticSnapshot(name, { version, build }) {
@@ -687,10 +686,18 @@ export class GalacticGame {
     };
   }
 
+  // Returns false when the campaign is not in the game data: this galaxy then goes on.
   onLoadCampaign(setup) {
+    if (!setup.campaign || !findCampaign(this.data, setup.campaign)) {
+      const text = ownLine(missingCampaignText(setup.campaign || 'without a name'));
+      console.warn(text);
+      if (this.menus) this.menus.inform(text);
+      else this.message(text);
+      return false;
+    }
     if (this.setup.net) {
       this.mpLoad(setup);
-      return;
+      return true;
     }
     this.overview?.cancelDrag();
     this.unsubscribeLanguage?.();
@@ -707,17 +714,13 @@ export class GalacticGame {
     this.movies?.dispose();
     this.storyMovie?.dispose();
     stageStart({ ...setup, players: [], teamFactions: [] });
+    return true;
   }
 
   mpLoad(request) {
     const key = x => String(x || '').toUpperCase(),
       data = this.data,
-      want = key(request.campaign);
-    const camp = data.campaigns.get(want) || [...data.campaigns.values()].find(c => key(c.name).includes(want));
-    if (!camp) {
-      this.message(`The campaign ${request.campaign} is not in the game data.`);
-      return;
-    }
+      camp = findCampaign(data, request.campaign);
     const set = key(camp.str('Campaign_Set')),
       variants = [...data.campaigns.values()].filter(c => key(c.str('Campaign_Set')) === set);
     const variant = f => variants.find(c => key(c.str('Starting_Active_Player')) === key(f));
@@ -1095,7 +1098,7 @@ export class GalacticGame {
     });
   }
   message(text, options) {
-    if (this.galacticLog) this.galacticLog.message(text, options);
+    if (this.galacticLog) this.galacticLog.message(ownLine(text), options);
     else console.info('[galaxy]', text);
   }
   // What a galaxy script does with a click on its screen (galaxyscripts.js). The rest is in modshare.js.
@@ -1144,7 +1147,7 @@ export class GalacticGame {
     if (waiting !== this.pauseReader) {
       if (waiting || this.pauseReader) this.showScreenText({
         id: 'campaign-choice-wait',
-        text: waiting ? `Campaign paused while ${waiting} makes a choice.` : '',
+        text: waiting ? ownText('Campaign paused while {waiting} makes a choice.', { waiting }) : '',
         duration: -1,
         teletype: false,
         remove: !waiting
@@ -1153,7 +1156,7 @@ export class GalacticGame {
     }
     if (this.scriptPauses > 0 && !owner && (this.scriptPauseToldAt ?? -Infinity) <= now) {
       this.scriptPauseToldAt = now + 15000;
-      this.message('The campaign script has paused the galaxy.');
+      this.message(ownText('The campaign script has paused the galaxy.'));
     } else if (!(this.scriptPauses > 0)) this.scriptPauseToldAt = -Infinity;
   }
   notifyStoryGoal(request, sound = true) {
@@ -2797,7 +2800,7 @@ export class GalacticGame {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     (this.speedChanges ||= []).push(now);
     if (this.setup.net) this.setup.net.sessionSpeed = this.speed;
-    this.message(`${player?.name ? `${player.name}: ` : ''}${db.t('TEXT_GAME_SPEED_CHANGED') || 'Game speed changed'}`);
+    this.message(`${player?.name ? `${player.name}: ` : ''}${db.t('TEXT_GAME_SPEED_CHANGED') || ownText('Game speed changed')}`);
     if (pid !== this.localPid) this.audio?.play('GUI_Common_Chat_Receive');
   }
   speedLocked() {
@@ -2899,7 +2902,7 @@ export class GalacticGame {
     this.mpBattles = new MpBattles(this);
     this.speed = this.setup.net.sessionSpeed ?? 1;
     this.net = new GalacticNet(this, this.setup.net);
-    this.message('Waiting for the other players...');
+    this.message(ownText('Waiting for the other players...'));
     await this.net.ready();
     if (typeof window !== 'undefined') window.stallLog = this.net.lock.stalls;
   }
@@ -2970,14 +2973,14 @@ export class GalacticGame {
     if (faction) {
       (this.menuFactions ||= {})[pid] = faction;
       if (pid === this.localPid)
-        this.message(`${db.t(db.faction(faction)?.str('Text_ID')) || faction}: your side when the host starts the game.`);
+        this.message(ownText('{name}: your side when the host starts the game.', { name: db.t(db.faction(faction)?.str('Text_ID')) || faction }));
     } else if (this.storyPartner(pid)) {
       // A player sharing the story's side (co-op on one faction) uses its scripted buttons as the host does:
       // build filters, planet displays and the like.
       run();
     } else if (pid === this.localPid && !this.toldHostOnly) {
       this.toldHostOnly = true;
-      this.message('Only the host sets this up; the faction buttons choose your own side.');
+      this.message(ownText('Only the host sets this up; the faction buttons choose your own side.'));
     }
   }
 
@@ -4553,6 +4556,20 @@ export class GalacticGame {
     return out;
   }
 
+  // The galaxy opens without the planet textures that are not in by then: they appear when they arrive.
+  async waitForPlanetUploads(uploads) {
+    let timer = 0;
+    const late = new Promise(resolve => {
+      timer = setTimeout(() => resolve('late'), PLANET_UPLOAD_WAIT_MS);
+    });
+    const result = await Promise.race([uploads, late]);
+    clearTimeout(timer);
+    if (result !== 'late') return;
+    const batch = this.renderer?.textureBatch;
+    const step = batch ? `${batch.completed} of ${batch.total} sent to the graphics card` : 'still reading or decoding pictures';
+    console.warn(`galaxy load: planet textures not ready after ${PLANET_UPLOAD_WAIT_MS} ms (${step}), starting anyway`);
+  }
+
   // Send every planet's textures to the GPU once they are in, so their pictures leave the page's memory. A planet off
   // screen (or a view of it not shown yet) is never drawn, and would otherwise hold its file data all game.
   async uploadPlanetTextures() {
@@ -4793,7 +4810,7 @@ export class GalacticGame {
             if (done.refit && !done.done) continue;
             const sound = done.type.str('SFXEvent_Build_Complete');
             const nameOf = type => db.t(type.str('Text_ID')) || type.name;
-            const text = done.refit ? `${nameOf(done.from)} refitted as ${nameOf(done.type)}` : nameOf(done.type) + ' produced';
+            const text = done.refit ? ownText('{name} refitted as {name2}', { name: nameOf(done.from), name2: nameOf(done.type) }) : nameOf(done.type) + ' produced';
             if (done.owner === (this.localFaction ?? this.me)) {
               this.audio?.play(sound);
               this.galacticLog?.locate(done.planet, text, 'production');

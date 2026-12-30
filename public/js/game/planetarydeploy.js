@@ -1,6 +1,7 @@
 // Battlefront uses the same local factories, prices and queues as the tactical view.
 import { db } from '../gamedata.js';
 import { costOf, isUpgrade } from './land.js';
+import { ownLine, ownText } from '../ownlabels.js';
 
 function factories(world, side) {
   const sources = new Map();
@@ -40,11 +41,11 @@ export class PlanetaryDeploy {
     if (shooter.me === shooter.world.planetaryDefender) {
       this.select = document.createElement('select');
       this.select.className = 'sh-btn';
-      this.select.setAttribute('aria-label', 'Local companies');
+      this.select.setAttribute('aria-label', ownText('Local companies'));
       this.select.style.cssText = 'flex:1;min-width:0;background:#131b25';
       this.select.onchange = () => this.update();
       this.row.append(this.select);
-      this.train = this.button('Train', () => {
+      this.train = this.button(ownText('Train'), () => {
         const name = this.select.value;
         if (shooter.netClient) this.game.shooterNet.session.send(0, { k: 'sh-train', name });
         else {
@@ -54,7 +55,7 @@ export class PlanetaryDeploy {
         this.update();
       });
     }
-    this.retreat = this.button('Retreat', () => {
+    this.retreat = this.button(ownText('Retreat'), () => {
       if (shooter.netClient) this.game.shooterNet.session.send(0, { k: 'sh-retreat' });
       else this.game.retreatClicked();
     });
@@ -76,8 +77,8 @@ export class PlanetaryDeploy {
     if (!campaign || campaign.surface) return;
     const withdrawing = netClient ? this.game.shooterNet.withdrawing === me : this.game.landRetreat?.active?.player === me;
     this.retreat.disabled = !withdrawing && !campaign.canEvacuate(me);
-    this.retreat.textContent = withdrawing ? 'Cancel retreat' : 'Retreat';
-    this.retreat.title = this.retreat.disabled ? 'No evacuation route through orbit' : 'Withdraw from the ground battle';
+    this.retreat.textContent = withdrawing ? ownText('Cancel retreat') : ownText('Retreat');
+    this.retreat.title = this.retreat.disabled ? ownText('No evacuation route through orbit') : ownText('Withdraw from the ground battle');
     if (!this.select) return;
     const menu = netClient ? this.game.shooterNet.production : productionMenu(world, me);
     const options = menu?.options || [];
@@ -94,10 +95,10 @@ export class PlanetaryDeploy {
     this.train.style.display = this.select.style.display = options.length ? '' : 'none';
     const selected = options[this.select.selectedIndex];
     this.train.disabled = !selected || !!selected.why;
-    this.train.title = selected?.why || 'Train at a local factory';
+    this.train.title = ownLine(selected?.why) || ownText('Train at a local factory');
     if (menu) {
       this.shooter.sub.textContent += ' · ' + menu.credits + ' credits';
-      if (menu.queued) this.shooter.sub.textContent += ' · ' + menu.queued + ' queued · ' + menu.seconds + ' s';
+      if (menu.queued) this.shooter.sub.textContent += ' · ' + menu.queued + ownText(' queued · ') + menu.seconds + ' s';
     }
   }
 }

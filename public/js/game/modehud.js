@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { unitById } from './battleids.js';
 import { valueName } from './scriptdisplay.js';
+import { ownLine } from '../ownlabels.js';
 
 const _point = new THREE.Vector3(),
   _spot = {};
@@ -83,7 +84,8 @@ class ModeDisplay {
       level.style.backgroundColor = element.color || '';
       style.width = (element.width ?? 0.2) * 100 + '%';
     } else {
-      if (item.text !== element.text) node.textContent = item.text = element.text;
+      const text = ownLine(element.text);
+      if (item.text !== text) node.textContent = item.text = text;
       style.color = element.color || '';
       style.fontSize = element.size ? element.size + 'em' : '';
     }
@@ -94,7 +96,8 @@ class ModeDisplay {
   }
 
   fillUnitBar({ parts, words }, { text, value, parts: count, color }) {
-    if (words.textContent !== text) words.textContent = text;
+    const said = ownLine(text);
+    if (words.textContent !== said) words.textContent = said;
     while (parts.children.length > count) parts.lastChild.remove();
     while (parts.children.length < count) parts.append(document.createElement('i'));
     [...parts.children].forEach((part, index) => {

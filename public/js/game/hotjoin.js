@@ -7,6 +7,7 @@
 import { helloRefusal } from './mathcheck.js';
 import { dataFingerprint } from './datafingerprint.js';
 import { cleanName } from '../net.js';
+import { ownLine, ownText } from '../ownlabels.js';
 
 const LISTING_EVERY = 30000,
   WATCH_EVERY = 1000,
@@ -224,9 +225,8 @@ export class HotJoin {
 
 // What a player reads when the game ends under them: why they were sent away, or that the host is gone.
 export const closedText = (session, why) =>
-  session.raw?.sentAway ||
-  session.sentAway ||
-  (why === 'host left' ? 'The host has left the game.' : 'The connection to the game was lost.');
+  ownLine(session.raw?.sentAway || session.sentAway) ||
+  (why === 'host left' ? ownText('The host has left the game.') : ownText('The connection to the game was lost.'));
 
 // A player in a hot-join game leaves the game (and frees their seat) when they leave the battle; a battle put back on
 // the host's (session.relaunching) hands the watch to the battle that replaces it.
