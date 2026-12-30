@@ -1,6 +1,9 @@
 // Steers a ship a script flies (Fleet.Fly with Steer) round the hulls about it. A few times a second it looks some
 // seconds ahead along a number of ways, above and below and to both sides of its mark, and takes the one that keeps
-// clearest of the others. Between the looks it only turns, as heavy as it is, and leans into the turn.
+// clearest of the others, and over land of the ground. Between the looks it only turns, as heavy as it is, and leans into
+// the turn.
+import { leastHeight, riseOver } from './shipground.js';
+
 const TAU = Math.PI * 2;
 const LOOK_EVERY = 0.4;
 const STEPS = 10;
@@ -89,6 +92,10 @@ function costOf(world, ship, way, { hulls, span, pace, rate, highest, mark }, le
       if (gap < TOUCHES) hits = Math.min(hits, seconds);
       cost += later * (gap < TOUCHES ? COLLISION : 0.7 * (1 - (gap - TOUCHES) / (ROOM - TOUCHES)));
     }
+    if (world.ground && z - (ship.hitZ || 0) < leastHeight(world.ground, ship, { x, y, heading, pitch })) {
+      hits = Math.min(hits, seconds);
+      cost += later * COLLISION;
+    }
     if (x < world.min.x + EDGE || x > world.max.x - EDGE || y < world.min.y + EDGE || y > world.max.y - EDGE) cost += OUTSIDE * later;
     if (Math.abs(bowZ) > highest) cost += OUTSIDE * later;
   }
@@ -100,9 +107,12 @@ function look(world, ship, course, helm, pace, rate) {
     dy = course.y - ship.y,
     span = clamp(AHEAD.turns / rate, AHEAD.least, AHEAD.most),
     reach = pace * span + (ship.hitA || 0) + ROOM,
-    mark = { heading: Math.atan2(dy, dx), climb: clamp(Math.atan2(course.z - ship.z, Math.max(1, Math.hypot(dx, dy))), UP[0], UP.at(-1)) },
+    toward = Math.atan2(dy, dx),
+    // (a place in a hill is flown over)
+    height = world.ground ? Math.max(course.z, leastHeight(world.ground, ship, { x: course.x, y: course.y, heading: toward })) : course.z,
+    mark = { heading: toward, climb: clamp(Math.atan2(height - ship.z, Math.max(1, Math.hypot(dx, dy))), UP[0], UP.at(-1)) },
     hulls = hullsOf(world).filter(hull => hull.unit !== ship && Math.hypot(hull.x - ship.x, hull.y - ship.y, hull.z - ship.z) < reach + hull.long + hull.speed * span),
-    sight = { hulls, span, pace, rate, mark, highest: Math.max(Math.abs(course.z), Math.abs(ship.z), course.highest || 0) + ROOM };
+    sight = { hulls, span, pace, rate, mark, highest: Math.max(Math.abs(height), Math.abs(ship.z), course.highest || 0) + ROOM };
   let best = costOf(world, ship, mark, sight, Infinity);
   const last = helm.way,
     off = last ? STAYS * Math.hypot(wrapped(mark.heading - last.heading), mark.climb - last.climb) : 0;
@@ -153,6 +163,7 @@ export function steer(world, ship, course, dt) {
   ship.x = clamp(ship.x + Math.cos(ship.heading) * flat, world.min.x, world.max.x);
   ship.y = clamp(ship.y + Math.sin(ship.heading) * flat, world.min.y, world.max.y);
   ship.z += Math.sin(ship.pitch) * ship.speed * dt;
+  ship.z += riseOver(world, ship, ship.speed, dt);
 }
 
 // ---- a clear way to jump ----

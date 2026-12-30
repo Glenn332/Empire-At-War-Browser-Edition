@@ -86,7 +86,15 @@ export function sceneryBoxes(world, scenery) {
   return boxes;
 }
 
-const boxRow = (center, size, kind) => ({ X: center.x, Y: center.y, Z: center.z, Length: size.x, Width: size.y, Height: size.z, Kind: kind });
+const boxRow = (center, size, kind) => ({
+  X: center.x,
+  Y: center.y,
+  Z: center.z,
+  Length: size.x,
+  Width: size.y,
+  Height: size.z,
+  Kind: kind
+});
 
 // Those and the asteroid fields, without the small ones. boxes: what the page of a battle on the battle thread measured.
 function sceneryOf(world, { scenery, boxes = sceneryBoxes(world, scenery) }) {
@@ -205,7 +213,8 @@ export function fleetObject(scripts) {
       if (!unit.isSquad) {
         setStrength(unit, given.Health, given.Shield);
         setHandling(unit, given.Speed, given.Turning);
-        unit.z += asNumber(given.Height);
+        unit.flightHeight = asNumber(given.Height);
+        unit.z += unit.flightHeight;
         unit.leastHull = Math.min(1, Math.max(0, asNumber(given.Least_Hull)));
         if (given.Reach !== undefined) setReach(unit, Math.min(LONGEST_REACH, Math.max(0, asNumber(given.Reach))), given.Reach_Guns);
         if (given.Invulnerable === true) unit.invulnerable = true;

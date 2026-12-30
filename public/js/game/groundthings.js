@@ -52,7 +52,12 @@ export function isScenery(type, isMade = false) {
 const wallTypes = city => [city?.wall, ...(city?.onWalls || [])].map(name => name && db.type(name)).filter(type => type?.has('Land_Model_Name'));
 
 // The model files of all that stands on a map, to load before the ground is made. numbers: those of the ground (groundfiles.js).
-export const sceneryModels = (map, { city = null, isMade = false } = {}) => new Set([...map.objects.map(object => object.type).filter(type => isScenery(type, isMade)), ...wallTypes(city)].map(type => landModelName(type, map)).filter(Boolean));
+export const sceneryModels = (map, { city = null, isMade = false } = {}) =>
+  new Set(
+    [...map.objects.map(object => object.type).filter(type => isScenery(type, isMade)), ...wallTypes(city)]
+      .map(type => landModelName(type, map))
+      .filter(Boolean)
+  );
 
 // A sheet of moving water is a piece of a brook, which the wider ground would leave lying about.
 const isWaterSheet = data => !!data?.meshes?.length && data.meshes.every(mesh => mesh.subs?.length && mesh.subs.every(sub => /scroll/i.test(sub.material?.shader || '')));
@@ -106,7 +111,16 @@ export class GroundThings {
         data = posedModel(this.modelOf(model), look),
         name = type.name + ' ' + model;
       if (!data || (!isMade && (isWaterSheet(data) || (!keepsBuildings && !grows(name))))) continue;
-      found.push({ object, type, name, model, look, shape: isMade ? madeShape(data, name, notSolid) : drawnSolidOf(data), grows: grows(name), scale: type.num('Scale_Factor', 1) * (object.scale || 1) });
+      found.push({
+        object,
+        type,
+        name,
+        model,
+        look,
+        shape: isMade ? madeShape(data, name, notSolid) : drawnSolidOf(data),
+        grows: grows(name),
+        scale: type.num('Scale_Factor', 1) * (object.scale || 1)
+      });
     }
     return found;
   }
@@ -557,9 +571,9 @@ export class GroundThings {
 
   // ---- what craft and shots meet ----
 
-  // Raises a grid of heights to the tops of all that craft fly over: raise(x, y, reach, height).
-  raise(raise) {
-    for (const { x, y, reach, top, floor } of this.solids) if (top - floor <= this.ground.numbers.flyOver) raise(x, y, reach, top);
+  // Raises a grid of heights to the tops of all that craft fly over, or of all up to this tall: raise(x, y, reach, height).
+  raise(raise, tallest = this.ground.numbers.flyOver) {
+    for (const { x, y, reach, top, floor } of this.solids) if (top - floor <= tallest) raise(x, y, reach, top);
   }
 
   near(x, y, z, room) {

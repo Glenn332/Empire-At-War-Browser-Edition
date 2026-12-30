@@ -1,6 +1,7 @@
 // Ships a script lets run into each other: one rams another and shoves it along (Fleet.Ram), a ship without power
 // (Fleet.Cut_Power), and one that falls out of the battle (Fleet.Fall). Hulls meet where their meshes do: rays from the
 // outermost points of either hull, looked at twice a second and at every step once they are close.
+import { depthOf, leastHeight, middleOf, riseOver } from './shipground.js';
 import { hullsOf } from './shipsteering.js';
 import { simRandom } from './simrandom.js';
 
@@ -17,6 +18,8 @@ const LONGEST_RUN = 90,
 const SLEW = [0.012, 0.022]; // radians a second a shoved ship turns
 const HEEL = [0.18, 0.3]; // and how far it leans over
 const BACKS_OFF = { seconds: 4, speed: 30, change: 8 };
+const TIPS = 0.1; // radians a second its nose comes up or down on the way
+const LOW = 8; // so near the ground a ship comes to ram one
 const FALL = { faster: 4, most: 80, nose: 0.75, turn: [0.006, 0.016], roll: [0.008, 0.02], mostRoll: 0.6, clear: 250, looks: 0.5 };
 
 const clamp = (value, least, most) => Math.min(most, Math.max(least, value));
@@ -141,10 +144,37 @@ function giveUp(ram) {
   ram.state = 'Failed';
 }
 
+// How far a ship still flies until its bow is at the ship it rams.
+const leftTo = (ship, target) =>
+  Math.max(
+    0,
+    Math.hypot(target.x - ship.x, target.y - ship.y) - (ship.hitA || 0) - (ship.hitF || 0) - Math.min(target.hitA || 0, target.hitB || 0)
+  );
+
+// The way to the ship it rams. Over land a large ship does not dive at a low one into the ground.
+function wayInto({ ground }, ship, target) {
+  const way = wayFrom(ship, target);
+  if (!ground) return way;
+  const { x, y, z, hitZ } = target,
+    heading = Math.atan2(way.y, way.x),
+    left = leftTo(ship, target),
+    there = { x: ship.x + Math.cos(heading) * left, y: ship.y + Math.sin(heading) * left, heading, room: LOW };
+  return wayFrom(ship, { x, y, z: Math.max((z || 0) + (hitZ || 0), leastHeight(ground, ship, there) + (ship.hitZ || 0)) });
+}
+
+// How far a ship that rams one puts its nose down or up: over land only as far as there is room under its hull.
+function noseInto({ ground }, ship, pitch) {
+  if (!ground) return pitch;
+  const { x, y, z, heading } = ship,
+    long = (ship.hitA || 0) + Math.abs(ship.hitF || 0),
+    most = Math.asin(clamp((z - leastHeight(ground, ship, { x, y, heading, room: LOW })) / Math.max(1, long), 0, 1));
+  return clamp(pitch, -most, most);
+}
+
 function come(world, ship, course, ram, dt) {
-  const way = wayFrom(ship, ram.target);
+  const way = wayInto(world, ship, ram.target);
   ship.heading = Math.atan2(way.y, way.x);
-  ship.pitch = Math.asin(clamp(way.z, -1, 1));
+  ship.pitch = noseInto(world, ship, eased(ship.pitch || 0, Math.asin(clamp(way.z, -1, 1)), TIPS * dt));
   ship.speed = eased(ship.speed, course.speed, course.speed * dt);
   ram.gap ||= new Gap(ship, ram.target, way);
   ram.gap.turn(way);
@@ -152,6 +182,7 @@ function come(world, ship, course, ram, dt) {
     ship.x += way.x * ship.speed * dt;
     ship.y += way.y * ship.speed * dt;
     ship.z += way.z * ship.speed * dt;
+    ship.z += riseOver(world, ship, ship.speed, dt, { farthest: leftTo(ship, ram.target), pitch: 0, room: LOW });
     if (way.far < ship.speed * dt) giveUp(ram);
     return;
   }
@@ -186,10 +217,13 @@ function shove(world, ship, course, ram, dt) {
     share = clamp(since / RAMP, 0, 1),
     fade = Math.min(1, dt / STALL);
   for (const [axis, along] of [['vx', way.x], ['vy', way.y], ['vz', way.z]]) ram[axis] += (along * ram.push * share - ram[axis]) * (since < 0 ? fade : Math.min(1, dt));
-  const speed = Math.hypot(ram.vx, ram.vy, ram.vz);
+  const speed = Math.hypot(ram.vx, ram.vy, ram.vz),
+    along = Math.atan2(ram.vy, ram.vx),
+    rise = Math.max(riseOver(world, target, speed, dt, { way: along }), riseOver(world, ship, speed, dt, { way: along, room: LOW }));
   target.x += ram.vx * dt;
   target.y += ram.vy * dt;
-  target.z += ram.vz * dt;
+  // (nothing shoves them into the ground)
+  target.z += (rise > 0 ? Math.max(0, ram.vz) : ram.vz) * dt + rise;
   target.heading += ram.spin * share * dt;
   target.roll = (target.roll || 0) + (ram.heel * share - (target.roll || 0)) * Math.min(1, dt * 0.35);
   target.syncObj();
@@ -256,7 +290,7 @@ export function driftOn(ship, course, dt) {
 }
 
 // options: { from, depth, floor }. from: the ship it falls away from. It is gone so far below the lowest ship of the
-// battle, or breaks up at the height floor or over a ship in its way.
+// battle, or breaks up at the height floor or over a ship in its way. Over land it falls until its hull meets the ground.
 export function startFall(ship, { from = null, depth, floor }) {
   const away = from ? (Math.cos(ship.heading) * (from.y - ship.y) - Math.sin(ship.heading) * (from.x - ship.x) > 0 ? -1 : 1) : simRandom() < 0.5 ? -1 : 1,
     drift = ship.scriptCourse?.drift || { x: Math.cos(ship.heading) * ship.speed, y: Math.sin(ship.heading) * ship.speed, z: 0 };
@@ -291,19 +325,42 @@ export function fall(world, ship, course, dt) {
   }
 }
 
+// Whether a hull is on the ground, or on something that stands there, before it is looked at again.
+function meetsGround(ground, ship, drift, floor) {
+  const at = { x: 0, y: 0, z: 0 },
+    down = -drift.z * FALL.looks,
+    lowest = ship.z - depthOf(ship, ship.pitch, ship.roll) - down,
+    middle = middleOf(ship, ship.x, ship.y, ship.heading),
+    // (a ship whose model is not there yet has no size)
+    { hitA: long = 0, hitB: wide = 0 } = ship,
+    places = ship.coll?.T;
+  if (lowest > Math.max(floor, ground.highestUnder(middle.x, middle.y, ship.heading, long, wide))) return false;
+  if (!places) return true;
+  for (let i = 0; i < places.length; i += 3) {
+    inWorld(ship, places[i], places[i + 1], places[i + 2], at);
+    if (at.z - down < Math.max(floor, ground.surfaceAt(at.x, at.y))) return true;
+    if (ground.hit(at.x, at.y, at.z, at.x + drift.x * FALL.looks, at.y + drift.y * FALL.looks, at.z - down) >= 0) return true;
+  }
+  return false;
+}
+
 function endOfFall(world, ship, { drift, depth, floor }) {
   const long = ship.hitA || 0,
+    under = world.ground ? depthOf(ship, ship.pitch, ship.roll) : long,
     pace = Math.max(20, -drift.z);
   let lowest = Infinity;
-  if (ship.z - long - FALL.clear < floor) return 'Breaks';
+  if (world.ground ? meetsGround(world.ground, ship, drift, floor) : ship.z - long - FALL.clear < floor) return 'Breaks';
   for (const hull of hullsOf(world)) {
     if (hull.unit === ship || hull.unit.dead || hull.unit.scriptCourse?.falling || hull.unit.scriptCourse?.ram) continue;
+    // (it falls down to a building over land, which counts as ground)
+    if (world.ground && !hull.unit.isMobile) continue;
     lowest = Math.min(lowest, hull.z - hull.high);
     // one beside it or above is none it falls on
-    const above = ship.z - long - hull.z - hull.high;
+    const above = ship.z - under - hull.z - hull.high;
     if (above > FALL.clear || above < 0) continue;
     const later = above / pace;
     if (Math.hypot(ship.x + drift.x * later - hull.x, ship.y + drift.y * later - hull.y) < long + hull.long) return 'Breaks';
   }
+  if (world.ground) return null;
   return ship.z < (Number.isFinite(lowest) ? lowest : ship.z + depth) - depth - long ? 'Gone' : null;
 }
