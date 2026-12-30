@@ -120,9 +120,10 @@ fn sunlit(place: vec3f) -> f32 {
   if (alpha < 0.2) { discard; }
   let own = picture.rgb * D.bright * min(dot(v.vGround.rgb, vec3f(0.299, 0.587, 0.114)), 0.62);
   let ownShare = (0.3 + 0.55 * v.vUp) * (1.0 - 0.6 * smoothstep(700.0, 3200.0, distance(P.cameraPosition, v.vPlace)));
-  let light = P.ambient + P.fillColor * max(P.fillDir.z, 0.0) + P.fillColor2 * max(P.fillDir2.z, 0.0) + P.sunColor * max(P.sunDir.z, 0.0);
+  let deepShare = shadeShare(v.vPlace);
+  let light = mix(P.ambient, P.deepShade.rgb, deepShare) + (P.fillColor * max(P.fillDir.z, 0.0) + P.fillColor2 * max(P.fillDir2.z, 0.0)) * (1.0 - deepShare) + P.sunColor * max(P.sunDir.z, 0.0);
   let color = mix(v.vGround.rgb, own, ownShare) * (0.78 + 0.34 * v.vUp) * light * sunlit(v.vPlace) * v.vGround.a;
-  return vec4f(mix(P.fogTint, color, clearTo(v.vPlace)), alpha);
+  return vec4f(mix(hazeAt(v.vPlace), color, clearTo(v.vPlace)), alpha);
 }`
 });
 
@@ -153,7 +154,39 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(
 }
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
   let picture = textureSample(mapT, mapS, v.vUv);
-  return vec4f(mix(P.fogTint, v.vTint.rgb * picture.rgb, clearTo(v.vPlace)), v.vTint.a * picture.a * softFade(v.pos, v.vView));
+  return vec4f(mix(hazeAt(v.vPlace), v.vTint.rgb * picture.rgb, clearTo(v.vPlace)), v.vTint.a * picture.a * softFade(v.pos, v.vView));
+}`
+});
+
+const air = simple({
+  name: 'groundAir',
+  match: named('groundAir'),
+  soft: true,
+  vertex: () => [['position', 3, 0]],
+  perInstance: [
+    ['center', 4, 1],
+    ['tint', 4, 2],
+    ['way', 4, 3]
+  ],
+  code: () => `${CLEAR}
+struct VIn { @location(0) position: vec3f, @location(1) center: vec4f, @location(2) tint: vec4f, @location(3) way: vec4f }
+struct VOut { @builtin(position) pos: vec4f, @location(0) vAt: vec2f, @location(1) vTint: vec4f, @location(2) vPlace: vec3f, @location(3) vView: vec2f }
+@vertex fn vs(i: VIn) -> VOut {
+  var o: VOut;
+  o.vAt = i.position.xy; o.vTint = i.tint; o.vPlace = i.center.xyz;
+  let seen = normalize(i.center.xyz - P.cameraPosition);
+  var across = cross(i.way.xyz, seen);
+  across = normalize(select(vec3f(0.0, 0.0, 1.0), across, dot(across, across) > 1e-6));
+  let along = normalize(cross(seen, across));
+  let drawn = 1.0 + (i.way.w - 1.0) * abs(dot(along, i.way.xyz));
+  let at = P.view * vec4f(i.center.xyz + (along * i.position.x * drawn + across * i.position.y) * i.center.w, 1.0);
+  o.vView = vec2f(-at.z, i.center.w);
+  o.pos = glDepth(P.proj * at);
+  return o;
+}
+@fragment fn fs(v: VOut) -> @location(0) vec4f {
+  let soft = clamp(1.0 - dot(v.vAt, v.vAt), 0.0, 1.0); let rag = 0.8 + 0.2 * sin(v.vAt.x * 5.0 + v.vPlace.x) * sin(v.vAt.y * 4.0 + v.vPlace.y);
+  return vec4f(mix(hazeAt(v.vPlace), v.vTint.rgb, clearTo(v.vPlace)), v.vTint.a * soft * soft * rag * softFade(v.pos, v.vView));
 }`
 });
 
@@ -222,4 +255,4 @@ fn ring(blow: vec4f, way: vec3f) -> f32 {
 }`
 });
 
-families.push(waterBed, waterTop, grass, puff, blot, dome);
+families.push(waterBed, waterTop, grass, puff, air, blot, dome);

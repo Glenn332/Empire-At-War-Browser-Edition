@@ -37,6 +37,7 @@ export const GROUND_NUMBERS = {
   mostThings: 13000,
   flyOver: 240, // craft fly over things up to this tall, and round taller ones
   keepsBuildings: true, // whether what is built on the map stays
+  craftFall: false, // whether craft shot down fall to the ground (groundfalls.js)
   city: null // how a city goes on past its map (groundcity.js), or null: the land beyond it is open country
 };
 

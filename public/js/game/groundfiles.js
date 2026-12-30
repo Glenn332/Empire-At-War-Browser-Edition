@@ -42,6 +42,7 @@ function readNumbers({ attrs }) {
     if (Number.isFinite(value)) numbers[name] = Math.min(most, Math.max(least, value));
   }
   if (attrs.Buildings !== undefined) numbers.keepsBuildings = !isNo(attrs.Buildings);
+  if (attrs.Falling_Craft !== undefined) numbers.craftFall = !isNo(attrs.Falling_Craft);
   return numbers;
 }
 

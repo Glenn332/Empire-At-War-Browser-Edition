@@ -3,6 +3,7 @@ import { lighting, gameEffectMaterial } from '../model.js';
 import { loadDDS, loadTexture, textureFound } from '../dds.js';
 import { buildMips, dxt3To5, encodeDXT, halved, mipsFit } from '../ddsmips.js';
 import { gfx } from '../gfx.js';
+import { DEPTHS_GLSL } from './grounddepths.js';
 import { loadModEffect, loadGameEffect, alphaBlendedEffect, CHANGING_VALUES } from '../d3d9/material.js';
 
 export const CELL = 20;
@@ -26,6 +27,7 @@ const FRAG = `
   uniform sampler2D fog, clouds; uniform float side, detail; uniform vec3 cloudAt;
   uniform vec4 glowAt[8], glowTint[8], occAt[16];
   uniform vec3 sunDir, sunColor, fillDir, fillColor, fillDir2, fillColor2, ambient, fogTint; uniform vec2 fogRange;
+  ${DEPTHS_GLSL}
   uniform highp sampler2DShadow shadowMap; uniform mat4 shadowMatrix; uniform float shadowOn, shadowTexel;
   float sunlit(vec3 wp) {
     if (shadowOn < 0.5) return 1.0;
@@ -65,7 +67,8 @@ const FRAG = `
     n = normalize(vNormal); toEye = normalize(cameraPosition - vWorld);
     dPx = dFdx(vWorld); dPy = dFdy(vWorld);
     nearK = detail * (1.0 - smoothstep(25.0, 260.0, distance(cameraPosition, vWorld)));
-    soft = ambient + fillColor * max(dot(n, fillDir), 0.0) + fillColor2 * max(dot(n, fillDir2), 0.0);
+    float deepShare = shadeShare(vWorld);
+    soft = mix(ambient, deepShade.rgb, deepShare) + (fillColor * max(dot(n, fillDir), 0.0) + fillColor2 * max(dot(n, fillDir2), 0.0)) * (1.0 - deepShare);
     vec3 c;
     if (vLayers.x == vLayers.y && vLayers.x == vLayers.z && vLayers.x == vLayers.w) c = layer(vLayers.x);
     else {
@@ -97,7 +100,7 @@ const FRAG = `
     c = c * occ + glow * (vec3(0.35) + c);
     float seen = texture(fog, vWorld.xy / side).r;
     float clear = fogRange.y > 0.0 ? clamp((fogRange.y - distance(cameraPosition, vWorld)) / max(1.0, fogRange.y - fogRange.x), 0.0, 1.0) : 1.0;
-    outColor = vec4(mix(fogTint, c * vShade * mix(0.3, 1.0, seen), clear), 1.0);
+    outColor = vec4(mix(hazeAt(vWorld), c * vShade * mix(0.3, 1.0, seen), clear), 1.0);
   }`;
 
 function texturePlanes(L) {
@@ -716,6 +719,9 @@ export async function groundMaterial(t, used, fog, side) {
       ambient: lighting.ambient,
       fogTint: lighting.fogTint,
       fogRange: lighting.fogRange,
+      depths: lighting.depths,
+      deepHaze: lighting.deepHaze,
+      deepShade: lighting.deepShade,
       shadowMap: lighting.shadowMap,
       shadowMatrix: lighting.shadowMatrix,
       shadowOn: lighting.shadowOn,

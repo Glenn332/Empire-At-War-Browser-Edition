@@ -4,29 +4,35 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { BoxGeometry, BufferAttribute, BufferGeometry, Mesh, MeshBasicMaterial, Group, OrthographicCamera, PerspectiveCamera, Scene, Texture, Vector3 } from 'three';
+import { isOnGround } from '../public/js/game/groundhits.js';
+import { World } from '../public/js/game/sim.js';
 import { FlightGround } from '../public/js/game/flightground.js';
+import { GroundAir } from '../public/js/game/groundair.js';
 import { GroundCamera } from '../public/js/game/groundcamera.js';
 import { GroundDust, groundKind } from '../public/js/game/grounddust.js';
+import { FALL, fallOn, GroundFalls } from '../public/js/game/groundfalls.js';
 import { chancesFrom, findPlaces, isLevel } from '../public/js/game/groundfight.js';
-import { daylightAround } from '../public/js/game/groundlight.js';
+import { daylightAround, GroundSky } from '../public/js/game/groundlight.js';
+import { readDepths, setDepths } from '../public/js/game/grounddepths.js';
 import { readGroundLook } from '../public/js/game/groundlook.js';
-import { blotMaterial, domeMaterial, grassMaterial, puffMaterial, waterMaterials } from '../public/js/game/groundmaterials.js';
+import { airMaterial, blotMaterial, domeMaterial, grassMaterial, puffMaterial, waterMaterials } from '../public/js/game/groundmaterials.js';
 import { largestPieces, seenFrom, simplerIndex } from '../public/js/game/groundprops.js';
 import { GroundShadows } from '../public/js/game/groundshadows.js';
 import { weatherAt } from '../public/js/game/groundtimes.js';
 import { waterPieces } from '../public/js/game/groundwater.js';
 import { skyMaterial } from '../public/js/game/terrain.js';
+import { lighting } from '../public/js/model.js';
 import { families } from '../public/js/gpu/programs.js';
 import { parseXML } from '../public/js/xml.js';
 
 const SIZE = 101,
   close = (one, other, room = 1e-3) => assert(Math.abs(one - other) <= room, `${one} is ${other}`);
 
-function landOf(heightAt, water = null) {
+function landOf(heightAt, water = null, numbers = {}) {
   const heights = new Float32Array(SIZE * SIZE),
     side = (SIZE - 1) * 20;
   for (let row = 0; row < SIZE; row++) for (let column = 0; column < SIZE; column++) heights[row * SIZE + column] = heightAt(column * 20, row * 20);
-  return new FlightGround({ objects: [], playMin: [0, 0], playMax: [side, side], terrain: { size: SIZE, heights, layerIndex: new Uint8Array(SIZE * SIZE), layers: [{ texture: 'w_grass00.tga' }], water } });
+  return new FlightGround({ objects: [], playMin: [0, 0], playMax: [side, side], terrain: { size: SIZE, heights, layerIndex: new Uint8Array(SIZE * SIZE), layers: [{ texture: 'w_grass00.tga' }], water } }, numbers);
 }
 
 // ---- the file of a mod ----
@@ -40,6 +46,54 @@ assert.deepEqual(read.lowFlight, { Snow: { event: 'Howl', volume: 0.5 } });
 assert.deepEqual([read.shieldUnit, read.shieldColor], ['Dome', [1, 0, 0]]);
 assert.deepEqual(readGroundLook(parseXML('<Ground_Look Haze="9000, 700"/>').child('Ground_Look')).haze, plain.haze, 'haze that ends before it begins is left out');
 
+assert.equal(plain.air, null);
+assert.deepEqual(readGroundLook(parseXML('<Ground_Look><Air Haze="0.5" Streaks="90"/></Ground_Look>').child('Ground_Look')).air, { haze: 0.5, streaks: 4 });
+
+// ---- haze and shade by height ----
+{
+  const depthsOf = text => readGroundLook(parseXML(`<Ground_Look>${text}</Ground_Look>`).child('Ground_Look')).depths,
+    said = [],
+    deep = depthsOf('<Depths From="0" To="-600" Haze="0.05 0.14 0.16" Shade="0.1 0.22 0.25"/>');
+  assert.equal(plain.depths, null);
+  assert.deepEqual(deep, { from: 0, to: -600, haze: [0.05, 0.14, 0.16], shade: [0.1, 0.22, 0.25] });
+  assert.equal(depthsOf('<Depths From="0" To="-600" Haze="1 1 1"/>').shade, null, 'one of the two is enough');
+  for (const wrong of ['From="-600" To="0" Haze="1 1 1"', 'From="0" To="-600"', 'To="-600" Haze="1 1 1"', 'From="0" To="-600" Haze="blue"'])
+    assert.equal(readDepths(parseXML(`<Depths ${wrong}/>`).child('Depths'), text => said.push(text)), null, wrong);
+  assert.equal(said.length, 4);
+  setDepths(lighting, deep);
+  const { x: from, y: share } = lighting.depths.value;
+  assert.deepEqual([50, 0, -300, -600, -900].map(z => Math.min(1, Math.max(0, (from - z) * share))), [0, 0, 0.5, 1, 1]);
+  assert.deepEqual([lighting.deepHaze.value.w, lighting.deepShade.value.w], [1, 1]);
+  setDepths(lighting, null);
+  assert.deepEqual([lighting.depths.value.y, lighting.deepHaze.value.w, lighting.deepShade.value.w], [0, 0, 0], 'as before without it');
+}
+
+// ---- the air ----
+{
+  const land = landOf(() => 0),
+    air = new GroundAir(land, { haze: 1, streaks: 1 }, [1, 1, 1]),
+    craft = { speed: 200, maxSpeed: 200, heading: 0, pitch: 0 },
+    eye = { x: 0, y: 0, z: 600 },
+    centers = () => Array.from({ length: air.count }, (_, i) => [...air.attributes[0].array.slice(i * 4, i * 4 + 4)]);
+  air.step(craft, false, eye);
+  const before = centers();
+  assert(before.length > 20);
+  for (const [x, y, z] of before) assert(x / Math.hypot(x, y, z - 600) < 0.99, 'nothing lies over the way ahead');
+  const slow = air.count;
+  air.step(craft, false, { ...eye, x: 5 });
+  const kept = centers().filter(([x, y]) => before.some(one => Math.abs(one[0] - x) < 0.01 && Math.abs(one[1] - y) < 0.01));
+  assert(kept.length > air.count * 0.8, 'it stands still while the craft moves');
+  air.step({ ...craft, speed: 20 }, false, eye);
+  assert(air.count < slow, 'no streaks for a slow craft');
+  air.step(craft, true, { ...eye, z: 1 });
+  for (const [x, y, z] of centers()) assert(z - land.surfaceAt(x, y) > 26, 'none down where the dust is');
+  for (const none of [null, { ...craft, dead: true }]) {
+    air.step(none, false, eye);
+    assert(!air.root.visible && !air.count);
+  }
+  air.dispose();
+}
+
 // ---- light and weather ----
 for (const value of daylightAround({ ambient: [0.1, 0.1, 0.1], fog: { color: [0.5, 0.6, 0.9] } }, 0.56)) assert(value > 0.3 && value <= 0.56);
 assert.deepEqual(daylightAround({ ambient: [0.9, 0.9, 0.9] }, 0.56), [0.9, 0.9, 0.9], 'a bright map stays as it is');
@@ -49,8 +103,89 @@ close(weatherAt(phases, 12).level, 0.5);
 assert.deepEqual([weatherAt(phases, 20).name, weatherAt(phases, 20).level, weatherAt(phases, 20).fog], ['rain', 1, 0.5]);
 assert.deepEqual(weatherAt(phases, 5), weatherAt(phases, 5 + 36), 'round and round');
 
-// (a sky is only covered by weather that asks for it)
-assert.equal(skyMaterial({}).uniforms.cover.value.w, 0);
+// ---- the sky ----
+// What a grey place of the sky's picture comes out as, by the sum both languages of the shader do.
+{
+  assert(skyMaterial({}).fragmentShader.includes('col = mix(col, cover.rgb * ('), 'the sum below is the shader\'s');
+  const grey = 0.5,
+    shown = material => {
+      const { x, w } = material.uniforms.cover.value;
+      return grey * (1 - w) + x * 0.78 * w;
+    },
+    over = cover => {
+      const sky = new GroundSky({}),
+        dome = new Mesh(new BoxGeometry(), new MeshBasicMaterial());
+      sky.dress({ meshByName: new Map([['DOME', dome]]) }, { meshes: [{ name: 'Dome', subs: [{ material: { shader: 'Skydome.fx', params: {} } }] }] }, cover);
+      return shown(dome.material);
+    };
+  close(shown(skyMaterial({})), grey); // (a plain battle on land)
+  close(over(null), grey); // clear weather
+  close(over([0.42, 0.47, 0.52]), 0.42 * 0.78); // rain
+}
+
+// ---- a craft shot down ----
+{
+  const slope = landOf(x => (x > 1200 ? 400 : 0)),
+    holder = new Group(),
+    puffs = [],
+    fire = [],
+    falls = new GroundFalls(slope, { sprites: { add: (...one) => fire.push(one) }, dust: { smoke: (...one) => puffs.push(one) } }),
+    fallFrom = (x, y, z, way) => {
+      holder.position.set(x, y, z);
+      const pose = { heading: 0, pitch: 0, roll: 0 },
+        fall = falls.begin(holder, pose, way, 30);
+      let seconds = 0;
+      while (seconds < FALL.seconds) {
+        seconds += 1 / 30;
+        if (!fall.step(1 / 30)) return { pose, seconds };
+        falls.step(1 / 30, { x, y, z });
+      }
+      fall.end();
+      return { pose, seconds };
+    },
+    down = fallFrom(-600, 0, 500, { x: 120, y: 0, z: 0 });
+  close(holder.position.z, slope.surfaceAt(holder.position.x, holder.position.y), 0.5);
+  assert(holder.position.x > -500 && down.pose.pitch < -0.4 && down.pose.roll !== 0, 'it keeps its way, its nose drops and it rolls over');
+  assert(puffs.length > 20 && fire.length > 100 && !falls.falling.size, 'it burns until it is down');
+  const place = { x: 0, y: 0, z: 200 };
+  assert(fallOn(slope, place, { x: 0, y: 0, z: -9000 }, 0.1), 'a fast one does not fall through');
+  close(place.z, 0, 0.5);
+  const before = fire.length;
+  falls.begin(holder, { heading: 0, pitch: 0, roll: 0 }, { x: 0, y: 0, z: 0 }, 30).end();
+  falls.step(1, { x: 0, y: 0, z: 0 });
+  assert.equal(fire.length, before);
+}
+
+// ---- and one that dies on the ground ----
+{
+  const slope = landOf(x => (x > 1200 ? 400 : 0)),
+    falling = landOf(() => 0, null, { craftFall: true }),
+    craftAt = (x, y, z, more) => ({ x, y, z, heading: 0, hitRadius: 12, ...more });
+  assert(isOnGround(slope, craftAt(-600, 0, 4)) && isOnGround(slope, craftAt(-600, 0, -5)), 'on it, or in it');
+  assert(!isOnGround(slope, craftAt(-600, 0, 60)), 'not over it');
+  let edge = -600;
+  while (slope.surfaceAt(edge, 0) < 200) edge++;
+  const x = edge - 18;
+  assert(!isOnGround(slope, craftAt(x, 0, 200, { l1x: x, l1y: 20, l1z: 200 })), 'along a wall');
+  assert(isOnGround(slope, craftAt(x, 0, 200, { l1x: x - 10, l1y: 0, l1z: 200 })), 'into it');
+
+  const type = { bool: name => name === 'Spin_Away_On_Death', num: name => (name === 'Spin_Away_On_Death_Chance' ? 1 : 0), str: () => '', list: () => [] },
+    dies = (ground, z) => {
+      const falls = [],
+        killed = [],
+        nothing = () => {},
+        world = Object.assign(Object.create(World.prototype), {
+          ground, time: 0, fx: { explosion: nothing, deathClone: (unit, name, spins) => falls.push(spins) }, audio: { play: nothing, playFrom: nothing }, mapGone: new Set(),
+          viewerSees: () => true, cloneType: () => type, removeUnit: unit => (unit.dead = true), respawnLater: nothing, collectBounty: nothing, recountPop: nothing, onEvent: (name, { killer }) => name === 'killed' && killed.push(killer)
+        }),
+        killer = { id: 1, stats: { killed: 0 } };
+      world.kill(craftAt(-600, 0, z, { type, hardpoints: [], visualRadius: 10, l1x: -606, l1y: 0, l1z: z }), killer);
+      assert(killed.length === 1 && killer.stats.killed === 1);
+      return falls[0];
+    };
+  assert.deepEqual([dies(falling, 300), dies(falling, 4)], [true, false], 'with Falling_Craft it breaks up where it lies');
+  assert.deepEqual([dies(slope, 4), dies(null, 4)], [true, true], 'without it, and in space, as ever');
+}
 
 // ---- water ----
 const lake = landOf((x, y) => Math.hypot(x - 1000, y - 1000) / 10 - 40, { mode: 1, on: true, level: 0 }),
@@ -150,7 +285,7 @@ await import('../public/js/gpu/programs-ground.js');
 const added = families.slice(known),
   texture = new Texture(),
   { bed, top } = waterMaterials({ glass: texture, bump: texture, own: texture });
-for (const material of [bed, top, grassMaterial(texture, 1), puffMaterial(texture), blotMaterial(texture), domeMaterial({ map: texture, bend: texture })]) {
+for (const material of [bed, top, grassMaterial(texture, 1), puffMaterial(texture), airMaterial(), blotMaterial(texture), domeMaterial({ map: texture, bend: texture })]) {
   const matching = added.filter(family => family.match(material));
   assert.deepEqual(matching.map(family => family.name), [material.name]);
 }

@@ -3,42 +3,90 @@
 //
 //   <Ground_Look Haze="2500, 19000" Sun="1.3" Dimmest="0.56" Water_Setting="Detailed_Water">
 //     <Low_Flight Over="Dust" Event="..." Volume="0.75" />    a sound of flying low over: Dust, Snow, Water
+//     <Air Haze="1" Streaks="1" />                         haze and streaks that a pilot flies through (groundair.js)
+//     <Depths From="0" To="-600" Haze="0.05 0.14 0.16" />  another haze and shade further down (grounddepths.js)
 //     <Shield Unit="..." Color="0, 0.62, 1" />                the building whose shield a dome looks like
 //   </Ground_Look>
+//
+// A <Ground_Look> with `Lands` counts for those kinds of land, and one in a <Ground> for that map alone. What it does not
+// say is as in the one before it.
 import { fetchText } from '../vfs.js';
 import { parseXML } from '../xml.js';
-import { file, number } from './effectrows.js';
+import { colorOf, file, hazeOf, isYes, number, words } from './effectrows.js';
+import { readDepths } from './grounddepths.js';
 
 export const LOW_FLIGHT_OVER = ['Dust', 'Snow', 'Water'];
-const PLAIN = { haze: [2500, 19000], sun: 1.3, dimmest: 0.56, waterSetting: '', lowFlight: {}, shieldUnit: '', shieldColor: [0, 0.62, 1] };
-
-const numbers = (text, count) => {
-  const list = (text || '').split(/[\s,]+/).filter(Boolean).map(Number);
-  return list.length === count && list.every(value => value >= 0) ? list : null;
+const MOST_AIR = 4; // times the usual thickness
+const BRIGHTEST = 6; // sun of a map, and colour of a shield
+const PLAIN = {
+  haze: [2500, 19000],
+  sun: 1.3,
+  dimmest: 0.56,
+  waterSetting: '',
+  lowFlight: {},
+  air: null,
+  depths: null,
+  shieldUnit: '',
+  shieldColor: [0, 0.62, 1]
 };
 
 export function readGroundLook(node) {
   const look = { ...PLAIN, lowFlight: {} };
   if (!node) return look;
-  const haze = numbers(node.attrs.Haze, 2);
-  if (haze && haze[1] > haze[0]) look.haze = haze;
-  look.sun = number(node, 'Sun', PLAIN.sun);
-  look.dimmest = number(node, 'Dimmest', PLAIN.dimmest);
+  look.haze = hazeOf(node.attrs.Haze) || PLAIN.haze;
+  look.sun = Math.min(BRIGHTEST, number(node, 'Sun', PLAIN.sun));
+  look.dimmest = Math.min(1, number(node, 'Dimmest', PLAIN.dimmest));
   look.waterSetting = file(node, 'Water_Setting');
   for (const row of node.all('Low_Flight')) {
     const over = LOW_FLIGHT_OVER.find(kind => kind.toLowerCase() === file(row, 'Over').toLowerCase());
-    if (over && file(row, 'Event')) look.lowFlight[over] = { event: file(row, 'Event'), volume: number(row, 'Volume', 0.75) };
+    if (over && file(row, 'Event')) look.lowFlight[over] = { event: file(row, 'Event'), volume: Math.min(1, number(row, 'Volume', 0.75)) };
   }
+  const air = node.child('Air');
+  if (air) look.air = { haze: Math.min(MOST_AIR, number(air, 'Haze', 1)), streaks: Math.min(MOST_AIR, number(air, 'Streaks', 1)) };
+  look.depths = readDepths(node.child('Depths'));
   const shield = node.child('Shield');
   if (shield) {
     look.shieldUnit = file(shield, 'Unit');
-    look.shieldColor = numbers(shield.attrs.Color, 3) || PLAIN.shieldColor;
+    look.shieldColor = colorOf(shield.attrs.Color, BRIGHTEST) || PLAIN.shieldColor;
   }
   return look;
 }
 
-// The look in a file of Data/XML/Grounds.
-export async function loadGroundLook(name) {
+const bare = map =>
+  (map || '')
+    .trim()
+    .toUpperCase()
+    .replace(/^.*[\\/]/, '')
+    .replace(/\.TED$/, '');
+
+// The rows of a file that count for a map of this kind of land, from the widest to its own.
+function rowsFor(grounds, map, land) {
+  const landsOf = row => words(row.attrs.Lands),
+    rows = grounds.all('Ground_Look'),
+    own = grounds.all('Ground').find(ground => bare(ground.attrs.Map) === bare(map));
+  return [
+    rows.find(row => !landsOf(row).length),
+    rows.find(row => landsOf(row).includes((land || '').toUpperCase())),
+    map && own?.child('Ground_Look')
+  ].filter(Boolean);
+}
+
+// The look a file has for one map: map is its file, land its kind of land.
+export function groundLookFor(grounds, { map = '', land = '' } = {}) {
+  let rows = grounds ? rowsFor(grounds, map, land) : [];
+  const alone = rows.findLastIndex(row => isYes(row.attrs.Alone));
+  if (alone > 0) rows = rows.slice(alone);
+  if (rows.length < 2) return readGroundLook(rows[0]);
+  const nearest = [...rows].reverse();
+  return readGroundLook({
+    attrs: Object.assign({}, ...rows.map(row => row.attrs)),
+    child: tag => nearest.map(row => row.child(tag)).find(Boolean),
+    all: tag => rows.flatMap(row => row.all(tag))
+  });
+}
+
+// The look in a file of Data/XML/Grounds, for a map.
+export async function loadGroundLook(name, place) {
   const text = await fetchText(`DATA/XML/GROUNDS/${name.toUpperCase()}.XML`).catch(() => null);
-  return readGroundLook(text ? parseXML(text).child('Grounds')?.child('Ground_Look') : null);
+  return groundLookFor(text && parseXML(text).child('Grounds'), place);
 }

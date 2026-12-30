@@ -4,6 +4,7 @@
 // material's values), rather than our look-alike of the original shader of that name.
 import { fetchBinary, fetchBaseFile } from '../vfs.js';
 import { decodeShader, fourcc } from './shadercode.js';
+import { DEPTHS_GLSL } from '../game/grounddepths.js';
 import {
   ParameterShape,
   ParameterType,
@@ -869,6 +870,33 @@ function sampleWgsl(slot, coordinates, mode, extra, kind, stage) {
   }
 }
 
+// The light all round in a register of a vertex shader, further down (game/grounddepths.js): the softer lights go and the
+// shade there takes the place of the light all round, which is in the last place of each colour's matrix.
+// SPH_LIGHT_ALL has the sun in it as well, so there only the light all round changes.
+const DEEPER = {
+  SPH_LIGHT_FILL: (held, at, vec4, shade) =>
+    at % 4 === 3
+      ? `(${held} * (1.0 - sw_deep) + ${vec4}(0.0, 0.0, 0.0, ${shade}.${'rgb'[at >> 2]} * sw_deep))`
+      : `(${held} * (1.0 - sw_deep))`,
+  SPH_LIGHT_ALL: (held, at, vec4, shade, around) =>
+    at % 4 === 3 ? `(${held} + ${vec4}(0.0, 0.0, 0.0, (${shade}.${'rgb'[at >> 2]} - ${around}.${'rgb'[at >> 2]}) * sw_deep))` : held,
+  GLOBAL_AMBIENT: (held, at, vec4, shade) => `mix(${held}, ${vec4}(${shade}.rgb, 1.0), sw_deep)`
+};
+function deeperLight(plan, register, held, wgsl) {
+  const entry = plan.cpu.find(
+    ({ semantic, constant }) => DEEPER[semantic] && register >= constant.index && register < constant.index + constant.count
+  );
+  return entry
+    ? DEEPER[entry.semantic](
+        held,
+        register - entry.constant.index,
+        wgsl ? 'vec4f' : 'vec4',
+        wgsl ? 'P.deepShade' : 'deepShade',
+        wgsl ? 'P.ambient' : 'ambient'
+      )
+    : null;
+}
+
 // The register a shader reads, where it is not in its own constant array: a per-draw value, an output of its
 // in-shader constant program, or a row of the bone palette.
 function registerSource(plan, perDraw, programOutputs, wgsl) {
@@ -885,6 +913,7 @@ function translationOptions(plan, language, source, slotOf, varyingsRead) {
   return {
     language,
     constant: source,
+    changed: plan.stage === 'vertex' ? (n, held) => deeperLight(plan, n, held, wgsl) : null,
     constantArray: wgsl ? (plan.stage === 'vertex' ? 'B.vc' : 'B.pc') : plan.stage === 'vertex' ? 'sw_vc' : 'sw_pc',
     relativeConstant: plan.stage === 'vertex' ? 'sw_vcr' : 'sw_pcr',
     vertexInput: (usage, index) => (wgsl ? vertexInputWgsl : vertexInputGlsl)(usage, index, plan.texcoordScale || 1),
@@ -1059,7 +1088,6 @@ function finishPixel(compiled, wgsl) {
   const lines = [];
   const vec4 = wgsl ? 'vec4f' : 'vec4',
     U = wgsl ? 'D.' : '',
-    fogTint = wgsl ? 'P.fogTint' : 'fogTint',
     worldPos = wgsl ? 'v.worldPos' : 'sw_in_worldPos',
     fragCoord = wgsl ? 'v.pos.xy' : 'gl_FragCoord.xy';
   const output = compiled.pixel.fixed ? 'current' : compiled.pixel.program.major === 1 ? 'r0' : 'oC0';
@@ -1086,7 +1114,7 @@ function finishPixel(compiled, wgsl) {
   if (compiled.lit) lines.push(...sceneLightLines(wgsl));
   lines.push(
     `sw_color = ${vec4}(tinted(tinted(sw_color.rgb, ${tint}), ${instanceTint}), sw_color.a);`,
-    `sw_color = ${vec4}(mix(${fogTint}, sw_color.rgb, haze(${worldPos})), sw_color.a);`
+    `sw_color = ${vec4}(mix(hazeAt(${worldPos}), sw_color.rgb, haze(${worldPos})), sw_color.a);`
   );
   // (custom blends take the shader's colour as it is; alpha blends fade by their alpha, opaque ones by ours)
   const alpha = kind === 'custom' ? 'sw_color.a' : kind === 'alpha' ? `sw_color.a * ${fade}` : fade;
@@ -1152,6 +1180,7 @@ uniform vec4 tint, lightScale;
 uniform float opacity, glow, ghost, dissolve;
 uniform vec3 fogTint;
 uniform vec2 fogRange;
+${DEPTHS_GLSL}
 uniform highp sampler2DShadow shadowMap;
 uniform mat4 shadowMatrix;
 uniform float shadowOn, shadowTexel;
@@ -1236,8 +1265,8 @@ fn sw_palette(n: i32) -> vec4f {
 
 // A particle as the quad the game hands its particle effects: at its centre (carried along by its system's frame when
 // it has a slot), facing the camera, turned by its spin or stretched along its motion on screen, with a colour and one
-// texture coordinate and no normal. The same layout as our own particle batch's shader, in world space for the effect
-// to project.
+// texture coordinate and no normal. The same layout as in the shader of particles.js, in world space for the effect to
+// project.
 const PARTICLE_GLSL = `
 attribute vec4 center, particleTint, cell, dir;
 attribute float slot;
@@ -1354,6 +1383,8 @@ attribute vec4 instanceTint;
 uniform vec4 sw_vc[${vertexCount}];
 uniform vec4 tint, lightScale;
 uniform vec3 sunDir, fillDir, fillDir2;
+uniform vec3 fogTint, ambient;
+${DEPTHS_GLSL}
 ${textures}
 ${varyingDeclarations(read, handed)}
 ${HELPERS.glsl}
@@ -1380,6 +1411,7 @@ void main() {${compiled.particles ? PARTICLE_INPUTS_GLSL : ''}
   vec4 sw_normal = vec4(normal, 1.0), sw_blendIndex = vec4(0.0), sw_blendWeight = vec4(1.0, 0.0, 0.0, 0.0);
 #endif
   ${palette ? 'sw_worldBase = sw_world;' : ''}
+  float sw_deep = shadeShare((sw_world * vec4(position, 1.0)).xyz);
   vec4 sw_lightScale = objectTint(tint) * objectTint(sw_instanceTint) * lightScale;
   ${vs.perDraw.lines.join('\n  ')}
   ${vs.program ? vs.program.lines.join('\n  ') : ''}
@@ -1540,6 +1572,7 @@ struct VOut {
   let sw_blendIndex = ${palette ? 'i.skinIndex' : 'vec4f(0.0)'};
   let sw_blendWeight = ${palette ? 'i.skinWeight' : 'vec4f(1.0, 0.0, 0.0, 0.0)'};
   ${palette ? `sw_worldBase = sw_world;\n  sw_boneInstance = ${instanced ? 'i.ii' : '0u'};` : ''}
+  let sw_deep = shadeShare((sw_world * vec4f(i.position, 1.0)).xyz);
   let sw_lightScale = objectTint(D.tint) * objectTint(sw_instanceTint) * B.lightScale;
   ${vs.perDraw.lines.join('\n  ')}
   ${vs.program ? vs.program.lines.join('\n  ') : ''}

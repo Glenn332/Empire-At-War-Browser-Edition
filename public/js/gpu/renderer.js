@@ -1229,6 +1229,12 @@ export class GPURenderer {
     v3(88, L.sunSpecular.value);
     if (L.shadowTint) v3(220, L.shadowTint.value);
     else f[o + 220] = f[o + 221] = f[o + 222] = -1;
+    f.fill(0, o + 224, o + 236);
+    if (L.depths) {
+      L.depths.value.toArray(f, o + 224);
+      L.deepHaze.value.toArray(f, o + 228);
+      L.deepShade.value.toArray(f, o + 232);
+    }
     const B = env.bolts,
       bn = B && L === this.lighting ? B.boltN.value : 0;
     f[o + 91] = bn;

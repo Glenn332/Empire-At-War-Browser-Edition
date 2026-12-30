@@ -1591,6 +1591,7 @@ export class Renderer {
         size
       };
       u.wreck = { x: u.x, y: u.y, gone: false };
+      // (over land it falls: groundfalls.js)
     }
     this.clones.push({ holder, inst, state, proxies, age: 0, limit, path, wreck: u.wreck || null, end: end ? this.particleOf(end) : '', size: size || 40 });
     if (this.gloryCamera && type.str('Glory_Cinematics')) this.gloryCamera.begin(type, holder);
@@ -2022,7 +2023,7 @@ export class Renderer {
     for (const c of this.clones) {
       c.age += dt;
       if (c.state) c.state.step(dt);
-      const flying = !c.path || this.spinStep(c, dt);
+      const flying = !c.path || (c.path.fall ? c.path.fall.step(dt) : this.spinStep(c, dt));
       if (c.wreck) {
         c.wreck.x = c.holder.position.x;
         c.wreck.y = c.holder.position.y;
@@ -2064,6 +2065,7 @@ export class Renderer {
       }
       if (!flying || c.age > c.limit) {
         const h = c.holder.position;
+        c.path?.fall?.end();
         if (c.path) this.explosion(h.x, h.y, h.z, c.path.size, false, c.path.boom);
         if (c.end) this.explosion(h.x, h.y, h.z, c.size, false, c.end);
         if (c.wreck) c.wreck.gone = true;

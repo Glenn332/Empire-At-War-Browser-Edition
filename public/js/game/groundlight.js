@@ -5,6 +5,7 @@ import { lighting, loadModel, setPlanetEnvironment } from '../model.js';
 import { loadALO } from '../alo.js';
 import { skyMaterial } from './terrain.js';
 import { landModelName } from './landmodels.js';
+import { setDepths } from './grounddepths.js';
 
 const PLAIN_HAZE = [0.75, 0.8, 0.85];
 const wayOf = light => new THREE.Vector3(...light.dir).normalize();
@@ -25,6 +26,7 @@ export function daylightAround(environment, dimmest) {
 export function setGroundLight(environment, look) {
   lighting.fogTint.value.setRGB(...hazeColor(environment));
   lighting.fogRange.value.set(...look.haze.map(far => far * (environment?.hazeShare ?? 1)));
+  setDepths(lighting, look.depths);
   if (!environment?.lights) return;
   setPlanetEnvironment(environment);
   const [sun, first, second] = environment.lights,

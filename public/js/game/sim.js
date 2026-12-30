@@ -4,7 +4,7 @@ import { placeAddedBones } from './addedbones.js';
 import { revealApplies } from './fogreveal.js';
 import { absorb, recharge, sharesOf, strengthen } from './shieldsides.js';
 import { leaveWreck, stepWrecks, stopShot, wreckBlocks, wreckStrike } from './wrecks.js';
-import { groundInFront, isBehindGround } from './groundhits.js';
+import { groundInFront, isBehindGround, isOnGround } from './groundhits.js';
 import { flyIn, flyStep } from './groundarrival.js';
 import { credit, noteHit } from './shiprecords.js';
 import { ScanAhead } from './scanjobs.js';
@@ -3955,7 +3955,8 @@ export class World {
     const big = u.visualRadius,
       size = clamp(big * 1.1, 14, 600),
       ct = this.cloneType(u.type),
-      spin = ct.bool('Spin_Away_On_Death') && simRandom() <= ct.num('Spin_Away_On_Death_Chance', 0),
+      spins = ct.bool('Spin_Away_On_Death') && simRandom() <= ct.num('Spin_Away_On_Death_Chance', 0),
+      spin = spins && !(this.ground?.numbers.craftFall && isOnGround(this.ground, u)),
       boom = particleFile(u.type.list('Death_Explosions')[0]);
     if (this.viewerSees(u)) {
       if (spin) {

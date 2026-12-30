@@ -1,5 +1,6 @@
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { env } from './env.js';
+import { DEPTHS_WGSL } from '../game/grounddepths.js';
 import { MAX_TEXTURES } from '../d3d9/limits.js';
 
 export const PASS_WGSL = `
@@ -19,6 +20,7 @@ struct Pass {
   boltAt: array<vec4f, 16>,
   boltTint: array<vec4f, 16>,
   shadowTint: vec3f, _f: f32,
+  depths: vec4f, deepHaze: vec4f, deepShade: vec4f,
 }
 @group(0) @binding(0) var<uniform> P: Pass;
 @group(0) @binding(1) var shadowMap: texture_depth_2d;
@@ -26,6 +28,7 @@ struct Pass {
 @group(0) @binding(3) var fowMap: texture_2d<f32>;
 @group(0) @binding(4) var fowS: sampler;
 fn glDepth(p: vec4f) -> vec4f { return vec4f(p.x, -p.y, (p.z + p.w) * 0.5, p.w); }
+${DEPTHS_WGSL}
 fn glMod(x: f32, y: f32) -> f32 { return x - y * floor(x / y); }
 fn fillTerm(n: vec3f, d: vec3f) -> f32 {
   let x = dot(n, d);
@@ -85,6 +88,9 @@ const LIGHTING_KEYS = [
   'shadowTint',
   'fogTint',
   'fogRange',
+  'depths',
+  'deepHaze',
+  'deepShade',
   'fowMap',
   'fowSide'
 ];
@@ -237,6 +243,7 @@ fn bayer2(a0: vec2f) -> f32 { let a = floor(a0); return fract(a.x / 2.0 + a.y * 
 fn bayer4(a: vec2f) -> f32 { return bayer2(0.5 * a) * 0.25 + bayer2(a); }
 fn tinted(c: vec3f, t: vec4f) -> vec3f { return select(mix(c, t.rgb, t.a), c, t.a < 0.0); }
 fn objectTint(t: vec4f) -> vec4f { return select(vec4f(1.0), vec4f(t.rgb, t.a + 2.0), t.a < 0.0); }
+fn cutAway(t: vec4f, at: vec3f) -> bool { return t.a < -4.0 && dot(at.xy, t.xy) < t.z; }
 fn haze(at: vec3f) -> f32 { return select(1.0, clamp((P.fogRange.y - distance(P.cameraPosition, at)) / max(1.0, P.fogRange.y - P.fogRange.x), 0.0, 1.0), P.fogRange.y > 0.0); }
 `);
   if (depthOnly) {
@@ -312,7 +319,7 @@ fn rock(p: vec3f) -> f32 {
   L.push(`
 @fragment fn fs(v: VOut, @builtin(front_facing) facing: bool) -> @location(0) vec4f {
   let front = ${turned ? '!facing' : 'facing'};
-  ${fades ? 'let fc = v.pos.xy;' : ''}
+  ${fades ? 'let fc = v.pos.xy;\n  if (cutAway(D.tint, v.vWorldPos)) { discard; }' : ''}
   var base = textureSample(mapT, mapS, v.vUv);
   ${on('REFLECT') && on('UNLIT') ? 'let skyR = skyAt(reflect(normalize(v.vWorldPos - P.cameraPosition), normalize(v.vNormal) * select(-1.0, 1.0, front)));' : ''}
   ${on('REFLECT') && on('UNLIT') ? 'base = vec4f(skyR, 1.0);' : ''}
@@ -336,7 +343,7 @@ fn rock(p: vec3f) -> f32 {
         ? 'return vec4f(col * oc.a * D.opacity * D.glow * haze(v.vWorldPos), 1.0);'
         : on('ADDITIVE')
           ? 'return vec4f(col * a * D.opacity * D.glow * haze(v.vWorldPos), 1.0);'
-          : 'return vec4f(mix(P.fogTint, col, haze(v.vWorldPos)), a * D.opacity);'
+          : 'return vec4f(mix(hazeAt(v.vWorldPos), col, haze(v.vWorldPos)), a * D.opacity);'
   }
 }`);
     return L.join('');
@@ -383,7 +390,8 @@ fn rock(p: vec3f) -> f32 {
   let mapShadow = P.shadowTint.x >= 0.0;
   let sun = select(mix(0.38, 1.0, shadowLit), 1.0, mapShadow);
   let sunTerm = ${on('BUMP') ? 'max(dot(n, P.sunDir), 0.0)' : 'fillTerm(gn, P.sunDir)'};
-  var light = P.ambient + P.fillColor * fillTerm(gn, P.fillDir) + P.fillColor2 * fillTerm(gn, P.fillDir2) + P.sunColor * sunTerm * sun;
+  let deepShare = shadeShare(v.vWorldPos);
+  var light = mix(P.ambient, P.deepShade.rgb, deepShare) + (P.fillColor * fillTerm(gn, P.fillDir) + P.fillColor2 * fillTerm(gn, P.fillDir2)) * (1.0 - deepShare) + P.sunColor * sunTerm * sun;
   var boltSum = vec3f(0.0);
   for (var bi = 0; bi < 16; bi++) {
     if (f32(bi) >= P.boltN) { break; }
@@ -413,8 +421,8 @@ fn rock(p: vec3f) -> f32 {
   if (D.dissolve > 0.0 && bayer4(fc) < D.dissolve) { discard; }`
       : ''
   }
-  ${on('FOW_DIM') ? 'if (P.fowSide > 0.0) { col *= mix(0.3, 1.0, textureSample(fowMap, fowS, v.vWorldPos.xy / P.fowSide).r); }' : ''}
-  col = mix(P.fogTint, col, haze(v.vWorldPos));
+  ${on('FOW_DIM') ? 'col *= seen;' : ''}
+  col = mix(hazeAt(v.vWorldPos), col, haze(v.vWorldPos));
   if (mapShadow) { col *= mix(P.shadowTint, vec3f(1.0), shadowLit); }
   ${on('ALPHA') && !cutEarly ? cut : ''}
   return vec4f(col, ${on('ALPHA') ? 'base.a * ' : ''}D.opacity * ls.a);
@@ -443,12 +451,17 @@ export const vec4 = (f, o, v) => {
   } else f[o] = f[o + 1] = f[o + 2] = f[o + 3] = 0;
 };
 export const num = u => (u ? +u.value || 0 : 0);
-const hasFades = m => !(m.defines && m.defines.UNLIT) && !!(m.uniforms && (num(m.uniforms.ghost) > 0.5 || num(m.uniforms.dissolve) > 0));
+// (a portal cuts what glows as well: portalview.js)
+const hasFades = m =>
+  !!m.uniforms &&
+  (m.uniforms.tint?.value?.w < -4 || (!(m.defines && m.defines.UNLIT) && (num(m.uniforms.ghost) > 0.5 || num(m.uniforms.dissolve) > 0)));
 // What a material's code is asked for: { fades, depthOnly }, or true for depth alone. Left out, the material's own state says
 // whether it fades.
 const codeOptions = (m, opts) => ({ fades: opts?.fades ?? hasFades(m), depthOnly: opts === true || !!opts?.depthOnly });
 const D3D9_FADE_LINES =
   /[ \t]*if \(D\.ghost > 0\.5 && glMod\(floor\(v\.pos\.xy\.x\) \+ floor\(v\.pos\.xy\.y\), 2\.0\) < 1\.0\) \{ discard; \}\s*if \(D\.dissolve > 0\.0 && bayer4\(v\.pos\.xy\) < D\.dissolve\) \{ discard; \}\n?/;
+
+const D3D9_CUT_LINE = /[ \t]*if \(cutAway\(D\.tint, v\.worldPos\)\) \{ discard; \}\n?/;
 
 let turnedSrc = null;
 const turnedFrag = () => (turnedSrc ||= env.programSources.FRAG.replace(/\bgl_FrontFacing\b/g, '(!gl_FrontFacing)'));
@@ -584,7 +597,7 @@ const d3d9Effect = {
   code: (m, instanced, opts) => {
     const { fades, depthOnly } = codeOptions(m, opts),
       whole = (instanced ? m.uniforms.sw_wgslInstanced : m.uniforms.sw_wgsl).value,
-      src = fades ? whole : whole.replace(D3D9_FADE_LINES, '');
+      src = fades ? whole : whole.replace(D3D9_FADE_LINES, '').replace(D3D9_CUT_LINE, '');
     return depthOnly ? depthOnlyWgsl(src) : src;
   },
   attributes(m) {
@@ -711,7 +724,8 @@ fn layer(slot: f32) -> vec3f {
   n = normalize(v.vNormal); toEye = normalize(P.cameraPosition - vWorld);
   dPx = dpdx(vWorld); dPy = dpdy(vWorld);
   nearK = T.side.y * (1.0 - smoothstep(25.0, 260.0, distance(P.cameraPosition, vWorld)));
-  soft = P.ambient + P.fillColor * max(dot(n, P.fillDir), 0.0) + P.fillColor2 * max(dot(n, P.fillDir2), 0.0);
+  let deepShare = shadeShare(vWorld);
+  soft = mix(P.ambient, P.deepShade.rgb, deepShare) + (P.fillColor * max(dot(n, P.fillDir), 0.0) + P.fillColor2 * max(dot(n, P.fillDir2), 0.0)) * (1.0 - deepShare);
   let cl = textureSample(cloudsT, cloudsS, (vWorld.xy + T.cloudAt.xy) / T.cloudAt.z).rgb;
   let seen = textureSample(fogT, fogS, vWorld.xy / T.side.x).r;
   let Ly = v.vLayers;
@@ -747,7 +761,7 @@ fn layer(slot: f32) -> vec3f {
   }
   c = c * occ + glow * (vec3f(0.35) + c);
   let clear = select(1.0, clamp((P.fogRange.y - distance(P.cameraPosition, vWorld)) / max(1.0, P.fogRange.y - P.fogRange.x), 0.0, 1.0), P.fogRange.y > 0.0);
-  return vec4f(mix(P.fogTint, c * v.vShade * mix(0.3, 1.0, seen), clear), 1.0);
+  return vec4f(mix(hazeAt(vWorld), c * v.vShade * mix(0.3, 1.0, seen), clear), 1.0);
 }`;
 
 const terrain = {

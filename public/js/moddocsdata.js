@@ -278,6 +278,10 @@ export const TAGS = [
       ['Steepest="1.45"', 'The steepest the land may be: how much it rises over the same distance.'],
       ['Mountains="1500"', 'How high the mountains in the distance are.'],
       ['Buildings="No"', 'Leaves out the houses of the map. Its trees and rocks stay.'],
+      [
+        'Falling_Craft="Yes"',
+        'A craft that spins away as it dies (`Spin_Away_On_Death` in its own XML) falls burning to the ground and blows up where it comes down, and one that dies on the ground blows up right there. When left out it spins away in the air as in space.'
+      ],
       ['More_Plants="3"', 'How many more of each plant and small rock there are, as the land is larger than its map.'],
       ['Fly_Over="240"', 'Computer pilots fly over things up to this tall, and round taller ones.'],
       ['Most_Things="13000"', 'The most things that stand on the land.'],
@@ -337,6 +341,13 @@ export const TAGS = [
       ['Dimmest="0.56"', 'The least light in the shade, from 0 to 1, so that dark maps can be flown over.'],
       ['Water_Setting="Detailed_Water"', 'The name of a setting of your mode with `Scope="Personal"`. When a player turns it off, water mirrors less sharply, every other frame and without craft.'],
       ['<Low_Flight Over Event Volume>', 'The sound a player hears when flying low and fast over `Dust`, `Snow` or `Water`: an event of `SFXEvents` that loops, and how loud it is at the most. `Dust` also counts for ground without a row.'],
+      ['<Air Haze="1" Streaks="1">', 'Haze that hangs in the air and streams past a pilot, and thin streaks at high speed and in a boost. The numbers are how thick each is, from 0 to 4. Without the row there is neither.'],
+      ['<Depths From="0" To="-600">', 'Another haze and shade further down, for a city with deep streets: warm above the roofs and cold below. Above the height `From` everything is as it was, and below `To` only the new colours are left. Leave out one of them to change only the other. Where the low ground is open to the horizon, take colours near those of the sky, or its edge stands out. An example is `<Depths From="0" To="-600" Haze="0.05 0.14 0.16" Shade="0.1 0.22 0.25" />`.'],
+      ['Haze="0.05 0.14 0.16"', 'In `<Depths>`: the colour of the haze down there, as red, green and blue.'],
+      [
+        'Shade="0.1 0.22 0.25"',
+        'In `<Depths>`: the light down there where the sun does not reach. The sun, lamps and shots shine as before.'
+      ],
       ['<Shield Unit Color>', 'The shield over a place on the ground. `Unit` is the building whose shield it looks like, without it one of the same faction. `Color` is three numbers from 0 to 1 that are mixed into its own.']
     ]
   },
@@ -2278,7 +2289,10 @@ end`
   },
   'battle-ground-weather': {
     title: 'Data/XML/Grounds/My_Grounds.xml',
-    code: `<Grounds Spread="2" Height="2" Ceiling="1100">
+    code: `<Grounds Spread="2" Height="2" Ceiling="1100" Falling_Craft="Yes">
+	<Ground_Look>
+		<Air Haze="1" Streaks="1" />
+	</Ground_Look>
 	<Weathers Setting="Weather">
 		<Weather Value="1" Name="Clear" />
 		<Weather Value="2" Name="Rain" Scenario="Rain_Constant" Lands="Temperate Forest Swamp Urban" Sight="1400" Missile_Range="0.8" Sky="0.42 0.47 0.52" Sun="0.2" Haze="0.35" />

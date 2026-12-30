@@ -1059,7 +1059,7 @@ class Game {
     const [[mode], { GroundView }, { loadGroundLook }, { settingReader }] = await Promise.all([modesWith('ground', this.setup), import('./game/groundview.js'), import('./game/groundlook.js'), import('./game/settingsview.js')]),
       look = await loadGroundLook(mode?.ground.file || ''),
       read = mode && look.waterSetting ? settingReader(mode, this.setup) : () => true,
-      view = new GroundView(this.renderer, world.ground, { world, audio, look, pilot: () => this.spaceShooter?.me || null, isWaterDetailed: () => read(look.waterSetting) !== false, flashes: () => this.spaceShooter?.liking.flashes ?? 1 });
+      view = new GroundView(this.renderer, world.ground, { world, audio, look, pilot: () => this.spaceShooter?.me || null, isBoosting: () => !!this.spaceShooter?.boosting, isWaterDetailed: () => read(look.waterSetting) !== false, flashes: () => this.spaceShooter?.liking.flashes ?? 1 });
     this.renderer.groundView = await view.load();
   }
 

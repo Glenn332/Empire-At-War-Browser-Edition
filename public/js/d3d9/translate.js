@@ -115,6 +115,7 @@ const SHIFT = ['', '2.0', '4.0', '8.0', '', '', '', '', '', '', '', '', '', '0.1
 // options:
 //   language       'glsl' | 'wgsl'
 //   constant(n)    an expression for float constant register n the caller supplies itself, or null (then c[n])
+//   changed(n, c)  one that is read in place of c[n], or null (then c[n] as it is)
 //   constantArray  the name of the float register array (default 'sw_c')
 //   relativeConstant  the name of a function (index) -> vec4 for relative reads (default 'sw_cr')
 //   vertexInput(usage, usageIndex)  a vec4 expression for a vertex shader input
@@ -186,6 +187,7 @@ export function translateShader(program, options) {
       result.constantsRead.add(n);
       result.highestConstant = Math.max(result.highestConstant, n);
       expression = `${constantArray}[${n}]`;
+      expression = options.changed?.(n, expression) || expression;
     }
     return pixel1 ? `clamp(${expression}, ${vec4}(-1.0), ${vec4}(1.0))` : expression;
   };

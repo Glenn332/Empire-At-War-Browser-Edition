@@ -7,12 +7,15 @@
 //   groundlife.js      what moves and burns, marks  grounddust.js      dust and spray under craft, shots and blasts
 //   groundshadows.js   shadows                      groundshield.js    the domes of shields
 //   groundfight.js     the fight on the ground      groundcamera.js    the camera kept out of hills
+//   groundair.js       haze and streaks in the air  groundfalls.js     craft that fall as they burn
 import * as THREE from 'three';
 import { releaseCanvas } from '../canvasrelease.js';
 import { lighting, resetLighting } from '../model.js';
 import { clearSkyAtlas, renderSkyAtlas } from '../skyreflect.js';
+import { GroundAir } from './groundair.js';
 import { GroundCamera } from './groundcamera.js';
 import { GroundDust } from './grounddust.js';
+import { GroundFalls } from './groundfalls.js';
 import { GroundFight } from './groundfight.js';
 import { GroundLife, GroundMarks } from './groundlife.js';
 import { GroundSky, setGroundLight } from './groundlight.js';
@@ -63,8 +66,12 @@ function pictureOf(ground) {
 export class GroundView {
   // renderer: of the battle (render.js); look: groundlook.js; pilot(): the craft the player flies, or null;
   // isWaterDetailed(): the player's own setting; flashes(): the share of the lightning they want
-  constructor(renderer, ground, { world, audio = null, look, pilot = () => null, isWaterDetailed = () => true }) {
-    Object.assign(this, { renderer, ground, world, audio, look, pilot });
+  constructor(
+    renderer,
+    ground,
+    { world, audio = null, look, pilot = () => null, isBoosting = () => false, isWaterDetailed = () => true, flashes = () => 1 }
+  ) {
+    Object.assign(this, { renderer, ground, world, audio, look, pilot, isBoosting, flashes });
     this.root = new THREE.Group();
     this.root.name = 'BattleLand';
     this.colors = new GroundColors(ground);
@@ -78,6 +85,8 @@ export class GroundView {
     // made in load()
     this.mesh = null;
     this.dust = null;
+    this.falls = null;
+    this.air = null;
     this.marks = null;
     this.weather = null;
     this.shadows = null;
@@ -104,9 +113,24 @@ export class GroundView {
     this.isCovered = !!setting?.cover;
     this.hazeFrom = lighting.fogRange.value.x;
     const tables = await loadLandTables().catch(() => null);
-    [this.mesh] = await Promise.all([GroundMesh.load(ground), colors.load(), this.water.load(), this.sky.load({ ...ground.map, environment: setting }), life.load()]);
+    [this.mesh] = await Promise.all([
+      GroundMesh.load(ground),
+      colors.load(),
+      this.water.load(),
+      this.sky.load({ ...ground.map, environment: setting }),
+      life.load()
+    ]);
+    if (this.isGone) return this.letGo();
     await props.load();
+    if (this.isGone) return this.letGo();
     this.dust = new GroundDust(ground, colors, daylight());
+    if (ground.numbers.craftFall) this.falls = new GroundFalls(ground, { sprites: renderer.sprites, dust: this.dust });
+    if (this.look.air)
+      this.air = new GroundAir(
+        ground,
+        this.look.air,
+        daylight().map(value => Math.min(1, 0.35 + 0.65 * value))
+      );
     this.marks = new GroundMarks(ground, tables, this.root);
     this.weather = new GroundWeather({
       environment: setting,
@@ -120,6 +144,7 @@ export class GroundView {
     still(this.mesh.root);
     still(props.root);
     this.root.add(this.mesh.root, props.root, this.water.root, life.root, this.blots.root, this.shields.root, this.dust.root);
+    if (this.air) this.root.add(this.air.root);
     this.root.updateMatrixWorld(true);
     renderer.scene.add(this.root);
     props.show(renderer.camera.position);
@@ -160,7 +185,9 @@ export class GroundView {
     this.dust.followCraft(world.units, this.pilot(), seconds, eye);
     if (this.ground.fight !== this.fightAsked) this.showFight().catch(error => console.warn('fight below', error));
     this.fight?.step(seconds, world.time, eye);
+    this.falls?.step(seconds, eye);
     this.dust.step(seconds, eye);
+    this.air?.step(this.pilot(), this.isBoosting(), eye);
     this.shadows.followMovers(renderer.shadowsOn ? this.movers() : []);
   }
 
@@ -268,9 +295,28 @@ export class GroundView {
     this.endFight();
     this.root.removeFromParent();
     clearSkyAtlas();
-    for (const part of [this.life, this.weather, this.marks, this.dust, this.shields, this.blots, this.shadows, this.props, this.water, this.mesh, this.sky]) part?.dispose();
+    this.letGo();
+    resetLighting();
+  }
+
+  letGo() {
+    for (const part of [
+      this.life,
+      this.weather,
+      this.marks,
+      this.dust,
+      this.air,
+      this.shields,
+      this.blots,
+      this.shadows,
+      this.props,
+      this.water,
+      this.mesh,
+      this.sky
+    ])
+      part?.dispose();
     releaseCanvas(this.picture);
     this.picture = null;
-    resetLighting();
+    return this;
   }
 }
