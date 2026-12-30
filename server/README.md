@@ -71,6 +71,8 @@ are different builds with a lobby each. Players of one never see the games of th
   is another one. Builds are kept in `builds`. Where the site cannot be reached it goes on with the last one.
 - While it runs it asks again every ten minutes, and changes to a newer build once nobody is in it. A conquest is saved
   first and goes on from there. Until then players of the newer build cannot get in.
+- A build that needs a newer Node than the computer has is not taken. The log says which one to install.
+- A server that fails six times in a row is tried again after ten minutes, with a newer build if there is one by then.
 - After changing `channel`, start the server again. For both, run two servers with their own folders.
 - A server from the source runs what is checked out, whatever `channel` says.
 
@@ -163,12 +165,27 @@ admin help
 - One server is one room. Start another with its own `dataFolder` for more. Expect 1 to 2 GB of memory each, and more
   with large mods.
 
+## Changing the server
+
+The server has no version of its own: it is part of the build of the game, and a new build reaches every server that
+updates itself. An owner downloads the zip once, so these have to stay as they are:
+
+- `package/start.mjs`, `start.bat` and `start.sh` are never updated. `start.mjs` only runs `package/starter.mjs` of the
+  newest build there is, or that of the zip where it fails. What finds, gets and starts a build can be changed there.
+- `run({ home, args })` of `starter.mjs`, with its answer, and its place in the build.
+- `server/latest.json` and the zip on the site: older servers read them to get the next build.
+- The settings. A new one needs a value for when it is left out, and one that gets another name goes on working under the
+  old one, as a server does not start with a setting it does not know.
+
+To ask for a newer Node, change `engines` in `package/package.json`. Servers with an older one stay on their build, which
+players cannot join then, until their owner installs it.
+
 ## How it works
 
 | File | |
 |---|---|
-| `package/` | what the zip has beside the server: the start scripts, the example settings, and `channel.mjs`, which gets the build of the channel |
-| `updates.mjs` | tells a running server about a newer build |
+| `package/` | what the zip adds: the start scripts, the example settings, and `starter.mjs`, `channel.mjs` and `unpack.mjs`, which get the build of the channel and run it |
+| `updates.mjs`, `nodeversion.mjs` | tells a running server about a newer build, and whether its Node can run it |
 | `dedicated.mjs` | starts `host.mjs`, and starts it again when it ends |
 | `host.mjs`, `config.mjs`, `storage.mjs` | one run of the server, its settings, its files |
 | `room.mjs`, `games.mjs`, `catalog.mjs` | the room: seats, start, results; the kinds of game; the maps and campaigns there are |

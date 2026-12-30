@@ -34,6 +34,7 @@ const HIGHEST_PORT = 65535,
 const NUMBERS = ['minimumPlayers', 'autosaveMinutes', 'autosaveKeep', 'resultsSeconds', 'emptyMinutes', 'port'];
 const SWITCHES = ['hotJoin', 'listed', 'directLinks', 'resume', 'shutDownWhenEmpty'];
 const LISTS = ['maps', 'mods', 'adminAddress'];
+// (servers update by themselves: a setting that gets another name has to go on working under the old one)
 export const KNOWN = new Set([...Object.keys(DEFAULTS), 'gameFolder', 'lobby', 'code', 'version', 'slots', 'teamFactions', 'welcome']);
 
 function fromCommandLine(words) {

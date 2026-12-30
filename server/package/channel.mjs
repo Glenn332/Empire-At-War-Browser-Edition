@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { unpack } from './unpack.mjs';
+import { isNodeEnough, nodeAdvice } from '../nodeversion.mjs';
 
 export const SITES = { stable: 'https://playeaw.com', nightly: 'https://nightly.playeaw.com' };
 const BUILDS = 'builds',
@@ -19,7 +20,7 @@ const ask = async (url, longest) => {
 
 export const feedOf = site => `${site}/server/latest.json`;
 
-// What the site offers: { build, file, size, sha256 }.
+// What the site offers: { build, file, size, sha256, node }, with the Node the build needs.
 export async function newestBuild(feed) {
   const offered = await (await ask(feed, LONGEST_ANSWER)).json();
   if (!BUILD_NAME.test(offered?.build)) throw new Error(`${feed} names no build`);
@@ -60,6 +61,7 @@ export async function programFor({ home, site, own, log }) {
       if (existsSync(folder)) removeOthers(folder, own);
       return home;
     }
+    if (!isNodeEnough(newest.node)) throw new Error(nodeAdvice(`build ${newest.build}`, newest.node));
     if (!existsSync(program)) {
       log(`Getting build ${newest.build} from ${site}`);
       await download(feedOf(site), newest, folder);
@@ -68,7 +70,7 @@ export async function programFor({ home, site, own, log }) {
     return program;
   } catch (error) {
     const [last] = kept();
-    log(`No newer build from ${site}: ${error.message}. Going on with build ${last ?? own}.`);
+    log(`Going on with build ${last ?? own}, without a newer one from ${site}: ${error.message}`);
     return last ? path.join(folder, last) : home;
   }
 }

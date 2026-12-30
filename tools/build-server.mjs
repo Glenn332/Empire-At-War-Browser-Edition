@@ -17,6 +17,8 @@ const NAME = 'EmpireAtWarServer',
   // the parts of direct links that are made for one system. Any other system runs the server without direct links
   SYSTEMS = ['win32-x64-msvc', 'win32-arm64-msvc', 'linux-x64-gnu', 'linux-arm64-gnu', 'darwin-x64', 'darwin-arm64'],
   PART = 'node_datachannel.node',
+  // (what the owner of a server uses is at the top of the zip)
+  OWNERS = ['start.bat', 'start.sh', 'start.mjs', 'server.example.json', 'package.json'],
   // (what the host of the site takes for one file)
   LARGEST = 25 * 1024 * 1024,
   LIBRARIES = ['node-datachannel', 'detect-libc'],
@@ -90,8 +92,8 @@ function filesIn(root) {
 rmSync(out, { recursive: true, force: true });
 mkdirSync(folder, { recursive: true });
 
-copy('server', 'server', source => source !== path.join(web, 'server', 'package'));
-copy('server/package', '.');
+copy('server', 'server', source => !OWNERS.includes(path.relative(path.join(web, 'server', 'package'), source)));
+for (const name of OWNERS) copy(`server/package/${name}`, name);
 setChannel();
 copy('server/README.md', 'README.md');
 copy('tools/megfs.mjs');
@@ -111,10 +113,14 @@ const { BUILD: build } = await import(pathToFileURL(path.join(folder, 'public', 
 writeFileSync(path.join(out, `${NAME}.zip`), zip);
 if (zip.length > LARGEST) throw new Error(`${NAME}.zip has ${zip.length} bytes, and the site takes no file over ${LARGEST}`);
 if (site) {
-  const offered = path.join(site, 'server');
+  const offered = path.join(site, 'server'),
+    { engines } = JSON.parse(readFileSync(path.join(folder, 'package.json'), 'utf8'));
   mkdirSync(offered, { recursive: true });
   writeFileSync(path.join(offered, `${NAME}.zip`), zip);
   const sha256 = createHash('sha256').update(zip).digest('hex');
-  writeFileSync(path.join(offered, 'latest.json'), JSON.stringify({ build, file: `${NAME}.zip`, size: zip.length, sha256 }) + '\n');
+  writeFileSync(
+    path.join(offered, 'latest.json'),
+    JSON.stringify({ build, file: `${NAME}.zip`, size: zip.length, sha256, node: engines.node }) + '\n'
+  );
 }
 console.log(`built ${NAME}.zip (${build}): ${files.length} files, ${(zip.length / 1048576).toFixed(1)} MB`);

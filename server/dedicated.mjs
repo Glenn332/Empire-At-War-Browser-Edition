@@ -7,7 +7,9 @@ const HOST = fileURLToPath(new URL('./host.mjs', import.meta.url)),
   // (frames.mjs gives every game a window of its own)
   // (without the compilation cache, which would keep the code of games that are over)
   NODE_OPTIONS = ['--experimental-vm-modules', '--disable-warning=ExperimentalWarning', '--no-compilation-cache'],
-  QUICK = 30000,
+  // (a run that fails sooner has not got to look for a newer build: updates.mjs)
+  SHORT = 10 * 60 * 1000,
+  MOST_FAILURES = 5,
   LONGEST_WAIT = 60000,
   // (what host.mjs ends with when the server is to stay down)
   SHUT_DOWN = 3,
@@ -29,11 +31,10 @@ function start() {
   child.on('message', message => (hadPlayers ||= message === 'player'));
   child.on('exit', code => {
     if (stopping || code === SHUT_DOWN) process.exit(0);
-    if (code === WRONG_SETTINGS) process.exit(1);
-    if (code === UPDATE) process.exit(UPDATE);
-    failures = code && Date.now() - started < QUICK ? failures + 1 : 0;
-    if (failures > 5) {
-      console.error('The server keeps failing as it starts. It is not tried again.');
+    if (code === WRONG_SETTINGS || code === UPDATE) process.exit(code);
+    failures = code && Date.now() - started < SHORT ? failures + 1 : 0;
+    if (failures > MOST_FAILURES) {
+      console.error(`The server failed ${failures} times in a row`);
       process.exit(1);
     }
     setTimeout(start, code ? Math.min(LONGEST_WAIT, 1000 * 2 ** failures) : 1000);
