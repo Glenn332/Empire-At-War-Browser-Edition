@@ -14,6 +14,7 @@ const landReserves = shooter => ({
   forces: player => shooter.standing(player.id),
   arriving: player => shooter.arriving(player.id),
   fleetValue: () => 0,
+  vehiclePower: player => shooter.vehiclePower(player.id),
   companyLives: lives => {
     shooter.companyLives = lives;
   },
@@ -32,6 +33,7 @@ const spaceReserves = director => ({
   forces: player => director.flying(player.team),
   arriving: () => false,
   fleetValue: player => director.fleetValue(player.team),
+  vehiclePower: () => 0,
   companyLives() {},
   lastStand() {}
 });
@@ -78,6 +80,8 @@ export function reinforcementsObject(scripts) {
     Set_Available: (type, on, player) => rules().setAvailable(String(type?.__type?.name ?? type), !!on, ownerOf(player)),
     // the build cost of the warships a team has
     Get_Fleet_Value: player => reserves().fleetValue(playerOf(player)),
+    // the combat power of the vehicles a land team has, for each of its players
+    Get_Vehicle_Power: player => reserves().vehiclePower(playerOf(player)),
     // the points a player needs for a hero, and the shares of its health a hero loses every second and gains by a kill
     Set_Hero_Cost: points => {
       rules().hero.points = amountOf(points);

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
+import { skyAtlas } from '../skyreflect.js';
+import { ScenePicture } from '../scenepicture.js';
 import { lighting, gameEffectMaterial } from '../model.js';
-import { loadDDS, loadTexture, textureFound } from '../dds.js';
+import { loadDDS, loadTexture, textureFound, whiteTexture } from '../dds.js';
 import { buildMips, dxt3To5, encodeDXT, halved, mipsFit } from '../ddsmips.js';
 import { gfx } from '../gfx.js';
 import { loadModEffect, loadGameEffect, alphaBlendedEffect, CHANGING_VALUES } from '../d3d9/material.js';
@@ -26,7 +28,8 @@ const FRAG = `
   uniform sampler2D fog, clouds; uniform float side, detail; uniform vec3 cloudAt;
   uniform vec4 glowAt[8], glowTint[8], occAt[16];
   uniform vec3 sunDir, sunColor, fillDir, fillColor, fillDir2, fillColor2, ambient, fogTint; uniform vec2 fogRange;
-  uniform highp sampler2DShadow shadowMap; uniform mat4 shadowMatrix; uniform float shadowOn, shadowTexel;
+  uniform highp sampler2DShadow shadowMap; uniform mat4 shadowMatrix; uniform float shadowOn, shadowTexel; uniform vec3 shadowTint;
+  // (what is in shadow is multiplied by the map's shadow colour, as in the original game)
   float sunlit(vec3 wp) {
     if (shadowOn < 0.5) return 1.0;
     vec3 p = (shadowMatrix * vec4(wp + vec3(0.0, 0.0, 1.5), 1.0)).xyz;
@@ -34,7 +37,7 @@ const FRAG = `
     float d = p.z - 0.0015, o = shadowTexel * 1.3, s = texture(shadowMap, vec3(p.xy, d));
     s += texture(shadowMap, vec3(p.xy + vec2(-o, -o), d)) + texture(shadowMap, vec3(p.xy + vec2(o, -o), d)) + texture(shadowMap, vec3(p.xy + vec2(-o, o), d)) + texture(shadowMap, vec3(p.xy + vec2(o, o), d));
     vec2 e = min(p.xy, 1.0 - p.xy);
-    return mix(1.0, mix(0.5, 1.0, s / 5.0), smoothstep(0.0, 0.05, min(e.x, e.y)));
+    return mix(1.0, s / 5.0, smoothstep(0.0, 0.05, min(e.x, e.y)));
   }
   in vec2 vCorner; in vec3 vNormal; in vec3 vWorld; in float vShade; flat in vec4 vLayers;
   out vec4 outColor;
@@ -79,7 +82,7 @@ const FRAG = `
       if (w.z > 0.004) c += layer(vLayers.z) * w.z;
       if (w.w > 0.004) c += layer(vLayers.w) * w.w;
     }
-    c *= texture(clouds, (vWorld.xy + cloudAt.xy) / cloudAt.z).rgb * sunlit(vWorld);
+    c *= texture(clouds, (vWorld.xy + cloudAt.xy) / cloudAt.z).rgb * mix(max(shadowTint, vec3(0.0)), vec3(1.0), sunlit(vWorld));
     vec3 glow = vec3(0.0);
     for (int i = 0; i < 8; i++) {
       vec4 G = glowAt[i];
@@ -718,6 +721,7 @@ export async function groundMaterial(t, used, fog, side) {
       shadowMap: lighting.shadowMap,
       shadowMatrix: lighting.shadowMatrix,
       shadowOn: lighting.shadowOn,
+      shadowTint: lighting.shadowTint,
       shadowTexel: lighting.shadowTexel
     }
   });
@@ -859,24 +863,35 @@ const HAZE = `
 const SHORE = `
   uniform vec2 shore;
   float shoreAlpha(float depth) { return clamp(shore.y + (1.0 - shore.y) * clamp(depth * shore.x, 0.0, 1.0), 0.0, 1.0); }`;
+// Water is drawn over the marks and shadows on the ground (0.8) and before leaves and grass (1), as in the original game:
+// it shows what is under it, so a crown drawn before it would be lost where water lies behind it.
+export const WATER_ORDER = 0.9;
 const SLIDE = `
   uniform float time;
   vec2 slide(vec4 r, float aside) { return vec2((vWorld.x * cos(r.y) + vWorld.y * sin(r.y)) / r.x + r.z * cos(r.w + aside) * time, vWorld.y * cos(r.y) / r.x + r.z * sin(r.w + aside) * time); }`;
 
-const WATER_UNDER = `
-  uniform vec3 under;
-  varying float vDepth; varying vec3 vWorld;
-  ${SHORE} ${HAZE}
-  void main() { float a = shoreAlpha(vDepth) * haze(vWorld); gl_FragColor = vec4(vec3(1.0 - a) + a * under, 1.0); }`;
-const WATER_OVER = `
-  uniform sampler2D bump, reflection, fog; uniform vec3 over; uniform vec4 ripple; uniform float bend, side;
+// What it mirrors and what lies under it, both bent by the ripples and coloured by the sky, as in the original game.
+const WATER_FRAG = `
+  uniform sampler2D bump, reflection, refraction, fog, skyMap; uniform vec3 over, under; uniform vec4 ripple; uniform float bend, bendUnder, side;
   varying vec3 vWorld; varying vec4 vMirror; varying float vDepth;
   ${SHORE} ${SLIDE} ${HAZE}
+  vec3 skyToward(vec3 way) {
+    vec3 a = abs(way), forward, up = vec3(0.0, 0.0, 1.0);
+    float face;
+    if (a.x >= a.y && a.x >= a.z) { face = way.x > 0.0 ? 0.0 : 1.0; forward = vec3(sign(way.x), 0.0, 0.0); }
+    else if (a.y >= a.z) { face = way.y > 0.0 ? 2.0 : 3.0; forward = vec3(0.0, sign(way.y), 0.0); }
+    else { face = way.z > 0.0 ? 4.0 : 5.0; forward = vec3(0.0, 0.0, sign(way.z)); up = vec3(0.0, 1.0, 0.0); }
+    vec2 at = clamp(vec2(dot(way, cross(forward, up)), dot(way, up)) / max(dot(way, forward), 1e-4) * 0.5 + 0.5, 0.004, 0.996);
+    return texture2D(skyMap, vec2((face + at.x) / 6.0, at.y)).rgb;
+  }
   void main() {
-    vec2 d = (texture2D(bump, slide(ripple, -0.7853982)).xy - 0.5) * 2.0 + (texture2D(bump, slide(ripple, 0.7853982)).xy - 0.5) * 2.0;
-    vec3 r = texture2D(reflection, clamp((vMirror.xy + d * bend * 200.0) / vMirror.w, 0.002, 0.998)).rgb;
+    vec3 d = (texture2D(bump, slide(ripple, -0.7853982)).xyz - 0.5) * 2.0 + (texture2D(bump, slide(ripple, 0.7853982)).xyz - 0.5) * 2.0;
+    vec2 push = d.xy * 200.0 / vMirror.w;
+    vec3 mirrored = texture2D(reflection, clamp(vMirror.xy / vMirror.w + push * bend, 0.002, 0.998)).rgb;
+    vec3 below = texture2D(refraction, clamp(gl_FragCoord.xy / vec2(textureSize(refraction, 0)) + push * bendUnder, 0.002, 0.998)).rgb;
+    vec3 sky = skyToward(reflect(normalize(vWorld - cameraPosition), normalize(d * vec3(1.0, 1.0, 15.0))));
     float seen = mix(0.3, 1.0, texture2D(fog, vWorld.xy / side).r);
-    gl_FragColor = vec4(r * over * shoreAlpha(vDepth) * seen * haze(vWorld), 1.0);
+    gl_FragColor = vec4((mirrored * over * seen + below * under) * sky, shoreAlpha(vDepth) * haze(vWorld));
   }`;
 const LAVA_FRAG = `
   uniform sampler2D base, crust, bump, fog; uniform vec4 flow, lie; uniform vec3 sunDir, sunColor, ambient, glint; uniform float side;
@@ -982,8 +997,8 @@ function mirrorOf(level) {
 }
 
 // The scene under the water as the camera sees it (what a mod water effect bends by its refraction).
-function underOf() {
-  const target = new THREE.WebGLRenderTarget(4, 4, { depthBuffer: true });
+function underOf(target = new THREE.WebGLRenderTarget(4, 4)) {
+  target.depthBuffer = true;
   target.texture.minFilter = target.texture.magFilter = THREE.LinearFilter;
   target.texture.colorSpace = THREE.NoColorSpace;
   const size = new THREE.Vector2();
@@ -1085,7 +1100,7 @@ function effectWater(w, geo, effect, ripple, time, images) {
   };
   slideAll();
   const mesh = new THREE.Mesh(geo, gameEffectMaterial(effect, params, 'NU2C'));
-  mesh.renderOrder = 1;
+  mesh.renderOrder = WATER_ORDER;
   mesh.userData.slide = slideAll;
   mesh.userData.values = params;
   return mesh;
@@ -1157,6 +1172,8 @@ export async function buildWater(t, surface = null) {
   const group = new THREE.Group();
   let glass = null,
     under = null,
+    picture = null,
+    skyMap = null,
     sliding = null;
   const effect = await loadModEffect(WATER_EFFECTS[w.mode] || WATER_EFFECTS[3], gfx.shader | 0);
   if (effect) {
@@ -1181,7 +1198,7 @@ export async function buildWater(t, surface = null) {
         ...more
       })
     );
-    m.renderOrder = 1 + group.children.length * 0.1;
+    m.renderOrder = WATER_ORDER + group.children.length * 0.01;
     group.add(m);
     return m;
   };
@@ -1190,23 +1207,25 @@ export async function buildWater(t, surface = null) {
   } else if (w.mode === 1) {
     const k = Math.min(1, Math.max(0, w.reflect));
     glass = mirrorOf(level);
-    add(
-      WATER_UNDER,
-      { under: { value: new THREE.Vector3(...w.tint).multiplyScalar(1 - k) } },
-      { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor }
-    );
-    add(
-      WATER_OVER,
+    picture = new ScenePicture();
+    skyMap = { value: whiteTexture() };
+    const sheet = add(
+      WATER_FRAG,
       {
         over: { value: new THREE.Vector3(...w.tint).multiplyScalar(k) },
+        under: { value: new THREE.Vector3(...w.tint).multiplyScalar(1 - k) },
+        bendUnder: { value: w.bendUnder * 0.02 },
+        refraction: { value: picture.texture },
+        skyMap,
         bump: { value: loadTexture(file(w.textures[0])) },
         ripple: { value: layer(0) },
         bend: { value: w.bend * 0.02 },
         reflection: { value: glass.target.texture },
         mirror: { value: glass.matrix }
       },
-      { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor }
+      { transparent: true, depthWrite: false }
     );
+    sheet.onBeforeRender = renderer => picture.take(renderer);
   } else if (w.mode === 2) {
     add(LAVA_FRAG, {
       ...light,
@@ -1241,6 +1260,8 @@ export async function buildWater(t, surface = null) {
   };
   group.userData.mirror = (renderer, camera, draw) => {
     if (!glass && !under) return;
+    if (skyMap) skyMap.value = skyAtlas.value.isRenderTargetTexture ? skyAtlas.value : whiteTexture();
+    if (picture && !under && !ScenePicture.isTakenBy(renderer)) under = underOf(picture.target);
     frustum.setFromProjectionMatrix(pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     if (!frustum.intersectsBox(geo.boundingBox)) {
       turn = 0;
@@ -1256,24 +1277,56 @@ export async function buildWater(t, surface = null) {
 }
 
 const SKY_VERT = `
-  varying vec2 vUv; varying vec3 vDir;
-  void main() { vUv = uv; vDir = (modelMatrix * vec4(position, 1.0)).xyz - cameraPosition; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+  attribute vec4 color;
+  varying vec2 vUv; varying vec3 vDir, vNormal; varying vec4 vColor;
+  void main() { vUv = uv; vColor = color; vNormal = mat3(modelMatrix) * normal; vDir = (modelMatrix * vec4(position, 1.0)).xyz - cameraPosition; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 // With the map's fog on, the sky goes to the fog's colour toward the horizon (below SKY_HAZE of up, all of it at
 // the horizon): the ground far off is all fog, and met the sky in a hard line (ours).
 const SKY_HAZE = 0.2;
+// The light on it is the map's own, not our land look (see lightSky).
 const SKY_FRAG = `
-  uniform sampler2D map, clouds; uniform float cloudScale, cloudRate, time; uniform vec3 fogTint; uniform vec2 fogRange;
-  varying vec2 vUv; varying vec3 vDir;
+  uniform sampler2D map, clouds; uniform float cloudScale, cloudRate, time; uniform vec3 fogTint, emissive; uniform vec2 fogRange;
+  uniform mat4 skyLights; uniform vec3 skyLightsY, skyLightsZ;
+  varying vec2 vUv; varying vec3 vDir, vNormal; varying vec4 vColor;
   void main() {
-    vec3 base = texture2D(map, vUv).rgb;
-    vec4 c = texture2D(clouds, vUv * cloudScale + vec2(time * cloudRate, 0.0));
-    vec3 col = base + c.rgb * c.a * 0.35;
+    vec3 base = texture2D(map, vUv).rgb, inward = -normalize(vNormal), light = skyLights[3].rgb;
+    vec4 c = texture2D(clouds, vec2(vUv.x + time * cloudRate, vUv.y) * cloudScale);
+    for (int i = 0; i < 3; i++) {
+      float x = dot(inward, vec3(skyLights[i].w, skyLightsY[i], skyLightsZ[i]));
+      light += skyLights[i].rgb * (0.25 + 0.5 * x + 0.3125 * (1.5 * x * x - 0.5));
+    }
+    light = clamp(light * vColor.rgb + emissive, 0.0, 1.0);
+    vec3 col = clamp(mix(base, c.rgb, c.a * vColor.a) * light * 2.0, 0.0, 1.0);
     if (fogRange.y > 0.0) col = mix(col, fogTint, 1.0 - smoothstep(-0.02, ${SKY_HAZE}, normalize(vDir).z));
     gl_FragColor = vec4(col, 1.0);
   }`;
 
-export function skyMaterial(params) {
-  const time = { value: 0 };
+// The three lights of the map and its ambient light, a column each: the colour, then the x of the way toward the light.
+// The y and z of the three ways are in the other two (all of it has to fit in one small block for WebGPU).
+const skyLights = { value: new THREE.Matrix4() },
+  skyLightsY = { value: new THREE.Vector3() },
+  skyLightsZ = { value: new THREE.Vector3() };
+
+// map: { lights: [{ direction, color }], ambient } as in `lighting.mapLights`; flash: the lightning now, in place of
+// the last light
+export function lightSky(map, flash = null) {
+  const colors = new Float32Array(16).fill(0.5, 12, 15);
+  map?.lights.forEach(({ direction, color }, i) => {
+    const isFlash = flash && i === 2,
+      [x, y, z] = isFlash ? flash.dir : direction;
+    colors.set(isFlash ? [flash.strength, flash.strength, flash.strength, x] : [...color, x], i * 4);
+    skyLightsY.value.setComponent(i, y);
+    skyLightsZ.value.setComponent(i, z);
+  });
+  if (map) colors.set(map.ambient, 12);
+  skyLights.value.fromArray(colors);
+}
+lightSky(null);
+
+export function skyMaterial(params, geometry) {
+  const time = { value: 0 },
+    [red = 0, green = 0, blue = 0] = params.Emissive || [];
+  if (!geometry.attributes.color) geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(geometry.attributes.position.count * 4).fill(1), 4));
   const m = new THREE.ShaderMaterial({
     vertexShader: SKY_VERT,
     fragmentShader: SKY_FRAG,
@@ -1283,8 +1336,12 @@ export function skyMaterial(params) {
     uniforms: {
       map: { value: loadTexture(params.BaseTexture || '') },
       clouds: { value: loadTexture(params.CloudTexture || params.BaseTexture || '') },
-      cloudScale: { value: params.CloudScale ?? 1 },
-      cloudRate: { value: params.CloudScrollRate ?? 0 },
+      cloudScale: { value: params.CloudScale ?? 0.0025 },
+      cloudRate: { value: params.CloudScrollRate ?? 0.0025 },
+      emissive: { value: new THREE.Vector3(red, green, blue) },
+      skyLights,
+      skyLightsY,
+      skyLightsZ,
       fogTint: lighting.fogTint,
       fogRange: lighting.fogRange,
       time

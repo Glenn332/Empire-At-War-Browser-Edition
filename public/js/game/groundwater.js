@@ -6,7 +6,7 @@ import { loadTexture } from '../dds.js';
 import { gfx } from '../gfx.js';
 import { lighting } from '../model.js';
 import { loadModEffect } from '../d3d9/material.js';
-import { buildWater } from './terrain.js';
+import { buildWater, WATER_ORDER } from './terrain.js';
 import { waterMaterials } from './groundmaterials.js';
 
 const PIECE = 2400; // how wide the pieces of the surface are
@@ -185,7 +185,7 @@ export class GroundWater {
       const geometry = geometryOf(piece);
       this.materials.forEach((material, i) => {
         const mesh = new THREE.Mesh(geometry, material);
-        mesh.renderOrder = 1 + i * 0.1;
+        mesh.renderOrder = WATER_ORDER + i * 0.01;
         mesh.matrixAutoUpdate = false;
         this.root.add(mesh);
       });

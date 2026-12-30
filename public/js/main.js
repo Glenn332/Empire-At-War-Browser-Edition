@@ -1063,7 +1063,7 @@ class Game {
       gl = R.renderer;
     const files = await findFiles('MODELS\\\\P[A-Z]{0,2}_[^\\\\]*\\.ALO$').catch(() => []);
     const defs = await Promise.all(files.map(f => Promise.resolve(loadParticles(f.split('\\').pop())).catch(() => null)));
-    for (const d of defs) if (d && d.emitters) for (const e of d.emitters) if (e.texture) loadTexture(e.texture, { repeat: false });
+    for (const d of defs) if (d && d.emitters) for (const e of d.emitters) for (const name of [e.texture, e.normals]) if (name) loadTexture(name, { repeat: false });
     progress('Preparing effects and shaders', 0.3);
     const park = new THREE.Group();
     this.artOnCard ||= new WeakSet();

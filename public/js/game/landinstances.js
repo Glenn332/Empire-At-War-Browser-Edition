@@ -82,7 +82,7 @@ function bakeAttribute(target, source, offset, name, matrix, normalMatrix) {
     from = source.array,
     to = target.array,
     count = source.count;
-  if (name === 'position' && size >= 3) {
+  if ((name === 'position' || name === 'bladeRoot') && size >= 3) {
     for (let i = 0; i < count; i++) {
       _vector.set(from[i * size], from[i * size + 1], from[i * size + 2]).applyMatrix4(matrix);
       to[(offset + i) * size] = _vector.x;

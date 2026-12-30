@@ -13,14 +13,14 @@ import { db, selectionBoxColors } from '../gamedata.js';
 import { switchTarget } from './switchsides.js';
 import { BattleEditor, editsBattle } from './battleeditor.js';
 import { applyMapAI, loadMap, startEnvironment } from '../ted.js';
-import { loadModel, lighting, setPlanetEnvironment, depthMaterial, programSources, planetClock } from '../model.js';
+import { loadModel, lighting, setPlanetEnvironment, setWind, depthMaterial, programSources, planetClock } from '../model.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
 import { loadALO } from '../alo.js';
 import { iconUrl, iconCanvasRect, iconAtlas, atlasIcon } from '../icons.js';
 import { renderSkyAtlas, clearSkyAtlas } from '../skyreflect.js';
 import { refreshModEffects } from '../d3d9/material.js';
 import { texturesReady } from '../dds.js';
-import { buildTerrain, buildWater, drawSky, skyMaterial, heightAt, paintFog, fogTexture, CELL } from './terrain.js';
+import { buildTerrain, buildWater, drawSky, skyMaterial, lightSky, heightAt, paintFog, fogTexture, CELL } from './terrain.js';
 import { LandWorld, costOf, timeOf, isUpgrade, buildsFor, FACING, placeRotation, landPop } from './land.js';
 import { showHand, formation, slotAt, stretched, laidOut, WHEEL_TURN } from './placehand.js';
 import { ArcView } from './directview.js';
@@ -197,6 +197,8 @@ import { modePage, shareOf } from './modshare.js';
 import { ownLine, ownText } from '../ownlabels.js';
 
 const LAND_TICK = 1 / 30;
+// how often a Battlefront side looks whether it can research the next tech level, in seconds
+const TECH_CHECK = 3;
 // The engine blends into an ability's attack animation over 0.2 s before its model proxy starts emitting.
 const PROXY_FX_BLEND_SECONDS = 0.2;
 // cos of 10 degrees: how far a unit's proxy bone may turn before its particle system is made again
@@ -1398,6 +1400,8 @@ export class LandGame {
         this.audio.play(db.faction(this.factions[side]).str('Reinforcements_Ready_SFXEvent'));
     };
     const fx = (this.fx = new ParticleManager(scene, this.camera));
+    // heat haze is drawn into a picture of its own, which bends the finished one (post.js)
+    fx.heatScene = new THREE.Scene();
     this.shotLooks = new Shots(scene, fx);
     const decals = (this.decals = new Decals(world, scene));
     const particle = name => {
@@ -2385,7 +2389,9 @@ export class LandGame {
         ambient: [...env.ambient]
       };
     } else lighting.mapLights.value = null;
-    lighting.shadowTint.value.setRGB(-1, -1, -1);
+    lighting.shadowTint.value.setRGB(...(env?.shadow || [0.5, 0.5, 0.5]));
+    setWind(env?.wind);
+    lightSky(lighting.mapLights.value);
 
     const generation = (this.environmentGeneration = (this.environmentGeneration || 0) + 1);
     this.environmentSkies ||= new Map();
@@ -2414,7 +2420,7 @@ export class LandGame {
               if (!o.isMesh) return;
               const params = domes.get(name);
               if (params) {
-                o.material = skyMaterial(params);
+                o.material = skyMaterial(params, o.geometry);
                 entry.ticks.push(o.material.userData.tick);
               } else {
                 const src = o.material;
@@ -2453,6 +2459,7 @@ export class LandGame {
     const s = (this.lightningNow ||= lightningState()),
       was = !!s.light,
       light = stepLightning(s, L, real);
+    if (light || was) lightSky(lighting.mapLights.value, light);
     if (light) {
       const b = light.strength;
       if (this.bombardLit) lighting.fillColor2.value.setRGB(...lighting.fillColor2.value.toArray().map(c => c + b));
@@ -3684,16 +3691,25 @@ export class LandGame {
 
   // Battlefront replaces skirmish mining and unit production with income and
   // respawns, so the usual upgrade goals can stay inactive for the whole match.
-  researchBattlefrontTech(side, buildings) {
-    const world = this.world;
-    if (!this.shooter || world.campaign || this.players[side].human) return;
-    const advancesTech = type => isUpgrade(type) && type.bool('Tactical_Build_Increments_Tech_Level');
+  // A player's side researches by itself too, or its bigger vehicles would never come.
+  researchBattlefrontTech(side) {
+    const world = this.world,
+      buildings = world.units.filter(unit => unit.structure && !unit.dead && world.ally(unit.side, side)),
+      advancesTech = type => isUpgrade(type) && type.bool('Tactical_Build_Increments_Tech_Level');
     if (world.teamSides(side).some(ally => world.queues[ally].upgrades.some(item => advancesTech(item.type)))) return;
     for (const building of buildings) {
       for (const type of world.productionOptions(building.type, side)) {
         if (advancesTech(type) && !world.owned[side].has(type.name) && !world.buy(building, type, side)) return;
       }
     }
+  }
+
+  stepBattlefrontTech(dt) {
+    const world = this.world;
+    if (!this.shooter || world.campaign || world.aiSuspended || this.setup.benchmark || (this.techTimer = (this.techTimer ?? TECH_CHECK) - dt) > 0) return;
+    this.techTimer = TECH_CHECK;
+    for (let side = 0; side < this.players.length; side++)
+      if (!world.beaten.has(this.teams[side]) && !this.ai[side].disabled && !this.editor?.commanderIdle(side)) this.researchBattlefrontTech(side);
   }
 
   think(side, army = true) {
@@ -3789,7 +3805,6 @@ export class LandGame {
       }
       ai.wait = { credits: [2000, 3000, 4000][Math.min(2, tech)], until: w.time + [30, 45, 60][Math.min(2, tech)] };
     }
-    this.researchBattlefrontTech(side, mine);
     const home = w.points.find(p => p.reinforce && p.side >= 0 && w.ally(p.side, side)) || this.shooter?.home(side) || null;
     if (
       home &&
@@ -3815,6 +3830,7 @@ export class LandGame {
     const w = this.world;
     if (this.setup.benchmark && !this.shooter) this.benchOrders(dt);
     this.shooter?.tick(dt);
+    this.stepBattlefrontTech(dt);
     this.players.forEach((p, i) => {
       if (this.ai[i].disabled || (p.human && !this.ai[i].playerType && !(this.shooter && i === this.me))) return;
       if (w.aiSuspended || w.beaten.has(this.teams[i]) || this.setup.benchmark) return;
@@ -4220,6 +4236,7 @@ export class LandGame {
     }
     this.weatherLightning(wx.lightning || 0, real);
     this.fx.wind = windDisturbances(w, dt, this.fx.wind || []);
+    this.fx.heatOn = !!gfx.heat && !this.shooter;
     this.fx.update(dt);
     const L = this.audio.listener;
     const cineLook = this.tacticalCinematics?.on ? this.tacticalCinematics.evaluate('target') : null;
@@ -4824,8 +4841,10 @@ export class LandGame {
     F.end(U);
   }
 
+  // The glow of bright parts and the heat haze over the finished picture, with the grade of Cinematic Lighting on top.
   extraPost(R) {
-    if (!extraFxOn()) return null;
+    const isGraded = extraFxOn();
+    if (!isGraded && !gfx.bloom && !gfx.heat) return null;
     if (this.gpuOn && !this.extraGpu) {
       this.extraGpuLoad ||= Promise.all([import('../gpu/programs-space.js'), import('../gpu/programs-lens.js')]).then(
         () => (this.extraGpu = true),
@@ -4836,13 +4855,11 @@ export class LandGame {
     let P = this.extraFx;
     if (!P) {
       P = this.extraFx = new PostFX(R);
-      P.strength = GRADE.bloom;
-      P.mBright.uniforms.cutoff.value = GRADE.cutoff;
-      useGrade(P, true);
+      P.heatScene = this.fx.heatScene;
       this.extraCompiled = !R.compileAsync || !!R.isMirror || R === this.gpu;
       if (!this.extraCompiled)
         (async () => {
-          for (const m of [P.mBright, P.mBlur, P.mCombine, P.extraLens]) {
+          for (const m of [P.mBright, P.mBlur, P.mCombine]) {
             P.quad.material = m;
             await Promise.resolve(R.compileAsync(P.quad, P.quadCam, P.quadScene)).catch(() => {});
           }
@@ -4856,6 +4873,12 @@ export class LandGame {
       P.pr = R.getPixelRatio();
     }
     P.bloom = !!gfx.bloom;
+    P.heat = !!gfx.heat;
+    useGrade(P, isGraded);
+    P.smoothsEdges = isGraded;
+    const mapBloom = this.map.environment?.bloom;
+    // (the grade has a soft glow of its own on maps that ask for less)
+    P.setBloom(isGraded && (mapBloom?.strength ?? 0) < GRADE.bloom ? { strength: GRADE.bloom, cutoff: GRADE.cutoff, size: 0.25 } : mapBloom);
     return P;
   }
 
@@ -5611,7 +5634,7 @@ export class LandGame {
         600
       );
       this.shadows.frustumCulled = false;
-      this.shadows.renderOrder = 1;
+      this.shadows.renderOrder = 0.8;
       scene.add(this.shadows);
       this.shadowM = new THREE.Matrix4();
       this.shadowQ = new THREE.Quaternion();

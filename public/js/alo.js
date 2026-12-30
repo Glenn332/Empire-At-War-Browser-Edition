@@ -121,6 +121,8 @@ function readVertices(buf, g, at) {
     rigid = /RSkin/.test(g.format);
   const skinIndex = skinned ? new Float32Array(n * 4) : null,
     skinWeight = skinned ? new Float32Array(n * 4) : null;
+  // grass: the middle of the blade each vertex belongs to, which it turns about
+  const bladeRoot = /Grass/.test(g.format) && stride === 144 ? new Float32Array(n * 3) : null;
   const idxAt = stride === 144 ? 112 : 96,
     wAt = idxAt + 16;
   for (let i = 0; i < n; i++) {
@@ -133,6 +135,7 @@ function readVertices(buf, g, at) {
     }
     uv[i * 2] = src.getFloat32(o + 24, true);
     uv[i * 2 + 1] = src.getFloat32(o + 28, true);
+    if (bladeRoot) for (let k = 0; k < 3; k++) bladeRoot[i * 3 + k] = src.getFloat32(o + 128 + k * 4, true);
     if (col) for (let k = 0; k < 4; k++) col[i * 4 + k] = src.getFloat32(o + 80 + k * 4, true);
     if (skinned) {
       for (let k = 0; k < 4; k++) {
@@ -142,7 +145,7 @@ function readVertices(buf, g, at) {
       if (rigid) skinIndex[i * 4 + 1] = skinIndex[i * 4 + 2] = skinIndex[i * 4 + 3] = skinIndex[i * 4];
     }
   }
-  return { pos, nrm, uv, tan, bin, col, skinIndex, skinWeight };
+  return { pos, nrm, uv, tan, bin, col, skinIndex, skinWeight, ...(bladeRoot ? { bladeRoot } : {}) };
 }
 
 function parseMesh(r, c, outline) {

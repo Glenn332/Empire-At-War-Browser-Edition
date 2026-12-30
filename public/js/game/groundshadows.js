@@ -258,7 +258,7 @@ export class GroundBlots {
     geometry.setIndex(index);
     const mesh = new THREE.Mesh(geometry, blotMaterial(outline.texture));
     mesh.frustumCulled = mesh.matrixAutoUpdate = false;
-    mesh.renderOrder = 1;
+    mesh.renderOrder = 0.8;
     this.root.add(mesh);
     return { mesh, wide: outline.wide, count: 0 };
   }

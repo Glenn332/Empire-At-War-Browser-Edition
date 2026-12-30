@@ -47,6 +47,15 @@ assert.deepEqual(
 );
 assert.equal(endor.activeEnvironment, 0);
 
+// the glow of bright parts and the wind come from the map, with the usual values where it leaves them out
+for (const { bloom, wind } of endor.environments) {
+  assert.equal(bloom.strength, 1);
+  assert.ok(Math.abs(bloom.cutoff - 0.9) < 0.01);
+  assert.equal(bloom.size, 1);
+  assert.equal(wind.speed, 2);
+  assert.equal(wind.heading, 0);
+}
+
 const seen = new Map();
 for (let seed = 0; seed < 40; seed++) {
   const a = ted('_MP_LAND_ENDOR'),

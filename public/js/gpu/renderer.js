@@ -18,7 +18,7 @@ const LAZY = [
   'mipPipe',
   'mipSampler',
   'softPipes',
-  'softTex',
+  'softGen',
   'lightsNow',
   'lightsFrame',
   'canvasState',
@@ -600,8 +600,8 @@ export class GPURenderer {
     if (t.depthTexture) this.depthViews.delete(t.depthTexture);
     t.removeEventListener?.('dispose', this.onTargetDispose);
     // a frame being recorded may still use them: they go after it is submitted
-    if (this.encoder) this.later(s.color, s.depth, s.multisampled);
-    else for (const x of [s.color, s.depth, s.multisampled]) x?.destroy();
+    if (this.encoder) this.later(s.color, s.depth, s.multisampled, s.solid?.tex);
+    else for (const x of [s.color, s.depth, s.multisampled, s.solid?.tex]) x?.destroy();
   }
 
   begin() {
@@ -716,7 +716,7 @@ export class GPURenderer {
         h = c.height;
       let s = this.canvasState;
       if (!s || s.w !== w || s.h !== h) {
-        if (s) this.later(s.color, s.depth);
+        if (s) this.later(s.color, s.depth, s.solid?.tex);
         const usage = GPUTextureUsage.RENDER_ATTACHMENT;
         s = this.canvasState = {
           depthRead: null,
@@ -742,7 +742,7 @@ export class GPURenderer {
     let s = this.targets.get(t);
     const samples = t.samples > 1 && !t.depthTexture ? MSAA : 1;
     if (!s || s.w !== t.width || s.h !== t.height || s.samples !== samples) {
-      if (s) this.later(s.color, s.depth, s.multisampled);
+      if (s) this.later(s.color, s.depth, s.multisampled, s.solid?.tex);
       else if (typeof t.addEventListener === 'function')
         t.addEventListener('dispose', (this.onTargetDispose ||= ev => this.dropTarget(ev.target)));
       const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC;
@@ -893,17 +893,18 @@ export class GPURenderer {
   softSplit(T, ctx) {
     const d = this.device;
     this.pass.end();
-    let S = this.softTex;
-    if (!S || S.w !== T.w || S.h !== T.h) {
-      if (S) this.later(S.tex);
+    // the depth of what is solid, one for each target: a frame can draw soft particles into more than one (the picture
+    // a lake mirrors, then the screen)
+    if (!T.solid) {
       const tex = d.createTexture({
         size: [T.w, T.h],
         format: 'r32float',
         usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
       });
-      S = this.softTex = { w: T.w, h: T.h, tex, view: tex.createView(), gen: (S ? S.gen : 0) + 1 };
-      this.depthViews.set(env.softDepth, { view: S.view, gen: S.gen, id: 0, levels: 1 });
+      T.solid = { tex, view: tex.createView(), gen: (this.targetGen = (this.targetGen || 0) + 1), id: 0, levels: 1 };
     }
+    this.depthViews.set(env.softDepth, T.solid);
+    this.softGen = T.solid.gen;
     const ms = T.samples > 1;
     let R = (this.softPipes ||= {})[ms ? 'ms' : 'ss'];
     if (!R) {
@@ -936,23 +937,51 @@ export class GPURenderer {
       T.softGroup = d.createBindGroup({ layout: R.layout, entries: [{ binding: 0, resource: T.depthRead }] });
     }
     const rp = this.encoder.beginRenderPass({
-      colorAttachments: [{ view: S.view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }]
+      colorAttachments: [{ view: T.solid.view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }]
     });
     rp.setPipeline(R.pipe);
     rp.setBindGroup(0, T.softGroup);
     rp.draw(3);
     rp.end();
+    this.resumePass(T, ctx);
+  }
+
+  // Copies what is drawn so far into the texture (see scenepicture.js), and goes on drawing.
+  copyScene(texture) {
+    const T = this.passT;
+    if (!this.pass) return;
+    this.pass.end();
+    let copy = this.textures.get(texture);
+    if (!copy || copy.w !== T.w || copy.h !== T.h || copy.format !== T.format) {
+      if (copy) this.later(copy.tex);
+      const tex = this.device.createTexture({
+        size: [T.w, T.h],
+        format: T.format,
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+      });
+      copy = { tex, view: tex.createView(), w: T.w, h: T.h, format: T.format, gen: (this.targetGen = (this.targetGen || 0) + 1), version: texture.version, rt: true, dim: '2d', levels: 1 };
+      this.textures.set(texture, copy);
+    }
+    if (T.samples > 1)
+      this.encoder.beginRenderPass({ colorAttachments: [{ view: T.colorView, resolveTarget: copy.view, loadOp: 'load', storeOp: 'store' }] }).end();
+    else this.encoder.copyTextureToTexture({ texture: T.color }, { texture: copy.tex }, [T.w, T.h]);
+    this.resumePass(T, this.ctx);
+  }
+
+  resumePass(T, ctx) {
     const pass = this.encoder.beginRenderPass({
       colorAttachments: [
         { view: T.colorView, resolveTarget: T.samples > 1 && !this.holdResolve ? T.resolve : undefined, loadOp: 'load', storeOp: 'store' }
       ],
-      depthStencilAttachment: {
-        view: T.depthView,
-        depthLoadOp: 'load',
-        depthStoreOp: 'store',
-        stencilLoadOp: 'load',
-        stencilStoreOp: 'store'
-      }
+      depthStencilAttachment: T.depthView
+        ? {
+            view: T.depthView,
+            depthLoadOp: 'load',
+            depthStoreOp: 'store',
+            stencilLoadOp: 'load',
+            stencilStoreOp: 'store'
+          }
+        : undefined
     });
     this.pass = pass;
     this.last = { pipeline: null, g1: null, g3: null, vb: [], vo: [], ib: null, ref: 0 };
@@ -1650,8 +1679,9 @@ export class GPURenderer {
     const fam = S.fam,
       list = fam.textures(m),
       dims = fam.dims || (fam.dims = fam.layout.filter(e => e.texture));
-    if (S.groupFrame === this.frameNo && S.layout === pipe.layout.g1 && sameList(S.texRefs, list)) return S.group;
+    if (S.groupFrame === this.frameNo && S.layout === pipe.layout.g1 && (!fam.soft || S.softGen === this.softGen) && sameList(S.texRefs, list)) return S.group;
     S.groupFrame = this.frameNo;
+    S.softGen = this.softGen;
     S.texRefs = list;
     const views = this.viewsOut || (this.viewsOut = []);
     let same = !!S.group && S.layout === pipe.layout.g1 && S.gens.length === list.length * 2;

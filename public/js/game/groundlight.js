@@ -1,9 +1,9 @@
 // The daylight, haze and sky of a battle over land: the map's own, a little lighter than the land game has it where the
 // sun does not reach, because craft fly right past what is in the shade.
 import * as THREE from 'three';
-import { lighting, loadModel, setPlanetEnvironment } from '../model.js';
+import { lighting, loadModel, setPlanetEnvironment, setWind } from '../model.js';
 import { loadALO } from '../alo.js';
-import { skyMaterial } from './terrain.js';
+import { lightSky, skyMaterial } from './terrain.js';
 import { landModelName } from './landmodels.js';
 
 const PLAIN_HAZE = [0.75, 0.8, 0.85];
@@ -37,13 +37,18 @@ export function setGroundLight(environment, look) {
   lighting.fillColor2.value.setRGB(0, 0, 0);
   lighting.fillWrap.value = 0;
   lighting.ambient.value.setRGB(...ambient);
-  lighting.shadowTint.value.setRGB(-1, -1, -1);
+  lighting.shadowTint.value.setRGB(...(environment.shadow || [0.5, 0.5, 0.5]));
+  setWind(environment.wind);
   // (the map's lights as its own effects take them)
   lighting.mapLights.value = {
     lights: environment.lights.map(light => ({ direction: wayOf(light).toArray(), color: [...light.color], specular: [...(light.specular || [1, 1, 1])] })),
     ambient: [...ambient]
   };
+  lightSky({ ...lighting.mapLights.value, ambient: environment.ambient });
 }
+
+// Stars shine by themselves, whatever the light.
+const domeParams = ({ shader, params }) => (/starfield/i.test(shader || '') ? { ...params, Emissive: [0.5, 0.5, 0.5] } : params);
 
 // The map's sky in place of the stars.
 export class GroundSky {
@@ -71,13 +76,13 @@ export class GroundSky {
   // Domes are drawn with the land's sky material, which goes over into the haze at the horizon (some mods draw theirs as
   // stars, which would hide it); all else keeps its own. None of it has depth: it is behind everything.
   dress(sky, data) {
-    const domes = new Map((data?.meshes || []).filter(mesh => /skydome|starfield/i.test(mesh.subs[0]?.material.shader || '')).map(mesh => [mesh.name.toUpperCase(), mesh.subs[0].material.params]));
+    const domes = new Map((data?.meshes || []).filter(mesh => /skydome|starfield/i.test(mesh.subs[0]?.material.shader || '')).map(mesh => [mesh.name.toUpperCase(), domeParams(mesh.subs[0].material)]));
     for (const [name, node] of sky.meshByName)
       node.traverse(part => {
         if (!part.isMesh) return;
         const params = domes.get(name);
         if (params) {
-          part.material = skyMaterial(params);
+          part.material = skyMaterial(params, part.geometry);
           this.steps.push(part.material.userData.tick);
         } else {
           const source = part.material;
