@@ -1311,7 +1311,7 @@ export class SpaceShooter extends CraftCommander {
       if (e.code === 'Enter' || e.code === 'NumpadEnter') {
         e.preventDefault();
         e.stopImmediatePropagation();
-        this.launch();
+        if (this.deployScreen?.leavesEnter ?? true) this.launch();
       }
       return;
     }

@@ -20,7 +20,13 @@ const iconOf = type => [type, type && unitTypeOf(type)].map(each => each?.str('I
 export class DeployScreen extends PageCanvas {
   static async create(shooter, mode) {
     const script = moduleName(mode.deployScreen),
-      screen = new DeployScreen(shooter, script, ...(await loadPageScripts([script])), settingReader(mode, shooter.game.setup), bookOf(mode, script));
+      screen = new DeployScreen(
+        shooter,
+        script,
+        ...(await loadPageScripts([script])),
+        settingReader(mode, shooter.game.setup),
+        bookOf(mode, script)
+      );
     return screen.runs ? screen : null;
   }
 
@@ -43,6 +49,12 @@ export class DeployScreen extends PageCanvas {
   get listens() {
     const settings = this.shooter.setEl;
     return this.isShown && (!settings || settings.classList.contains('hidden'));
+  }
+
+  // Whether Enter launches as on the game's own screen when the script had no use for it: not while the script's screen is
+  // out of sight, as in a scene. It would not know that a craft it is to launch later has gone.
+  get leavesEnter() {
+    return !this.runs || this.listens;
   }
 
   // The frame of the game's own screen gives way while the script runs.
