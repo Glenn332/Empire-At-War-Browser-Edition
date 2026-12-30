@@ -45,7 +45,13 @@ const sprites = batchOf(),
   bolts = batchOf(),
   light = batchOf();
 light.mesh = { material: { uniforms: { depthSpan: { value: { x: 0, y: 0 } }, zScale: { value: 8 } } } };
-const drawing = { eye: { x: 0, y: 0, z: 0 }, batch: light, renderer: { bolts }, line: FlightEffects.prototype.line };
+const drawing = {
+  eye: { x: 0, y: 0, z: 0 },
+  batch: light,
+  renderer: { bolts },
+  line: FlightEffects.prototype.line,
+  shooter: { liking: { flashes: 1 } }
+};
 const store = new ShotStore(),
   world = {};
 const shotOf = (name, more = {}) => new Shot(store, { def: { name }, x: 0, y: 0, z: 0, sx: 0, sy: 0, sz: 0, vx: 100, vy: 0, vz: 0, speed: 100, ...more }, 1);

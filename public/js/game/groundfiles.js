@@ -6,6 +6,7 @@ import { fetchText } from '../vfs.js';
 import { parseXML } from '../xml.js';
 import { db } from '../gamedata.js';
 import { loadMapHeader, skirmishMaps } from '../ted.js';
+import { readWeathers } from './battleweather.js';
 
 // The attributes of <Grounds>, or of one <Ground>, and the numbers of the ground they set: name, least, most.
 const NUMBERS = {
@@ -78,10 +79,21 @@ const mapFile = name => name.trim().replace(/\.ted$/i, '') + '.TED';
 export function readGroundFile(text) {
   const root = parseXML(text).child('Grounds');
   if (!root) return { grounds: [], notWith: [] };
-  const shared = readNumbers(root);
+  const shared = readNumbers(root),
+    weathers = readWeathers(root.child('Weathers'));
+  const readGround = row => ({
+    map: mapFile(row.attrs.Map),
+    name: row.attrs.Name || '',
+    isOffered: !isNo(row.attrs.Offered),
+    numbers: { ...shared, ...readNumbers(row), ...readCity(row.child('City')) },
+    ...(weathers ? { weathers } : {})
+  });
   return {
     notWith: wordsOf(root.attrs.Not_With),
-    grounds: root.all('Ground').filter(row => row.attrs.Map).map(row => ({ map: mapFile(row.attrs.Map), name: row.attrs.Name || '', isOffered: !isNo(row.attrs.Offered), numbers: { ...shared, ...readNumbers(row), ...readCity(row.child('City')) } }))
+    grounds: root
+      .all('Ground')
+      .filter(row => row.attrs.Map)
+      .map(readGround)
   };
 }
 
@@ -104,7 +116,7 @@ async function loadGrounds(file) {
   return found;
 }
 
-// The grounds of a mode that this game has: { map, name, isOffered, numbers }.
+// The grounds of a mode that this game has: { map, name, isOffered, numbers, weathers }.
 export function groundsOf(mode) {
   if (!mode?.ground) return Promise.resolve([]);
   const key = mode.ground.file.toUpperCase();

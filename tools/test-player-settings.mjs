@@ -143,6 +143,49 @@ assert.equal(pilot.repairShips.canRearm, false);
 // ---- how the stick answers ----
 const turn = (stickLiking, push) => SpaceShooter.prototype.stickShare.call({ liking: { stick: stickLiking } }, push);
 assert.deepEqual([turn(1, -0.25), turn(2, 0.25), turn(0.5, -0.5), turn(2, 1)], [-0.25, 0.5, -0.25, 1]);
+
+// ---- how much shaking and flashes are left ----
+{
+  const { FlightHud, NO_LIKING } = await import('../public/js/game/flighthud.js'),
+    { FlightEffects } = await import('../public/js/game/flighteffects.js'),
+    { FlightScenes } = await import('../public/js/game/flightscene.js');
+  const shooter = {
+      liking: { ...NO_LIKING },
+      r: {
+        camera: {
+          turned: 0,
+          rotateX(by) {
+            this.turned = Math.abs(by);
+          },
+          rotateY() {}
+        }
+      }
+    },
+    set = FlightHud.prototype.handling.call({ shooter });
+  const looks = () => {
+    shooter.r.camera.turned = 0;
+    const lit = [],
+      craft = { speed: 0, heading: 0 },
+      add = (...row) => lit.push(row.length > 8 ? row[7] : row[7]);
+    FlightEffects.prototype.gunFlash.call(
+      { effects: { Gun_Flash: { size: 2 } }, flown: craft, shooter, tintOf: () => [1, 1, 1] },
+      { from: craft, age: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, def: { name: 'BOLT' } },
+      1,
+      { add },
+      { add }
+    );
+    FlightScenes.prototype.shake.call({ jolt: { at: 0, strength: 1 }, shooter }, 0.05);
+    return [...lit.map(value => +value.toFixed(3)), +shooter.r.camera.turned.toFixed(3)];
+  };
+  const usual = looks();
+  assert.ok(usual.every(value => value > 0));
+  set.Set_Flashes(0.5);
+  set.Set_Shake(0);
+  assert.deepEqual(looks(), [...usual.slice(0, -1).map(value => +(value / 2).toFixed(3)), 0]);
+  set.Set_Flashes(7);
+  set.Set_Shake('x');
+  assert.deepEqual([shooter.liking.flashes, shooter.liking.shake], [1, 1], 'never more than usual');
+}
 // ---- what a row says, and one that goes further than the setting of the game it changes ----
 const tipped = readGameModes('<Game_Modes><Game_Mode Name="T"><Tweaks_Page Name="P"><Group><Setting Name="A" Type="Slider" Tip="What it does." /><Setting Name="B" Type="Toggle" /></Group></Tweaks_Page></Game_Mode></Game_Modes>')[0];
 assert.deepEqual(settingsOf(tipped).map(setting => setting.tip), ['What it does.', '']);

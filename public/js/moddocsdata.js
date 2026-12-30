@@ -290,6 +290,44 @@ export const TAGS = [
     ]
   },
   {
+    name: 'Weathers',
+    intro:
+      'Weather your mode chooses for a battle over land, in the file that `<Battle_Ground>` names. Each `<Weather>` stands for one value of a setting. `Value` and `Name` are enough for clear weather, and `Scenario` for one that falls. See Battles over land.',
+    rows: [
+      [
+        '<Weathers Setting="Weather">',
+        'Goes in `<Grounds>` and counts for all its maps. `Setting` is one of your settings, so chance (`Random`) or the host decides it. A value without a `<Weather>` leaves the map its own weather.'
+      ],
+      ['<Weather Value="2" Name="Rain">', 'The weather for this value. Your scripts get the name.'],
+      ['Scenario="Rain_Constant"', 'What falls, is heard and flashes: a name from `WeatherScenarios.xml`. Without it the sky is clear.'],
+      [
+        'Lands="Temperate Forest"',
+        'Kinds of land it can be on: `Temperate`, `Arctic`, `Desert`, `Forest`, `Swamp`, `Volcanic` or `Urban`. On another land the first `<Weather>` with a `Scenario` that suits it is taken. All kinds when left out.'
+      ],
+      [
+        'Missile_Range="0.8"',
+        'The share of their range that is left to missiles and torpedoes: for a lock, and for those that look for a target themselves. From 0.05 to 4, and 1 when left out.'
+      ],
+      ['Gun_Reach="0.85"', 'The same for the range of guns on the ground.'],
+      [
+        'Sight="1400"',
+        'How far off pilots see other craft, for people and computer pilots of both sides. A craft farther away has no mark and cannot be a target. When left out, or at 0, they see as far as ever.'
+      ],
+      [
+        'Sky="0.4 0.45 0.5"',
+        'The colour of the clouds of this weather, as red, green and blue from 0 to 1. They cover the sky and hide the sun, and the haze has their colour. At night they are darker. Without it the map keeps its own sky.'
+      ],
+      [
+        'Sun="0.35"',
+        'The share of the sunlight that comes through. The less it is, the fainter the shadows. From 0.05 to 4, and 1 when left out.'
+      ],
+      [
+        'Haze="0.4"',
+        'How far off the haze of `<Ground_Look>` is in it: 0.4 brings it to less than half the distance. From 0.05 to 4, and 1 when left out.'
+      ]
+    ]
+  },
+  {
     name: 'Ground_Look',
     intro: 'How a battle in space over land looks and sounds. It goes in the file of `Data/XML/Grounds` that your mode names, beside the maps. Light, sky, weather, water, plants and animals are those of the map. Everything has a value of its own, so you only write what you want to change.',
     rows: [
@@ -329,7 +367,8 @@ export const TAGS = [
   },
   {
     name: 'Pilot_Abilities',
-    intro: 'The file that `<Pilot_Abilities>` names: abilities for craft flown by pilots, and which squadron has which. Only the leader of a squadron has them. The key for the ability of a Hero uses the first one that is ready. Times are in seconds, distances in units of the map, angles in degrees to each side and shares of 1. Computer pilots use them at a level of `<Computer_Pilots>`, and looks are drawn in a mode with `<Battle_Effects>`. Your HUD reads them with `View.Get_Abilities` and `View.Get_Threat`.',
+    intro:
+      'The file that `<Pilot_Abilities>` names: abilities for craft flown by pilots, and which squadron has which. Only the leader of a squadron has them. The key for the ability of a Hero uses the first one that is ready. Times are in seconds, distances in units of the map, angles in degrees to each side and shares of 1. Computer pilots use them at a level of `<Computer_Pilots>`, and looks are drawn in a mode with `<Battle_Effects>`; `<Battle_Effects />` is enough. Your HUD reads them with `View.Get_Abilities` and `View.Get_Threat`.',
     rows: [
       ['Spare="Rapid_Fire"', 'The ability of a Hero in the list whose game gives it none that is in the file.'],
       ['Off="LUCKY_SHOT"', 'Kinds of abilities of the game nobody can use in the mode. Those of your file still work.'],
@@ -365,12 +404,27 @@ export const TAGS = [
       ['Enemy_Within, Enemy_Beyond, Aim_Within, Aim_Beyond', 'In `<Use>`: how far off its target is, and how many degrees off its nose. `Craft_Only` asks for a target that is a craft.'],
       ['Behind_Within, Craft_Ahead, Ahead_Within', 'In `<Use>`: an enemy craft so near behind it, or so many craft ahead of it within a distance.'],
       ['Shield_Below, Shield_Above, Is_Hurt, Is_Followed, Missile_Near', 'In `<Use>`: the share of its shields, that it is badly hurt, that an enemy is behind it, and that a missile comes for it.'],
-      ['<Look Kind="Glow">', 'Something drawn while it works. `Glow`, `Ring` (rings that turn), `Edge` (a ball of light), `Shock` (rings that run out), `Ripple` (rings along the hull), `Sparks`, `Static`, `Waves` (rings as far as it jams or reaches), `Faults` (on the hull), `Trail`, `Flares`, `Bolts` and `Strands` (from the craft to its target), `Brackets` (a ring that closes on the target), `Swarm` (droids), `Cloud`, `Gather` (light drawn in before it goes off), `Wave` (the ring of a `Blast`), `Shake` (the view of pilots within `Size`) and `Hush` (the battle falls silent within `Size`).'],
+      ['<Look Kind="Glow">', 'Something drawn while it works. `Glow`, `Ring` (rings that turn), `Edge` (a ball of light), `Shock` (rings that run out), `Ripple` (rings along the hull), `Sparks`, `Static`, `Waves` (rings as far as it jams or reaches), `Faults` (on the hull), `Trail`, `Flares`, `Bolts` and `Strands` (from the craft to its target), `Brackets` (a ring that closes on the target), `Swarm` (droids), `Cloud`, `Gather` (light drawn in before it goes off), `Wave` (the ring of a `Blast`), `Shake` (the view of pilots within `Size`) and `Hush` (the battle falls silent within `Size`). Four more draw what you make yourself, see below: `Model`, `Hull`, `Band` and `Beam`.'],
       ['On="User"', 'In `<Look>`: `User`, `Nose`, `Tail`, `Guns`, `Wings`, `Target`, `Targets`, `Helpers` or `Place` (of a `Blast`).'],
       ['During="On"', 'In `<Look>`: the parts it is drawn in. `Aim`, `Fly` (the missile of `Droids`), `On`, `Boom`, `Gone` (droids that are thrown off) and `End` (just after it is over). All but the last when left out.'],
       ['Seen_By="Own_Side"', 'In `<Look>`: `Own_Side`, `Enemy`, `Pilot` (who uses it), `Others` or `All`. When left out everyone sees it, unless the craft hides from them.'],
       ['Color, Second_Color', 'In `<Look>`: three numbers from 0 to 1.'],
-      ['Size, Width, Count, Every, Seconds, Pace, Strength, Dark', 'In `<Look>`: how many times as large as the craft it is, how wide its lines are, how many there are, the time until it comes again (0 for once or always), how long it takes, how fast it moves, how bright it is, and how much light it takes from what is behind it.'],
+      [
+        'Model="My_Shield.alo"',
+        'With `Kind="Model"`: a model from `Data/Art/Models`, as large as the craft for each unit of its own size. It can have any shader, a compiled one of your mod too.'
+      ],
+      [
+        'Facing="Craft"',
+        'With `Model`: `Craft` (its X ahead, Y to the left, Z up), `Hull` (the same, stretched to the length, width and height of the hull), `Eye` (its X to the viewer) or `Level` (its axes along those of the map, whichever way the craft turns). `Craft` when left out.'
+      ],
+      ['Size_To="4"', 'With `Model`: its size after `Seconds`, starting from `Size`. With `Band` and `Beam`: how wide the far end is.'],
+      [
+        'Shader="My_Skin.fx"',
+        'With `Hull`, `Band` and `Beam`: a compiled shader of your mod, `Data/Art/Shaders/My_Skin.fxo`. `Hull` draws the hull of the craft once more with it, `Band` a ribbon that stays behind the spot for `Seconds`, and `Beam` a ribbon to the target. On a ribbon U goes across from 0 to 1 and V along it in units, and the vertex colour holds the age or the place along it (red), the place (green) and how much to show (alpha).'
+      ],
+      ['Texture="My_Noise.tga"', 'With `Shader`: a texture from `Data/Art/Textures`, which it reads as `Look_Texture`.'],
+      ['Values="1 0.5"', 'Up to four numbers of your own for the shader, as `Look_Values`. These are a `float4`, as are `Look_Color` (with the strength), `Look_Second_Color` and `Look_Time`: its age in seconds, how much of `Seconds` is over from 0 to 1, a number from 0 to 1 that is another one each time the ability is used, and 1 once the ability is over. `float Look_Left` is how many seconds the ability has left. There is also, with `Hull`, `float4 Look_Part[3]`: rows that turn a point into the frame of the craft, X ahead, Y left and Z up, with 1 for its size.'],
+      ['Size, Width, Count, Every, Seconds, Pace, Strength, Dark', 'In `<Look>`: how many times as large as the craft it is, how wide its lines are, how many there are, the time until it comes again (0 for once or always), how long it takes, how fast it moves, how bright it is, and how much light it takes from what is behind it. Left out: 1, 1, 3, 0, 0.6, 1, 1 and 0. The most is 5000, 500, 60, 60, 60, 50, 5 and 1.'],
       ['<Heroes Game="MARKER_A MARKER_B">', 'Squadrons that have abilities. With `Game` they count only in a game or mod with one of these types.'],
       ['<Hero Types="Red_Squadron" Abilities="Grip Rapid_Fire">', 'Squadrons or craft and what they have. The first row for a squadron counts. Without `Abilities` it has those of the file whose `Type` its game gives it.']
     ]
@@ -408,8 +462,15 @@ export const TAGS = [
       ['<Evade_Pause>, <Jink_Time>', 'The time between two evasions, and between the turns within one. With a `Jink_Time` of 0 it makes a single turn.'],
       ['<Brake>, <Surge>', 'The shares of its speed it brakes to and speeds up to. Above 0.75 it never brakes to let a pursuer fly past.'],
       ['<Break_Away>', 'A factor for how long it flies on after a pass.'],
+      ['<Break_Curve>', 'How fast it goes on turning after a pass, in radians a second. 0, or left out: it flies straight on.'],
+      [
+        '<Run_Weave>, <Run_Turn_Time>',
+        'While it runs from a pursuer: a factor for how far it swings to either side, and about how many seconds lie between two swings.'
+      ],
+      ['<Corkscrew>', 'How many units wide it winds round its course while it jinks or flies from a missile. 0, or left out: it does not.'],
       ['<Judgement>, <Adapt_Time>', 'How much it picks an evasion that suits both craft, and how soon it tries another when one fails.'],
       ['<Missile_Sight>, <Missile_Dodge>', 'How far off it sees a missile, and the chance that it breaks away.'],
+      ['<Missile_Dodge_Turn>', 'The share of its turn rate it uses to break away from a missile. 1.2 when left out.'],
       ['<Ability_Chance>', 'How often it takes a chance to use an ability of `<Pilot_Abilities>`. It looks twice a second.'],
       ['<Missile_Chance>, <Bomber_Missile_Chance>, <Wingman_Missile_Chance>', 'The chance that a pilot fires a missile or torpedo at a craft it has lined up: in a fighter, in a bomber, and as the wingman of a person. Against ships they always fire. 1 when left out.'],
       ['<Missile_Pause>, <Bomber_Missile_Pause>', 'How many times longer than its craft has to a pilot waits until the next missile, and how much longer still a bomber does that fired at a craft.'],
@@ -426,6 +487,9 @@ export const TAGS = [
       ['<Boost>', 'The chance that it boosts when that helps.'],
       ['<Most_On_Person>, <Most_On_Person_With_Friends>', 'How many go after one person at once, without and with other people on the side of that person.'],
       ['<Person_Speed>, <Person_Turn>, <Person_Break_Away>', 'Its speed, turning and `Break_Away` against a person, as shares of the usual ones.'],
+      ['<Person_Hit_Speed>', 'Its speed against a person just after it was hit, in place of `Person_Speed`.'],
+      ['<Person_Craft_Speed>', 'Against a person it never flies faster than this share of the top speed of that person\'s craft. 0, or left out: that does not matter.'],
+      ['<Person_Boost>', 'The chance that it boosts against a person, in place of `Boost`.'],
       ['<Craft_Aim_Error>', 'How far its shots at the craft of another computer pilot go ahead of or behind it at most, twice this share of the way that craft moves until they arrive. 0, or left out: they are aimed right.'],
       ['<Missile_Reach>', 'It fires missiles at ships and craft from this far off, when that is more than its launcher reaches. They then fly far enough as well.'],
       ['<Run_Break>', 'How many seconds a bomber sent at a ship flies on past it before it comes back for another run. It goes in fast and fires all the way. 0, or left out: it flies as its squadron does.'],
@@ -445,6 +509,7 @@ export const TAGS = [
       ],
       ['<Group Name="...">', 'A column of the list of controls.'],
       ['<Key Code="..." Action="...">', 'What a key or button does. Several codes with one action all do it; with as many actions each code gets its own. Leave `Code` out for a line that only tells players something, such as what the mouse does.'],
+      ['Hold="0.6"', 'With the actions `Own_1` to `Own_4`, whose work your battle script does in `On_Flight_Key`: how many seconds the key is held until it counts, up to 5. Without it, it counts at once.'],
       ['Label', 'What the list shows as the key. Without it the names of the keys.'],
       ['Text', 'What the list says about it. Without it the usual words.']
     ]
@@ -455,14 +520,35 @@ export const TAGS = [
     rows: [
       ['<Eye Ahead="0.28" Up="0.12">', 'Where the eye of the pilot is, in sizes of the craft from its middle.'],
       ['<Cockpit Name="Interceptor">', 'One cockpit, and the name a script knows it by.'],
-      ['<Model>', 'Its `.alo` file from `Data/Art/Models`. The eye is at 0, 0, 0 and looks along X, with Y to the left and Z up. Keep every part at least 0.12 from the eye. Light is not added, so paint it into the textures and vertex colours.'],
+      [
+        '<Model>',
+        'Its `.alo` file from `Data/Art/Models`. The eye is at 0, 0, 0 and looks along X, with Y to the left and Z up. Keep every part at least 0.12 from the eye. Light is not added, so paint it into the textures and vertex colours, or set `<Lit>`.'
+      ],
+      [
+        '<Lit>',
+        '`Yes` to draw the model with its own shaders in the light of the battle, as the craft outside: the sun moves over it as the craft turns. A compiled shader of your mod works too. Live screens keep their own light. A see-through surface, such as a window, does not hide the marks outside.'
+      ],
+      [
+        '<Light Script="Cockpits/Lights" Rate="30">',
+        'A script that turns lamps on and off, and how often it runs in a second, up to 60. See `For the lights of a cockpit`.'
+      ],
       ['<Units>', 'The types flown from it, by name.'],
       ['<Name_Has>', 'Words to look for in the name of a type. `*` stands for more letters and `+` for a second word: `TIE+*BOMBER*`.'],
       ['<Flown_As Faction="Empire" Category="Bomber" Hero="Yes">', 'Craft of a faction, of a category, heroes, or all of these at once.'],
       ['<Default>', '`Yes` for the cockpit of every other craft.'],
       ['<Screen Mesh="SCREEN_1">', 'A mesh of the model with a live picture on it.'],
       ['Script="Cockpits/Radar"', 'The script that draws the picture, from `Data/Scripts` and without `.lua`. See `On the screens of a cockpit`.'],
-      ['Width="256", Height="256", Rate="10"', 'The size of the picture in points, and how often it is drawn in a second, up to 30.']
+      ['Width="256", Height="256", Rate="10"', 'The size of the picture in points, and how often it is drawn in a second, up to 30.'],
+      [
+        '<Moving_Part Bone="STICK" By="Pitch">',
+        'A part that moves while the craft is flown: the meshes on this bone of the model, with their points measured from it. `By` is what it follows: `Pitch` (1 is nose up), `Yaw` and `Roll` (1 is right), all three from -1 to 1; `Throttle` and `Boost` from 0 to 1; `S_Foils`, 1 when open; `Bank`, how far the craft lies over, for a ball that stays level. A bone can have several, one for each axis.'
+      ],
+      ['Axis="Y"', 'The axis of the bone it turns about or slides along: `X`, `Y` or `Z`.'],
+      [
+        'Turn="-12 12", Slide="0 0.05"',
+        'Where it goes, from the lowest value to the highest: in degrees, or in the units of the model. One number alone starts from 0.'
+      ],
+      ['Speed="12"', 'How fast it follows. Higher is quicker.']
     ]
   },
   {
@@ -536,6 +622,10 @@ export const CALLBACKS = [
       ['On_Unit_Built(unit, player)', 'A player finished building a unit.'],
       ['On_Ship_Left_Behind(ship)', 'A ship you hold with `Ships.Restrict` stayed while its fleet retreated. Return true when you dealt with it, for example with `Ships.Capture`. Otherwise it gets away.'],
       ['On_Battle_Loaded()', 'A saved battle was loaded. Your values and HUD are back. Show your screens again here.'],
+      [
+        'On_Flight_Key(player, name, person)',
+        'With `<Flight_Keys>`: a pilot used a key with one of the actions `Own_1` to `Own_4`, and `name` is that action. `person` is 0 for the one whose computer runs the battle, and otherwise the number of the player who joined.'
+      ],
       ['On_Quit()', 'The player picked Quit in the menu and confirmed it. Return true to stay for now, for example to show how it went first. Quitting again within 20 seconds always leaves.'],
       ['On_Battle_End()', 'The battle is over.']
     ]
@@ -571,6 +661,15 @@ export const CALLBACKS = [
     title: 'On the screens of a cockpit',
     rows: [
       ['Draw_Screen(Pen)', 'Draw the picture of this screen now. The script runs on the computer of the pilot and has `Flight` and `Pen`, and nothing it can change the battle with. After an error it is not called again.']
+    ]
+  },
+  {
+    title: 'For the lights of a cockpit',
+    rows: [
+      [
+        'Set_Light(Light)',
+        'Set the lamps to the state the craft is in now. The script runs on the computer of the pilot and has `Flight` and `Light`, and nothing it can change the battle with. After an error it is not called again.'
+      ]
     ]
   },
   {
@@ -798,6 +897,12 @@ export const OBJECTS = [
         ['Wingmen, Wingmen_Attack', 'How many fly along, and whether they attack the target.'],
         ['Wing', 'With the rule `Wing_Orders`: `Order` ("Attack", "Cover", "Form_Up" or "Free"), `Formation` ("Sword", "Daggers" or "Shield") and `Spacing` ("Close", "Regular" or "Loose"). Otherwise nil.'],
         ['Is_Hero, Is_Repairing', 'Whether the craft is a hero, and whether a ship repairs it now (`Control.Set_Repairs`).'],
+        [
+          'Weather',
+          'The weather your `<Weathers>` chose: `Name` and `Level`, as from `Battle.Get_Weather`. Nil without one. The script of your lights can hand it to your glass, for rain or dust on it.'
+        ],
+        ['Missile_Warning, Is_Over_Land', 'Whether a missile is on its way to the craft, and whether the battle is fought over land.'],
+        ['Held_Key', 'While a key with `Hold` is held: its `Action`, and `Share`, how far it is from 0 to 1. Otherwise nil.'],
         ['Strain', 'How long and hard the craft has been turning, from 0 to 1.'],
         ['Ion', 'While an ion hit slows the craft: `Left` and `Most`, the seconds left and in all, and `Age`, the seconds since the hit. Otherwise nil.'],
         ['Abilities', 'By kind, whether each is on: `Abilities.SPOILER_LOCK`.'],
@@ -806,6 +911,19 @@ export const OBJECTS = [
         ['Target.Nose, Top, Side', 'Which way the target faces: its front, its top and its right side, written the same way.']
       ]
     }
+  },
+  {
+    name: 'Light',
+    needs: 'Cockpits',
+    intro: 'The lamps of a cockpit. Only the script in `<Light>` gets it.',
+    rows: [
+      ['Get_Cockpit()', 'The name of the cockpit.'],
+      ['Show_Mesh(name, on)', 'Shows a mesh of the model, or with `false` hides it. A lamp can be a lit mesh over a dark one.'],
+      [
+        'Set_Value(name, value, ...)',
+        'Sets a parameter of your own compiled shader: one number, or as many as it has, up to 64. Needs `<Lit>`.'
+      ]
+    ]
   },
   {
     name: 'View',
@@ -822,6 +940,8 @@ export const OBJECTS = [
       ['Get_Setting(name)', 'The value of one of your settings. A personal one is as this player has it now.'],
       ['Set_Stick_Response(value)', 'How the stick of a controller turns the craft: 1 evenly, more turns harder from a small push, less is finer near the middle. A full push is always a full turn. 0 leaves it to the mouse sensitivity, as without your script.'],
       ['Set_Hit_Volume(value)', 'How loud the sounds of the pilot\'s own hits are: 1 as usual, 0 for none.'],
+      ['Set_Shake(share)', 'How much of the shaking of the view is left, from 0 to 1: of hits, blasts, boost and hard turns.'],
+      ['Set_Flashes(share)', 'How bright flashes still are, from 0 to 1: at guns, where shots land, of large blasts and of lightning. At 0 a pilot does not see where such shots land.'],
       ['Get_Warnings()', 'A table with `Missile` and `Enemy_Behind` (places with `Distance`, or nil), `Is_Near_Edge`, and `Leaving`: outside the battlefield, a place that leads back, with the `Seconds` left.'],
       ['Get_Hurts()', 'The last hits on the craft: places they came from, with `Age` in seconds and `Is_Shield`.'],
       ['Get_Hits()', 'The last hits of the pilot: `Age`, `Is_Kill`, `Is_Shield` and `Is_Heavy`.'],
@@ -1048,6 +1168,10 @@ export const OBJECTS = [
       ['Is_Land()', 'Whether this is a land battle.'],
       ['Is_Conquest()', 'Whether the battle belongs to a Galactic Conquest.'],
       ['Get_Time()', 'Seconds since the battle began. It stops while the game is paused.'],
+      [
+        'Get_Weather()',
+        'The weather your `<Weathers>` chose for a battle over land: `Name`, and in `Level` how strong it is now, from 0 to 1. Nil without one.'
+      ],
       ['Get_Players()', 'The players that fight in this battle.'],
       ['Get_Map_Center()', 'The position in the middle of the map.'],
       ['Count_Units(player, position, radius)', 'How many ships, squadrons or companies of a player are inside a circle. With nil as player it counts everyone.'],
@@ -1237,7 +1361,7 @@ export const OBJECTS = [
       ['Lock_Controls(actions)', 'These controls do nothing until you unlock them: a name or a list of the actions of `<Flight_Keys>`, "Aim" for steering, or "All".'],
       ['Unlock_Controls(actions)', 'They work again. Without a list all do.'],
       ['Take(squadron)', 'Seats the pilot in a craft of their own side at once, whatever they flew. False while that is not possible, as in a scene: try again.'],
-      ['Recall()', 'The pilot leaves the craft for the deploy screen. The craft stays in the battle.'],
+      ['Recall(person)', 'The pilot leaves the craft for the deploy screen. The craft stays in the battle. With the `person` of `On_Flight_Key` it is a player who joined.'],
       ['Set_Return(position, facing)', 'When the pilot stays outside the battle for longer than `Leave_Area_Time`, the craft is not lost but put back here with its wingmen, facing this way in degrees. Without a position it is lost again.'],
       ['Rearm(number)', 'Gives missiles back, all of them without a number.'],
       ['Order_Wing(order)', 'Gives the wingmen an order of the rule `Wing_Orders`: "Free", "Attack", "Cover" or "Form_Up".'],
@@ -1938,14 +2062,27 @@ export const SNIPPETS = {
 <Cockpits>
 	<Cockpit Name="Interceptor">
 		<Model>My_Interceptor_Cockpit.alo</Model>
+		<Lit>Yes</Lit>
+		<Light Script="Cockpits/Lights" />
 		<Name_Has>TIE+*INTERCEPTOR*</Name_Has>
 		<Screen Mesh="SCREEN_RADAR" Script="Cockpits/Radar" Width="256" Height="256" Rate="10" />
+		<Moving_Part Bone="STICK" By="Pitch" Axis="Y" Turn="11 -11" />
+		<Moving_Part Bone="STICK" By="Roll" Axis="X" Turn="-14 14" />
 	</Cockpit>
 	<Cockpit Name="Plain">
 		<Model>My_Plain_Cockpit.alo</Model>
 		<Default>Yes</Default>
 	</Cockpit>
 </Cockpits>`
+  },
+  'cockpit-light': {
+    title: 'Data/Scripts/Cockpits/Lights.lua',
+    code: `function Set_Light(Light)
+	local state = Flight.Get_State()
+	Light.Show_Mesh("LAMP_MISSILE", state.Missile_Warning)
+	Light.Show_Mesh("LAMP_HULL", state.Hull < 0.3)
+	Light.Set_Value("Power", state.Is_Ionized and 0.3 or 1)
+end`
   },
   'main-menu': {
     title: 'Data/XML/Modes/My_Modes.xml',
@@ -1978,12 +2115,21 @@ export const SNIPPETS = {
 		<Key Code="ShiftLeft" Action="Boost" Label="Shift" />
 		<Key Code="KeyE" Action="Nearest_Enemy" />
 		<Key Code="Digit1" Action="Wing_Attack" />
+		<Key Code="KeyL" Action="Own_1" Hold="0.6" Text="Leave the craft" />
 	</Group>
 	<Group Name="Controller">
 		<Key Code="Pad_RT" Action="Fire" />
 		<Key Code="Pad_LB_A" Action="Throttle_Step" />
 	</Group>
 </Flight_Keys>`
+  },
+  'own-key': {
+    title: 'Data/Scripts/Modes/My_Mode.lua',
+    code: `function On_Flight_Key(player, name, person)
+	if name == "Own_1" then
+		Pilot.Recall(person)
+	end
+end`
   },
   'flight-hud': {
     title: 'Data/Scripts/Flight_HUD/My_HUD.lua',
@@ -2079,6 +2225,28 @@ end`
 	<Ground Map="_MP_LAND_ENDOR" Height="1.5" />
 </Grounds>`
   },
+  'battle-ground-weather': {
+    title: 'Data/XML/Grounds/My_Grounds.xml',
+    code: `<Grounds Spread="2" Height="2" Ceiling="1100">
+	<Weathers Setting="Weather">
+		<Weather Value="1" Name="Clear" />
+		<Weather Value="2" Name="Rain" Scenario="Rain_Constant" Lands="Temperate Forest Swamp Urban" Sight="1400" Missile_Range="0.8" Sky="0.42 0.47 0.52" Sun="0.2" Haze="0.35" />
+		<Weather Value="3" Name="Sandstorm" Scenario="Sandstorm_Constant" Lands="Desert" Sight="1000" Missile_Range="0.6" Sky="0.7 0.56 0.39" Sun="0.42" Haze="0.45" />
+	</Weathers>
+	<Ground Map="_MP_LAND_GEONOSIS" />
+	<Ground Map="_MP_LAND_ENDOR" Height="1.5" />
+</Grounds>`
+  },
+  'battle-ground-mode': {
+    title: 'In Data/XML/Modes/My_Mode.xml',
+    code: `<Battle_Ground File="My_Grounds" Setting="Place" Value="2" />
+<Tweaks_Page Name="My Mode">
+	<Group Name="Battlefield">
+		<Setting Name="Place" Label="Battlefield" Type="Choice" Choices="Space, Land" Default="Land" />
+		<Setting Name="Weather" Label="Weather over land" Type="Choice" Choices="Clear, Rain, Sandstorm" Default="Rain" />
+	</Group>
+</Tweaks_Page>`
+  },
   'battle-ground-script': {
     title: 'Data/Scripts/Modes/My_Mode.lua',
     code: `local tower
@@ -2117,6 +2285,7 @@ end`
 	<Ability Name="Rapid_Fire" Type="POWER_TO_WEAPONS" Text="Rapid Fire" Act="Boost" Seconds="8" Recharge="60" Gun_Rate="1.6">
 		<Use Enemy_Within="1200" />
 		<Look Kind="Glow" On="Guns" Size="0.6" Color="1 0.3 0.1" />
+		<Look Kind="Hull" Shader="My_Skin.fx" Color="1 0.3 0.1" Seconds="0.5" />
 	</Ability>
 	<Ability Name="Grip" Text="Grip" Act="Hold" Seconds="4" Recharge="75" Range="900" Cone="35" Craft_Only="Yes" Target_Speed="0.5">
 		<Warning Text="HELD" Way_Out="GET BEHIND IT" Color="0.4 0.7 1" />

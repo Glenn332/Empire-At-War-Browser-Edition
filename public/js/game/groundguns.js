@@ -4,6 +4,7 @@
 import { db } from '../gamedata.js';
 import { buildModel, getModelData } from '../model.js';
 import { LOGIC_FPS } from './sim.js';
+import { gunReach } from './battleweather.js';
 
 const DEGREES = Math.PI / 180;
 const PUSH = 220 * DEGREES; // how quickly it gets up to its pace, radians a second squared
@@ -143,7 +144,7 @@ export class GroundGun {
   }
 
   choose(world, unit) {
-    const { reach } = this.options;
+    const reach = gunReach(world, this.options.reach);
     if (this.target && (!isTarget(this.target, unit) || farFrom(this.target, unit) > reach * LEAVES_AT)) this.target = null;
     if (this.time < this.lookAt) return;
     this.lookAt = this.time + LOOK_EVERY;
@@ -151,7 +152,13 @@ export class GroundGun {
     for (const craft of world.units) {
       if (!isTarget(craft, unit)) continue;
       const away = farFrom(craft, unit);
-      if (away < reach) near.push({ craft, cost: away * (craft === this.target ? KEEPS : 1) + (craft.invulnerable ? PROTECTED : 0) });
+      if (away < reach)
+        near.push({
+          craft,
+          cost:
+            away * (craft.strike?.left > 0 ? this.options.strike : 1) * (craft === this.target ? KEEPS : 1) +
+            (craft.invulnerable ? PROTECTED : 0)
+        });
     }
     const best = near.sort((one, other) => one.cost - other.cost).find(({ craft }) => this.sees(world, unit, craft));
     this.seesTarget = !!best;
@@ -227,7 +234,13 @@ export class GroundGun {
 
   shoot(world, unit, seconds) {
     const { target, options, wanted } = this,
-      canFire = target && this.seesTarget && !wanted.isOut && wanted.distance < options.reach * 1.05 && !target.invulnerable && !unit.cloaked;
+      canFire =
+        target &&
+        this.seesTarget &&
+        !wanted.isOut &&
+        wanted.distance < gunReach(world, options.reach) * 1.05 &&
+        !target.invulnerable &&
+        !unit.cloaked;
     this.wait -= seconds;
     if (!canFire || this.offLine > (this.left > 0 ? LOST_LINE : LINED_UP)) {
       if (this.left > 0 && this.left < options.shots) this.wait = options.every;

@@ -118,8 +118,10 @@ export function pilotObject(scripts) {
       return true;
     },
     // the pilot leaves the craft, which stays in the battle, for the deploy screen
-    Recall: () => {
+    // person: the number of a player who joined, as On_Flight_Key gives it; 0 or nothing for the one at this computer
+    Recall: person => {
       const shooter = flown();
+      if (person > 0) return shooter.net?.recall?.(person);
       if (shooter.me) shooter.leave();
       else if (shooter.state === 'dead') shooter.openDeploy();
     },

@@ -777,6 +777,12 @@
           </p>
           <div data-snippet="cockpit-screen"></div>
           <p>
+            Only <code>&lt;Model&gt;</code> and one line that says which craft it is for are needed. <code>&lt;Lit&gt;</code> draws the
+            cockpit in the light of the battle, <code>&lt;Moving_Part&gt;</code> moves a stick or a lever while the pilot flies, and the
+            script of <code>&lt;Light&gt;</code> turns lamps on and off. A lamp is a mesh of the model, or a value in a shader of your own:
+          </p>
+          <div data-snippet="cockpit-light"></div>
+          <p>
             These scripts run on the computer of each player and only draw. In multiplayer every player who has the mod gets the cockpits, and
             players without it fly with the view from behind.
           </p>
@@ -833,6 +839,12 @@
             <code>Pad_Right</code>, <code>Pad_View</code> and <code>Pad_Menu</code>, and with LB held <code>Pad_LB_A</code> and so on.
             Without any <code>Pad_</code> code a controller keeps the buttons of Battlefront.
           </p>
+          <p>
+            With <code>Change_As</code> players can give the actions other keys in the keyboard settings. The four actions
+            <code>Own_1</code> to <code>Own_4</code> do nothing by themselves. Your battle script says what they do, for every player of a
+            multiplayer battle:
+          </p>
+          <div data-snippet="own-key"></div>
           <p>The actions:</p>
           <p data-actions><code>Throttle_Up</code>, <code>Throttle_Down</code>, <code>Fine_Throttle_Up</code>, <code>Fine_Throttle_Down</code>, 
             <code>Throttle_Step</code>, <code>Roll_Left</code>, <code>Roll_Right</code>, <code>Yaw_Left</code>, <code>Yaw_Right</code>, 
@@ -844,7 +856,7 @@
             <code>Wing_Formation</code>, <code>Wing_Spacing</code>, <code>Ability_1</code>, <code>Ability_2</code>, 
             <code>Ability_3</code>, <code>Ability_4</code>, <code>S_Foils</code>, <code>Hero_Ability</code>, <code>Power_Engines</code>, 
             <code>Power_Weapons</code>, <code>Power_Shields</code>, <code>Power_Balance</code>, <code>Chat</code>, <code>Land</code>, 
-            <code>Change_Craft</code></p>
+            <code>Change_Craft</code>, <code>Own_1</code>, <code>Own_2</code>, <code>Own_3</code>, <code>Own_4</code></p>
         </section>
 
         <section id="deploy-screen">
@@ -940,15 +952,22 @@
           <h2>Battles over land</h2>
           <p>
             A space mode with <code>&lt;Direct_Control&gt;</code> can be flown over the land maps of the game, with their hills,
-            water, trees and weather. Give your mode a setting for it, and name the value that asks for land with
-            <code>&lt;Battle_Ground File="My_Grounds" Setting="Place" Value="2" /&gt;</code>. The file lists the maps:
+            water, trees and weather. Give your mode a setting for it, and name the value that asks for land:
           </p>
+          <div data-snippet="battle-ground-mode"></div>
+          <p>The file lists the maps:</p>
           <div data-snippet="battle-ground"></div>
           <p>
             Craft crash into hills, trees and buildings, and shots stop there. Nobody jumps in: craft fly in over the edge and
             fly away. Your script finds places for buildings and puts them there, with guns and shields:
           </p>
           <div data-snippet="battle-ground-script"></div>
+          <p>
+            The file can say more about the look of the land and its weather. With <code>&lt;Weathers&gt;</code> the setting
+            <code>Weather</code> of the mode above decides about it. In bad weather pilots can see less far and missiles find their target
+            later:
+          </p>
+          <div data-snippet="battle-ground-weather"></div>
           <p>In multiplayer everyone gets the same land and the same buildings. Players do not have to download anything.</p>
         </section>
 
@@ -960,6 +979,20 @@
             <code>&lt;Pilot_Abilities&gt;My_Abilities&lt;/Pilot_Abilities&gt;</code> in the XML of your mode, and describe what each does and who has it:
           </p>
           <div data-snippet="pilot-abilities"></div>
+          <p>
+            What a <code>&lt;Look&gt;</code> says is drawn only in a mode that has <code>&lt;Battle_Effects&gt;</code> too. If you want no
+            other effects, <code>&lt;Battle_Effects /&gt;</code> is enough. Without it the abilities work, and the console tells you that
+            their looks are missing.
+          </p>
+          <p>
+            A <code>&lt;Hero&gt;</code> row can name any squadron, not only a Hero. Its pilots use what you gave them with the key
+            <code>Hero_Ability</code>.
+          </p>
+          <p>
+            A <code>&lt;Look&gt;</code> of the kinds <code>Model</code>, <code>Hull</code>, <code>Band</code> and <code>Beam</code> draws a
+            model or a compiled shader of your mod, here <code>Data/Art/Shaders/My_Skin.fxo</code>. While that file is missing nothing is
+            drawn for it.
+          </p>
           <p>
             The abilities of the game itself do not change outside your mode. In a multiplayer battle the host decides what they do, and every player sees and
             hears them. Sounds can come from the game, your mod, or a file of <code>&lt;Made_Sounds&gt;</code> that describes them in numbers:

@@ -204,6 +204,35 @@ target.player.team = 'A';
 fly(1);
 assert.equal(gun.target, null, 'nor follows friends');
 
+// ---- bombers of a strike first ----
+{
+  const craftAt = (x, more) => ({
+      x,
+      y: 0,
+      z: 300,
+      heading: 0,
+      pitch: 0,
+      speed: 0,
+      isFighter: true,
+      player: { id: 1, team: 'B' },
+      ...more
+    }),
+    near = craftAt(500),
+    bomber = craftAt(1100, { strike: { left: 1 } }),
+    chosen = (strike, units) => {
+      const own = makeGun();
+      own.options.strike = strike;
+      own.time = 10;
+      own.choose({ ground: flat, units }, gunUnit);
+      return own.target;
+    };
+  assert.equal(chosen(1, [near, bomber]), near, 'the nearest, as ever');
+  assert.equal(chosen(0.4, [near, bomber]), bomber);
+  assert.equal(chosen(0.4, [craftAt(300), bomber]).x, 300, 'but not before one so much nearer');
+  assert.equal(chosen(0, [near, { ...bomber, x: 5000 }]), near, 'nor out of reach');
+  assert.equal(chosen(0.4, [near, { ...bomber, strike: { left: 0 } }]), near, 'nor one that has done its part');
+}
+
 // ---- the same on another page ----
 const here = { ground: landOf(rolling), units: [], players: [{ id: 3 }] },
   there = { ground: landOf(rolling), units: [], players: [{ id: 3 }] },

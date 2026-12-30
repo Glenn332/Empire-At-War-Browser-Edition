@@ -9,6 +9,7 @@ import { keyName, keysOf } from './keybinds.js';
 import { FIGHTER } from './spaceshooter.js';
 import { standardKeyOf } from './flightkeys.js';
 import { isDecor } from './spacefleet.js';
+import { isInWeather } from './battleweather.js';
 
 const { intercept } = FIGHTER;
 const MOST_UNITS = 80;
@@ -70,7 +71,7 @@ export class FlightSight {
   seen(unit) {
     const { me } = this.shooter;
     if (unit.dead || unit === me || unit.hyper || unit.player.id < 0 || unit.isPad || !unit.targetableUnit || isDecor(unit)) return false;
-    return !unit.cloaked || unit.player.team === me.player.team;
+    return unit.player.team === me.player.team || (!unit.cloaked && !isInWeather(me, unit));
   }
 
   distance({ x, y, z }) {

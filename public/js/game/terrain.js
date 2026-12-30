@@ -1270,12 +1270,14 @@ const SKY_VERT = `
 // the horizon): the ground far off is all fog, and met the sky in a hard line (ours).
 const SKY_HAZE = 0.2;
 const SKY_FRAG = `
-  uniform sampler2D map, clouds; uniform float cloudScale, cloudRate, time; uniform vec3 fogTint; uniform vec2 fogRange;
+  uniform sampler2D map, clouds; uniform float cloudScale, cloudRate, time; uniform vec4 cover; uniform vec3 fogTint; uniform vec2 fogRange;
   varying vec2 vUv; varying vec3 vDir;
   void main() {
     vec3 base = texture2D(map, vUv).rgb;
     vec4 c = texture2D(clouds, vUv * cloudScale + vec2(time * cloudRate, 0.0));
     vec3 col = base + c.rgb * c.a * 0.35;
+    // a closed cloud over all of it, dark and light where the map's clouds are
+    col = mix(col, cover.rgb * (0.78 + 0.34 * dot(c.rgb, vec3(0.333)) * c.a), cover.a);
     if (fogRange.y > 0.0) col = mix(col, fogTint, 1.0 - smoothstep(-0.02, ${SKY_HAZE}, normalize(vDir).z));
     gl_FragColor = vec4(col, 1.0);
   }`;
@@ -1293,6 +1295,7 @@ export function skyMaterial(params) {
       clouds: { value: loadTexture(params.CloudTexture || params.BaseTexture || '') },
       cloudScale: { value: params.CloudScale ?? 1 },
       cloudRate: { value: params.CloudScrollRate ?? 0 },
+      cover: { value: new THREE.Vector4(0, 0, 0, 0) }, // (the last number is how much of it; three.js begins with 1)
       fogTint: lighting.fogTint,
       fogRange: lighting.fogRange,
       time

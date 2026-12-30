@@ -41,14 +41,17 @@ import { ORDERS, WingOrders } from './wingorders.js';
 import { RepairShips, isTorpedo } from './repairships.js';
 import { AutoTurrets } from './autoturrets.js';
 import { FlightFeel } from './flightfeel.js';
+import { OWN_ACTIONS } from './flightkeys.js';
 import { flyBack } from './flightreturn.js';
 import { FlightScenes } from './flightscene.js';
+import { OwnKeys } from './ownkeys.js';
 import { ComputerCrashes, crashShare, surfaceAt } from './crashes.js';
 import { boltSpeed } from './boltspeeds.js';
 import { crashOnGround, groundRules, meetGround, speedAfter, wayAfter } from './groundhits.js';
 import { setHit } from './craftfit.js';
 import { pilotName } from './abilitytext.js';
 import { Crews } from './crews.js';
+import { isInWeather, missileReach } from './battleweather.js';
 import { ownLine, ownText } from '../ownlabels.js';
 
 const DEG = Math.PI / 180;
@@ -592,6 +595,7 @@ const FLIGHT_COMMANDS = {
   Hero_Ability: shooter => (shooter.heroSkills?.hasOwn ? shooter.heroSkills.press() : shooter.fliesHero ? shooter.abilityOf(({ def }) => def.kind !== 'SPOILER_LOCK') : undefined),
   // (opened by the key itself, also before a craft is flown)
   Chat: HOLDS,
+  ...Object.fromEntries(OWN_ACTIONS.map(name => [name, shooter => shooter.ownKeys.press(name)])),
   Land: shooter => (shooter.landPad(shooter.me) ? shooter.land() : undefined)
 };
 
@@ -762,6 +766,7 @@ export class SpaceShooter extends CraftCommander {
     // the keys of a mode's own (flightkeys.js), and what its rules can add to flying a craft
     this.flightKeys = null;
     this.combatPilots = null;
+    this.ownKeys = new OwnKeys(this);
     // the pilot's use of <Pilot_Abilities> (abilitypilot.js), and the sounds a mode makes itself (madesounds.js)
     this.heroSkills = null;
     this.madeSounds = null;
@@ -773,7 +778,7 @@ export class SpaceShooter extends CraftCommander {
     this.repairShips = new RepairShips(this);
     this.autoTurrets = new AutoTurrets(this);
     // what a HUD of a mod's own says the pilot likes (flighthud.js)
-    this.liking = { stick: 0, hits: 1 };
+    this.liking = { stick: 0, hits: 1, shake: 1, flashes: 1 };
     this.hitTones = null;
     this.feel = new FlightFeel(this);
     this.scenes = new FlightScenes(this);
@@ -931,6 +936,9 @@ export class SpaceShooter extends CraftCommander {
     if (!pilotAbilities) return;
     const { AbilityPilot } = await import('./abilitypilot.js');
     this.heroSkills = new AbilityPilot(this, pilotAbilities);
+    const hasLooks = [...pilotAbilities.abilities.values()].some(({ looks }) => looks.length);
+    if (hasLooks && !(await modesWith('battleEffects', this.game.setup)).length)
+      console.warn('Pilot_Abilities: a <Look> is only drawn in a mode with <Battle_Effects>; <Battle_Effects /> is enough');
   }
 
   async loadPilots() {
@@ -3579,7 +3587,17 @@ export class SpaceShooter extends CraftCommander {
     out.length = 0;
     if (!me) return out;
     for (const o of w.units)
-      if (!o.dead && !o.hyper && o.player.id >= 0 && o.player.team !== me.player.team && o.targetableUnit && !o.isPad && !(o.cloaked && !o.revealed) && !isDecor(o))
+      if (
+        !o.dead &&
+        !o.hyper &&
+        o.player.id >= 0 &&
+        o.player.team !== me.player.team &&
+        o.targetableUnit &&
+        !o.isPad &&
+        !(o.cloaked && !o.revealed) &&
+        !isDecor(o) &&
+        !isInWeather(me, o)
+      )
         out.push(o);
     return out;
   }
@@ -3746,7 +3764,17 @@ export class SpaceShooter extends CraftCommander {
     let nearest = null,
       least = Infinity;
     for (const unit of this.world.units) {
-      if (unit.dead || unit.hyper || unit.cloaked || unit.player.id < 0 || unit.player.team === me.player.team || !unit.targetableUnit || isDecor(unit)) continue;
+      if (
+        unit.dead ||
+        unit.hyper ||
+        unit.cloaked ||
+        unit.player.id < 0 ||
+        unit.player.team === me.player.team ||
+        !unit.targetableUnit ||
+        isDecor(unit) ||
+        isInWeather(me, unit)
+      )
+        continue;
       const far = (unit.x - me.x) ** 2 + (unit.y - me.y) ** 2 + ((unit.z || 0) - me.z) ** 2;
       if (far < least) [nearest, least] = [unit, far];
     }
@@ -4567,6 +4595,7 @@ export class SpaceShooter extends CraftCommander {
   }
 
   lockStep(u, dt) {
+    if (this.target && this.target.player.team !== u.player.team && isInWeather(u, this.target, 1.1)) this.setTarget(null);
     const T = this.target;
     const g = this.armedLaunchers.find(x => x.homing);
     if (!T || T.dead || !g || this.heroSkills?.howHidden(T)) {
@@ -4580,7 +4609,7 @@ export class SpaceShooter extends CraftCommander {
       dz = (T.z || 0) - u.z,
       d = Math.hypot(dx, dy, dz) || 1,
       cos = (dx * _f.x + dy * _f.y + dz * _f.z) / d,
-      ok = cos > Math.cos(LOCK.cone) && d < g.range * LOCK.reach;
+      ok = cos > Math.cos(LOCK.cone) && d < missileReach(this.world, g.range * LOCK.reach);
     if (ok) {
       const was = this.lockT;
       this.lockT = Math.min(LOCK.time, this.lockT + dt);
@@ -4958,7 +4987,7 @@ export class SpaceShooter extends CraftCommander {
       bd = Infinity;
     for (const o of this.world.units) {
       if (o.dead || o === me || o.hyper || o.player.id < 0 || o.isPad || !o.targetableUnit || isDecor(o)) continue;
-      if (o.cloaked && o.player.team !== me.player.team) continue;
+      if (o.player.team !== me.player.team && (o.cloaked || isInWeather(me, o))) continue;
       this.r.project(o.x, o.y, o.z || 0, _s);
       if (_s.behind) continue;
       const dist = Math.hypot(o.x - me.x, o.y - me.y, (o.z || 0) - me.z) || 1;
@@ -5239,6 +5268,7 @@ export class SpaceShooter extends CraftCommander {
     }
     this.track(real);
     this.feel.step(real);
+    this.ownKeys.step(real);
     this.bounds(u, now);
     this.followShip(u);
   }
@@ -5574,8 +5604,8 @@ export class SpaceShooter extends CraftCommander {
       cam = this.r.camera;
     if (!u || u.dead) return;
     const S = sizeOf(u);
-    const shake = this.cam.shake;
-    this.cam.shake = Math.max(0, shake - dt * 2.2);
+    const shake = this.cam.shake * this.liking.shake;
+    this.cam.shake = Math.max(0, this.cam.shake - dt * 2.2);
     let fov;
     if (this.kind === 'fighter') {
       _q.copy(this.qShow);
@@ -6084,7 +6114,7 @@ export class SpaceShooter extends CraftCommander {
     g.lineWidth = 1.5;
     for (const o of w.units) {
       if (o.dead || o === u || o.hyper || o.player.id < 0 || o.isPad || !o.targetableUnit || isDecor(o)) continue;
-      if (o.cloaked && o.player.team !== team) continue;
+      if (o.player.team !== team && (o.cloaked || isInWeather(u, o))) continue;
       const dx = o.x - u.x,
         dy = o.y - u.y,
         dz = (o.z || 0) - u.z,
@@ -6658,7 +6688,7 @@ export class SpaceShooter extends CraftCommander {
       s = Math.sin(-h + Math.PI / 2);
     for (const o of this.world.units) {
       if (o.dead || o === u || o.hyper || o.player.id < 0 || o.isPad || isDecor(o)) continue;
-      if (o.cloaked && o.player.team !== team) continue;
+      if (o.player.team !== team && (o.cloaked || isInWeather(u, o))) continue;
       const dx = o.x - u.x,
         dy = o.y - u.y,
         d = Math.hypot(dx, dy);

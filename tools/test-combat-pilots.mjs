@@ -13,9 +13,10 @@ assert.equal(readPilotLevels('<Computer_Pilots />'), null);
 const levels = readPilotLevels(`<Computer_Pilots>
   <Level Name="Calm"><Reaction>3</Reaction><Jink_Time>0</Jink_Time><Turn>99</Turn><Missile_Dodge>0</Missile_Dodge></Level>
   <Level Name="Sharp"><Reaction>0.2</Reaction><Judgement>1</Judgement><Missile_Dodge>1</Missile_Dodge><Help_Reaction>0</Help_Reaction><Drag>0</Drag><Telegraph>0</Telegraph></Level>
+  <Level Name="Winding" Like="Sharp"><Corkscrew>120</Corkscrew><Break_Curve>1</Break_Curve><Person_Hit_Speed>0.5</Person_Hit_Speed><Person_Craft_Speed>0.8</Person_Craft_Speed></Level>
   <Level Name="Sharper" Like="Sharp"><Reaction>0.1</Reaction></Level>
 </Computer_Pilots>`);
-assert.deepEqual([...levels.keys()], ['CALM', 'SHARP', 'SHARPER']);
+assert.deepEqual([...levels.keys()], ['CALM', 'SHARP', 'WINDING', 'SHARPER']);
 assert.equal(levels.get('CALM').Turn, PILOT_VALUES.Turn[2], 'never past the most');
 assert.equal(levels.get('CALM').Judgement, PILOT_VALUES.Judgement[0]);
 assert.deepEqual([levels.get('SHARPER').Reaction, levels.get('SHARPER').Missile_Dodge], [0.1, 1]);
@@ -124,6 +125,59 @@ function run(scene, seconds, each) {
     run(scene, 0.1);
     assert.equal(target.fstate.mind.evasion.plan === 'missile', dodges, level);
   }
+}
+// some wind round their course meanwhile
+{
+  const aside = level => {
+    const scene = battle(level),
+      target = craft(scene, 0, 0, 0, 0);
+    scene.world.projectiles.push({ homing: true, target, x: 400, y: 0, z: 0 });
+    let least = 1e9,
+      most = -1e9;
+    run(scene, 1.5, () => {
+      const { evasion } = target.fstate.mind;
+      if (evasion.plan !== 'missile' || !evasion.flying) return;
+      const off = scene.pilots.order.z - evasion.height;
+      least = Math.min(least, off);
+      most = Math.max(most, off);
+    });
+    return most - least;
+  };
+  assert(aside('Sharp') < 1);
+  assert(aside('Winding') > 80);
+}
+// and go on turning after a pass
+{
+  const turned = level => {
+    const scene = battle(level),
+      hunter = craft(scene, 0, 0, 0, 0);
+    craft(scene, 1, 900, 0, Math.PI, { straight: true });
+    let first = null,
+      last = null;
+    run(scene, 5, () => {
+      const { mind } = hunter.fstate;
+      if (!(mind.away > 0)) return first === null;
+      first ??= mind.awayHeading;
+      last = mind.awayHeading;
+    });
+    return Math.abs(near(last - first));
+  };
+  assert.equal(turned('Sharp'), 0);
+  assert(turned('Winding') > 0.2);
+}
+// against a person: slower just after a hit, and never much faster than that person's craft
+{
+  const scene = battle('Winding'),
+    pilot = craft(scene, 0, 0, 0, 0, { maxSpeed: 300 }),
+    person = craft(scene, 1, 5000, 0, 0, { straight: true, maxSpeed: 200 });
+  scene.pilots.isPerson = unit => unit === person;
+  const speed = hitAgo => {
+    const mind = { craft: pilot, level: levels.get('WINDING'), top: 300, now: 10, hitAt: 10 - hitAgo, behind: null };
+    Object.assign(scene.pilots.order, { x: 0, y: 0, z: 0, v: 300, k: 1 });
+    return scene.pilots.bounded(mind, person).v;
+  };
+  assert.equal(speed(5), 160);
+  assert.equal(speed(0.5), 150);
 }
 // it turns on whoever is behind its wingman
 {

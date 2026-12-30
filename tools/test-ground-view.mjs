@@ -15,6 +15,7 @@ import { largestPieces, seenFrom, simplerIndex } from '../public/js/game/groundp
 import { GroundShadows } from '../public/js/game/groundshadows.js';
 import { weatherAt } from '../public/js/game/groundtimes.js';
 import { waterPieces } from '../public/js/game/groundwater.js';
+import { skyMaterial } from '../public/js/game/terrain.js';
 import { families } from '../public/js/gpu/programs.js';
 import { parseXML } from '../public/js/xml.js';
 
@@ -47,6 +48,9 @@ assert.equal(weatherAt(phases, 5).name, 'clear');
 close(weatherAt(phases, 12).level, 0.5);
 assert.deepEqual([weatherAt(phases, 20).name, weatherAt(phases, 20).level, weatherAt(phases, 20).fog], ['rain', 1, 0.5]);
 assert.deepEqual(weatherAt(phases, 5), weatherAt(phases, 5 + 36), 'round and round');
+
+// (a sky is only covered by weather that asks for it)
+assert.equal(skyMaterial({}).uniforms.cover.value.w, 0);
 
 // ---- water ----
 const lake = landOf((x, y) => Math.hypot(x - 1000, y - 1000) / 10 - 40, { mode: 1, on: true, level: 0 }),

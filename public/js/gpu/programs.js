@@ -1150,7 +1150,8 @@ const skydome = simple({
   params: [
     ['cloudScale', 'f'],
     ['cloudRate', 'f'],
-    ['time', 'f']
+    ['time', 'f'],
+    ['cover', 'v4']
   ],
   textures: ['map', 'clouds'],
   vertex: () => [
@@ -1165,6 +1166,8 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(
   let base = textureSample(mapT, mapS, v.vUv).rgb;
   let c = textureSample(cloudsT, cloudsS, v.vUv * D.cloudScale + vec2f(D.time * D.cloudRate, 0.0));
   var col = base + c.rgb * c.a * 0.35;
+  // a closed cloud over all of it, as in terrain.js
+  col = mix(col, D.cover.rgb * (0.78 + 0.34 * dot(c.rgb, vec3f(0.333)) * c.a), D.cover.a);
   // the map's fog toward the horizon (see SKY_HAZE in terrain.js)
   if (P.fogRange.y > 0.0) { col = mix(col, P.fogTint, 1.0 - smoothstep(-0.02, 0.2, normalize(v.vDir).z)); }
   return vec4f(col, 1.0);

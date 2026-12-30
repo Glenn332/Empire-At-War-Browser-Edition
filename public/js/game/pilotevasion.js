@@ -148,10 +148,13 @@ export class Evasion {
     order.v = top;
     this.phaseLeft -= seconds;
     this[FLOWN[this.plan]](pilot, order);
-    const reach = Math.max(LEAST_LOOK, craft.speed * LOOK);
-    order.x = craft.x + Math.cos(this.heading) * reach;
-    order.y = craft.y + Math.sin(this.heading) * reach;
-    order.z = this.height;
+    const reach = Math.max(LEAST_LOOK, craft.speed * LOOK),
+      winds = this.plan === 'jink' || this.plan === 'missile' ? level.Corkscrew : 0,
+      round = pilot.now * 3.4 + craft.id * 1.3,
+      aside = winds && Math.sin(round) * winds;
+    order.x = craft.x + Math.cos(this.heading) * reach - Math.sin(this.heading) * aside;
+    order.y = craft.y + Math.sin(this.heading) * reach + Math.cos(this.heading) * aside;
+    order.z = this.height + (winds && Math.cos(round) * winds * 0.7);
   }
 
   // Another turn, mostly the other way, at no moment a pursuer can count on.
@@ -172,7 +175,7 @@ export class Evasion {
 
   flyFromMissile(pilot, order) {
     order.v = pilot.top * 1.25;
-    order.k = 1.2;
+    order.k = pilot.level.Missile_Dodge_Turn;
   }
 
   // Round to face the pursuer, out of the plane it flies in.
@@ -219,14 +222,14 @@ export class Evasion {
     this.heading = wrap(craft.heading + this.turn * 1.2);
   }
 
-  flyAway({ craft, top }, order) {
+  flyAway({ craft, level, top }, order) {
     order.v = top * 1.1;
     if (distance(craft, this.threat) > RUN.clear) this.left = 0;
     if (this.phaseLeft > 0) return;
-    this.phaseLeft = 0.6 + simRandom();
+    this.phaseLeft = ((0.6 + simRandom()) * level.Run_Turn_Time) / 1.1;
     this.turn = -this.turn;
-    this.heading = wrap(bearing(this.threat, craft) + this.turn * (0.45 + 0.6 * simRandom()));
-    this.height = (craft.z || 0) + side() * (90 + 260 * simRandom());
+    this.heading = wrap(bearing(this.threat, craft) + this.turn * (0.45 + 0.6 * simRandom()) * level.Run_Weave);
+    this.height = (craft.z || 0) + side() * (90 + 260 * simRandom()) * level.Run_Weave;
   }
 
   // Long shallow turns a person can follow.

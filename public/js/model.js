@@ -9,7 +9,7 @@ import { fetchBinary } from './vfs.js';
 import { planetEnvironment } from './planetlighting.js';
 import { env as gpuEnv } from './gpu/env.js';
 import { skyAtlas } from './skyreflect.js';
-import { loadModEffect, modEffectNow, effectUniforms } from './d3d9/material.js';
+import { CHANGING_VALUES, loadModEffect, modEffectNow, effectUniforms } from './d3d9/material.js';
 
 const noShadow = new THREE.DepthTexture(1, 1);
 noShadow.compareFunction = THREE.LessEqualCompare;
@@ -923,7 +923,20 @@ const DEPTH_FUNCTIONS = [null, THREE.NeverDepth, THREE.LessDepth, THREE.EqualDep
 const STENCIL_FUNCTIONS = [null, THREE.NeverStencilFunc, THREE.LessStencilFunc, THREE.EqualStencilFunc, THREE.LessEqualStencilFunc, THREE.GreaterStencilFunc, THREE.NotEqualStencilFunc, THREE.GreaterEqualStencilFunc, THREE.AlwaysStencilFunc];
 const STENCIL_OPERATIONS = [null, THREE.KeepStencilOp, THREE.ZeroStencilOp, THREE.ReplaceStencilOp, THREE.IncrementStencilOp, THREE.DecrementStencilOp, THREE.InvertStencilOp, THREE.IncrementWrapStencilOp, THREE.DecrementWrapStencilOp];
 // D3DRENDERSTATETYPE
-const RS = { zEnable: 7, cullMode: 22, zFunc: 23, stencilEnable: 52, stencilFail: 53, stencilZFail: 54, stencilPass: 55, stencilFunc: 56, stencilRef: 57, stencilMask: 58, stencilWriteMask: 59, colorWriteEnable: 168 };
+const RS = {
+  zEnable: 7,
+  cullMode: 22,
+  zFunc: 23,
+  stencilEnable: 52,
+  stencilFail: 53,
+  stencilZFail: 54,
+  stencilPass: 55,
+  stencilFunc: 56,
+  stencilRef: 57,
+  stencilMask: 58,
+  stencilWriteMask: 59,
+  colorWriteEnable: 168
+};
 
 // The depth, colour write and stencil states a pass sets as plain values.
 export function applyEffectStates(m, compiled) {
@@ -1058,6 +1071,19 @@ export function gameEffectMaterial(compiled, params, format = 'NU2') {
   const m = new THREE.ShaderMaterial({ vertexShader: '', fragmentShader: '', uniforms: effectDefaults(), defines: {} });
   applyModEffect(m, compiled, params, format, null);
   return m;
+}
+
+// What draws one surface of a model that stands by itself (a cockpit's): a material for each pass, and the values its
+// shader reads. These can change while it is drawn when the shader is a mod's own. Load its effect first (loadEffectsOf).
+export function surfaceMaterials({ shader, params }, format) {
+  const compiled = modEffectNow(shader, gfx.shader | 0),
+    all = material => [material, ...(extraPassMaterials.get(material) || [])];
+  if (!compiled || compiled.skinned) return { materials: all(makeMaterial({ shader, params }, format, null)), values: null };
+  const values = { ...params, [CHANGING_VALUES]: true },
+    materials = all(gameEffectMaterial(compiled, values, format));
+  for (const material of materials)
+    material.side = (compiled.renderStates.get(RS.cullMode) ?? 1) === 1 ? THREE.DoubleSide : THREE.FrontSide;
+  return { materials, values };
 }
 
 const shaderFound = new Map();
@@ -1736,7 +1762,7 @@ export async function preloadModels(names, onProgress = () => {}) {
 }
 
 // A mod's changed shaders a model draws with, loaded before its materials are made.
-function loadEffectsOf(model) {
+export function loadEffectsOf(model) {
   // (the battle thread builds its models without materials)
   if (typeof document === 'undefined') return null;
   const shaders = new Set();

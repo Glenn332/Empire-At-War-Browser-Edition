@@ -4,7 +4,7 @@
 import { fetchText } from '../vfs.js';
 import { parseXML } from '../xml.js';
 
-// Every value of a level as [when it is left out, least, most]. Times are seconds, distances units, shares are of 1.
+// Every value of a level as [when it is left out (null: as another value says), least, most]. Times are seconds, distances units, shares are of 1.
 export const PILOT_VALUES = {
   Reaction: [1, 0, 20], // an enemy behind it this long is noticed
   Turn: [0.9, 0.2, 1.5], // the share of its turn rate it uses in a fight
@@ -23,8 +23,13 @@ export const PILOT_VALUES = {
   Break_Away: [1, 0, 5], // factor for how long it flies on after a pass
   Judgement: [0.6, 0, 1], // how far it picks its evasion by the two craft
   Adapt_Time: [2, 0.2, 60], // an evasion that fails this long is dropped for another
+  Break_Curve: [0, 0, 2], // how fast it goes on turning after a pass, in radians a second
+  Run_Weave: [1, 0, 3], // factor for how far it swings to either side while it runs from a pursuer
+  Run_Turn_Time: [1.1, 0.2, 20], // about so long between two of those swings
+  Corkscrew: [0, 0, 300], // how wide it winds round its course while it jinks or flies from a missile
   Missile_Sight: [560, 0, 5000],
   Missile_Dodge: [0.6, 0, 1], // the chance that it breaks away from a missile it sees
+  Missile_Dodge_Turn: [1.2, 0.3, 2], // the share of its turn rate it uses for that
   // missiles and torpedoes: the chance to fire at a craft it has lined up, for fighters and for bombers, factors for the
   // wait until the next (Bomber_Missile_Pause also, for a bomber that fired at a craft), and from how far off it fires
   Missile_Chance: [1, 0, 1],
@@ -57,6 +62,9 @@ export const PILOT_VALUES = {
   Most_On_Person_With_Friends: [2, 1, 50],
   // against a craft flown by a person: shares of its speed and turning, and how it lets itself be chased
   Person_Speed: [1, 0.3, 1.5],
+  Person_Hit_Speed: [null, 0.3, 1.5], // instead of Person_Speed, just after it was hit
+  Person_Craft_Speed: [0, 0, 3], // and never faster than this share of the top speed of the person's craft; 0: no matter
+  Person_Boost: [null, 0, 1], // instead of Boost
   Person_Turn: [1, 0.2, 1.5],
   Person_Lead: [1, 0, 1], // how much of the person's own motion its shots are aimed ahead by
   Person_Break_Away: [1, 0, 5],

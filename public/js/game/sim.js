@@ -68,6 +68,7 @@ import { basisOf } from '../particlesim.js';
 import { unitNameFor } from './unitnames.js';
 import { CombatMods, MOD, SPACE, bonusSourceDefs, bonusTypeFits, bonusOwnerFits } from './combatmods.js';
 import { powerOn } from './battlepowers.js';
+import { missileReach } from './battleweather.js';
 export const spacePop = t =>
   t.has('Space_Override_Population_Value') ? t.num('Space_Override_Population_Value', 0) : t.num('Population_Value', 0);
 
@@ -6509,7 +6510,7 @@ export class World {
       homing,
       sight,
       turn: flies?.turn || proj.num('Max_Rate_Of_Turn', 0) * LOGIC_FPS * DEG,
-      scan: proj.num('Projectile_Max_Scan_Range', 0),
+      scan: missileReach(this, proj.num('Projectile_Max_Scan_Range', 0)),
       width: proj.num('Projectile_Width', customRender ? 1 : 3) * drawnSize,
       length: proj.num('Projectile_Length', customRender ? 4 : 10) * drawnSize,
       fx: projectileEffects(proj),

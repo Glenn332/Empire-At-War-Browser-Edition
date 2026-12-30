@@ -20,6 +20,7 @@ import { SpaceRecorder } from './spacerecord.js';
 import { plain, stepRecord } from './spacebattlehooks.js';
 import { SpaceMirror } from './spacemirror.js';
 import { SpaceShooter, FOOT } from './spaceshooter.js';
+import { hearPeerKey } from './ownkeys.js';
 import { PilotHost, leadOf, spot } from './remotepilot.js';
 import { refusalText } from './battlefrontresolve.js';
 import { CraftDesk, CraftSales } from './craftsales.js';
@@ -571,7 +572,13 @@ export class SpaceNet extends PilotHost {
     if (m.a === 'resolve') {
       const player = this.playerOf(peer);
       if (!this.game.spaceShooter?.resolveFor(player)) this.session.send(peer, { k: 'ss-why', t: refusalText(this.game.retreat, player) });
-    } else super.remoteDo(peer, m);
+    } else if (m.a === 'key') hearPeerKey(this.game, this.remote.get(peer), this.playerOf(peer), String(m.n), peer);
+    else super.remoteDo(peer, m);
+  }
+
+  // A player who joined leaves their craft for the deploy screen, on the word of the battle's script.
+  recall(peer) {
+    if (this.remote.get(peer)?.me) this.session.send(peer, { k: 'ss-recall' });
   }
 
   drop(peer) {
@@ -736,6 +743,7 @@ export class SpaceNet extends PilotHost {
       clearTimeout(W.timer);
       W.done(!!m.ok);
     }
+    else if (m.k === 'ss-recall') s?.leave();
     else if (m.k === 'ss-died' && s && !s.me) this.desk?.lost();
     else if (m.k === 'ss-died' && s && s.me) {
       const by = m.by ? this.mirror.byW.get(m.by) : null;
@@ -893,6 +901,7 @@ export class SpaceNet extends PilotHost {
       },
       aim = () => ({ t: s.target && !s.target.dead ? this.hostId(s.target) || 0 : 0, sub: s.sub });
     w.launch = (...a) => this.launch(...a);
+    w.tellKey = n => send('key', { n });
     w.damage = (t, amount) => {
       if (t && t === s.me) send('hurt', { d: amount });
     };

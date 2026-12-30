@@ -21,7 +21,7 @@ export const flightObject = shooter => ({
 
 export class CockpitScreens {
   static async create(shooter, book) {
-    const names = new Set(book.list.flatMap(cockpit => cockpit.screens.map(screen => screen.script)));
+    const names = new Set(book.list.flatMap(cockpit => [...cockpit.screens, cockpit.light].map(({ script }) => script)).filter(Boolean));
     if (!names.size) return null;
     return new CockpitScreens(shooter, names, ...(await loadPageScripts(names)));
   }
@@ -29,6 +29,7 @@ export class CockpitScreens {
   constructor(shooter, names, fengari, sources) {
     this.scripts = new PageScripts('Cockpit screen', names, fengari, sources, () => ({ Flight: flightObject(shooter) }));
     this.open = [];
+    this.light = null;
   }
 
   // The screens of one cockpit, as [mesh name, picture]; those open before are closed.
@@ -52,6 +53,25 @@ export class CockpitScreens {
     return { mesh, script, pen, texture, surface, every: 1000 / rate, next: 0 };
   }
 
+  // The script that sets the lights of the cockpit from now on (cockpitlight.js).
+  useLight(cockpit, light) {
+    const { script, rate } = cockpit.light;
+    if (!this.scripts.has(script)) return;
+    this.light = {
+      script,
+      every: 1000 / rate,
+      next: 0,
+      object: { __wrap: true, __name: 'Light', Get_Cockpit: () => cockpit.name, ...light.functions(), __missing: absent }
+    };
+  }
+
+  // From the first frame the cockpit is seen in, which is before its screens are.
+  setLight(now) {
+    if (!this.light || now < this.light.next) return;
+    this.light.next = now + this.light.every;
+    this.scripts.call(this.light.script, 'Set_Light', this.light.object);
+  }
+
   draw(now) {
     for (const screen of this.open) {
       if (now < screen.next) continue;
@@ -69,5 +89,6 @@ export class CockpitScreens {
       releaseCanvas(screen.texture.image);
     }
     this.open = [];
+    this.light = null;
   }
 }

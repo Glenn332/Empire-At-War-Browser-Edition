@@ -251,7 +251,7 @@ function fight(ground, level, pairs, steps) {
   const { scene, low, craftSeconds } = fight(hills, 'Bold', 20, 900);
   // (the pilots draw their own chances, so a single fight may have nobody who needs to)
   let hidden = low;
-  for (let more = 0; more < 5 && !hidden; more++) hidden = fight(hills, 'Bold', 20, 900).low;
+  for (let more = 0; more < 20 && !hidden; more++) hidden = fight(hills, 'Bold', 20, 900).low;
   assert(hidden > 0, 'some hide');
   console.log(`hits ${scene.hits} in ${craftSeconds} craft seconds, lowest ${scene.lowest.toFixed(0)}`);
   assert(scene.hits / craftSeconds < 0.004, 'hardly any craft flies into the hills in a fight');

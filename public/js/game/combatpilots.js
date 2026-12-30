@@ -25,6 +25,7 @@ const FRIEND_WITHIN = 1000;
 const PASS = { slash: 200, crowd: 145, turnBack: 520 };
 const STALEMATE = { within: 520, time: 4.5 };
 const LEAD_MOST = 1.8; // seconds
+const HIT_FOR = 1; // seconds after a hit that a pilot is still just hit
 const RUSH = { from: 1500, pace: 1.25 }; // a bomber still so far from the ship it was sent at flies there this much faster
 const RUN_HEIGHT = 190; // how far above or below a ship a bomber flies on after its run
 const CIRCLE_AHEAD = 0.6; // radians along its circle that a passive craft flies towards
@@ -49,6 +50,7 @@ class Pilot {
     this.strength = strengthOf(craft);
     this.full = Math.max(1, craft.maxHealth + (craft.maxShield || 0));
     this.hitAt = -99;
+    this.awayTurn = 0; // radians a second while it flies on after a pass
     this.hitBy = null;
     this.behind = null;
     this.behindFor = 0;
@@ -322,7 +324,9 @@ export class CombatPilots {
       least = ground ? ground.lowest : -most;
     order.z = clamp(order.z, Math.min(least, craft.z || 0), Math.max(most, craft.z || 0));
     if (enemy && this.isPerson(enemy)) {
-      order.v *= level.Person_Speed;
+      const isHit = level.Person_Hit_Speed !== null && pilot.now - pilot.hitAt < HIT_FOR;
+      order.v *= isHit ? level.Person_Hit_Speed : level.Person_Speed;
+      if (level.Person_Craft_Speed && enemy.maxSpeed > 0) order.v = Math.min(order.v, enemy.maxSpeed * level.Person_Craft_Speed);
       order.k *= level.Person_Turn;
       this.keepGap(pilot, enemy);
     }
@@ -503,6 +507,7 @@ export class CombatPilots {
     const { craft, level, top } = pilot,
       { order } = this;
     pilot.away -= seconds;
+    if (pilot.awayTurn) pilot.awayHeading = wrap(pilot.awayHeading + pilot.awayTurn * seconds);
     if (!canFight(craft, pilot.target) || (level.Judgement >= 0.5 && distance(craft, pilot.target) > PASS.turnBack)) pilot.away = 0;
     order.x = craft.x + Math.cos(pilot.awayHeading) * 600;
     order.y = craft.y + Math.sin(pilot.awayHeading) * 600;
@@ -517,6 +522,7 @@ export class CombatPilots {
       side = simRandom() < 0.5 ? -1 : 1;
     pilot.away = (1.8 + simRandom() * 0.7) * level.Break_Away * (this.isPerson(target) ? level.Person_Break_Away : 1);
     pilot.awayHeading = wrap(craft.heading + side * (0.32 + simRandom() * 0.35));
+    pilot.awayTurn = side * level.Break_Curve;
     pilot.awayHeight = (craft.z || 0) + (simRandom() < 0.5 ? -1 : 1) * 220;
     pilot.stalemate = 0;
     pilot.seenAhead = -99;
@@ -592,10 +598,11 @@ export class CombatPilots {
   chaseSpeed(pilot, target, far) {
     const { top, level, craft } = pilot,
       least = top * 0.55,
+      boost = this.isPerson(target) ? (level.Person_Boost ?? level.Boost) : level.Boost,
       behind = Math.max(240, (this.world.flight(craft).follow || 90) * 2.5);
     if (far < behind * 0.85) return clamp(target.speed * 0.84, least, top);
     if (far < behind * 1.45) return clamp(target.speed * (0.94 + ((far - behind * 0.85) / (behind * 0.6)) * 0.26), least, top);
-    if (far > 900 && (craft.id * 13 + Math.floor(pilot.now / 6) * 29) % 100 < level.Boost * 100) return top * 1.2;
+    if (far > 900 && (craft.id * 13 + Math.floor(pilot.now / 6) * 29) % 100 < boost * 100) return top * 1.2;
     return top;
   }
 

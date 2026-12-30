@@ -6,6 +6,7 @@ import { cockpitFor } from './cockpitfiles.js';
 import { FIGHTER } from './spaceshooter.js';
 import { isTorpedo } from './repairships.js';
 import { isDecor } from './spacefleet.js';
+import { isInWeather, weatherState } from './battleweather.js';
 
 const { LOCK, intercept } = FIGHTER;
 const _inverse = new THREE.Quaternion(),
@@ -123,7 +124,11 @@ export function flightState(shooter, book) {
     Wing: shooter.control.Wing_Orders ? { Order: shooter.wingOrders.order, Formation: shooter.wingOrders.formation, Spacing: shooter.wingOrders.spacing } : undefined,
     Is_Hero: !!me.type.bool('Is_Named_Hero') || !!ent.type.bool('Is_Named_Hero') || !!shooter.fliesHero,
     Is_Repairing: !!shooter.repairShips.mine,
+    Missile_Warning: !!shooter.warnings?.missile,
+    Is_Over_Land: !!shooter.world?.ground,
+    Weather: weatherState(world),
     Strain: shooter.feel.strain,
+    Held_Key: shooter.ownKeys?.state(),
     Ion: shooter.feel.ion(),
     Abilities: Object.fromEntries((ent.abilities || []).map(ability => [ability.def.kind, !!ability.active])),
     Target: target && !target.dead ? targetState(shooter, book) : undefined
@@ -138,7 +143,7 @@ export function contactsAround({ me, world, target }, range) {
   for (const unit of world.units) {
     if (unit.dead || unit === me || unit.hyper || unit.player.id < 0 || unit.isPad || isDecor(unit)) continue;
     const enemy = unit.player.team !== me.player.team;
-    if (enemy && unit.cloaked) continue;
+    if (enemy && (unit.cloaked || isInWeather(me, unit))) continue;
     const dx = unit.x - me.x,
       dy = unit.y - me.y;
     if (dx * dx + dy * dy > range * range) continue;

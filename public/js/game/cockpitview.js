@@ -4,7 +4,10 @@
 import * as THREE from 'three';
 import { loadALO } from '../alo.js';
 import { loadTexture } from '../dds.js';
+import { loadEffectsOf, surfaceMaterials } from '../model.js';
 import { cockpitFor, loadCockpits } from './cockpitfiles.js';
+import { CockpitLight } from './cockpitlight.js';
+import { CockpitParts } from './cockpitparts.js';
 import { CockpitScreens } from './cockpitscreens.js';
 
 const NEAR = 0.5; // the nearest thing drawn while inside
@@ -62,6 +65,14 @@ function coverGrid(grid, { vertices: { pos }, indices }, mark) {
   }
 }
 
+// The points of a mesh on a bone, where the bone has them.
+function placed(geometry, frame) {
+  const pos = geometry.vertices.pos.slice(),
+    points = new THREE.BufferAttribute(pos, 3);
+  points.applyMatrix4(frame);
+  return { vertices: { pos }, indices: geometry.indices };
+}
+
 function geometryOf({ vertices, indices, nVerts }) {
   const geometry = new THREE.BufferGeometry(),
     colors = new Float32Array(nVerts * 3).fill(1);
@@ -71,6 +82,30 @@ function geometryOf({ vertices, indices, nVerts }) {
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));
   return geometry;
+}
+
+// The same with all that a shader of the game or of a mod reads of a point.
+const STREAMS = { normal: ['nrm', 3], tangent: ['tan', 3], binormal: ['bin', 3], color: ['col', 4] };
+function litGeometryOf(part) {
+  const geometry = geometryOf(part);
+  for (const [name, [stream, size]] of Object.entries(STREAMS))
+    if (part.vertices[stream]) geometry.setAttribute(name, new THREE.BufferAttribute(part.vertices[stream], size));
+  return geometry;
+}
+
+function picturesOf(group) {
+  const pictures = [];
+  group.traverse(({ material }) => {
+    if (material) for (const picture of [material.map, ...Object.values(material.uniforms || {}).map(({ value }) => value)]) if (picture?.userData?.ready) pictures.push(picture.userData.ready);
+  });
+  return Promise.allSettled(pictures);
+}
+
+function release(group) {
+  group.traverse(({ geometry, material, userData }) => {
+    geometry?.dispose();
+    if (!userData.isShared) material?.dispose();
+  });
 }
 
 export class CockpitView {
@@ -83,11 +118,14 @@ export class CockpitView {
     this.shooter = shooter;
     this.book = book;
     this.screens = screens;
+    shooter.r.cockpit = this;
     this.eye = new THREE.Vector3();
     this.wanted = shooter.cfg.cockpit === true;
     this.inside = 0; // from 0, the view from behind, to 1, in the cockpit
     this.cockpit = null;
     this.group = null;
+    this.building = null; // the last build that was begun
+    this.parts = null; // those that move (cockpitparts.js)
     this.grid = null;
     this.craft = null;
     this.sway = { ahead: 0, left: 0, up: 0, roll: 0, speed: 0, thrust: 0 };
@@ -117,25 +155,58 @@ export class CockpitView {
   }
 
   async build(cockpit) {
-    const model = await loadALO(cockpit.model);
+    const building = (this.building = {}),
+      model = await loadALO(cockpit.model);
     if (!model) throw new Error(`${cockpit.model} was not found`);
-    if (this.cockpit !== cockpit || this.group) return;
+    if (cockpit.lit) await loadEffectsOf(model);
+    if (this.building !== building) return;
     const pictures = this.screens?.use(cockpit) || new Map(),
       grid = new Uint8Array(GRID.across * GRID.up),
-      group = new THREE.Group();
+      group = new THREE.Group(),
+      parts = cockpit.parts.length ? new CockpitParts(cockpit.parts, model.bones) : null,
+      light = new CockpitLight();
     for (const mesh of model.meshes) {
-      const picture = pictures.get(mesh.name.toUpperCase());
+      const picture = pictures.get(mesh.name.toUpperCase()),
+        moving = parts?.of(mesh.bone);
       for (const { geometry, material } of mesh.subs) {
         if (!geometry.vertices || !geometry.indices) continue;
-        coverGrid(grid, geometry, picture ? SCREEN : BODY);
-        group.add(this.part(geometryOf(geometry), picture || loadTexture(material.params.BaseTexture), !!picture));
+        const drawn = cockpit.lit && !picture ? this.litParts(geometry, material, light) : [this.part(geometryOf(geometry), picture || loadTexture(material.params.BaseTexture), !!picture)];
+        // the pilot sees through glass
+        if (picture || !drawn.every(({ material: { transparent } }) => transparent)) coverGrid(grid, moving ? placed(geometry, moving.rest) : geometry, picture ? SCREEN : BODY);
+        (moving?.group || group).add(...drawn);
+        light.add(mesh.name, drawn);
       }
     }
+    if (parts?.groups.length) group.add(...parts.groups);
+    this.screens?.useLight(cockpit, light);
     group.scale.setScalar(SCALE);
+    // nothing is drawn before its pictures and shaders are there: the pilot would sit among the screens alone
+    const { renderer, camera } = this.shooter.r;
+    await picturesOf(group);
+    await renderer?.compileAsync?.(group, camera)?.catch?.(() => {});
+    if (this.building !== building) {
+      release(group);
+      return;
+    }
     group.visible = false;
     this.grid = grid;
     this.group = group;
+    this.parts = parts;
     this.shooter.r.scene.add(group);
+  }
+
+  // Drawn by the model's own shaders in the light of the battle, as the craft outside (<Lit>).
+  litParts(geometry, material, light) {
+    const { materials, values } = surfaceMaterials(material, geometry.format),
+      shape = litGeometryOf(geometry);
+    if (values) light.values.push(values);
+    return materials.map((surface, pass) => {
+      const mesh = new THREE.Mesh(shape, surface);
+      mesh.frustumCulled = false;
+      mesh.renderOrder = (surface.transparent ? 12 : 10) + pass;
+      mesh.userData.isShared = !values; // one of the game's own, which craft outside are drawn with too
+      return mesh;
+    });
   }
 
   // Painted light, so the battle's own lights leave it alone.
@@ -160,6 +231,8 @@ export class CockpitView {
     camera.position.lerp(eye, share);
     camera.quaternion.slerp(_look, share);
     this.move(dt);
+    this.parts?.move(shooter, dt);
+    if (this.group?.visible) this.screens?.setLight(performance.now());
     if (this.isInside) this.screens?.draw(performance.now());
     return share;
   }
@@ -191,7 +264,7 @@ export class CockpitView {
     sway.up += (clamp(-shooter.av.p * SWAY.pitch, -SWAY.lift, SWAY.lift) - sway.up) * ease;
     sway.ahead += (clamp(sway.thrust * SWAY.thrust + boost * SWAY.boost, -SWAY.ahead, SWAY.back) - sway.ahead) * ease;
     sway.roll += (clamp(shooter.av.r * SWAY.roll, -SWAY.tilt, SWAY.tilt) - sway.roll) * ease;
-    const shake = () => (Math.random() - 0.5) * boost * SWAY.rumble;
+    const shake = () => (Math.random() - 0.5) * boost * SWAY.rumble * shooter.liking.shake;
     _offset.set(sway.ahead, sway.left + shake(), sway.up + shake()).multiplyScalar(SCALE).applyQuaternion(shooter.qShow);
     group.position.copy(this.eye).add(_offset);
     group.quaternion.copy(shooter.qShow).multiply(_tilt.setFromAxisAngle(X, sway.roll));
@@ -211,7 +284,7 @@ export class CockpitView {
     this.craft = null;
   }
 
-  // Whether the cockpit is in front of something: for the marks and dust drawn over the battle.
+  // Whether the cockpit is in front of something: for the marks, dust and glare of the sun drawn over the battle.
   covers(x, y, z, only = BODY) {
     if (!this.isInside || !this.grid) return false;
     const { x: ahead, y: left, z: up } = _ray.set(x - this.eye.x, y - this.eye.y, z - this.eye.z).applyQuaternion(_tilt.copy(this.shooter.qShow).invert());
@@ -247,16 +320,14 @@ export class CockpitView {
     this.screens?.close();
     if (this.group) {
       this.shooter.r.scene.remove(this.group);
-      for (const mesh of this.group.children) {
-        mesh.geometry.dispose();
-        mesh.material.dispose();
-      }
+      release(this.group);
     }
-    this.group = this.grid = this.cockpit = null;
+    this.building = this.group = this.parts = this.grid = this.cockpit = null;
   }
 
   dispose() {
     this.leave();
     this.clear();
+    this.shooter.r.cockpit = null;
   }
 }

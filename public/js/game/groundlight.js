@@ -24,7 +24,7 @@ export function daylightAround(environment, dimmest) {
 
 export function setGroundLight(environment, look) {
   lighting.fogTint.value.setRGB(...hazeColor(environment));
-  lighting.fogRange.value.set(...look.haze);
+  lighting.fogRange.value.set(...look.haze.map(far => far * (environment?.hazeShare ?? 1)));
   if (!environment?.lights) return;
   setPlanetEnvironment(environment);
   const [sun, first, second] = environment.lights,
@@ -62,15 +62,16 @@ export class GroundSky {
       const [tilt, turn] = environment.skyAngles?.[type.name.toUpperCase()] || [0, 0];
       sky.root.scale.setScalar(type.num('Scale_Factor', 1));
       sky.root.quaternion.setFromEuler(new THREE.Euler(radians(tilt), 0, radians(turn), 'ZYX')).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2));
-      this.dress(sky, data);
+      this.dress(sky, data, environment.cover);
       this.hang(sky);
       return;
     }
   }
 
   // Domes are drawn with the land's sky material, which goes over into the haze at the horizon (some mods draw theirs as
-  // stars, which would hide it); all else keeps its own. None of it has depth: it is behind everything.
-  dress(sky, data) {
+  // stars, which would hide it); all else keeps its own. None of it has depth: it is behind everything. Weather with clouds of
+  // its own (cover) hides the sun and all but the dome.
+  dress(sky, data, cover) {
     const domes = new Map((data?.meshes || []).filter(mesh => /skydome|starfield/i.test(mesh.subs[0]?.material.shader || '')).map(mesh => [mesh.name.toUpperCase(), mesh.subs[0].material.params]));
     for (const [name, node] of sky.meshByName)
       node.traverse(part => {
@@ -78,6 +79,7 @@ export class GroundSky {
         const params = domes.get(name);
         if (params) {
           part.material = skyMaterial(params);
+          if (cover) part.material.uniforms.cover.value.set(...cover, 1);
           this.steps.push(part.material.userData.tick);
         } else {
           const source = part.material;
@@ -86,6 +88,7 @@ export class GroundSky {
           part.material.depthTest = part.material.depthWrite = false;
         }
         part.frustumCulled = false;
+        if (cover && !params) part.visible = false;
         this.materials.push(part.material);
       });
   }

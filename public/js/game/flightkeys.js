@@ -53,8 +53,15 @@ export const FLIGHT_ACTIONS = {
   Power_Balance: ['ArrowDown', 'Balance the power'],
   Chat: ['Chat', 'Chat with the other players'],
   Land: ['Land', 'Land on a free pad'],
-  Change_Craft: ['Enter', 'Change craft']
+  Change_Craft: ['Enter', 'Change craft'],
+  // what these do the battle script says (On_Flight_Key, see ownkeys.js)
+  Own_1: ['Own_1', 'Own key 1'],
+  Own_2: ['Own_2', 'Own key 2'],
+  Own_3: ['Own_3', 'Own key 3'],
+  Own_4: ['Own_4', 'Own key 4']
 };
+export const OWN_ACTIONS = Object.keys(FLIGHT_ACTIONS).filter(name => name.startsWith('Own_'));
+const LONGEST_HOLD = 5; // seconds
 const BUTTONS = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'View', 'Menu', 'L3', 'R3', 'Up', 'Down', 'Left', 'Right'];
 const MODIFIER = BUTTONS.indexOf('LB');
 const MOUSE_NAMES = { Mouse_Middle: 'Middle button', Wheel_Up: 'Wheel up', Wheel_Down: 'Wheel down' };
@@ -101,6 +108,8 @@ export function readFlightKeys(node, warn = text => console.warn(text)) {
         label: flat(key.attrs.Label),
         text: flat(key.attrs.Text) || actions.map(name => FLIGHT_ACTIONS[name][1]).join(' / '),
         actions,
+        // how long a key of its own is held until it counts
+        hold: Math.min(LONGEST_HOLD, Math.max(0, parseFloat(key.attrs.Hold) || 0)),
         // several keys for one action, or each key its own
         codes: actions.length ? own.map((code, index) => [code, actions[Math.min(index, actions.length - 1)]]) : own.map(code => [code, null])
       });
@@ -113,6 +122,7 @@ export class FlightKeys {
   constructor(lines, changeAs = '') {
     this.lines = lines;
     this.changeAs = changeAs;
+    this.holds = new Map(lines.flatMap(({ actions, hold }) => actions.map(action => [action, hold])));
     this.arrange(changeAs ? stored()[changeAs] : null);
     this.hasPad = lines.some(line => line.codes.some(([code, action]) => action && isPad(code)));
     // the action each button began, so letting LB go first does not leave it held

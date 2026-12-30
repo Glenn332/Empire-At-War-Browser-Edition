@@ -214,7 +214,7 @@ export class FlightScenes {
   shake(now) {
     if (!this.jolt) return;
     const since = now - this.jolt.at,
-      strength = this.jolt.strength * Math.exp(-since * JOLT_FADES);
+      strength = this.jolt.strength * this.shooter.liking.shake * Math.exp(-since * JOLT_FADES);
     if (strength < 0.0002) {
       this.jolt = null;
       return;

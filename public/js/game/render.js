@@ -869,6 +869,7 @@ export class Renderer {
 
   sunBlocked(world, cam) {
     if (!world) return false;
+    if (this.cockpit?.covers(_sun.x, _sun.y, _sun.z)) return true;
     const o = cam.position,
       d = _sunDir.copy(_sun).sub(o).normalize();
     for (const u of world.units) {

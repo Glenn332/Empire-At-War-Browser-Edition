@@ -263,12 +263,13 @@ export class FlightEffects {
       y = shot.y - shot.vy * back + Math.sin(craft.heading) * level * along,
       z = shot.z - shot.vz * back + Math.sin(craft.pitch || 0) * along,
       [r, g, b] = isIon(shot.def) ? ION.body : this.tintOf(shot),
-      left = 1 - shot.age / FLASH_TIME;
+      left = 1 - shot.age / FLASH_TIME,
+      bright = this.shooter.liking.flashes;
     if (left > 0) {
-      sprites.add(x, y, z, flash.size * (0.7 + 0.3 * left), r, g, b, 0.9 * left);
-      sprites.add(x, y, z, flash.size * 0.4, 1, 0.96, 0.88, 0.9 * left);
+      sprites.add(x, y, z, flash.size * (0.7 + 0.3 * left), r, g, b, 0.9 * left * bright);
+      sprites.add(x, y, z, flash.size * 0.4, 1, 0.96, 0.88, 0.9 * left * bright);
     }
-    lights?.add(x, y, z, FLASH_LIGHT.reach, r, g, b, FLASH_LIGHT.power * (1 - shot.age / FLASH_LIGHT.time), 1, 0);
+    lights?.add(x, y, z, FLASH_LIGHT.reach, r, g, b, FLASH_LIGHT.power * bright * (1 - shot.age / FLASH_LIGHT.time), 1, 0);
   }
 
   // The glow and trail of a craft's missile or torpedo. True when its model is to stay hidden.
