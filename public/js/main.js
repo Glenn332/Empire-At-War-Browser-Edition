@@ -2794,6 +2794,7 @@ class Game {
     // fought but not drawn (see game/orbitlink.js)
     if (window.orbitalHidden) return diag.end();
     this.renderer.render(this.world, this.paused ? 0 : real * this.speed, g => this.spaceShooter?.overlay(g) || this.squadronPiloting?.overlay(g) || this.ui.drawOverlay(g));
+    this.spaceShooter?.orbitLink?.cover?.drawn('space');
     diag.end();
   }
 }

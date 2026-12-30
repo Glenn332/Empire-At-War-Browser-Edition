@@ -4341,6 +4341,7 @@ export class LandGame {
       if (R === this.gpu) R.endFrame();
       if (this.sameFrame) this.sameFrame(cam);
     }
+    if (!skip) this.shooter?.link?.cover?.drawn('land');
     if (photoMode.isOn) photoMode.restore();
     if (B) {
       this.scene.matrixWorldAutoUpdate = true;
