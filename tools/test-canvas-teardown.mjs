@@ -271,7 +271,7 @@ const { TutorialFx } = await import('../public/js/game/tutorialfx.js');
   tfx.dispose();
   assert.equal(tfx.scene(), null, 'TutorialFx.scene() must return null after dispose()');
   assert.equal(createdCanvases, before, 'TutorialFx.scene() must not allocate a canvas after dispose()');
-  const tfxSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/tutorialfx.js'), 'utf8');
+  const tfxSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/tutorialfx.js'), 'utf8').replace(/\r\n/g, '\n');
   assert.ok(
     tfxSrc.includes('if (this.disposed || !this.arrows.includes(entry)) return null;'),
     'TutorialFx.pointAt must bail out if disposed while awaiting loadALA'
@@ -416,17 +416,17 @@ const loadscreen = await import('../public/js/game/loadscreen.js');
 assert.equal(typeof loadscreen.closeLoadScreen, 'function', 'loadscreen must export closeLoadScreen');
 loadscreen.closeLoadScreen();
 assert.equal(await loadscreen.endLoadScreen(), true, 'endLoadScreen with no active screen returns true');
-const loadscreenSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/loadscreen.js'), 'utf8');
+const loadscreenSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/loadscreen.js'), 'utf8').replace(/\r\n/g, '\n');
 assert.ok(loadscreenSrc.includes('screen.cancelled = true;'), 'closeLoadScreen must mark screen cancelled');
 assert.ok(
   loadscreenSrc.includes('if (screen.cancelled) return false;\n    unlock();\n    hold(false);'),
   'endLoadScreen must return false before unlock/hold(false) when cancelled'
 );
-const landgameSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/landgame.js'), 'utf8');
+const landgameSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/landgame.js'), 'utf8').replace(/\r\n/g, '\n');
 assert.ok(landgameSrc.includes('=== false ||\n      this.ended'), 'landgame.js must stop startup when endLoadScreen returns false');
 
 // 10. Static invariants for main.js (spareRenderer, closeLoadScreen, unlockAudioOnce)
-const mainSrc = fs.readFileSync(path.join(ROOT, 'public/js/main.js'), 'utf8');
+const mainSrc = fs.readFileSync(path.join(ROOT, 'public/js/main.js'), 'utf8').replace(/\r\n/g, '\n');
 assert.ok(mainSrc.includes('function dropSpareRenderer()'), 'main.js must define dropSpareRenderer()');
 assert.ok(mainSrc.includes('closeLoadScreen()'), 'main.js must call closeLoadScreen() on endGame');
 assert.ok(mainSrc.includes('const unlockAudioOnce'), 'main.js must keep unlockAudioOnce out of boot closure over game');
@@ -440,7 +440,8 @@ const { Renderer } = await import('../public/js/game/render.js');
 {
   const dom = makeCanvas(3420, 2148),
     overlay = makeCanvas(3420, 2148),
-    fogCv = makeCanvas(256, 256);
+    fogGone = [],
+    part = name => ({ dispose: () => fogGone.push(name) });
   let gpuDisposed = false;
   const rendererObj = { name: 'spare' };
   const br = Object.create(Renderer.prototype);
@@ -451,7 +452,7 @@ const { Renderer } = await import('../public/js/game/render.js');
     instances: { jobs: { stop() {} } },
     post: { resize() {} },
     shadows: null,
-    fog: { canvas: fogCv },
+    fog: { texture: part('texture'), material: part('material'), mesh: { geometry: part('geometry') } },
     overlay,
     dom,
     gpu: {
@@ -467,12 +468,13 @@ const { Renderer } = await import('../public/js/game/render.js');
   assert.equal(dom.width, 3420, 'Renderer.dispose(true) must keep spare canvas width');
   assert.equal(dom.height, 2148, 'Renderer.dispose(true) must keep spare canvas height');
   assertReleased(overlay, 'BattleRenderer.overlay');
-  assertReleased(fogCv, 'BattleRenderer.fog.canvas');
+  assert.deepEqual(fogGone, ['texture', 'material', 'geometry']);
 }
 {
   const dom = makeCanvas(3420, 2148),
     overlay = makeCanvas(3420, 2148),
-    fogCv = makeCanvas(256, 256);
+    fogGone = [],
+    part = name => ({ dispose: () => fogGone.push(name) });
   let gpuDisposed = false;
   const br = Object.create(Renderer.prototype);
   Object.assign(br, {
@@ -482,7 +484,7 @@ const { Renderer } = await import('../public/js/game/render.js');
     instances: { jobs: { stop() {} } },
     post: { resize() {} },
     shadows: null,
-    fog: { canvas: fogCv },
+    fog: { texture: part('texture'), material: part('material'), mesh: { geometry: part('geometry') } },
     overlay,
     dom,
     gpu: {
@@ -496,7 +498,7 @@ const { Renderer } = await import('../public/js/game/render.js');
   assert.equal(kept, null);
   assert.equal(gpuDisposed, true);
   assertReleased(overlay, 'BattleRenderer.overlay');
-  assertReleased(fogCv, 'BattleRenderer.fog.canvas');
+  assert.deepEqual(fogGone, ['texture', 'material', 'geometry']);
   assertReleased(dom, 'BattleRenderer.dom');
 }
 
@@ -544,7 +546,7 @@ const { GalacticRadar } = await import('../public/js/game/galacticradar.js');
 }
 
 // 13. GalacticGame, LandGame, BaseLayout, dialogs, and shooter invariants
-const galacticSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/galactic.js'), 'utf8');
+const galacticSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/galactic.js'), 'utf8').replace(/\r\n/g, '\n');
 assert.ok(galacticSrc.includes('releaseCanvas(this.names)'), 'GalacticGame.dispose must release names canvas');
 assert.ok(galacticSrc.includes('releaseCanvas(R?.domElement)'), 'GalacticGame.dispose must release renderer canvas');
 assert.ok(galacticSrc.includes('this.overview'), 'GalacticGame.dispose must dispose overview panel');
@@ -554,18 +556,18 @@ assert.ok(
   'GalacticGame async panel loaders must dispose after teardown'
 );
 
-const dialogsSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/dialogs.js'), 'utf8');
+const dialogsSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/dialogs.js'), 'utf8').replace(/\r\n/g, '\n');
 assert.ok(dialogsSrc.includes('4_200_000'), 'dialogs.js pixel limit must accommodate 2048x2048 textures');
 
-const shooterSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/shooter.js'), 'utf8');
+const shooterSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/shooter.js'), 'utf8').replace(/\r\n/g, '\n');
 assert.ok(shooterSrc.includes('releaseCanvas(this.tagCv);'), 'Shooter.dispose must release tagCv');
 
-const baseLayoutSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/baselayout.js'), 'utf8');
+const baseLayoutSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/baselayout.js'), 'utf8').replace(/\r\n/g, '\n');
 assert.ok(baseLayoutSrc.includes('releaseCanvas(this.map);'), 'BaseLayout.dispose must release map canvas');
 assert.ok(baseLayoutSrc.includes('releaseCanvas(this.overlayCanvas);'), 'BaseLayout.dispose must release overlayCanvas');
 assert.ok(baseLayoutSrc.includes('releaseCanvas(this.scanCanvas);'), 'BaseLayout.dispose must release scanCanvas');
 
-const landSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/landgame.js'), 'utf8');
+const landSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/landgame.js'), 'utf8').replace(/\r\n/g, '\n');
 assert.ok(landSrc.includes('releaseCanvas(this.bars)'), 'LandGame.dispose must release bars canvas');
 assert.ok(landSrc.includes('this.extraFx.resize(1, 1)'), 'LandGame.dispose must release extraFx');
 assert.ok(landSrc.includes('this.cast.target.depthTexture?.dispose?.()'), 'LandGame.dispose must release cast.target');
@@ -573,22 +575,22 @@ assert.ok(landSrc.includes('releaseCanvas(this.gpu.domElement)'), 'LandGame.disp
 assert.ok(landSrc.includes('this.renderer.setSize(1, 1, false)'), 'LandGame must shrink unused WebGL canvas when WebGPU is active');
 
 // 14. New game modules: ModelView, CockpitScreens, GroundView, GroundHud, DeployScreen, ScoreScreen
-const modelViewSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/modelview.js'), 'utf8');
+const modelViewSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/modelview.js'), 'utf8').replace(/\r\n/g, '\n');
 assert.ok(modelViewSrc.includes('releaseCanvas(this.canvas)'), 'ModelView.dispose must release canvas');
 
-const cockpitScreensSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/cockpitscreens.js'), 'utf8');
+const cockpitScreensSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/cockpitscreens.js'), 'utf8').replace(/\r\n/g, '\n');
 assert.ok(cockpitScreensSrc.includes('releaseCanvas(screen.texture.image)'), 'CockpitScreens.close must release screen canvas');
 
-const groundViewSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/groundview.js'), 'utf8');
+const groundViewSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/groundview.js'), 'utf8').replace(/\r\n/g, '\n');
 assert.ok(groundViewSrc.includes('releaseCanvas(this.picture)'), 'GroundView must release radar picture canvas');
 
-const groundHudSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/groundhud.js'), 'utf8');
+const groundHudSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/groundhud.js'), 'utf8').replace(/\r\n/g, '\n');
 assert.ok(groundHudSrc.includes('releaseCanvas(this.canvas)'), 'GroundHud.dispose must release canvas');
 
-const deployScreenSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/deployscreen.js'), 'utf8');
+const deployScreenSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/deployscreen.js'), 'utf8').replace(/\r\n/g, '\n');
 assert.ok(deployScreenSrc.includes('releaseCanvas(this.canvas)'), 'DeployScreen.dispose must release canvas');
 
-const scoreScreenSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/scorescreen.js'), 'utf8');
+const scoreScreenSrc = fs.readFileSync(path.join(ROOT, 'public/js/game/scorescreen.js'), 'utf8').replace(/\r\n/g, '\n');
 assert.ok(scoreScreenSrc.includes('releaseCanvas(this.canvas)'), 'ScoreScreen.dispose must release canvas');
 
 console.log('canvas teardown ok');

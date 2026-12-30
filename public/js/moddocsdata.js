@@ -593,10 +593,13 @@ export const TAGS = [
     name: 'Type_Copies',
     intro: 'The file that `<Type_Copies>` names: types your mode copies under a new name, such as a Hero with the ship of another. They are there for the battles of the mode only, on the computers of all players. Your scripts use them by name like any other type. In a game that has no type to copy, or has one of that name, the copy is left out.',
     rows: [
-      ['<Type_Copy Name="MY_ACES" Of="X_Wing_Squadron">', 'A copy. Inside, write the tags that differ, as in the XML of the game. A part with tags of its own, such as `Unit_Abilities_Data`, replaces that of the type.'],
+      [
+        '<Type_Copy Name="MY_ACES" Of="Rebel_X-Wing_Squadron">',
+        'A copy. Inside, write the tags that differ, as in the XML of the game. A part with tags of its own, such as `Unit_Abilities_Data`, replaces that of the type.'
+      ],
       ['Text', 'The name players read.'],
       ['Craft="4"', 'A squadron has at least so many craft. The last one is repeated.'],
-      ['Lead="TIE_Advanced"', 'The craft that flies first in a squadron.']
+      ['Lead="TIE_Defender"', 'The craft that flies first in a squadron.']
     ]
   },
   {
@@ -2812,7 +2815,7 @@ end`
     code: `<True_Sizes Units_Per_Metre="1.5" Full_Size_Map="9000" Other_Ships="2">
 	<Ship Length="1600" Types="Star_Destroyer" />
 	<Ship Length="300" Types="Nebulon_B_Frigate" />
-	<Craft Length="12.5" Models="rebel_x_wing" />
+	<Craft Length="12.5" Models="RV_XWing" />
 	<Craft_Hits Least="14" Most="26" />
 	<Ship_Shots>
 		<Shot Shots="TURBOLASER" Size="1" />
@@ -3136,8 +3139,8 @@ function Draw_Panel()
 		{ Type = "Text", Text = "Wave " .. wave },
 		{ Type = "Row",
 			{ Type = "Button", Text = "Next wave", On_Click = Next_Wave },
-			{ Type = "Button", Text = "Close", On_Click = Close_Panel }
-		}
+			{ Type = "Button", Text = "Close", On_Click = Close_Panel },
+		},
 	})
 end
 

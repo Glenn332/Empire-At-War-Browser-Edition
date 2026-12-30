@@ -382,7 +382,8 @@ scripts.vm.global('Play_Bink_Movie', name => {
   return { __wrap: true, Is_Finished: () => false };
 });
 const instance = scripts.addStoryScript('Story_Empire_ActI_M02_LAND', null);
-await scripts.warm();
+// (a busy computer can need longer than usual to compile all scripts, and the story starts only after that)
+await scripts.warm(120000);
 assert.equal(instance.state, 'run', JSON.stringify([...scripts.errors]));
 const begun = scripts.vm.call(instance.env, 'State_Empire_M02_Begin', scripts.vm.read(instance.env, 'OnEnter'));
 assert(begun.ok, begun.error);

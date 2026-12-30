@@ -385,7 +385,7 @@ for (const sound of sounds) {
       assert(numbers.every(Number.isFinite), `not a number: ${numbers}`);
       list.push(numbers);
     },
-    effects = { eye: { x: 200, y: -400, z: 120 }, flown: lead, shooter: { cam: { shake: 0 }, game: { audio: { hush() {} } } }, renderer: { scene: new THREE.Scene(), sprites: { add: check(glows) } } },
+    effects = { eye: { x: 200, y: -400, z: 120 }, flown: lead, shooter: { cam: { shake: 0 }, liking: { flashes: 1 }, game: { audio: { hush() {} } } }, renderer: { scene: new THREE.Scene(), sprites: { add: check(glows) } } },
     looks = new AbilityLooks(effects);
   looks.lines.add = check(lines);
   const frame = () => {
@@ -409,6 +409,24 @@ for (const sound of sounds) {
   assert(!lines.length && glows.length, 'an enemy only sees what gives it away');
   looks.dispose();
   assert.equal(effects.renderer.scene.children.length, 0);
+}
+
+// ---- a mode that draws no looks says so ----
+{
+  const { SpaceShooter } = await import('../public/js/game/spaceshooter.js'),
+    { warn } = console,
+    told = [];
+  console.warn = text => told.push(text);
+  const load = text =>
+    SpaceShooter.prototype.loadHeroSkills.call({
+      world: { pilotAbilities: new PilotAbilities({}, readPilotAbilities(text)) },
+      game: { setup: {} }
+    });
+  await load('<Pilot_Abilities><Ability Name="Plain" Act="Boost" /></Pilot_Abilities>');
+  assert.deepEqual(told, []);
+  await load('<Pilot_Abilities><Ability Name="Shown" Act="Boost"><Look Kind="Glow" /></Ability></Pilot_Abilities>');
+  console.warn = warn;
+  assert(/<Battle_Effects>/.test(told.join()), told.join());
 }
 console.log('ok');
 process.exit(0);

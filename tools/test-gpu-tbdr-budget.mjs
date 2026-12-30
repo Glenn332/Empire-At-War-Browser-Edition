@@ -267,7 +267,7 @@ function makeRenderer(w = 1920, h = 1080) {
   });
   const modelFam = families.find(f => f.name === 'model');
   assert.ok(modelFam, 'model family exists');
-  const depthWgsl = modelFam.code(modelMat, false, true);
+  const depthWgsl = modelFam.code(modelMat, false, { fades: true, depthOnly: true });
   assert.ok(depthWgsl.includes('@fragment fn fs(v: VOut) {'), 'depthOnly model WGSL has void fragment entry point');
   assert.ok(!depthWgsl.includes('-> @location(0)'), 'depthOnly model WGSL has no color output location');
   assert.ok(depthWgsl.includes('discard'), 'depthOnly model WGSL preserves ghost/dissolve discard');
@@ -517,20 +517,20 @@ function makeRenderer(w = 1920, h = 1080) {
   assert.ok(spriteWgsl.includes('pos.xy * 0.5'), 'softFade samples half-res softTex at pos.xy * 0.5');
 }
 
-// 6. Land terrain WGSL shader loop guards & T.side.z / T.side.w active counts
+// 6. Land terrain WGSL shader loop guards & T.lit.x / T.lit.y active counts
 {
   const terrainFam = families.find(f => f.name === 'terrain');
   assert.ok(terrainFam, 'terrain family exists');
-  const wgsl = terrainFam.code();
-  assert.ok(wgsl.includes('let glowN = i32(T.side.z);'), 'terrain WGSL reads glowN from T.side.z');
+  const wgsl = terrainFam.code({ uniforms: {} });
+  assert.ok(wgsl.includes('let glowN = i32(T.lit.x);'), 'terrain WGSL reads glowN from T.lit.x');
   assert.ok(wgsl.includes('if (glowN > 0)'), 'terrain WGSL guards glow loop');
   assert.ok(wgsl.includes('for (var i = 0; i < glowN; i++)'), 'terrain WGSL loops up to glowN');
-  assert.ok(wgsl.includes('let occN = i32(T.side.w);'), 'terrain WGSL reads occN from T.side.w');
+  assert.ok(wgsl.includes('let occN = i32(T.lit.y);'), 'terrain WGSL reads occN from T.lit.y');
   assert.ok(wgsl.includes('if (occN > 0)'), 'terrain WGSL guards occ loop');
   assert.ok(wgsl.includes('for (var i = 0; i < occN; i++)'), 'terrain WGSL loops up to occN');
 
   const slots = 64;
-  const f = new Float32Array((slots * 4 + 2 + 32) * 4);
+  const f = new Float32Array((slots * 4 + 3 + 32) * 4);
   const v4 = (x = 0, y = 0, z = 0, w = 0) => new THREE.Vector4(x, y, z, w);
   const mat = {
     uniforms: {
@@ -547,14 +547,14 @@ function makeRenderer(w = 1920, h = 1080) {
     }
   };
   terrainFam.block.fill(mat, f);
-  assert.equal(f[slots * 16 + 6], 0, 'glowN is 0 when no glow entries are active');
-  assert.equal(f[slots * 16 + 7], 0, 'occN is 0 when no occ entries are active');
+  assert.equal(f[slots * 16 + 136], 0, 'glowN is 0 when no glow entries are active');
+  assert.equal(f[slots * 16 + 137], 0, 'occN is 0 when no occ entries are active');
 
   mat.uniforms.glowAt.value[4].set(1, 2, 3, 25);
   mat.uniforms.occAt.value[9].set(4, 5, 10, 0.5);
   terrainFam.block.fill(mat, f);
-  assert.equal(f[slots * 16 + 6], 5, 'glowN covers highest active sparse glow slot');
-  assert.equal(f[slots * 16 + 7], 10, 'occN covers highest active sparse occ slot');
+  assert.equal(f[slots * 16 + 136], 5, 'glowN covers highest active sparse glow slot');
+  assert.equal(f[slots * 16 + 137], 10, 'occN covers highest active sparse occ slot');
 }
 
 console.log('gpu tbdr budget ok');

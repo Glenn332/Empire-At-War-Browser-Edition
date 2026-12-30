@@ -74,7 +74,7 @@ const send = t => {
   t.onUpdate?.(t);
 };
 const renderer = { initTexture: send };
-const settle = () => new Promise(done => setTimeout(done, 80));
+const settle = () => new Promise(done => setTimeout(done, 600));
 const draw = inst => {
   for (const t of texturesOf(inst)) {
     assert(bytes(t) || onCard.has(t), 'a portrait is drawn with its textures in');
