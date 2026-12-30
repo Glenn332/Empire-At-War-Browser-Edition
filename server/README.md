@@ -3,10 +3,18 @@
 Hosts multiplayer games without a page, a player or a graphics card. Players find and join it as any other game: in the
 game list, with its join code or through an invite link. It needs Node 24 or newer and a copy of the game.
 
+**From the zip** (Windows and Linux, the same one): install Node, unpack it and run `start.bat`, or `sh start.sh` on Linux.
+The first start makes a `server.json`. Set `gameFolder` in it and start again. To update, unpack a newer zip over it: your
+`server.json` and `dedicated-data` stay. Players need the same build of the game, so update with every new version of it.
+
+**From the source**:
+
 ```bash
 npm install
 node server/dedicated.mjs --config server.json
 ```
+
+`npm run build:server` makes the zip, in `dist-server`.
 
 A small `server.json`:
 
@@ -49,6 +57,28 @@ the file count from the folder the file is in.
 | `lobby` | another lobby service than the game's own |
 | `version` | the version players have, for a server that runs from the source (see below) |
 | `dataFolder` | where saves and the join code are kept (`dedicated-data`) |
+
+## Mods
+
+`mods` takes the folders of the mods, each the one with `Data` in it. For a mod of the Steam workshop that is the folder
+with its number:
+
+```json
+{
+  "gameFolder": "D:/Steam/steamapps/common/Star Wars Empire at War",
+  "mods": ["D:/Steam/steamapps/workshop/content/32470/1125571106"],
+  "game": "campaign"
+}
+```
+
+- For a submod give the mod it builds on first and the submod last. The last one wins.
+- Players need the same mods in the same order. The game list shows them which, and turns away who has others.
+- The maps and campaigns of the mod can be used in `maps`. For a list of them, give a name that is not there.
+- With no `maps` a `campaign` server opens the first campaign there is. For mods like Thrawn's Revenge that is the menu
+  of the mod, where the players pick the conquest.
+- One server runs one set of mods. For another set start another server, with its own `dataFolder`.
+- Copy the mod folders over to a rented server, together with the game. Keep them at the version players have: the
+  workshop updates theirs by itself, and not the copy.
 
 ## How it plays
 
@@ -119,6 +149,7 @@ admin help
 
 | File | |
 |---|---|
+| `package/` | what the zip has beside the server: the start scripts and the example settings |
 | `dedicated.mjs` | starts `host.mjs`, and starts it again when it ends |
 | `host.mjs`, `config.mjs`, `storage.mjs` | one run of the server, its settings, its files |
 | `room.mjs`, `games.mjs`, `catalog.mjs` | the room: seats, start, results; the kinds of game; the maps and campaigns there are |

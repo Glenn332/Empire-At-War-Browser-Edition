@@ -1,1 +1,3 @@
 public/vendor/ffmpeg/ffmpeg-core.js -text -whitespace
+server/package/start.sh text eol=lf
+server/package/start.bat text eol=crlf

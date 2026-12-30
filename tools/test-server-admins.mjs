@@ -22,6 +22,8 @@ assert.throws(() => settings('--adminPassword', PASSWORD, '--adminAddress', 'my.
 assert.throws(() => settings('--adminPassword', PASSWORD, '--adminAddress', '1.2.3.4', '--directLinks', 'false'), /needs directLinks/);
 assert.throws(() => settings('--autosaveKeep', '0'), /autosaveKeep/);
 assert.equal(settings().shutDownWhenEmpty, false);
+assert.throws(() => readConfig(['--config', 'LICENSE']), /LICENSE cannot be read/);
+assert.throws(() => settings('--mods', 'tools'), /it has no Data folder/);
 
 const stored = new Map(),
   storage = { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) },

@@ -1,4 +1,5 @@
 // The kinds of game a server can host, by the name its settings give them, and the room each one opens with.
+import { SettingsError } from './settingserror.mjs';
 import { findNamed } from './catalog.mjs';
 
 const GAMES = {
@@ -28,7 +29,7 @@ const DEFAULTS = {
 function campaignStart(catalog, wanted) {
   const entry = wanted ? findNamed(catalog.campaigns, wanted, campaign => campaign.name) : catalog.campaigns[0];
   if (!entry)
-    throw new Error(
+    throw new SettingsError(
       `No campaign "${wanted ?? ''}" in this game data. It has: ${catalog.campaigns.map(campaign => campaign.name).join(', ')}`
     );
   const number = (key, fallback) => catalog.constants.num(key, fallback);
@@ -45,7 +46,7 @@ function campaignStart(catalog, wanted) {
 function battleStart(catalog, game, wanted) {
   const offered = game.orbit ? catalog.maps[game.maps].filter(catalog.orbitOf) : catalog.maps[game.maps],
     map = wanted ? findNamed(offered, wanted) : offered[0];
-  if (!map) throw new Error(`No ${game.maps} map "${wanted ?? ''}" for this kind of game. There are: ${offered.join(', ')}`);
+  if (!map) throw new SettingsError(`No ${game.maps} map "${wanted ?? ''}" for this kind of game. There are: ${offered.join(', ')}`);
   return {
     mapFile: map,
     credits: 6000,
@@ -57,7 +58,7 @@ function battleStart(catalog, game, wanted) {
 // The settings (st) of a room, as the staging screen keeps them. `round` counts the games played: the maps take turns.
 export async function roomState(catalog, config, round) {
   const game = GAMES[config.game];
-  if (!game) throw new Error(`Unknown game "${config.game}". Use one of: ${GAME_NAMES.join(', ')}`);
+  if (!game) throw new SettingsError(`Unknown game "${config.game}". Use one of: ${GAME_NAMES.join(', ')}`);
   const maps = [config.maps ?? []].flat(),
     wanted = maps[round % maps.length],
     start = game.type === 'campaign' ? campaignStart(catalog, wanted) : battleStart(catalog, game, wanted),

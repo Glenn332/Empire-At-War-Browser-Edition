@@ -3,6 +3,7 @@
 import path from 'node:path';
 import { BanList } from './bans.mjs';
 import { readConfig } from './config.mjs';
+import { SettingsError } from './settingserror.mjs';
 import { GameClock } from './gameclock.mjs';
 import { addressOf, openDirectLinks } from './directlinks.mjs';
 import { startRuntime } from './runtime.mjs';
@@ -11,6 +12,7 @@ import { fileStorage } from './storage.mjs';
 const AGAIN = 0,
   FAILED = 1,
   SHUT_DOWN = 3,
+  WRONG_SETTINGS = 4,
   HELD_TRIES = 20,
   HELD_WAIT = 5000;
 const log = (...words) => console.log(new Date().toISOString().slice(0, 19).replace('T', ' '), ...words);
@@ -133,6 +135,7 @@ async function main() {
 }
 
 main().catch(error => {
-  console.error(error);
-  process.exit(FAILED);
+  const isSetting = error instanceof SettingsError;
+  console.error(isSetting ? error.message : error);
+  process.exit(isSetting ? WRONG_SETTINGS : FAILED);
 });

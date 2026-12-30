@@ -1,6 +1,7 @@
 // The room a dedicated server keeps open: it seats the players who join, starts the game once they are ready, and puts
 // them back in the room when it is over. It speaks the same messages as the staging screen of a hosting player
 // (public/js/game/multiplayer.js), and no seat in it is the server's own.
+import { SettingsError } from './settingserror.mjs';
 import { findNamed } from './catalog.mjs';
 import { roomState } from './games.mjs';
 import { openMatch } from './match.mjs';
@@ -85,7 +86,7 @@ export class Room {
       wanted = this.config.slots ?? Array(Math.max(2, count)).fill('open');
     return wanted.map((entry, index) => {
       const { kind = 'open', team = index % 2, faction } = typeof entry === 'string' ? { kind: entry } : entry;
-      if (kind !== 'open' && !AI_KINDS.includes(kind)) throw new Error(`Unknown slot "${kind}". Use open, ${AI_KINDS.join(', ')}`);
+      if (kind !== 'open' && !AI_KINDS.includes(kind)) throw new SettingsError(`Unknown slot "${kind}". Use open, ${AI_KINDS.join(', ')}`);
       const side = this.sides && ((faction && findNamed(this.sides, faction)) || slotFaction(this.sides, index));
       return {
         kind,

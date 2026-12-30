@@ -5,6 +5,7 @@
   "scripts": {
     "start": "node server.mjs",
     "server": "node server/dedicated.mjs",
+    "build:server": "node tools/build-server.mjs",
     "vendor": "node tools/vendor.mjs",
     "build:prod": "node tools/build.mjs",
     "deploy:prod": "node tools/build.mjs && cd lobby && npx wrangler deploy --env production && npx wrangler pages deploy ../dist --project-name empire-at-war-browser-edition --branch main --commit-dirty=true && cd .. && node tools/release-app.mjs tag",

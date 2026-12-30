@@ -10,7 +10,8 @@ const HOST = fileURLToPath(new URL('./host.mjs', import.meta.url)),
   QUICK = 30000,
   LONGEST_WAIT = 60000,
   // (what host.mjs ends with when the server is to stay down)
-  SHUT_DOWN = 3;
+  SHUT_DOWN = 3,
+  WRONG_SETTINGS = 4;
 let child = null,
   stopping = false,
   failures = 0,
@@ -26,6 +27,7 @@ function start() {
   child.on('message', message => (hadPlayers ||= message === 'player'));
   child.on('exit', code => {
     if (stopping || code === SHUT_DOWN) process.exit(0);
+    if (code === WRONG_SETTINGS) process.exit(1);
     failures = code && Date.now() - started < QUICK ? failures + 1 : 0;
     if (failures > 5) {
       console.error('The server keeps failing as it starts. It is not tried again.');
