@@ -88,6 +88,7 @@ import { LandGame } from './game/landgame.js';
 import { ConquestFleet } from './game/spacefleet.js';
 import { SpaceShooter, spaceShooterWanted, spaceCfg, saveSpaceCfg } from './game/spaceshooter.js';
 import { SpaceNet } from './game/spacenet.js';
+import { keepHosting } from './game/hiddenhost.js';
 import { GalacticGame } from './game/galactic.js';
 import { startServiceWorker, assetsAvailable } from './pack.js';
 import { ensureCurrentBuild } from './update.js';
@@ -925,7 +926,7 @@ class Game {
         this.mirror = this.spaceNet.mirror;
         this.spaceNet.attach(this.spaceShooter);
         if (!this.world.units.some(unit => unit.isStation && !unit.dead)) this.goalLine?.remove();
-      }
+      } else this.missTicker = keepHosting(this, TICK);
     }
     this.begun = true;
     this.last = performance.now();
@@ -2693,6 +2694,40 @@ class Game {
     diag.lap('logic');
   }
 
+  // A battle on the page goes on for so many seconds: all steps that are due, and part of the next.
+  stepBattle(real) {
+    const w = this.world;
+    this.settle();
+    this.owed = Math.min((this.owed || 0) + real * this.speed, 4 * TICK);
+    for (;;) {
+      if (!this.midStep) {
+        w.updateBegin(TICK);
+        this.midStep = true;
+      }
+      if (this.owed >= TICK) {
+        w.updateSome(Infinity);
+        w.updateEnd();
+        diag.lap('logic');
+        if (!w.aiSuspended) this.stepAIs();
+        if (this.scripts) this.scripts.update(TICK);
+        if (this.advisor) this.advisor.update(TICK);
+        this.campaignVictoryStep();
+        this.instant?.step(TICK);
+        this.retreat?.step(TICK);
+        this.stepCinematicJumps(TICK);
+        diag.lap('ai');
+        this.remember();
+        this.spaceNet?.hostStep();
+        this.midStep = false;
+        this.owed -= TICK;
+        if (this.orbitalWin) break;
+        continue;
+      }
+      w.updateSome(Math.ceil(w.units.length * Math.min(1, (this.owed + real * this.speed) / TICK)));
+      break;
+    }
+  }
+
   frame(now) {
     if (this.modeSuspended) return;
     // a battle draws at most the frame cap (the menu backdrop at most MENU_FPS); the benchmark measures uncapped
@@ -2716,36 +2751,7 @@ class Game {
       this.present(Math.min(1, (this.planetaryHost.owed || 0) / TICK));
     } else if (this.lock) this.lockFrame(real);
     else if (!this.orbitalWin && !this.paused && !this.tacticalMovies?.pausesMode) {
-      const w = this.world;
-      this.settle();
-      this.owed = Math.min((this.owed || 0) + real * this.speed, 4 * TICK);
-      for (;;) {
-        if (!this.midStep) {
-          w.updateBegin(TICK);
-          this.midStep = true;
-        }
-        if (this.owed >= TICK) {
-          w.updateSome(Infinity);
-          w.updateEnd();
-          diag.lap('logic');
-          if (!w.aiSuspended) this.stepAIs();
-          if (this.scripts) this.scripts.update(TICK);
-          if (this.advisor) this.advisor.update(TICK);
-          this.campaignVictoryStep();
-          this.instant?.step(TICK);
-          this.retreat?.step(TICK);
-          this.stepCinematicJumps(TICK);
-          diag.lap('ai');
-          this.remember();
-          this.spaceNet?.hostStep();
-          this.midStep = false;
-          this.owed -= TICK;
-          if (this.orbitalWin) break;
-          continue;
-        }
-        w.updateSome(Math.ceil(w.units.length * Math.min(1, (this.owed + real * this.speed) / TICK)));
-        break;
-      }
+      this.stepBattle(real);
       this.present(this.owed / TICK);
       diag.lap('logic');
     }
