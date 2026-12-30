@@ -4,9 +4,15 @@
 //   <Ground_Look Haze="2500, 19000" Sun="1.3" Dimmest="0.56" Water_Setting="Detailed_Water">
 //     <Low_Flight Over="Dust" Event="..." Volume="0.75" />    a sound of flying low over: Dust, Snow, Water
 //     <Air Haze="1" Streaks="1" />                         haze and streaks that a pilot flies through (groundair.js)
+//     <Land_Sky Clouds="1" Glow="1" />                    a sky for eyes low over the land (landsky.js)
 //     <Low_Dust />                                         finer dust and spray under low craft (lowdust.js)
 //     <Depths From="0" To="-600" Haze="0.05 0.14 0.16" />  another haze and shade further down (grounddepths.js)
 //     <Ground_Detail Close="1" Contrast="1.2" />         ground made to be flown over low (grounddetail.js)
+//     <Sharper_Pictures Most="1024" />                   its pictures are larger (groundpictures.js)
+//     <Plants Fuller="1" Sway="1" Bend="1" />              fuller trees and bushes that move (groundleaves.js, groundsway.js)
+//     <Cliffs Relief="1" Ledges="0.6" />                 steep rock has relief (groundcliffs.js)
+//     <Foot_Shade Strength="1" />                        the ground is darker at the foot of things (groundfoot.js)
+//     <Shore Wet="1" Foam="1" />                         wet ground and foam along the water (groundshore.js)
 //     <Shield Unit="..." Color="0, 0.62, 1" />                the building whose shield a dome looks like
 //   </Ground_Look>
 //
@@ -15,8 +21,14 @@
 import { fetchText } from '../vfs.js';
 import { parseXML } from '../xml.js';
 import { colorOf, file, hazeOf, isYes, number, words } from './effectrows.js';
+import { readCliffs } from './groundcliffs.js';
 import { readDepths } from './grounddepths.js';
 import { readGroundDetail } from './grounddetail.js';
+import { readFootShade } from './groundfoot.js';
+import { readPlants } from './groundleaves.js';
+import { readSharperPictures } from './groundpictures.js';
+import { readShore } from './groundshore.js';
+import { readLandSky } from './landsky.js';
 
 export const LOW_FLIGHT_OVER = ['Dust', 'Snow', 'Water'];
 const MOST_AIR = 4; // times the usual thickness
@@ -30,7 +42,13 @@ const PLAIN = {
   air: null,
   lowDust: false,
   depths: null,
+  cliffs: null,
+  plants: null,
+  footShade: null,
+  shore: null,
   detail: null,
+  sharper: null,
+  sky: null,
   shieldUnit: '',
   shieldColor: [0, 0.62, 1]
 };
@@ -48,9 +66,15 @@ export function readGroundLook(node) {
   }
   const air = node.child('Air');
   if (air) look.air = { haze: Math.min(MOST_AIR, number(air, 'Haze', 1)), streaks: Math.min(MOST_AIR, number(air, 'Streaks', 1)) };
+  look.sky = readLandSky(node.child('Land_Sky'));
   look.lowDust = !!node.child('Low_Dust');
   look.depths = readDepths(node.child('Depths'));
   look.detail = readGroundDetail(node.child('Ground_Detail'));
+  look.sharper = readSharperPictures(node.child('Sharper_Pictures'));
+  look.cliffs = readCliffs(node.child('Cliffs'));
+  look.plants = readPlants(node.child('Plants'));
+  look.footShade = readFootShade(node.child('Foot_Shade'));
+  look.shore = readShore(node.child('Shore'));
   const shield = node.child('Shield');
   if (shield) {
     look.shieldUnit = file(shield, 'Unit');

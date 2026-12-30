@@ -9,7 +9,13 @@ import { number } from './effectrows.js';
 const PLAIN = { close: 1, contrast: 1.2 };
 
 // { close, contrast } of a <Ground_Detail>, or null.
-export const readGroundDetail = node => (node ? { close: Math.min(2, number(node, 'Close', PLAIN.close)), contrast: Math.min(2, Math.max(1, number(node, 'Contrast', PLAIN.contrast))) } : null);
+export const readGroundDetail = node =>
+  node
+    ? {
+        close: Math.min(2, number(node, 'Close', PLAIN.close)),
+        contrast: Math.min(2, Math.max(1, number(node, 'Contrast', PLAIN.contrast)))
+      }
+    : null;
 
 // Both take the place of `layer` in the shader of the ground. detailed: close, contrast
 export const DETAILED_LAYER_GLSL = `
@@ -30,7 +36,9 @@ export const DETAILED_LAYER_GLSL = `
     vec3 b = textureGrad(bump, vec3(at, slot), gx, gy).xyz * 2.0 - 1.0;
     float away = distance(cameraPosition, vWorld), near = max(nearK, min(detailed.x, 1.0) * (1.0 - smoothstep(120.0, 900.0, away))), nearest = detailed.x * (1.0 - smoothstep(20.0, 220.0, away));
     if (near > 0.0) {
-      float mean = max(dot(textureLod(map, vec3(at, slot), 9.0).rgb, Y), 0.04);
+      vec3 whole = textureLod(map, vec3(at, slot), 9.0).rgb; float mean = max(dot(whole, Y), 0.04);
+      // (this near its small faults of colour are spots of purple and blue: more of the colour it has as a whole)
+      t.rgb = mix(t.rgb, whole * dot(t.rgb, Y) / mean, 0.35 * near + 0.45 * min(nearest, 1.0));
       t.rgb *= mix(1.0, clamp(dot(textureGrad(map, vec3(at * 7.0, slot), gx * 7.0, gy * 7.0).rgb, Y) / mean, 0.55, 1.6), near);
       b.xy += (textureGrad(bump, vec3(at * 7.0, slot), gx * 7.0, gy * 7.0).xy * 2.0 - 1.0) * near * 0.8;
       if (nearest > 0.0) {
@@ -58,10 +66,12 @@ export const DETAILED_LAYER_GLSL = `
   vec3 layer(float slot) {
     int i = int(slot + 0.5);
     vec3 U = texU[i].xyz, V = texV[i].xyz, c = vec3(0.0);
-    float size = length(U), top = smoothstep(0.5, 0.64, abs(dot(n, cross(U, V))) / (size * size)), turned = smoothstep(0.42, 0.58, abs(n.x) / max(abs(n.x) + abs(n.y), 0.0001));
+    float size = length(U), top = smoothstep(0.5, 0.64, abs(dot(n, cross(U, V))) / (size * size)), turned = smoothstep(0.42, 0.58, abs(n.x) / max(abs(n.x) + abs(n.y), 0.0001)), flatter = (1.0 - top) * smoothstep(0.5, 0.64, n.z), side = 1.0 - top - flatter;
+    // (a picture that hangs down a wall of the map is laid flat where that wall runs out into level ground, or it is drawn out there)
     if (top > 0.0) c += spread(slot, U, V) * top;
-    if (top < 1.0 && turned > 0.0) c += spread(slot, vec3(0.0, size, 0.0), vec3(0.0, 0.0, -size)) * (1.0 - top) * turned;
-    if (top < 1.0 && turned < 1.0) c += spread(slot, vec3(size, 0.0, 0.0), vec3(0.0, 0.0, -size)) * (1.0 - top) * (1.0 - turned);
+    if (flatter > 0.0) c += spread(slot, vec3(size, 0.0, 0.0), vec3(0.0, size, 0.0)) * flatter;
+    if (side > 0.0 && turned > 0.0) c += spread(slot, vec3(0.0, size, 0.0), vec3(0.0, 0.0, -size)) * side * turned;
+    if (side > 0.0 && turned < 1.0) c += spread(slot, vec3(size, 0.0, 0.0), vec3(0.0, 0.0, -size)) * side * (1.0 - turned);
     return c;
   }`;
 
@@ -80,7 +90,8 @@ fn laid(i: i32, U: vec3f, V: vec3f, part: vec2f) -> vec3f {
   var b = textureSampleGrad(bumpT, bumpS, at, i, gx, gy).xyz * 2.0 - 1.0;
   let away = distance(P.cameraPosition, vWorld); let near = max(nearK, min(detailed.x, 1.0) * (1.0 - smoothstep(120.0, 900.0, away))); let nearest = detailed.x * (1.0 - smoothstep(20.0, 220.0, away));
   if (near > 0.0) {
-    let mean = max(dot(textureSampleLevel(mapT, mapS, at, i, 9.0).rgb, Y), 0.04);
+    let whole = textureSampleLevel(mapT, mapS, at, i, 9.0).rgb; let mean = max(dot(whole, Y), 0.04);
+    t = vec4f(mix(t.rgb, whole * dot(t.rgb, Y) / mean, 0.35 * near + 0.45 * min(nearest, 1.0)), t.a);
     t = vec4f(t.rgb * mix(1.0, clamp(dot(textureSampleGrad(mapT, mapS, at * 7.0, i, gx * 7.0, gy * 7.0).rgb, Y) / mean, 0.55, 1.6), near), t.a);
     b += vec3f((textureSampleGrad(bumpT, bumpS, at * 7.0, i, gx * 7.0, gy * 7.0).xy * 2.0 - 1.0) * near * 0.8, 0.0);
     if (nearest > 0.0) {
@@ -108,8 +119,10 @@ fn layer(slot: f32) -> vec3f {
   let i = clamp(i32(slot + 0.5), 0, 63);
   let U = T.texU[i].xyz; let V = T.texV[i].xyz; var c = vec3f(0.0);
   let size = length(U); let top = smoothstep(0.5, 0.64, abs(dot(n, cross(U, V))) / (size * size)); let turned = smoothstep(0.42, 0.58, abs(n.x) / max(abs(n.x) + abs(n.y), 0.0001));
+  let flatter = (1.0 - top) * smoothstep(0.5, 0.64, n.z); let side = 1.0 - top - flatter;
   if (top > 0.0) { c += spread(i, U, V) * top; }
-  if (top < 1.0 && turned > 0.0) { c += spread(i, vec3f(0.0, size, 0.0), vec3f(0.0, 0.0, -size)) * (1.0 - top) * turned; }
-  if (top < 1.0 && turned < 1.0) { c += spread(i, vec3f(size, 0.0, 0.0), vec3f(0.0, 0.0, -size)) * (1.0 - top) * (1.0 - turned); }
+  if (flatter > 0.0) { c += spread(i, vec3f(size, 0.0, 0.0), vec3f(0.0, size, 0.0)) * flatter; }
+  if (side > 0.0 && turned > 0.0) { c += spread(i, vec3f(0.0, size, 0.0), vec3f(0.0, 0.0, -size)) * side * turned; }
+  if (side > 0.0 && turned < 1.0) { c += spread(i, vec3f(size, 0.0, 0.0), vec3f(0.0, 0.0, -size)) * side * (1.0 - turned); }
   return c;
 }`;

@@ -1,7 +1,8 @@
 // The weather a mode chooses for a battle over land: the <Weathers> of its file of Data/XML/Grounds. A setting of the mode
 // says which, chance or the host decides it before the battle, and every page has the same one. It falls and is heard as a
 // weather of the game (groundweather.js), covers the sky and dims the sun as far as its row says, and can make missiles,
-// guns on the ground and pilots see less far. Its wind drives the clouds.
+// guns on the ground and pilots see less far. Its wind drives the clouds, and with how wet the land is reaches
+// the shaders of a mod.
 import { chanceWay, readClouds } from './battleclouds.js';
 import { colorOf, numberIn, rowOf, words } from './effectrows.js';
 import { weatherAt } from './groundtimes.js';
@@ -23,8 +24,8 @@ const windOf = attrs =>
 
 // { setting, rows } of a <Weathers>, or null. A row: value, name, scenario, lands it can be on (none: all of them), missiles
 // and guns (the share of their reach that is left), sight (how far craft are seen, 0: as far as ever), and how it looks: sun
-// (the share of it that comes through), sky (the colour of its clouds and haze, or null), haze (how much nearer it is), wind
-// and clouds (battleclouds.js).
+// (the share of it that comes through), sky (the colour of its clouds and haze, or null), haze (how much nearer it is), wind, wet
+// (how wet the land gets, 0 to 1, or null) and clouds (battleclouds.js).
 export function readWeathers(node) {
   const setting = (node?.attrs.Setting || '').trim();
   if (!setting) return null;
@@ -52,6 +53,7 @@ function readWeather(row) {
     sky: colorOf(attrs.Sky),
     haze: share(attrs.Haze),
     wind: windOf(attrs),
+    wet: attrs.Wet === undefined ? null : between(attrs.Wet, 1, 0),
     ...(clouds && { clouds })
   };
 }
@@ -106,6 +108,19 @@ export function windAt({ strength, gusts, from }, seed, time) {
     strength: strength * (1 - gusts * (1 - swell)),
     blown: time * WIND_SPEED * strength * (1 - gusts / 2)
   };
+}
+
+const DRIES = 90, // seconds the land takes to dry once nothing falls any more
+  LOOKS_BACK = 5;
+
+// How wet the land is at a time of the battle, 0 to 1, or null when the weather does not say. It gets wet as the rain comes and
+// dries slowly after it, the same for all players. A weather of which nothing falls is always as wet as it says.
+export function wetnessAt({ wet, phases }, time) {
+  if (wet == null || !phases?.length) return wet ?? null;
+  let most = 0;
+  for (let ago = 0; ago < DRIES && ago <= time; ago += LOOKS_BACK)
+    most = Math.max(most, weatherAt(phases, time - ago).level * (1 - ago / DRIES));
+  return wet * Math.min(1, most);
 }
 
 const of = world => world?.ground?.weather || null;

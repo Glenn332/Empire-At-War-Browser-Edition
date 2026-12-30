@@ -49,7 +49,7 @@ export function make(stops, name, options) {
   });
 }
 
-function textureOf(data, { isSmall = false, repeats = true } = {}) {
+export function textureOf(data, { isSmall = false, repeats = true } = {}) {
   const side = Math.sqrt(data.length / 4),
     texture = new THREE.DataTexture(data, side, side, THREE.RGBAFormat);
   texture.magFilter = THREE.LinearFilter;

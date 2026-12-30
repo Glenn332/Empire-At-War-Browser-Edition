@@ -7,6 +7,7 @@
 //           size. isFar: only seen from afar, past the edges of the battle. isKept: of a made map, never moved
 import { drawnSolidOf, facingOf, meshHit } from './collmesh.js';
 import { madePlaces, madeShape } from './groundmade.js';
+import { posedModel } from './groundposes.js';
 import { clamp, noise } from './groundshape.js';
 import { fitOf, footOf, placeMatrix, slopeUnder } from './groundseat.js';
 import { landModelName } from './landmodels.js';
@@ -34,9 +35,10 @@ const LINE_NEAR = 34, // a piece of a wall in a city stays where the edge of a s
   CANAL_NEAR = 95, // or a canal this near
   LARGE = 90; // what takes more room than this keeps towers further off
 const MOST_LOTS = 4;
+const OUTSIDE = 30; // how far from a made map the things round it stand
 
-const isTree = name => TREE.test(name);
-const grows = name => PLANT.test(name) || ROCK.test(name);
+export const isTree = name => TREE.test(name);
+export const grows = name => PLANT.test(name) || ROCK.test(name);
 const isFilled = name => PLANT.test(name) || (ROCK.test(name) && !LARGE_ROCK.test(name));
 const steepestFor = name => (isTree(name) ? 0.8 : 0.5);
 
@@ -73,6 +75,7 @@ export class GroundThings {
       objects = this.sceneryOf(ground.map);
     if (ground.numbers.isMade) {
       for (const place of madePlaces(ground, objects)) this.stand(place);
+      if (ground.numbers.hasCountry) this.standAround(objects);
       return;
     }
     const places = ground.city ? this.cityOf(objects) : [...this.copiesOf(objects), ...this.sownOf(objects)],
@@ -84,23 +87,32 @@ export class GroundThings {
     }
   }
 
+  // What stands in the open country round a made map: more of the plants, rocks and houses it has.
+  standAround(objects) {
+    const places = [...this.copiesOf(objects, false), ...this.sownOf(objects)].filter(({ x, y }) => this.ground.pastMap(x, y) > OUTSIDE);
+    for (const place of this.thinned(places)) this.stand(place);
+  }
+
   // The map's own scenery: { object, type, name, model, shape, grows }.
   sceneryOf(map) {
     const found = [],
-      { isMade, notSolid, keepsBuildings } = this.ground.numbers;
+      { isMade, notSolid, keepsBuildings, looks } = this.ground.numbers,
+      lookOf = new Map(looks.map(look => [look.type, look]));
     for (const object of map.objects) {
       const { type } = object;
       if (!isScenery(type, isMade)) continue;
       const model = landModelName(type, map),
-        data = this.modelOf(model),
+        look = lookOf.get(type.name.toUpperCase()) || null,
+        data = posedModel(this.modelOf(model), look),
         name = type.name + ' ' + model;
       if (!data || (!isMade && (isWaterSheet(data) || (!keepsBuildings && !grows(name))))) continue;
-      found.push({ object, type, name, model, shape: isMade ? madeShape(data, name, notSolid) : drawnSolidOf(data), grows: grows(name), scale: type.num('Scale_Factor', 1) * (object.scale || 1) });
+      found.push({ object, type, name, model, look, shape: isMade ? madeShape(data, name, notSolid) : drawnSolidOf(data), grows: grows(name), scale: type.num('Scale_Factor', 1) * (object.scale || 1) });
     }
     return found;
   }
 
-  copiesOf(objects) {
+  // withOwn: also the things themselves, where they stand on the map.
+  copiesOf(objects, withOwn = true) {
     const { ground } = this,
       { terrain } = ground.map,
       joined = this.joinedPieces(objects),
@@ -112,7 +124,7 @@ export class GroundThings {
       if (!item.grows && up > HIGH_UP) continue;
       const lift = clamp(up, -40, 40),
         own = { ...ground.fromMap(mapX, mapY), isOwn: true },
-        spots = [own];
+        spots = withOwn ? [own] : [];
       if (item.grows) ground.beyond.forEachCopy(mapX, mapY, isTree(name) ? TREES_PAST : NEAR_PAST, (x, y) => spots.push({ x, y, isOwn: false }));
       for (const spot of spots) {
         if (!this.fitsAt(item, spot)) continue;
@@ -406,6 +418,7 @@ export class GroundThings {
     const thing = {
       type: place.type,
       model: place.model,
+      look: place.look || null,
       state: 0,
       x: place.x,
       y: place.y,

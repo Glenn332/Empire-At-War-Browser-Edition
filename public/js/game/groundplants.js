@@ -139,7 +139,7 @@ function addBlade(parts, place, picture, leaf, order) {
 // ---- pictures and colours ----
 
 // The pixels of a texture, made this small, or null.
-async function pixelsOf(name, across) {
+export async function pixelsOf(name, across) {
   try {
     const picture = await loadTextureCanvas(name);
     if (!picture) return null;
@@ -203,9 +203,10 @@ export async function isFlowerPicture(name) {
   return !!pixels && isInFlower(pixels, 64);
 }
 
-export async function grassMaterialOf(name, map) {
+// isSwaying: whether it moves in the wind (groundsway.js)
+export async function grassMaterialOf(name, map, isSwaying = false) {
   const [r, g, b] = (await colorOf(name)) || [0.4, 0.4, 0.3];
-  return grassMaterial(map, 1 / Math.max(0.05, r * 0.299 + g * 0.587 + b * 0.114));
+  return grassMaterial(map, 1 / Math.max(0.05, r * 0.299 + g * 0.587 + b * 0.114), isSwaying);
 }
 
 // ---- the ground a plant stands on ----

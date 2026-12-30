@@ -679,11 +679,12 @@ const TERRAIN_LAYER = `fn layer(slot: f32) -> vec3f {
   var shine = clamp(dot(b, H), 0.0, 1.0); shine *= shine; shine *= shine; shine *= shine; shine *= shine;
   return t.rgb * (P.sunColor * clamp(dot(b, L), 0.0, 1.0) + soft) * T.matDiffuse[i].xyz + t.a * shine * 0.5 * P.sunColor * T.matSpecular[i].xyz;
 }`;
+// finish: what a battle flown over the land has laid over its ground (programs-ground.js), or null
 const terrainCode = (isDetailed, finish = null) =>
   PASS_WGSL +
   `
 struct Draw { model: mat4x4f, modelView: mat4x4f }
-struct Terrain { texU: array<vec4f, ${TERRAIN_SLOTS}>, texV: array<vec4f, ${TERRAIN_SLOTS}>, matDiffuse: array<vec4f, ${TERRAIN_SLOTS}>, matSpecular: array<vec4f, ${TERRAIN_SLOTS}>, cloudAt: vec4f, side: vec4f, glowAt: array<vec4f, 8>, glowTint: array<vec4f, 8>, occAt: array<vec4f, 16>, lit: vec4f }
+struct Terrain { texU: array<vec4f, ${TERRAIN_SLOTS}>, texV: array<vec4f, ${TERRAIN_SLOTS}>, matDiffuse: array<vec4f, ${TERRAIN_SLOTS}>, matSpecular: array<vec4f, ${TERRAIN_SLOTS}>, cloudAt: vec4f, side: vec4f, glowAt: array<vec4f, 8>, glowTint: array<vec4f, 8>, occAt: array<vec4f, 16>, lit: vec4f${finish ? ', finish: vec4f, strata: vec4f, rocky: vec4f' : ''} }
 @group(1) @binding(0) var mapT: texture_2d_array<f32>;
 @group(1) @binding(1) var mapS: sampler;
 @group(1) @binding(2) var bumpT: texture_2d_array<f32>;
@@ -692,7 +693,7 @@ struct Terrain { texU: array<vec4f, ${TERRAIN_SLOTS}>, texV: array<vec4f, ${TERR
 @group(1) @binding(5) var cloudsS: sampler;
 @group(1) @binding(6) var fogT: texture_2d<f32>;
 @group(1) @binding(7) var fogS: sampler;
-@group(1) @binding(8) var<uniform> T: Terrain;
+@group(1) @binding(8) var<uniform> T: Terrain;${finish ? `\n${finish.declared}` : ''}
 @group(2) @binding(0) var<uniform> D: Draw;
 struct VIn { @location(0) position: vec3f, @location(1) normal: vec3f, @location(2) layers: vec4f, @location(3) corner: vec2f, @location(4) shade: f32 }
 struct VOut { @builtin(position) pos: vec4f, @location(0) vCorner: vec2f, @location(1) vNormal: vec3f, @location(2) vWorld: vec3f, @location(3) vShade: f32, @location(4) @interpolate(flat) vLayers: vec4f }
@@ -730,7 +731,7 @@ ${isDetailed ? DETAILED_LAYER_WGSL : TERRAIN_LAYER}
   soft = mix(P.ambient, P.deepShade.rgb, deepShare) + (P.fillColor * max(dot(n, P.fillDir), 0.0) + P.fillColor2 * max(dot(n, P.fillDir2), 0.0)) * (1.0 - deepShare);
   let cl = textureSample(cloudsT, cloudsS, (vWorld.xy + T.cloudAt.xy) / T.cloudAt.z).rgb;
   let seen = textureSample(fogT, fogS, vWorld.xy / T.side.x).r;
-  let Ly = v.vLayers;
+  let Ly = v.vLayers;${finish ? `\n  ${finish.read}` : ''}
   var c: vec3f;
   if (Ly.x == Ly.y && Ly.x == Ly.z && Ly.x == Ly.w) { c = layer(Ly.x); }
   else {
@@ -744,7 +745,7 @@ ${isDetailed ? DETAILED_LAYER_WGSL : TERRAIN_LAYER}
     if (w.z > 0.004) { c += layer(Ly.z) * w.z; }
     if (w.w > 0.004) { c += layer(Ly.w) * w.w; }
   }
-  c *= cl * sunlit(vWorld);
+  c *= cl * sunlit(vWorld);${finish?.applied || ''}
   var glow = vec3f(0.0);
   let glowN = i32(T.lit.x);
   if (glowN > 0) {
@@ -766,9 +767,10 @@ ${isDetailed ? DETAILED_LAYER_WGSL : TERRAIN_LAYER}
   return vec4f(mix(hazeAt(vWorld), c * v.vShade * mix(0.3, 1.0, seen), clear), 1.0);
 }`;
 
+const isGround = m => m.isShaderMaterial && !!m.uniforms && !!m.uniforms.texU && !!m.uniforms.bump && !!m.uniforms.cloudAt;
 const terrain = {
   name: 'terrain',
-  match: m => m.isShaderMaterial && !!m.uniforms && !!m.uniforms.texU && !!m.uniforms.bump && !!m.uniforms.cloudAt,
+  match: m => isGround(m) && !m.uniforms.finish,
   key: m => (m.uniforms.detailed ? 'terrain|detailed' : 'terrain'),
   code: m => terrainCode(!!m.uniforms.detailed),
   attributes: () => ({
@@ -831,6 +833,24 @@ const terrain = {
   },
   params() {}
 };
+
+// The ground with a finish: { declared, read, applied } in WGSL, one more texture and twelve more numbers.
+export const finishedTerrain = finish => ({
+  ...terrain,
+  name: 'finished terrain',
+  match: m => isGround(m) && !!m.uniforms.finish,
+  key: m => (m.uniforms.detailed ? 'terrain|finished|detailed' : 'terrain|finished'),
+  code: m => terrainCode(!!m.uniforms.detailed, finish),
+  layout: [...terrain.layout.slice(0, 8), ...texBinding(9), terrain.layout[8]],
+  textures: m => [...terrain.textures(m), m.uniforms.foot.value],
+  block: {
+    size: terrain.block.size + 48,
+    fill(m, f) {
+      terrain.block.fill(m, f);
+      ['finish', 'strata', 'rocky'].forEach((name, i) => vec4(f, terrain.block.size / 4 + 4 * i, m.uniforms[name].value));
+    }
+  }
+});
 
 const particleCode = kind =>
   PASS_WGSL +

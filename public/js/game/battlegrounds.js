@@ -1,15 +1,20 @@
 // Fights a battle in space over a land map, for a mode with <Battle_Ground> (groundfiles.js). The machine that decides
 // about the battle chooses the map once and writes it into the setup, and every page makes the same ground of it.
+import { parseALA } from '../ala.js';
+import { db } from '../gamedata.js';
 import { getModelData, preloadModels } from '../model.js';
 import { loadMapHeader } from '../ted.js';
+import { fetchBinary } from '../vfs.js';
 import { FlightGround } from './flightground.js';
 import { gameModes, modeSetup, withChoices, withControlRules } from './gamemodes.js';
+import { animationFile } from './groundposes.js';
 import { sceneryModels } from './groundthings.js';
 import { environmentOf, lightFor } from './battletimes.js';
 import { cloudsOver, cloudsUnder } from './battleclouds.js';
 import { underWeather, weatherOn, weathersFor, windWay } from './battleweather.js';
 import { asksForGround, groundsOf, offeredGrounds } from './groundfiles.js';
 import { loadWays } from './groundways.js';
+import { landModelName } from './landmodels.js';
 import { loadLandTables } from './landtables.js';
 
 const BLACK = 0.14; // a haze darker than this stands as a black band round the ground
@@ -94,10 +99,23 @@ async function environmentWith(weather, land, seed, light) {
   return environment && { ...underWeather(environment, weather), weather: weather.scenario };
 }
 
+// The looks of things on the map with the animations they stand in. One whose animation is not there keeps only its tint.
+async function withClips(looks, land) {
+  const clipOf = async ({ type, animation }) => {
+    const model = animation && db.type(type) && landModelName(db.type(type), land),
+      file = model && animationFile(model, animation),
+      bytes = file && (await fetchBinary('Data/Art/Models/' + file, { keep: false }).catch(() => null));
+    if (animation && !bytes) console.warn('no animation', animation, 'for', type);
+    return bytes ? { ...parseALA(bytes), name: file } : null;
+  };
+  return Promise.all(looks.map(async look => ({ ...look, clip: await clipOf(look) })));
+}
+
 // Makes the map of a battle out of a land map: an empty battlefield as large as its ground, which is map.ground.
 export async function layGround(land, { seed, numbers, weathers, light, clouds }) {
   await preloadModels([...sceneryModels(land, numbers), ...(numbers?.lanes || []).flatMap(lane => lane.models)]);
-  const ground = new FlightGround(land, numbers, getModelData),
+  const looks = await withClips(numbers?.looks || [], land),
+    ground = new FlightGround(land, { ...numbers, looks }, getModelData),
     weather = { ...weatherOn(weathers, land.terrainType) },
     lit = light && environmentOf(land, light),
     environment = weather.name ? await environmentWith(weather, land, seed, lit) : lit || environmentFor(land, seed);

@@ -287,8 +287,9 @@ export const TAGS = [
     intro: 'The file that `<Battle_Ground>` names: the land maps a battle in space can be flown over, and how large they become. The numbers in `<Grounds>` count for all maps, those in a `<Ground>` for that one.',
     rows: [
       ['<Ground Map Name Offered>', 'A land map, such as `_MP_LAND_GEONOSIS`. Maps the game does not have are left out. `Name` is for you. With `Offered="No"` it is only there for a battle that names the map itself.'],
-      ['Made="Yes"', 'For a land map made for such a battle: its land and all props on it are taken just as the map file has them, also those that hang in the air, such as roofs, bridges and rock over a cave. Nothing is spread out, smoothed, moved, added or left out, and past the edge the last heights of the map go on. The battle is as large as the play area of the map, or as `Half` says. Craft and shots hit the props by their own shape. `Spread`, `Height`, `Steepest`, `Mountains`, `More_Plants`, `Most_Things`, `Buildings` and `<City>` do nothing here. Props can be types from `<Type_Copies>`, so the map needs no `GameObjectFiles.xml` of its own.'],
+      ['Made="Yes"', 'For a land map made for such a battle: its land and all props on it are taken just as the map file has them, also those that hang in the air, such as roofs, bridges and rock over a cave. Nothing is spread out, smoothed, moved, added or left out, and past the edge the last heights of the map go on. The battle is as large as the play area of the map, or as `Half` says. Craft and shots hit the props by their own shape. `Spread`, `Height`, `Steepest`, `Mountains`, `More_Plants`, `Most_Things`, `Buildings` and `<City>` do nothing here, but see `Country`. Props can be types from `<Type_Copies>`, so the map needs no `GameObjectFiles.xml` of its own.'],
       ['Floor="0"', 'The height in the map file that becomes height 0 of the battle, where battles in space are fought too. Without it this is the middling height of the land.'],
+      ['Country="Yes"', 'With `Made`: past the edge of the map open country goes on as round other maps, with hills, woods, lakes and far mountains made of the ground and the plants of your map. The map itself stays as you made it. `Steepest`, `Mountains`, `More_Plants` and `Most_Things` count for the country. The nearer the ground at the edge of your map is to the ground beside it, the better they meet.'],
       ['Drawn="No"', 'With `Made`: the land itself is not drawn, only met by craft and shots. For a map whose ground is made of props with a shader of their own, which lie just over the land. It is drawn when this is left out.'],
       ['Not_Solid="My_Lamp Leaves"', 'With `Made`: parts of names, with spaces between them. Craft and shots go through props with one of them in the name of their type or model, and through parts of a model with one in theirs. Grass, bushes and lights are never solid.'],
       ['Not_With="A_TYPE"', 'Types that only some mods have. In a game with one of them there are no battles over land.'],
@@ -371,6 +372,10 @@ export const TAGS = [
         'Wind="0.6"',
         'How strong the wind of this weather is: 0 for still air, 1 for a storm, 2 at most. A compiled shader (`.fxo`) of your models gets it as a `float4` with the semantic `WIND_BEND_VECTOR`, as the headers of the game name it: where it blows as x and y, in z how far it has blown so far, and how strong it is now. So your trees and flags can bend alike on every computer, and with `dot(place.xy, wind.xy) - wind.z` gusts can run over them. The shaders of the game do not use it.'
       ],
+      [
+        'Wet="0.8"',
+        'How wet the land gets in this weather, from 0 to 1. A compiled shader (`.fxo`) of your models gets it as a `float` with the semantic `MAP_WETNESS`: it goes up as the rain comes and down over a minute and a half once it stops, the same for all players. In a weather without a `Scenario` it stays as it is, for puddles after the rain. Without it your shader keeps the value it has for that constant. The shaders of the game do not use it.'
+      ],
       ['Gusts="0.5"', 'With `Wind`: how far it drops between its gusts. 0, when left out, for a steady wind, 1 for one that nearly stops.'],
       [
         'Wind_From="240"',
@@ -424,6 +429,26 @@ export const TAGS = [
     ]
   },
   {
+    name: 'Prop_Look',
+    intro:
+      'A prop of a land map that stands as an animation of its model leaves it, or in another colour: a gate that is open, a crane that is lowered, a hut of darker wood. It works for the maps and models of the game as they are. A `<Prop_Look>` goes in a `<Ground>` of the file that `<Battle_Ground>` names, or in `<Grounds>` for all its maps, and counts for all props of its type. The one in the `<Ground>` comes first. For one of them alone, give it a type of its own with `<Type_Copies>`.',
+    rows: [
+      [
+        '<Prop_Look Type="My_Gate">',
+        'The type of the props, as the map file names it. It needs `Animation`, `Tint` or both. Such a prop stands still, also when its model has an animation of its own.'
+      ],
+      [
+        'Animation="Deploy"',
+        'The animation it stands in: the end of the name of its file, without that of the model. For `My_Gate.alo`, `Deploy` is `My_Gate_Deploy_00.ala` and `Deploy_01` the next. Craft and shots hit the prop as it is seen then. Parts of a model that bend like skin keep their shape.'
+      ],
+      ['At="1"', 'How far along the animation it stands: 0 is its beginning and 1, when left out, its end.'],
+      [
+        'Tint="0.8 0.85 1"',
+        'The light on it is multiplied by this colour, as red, green and blue from 0 to 4: 1 leaves it as it is, less makes it darker. Grass keeps the colour of the ground.'
+      ]
+    ]
+  },
+  {
     name: 'Lane',
     intro:
       'Traffic over the land: things that fly along a line, one behind the other and one way. A `<Lane>` goes in a `<Ground>` of the file that `<Battle_Ground>` names, for a map of the game as for one of your own, and needs only `Models` and two points.',
@@ -446,12 +471,15 @@ export const TAGS = [
     name: 'Ground_Look',
     intro: 'How a battle in space over land looks and sounds. It goes in the file of `Data/XML/Grounds` that your mode names, beside the maps. Light, sky, weather, water, plants and animals are those of the map. Everything has a value of its own, so you only write what you want to change.',
     rows: [
+      ['<Ground_Look Lands="Desert Volcanic">', 'Counts for these kinds of land only, with the same names as in `<Weather>`. What it does not say is as in the `<Ground_Look>` without `Lands`. A row in it, such as `<Plants>`, takes the place of the whole row there: what you leave out of it is as if the other were not there. Only the rows `<Low_Flight>` are put together. When several fit a land, the first in the file counts. For one map alone, put a `<Ground_Look>` into its `<Ground>`: that one comes first.'],
+      ['Alone="Yes"', 'With `Lands` or in a `<Ground>`: nothing is taken over from the others, so that a map can do without a row they have.'],
       ['Haze="2500, 19000"', 'How far off the land begins to fade into the haze, and where it is gone. Fog of the weather brings the first nearer.'],
       ['Sun="1.3"', 'How strong the sun of the map is.'],
       ['Dimmest="0.56"', 'The least light in the shade, from 0 to 1, so that dark maps can be flown over.'],
       ['Water_Setting="Detailed_Water"', 'The name of a setting of your mode with `Scope="Personal"`. When a player turns it off, water mirrors less sharply, every other frame and without craft.'],
       ['<Low_Flight Over Event Volume>', 'The sound a player hears when flying low and fast over `Dust`, `Snow` or `Water`: an event of `SFXEvents` that loops, and how loud it is at the most. `Dust` also counts for ground without a row.'],
       ['<Air Haze="1" Streaks="1">', 'Haze that hangs in the air and streams past a pilot, and thin streaks at high speed and in a boost. The numbers are how thick each is, from 0 to 4. Without the row there is neither.'],
+      ['<Land_Sky Clouds="1" Glow="1">', 'The sky of the map for eyes low over the land: its clouds get finer shapes and are lit from the side of the sun, and the sun stands where the light comes from. Their colours, how many there are and how fast they drift are those of the map. `Clouds` is how thick they are and `Glow` how strong the sun is, from 0 to 2. A sky that is one painted picture stays as it is, and weather with a `Sky` covers it. The clouds that craft fly through are `<Clouds>`.'],
       ['<Low_Dust>', 'Finer dust and spray under craft that fly low, in place of the plain kind: water in sheets of drops with thin mist, earth over grass, thrown up behind the engines, thin where it would hide your own craft, and a few bits that go past the cockpit. An example is `<Low_Dust />`.'],
       ['<Depths From="0" To="-600">', 'Another haze and shade further down, for a city with deep streets: warm above the roofs and cold below. Above the height `From` everything is as it was, and below `To` only the new colours are left. Leave out one of them to change only the other. Where the low ground is open to the horizon, take colours near those of the sky, or its edge stands out. An example is `<Depths From="0" To="-600" Haze="0.05 0.14 0.16" Shade="0.1 0.22 0.25" />`.'],
       ['Haze="0.05 0.14 0.16"', 'In `<Depths>`: the colour of the haze down there, as red, green and blue.'],
@@ -463,6 +491,31 @@ export const TAGS = [
         '<Ground_Detail Close="1" Contrast="1.2">',
         'The land is drawn for pilots who fly low: its pictures do not show how they repeat, lie on cliffs from the side instead of running down them, and stay sharp close by. `Close` is how strong the finest detail is, from 0 to 2. `Contrast` is how far light and shade differ, from 1, as on the map, to 2. The numbers are those you get without them. It costs more to draw. Without the row the land looks as in a land battle.'
       ],
+      [
+        '<Sharper_Pictures Most="1024">',
+        'The pictures the land is painted with are larger, for pilots who see them from close by: up to `Most` dots across, which is 512, 1024 or 2048. Without the row it is 512. Smaller pictures are enlarged to 1024 with smooth lines, or to `Most` if that is less. A land with more than 24 pictures gets no larger ones than 1024, and neither does the relief of the pictures. Each step up takes four times the graphics memory: a map with 30 pictures needs about 80 MB at 1024. A player who has turned textures down gets less.'
+      ],
+      [
+        '<Plants Fuller="1" Sway="1" Bend="1">',
+        'Trees and bushes for pilots who fly past them: with fuller crowns, darker within and with light coming through the leaves. They and the grass move in the `Wind` of the weather, or in a light breeze without one. A tree with a shader of your mod stays as it is and can read the wind itself. `<Plants />` is enough. Without the row plants look as in a land battle and stand still.'
+      ],
+      [
+        'Fuller="1"',
+        'In `<Plants>`: how many leaves are added, from 0 to 2. They cost the most to draw; with 0 a plant keeps its own. Far off only its own are drawn.'
+      ],
+      ['Sway="1"', 'In `<Plants>`: how far the wind moves them, from 0 to 3.'],
+      ['Bend="1"', 'In `<Plants>`: how far they bend away from craft that fly by low, from 0 to 2.'],
+      [
+        '<Cliffs Relief="1" Ledges="0.6" Ledge_High="24" Chips="0.8">',
+        'Steep rock has relief: buttresses and gullies, crags and beds of harder stone, lit by the sun of the map and darker in the hollows. Only its light changes. Craft and shots meet the same ground as before. `<Cliffs />` is enough. Without the row a cliff is a smooth slope with a picture on it. It costs more to draw, but only where there is rock.'
+      ],
+      ['Relief="1"', 'In `<Cliffs>`: how deep the gullies and crags are, from 0 to 1.'],
+      ['Ledges="0.6"', 'In `<Cliffs>`: how strong the beds stand out, from 0 to 1. With 0 the rock has none, as for lava or ice.'],
+      ['Ledge_High="24"', 'In `<Cliffs>`: about how thick a bed is, from 4 to 400.'],
+      ['Chips="0.8"', 'In `<Cliffs>`: how strong the smallest edges are, seen from close by, from 0 to 1.'],
+      ['Pictures="rock cliff"', 'In `<Cliffs>`: words in the names of the pictures that are rock. Without it `rock`, `cliff`, `stone`, `mount`, `crater`, `lava` and `volc` count, and some short forms of them in the maps of the game.'],
+      ['<Foot_Shade Strength="1">', 'The ground is darker at the foot of trees, rocks and buildings, so that they stand on the land and not above it. `Strength` is from 0 to 2. A ground that is not drawn (`Drawn="No"` on a `Made` map) cannot show it.'],
+      ['<Shore Wet="1" Foam="1">', 'The ground is dark and wet along the water, and thin lines of foam run in over the shallows. `Wet` and `Foam` are how much of each, from 0 to 2. Lava, ice and water that your mod draws with a shader of its own have no foam, and only plain water makes the ground wet.'],
       ['<Shield Unit Color>', 'The shield over a place on the ground. `Unit` is the building whose shield it looks like, without it one of the same faction. `Color` is three numbers from 0 to 1 that are mixed into its own.']
     ]
   },
@@ -2566,11 +2619,18 @@ end`
     code: `<Grounds Spread="2" Height="2" Ceiling="1100" Falling_Craft="Yes">
 	<Ground_Look>
 		<Air Haze="1" Streaks="1" />
+		<Land_Sky Clouds="1" Glow="1" />
+		<Sharper_Pictures Most="1024" />
+		<Plants Fuller="1" Sway="1" Bend="1" />
+		<Cliffs Relief="1" Ledges="0.6" />
+		<Foot_Shade Strength="1" />
+		<Shore Wet="1" Foam="1" />
 		<Low_Dust />
 	</Ground_Look>
+	<Ground_Look Lands="Desert Volcanic" Sun="1.5" Haze="1800, 14000" />
 	<Weathers Setting="Weather">
 		<Weather Value="1" Name="Clear" />
-		<Weather Value="2" Name="Rain" Scenario="Rain_Constant" Lands="Temperate Forest Swamp Urban" Sight="1400" Missile_Range="0.8" Sky="0.42 0.47 0.52" Sun="0.2" Haze="0.35" />
+		<Weather Value="2" Name="Rain" Scenario="Rain_Constant" Lands="Temperate Forest Swamp Urban" Wet="1" Sight="1400" Missile_Range="0.8" Sky="0.42 0.47 0.52" Sun="0.2" Haze="0.35" />
 		<Weather Value="3" Name="Sandstorm" Scenario="Sandstorm_Constant" Lands="Desert" Wind="0.8" Gusts="0.5" Sight="1000" Missile_Range="0.6" Sky="0.7 0.56 0.39" Sun="0.42" Haze="0.45" />
 	</Weathers>
 	<Ground Map="_MP_LAND_GEONOSIS" />
@@ -2601,6 +2661,7 @@ end`
 		<Light Time="Night" Haze="1500 9000">
 			<Depths From="0" To="-600" Haze="0.05 0.14 0.16" />
 		</Light>
+		<Prop_Look Type="My_Gate" Animation="Deploy" Tint="0.8 0.85 1" />
 		<Lane Models="My_Speeder My_Truck" Speed="74" Gap="90" Round="260">
 			<Point>-9000, -600, 120</Point>
 			<Point>800, -600, 120</Point>
@@ -2608,6 +2669,45 @@ end`
 		</Lane>
 	</Ground>
 </Grounds>`
+  },
+  'lamp-shader': {
+    title: 'Data/Art/Shaders/My_Lamps.fx',
+    code: `// Walls with lamps in two groups, wet in the rain
+string _ALAMO_RENDER_PHASE = "Opaque";
+string _ALAMO_VERTEX_TYPE = "alD3dVertNU2";
+float4x4 toScreen : WORLDVIEWPROJECTION;
+float4 sunWay : DIR_LIGHT_OBJ_VEC_0;
+float4 sunColor : DIR_LIGHT_DIFFUSE_0;
+float4 shade : GLOBAL_AMBIENT;
+float4 lamps[4] : MAP_LAMPS = {float4(1, 1, 1, 1), float4(1, 1, 1, 1), float4(1, 1, 1, 1), float4(1, 1, 1, 1)};
+float wetness : MAP_WETNESS = 0;
+
+void corners(float4 place : POSITION, float3 normal : NORMAL, float2 uv : TEXCOORD0,
+             out float4 screen : POSITION, out float4 light : COLOR0, out float2 spot : TEXCOORD0) {
+  screen = mul(place, toScreen);
+  light = float4(0.5 * (sunColor.rgb * max(0, dot(normal, sunWay.xyz)) + shade.rgb), 1);
+  spot = uv;
+}
+
+float4 dots(float4 light : COLOR0, float2 spot : TEXCOORD0) : COLOR {
+  float2 pane = abs(frac(spot * 6) - 0.5);
+  float isLamp = step(max(pane.x, pane.y), 0.25);
+  // windows in the lower half, the first group, and signs in the upper half, the second
+  float3 lamp = spot.y > 0.5 ? float3(1, 0.7, 0.3) * lamps[0].x : float3(0.2, 0.8, 1) * lamps[0].y;
+  float3 wall = light.rgb * lerp(1, float3(0.35, 0.42, 0.55), wetness);
+  return float4(lerp(wall, lamp, isLamp), 1);
+}
+
+technique t {
+  pass p {
+    VertexShader = compile vs_2_0 corners();
+    PixelShader = compile ps_2_0 dots();
+    ZEnable = true;
+    ZWriteEnable = true;
+    AlphaBlendEnable = false;
+  }
+}`,
+    plain: true
   },
   'made-ground-script': {
     title: 'Data/Scripts/Modes/My_Mode.lua',

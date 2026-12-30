@@ -1033,12 +1033,44 @@
           </p>
           <div data-snippet="battle-ground-weather"></div>
           <p>
+            <code>&lt;Plants /&gt;</code> in <code>&lt;Ground_Look&gt;</code> is for pilots who fly between the trees: crowns get fuller,
+            and trees, bushes and grass move in the wind and bend as craft pass over them. It only changes what is drawn. Trees are as tall
+            and as solid as before.
+          </p>
+          <p><code>&lt;Land_Sky /&gt;</code> draws the sky of the map for eyes that look up at it. Its colours stay those of the map.</p>
+          <p>
+            <code>&lt;Sharper_Pictures /&gt;</code> paints the land with larger pictures than a land battle needs. It goes well with
+            <code>&lt;Ground_Detail /&gt;</code>, which keeps them sharp right in front of a craft.
+          </p>
+          <p>
+            <code>&lt;Foot_Shade /&gt;</code> next to it darkens the ground at the foot of trees, rocks and buildings, where little light
+            from the sky comes to it. A ground that is not drawn cannot show it. <code>&lt;Shore /&gt;</code> gives plain water a wet edge
+            and lines of foam that run in over the shallows.
+          </p>
+          <p>
+            <code>&lt;Cliffs /&gt;</code> gives steep rock buttresses, gullies and ledges in its light. Write another one in the
+            <code>&lt;Ground_Look&gt;</code> of a kind of land where the rock is different: no <code>Ledges</code> for lava, say, or thicker
+            ones for a canyon.
+          </p>
+          <p>
+            One <code>&lt;Ground_Look&gt;</code> for all maps is enough. A second one with <code>Lands</code> changes some of it for deserts
+            or snow, say, and one in a <code>&lt;Ground&gt;</code> for that map alone.
+          </p>
+          <p>
             You can also make a land map just for such battles, with streets, caves, bridges and roofs to fly under. With
-            <code>Made="Yes"</code> it is taken as you made it, and nothing is moved or added. Your maps can have times of day as
-            well: a light for each in the map file, chosen by a setting of your mode like the weather, lamps that are bright only at
-            night, and traffic that flies along its streets:
+            <code>Made="Yes"</code> it is taken as you made it, and nothing is moved or added. With <code>Country="Yes"</code> the land goes
+            on past its edge as round the maps of the game. Your maps can have times of day as well: a light for each in the map file,
+            chosen by a setting of your mode like the weather, lamps that are bright only at night, and traffic that flies along its
+            streets:
           </p>
           <div data-snippet="made-ground"></div>
+          <p>
+            The game has no shader that draws your <code>&lt;Lamps&gt;</code> or the <code>Wet</code> of a weather, so the models of your
+            map need one of your own. This one draws windows in the first group of lamps and signs in the second, on walls that are darker
+            in the rain. Compile it with <code>fxc /T fx_2_0 /Fo My_Lamps.fxo My_Lamps.fx</code> from the Windows SDK, put the
+            <code>.fxo</code> in <code>Data/Art/Shaders</code>, and give the material of your model the shader <code>My_Lamps.fx</code>:
+          </p>
+          <div data-snippet="lamp-shader"></div>
           <p>Mark places on the map with types of your own, and your script finds them:</p>
           <div data-snippet="made-ground-script"></div>
           <p>

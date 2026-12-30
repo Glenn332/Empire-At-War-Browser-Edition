@@ -5,6 +5,7 @@ import { buildMips, dxt3To5, encodeDXT, halved, mipsFit } from '../ddsmips.js';
 import { gfx } from '../gfx.js';
 import { DEPTHS_GLSL } from './grounddepths.js';
 import { DETAILED_LAYER_GLSL } from './grounddetail.js';
+import { FINISH_GLSL } from './groundfinish.js';
 import { loadModEffect, loadGameEffect, alphaBlendedEffect, CHANGING_VALUES } from '../d3d9/material.js';
 
 export const CELL = 20;
@@ -44,7 +45,8 @@ const LAYER = `
     return t.rgb * (sunColor * clamp(dot(b, L), 0.0, 1.0) + soft) * matDiffuse[i] + t.a * shine * 0.5 * sunColor * matSpecular[i];
   }`;
 
-const fragmentWith = layer => `
+// finish: what a battle flown over the land has laid over it (groundfinish.js), or null
+const fragmentWith = (layer, finish = null) => `
   precision highp sampler2DArray;
   uniform sampler2DArray map, bump;
   uniform vec4 texU[${SLOTS}], texV[${SLOTS}];
@@ -53,7 +55,7 @@ const fragmentWith = layer => `
   uniform vec4 glowAt[8], glowTint[8], occAt[16];
   uniform vec3 sunDir, sunColor, fillDir, fillColor, fillDir2, fillColor2, ambient, fogTint; uniform vec2 fogRange;
   ${DEPTHS_GLSL}
-  uniform highp sampler2DShadow shadowMap; uniform mat4 shadowMatrix; uniform float shadowOn, shadowTexel;
+  uniform highp sampler2DShadow shadowMap; uniform mat4 shadowMatrix; uniform float shadowOn, shadowTexel;${finish ? `\n  ${finish.declared}` : ''}
   float sunlit(vec3 wp) {
     if (shadowOn < 0.5) return 1.0;
     vec3 p = (shadowMatrix * vec4(wp + vec3(0.0, 0.0, 1.5), 1.0)).xyz;
@@ -73,7 +75,7 @@ ${layer}
     dPx = dFdx(vWorld); dPy = dFdy(vWorld);
     nearK = detail * (1.0 - smoothstep(25.0, 260.0, distance(cameraPosition, vWorld)));
     float deepShare = shadeShare(vWorld);
-    soft = mix(ambient, deepShade.rgb, deepShare) + (fillColor * max(dot(n, fillDir), 0.0) + fillColor2 * max(dot(n, fillDir2), 0.0)) * (1.0 - deepShare);
+    soft = mix(ambient, deepShade.rgb, deepShare) + (fillColor * max(dot(n, fillDir), 0.0) + fillColor2 * max(dot(n, fillDir2), 0.0)) * (1.0 - deepShare);${finish?.read || ''}
     vec3 c;
     if (vLayers.x == vLayers.y && vLayers.x == vLayers.z && vLayers.x == vLayers.w) c = layer(vLayers.x);
     else {
@@ -87,7 +89,7 @@ ${layer}
       if (w.z > 0.004) c += layer(vLayers.z) * w.z;
       if (w.w > 0.004) c += layer(vLayers.w) * w.w;
     }
-    c *= texture(clouds, (vWorld.xy + cloudAt.xy) / cloudAt.z).rgb * sunlit(vWorld);
+    c *= texture(clouds, (vWorld.xy + cloudAt.xy) / cloudAt.z).rgb * sunlit(vWorld);${finish?.applied || ''}
     vec3 glow = vec3(0.0);
     for (int i = 0; i < 8; i++) {
       vec4 G = glowAt[i];
@@ -256,7 +258,7 @@ export function layerChain(dds, flat) {
   for (let k = chain.length; k < levels; k++) chain.push(flatBlocks(TILE >> k, flat));
   return chain.slice(0, levels).map((d, k) => (d.length === blocksOf(TILE >> k) * BLOCK ? d : flatBlocks(TILE >> k, flat)));
 }
-const PLAIN_TEXTURE = [128, 128, 128, 0],
+export const PLAIN_TEXTURE = [128, 128, 128, 0],
   PLAIN_BUMP = [128, 128, 255, 255],
   MISSING_FILE = [255, 255, 255, 255];
 // The picture file `name` as a layer of the ground's texture array, `plain` without a name. A file that does not exist
@@ -266,17 +268,18 @@ async function layerPicture(name, plain) {
   const dds = await loadDDS(name);
   return layerChain(dds, dds || (await textureFound(name)) ? plain : MISSING_FILE);
 }
-function arrayTexture(chains) {
+// The layers one over the other. chains: of each its sizes from `side` down
+export function arrayTexture(chains, side = TILE) {
   const depth = Math.max(1, chains.length),
     mips = [];
-  for (let k = 0; k <= Math.log2(TILE); k++) {
-    const w = Math.max(1, TILE >> k),
+  for (let k = 0; k <= Math.log2(side); k++) {
+    const w = Math.max(1, side >> k),
       each = blocksOf(w) * BLOCK,
       data = new Uint8Array(each * depth);
     chains.forEach((c, i) => data.set(c[k], i * each));
     mips.push({ data, width: w, height: w });
   }
-  const tex = new THREE.CompressedArrayTexture(mips, TILE, TILE, depth, THREE.RGBA_S3TC_DXT5_Format);
+  const tex = new THREE.CompressedArrayTexture(mips, side, side, depth, THREE.RGBA_S3TC_DXT5_Format);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
@@ -674,8 +677,9 @@ function effectGround(t, normals, effect, fogEffect, used) {
 
 // The material a map's ground is drawn with, for the layers `used` (their places in t.layers; a corner's `layers` count
 // from 0 along that list). fog: the fog of war over ground `side` wide.
-// detail: a <Ground_Detail>, or null
-export async function groundMaterial(t, used, fog, side, detail = null) {
+// detail: a <Ground_Detail>, or null; finish: the values of groundfinish.js, or null; sharper: the pictures of
+// groundpictures.js in place of the usual ones, or null
+export async function groundMaterial(t, used, fog, side, detail = null, finish = null, sharper = null) {
   const texU = [],
     texV = [],
     matDiffuse = [],
@@ -688,19 +692,22 @@ export async function groundMaterial(t, used, fog, side, detail = null) {
     matDiffuse.push(new THREE.Vector3(...(L.diffuse || [1, 1, 1])));
     matSpecular.push(new THREE.Vector3(...(L.specular || [1, 1, 1])));
   }
-  const [textures, bumps] = await Promise.all([
-    Promise.all(used.map(i => layerPicture(t.layers[i].texture, PLAIN_TEXTURE))),
-    Promise.all(used.map(i => layerPicture(t.layers[i].bump, PLAIN_BUMP)))
-  ]);
-  const tex = arrayTexture(textures),
-    bump = arrayTexture(bumps);
+  const [textures, bumps] = sharper
+    ? []
+    : await Promise.all([
+        Promise.all(used.map(i => layerPicture(t.layers[i].texture, PLAIN_TEXTURE))),
+        Promise.all(used.map(i => layerPicture(t.layers[i].bump, PLAIN_BUMP)))
+      ]);
+  const tex = sharper?.map || arrayTexture(textures),
+    bump = sharper?.bump || arrayTexture(bumps);
   const C = t.clouds || {},
     cloudAt = new THREE.Vector3(0, 0, C.tile > 0 ? C.tile : 500);
   return new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
     vertexShader: VERT,
-    fragmentShader: fragmentWith(detail ? DETAILED_LAYER_GLSL : LAYER),
+    fragmentShader: fragmentWith(detail ? DETAILED_LAYER_GLSL : LAYER, finish && FINISH_GLSL),
     uniforms: {
+      ...finish,
       ...(detail && { detailed: { value: new THREE.Vector2(detail.close, detail.contrast) } }),
       map: { value: tex },
       bump: { value: bump },

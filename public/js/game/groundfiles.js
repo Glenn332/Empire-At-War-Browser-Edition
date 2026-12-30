@@ -9,6 +9,7 @@ import { loadMapHeader, skirmishMaps } from '../ted.js';
 import { readClouds } from './battleclouds.js';
 import { readLampNames, readLights, readTimes } from './battletimes.js';
 import { readWeathers } from './battleweather.js';
+import { readPropLooks } from './groundposes.js';
 import { readLanes } from './groundtraffic.js';
 
 // The attributes of <Grounds>, or of one <Ground>, and the numbers of the ground they set: name, least, most.
@@ -93,6 +94,7 @@ function numbersOf(row, shared) {
     spread: 1,
     height: 1,
     isMade: true,
+    ...(isNo(row.attrs.Country ?? 'No') ? {} : { hasCountry: true }),
     isDrawn: !isNo(row.attrs.Drawn),
     notSolid: wordsOf(row.attrs.Not_Solid)
   };
@@ -111,12 +113,13 @@ export function readGroundFile(text) {
   const readGround = row => {
     const clouds = readClouds(row.child('Clouds')) || sharedClouds,
       lights = readLights(row, lampNames),
-      lanes = readLanes(row);
+      lanes = readLanes(row),
+      looks = readPropLooks([row, root]);
     return {
       map: mapFile(row.attrs.Map),
       name: row.attrs.Name || '',
       isOffered: !isNo(row.attrs.Offered),
-      numbers: { ...numbersOf(row, shared), ...(lanes.length ? { lanes } : {}) },
+      numbers: { ...numbersOf(row, shared), ...(lanes.length ? { lanes } : {}), ...(looks.length ? { looks } : {}) },
       ...(weathers ? { weathers } : {}),
       ...(times && lights.length ? { times, lights } : {}),
       ...(clouds ? { clouds } : {})

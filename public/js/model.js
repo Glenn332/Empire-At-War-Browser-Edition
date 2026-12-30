@@ -57,7 +57,9 @@ export const lighting = {
   lamps: { value: null },
   // the wind of a battle over land, for effects that ask for it (WIND_BEND_VECTOR): { x, y, strength,
   // blown } (battleweather.js), or null
-  wind: { value: null }
+  wind: { value: null },
+  // how wet the land is in the weather of a battle over it, 0 to 1, for effects that ask for it (MAP_WETNESS), or null
+  wetness: { value: null }
 };
 export const boltLights = {
   boltAt: { value: Array.from({ length: 16 }, () => new THREE.Vector4()) },

@@ -1,7 +1,17 @@
 // The weather a mode chooses for its battles over land (<Weathers>, battleweather.js): what the file says, which one a
 // setting and the kind of land give, how far missiles, guns and pilots reach in it, and what scripts are told.
 import assert from 'node:assert/strict';
-import { gunReach, isInWeather, missileReach, underWeather, weatherOn, weathersFor, weatherState, windAt } from '../public/js/game/battleweather.js';
+import {
+  gunReach,
+  isInWeather,
+  missileReach,
+  underWeather,
+  weatherOn,
+  weathersFor,
+  weatherState,
+  wetnessAt,
+  windAt
+} from '../public/js/game/battleweather.js';
 import { readGroundFile } from '../public/js/game/groundfiles.js';
 import { canFight } from '../public/js/game/pilotsenses.js';
 
@@ -97,6 +107,18 @@ assert.ok(
 assert.notEqual(windAt(blown('Wind="1"'), 5, 0).x, windAt(blown('Wind="1"'), 96, 0).x, 'chance gives it a way');
 assert.equal(weatherState({ ground: { weather: { name: 'A', wind: blown('Wind="0.5"'), seed: 1 } }, time: 9 }).Wind, 0.5);
 
+// ---- how wet the land is ----
+const damp = attrs => read(`<Weathers Setting="Sky"><Weather Value="1" Name="A" ${attrs} /></Weathers>`).rows[0].wet,
+  shower = [
+    { name: 'clear', strength: 0, seconds: 100, ease: 10 },
+    { name: 'rain', strength: 1, seconds: 50, ease: 10 }
+  ],
+  wetIn = time => wetnessAt({ wet: 0.8, phases: shower }, time);
+assert.deepEqual([damp(''), damp('Wet="7"'), damp('Wet="0.4"')], [null, 1, 0.4]);
+assert.equal(wetnessAt({}, 5), null, 'effects keep a value of their own without it');
+assert.equal(wetnessAt({ wet: 0.4 }, 5), 0.4, 'puddles without rain');
+assert.deepEqual([wetIn(50), wetIn(130)], [0, 0.8], 'the rain wets it');
+assert.ok(wetIn(200) < 0.7 && wetIn(200) > 0.3 && wetIn(265) === 0, 'and it dries slowly');
 
 // ---- the light under it ----
 const light = value => ({ color: [value, value, value], specular: [1, 1, 1], dir: [0, 0, 1] }),

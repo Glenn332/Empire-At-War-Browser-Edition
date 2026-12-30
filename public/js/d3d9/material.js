@@ -495,6 +495,7 @@ function refreshAir(lighting) {
   const frameState = frameOf(lighting);
   const at = lighting.cloudAt?.value;
   frameState.wind = lighting.wind?.value || null;
+  frameState.wetness = lighting.wetness?.value ?? null;
   frameState.cloud = at && at.z > 0 && lighting.cloudMap?.value ? at : null;
 }
 
@@ -512,6 +513,7 @@ function frameValue(frameState, semantic, clock) {
     case 'SPH_LIGHT_FILL': return frameState.sphFill;
     case 'TIME': return [clock];
     case 'MAP_LAMPS': return frameState.lamps;
+    case 'MAP_WETNESS': return frameState.wetness === null ? null : [frameState.wetness];
     case 'WIND_BEND_VECTOR': return frameState.wind && [frameState.wind.x, frameState.wind.y, frameState.wind.blown, frameState.wind.strength];
     case 'FOG_VALS': {
       if (!frameState.fog) return [0, 1, 0, 0];
@@ -560,7 +562,9 @@ export function constantTables(compiled, params, teamColor, lighting, clock) {
     plan,
     table: tables[plan.stage],
     inputs: plan.constantProgram ? new Float32Array(Math.max(4, plan.constantProgram.inputComponents)) : null,
-    usesTime: [...plan.cpu, ...plan.constantProgramInputs].some(entry => /^(TIME|CLOUD_TEX_[UV])$/.test(entry.semantic))
+    usesTime: [...plan.cpu, ...plan.constantProgramInputs].some(entry =>
+      /^(TIME|CLOUD_TEX_[UV]|WIND_BEND_VECTOR|MAP_WETNESS)$/.test(entry.semantic)
+    )
   }));
   const fill = (entries, table) => {
     for (const { constant, parameter, semantic } of entries) {

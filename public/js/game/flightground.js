@@ -14,7 +14,7 @@
 //   version           goes up when the ground was made level or something was put on it or taken off it: draw them again
 import { GroundThings } from './groundthings.js';
 import { LandBeyond } from './groundbeyond.js';
-import { MadeLand } from './groundmade.js';
+import { MadeCountry, MadeLand, keepMap } from './groundmade.js';
 import { GroundCity } from './groundcity.js';
 import { GroundTraffic } from './groundtraffic.js';
 import { drawnSolidOf } from './collmesh.js';
@@ -42,9 +42,11 @@ export const GROUND_NUMBERS = {
   keepsBuildings: true, // whether what is built on the map stays
   craftFall: false, // whether craft shot down fall to the ground (groundfalls.js)
   isMade: false, // whether the map was made for such a battle and is taken as it is (groundmade.js)
+  hasCountry: false, // whether open country goes on past the edge of a made map, as round other maps
   isDrawn: true, // whether the ground is seen: a made map can have models of its own over it
   floor: null, // the height on the map that is height 0 of the battle, or null: its middling ground
   notSolid: [], // parts of names of things on a made map that craft and shots go through
+  looks: [], // things that stand in a pose or a tint of their own (groundposes.js)
   lanes: [], // along which things fly (groundtraffic.js)
   city: null, // how a city goes on past its map (groundcity.js), or null: the land beyond it is open country
   ways: '' // the file with the ways through it (groundways.js)
@@ -106,7 +108,7 @@ export class FlightGround {
     this.fight = null;
     this.measure(map);
     this.city = this.numbers.city ? new GroundCity(this, this.numbers.city) : null;
-    this.beyond = this.city ? null : this.numbers.isMade ? new MadeLand(this) : new LandBeyond(this);
+    this.beyond = this.city ? null : !this.numbers.isMade ? new LandBeyond(this) : this.numbers.hasCountry ? new MadeCountry(this) : new MadeLand(this);
     this.layOut();
     this.paths = null;
     this.ways = null; // the ways computer pilots know through it (groundways.js)
@@ -163,10 +165,10 @@ export class FlightGround {
     return (y / this.spread + this.middle.y) / MAP_CELL;
   }
 
-  // A place past an edge of the map is the one as far inside it, or the edge itself of a made map.
+  // A place past an edge of the map is the one as far inside it, or the edge itself where nothing goes on round a made map.
   mirrored(value) {
     const last = this.map.terrain.size - 1;
-    if (this.numbers.isMade) return clamp(value, 0, last - 0.001);
+    if (this.beyond instanceof MadeLand) return clamp(value, 0, last - 0.001);
     const whole = 2 * last,
       inside = ((value % whole) + whole) % whole;
     return clamp(inside > last ? whole - inside : inside, 0, last - 0.001);
@@ -216,13 +218,16 @@ export class FlightGround {
 
   plainHeight(x, y) {
     if (this.city) return this.city.heightAt(x, y);
-    if (this.numbers.isMade) return this.beyond.heightAt(x, y);
+    if (this.beyond instanceof MadeLand) return this.beyond.heightAt(x, y);
     const { beyond, numbers } = this,
       share = this.shareBeyond(x, y),
       past = this.pastMap(x, y);
     let height = this.mapHeight(this.columnOf(x), this.rowOf(y));
-    if (share > 0) height += (beyond.heightAt(x, y) - height) * share;
-    height = beyond.withLakes(x, y, height);
+    if (numbers.isMade) height += share && (beyond.withLakes(x, y, beyond.heightAt(x, y)) - height) * share;
+    else {
+      if (share > 0) height += (beyond.heightAt(x, y) - height) * share;
+      height = beyond.withLakes(x, y, height);
+    }
     if (past <= MOUNTAINS_FROM) return height;
     // (ridges: noise folded over its middle, in three sizes)
     const ridges =
@@ -239,7 +244,9 @@ export class FlightGround {
       heights = new Float32Array(xs.length * ys.length);
     for (let row = 0, at = 0; row < ys.length; row++) for (let column = 0; column < xs.length; column++, at++) heights[at] = this.plainHeight(xs[column], ys[row]);
     // (the streets of a city keep their edges, and a made map all it has)
-    this.shore = this.city || numbers.isMade ? null : shapeField({ xs, ys, heights }, { water: this.water, steepest: numbers.steepest, freeAt: this.hasOpenWater ? this.beyond.freeOfBuildings() : null });
+    const own = numbers.hasCountry ? heights.slice() : null;
+    this.shore = this.city || (numbers.isMade && !own) ? null : shapeField({ xs, ys, heights }, { water: this.water, steepest: numbers.steepest, freeAt: this.hasOpenWater ? this.beyond.freeOfBuildings() : null });
+    if (own) keepMap(this, { xs, ys, heights }, own);
     this.far = new PaintedGrid(this, { xs, ys, columns: xs.length, rows: ys.length, heights, firstColumn: across.first, firstRow: along.first });
     const left = -across.edge,
       bottom = -along.edge,
