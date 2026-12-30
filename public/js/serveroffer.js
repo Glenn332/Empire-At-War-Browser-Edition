@@ -25,13 +25,3 @@ export async function serverGuide() {
 }
 
 export const serverSize = ({ size }) => `${(size / 1048576).toFixed(1)} MB`;
-
-/** The card on the start page. */
-export async function serverCard(card) {
-  const server = inApp() ? null : await offeredServer();
-  if (!server) return;
-  card.querySelector('[data-server-download]').href = server.url;
-  card.querySelector('[data-server-note]').textContent =
-    `${serverSize(server)} · Windows, Linux and macOS · needs Node 24 and your copy of the game`;
-  card.classList.remove('hidden');
-}

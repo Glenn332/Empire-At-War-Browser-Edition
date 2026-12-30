@@ -1,5 +1,5 @@
-// The guide to dedicated servers names every setting there is, the page and the game lead to it, and both ask first
-// whether the site has a server to download.
+// The guide to dedicated servers names every setting there is, and the game leads to it where the site has a server to
+// download.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { KNOWN } from '../server/config.mjs';
@@ -14,7 +14,6 @@ const manual = read('server/README.md');
 for (const name of KNOWN) assert(manual.includes('`' + name + '`'), `the README has ${name}`);
 const ids = new Set(found(guide, /\bid="([^"]+)"/g));
 for (const target of found(guide, /href="#([^"]+)"/g)) assert(ids.has(target), '#' + target);
-assert(read('public/index.html').includes('href="dedicated-server.html"'));
 
 let answer = null;
 globalThis.location = { href: 'https://site.example/play.html?x' };
