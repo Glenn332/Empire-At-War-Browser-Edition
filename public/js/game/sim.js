@@ -885,6 +885,9 @@ const _uo = { x: 0, y: 0, z: 0 },
 
 let nextId = 1;
 let shotIds = 0;
+// The model whose matrices are up to date while its unit is fitted out (Unit.withModelHeld), and whether one is.
+let isFitting = false,
+  heldRoot = null;
 export function resetEntityIds() {
   nextId = 1;
 }
@@ -1245,13 +1248,15 @@ export class Unit {
     this.obj.userData.ship = true;
     this.selectScale = t.num('Select_Box_Scale', this.visualRadius * 2);
 
-    for (const name of t.list('HardPoints')) {
-      const def = db.hardpoint(name);
-      if (!def) continue;
-      const hp = new Hardpoint(this, def);
-      this.attachHardpoint(hp);
-      this.hardpoints.push(hp);
-    }
+    this.withModelHeld(() => {
+      for (const name of t.list('HardPoints')) {
+        const def = db.hardpoint(name);
+        if (!def) continue;
+        const hp = new Hardpoint(this, def);
+        this.attachHardpoint(hp);
+        this.hardpoints.push(hp);
+      }
+    });
     this.finishHardpoints();
     const destroyable = this.hardpoints.filter(h => h.destroyable);
     this.hpDriven = destroyable.length > 0;
@@ -1259,7 +1264,7 @@ export class Unit {
     // WEAPON fires the unit's own projectiles independently of armed hardpoints.
     const projectileTypes = t.list('Projectile_Types');
     if (db.type(projectileTypes[0]) && (t.behaviors().has('WEAPON') || !this.hardpoints.some(hardpoint => hardpoint.isWeapon))) {
-      const muzzles = this.model ? this.modelMuzzles() : [],
+      const muzzles = this.model ? this.withModelHeld(() => this.modelMuzzles()) : [],
         scatter = o => new Map(o.tuples('Targeting_Fire_Inaccuracy').map(([c, v]) => [c.toUpperCase(), parseFloat(v)])),
         own = scatter(t),
         swap = swapMode(t);
@@ -1300,7 +1305,7 @@ export class Unit {
     this.engageRange = this.type.num('Targeting_Max_Attack_Distance', 0) || this.maxRange;
     this.hasWeapons = !!this.weapon || this.hardpoints.some(h => h.isWeapon);
 
-    if (this.model) this.collectProxies();
+    if (this.model) this.withModelHeld(() => this.collectProxies());
 
     const inc = t.sub('Abilities').flatMap(a => a.all('Income_Stream_Ability'))[0];
     if (inc)
@@ -1679,9 +1684,24 @@ export class Unit {
     return !!s && s.active;
   }
 
+  // Runs `fit` while the model does not move: its matrices are brought up to date once, not for every bone asked about.
+  withModelHeld(fit) {
+    isFitting = true;
+    heldRoot = null;
+    try {
+      return fit();
+    } finally {
+      isFitting = false;
+      heldRoot = null;
+    }
+  }
+
   modelMatrix(node, out) {
     const root = this.model.root;
-    root.updateWorldMatrix(true, true);
+    if (root !== heldRoot) {
+      root.updateWorldMatrix(true, true);
+      if (isFitting) heldRoot = root;
+    }
     return out.copy(root.matrixWorld).invert().multiply(node.matrixWorld);
   }
 

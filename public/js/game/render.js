@@ -2569,7 +2569,7 @@ export class Renderer {
     if (drop) r.discardDepth = true;
     try {
       if (world && !NO_INSTANCING) {
-        for (const o of this.scene.children) if (!o.userData.ship) o.updateMatrixWorld();
+        for (const o of this.scene.children) if (!o.userData.ship && !o.userData.still?.isKept()) o.updateMatrixWorld();
         this.instances ||= new Instances(this.scene);
         this.instances.gpu = r === this.gpu ? r : null;
         this.instances.renderer = r;

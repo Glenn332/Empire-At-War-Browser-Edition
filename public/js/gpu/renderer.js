@@ -7,6 +7,8 @@ import { releaseCanvas } from '../canvasrelease.js';
 
 const SLOT = 256;
 const SLOTS = 4096;
+// Changed slots this near each other go to the card in one write.
+const SLOT_GAP = 8;
 const PASS = 1024;
 const PASSES = 64;
 const BONES = 1536;
@@ -193,6 +195,32 @@ function changedRows(names, attrs, g, count) {
   return hi > lo ? [lo, hi] : [0, 0];
 }
 
+// Puts `size` numbers a row into rows of `stride` numbers, from `at` on. (The usual sizes are written out: this is most of
+// the work of a geometry that changes every frame.)
+function copyRows(from, size, to, stride, at, first, end) {
+  let o = first * stride + at,
+    q = first * size;
+  if (size === 2)
+    for (let i = first; i < end; i++, o += stride, q += 2) {
+      to[o] = from[q];
+      to[o + 1] = from[q + 1];
+    }
+  else if (size === 3)
+    for (let i = first; i < end; i++, o += stride, q += 3) {
+      to[o] = from[q];
+      to[o + 1] = from[q + 1];
+      to[o + 2] = from[q + 2];
+    }
+  else if (size === 4)
+    for (let i = first; i < end; i++, o += stride, q += 4) {
+      to[o] = from[q];
+      to[o + 1] = from[q + 1];
+      to[o + 2] = from[q + 2];
+      to[o + 3] = from[q + 3];
+    }
+  else for (let i = first; i < end; i++, o += stride) for (let j = 0; j < size; j++) to[o + j] = from[q++];
+}
+
 const NOOP_OBJECT = THREE.Object3D.prototype.onBeforeRender,
   NOOP_OBJECT_AFTER = THREE.Object3D.prototype.onAfterRender,
   NOOP_MATERIAL = THREE.Material.prototype.onBeforeRender;
@@ -267,7 +295,8 @@ export class GPURenderer {
     // direct canvas uses MSAA unless disabled; PostFX fullscreen quads set canvasFlat to draw 1x directly to the swapchain with no depth
     this.antialias = true;
     this.canvasFlat = false;
-    // caller guarantees nothing reads or loads depth/stencil after the pass (never discards depth on depthTexture/depthOnly targets or softSplit pass 1)
+    // caller guarantees nothing reads or loads depth/stencil after the pass (never discards depth on depthTexture/depthOnly
+    // targets or softSplit pass 1)
     this.discardDepth = false;
     this.sortObjects = true;
     this.outputColorSpace = THREE.LinearSRGBColorSpace;
@@ -683,6 +712,10 @@ export class GPURenderer {
 
   trackGeoOwner(mapName, key, geo, recordField) {
     if (!key || !geo) return;
+    const gk = (this.geoKeys ||= new WeakMap());
+    let rec = gk.get(geo);
+    // (asked for every draw: a shape that is on record already needs no look through the others that share its key)
+    if (rec?.[recordField].has(key)) return;
     const owners = (this[mapName] ||= new WeakMap());
     let set = owners.get(key);
     if (!set) owners.set(key, (set = new Set()));
@@ -693,8 +726,6 @@ export class GPURenderer {
       else if (o === geo) found = true;
     }
     if (!found) set.add(new WeakRef(geo));
-    const gk = (this.geoKeys ||= new WeakMap());
-    let rec = gk.get(geo);
     if (!rec) gk.set(geo, (rec = { keys: new Set(), indices: new Set() }));
     rec[recordField].add(key);
   }
@@ -787,10 +818,7 @@ export class GPURenderer {
       q.writeBuffer(I.buffer, 0, I.u32, 0, n * 5);
     }
     if (this.arenaObj.used) q.writeBuffer(this.arenaObj.buffer, 0, this.arenaObj.f32, 0, this.arenaObj.used / 4);
-    if (this.pslots.used) {
-      q.writeBuffer(this.pslots.buffer, 0, this.pslots.f32, 0, (this.pslots.used * SLOT) / 4);
-      q.writeBuffer(this.indirect.buffer, 0, this.indirect.u32, 0, this.pslots.used * 5);
-    }
+    if (this.pslots.used) this.sendSlots(q);
     for (const [C, n] of this.retiredPass) q.writeBuffer(C.buffer, 0, C.f32, 0, (n * PASS) / 4);
     if (this.passAt) q.writeBuffer(this.passChunk.buffer, 0, this.passChunk.f32, 0, (this.passAt * PASS) / 4);
     q.submit([enc.finish()]);
@@ -1493,6 +1521,7 @@ export class GPURenderer {
       r.slotGroup = P.group;
       r.slotOffset = k * SLOT;
       r.slot = k;
+      P.written.push(k);
       const a = this.indirect.u32,
         q = k * 5;
       a[q] = count;
@@ -1702,6 +1731,40 @@ export class GPURenderer {
     return this.pslots.used++;
   }
 
+  // Most things on the screen are drawn as they were a frame before. Of the slots written this frame only those that
+  // differ from what the card holds go to it, neighbours in one write. (A slot not written this frame is not drawn.)
+  sendSlots(queue) {
+    const { buffer, f32, u32, written, used, cap } = this.pslots,
+      { buffer: drawBuffer, u32: draws } = this.indirect,
+      words = SLOT / 4,
+      sent = this.pslots.sent;
+    if (!sent) {
+      queue.writeBuffer(buffer, 0, f32, 0, used * words);
+      queue.writeBuffer(drawBuffer, 0, draws, 0, used * 5);
+      this.pslots.sent = { slots: new Uint32Array(cap * words), draws: new Uint32Array(cap * 5) };
+      this.pslots.sent.slots.set(u32.subarray(0, used * words));
+      this.pslots.sent.draws.set(draws.subarray(0, used * 5));
+      written.length = 0;
+      return;
+    }
+    let changed = 0;
+    for (const slot of written)
+      if (differs(u32, sent.slots, slot * words, words) || differs(draws, sent.draws, slot * 5, 5)) written[changed++] = slot;
+    written.length = changed;
+    written.sort((a, b) => a - b);
+    for (let i = 0; i < changed; ) {
+      const from = written[i];
+      let to = from;
+      while (++i < changed && written[i] - to <= SLOT_GAP) to = written[i];
+      const count = to - from + 1;
+      queue.writeBuffer(buffer, from * SLOT, f32, from * words, count * words);
+      queue.writeBuffer(drawBuffer, from * 20, draws, from * 5, count * 5);
+      sent.slots.set(u32.subarray(from * words, (to + 1) * words), from * words);
+      sent.draws.set(draws.subarray(from * 5, (to + 1) * 5), from * 5);
+    }
+    written.length = 0;
+  }
+
   makeSlots(cap, f32 = new Float32Array((cap * SLOT) / 4), ind = new Uint32Array(cap * 5), used = 0) {
     const d = this.device,
       buffer = d.createBuffer({ size: cap * SLOT, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -1711,7 +1774,9 @@ export class GPURenderer {
       u32: new Uint32Array(f32.buffer),
       cap,
       used,
-      group: d.createBindGroup({ layout: this.g2, entries: [{ binding: 0, resource: { buffer, size: SLOT } }] })
+      group: d.createBindGroup({ layout: this.g2, entries: [{ binding: 0, resource: { buffer, size: SLOT } }] }),
+      written: [], // the slots written this frame
+      sent: null // what the card holds of the slots and of their indirect draws, null while it holds nothing
     };
     this.indirect = { buffer: d.createBuffer({ size: cap * 20, usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST }), u32: ind };
   }
@@ -1982,11 +2047,16 @@ export class GPURenderer {
         hi = span ? span[1] : count,
         data = span ? g.data : new Float32Array(rows * stride);
       let at = 0;
-      for (const [n, k] of names) {
-        const a = attrs[n];
+      for (let i = 0; i < names.length; i++) {
+        const [n, k] = names[i],
+          a = attrs[n];
+        // (of rows that are written again, what did not change is in them already)
+        if (span && a && a === g.attrs[i] && a.version === g.versions[i]) {
+          at += k;
+          continue;
+        }
         if (a && !a.isInterleavedBufferAttribute && !a.normalized && a.itemSize === k) {
-          const src = a.array;
-          for (let i = lo, o = lo * stride + at, q = lo * k; i < hi; i++, o += stride) for (let j = 0; j < k; j++) data[o + j] = src[q++];
+          copyRows(a.array, k, data, stride, at, lo, hi);
         } else if (a)
           for (let i = lo; i < hi; i++)
             for (let j = 0; j < k; j++)
@@ -2387,6 +2457,11 @@ export class GPURenderer {
     if (!s) this.samplers.set(key, (s = this.device.createSampler(desc)));
     return s;
   }
+}
+
+function differs(now, before, at, count) {
+  for (let i = at; i < at + count; i++) if (now[i] !== before[i]) return true;
+  return false;
 }
 
 // Compared as bits, so that -0 and values that are no numbers count as what they are.

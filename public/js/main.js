@@ -53,6 +53,7 @@ import { execute } from './game/commands.js';
 import { SkirmishAI } from './game/ai.js';
 import { loadSpaceBrain } from './game/spacebrain.js';
 import { SpaceGoals } from './game/spacegoals.js';
+import { StillPlace } from './game/stillplace.js';
 import { ScriptHost } from './game/scripts.js';
 import { aiFreeStore, aiPlayerType, difficultyAdjustment } from './game/landbrain.js';
 import { UI } from './game/ui.js';
@@ -1587,6 +1588,8 @@ class Game {
     g.position.set(o.pos[0], o.pos[1], o.pos[2] + o.type.num('Layer_Z_Adjust', 0) - (this.mapObjects?.dropOf(o) || 0));
     g.quaternion.setFromEuler(new THREE.Euler(o.rot[0] * DEG, o.rot[1] * DEG, o.rot[2] * DEG, 'ZYX')).multiply(_modelTurnQ);
     g.scale.setScalar(o.type.num('Scale_Factor', 1) * (o.scale || 1));
+    // (what turns to the camera is placed again for every picture)
+    if (!inst?.billboards.length) g.userData.still = new StillPlace(g);
     this.renderer.scene.add(g);
     if (g.position.z < db.constants.num('SpaceFOWHeight', -80)) {
       let layer = 0;

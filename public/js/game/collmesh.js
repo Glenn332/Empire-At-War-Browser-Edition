@@ -32,7 +32,9 @@ export function drawnSolidOf(model, state = 0, without = []) {
   return meshSet(model, (drawnCaches[[state, ...without].join(' ')] ||= new WeakMap()), mesh => {
     const name = mesh.name || '',
       ofState = /_ALT(\d+)/i.exec(name);
-    return !mesh.hidden && !UNSOLID.test(name) && !without.some(word => name.toUpperCase().includes(word)) && (!ofState || +ofState[1] === state);
+    return (
+      !mesh.hidden && !UNSOLID.test(name) && !without.some(word => name.toUpperCase().includes(word)) && (!ofState || +ofState[1] === state)
+    );
   });
 }
 
@@ -186,15 +188,56 @@ export function collisionBoxOf(model) {
   return out;
 }
 
+// A float as a whole number that sorts as the float does.
+const asFloat = new Float32Array(1),
+  asBits = new Uint32Array(asFloat.buffer);
+function rankOf(value) {
+  asFloat[0] = value + 0; // (-0 counts as 0)
+  const bits = asBits[0];
+  return (bits & 0x80000000 ? ~bits : bits | 0x80000000) >>> 0;
+}
+
+// Sorts order[lo, hi) by rank, equal ones left in their order. Rank and place go into one number, which sorts without a
+// compare function. A number holds 53 bits: 32 for the rank and the rest for the place.
+const PLACES = 2 ** 21,
+  FEW = 32; // so few are put in order one by one
+function sortByRank(order, lo, hi, rank, keys) {
+  const n = hi - lo;
+  if (n <= FEW) {
+    for (let i = lo + 1; i < hi; i++) {
+      const moved = order[i],
+        own = rank[moved];
+      let at = i;
+      for (; at > lo && rank[order[at - 1]] > own; at--) order[at] = order[at - 1];
+      order[at] = moved;
+    }
+    return;
+  }
+  const part = order.slice(lo, hi),
+    sorted = keys.subarray(0, n);
+  for (let i = 0; i < n; i++) sorted[i] = rank[part[i]] * PLACES + i;
+  sorted.sort();
+  for (let i = 0; i < n; i++) order[lo + i] = part[sorted[i] % PLACES];
+}
+
 function build(list) {
   const n = list.length,
     T = new Float32Array(n * 9),
     order = new Int32Array(n),
-    cen = new Float32Array(n * 3);
+    ranks = [new Uint32Array(n), new Uint32Array(n), new Uint32Array(n)], // of each middle, along x, y and z
+    boxes = new Float32Array(n * 6), // of each triangle: lowest x, y, z, then highest
+    keys = new Float64Array(n);
   list.forEach((t, i) => {
     T.set(t, i * 9);
     order[i] = i;
-    for (let k = 0; k < 3; k++) cen[i * 3 + k] = (t[k] + t[3 + k] + t[6 + k]) / 3;
+    for (let k = 0; k < 3; k++) {
+      const a = T[i * 9 + k],
+        b = T[i * 9 + 3 + k],
+        c = T[i * 9 + 6 + k];
+      ranks[k][i] = rankOf((t[k] + t[3 + k] + t[6 + k]) / 3);
+      boxes[i * 6 + k] = Math.min(a, b, c);
+      boxes[i * 6 + 3 + k] = Math.max(a, b, c);
+    }
   });
   const box = [],
     left = [],
@@ -210,18 +253,13 @@ function build(list) {
       y1 = -Infinity,
       z1 = -Infinity;
     for (let i = lo; i < hi; i++) {
-      const o = order[i] * 9;
-      for (let v = 0; v < 9; v += 3) {
-        const x = T[o + v],
-          y = T[o + v + 1],
-          z = T[o + v + 2];
-        if (x < x0) x0 = x;
-        if (x > x1) x1 = x;
-        if (y < y0) y0 = y;
-        if (y > y1) y1 = y;
-        if (z < z0) z0 = z;
-        if (z > z1) z1 = z;
-      }
+      const o = order[i] * 6;
+      if (boxes[o] < x0) x0 = boxes[o];
+      if (boxes[o + 1] < y0) y0 = boxes[o + 1];
+      if (boxes[o + 2] < z0) z0 = boxes[o + 2];
+      if (boxes[o + 3] > x1) x1 = boxes[o + 3];
+      if (boxes[o + 4] > y1) y1 = boxes[o + 4];
+      if (boxes[o + 5] > z1) z1 = boxes[o + 5];
     }
     box.push(x0, y0, z0, x1, y1, z1);
     left.push(-1);
@@ -230,9 +268,7 @@ function build(list) {
     count.push(hi - lo);
     if (hi - lo > 4) {
       const ax = x1 - x0 >= y1 - y0 && x1 - x0 >= z1 - z0 ? 0 : y1 - y0 >= z1 - z0 ? 1 : 2;
-      const part = order.subarray(lo, hi),
-        sorted = Array.from(part).sort((a, b) => cen[a * 3 + ax] - cen[b * 3 + ax]);
-      part.set(sorted);
+      sortByRank(order, lo, hi, ranks[ax], keys);
       const mid = (lo + hi) >> 1;
       count[id] = 0;
       left[id] = make(lo, mid);
@@ -394,7 +430,11 @@ function nearestOnTriangle(T, at, x, y, z) {
   // (past an edge, the nearest is on one of the three edges)
   if (v < 0 || w < 0 || v + w > 1) {
     const along = share((a - b - d + e) / (a - 2 * b + c || 1));
-    ways = [[share(d / (a || 1)), 0], [0, share(e / (c || 1))], [1 - along, along]];
+    ways = [
+      [share(d / (a || 1)), 0],
+      [0, share(e / (c || 1))],
+      [1 - along, along]
+    ];
   }
   let nearest = null,
     least = Infinity;

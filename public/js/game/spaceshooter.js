@@ -919,6 +919,7 @@ export class SpaceShooter extends CraftCommander {
       rows = (await modesWith('standIns', setup)).flatMap(mode => mode.standIns),
       [mode] = await modesWith('battleSounds', setup);
     const { loadMadeSounds } = await import('./madesounds.js');
+    if (this.disposed) return;
     this.madeSounds = await loadMadeSounds(setup, this.game.audio);
     if (this.disposed) this.madeSounds?.dispose();
     if (rows.length) {
