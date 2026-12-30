@@ -490,6 +490,7 @@
           <li><a href="#effects-and-music">Effects and music of your own</a></li>
           <li><a href="#distant-battle">A battle in the distance and voices</a></li>
           <li><a href="#true-sizes">Ships at their true size</a></li>
+          <li><a href="#space-fields">Nebulae and asteroid fields</a></li>
           <li><a href="#battles-over-land">Battles over land</a></li>
           <li><a href="#pilot-abilities">Abilities for pilots</a></li>
           <li><a href="#computer-pilots">Computer pilots</a></li>
@@ -990,6 +991,24 @@
           <p>
             Ships need more room then. <code>Fleet.Get_Hull_Size</code> tells your script how large each is, and the rule
             <code>Flight_Height</code> lets pilots fly higher. Everyone in a multiplayer battle gets the same sizes.
+          </p>
+        </section>
+
+        <section id="space-fields">
+          <h2>Nebulae and asteroid fields</h2>
+          <p>
+            In the game a nebula, an ion storm or an asteroid field works at every height over its place on the map. A pilot can fly far
+            above one and still lose the shields. In a space mode with <code>&lt;Direct_Control&gt;</code> one row makes each work only
+            where it is drawn:
+          </p>
+          <div data-snippet="space-fields"></div>
+          <p>The script of your HUD hears which field the craft is in, and can tell the pilot what it does:</p>
+          <div data-snippet="space-fields-hud"></div>
+          <p>
+            What a field does stays with the game: a nebula stops abilities, an ion storm takes the shields, and asteroids hurt ships with
+            the behaviour
+            <code>ASTEROID_FIELD_DAMAGE</code>. In a multiplayer battle the host decides where the fields work. Computer pilots do not fly
+            around them.
           </p>
         </section>
 

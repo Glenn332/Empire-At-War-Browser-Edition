@@ -11,6 +11,7 @@ import { combinedRules, readBattleRules, readMapRules } from './battlerules.js';
 import { readBriefings } from './briefings.js';
 import { readMapObjects } from './mapobjects.js';
 import { readSkies } from './mapskies.js';
+import { readSpaceFields } from './spacefields.js';
 import { readBattleGround, withKnownGrounds } from './groundfiles.js';
 import { ownText } from '../ownlabels.js';
 
@@ -208,6 +209,8 @@ export function readGameModes(text) {
       mapObjects: readMapObjects(node.child('Map_Objects')),
       // the skies its space battles have in place of those of the maps (mapskies.js), or null
       skies: readSkies(node.child('Skies')),
+      // how the nebulae, ion storms and asteroid fields of its maps work (spacefields.js), or null
+      spaceFields: readSpaceFields(node.child('Space_Fields')),
       // the land maps it can be fought over (groundfiles.js), or null
       ground: readBattleGround(node.child('Battle_Ground')),
       // changes units, teams and the map while the battle runs, so the battle runs on the page (see battleeditor.js)
@@ -359,7 +362,7 @@ export const withControlRules = setup => withRules(setup, 'control', setup.contr
 
 // The modes of a battle with something of their own for its players: `groundHud` on land, and in space `cockpits`,
 // `flightHud`, `deployScreen`,
-// `flightKeys`, `battleEffects`, `battleMusic`, `trueSizes`, `mapObjects`, `skies`, `typeCopies`, `computerPilots`,
+// `flightKeys`, `battleEffects`, `battleMusic`, `trueSizes`, `mapObjects`, `skies`, `spaceFields`, `typeCopies`, `computerPilots`,
 // `pilotAbilities`, `madeSounds` or `voices`.
 export async function modesWith(part, setup) {
   const chosen = new Set((await withControlRules(setup || {})).map(entry => entry.id));

@@ -4335,7 +4335,10 @@ export class World {
       if (u.shieldDownTimer > 0) u.shieldDownTimer -= dt;
       const base = (this.shieldInterval ??= Math.max(0.05, db.constants.num('ShieldRechargeIntervalInSecs', 3)));
       const every = Math.max(0.05, base * u.mods.shieldInterval);
-      if (u.shieldTick + dt >= every) u.ionStormAt = this.ionFieldAt(u) ? this.time : -1;
+      if (u.shieldTick + dt >= every) {
+        if (this.ionFieldAt(u)) u.ionStormAt = this.time;
+        else if (!this.fields[0]?.h) u.ionStormAt = -1;
+      }
       u.shieldBarDown = u.shieldDownTimer > 0 || this.inIonStorm(u);
       if (u.isFighter && this.time - u.lastHitTime < (this.controlRules?.values.Shield_Pause || 0)) u.shieldTick = 0;
       if ((u.shieldTick += dt) >= every && u.ionUntil > this.time) u.shieldTick -= every;
@@ -4772,7 +4775,17 @@ export class World {
       ion = type.bool('Is_Ion_Storm');
     const r = type.num('Space_Obstacle_Radius', 0) * scale;
     if (!(asteroid || nebula || ion) || r <= 0) return;
-    this.fields.push({ x, y, r, asteroid, nebula, ion, radar: !type.has('Is_Visible_On_Radar') || type.bool('Is_Visible_On_Radar') });
+    const field = { x, y, r, asteroid, nebula, ion, radar: !type.has('Is_Visible_On_Radar') || type.bool('Is_Visible_On_Radar') };
+    this.fields.push(field);
+    return field;
+  }
+
+  // Whether a unit is in a field: in its circle at any height, or with a height `h` (spacefields.js) in the body drawn for it.
+  inField(f, u) {
+    const dx = u.x - f.x,
+      dy = u.y - f.y,
+      up = f.h ? ((u.z || 0) - f.z) / f.h : 0;
+    return dx * dx + dy * dy <= f.r * f.r * (1 - up * up);
   }
 
   jammed(u) {
@@ -4804,7 +4817,7 @@ export class World {
   }
 
   ionFieldAt(u) {
-    for (const f of this.fieldsNear(u.x, u.y)) if (f.ion && (u.x - f.x) ** 2 + (u.y - f.y) ** 2 <= f.r * f.r) return true;
+    for (const f of this.fieldsNear(u.x, u.y)) if (f.ion && this.inField(f, u)) return true;
     return false;
   }
 
@@ -4817,12 +4830,12 @@ export class World {
       neb = false,
       ion = false;
     for (const f of this.fieldsNear(u.x, u.y)) {
-      const dx = u.x - f.x,
-        dy = u.y - f.y;
-      if (dx * dx + dy * dy > f.r * f.r) continue;
+      if (!this.inField(f, u)) continue;
       if (f.asteroid) ast++;
       if (f.nebula) neb = true;
       if (f.ion) ion = true;
+      // a craft is through a storm with a height sooner than its shields recharge once, so the storm finds it here
+      if (f.ion && f.h) u.ionStormAt = this.time;
     }
     const c = db.constants,
       t = u.type;

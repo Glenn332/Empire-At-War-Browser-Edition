@@ -85,6 +85,17 @@ const heatState = ({ control, gunHeat, world }) =>
 // The strong shot of a craft without missiles.
 const strongShotState = ({ alternate }) => (alternate.kind ? { Kind: alternate.kind, Charge: alternate.share, Wait: alternate.wait } : undefined);
 
+// Which fields of the map the craft is in, and whether its shields are out: in an ion storm and for some seconds after.
+export function fieldState({ me, world }) {
+  const fields = world.fieldsNear(me.x, me.y).filter(field => world.inField(field, me));
+  return {
+    Is_In_Nebula: fields.some(field => field.nebula),
+    Is_In_Ion_Storm: fields.some(field => field.ion),
+    Is_In_Asteroid_Field: fields.some(field => field.asteroid),
+    Are_Shields_Out: !!me.shieldBarDown
+  };
+}
+
 export function flightState(shooter, book) {
   const { me, ent, target, sq, score, offers, world } = shooter,
     top = me.maxSpeed * me.bonus.speed * me.mods.speed || 1;
@@ -128,6 +139,7 @@ export function flightState(shooter, book) {
     Missile_Warning: !!shooter.warnings?.missile,
     Is_Over_Land: !!shooter.world?.ground,
     Weather: weatherState(world),
+    ...fieldState(shooter),
     Strain: shooter.feel.strain,
     Held_Key: shooter.ownKeys?.state(),
     Ion: shooter.feel.ion(),

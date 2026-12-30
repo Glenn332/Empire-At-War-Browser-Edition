@@ -140,6 +140,7 @@ export const TAGS = [
       ['<Largest_Map>', 'With `<Direct_Control>`: the longest side a space map may have, such as `20200`. Larger maps are not offered for the mode.'],
       ['<Map_Objects>', 'With `<Direct_Control>` in space: which objects of the map are there, and how low its planets are. See Map_Objects.'],
       ['<Skies>, <Sky Type Brightness Game>', 'With `<Direct_Control>` in space: skies in place of those of the maps, for games whose maps are mostly dark. `<Sky Type="Teal_Nebula" Brightness="0.5" Game="A_TYPE" />` names a type with a `Space_Model_Name`, how bright it is drawn against its own colours, and a type only that game or mod has. `Brightness` is 1 and every game counts when they are left out. Each map always gets the same one of them. A map that has one already keeps its own, as do battles over land, and the lights stay those of the map.'],
+      ['<Space_Fields>', 'With `<Direct_Control>` in space: how nebulae, ion storms and asteroid fields work. See Space_Fields.'],
       ['<Type_Copies>', 'With `<Direct_Control>` in space: the file with the types it copies for its battles, from `Data/XML/Type_Copies` and without `.xml`. See Type_Copies.'],
       ['<Briefings>', 'With `<Direct_Control>` in space: what the loading screen says. Each `<Title When="...">` and `<Briefing When="...">` holds a text. The first title and one of the texts that fit are shown. `When="Target=1 Team=2 | Target=2"` names values of settings and the player\'s team, 1 or 2; `|` separates lists of which one has to fit. `<Side Factions="EMPIRE" Word="Imperial" />` gives the word for a side, with a `Marker` only in the game that has that type. In a text `{own}` and `{enemy}` are those words, `{an enemy}` has its article, `{near}` is "near Kuat" or "in deep space", `{on}` is "on Kuat" or "on the planet below" and `{place}` the planet or the map. `{Own}` starts a sentence.'],
       ['<Cockpits>', 'With `<Direct_Control>` in space: the file with the cockpits players can fly from, from `Data/XML/Cockpits` and without `.xml`. See Cockpits.'],
@@ -268,6 +269,17 @@ export const TAGS = [
       ['Structures', 'Everything else, such as wrecks and buildings of nobody. Markers and the targets of superweapons always stay. `Fleet.Clear_Map` still removes the units among them.'],
       ['Background_Drop="6000"', 'Lowers what is in the background and below the battle by so much, for more room over a planet. `Fleet.Get_Scenery` tells its lowered place.'],
       ['Planet_Size="20000"', 'From which size on something in the background is the planet and not scenery. 20000 when left out.']
+    ]
+  },
+  {
+    name: 'Space_Fields',
+    intro:
+      'In a mode with `<Direct_Control>` in space: how the nebulae, ion storms and asteroid fields of the maps work.',
+    rows: [
+      [
+        'Height="Yes"',
+        'Each field works only as high and as low as it is drawn, so craft can fly over and under it. An ion storm then puts out the shields of a craft at most a quarter of a second after it flies in, and until `Ion_Storm_Shield_Disable_Time` of `GameConstants.xml` has passed since it left. The ways ships choose and the map functions `Is_Point_In_Nebula`, `Is_Point_In_Ion_Storm` and `Is_Point_In_Asteroid_Field` still count the field at every height. Without this all of it does, as in the original.'
+      ]
     ]
   },
   {
@@ -1109,6 +1121,7 @@ export const OBJECTS = [
           'Weather',
           'The weather your `<Weathers>` chose: `Name`, `Level` and `Wind`, as from `Battle.Get_Weather`. Nil without one. The script of your lights can hand it to your glass, for rain or dust on it.'
         ],
+        ['Is_In_Nebula, Is_In_Ion_Storm, Is_In_Asteroid_Field', 'Whether the craft is in such a field of the map now.'],
         ['Missile_Warning, Is_Over_Land', 'Whether a missile is on its way to the craft, and whether the battle is fought over land.'],
         ['Held_Key', 'While a key with `Hold` is held: its `Action`, and `Share`, how far it is from 0 to 1. Otherwise nil.'],
         ['Strain', 'How long and hard the craft has been turning, from 0 to 1.'],
@@ -2666,6 +2679,26 @@ end`
 		<Shot Shots="TURBOLASER" Size="1" />
 	</Ship_Shots>
 </True_Sizes>`
+  },
+  'space-fields': {
+    title: 'In Data/XML/Modes/My_Mode.xml',
+    code: `<Space_Fields Height="Yes" />
+<Flight_HUD>Flight_HUD/My_HUD</Flight_HUD>`
+  },
+  'space-fields-hud': {
+    title: 'Data/Scripts/Flight_HUD/My_HUD.lua',
+    code: `for _, part in ipairs({ "Reticle", "Marks", "Status", "Warnings" }) do
+	View.Keep_Part(part)
+end
+
+function Draw_Panels(Pen)
+	local craft = Flight.Get_State()
+	local text = craft.Is_In_Ion_Storm and "Ion storm: no shields" or craft.Is_In_Nebula and "Nebula: no abilities"
+	if text then
+		Pen.Set_Color("#ffb02e")
+		Pen.Write(text, Pen.Get_Width() / 2, 120, 18, "center")
+	end
+end`
   },
   'pilot-abilities': {
     title: 'Data/XML/Pilot_Abilities/My_Abilities.xml',

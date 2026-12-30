@@ -3,6 +3,7 @@ import './detmath.js';
 import { useMadeTypes } from './game/madetypes.js';
 import { MapObjects } from './game/mapobjects.js';
 import { changeSkies } from './game/mapskies.js';
+import { measureField } from './game/spacefields.js';
 import { addBattlePilots } from './game/battlepilots.js';
 import { addPortals } from './game/portalrules.js';
 import { typeCopiesOf } from './game/typecopies.js';
@@ -590,6 +591,7 @@ class Game {
     if (spaceShooter) await this.usePilotAbilities(world);
     if (world.ground) await this.showGround(world);
     this.mapObjects = spaceShooter ? await this.shownMapObjects() : null;
+    this.fieldRules = spaceShooter ? await this.spaceFieldRules() : null;
     // in multiplayer the host's Fighter size counts for everyone: hits are worked out on the host
     if (spaceShooter) world.craftScale = Math.max(1, Math.min(4, +(this.setup.craftScale ?? spaceCfg.size) || 1));
     world.colorize = colorizes(this.setup);
@@ -983,6 +985,7 @@ class Game {
     this.spaceShooter?.dispose();
     this.spaceShooter = null;
     this.mapObjects = null;
+    this.fieldRules = null;
     this.squadronPiloting?.dispose();
     this.squadronPiloting = null;
     this.ui?.destroy();
@@ -1083,6 +1086,12 @@ class Game {
     const [mode] = await modesWith('mapObjects', this.setup);
     if (!mode) return null;
     return new MapObjects(mode.mapObjects, this.setup.modes?.find(entry => entry.id === mode.id)?.settings);
+  }
+
+  // The rules of the mode for nebulae, ion storms and asteroid fields, or null for those of the game.
+  async spaceFieldRules() {
+    const [mode] = await modesWith('spaceFields', this.setup);
+    return mode?.spaceFields || null;
   }
 
   async warmUp(names) {
@@ -1428,8 +1437,10 @@ class Game {
         continue;
       }
       if (this.mapObjects?.hides(o)) continue;
+      let field;
       if (!again) {
-        w.addField(o.type, o.pos[0], o.pos[1], o.type.num('Scale_Factor', 1) * (o.scale || 1));
+        field = w.addField(o.type, o.pos[0], o.pos[1], o.type.num('Scale_Factor', 1) * (o.scale || 1));
+        if (field && this.fieldRules?.height) Object.assign(field, { z: o.pos[2], h: field.r });
         this.addRadarField(w, o);
       }
       // a squadron has no model of its own (its fighters do), and the map's squadrons fight: Geonosis's X-wings
@@ -1459,6 +1470,7 @@ class Game {
       if (u) {
         w.mapObjects.set(mapIndex, [u]);
         placeMapShip(u, o, mapOwner ? null : tiltAsAuthored);
+        if (field?.h) measureField(field, u);
         // a squadron keeps its map index too, so a save and the battle thread still find it by its hint
         u.mapIndex = mapIndex;
       }
