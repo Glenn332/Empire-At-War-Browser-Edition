@@ -84,6 +84,8 @@ export function turnedLeaves(geometry) {
   trianglesOf(index).forEach(([a, b, c], i) => both.set([a, c, b], index.length + i * 3));
   const turned = new THREE.BufferGeometry();
   for (const [name, attribute] of Object.entries(geometry.attributes)) turned.setAttribute(name, attribute);
+  // (they stay turned about, and do not follow the camera)
+  turned.deleteAttribute('bladeRoot');
   turned.setAttribute('position', new THREE.BufferAttribute(position, 3));
   turned.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
   turned.setIndex(new THREE.BufferAttribute(both, 1));

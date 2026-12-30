@@ -863,6 +863,9 @@ const HAZE = `
 const SHORE = `
   uniform vec2 shore;
   float shoreAlpha(float depth) { return clamp(shore.y + (1.0 - shore.y) * clamp(depth * shore.x, 0.0, 1.0), 0.0, 1.0); }`;
+// Water is drawn over the marks and shadows on the ground (0.8) and before leaves and grass (1), as in the original game:
+// it shows what is under it, so a crown drawn before it would be lost where water lies behind it.
+export const WATER_ORDER = 0.9;
 const SLIDE = `
   uniform float time;
   vec2 slide(vec4 r, float aside) { return vec2((vWorld.x * cos(r.y) + vWorld.y * sin(r.y)) / r.x + r.z * cos(r.w + aside) * time, vWorld.y * cos(r.y) / r.x + r.z * sin(r.w + aside) * time); }`;
@@ -1097,7 +1100,7 @@ function effectWater(w, geo, effect, ripple, time, images) {
   };
   slideAll();
   const mesh = new THREE.Mesh(geo, gameEffectMaterial(effect, params, 'NU2C'));
-  mesh.renderOrder = 1;
+  mesh.renderOrder = WATER_ORDER;
   mesh.userData.slide = slideAll;
   mesh.userData.values = params;
   return mesh;
@@ -1195,7 +1198,7 @@ export async function buildWater(t, surface = null) {
         ...more
       })
     );
-    m.renderOrder = 1 + group.children.length * 0.1;
+    m.renderOrder = WATER_ORDER + group.children.length * 0.01;
     group.add(m);
     return m;
   };

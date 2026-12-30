@@ -129,7 +129,20 @@ vec2 windPush(vec3 local, vec2 root) {
   float wave = 0.5 + 0.5 * sin(6.2831853 * fract(0.05 * (local.x + local.y) + (0.125 + 0.0875 * bend) * time));
   return wind / speed * windBend * (bend + (10.0 + 1.05 * bend) * wave);
 #endif
-}`;
+}
+#ifdef WIND_GRASS
+// A blade turns about its middle until it faces the camera. (a geometry whose blades stay as they are has no bladeRoot,
+// which then reads as 0, 0, 0, 1)
+attribute vec4 bladeRoot;
+vec3 turnBlade(vec3 local, mat3 toWorld) {
+  vec2 facing = (vec3(viewMatrix[0].z, viewMatrix[1].z, viewMatrix[2].z) * toWorld).xy;
+  float size = length(facing);
+  if (bladeRoot.w > 0.0 || size < 1e-5) return local;
+  facing /= size;
+  vec2 arm = local.xy - bladeRoot.xy;
+  return vec3(bladeRoot.x - arm.x * facing.y - arm.y * facing.x, bladeRoot.y - arm.y * facing.y + arm.x * facing.x, local.z);
+}
+#endif`;
 
 const VERT = `
 attribute vec3 tangent;
@@ -214,6 +227,8 @@ void main() {
   #else
   vShade = vec3(clamp(2.0 * facing + 0.1, 0.0, 1.0));
   #endif
+#elif defined(WIND_GRASS)
+  vec4 wp = mm * vec4(turnBlade(position, mat3(mm)), 1.0);
 #else
   vec4 wp = mm * vec4(position, 1.0);
 #endif
@@ -225,7 +240,12 @@ void main() {
   vObjPos = position;
 #endif
   mat3 nm = mat3(mm);
+#ifdef WIND_GRASS
+  // grass is lit as the ground it stands on
+  vNormal = nm[2];
+#else
   vNormal = nm * normal;
+#endif
   vTangent = nm * tangent;
   vBinormal = nm * binormal;
 #ifdef USE_VCOLOR
@@ -823,7 +843,7 @@ function makeMaterial(mat, format, teamColor, selfShadow = false) {
       colorization: { value: new THREE.Vector4(teamColor?.r ?? 1, teamColor?.g ?? 1, teamColor?.b ?? 1, 1) },
       emissive: { value: specGlow && !defines.SPECGLOW ? new THREE.Color(0, 0, 0) : c3(p.Emissive, 0) },
       diffuse: { value: diffuse },
-      specular: { value: c3(p.Specular, 1) },
+      specular: { value: c3(p.Specular, bends === 'WIND_GRASS' ? 0 : 1) },
       shininess: { value: p.Shininess ?? 32 },
       opacity: { value: 1 },
       tint: { value: new THREE.Vector4(1, 1, 1, 0) },
@@ -1290,13 +1310,17 @@ function buildGeometry(model, g) {
 
 // How far each vertex gives way to the wind: a tree more the higher it is, next to its size, and grass at the top of its
 // picture, with its foot held.
-function addWindBend(geometry, shader) {
+function addWindBend(geometry, shader, roots) {
   if (!BENDS_IN_WIND[shader] || geometry.attributes.windBend || !geometry.attributes.uv) return;
   const { position, uv } = geometry.attributes,
     radius = geometry.boundingSphere.radius || 1,
     bend = new Float32Array(position.count);
   for (let i = 0; i < bend.length; i++) bend[i] = shader === 'tree.fx' ? (position.getZ(i) / radius) ** 2 : 1 - uv.getY(i);
   geometry.setAttribute('windBend', new THREE.BufferAttribute(bend, 1));
+  if (!roots) return;
+  const bladeRoot = new Float32Array(position.count * 4);
+  for (let i = 0; i < position.count; i++) bladeRoot.set([roots[i * 3], roots[i * 3 + 1], roots[i * 3 + 2], -1], i * 4);
+  geometry.setAttribute('bladeRoot', new THREE.BufferAttribute(bladeRoot, 4));
 }
 
 const RIG_PARTS = {
@@ -1679,7 +1703,7 @@ export function buildModel(model, { teamColor = null, showHidden = false, alt = 
         }
         continue;
       }
-      addWindBend(geo, sub.material.shader);
+      addWindBend(geo, sub.material.shader, sub.geometry.vertices?.bladeRoot);
       const obj = new PartMesh(geo, makeMaterial(sub.material, sub.geometry.format, teamColor, selfShadow));
       if (obj.material.defines.SKINNED && sub.geometry.boneMap) {
         const skin = { mesh: obj, boneMap: sub.geometry.boneMap, mats: null };

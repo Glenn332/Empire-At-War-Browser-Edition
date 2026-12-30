@@ -5593,7 +5593,7 @@ export class LandGame {
         600
       );
       this.shadows.frustumCulled = false;
-      this.shadows.renderOrder = 1;
+      this.shadows.renderOrder = 0.8;
       scene.add(this.shadows);
       this.shadowM = new THREE.Matrix4();
       this.shadowQ = new THREE.Quaternion();

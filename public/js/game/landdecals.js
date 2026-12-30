@@ -112,7 +112,7 @@ export class DecalBatch {
     this.mesh = new THREE.InstancedMesh(geo, mat, MAX);
     this.mesh.count = 0;
     this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = 1;
+    this.mesh.renderOrder = 0.8;
     scene.add(this.mesh);
     this.marks = [];
     this.next = 0;

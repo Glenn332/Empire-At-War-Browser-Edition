@@ -132,6 +132,14 @@ fn windPush(local: vec3f, root: vec2f, windBend: f32) -> vec2f {
   if (speed <= 0.0) { return vec2f(0.0); }
   let wave = 0.5 + 0.5 * sin(6.2831853 * fract(0.05 * (local.x + local.y) + (0.125 + 0.0875 * bend) * D.time));
   return D.uvScrollRate / speed * windBend * (bend + (10.0 + 1.05 * bend) * wave);
+}
+fn turnBlade(local: vec3f, bladeRoot: vec4f, toWorld: mat3x3f) -> vec3f {
+  var facing = (vec3f(P.view[0].z, P.view[1].z, P.view[2].z) * toWorld).xy;
+  let size = length(facing);
+  if (bladeRoot.w >= 0.0 || size < 1e-5) { return local; }
+  facing /= size;
+  let arm = local.xy - bladeRoot.xy;
+  return vec3f(bladeRoot.x - arm.x * facing.y - arm.y * facing.x, bladeRoot.y - arm.y * facing.y + arm.x * facing.x, local.z);
 }`;
 
 function modelCode(D, instanced, depth, turned = false) {
@@ -177,6 +185,7 @@ struct VIn {
   @location(0) position: vec3f, @location(1) normal: vec3f, @location(2) uv: vec2f,
   @location(3) tangent: vec3f, @location(4) binormal: vec3f,
   ${windy ? '@location(8) windBend: f32,' : ''}
+  ${on('WIND_GRASS') ? '@location(9) bladeRoot: vec4f,' : ''}
   ${on('USE_VCOLOR') ? '@location(5) color: vec4f,' : ''}
   ${on('SKINNED') ? '@location(6) skinIndex: vec4f, @location(7) skinWeight: vec4f,' : ''}
   @builtin(instance_index) ii: u32,
@@ -218,13 +227,13 @@ struct VOut {
   let vn = normalize(mat3x3f(P.view[0].xyz, P.view[1].xyz, P.view[2].xyz) * (mat3x3f(mm[0].xyz, mm[1].xyz, mm[2].xyz) * i.normal));
   var facing = vn.z * vn.z; facing *= facing; facing *= facing;
   o.vShade = clamp(${on('USE_VCOLOR') ? 'i.color.rgb' : 'vec3f(1.0)'} * (2.0 * facing + 0.1), vec3f(0.0), vec3f(1.0));`
-      : 'var wp = mm * vec4f(i.position, 1.0);'
+      : `var wp = mm * vec4f(${on('WIND_GRASS') ? 'turnBlade(i.position, i.bladeRoot, mat3x3f(mm[0].xyz, mm[1].xyz, mm[2].xyz))' : 'i.position'}, 1.0);`
   }
   ${windy ? 'wp = vec4f(wp.xy + windPush(i.position, mm[3].xy, i.windBend), wp.zw);' : ''}
   o.vWorldPos = wp.xyz;
   ${on('DETAIL') ? 'o.vObjPos = i.position;' : ''}
   let nm = mat3x3f(mm[0].xyz, mm[1].xyz, mm[2].xyz);
-  o.vNormal = nm * i.normal;
+  o.vNormal = ${on('WIND_GRASS') ? 'nm[2]' : 'nm * i.normal'};
   o.vTangent = nm * i.tangent;
   o.vBinormal = nm * i.binormal;
   ${on('USE_VCOLOR') ? 'o.vColor = i.color;' : ''}
@@ -446,6 +455,7 @@ const model = {
     if (D.USE_VCOLOR) a.push(['color', 4, 5]);
     if (D.SKINNED) a.push(['skinIndex', 4, 6], ['skinWeight', 4, 7]);
     if (D.WIND_TREE || D.WIND_GRASS) a.push(['windBend', 1, 8]);
+    if (D.WIND_GRASS) a.push(['bladeRoot', 4, 9]);
     return { vertex: a, instance: [] };
   },
   storage: true,
