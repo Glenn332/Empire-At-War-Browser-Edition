@@ -1005,7 +1005,39 @@
             later:
           </p>
           <div data-snippet="battle-ground-weather"></div>
+          <p>
+            You can also make a land map just for such battles, with streets, caves, bridges and roofs to fly under. With
+            <code>Made="Yes"</code> it is taken as you made it, and nothing is moved or added. Your maps can have times of day as
+            well: a light for each in the map file, chosen by a setting of your mode like the weather, lamps that are bright only at
+            night, and traffic that flies along its streets:
+          </p>
+          <div data-snippet="made-ground"></div>
+          <p>Mark places on the map with types of your own, and your script finds them:</p>
+          <div data-snippet="made-ground-script"></div>
+          <p>
+            Computer pilots stay above what stands on the land. If they should also fly through a canyon, a tunnel or a street, draw the
+            line for them in a file of its own and name it with <code>&lt;Ground Map="..." Ways="My_Ways" /&gt;</code>:
+          </p>
+          <div data-snippet="ground-ways"></div>
+          <p>
+            They line up before they fly in, slow down for bends and leave a way that turns out to be blocked. Flying this low costs some
+            crashes, more of them in a narrow way. How often they use one is <code>&lt;Ways&gt;</code> in the levels of your computer
+            pilots.
+          </p>
           <p>In multiplayer everyone gets the same land and the same buildings. Players do not have to download anything.</p>
+          <h3>Clouds</h3>
+          <p>
+            <code>&lt;Clouds /&gt;</code> in the file of the maps puts clouds over the land that craft fly past and through. The row alone
+            is enough. Everything else is there to change them for a map or a weather. This file has fair clouds everywhere, fewer and
+            higher ones over one map, and a low torn cover when the setting <code>Weather</code> asks for rain:
+          </p>
+          <div data-snippet="battle-clouds"></div>
+          <p>
+            Clouds never take a mark off the screen. What a pilot cannot see behind one is hidden for the eye only. With
+            <code>Lock_Time</code>, <code>Missile_Cone</code> and <code>Missile_Looks</code> they also make it harder to lock on, and easier
+            to lose a missile in them. All players have the same clouds at the same time. A player who sets the shaders to the lowest
+            quality does not see them, but they count the same.
+          </p>
         </section>
 
         <section id="pilot-abilities">

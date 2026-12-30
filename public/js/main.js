@@ -394,8 +394,9 @@ class Game {
     progress('Loading map', 0);
     if (spaceShooter && this.setup.shooterNet?.role !== 'client' && !this.setup.ground) Object.assign(this.setup, await decideGround(this.setup));
     const { mapFile, ground } = this.setup;
-    let map = await loadMap(mapFile, { teams: teamFactions.length, instant: !!this.setup.instant, packed: this.setup.dynamicMap });
+    // (before the map is read, which can have some of them on it)
     useMadeTypes([...(this.setup.campaign?.galaxy?.madeTypes || []), ...(spaceShooter ? await typeCopiesOf(this.setup) : [])]);
+    let map = await loadMap(mapFile, { teams: teamFactions.length, instant: !!this.setup.instant, packed: this.setup.dynamicMap });
     if (spaceShooter && ground) map = await layGround(map, ground);
     ensureMissionPlayers(this.setup, map);
     startEnvironment(map, this.setup);

@@ -1,7 +1,8 @@
 // The weather a mode chooses for a battle over land: the <Weathers> of its file of Data/XML/Grounds. A setting of the mode
 // says which, chance or the host decides it before the battle, and every page has the same one. It falls and is heard as a
 // weather of the game (groundweather.js), covers the sky and dims the sun as far as its row says, and can make missiles,
-// guns on the ground and pilots see less far.
+// guns on the ground and pilots see less far. Its wind drives the clouds.
+import { chanceWay, readClouds } from './battleclouds.js';
 import { colorOf, numberIn, rowOf, words } from './effectrows.js';
 import { weatherAt } from './groundtimes.js';
 
@@ -10,9 +11,20 @@ const FARTHEST_SIGHT = 100000; // more than the length of any map
 const share = text => numberIn(text, 1, 0.05, 4);
 const between = (text, most, usual) => numberIn(text, usual, 0, most);
 
+// { strength, gusts, from } of a <Weather> with a wind, or null. from: null for one that chance decides.
+const windOf = attrs =>
+  attrs.Wind === undefined
+    ? null
+    : {
+        strength: between(attrs.Wind, 2, 0),
+        gusts: between(attrs.Gusts, 1, 0),
+        from: Number.isFinite(parseFloat(attrs.Wind_From)) ? parseFloat(attrs.Wind_From) : null
+      };
+
 // { setting, rows } of a <Weathers>, or null. A row: value, name, scenario, lands it can be on (none: all of them), missiles
 // and guns (the share of their reach that is left), sight (how far craft are seen, 0: as far as ever), and how it looks: sun
-// (the share of it that comes through), sky (the colour of its clouds and haze, or null) and haze (how much nearer it is).
+// (the share of it that comes through), sky (the colour of its clouds and haze, or null), haze (how much nearer it is), wind
+// and clouds (battleclouds.js).
 export function readWeathers(node) {
   const setting = (node?.attrs.Setting || '').trim();
   if (!setting) return null;
@@ -25,7 +37,9 @@ export function readWeathers(node) {
   };
 }
 
-function readWeather({ attrs }) {
+function readWeather(row) {
+  const { attrs } = row,
+    clouds = readClouds(row.child('Clouds'));
   return {
     value: parseFloat(attrs.Value),
     name: (attrs.Name || '').trim(),
@@ -36,7 +50,9 @@ function readWeather({ attrs }) {
     sight: between(attrs.Sight, FARTHEST_SIGHT, 0),
     sun: share(attrs.Sun),
     sky: colorOf(attrs.Sky),
-    haze: share(attrs.Haze)
+    haze: share(attrs.Haze),
+    wind: windOf(attrs),
+    ...(clouds && { clouds })
   };
 }
 
@@ -73,6 +89,25 @@ export function underWeather(environment, { sun, sky, haze }) {
   };
 }
 
+// The way it blows, as an angle: where chance sends it when the weather does not say.
+export const windWay = (wind, seed) => (wind?.from == null ? chanceWay(seed) : ((wind.from + 180) * Math.PI) / 180);
+
+const WIND_SPEED = 60; // units a second at a strength of 1
+
+// The wind at a time of the battle: where it blows, of length 1, how strong it is then, and how far it has blown. It swells up
+// to its strength and drops between its gusts, the same for all players: only the clock and the seed of the battle change it.
+export function windAt({ strength, gusts, from }, seed, time) {
+  const way = windWay({ from }, seed),
+    clock = time + (seed % 997),
+    swell = 0.5 + 0.28 * Math.sin(clock * 0.43) + 0.22 * Math.sin(clock * 1.13 + 2 * Math.sin(clock * 0.17));
+  return {
+    x: Math.cos(way),
+    y: Math.sin(way),
+    strength: strength * (1 - gusts * (1 - swell)),
+    blown: time * WIND_SPEED * strength * (1 - gusts / 2)
+  };
+}
+
 const of = world => world?.ground?.weather || null;
 
 export const missileReach = (world, reach) => reach * (of(world)?.missiles ?? 1);
@@ -84,12 +119,13 @@ export function isInWeather(craft, other, slack = 1) {
   return !!sight && !!other.isFighter && Math.hypot(craft.x - other.x, craft.y - other.y, (craft.z || 0) - (other.z || 0)) > sight * slack;
 }
 
-// What scripts are told of it: its name, and how strong it is now, from 0 to 1. Nothing without one.
+// What scripts are told of it: its name, how strong it is now, from 0 to 1, and its wind. Nothing without one.
 export function weatherState(world) {
   const weather = of(world);
   if (!weather) return undefined;
   return {
     Name: weather.name,
-    Level: weather.phases?.length ? weatherAt(weather.phases, world.time).level : 0
+    Level: weather.phases?.length ? weatherAt(weather.phases, world.time).level : 0,
+    Wind: weather.wind ? windAt(weather.wind, weather.seed, world.time).strength : 0
   };
 }

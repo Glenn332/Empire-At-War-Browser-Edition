@@ -21,6 +21,24 @@ assert.equal(levels.get('CALM').Turn, PILOT_VALUES.Turn[2], 'never past the most
 assert.equal(levels.get('CALM').Judgement, PILOT_VALUES.Judgement[0]);
 assert.deepEqual([levels.get('SHARPER').Reaction, levels.get('SHARPER').Missile_Dodge], [0.1, 1]);
 
+// a word, nothing, less than the least and more than the most, for every value
+{
+  const all = value => Object.keys(PILOT_VALUES).map(name => `<${name}>${value}</${name}>`).join(''),
+    wrong = readPilotLevels(`<Computer_Pilots>
+      <Level><Turn>1</Turn></Level>
+      <Level Name="Word" Like="Nobody">${all('much')}</Level>
+      <Level Name="Empty">${all('')}</Level>
+      <Level Name="Less">${all(-1e99)}</Level>
+      <Level Name="More">${all(1e99)}</Level>
+      <Level Name="Twice"><Turn>1</Turn></Level>
+      <Level Name="twice"><Turn>0.5</Turn></Level>
+    </Computer_Pilots>`);
+  assert.deepEqual([...wrong.keys()], ['WORD', 'EMPTY', 'LESS', 'MORE', 'TWICE'], 'a level without a name is left out');
+  for (const [name, [standard, least, most]] of Object.entries(PILOT_VALUES))
+    assert.deepEqual(['WORD', 'EMPTY', 'LESS', 'MORE'].map(level => wrong.get(level)[name]), [standard, standard, least, most], name);
+  assert.equal(wrong.get('TWICE').Turn, 0.5, 'the last of two counts');
+}
+
 // ---- a small battle ----
 const STEP = 1 / 30,
   SIDES = [{ id: 0, team: 'A' }, { id: 1, team: 'B' }];

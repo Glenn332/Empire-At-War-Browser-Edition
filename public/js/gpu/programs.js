@@ -1,6 +1,7 @@
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { env } from './env.js';
 import { DEPTHS_WGSL } from '../game/grounddepths.js';
+import { DETAILED_LAYER_WGSL } from '../game/grounddetail.js';
 import { MAX_TEXTURES } from '../d3d9/limits.js';
 
 export const PASS_WGSL = `
@@ -642,7 +643,7 @@ const d3d9Effect = {
 };
 
 // The same drawn on particles (particleEffect in d3d9/material.js): quads laid out in the vertex shader from the
-// values per particle our own particle batch has, and the systems' frames it reads for them.
+// values per particle the batches of particles.js have, and the systems' frames they read for them.
 const d3d9Particle = {
   ...d3d9Effect,
   name: 'd3d9Particle',
@@ -657,7 +658,28 @@ const d3d9Particle = {
 };
 
 const TERRAIN_SLOTS = 64;
-const terrainCode = () =>
+const TERRAIN_LAYER = `fn layer(slot: f32) -> vec3f {
+  let i = clamp(i32(slot + 0.5), 0, ${TERRAIN_SLOTS - 1});
+  let U = T.texU[i].xyz; let V = T.texV[i].xyz;
+  let at = vec2f(dot(U, vWorld), dot(V, vWorld));
+  let gx = vec2f(dot(U, dPx), dot(V, dPx)); let gy = vec2f(dot(U, dPy), dot(V, dPy));
+  var t = textureSampleGrad(mapT, mapS, at, i, gx, gy);
+  var b = textureSampleGrad(bumpT, bumpS, at, i, gx, gy).xyz * 2.0 - 1.0;
+  if (nearK > 0.0) {
+    let Y = vec3f(0.299, 0.587, 0.114);
+    let tf = textureSampleGrad(mapT, mapS, at * 7.0, i, gx * 7.0, gy * 7.0).rgb;
+    let avg = textureSampleLevel(mapT, mapS, at, i, 9.0).rgb;
+    t = vec4f(t.rgb * mix(1.0, clamp(dot(tf, Y) / max(dot(avg, Y), 0.04), 0.55, 1.6), nearK), t.a);
+    let bd = textureSampleGrad(bumpT, bumpS, at * 7.0, i, gx * 7.0, gy * 7.0).xyz * 2.0 - 1.0;
+    b = normalize(b + vec3f(bd.xy, 0.0) * nearK * 0.8);
+  }
+  let Tv = normalize(vec3f(U.xy, -dot(U.xy, n.xy) / n.z)); let Bv = normalize(vec3f(V.xy, -dot(V.xy, n.xy) / n.z));
+  let L = normalize(vec3f(dot(P.sunDir, Tv), dot(P.sunDir, Bv), dot(P.sunDir, n)));
+  let h = normalize(toEye + P.sunDir); let H = normalize(vec3f(dot(h, Tv), dot(h, Bv), dot(h, n)));
+  var shine = clamp(dot(b, H), 0.0, 1.0); shine *= shine; shine *= shine; shine *= shine; shine *= shine;
+  return t.rgb * (P.sunColor * clamp(dot(b, L), 0.0, 1.0) + soft) * T.matDiffuse[i].xyz + t.a * shine * 0.5 * P.sunColor * T.matSpecular[i].xyz;
+}`;
+const terrainCode = (isDetailed, finish = null) =>
   PASS_WGSL +
   `
 struct Draw { model: mat4x4f, modelView: mat4x4f }
@@ -698,27 +720,7 @@ var<private> dPy: vec3f;
 var<private> soft: vec3f;
 var<private> vWorld: vec3f;
 var<private> nearK: f32;
-fn layer(slot: f32) -> vec3f {
-  let i = clamp(i32(slot + 0.5), 0, ${TERRAIN_SLOTS - 1});
-  let U = T.texU[i].xyz; let V = T.texV[i].xyz;
-  let at = vec2f(dot(U, vWorld), dot(V, vWorld));
-  let gx = vec2f(dot(U, dPx), dot(V, dPx)); let gy = vec2f(dot(U, dPy), dot(V, dPy));
-  var t = textureSampleGrad(mapT, mapS, at, i, gx, gy);
-  var b = textureSampleGrad(bumpT, bumpS, at, i, gx, gy).xyz * 2.0 - 1.0;
-  if (nearK > 0.0) {
-    let Y = vec3f(0.299, 0.587, 0.114);
-    let tf = textureSampleGrad(mapT, mapS, at * 7.0, i, gx * 7.0, gy * 7.0).rgb;
-    let avg = textureSampleLevel(mapT, mapS, at, i, 9.0).rgb;
-    t = vec4f(t.rgb * mix(1.0, clamp(dot(tf, Y) / max(dot(avg, Y), 0.04), 0.55, 1.6), nearK), t.a);
-    let bd = textureSampleGrad(bumpT, bumpS, at * 7.0, i, gx * 7.0, gy * 7.0).xyz * 2.0 - 1.0;
-    b = normalize(b + vec3f(bd.xy, 0.0) * nearK * 0.8);
-  }
-  let Tv = normalize(vec3f(U.xy, -dot(U.xy, n.xy) / n.z)); let Bv = normalize(vec3f(V.xy, -dot(V.xy, n.xy) / n.z));
-  let L = normalize(vec3f(dot(P.sunDir, Tv), dot(P.sunDir, Bv), dot(P.sunDir, n)));
-  let h = normalize(toEye + P.sunDir); let H = normalize(vec3f(dot(h, Tv), dot(h, Bv), dot(h, n)));
-  var shine = clamp(dot(b, H), 0.0, 1.0); shine *= shine; shine *= shine; shine *= shine; shine *= shine;
-  return t.rgb * (P.sunColor * clamp(dot(b, L), 0.0, 1.0) + soft) * T.matDiffuse[i].xyz + t.a * shine * 0.5 * P.sunColor * T.matSpecular[i].xyz;
-}
+${isDetailed ? DETAILED_LAYER_WGSL : TERRAIN_LAYER}
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
   vWorld = v.vWorld;
   n = normalize(v.vNormal); toEye = normalize(P.cameraPosition - vWorld);
@@ -767,8 +769,8 @@ fn layer(slot: f32) -> vec3f {
 const terrain = {
   name: 'terrain',
   match: m => m.isShaderMaterial && !!m.uniforms && !!m.uniforms.texU && !!m.uniforms.bump && !!m.uniforms.cloudAt,
-  key: () => 'terrain',
-  code: terrainCode,
+  key: m => (m.uniforms.detailed ? 'terrain|detailed' : 'terrain'),
+  code: m => terrainCode(!!m.uniforms.detailed),
   attributes: () => ({
     vertex: [
       ['position', 3, 0],
@@ -808,6 +810,8 @@ const terrain = {
       f[4 * S + 2] = c.z;
       f[4 * S + 4] = num(U.side);
       f[4 * S + 5] = num(U.detail);
+      f[4 * S + 6] = U.detailed ? U.detailed.value.x : 0;
+      f[4 * S + 7] = U.detailed ? U.detailed.value.y : 0;
       const lights = (list, at, n, gate) => {
         let last = 0;
         for (let k = 0; k < n; k++) {

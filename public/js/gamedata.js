@@ -324,12 +324,14 @@ export const db = {
   addType(t) {
     const key = t.name.toUpperCase();
     this.types.set(key, t);
+    this.typesByCrc.set(crc32(key), t);
     this.made.add(key);
     for (const n of typeNames.keys()) if (n.trim().toUpperCase() === key) typeNames.delete(n);
   },
   removeType(name) {
     const key = name.toUpperCase();
     this.types.delete(key);
+    this.typesByCrc.delete(crc32(key));
     this.made.delete(key);
     for (const n of typeNames.keys()) if (n.trim().toUpperCase() === key) typeNames.delete(n);
   },

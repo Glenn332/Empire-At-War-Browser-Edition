@@ -25,8 +25,9 @@ export function daylightAround(environment, dimmest) {
 
 export function setGroundLight(environment, look) {
   lighting.fogTint.value.setRGB(...hazeColor(environment));
-  lighting.fogRange.value.set(...look.haze.map(far => far * (environment?.hazeShare ?? 1)));
-  setDepths(lighting, look.depths);
+  lighting.fogRange.value.set(...(environment?.haze || look.haze).map(far => far * (environment?.hazeShare ?? 1)));
+  setDepths(lighting, environment?.depths || look.depths);
+  lighting.lamps.value = environment?.lamps || null;
   if (!environment?.lights) return;
   setPlanetEnvironment(environment);
   const [sun, first, second] = environment.lights,

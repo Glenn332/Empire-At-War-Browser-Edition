@@ -52,7 +52,12 @@ export const lighting = {
   cloudAt: { value: new THREE.Vector3(0, 0, 0) },
   // the map's own lights as the original game hands them to its effects, when the colours above are our own look
   // rather than the map's (land): { lights: [{ direction, color, specular }] (sun, fill, fill), ambient }, or null
-  mapLights: { value: null }
+  mapLights: { value: null },
+  // how bright each group of lamps on a land map is, for effects that ask for them (MAP_LAMPS), or null
+  lamps: { value: null },
+  // the wind of a battle over land, for effects that ask for it (WIND_BEND_VECTOR): { x, y, strength,
+  // blown } (battleweather.js), or null
+  wind: { value: null }
 };
 export const boltLights = {
   boltAt: { value: Array.from({ length: 16 }, () => new THREE.Vector4()) },

@@ -4,6 +4,7 @@ import { loadDDS, loadTexture, textureFound } from '../dds.js';
 import { buildMips, dxt3To5, encodeDXT, halved, mipsFit } from '../ddsmips.js';
 import { gfx } from '../gfx.js';
 import { DEPTHS_GLSL } from './grounddepths.js';
+import { DETAILED_LAYER_GLSL } from './grounddetail.js';
 import { loadModEffect, loadGameEffect, alphaBlendedEffect, CHANGING_VALUES } from '../d3d9/material.js';
 
 export const CELL = 20;
@@ -19,7 +20,31 @@ const VERT = `
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }`;
 
-const FRAG = `
+// How one of its pictures is laid and lit. A battle flown over the land can have another one (grounddetail.js).
+const LAYER = `
+  vec3 layer(float slot) {
+    int i = int(slot + 0.5);
+    vec3 U = texU[i].xyz, V = texV[i].xyz;
+    vec3 at = vec3(dot(U, vWorld), dot(V, vWorld), slot);
+    vec2 gx = vec2(dot(U, dPx), dot(V, dPx)), gy = vec2(dot(U, dPy), dot(V, dPy));
+    vec4 t = textureGrad(map, at, gx, gy);
+    vec3 b = textureGrad(bump, at, gx, gy).xyz * 2.0 - 1.0;
+    if (nearK > 0.0) {
+      vec3 fine = vec3(at.xy * 7.0, slot);
+      vec3 tf = textureGrad(map, fine, gx * 7.0, gy * 7.0).rgb, avg = textureLod(map, at, 9.0).rgb;
+      const vec3 Y = vec3(0.299, 0.587, 0.114);
+      t.rgb *= mix(1.0, clamp(dot(tf, Y) / max(dot(avg, Y), 0.04), 0.55, 1.6), nearK);
+      vec3 bd = textureGrad(bump, fine, gx * 7.0, gy * 7.0).xyz * 2.0 - 1.0;
+      b = normalize(b + vec3(bd.xy, 0.0) * nearK * 0.8);
+    }
+    vec3 T = normalize(vec3(U.xy, -dot(U.xy, n.xy) / n.z)), B = normalize(vec3(V.xy, -dot(V.xy, n.xy) / n.z));
+    vec3 L = normalize(vec3(dot(sunDir, T), dot(sunDir, B), dot(sunDir, n)));
+    vec3 h = normalize(toEye + sunDir), H = normalize(vec3(dot(h, T), dot(h, B), dot(h, n)));
+    float shine = clamp(dot(b, H), 0.0, 1.0); shine *= shine; shine *= shine; shine *= shine; shine *= shine;
+    return t.rgb * (sunColor * clamp(dot(b, L), 0.0, 1.0) + soft) * matDiffuse[i] + t.a * shine * 0.5 * sunColor * matSpecular[i];
+  }`;
+
+const fragmentWith = layer => `
   precision highp sampler2DArray;
   uniform sampler2DArray map, bump;
   uniform vec4 texU[${SLOTS}], texV[${SLOTS}];
@@ -42,27 +67,7 @@ const FRAG = `
   out vec4 outColor;
   vec3 n, toEye, dPx, dPy, soft;
   float nearK;
-  vec3 layer(float slot) {
-    int i = int(slot + 0.5);
-    vec3 U = texU[i].xyz, V = texV[i].xyz;
-    vec3 at = vec3(dot(U, vWorld), dot(V, vWorld), slot);
-    vec2 gx = vec2(dot(U, dPx), dot(V, dPx)), gy = vec2(dot(U, dPy), dot(V, dPy));
-    vec4 t = textureGrad(map, at, gx, gy);
-    vec3 b = textureGrad(bump, at, gx, gy).xyz * 2.0 - 1.0;
-    if (nearK > 0.0) {
-      vec3 fine = vec3(at.xy * 7.0, slot);
-      vec3 tf = textureGrad(map, fine, gx * 7.0, gy * 7.0).rgb, avg = textureLod(map, at, 9.0).rgb;
-      const vec3 Y = vec3(0.299, 0.587, 0.114);
-      t.rgb *= mix(1.0, clamp(dot(tf, Y) / max(dot(avg, Y), 0.04), 0.55, 1.6), nearK);
-      vec3 bd = textureGrad(bump, fine, gx * 7.0, gy * 7.0).xyz * 2.0 - 1.0;
-      b = normalize(b + vec3(bd.xy, 0.0) * nearK * 0.8);
-    }
-    vec3 T = normalize(vec3(U.xy, -dot(U.xy, n.xy) / n.z)), B = normalize(vec3(V.xy, -dot(V.xy, n.xy) / n.z));
-    vec3 L = normalize(vec3(dot(sunDir, T), dot(sunDir, B), dot(sunDir, n)));
-    vec3 h = normalize(toEye + sunDir), H = normalize(vec3(dot(h, T), dot(h, B), dot(h, n)));
-    float shine = clamp(dot(b, H), 0.0, 1.0); shine *= shine; shine *= shine; shine *= shine; shine *= shine;
-    return t.rgb * (sunColor * clamp(dot(b, L), 0.0, 1.0) + soft) * matDiffuse[i] + t.a * shine * 0.5 * sunColor * matSpecular[i];
-  }
+${layer}
   void main() {
     n = normalize(vNormal); toEye = normalize(cameraPosition - vWorld);
     dPx = dFdx(vWorld); dPy = dFdy(vWorld);
@@ -669,7 +674,8 @@ function effectGround(t, normals, effect, fogEffect, used) {
 
 // The material a map's ground is drawn with, for the layers `used` (their places in t.layers; a corner's `layers` count
 // from 0 along that list). fog: the fog of war over ground `side` wide.
-export async function groundMaterial(t, used, fog, side) {
+// detail: a <Ground_Detail>, or null
+export async function groundMaterial(t, used, fog, side, detail = null) {
   const texU = [],
     texV = [],
     matDiffuse = [],
@@ -693,8 +699,9 @@ export async function groundMaterial(t, used, fog, side) {
   return new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
     vertexShader: VERT,
-    fragmentShader: FRAG,
+    fragmentShader: fragmentWith(detail ? DETAILED_LAYER_GLSL : LAYER),
     uniforms: {
+      ...(detail && { detailed: { value: new THREE.Vector2(detail.close, detail.contrast) } }),
       map: { value: tex },
       bump: { value: bump },
       texU: { value: texU },

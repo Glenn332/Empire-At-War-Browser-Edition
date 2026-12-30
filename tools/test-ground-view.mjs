@@ -49,6 +49,11 @@ assert.deepEqual(readGroundLook(parseXML('<Ground_Look Haze="9000, 700"/>').chil
 assert.equal(plain.air, null);
 assert.deepEqual(readGroundLook(parseXML('<Ground_Look><Air Haze="0.5" Streaks="90"/></Ground_Look>').child('Ground_Look')).air, { haze: 0.5, streaks: 4 });
 
+// ---- ground made to be flown over low ----
+const detailOf = text => readGroundLook(parseXML(`<Ground_Look>${text}</Ground_Look>`).child('Ground_Look')).detail;
+assert.equal(plain.detail, null);
+assert.deepEqual([detailOf('<Ground_Detail />'), detailOf('<Ground_Detail Close="9" Contrast="0.1" />')], [{ close: 1, contrast: 1.2 }, { close: 2, contrast: 1 }]);
+
 // ---- haze and shade by height ----
 {
   const depthsOf = text => readGroundLook(parseXML(`<Ground_Look>${text}</Ground_Look>`).child('Ground_Look')).depths,

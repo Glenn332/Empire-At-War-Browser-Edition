@@ -51,8 +51,9 @@ import { boltSpeed } from './boltspeeds.js';
 import { crashOnGround, groundRules, meetGround, speedAfter, wayAfter } from './groundhits.js';
 import { setHit } from './craftfit.js';
 import { pilotName } from './abilitytext.js';
-import { Crews } from './crews.js';
+import { lockTimes } from './battleclouds.js';
 import { isInWeather, missileReach } from './battleweather.js';
+import { Crews } from './crews.js';
 import { ownLine, ownText } from '../ownlabels.js';
 
 const DEG = Math.PI / 180;
@@ -4616,7 +4617,7 @@ export class SpaceShooter extends CraftCommander {
       ok = cos > Math.cos(LOCK.cone) && d < missileReach(this.world, g.range * LOCK.reach);
     if (ok) {
       const was = this.lockT;
-      this.lockT = Math.min(LOCK.time, this.lockT + dt);
+      this.lockT = Math.min(LOCK.time, this.lockT + dt / lockTimes(this.world, u, T));
       if (!this.locked && this.lockT >= LOCK.time) {
         this.locked = true;
         this.tone('locked');

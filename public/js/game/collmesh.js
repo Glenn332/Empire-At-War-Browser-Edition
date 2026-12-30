@@ -25,13 +25,14 @@ export function collisionOf(model) {
 
 // Meshes that are drawn as light or shade, or only for a moment.
 const UNSOLID = /shadow|_shd_|girder|(^|[\s_-])(lights?|blast|stealth|flash)($|[\s_\-\d])/i;
-const drawnCaches = [];
-// A model that stands on the ground, solid as it is drawn. state: which of its damaged states, 0 for the whole one.
-export function drawnSolidOf(model, state = 0) {
-  return meshSet(model, (drawnCaches[state] ||= new WeakMap()), mesh => {
+const drawnCaches = {};
+// A model that stands on the ground, solid as it is drawn. state: which of its damaged states, 0 for the whole one. without:
+// words in capitals; the parts of the model with one of them in their name are not solid.
+export function drawnSolidOf(model, state = 0, without = []) {
+  return meshSet(model, (drawnCaches[[state, ...without].join(' ')] ||= new WeakMap()), mesh => {
     const name = mesh.name || '',
       ofState = /_ALT(\d+)/i.exec(name);
-    return !mesh.hidden && !UNSOLID.test(name) && (!ofState || +ofState[1] === state);
+    return !mesh.hidden && !UNSOLID.test(name) && !without.some(word => name.toUpperCase().includes(word)) && (!ofState || +ofState[1] === state);
   });
 }
 

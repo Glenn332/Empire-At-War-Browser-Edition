@@ -13,6 +13,7 @@ import { PilotMissiles } from './pilotmissiles.js';
 import { ShipRun } from './pilotruns.js';
 import { PilotSectors } from './pilotsectors.js';
 import { PilotSkills } from './pilotskills.js';
+import { PilotWays } from './pilotways.js';
 import { isMissileGun } from './sim.js';
 import { simRandom } from './simrandom.js';
 
@@ -79,6 +80,7 @@ class Pilot {
     this.odds = { friends: 0, enemies: 0, sheltered: false };
     this.evasion = new Evasion();
     this.cover = null; // what it thinks of the land under it (pilotcover.js)
+    this.ride = null; // the way of the land it is on (pilotways.js)
     this.since = crew.world.time;
   }
 
@@ -135,8 +137,9 @@ export class CombatPilots {
     this.sectors = new PilotSectors(this);
     this.skills = this.world.pilotAbilities ? new PilotSkills(this) : null;
     // low: how near the ground and what stands on it the craft may fly, 0 to stay clear of all of it
-    this.order = { x: 0, y: 0, z: 0, v: 0, k: 1, fire: null, low: 0 };
+    this.order = { x: 0, y: 0, z: 0, v: 0, k: 1, fire: null, low: 0, isOnWay: false };
     this.cover = null; // from the first look at a battle over land
+    this.ways = null; // the same, where the land has ways
   }
 
   // The level the script chose for the craft of a player; those of a player without one fly as they always do.
@@ -218,13 +221,15 @@ export class CombatPilots {
       this.skills?.consider(pilot);
     }
     const order = this.asChosen(pilot, this.decide(pilot, seconds));
-    if (order && this.world.ground) this.overLand().guide(pilot, order);
+    if (order && this.world.ground) this.guideOverLand(pilot, order);
     return order;
   }
 
-  overLand() {
-    const { world } = this;
-    return (this.cover ||= new PilotCover(world, (world.groundFlight ||= new GroundFlight(world))));
+  guideOverLand(pilot, order) {
+    const { world } = this,
+      flight = (world.groundFlight ||= new GroundFlight(world));
+    (this.cover ||= new PilotCover(world, flight)).guide(pilot, order);
+    if (world.ground.ways) (this.ways ||= new PilotWays(world, flight)).guide(pilot, order);
   }
 
   // A passive craft circles its place while nobody is behind it; any other flies as it decided, at the pace it was given.

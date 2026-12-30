@@ -4,8 +4,9 @@
 //
 //   list    all that is drawn: { type, model, x, y, z, heading, tilt, scale, isSolid, isFar, matrix, ... }. heading in
 //           radians; tilt: [about y, about x] in degrees; matrix: 16 numbers, column by column, all of its place, turn and
-//           size. isFar: only seen from afar, past the edges of the battle
+//           size. isFar: only seen from afar, past the edges of the battle. isKept: of a made map, never moved
 import { drawnSolidOf, facingOf, meshHit } from './collmesh.js';
+import { madePlaces, madeShape } from './groundmade.js';
 import { clamp, noise } from './groundshape.js';
 import { fitOf, footOf, placeMatrix, slopeUnder } from './groundseat.js';
 import { landModelName } from './landmodels.js';
@@ -39,17 +40,17 @@ const grows = name => PLANT.test(name) || ROCK.test(name);
 const isFilled = name => PLANT.test(name) || (ROCK.test(name) && !LARGE_ROCK.test(name));
 const steepestFor = name => (isTree(name) ? 0.8 : 0.5);
 
-// Whether a map's object is scenery with a model of its own.
-export function isScenery(type) {
+// Whether a map's object is scenery with a model of its own. isMade: a map made for such a battle has nothing to leave out.
+export function isScenery(type, isMade = false) {
   if (!type || !/^(W_)?Prop/i.test(type.tag) || /Story/i.test(type.tag) || !type.has('Land_Model_Name')) return false;
-  return !type.behaviors().has('MARKER') && !type.bool('Is_Marker') && !NO_THING.test(type.name);
+  return !type.behaviors().has('MARKER') && !type.bool('Is_Marker') && (isMade || !NO_THING.test(type.name));
 }
 
 // What a city has on its map and along its walls beyond it: types the game does not have are left out.
 const wallTypes = city => [city?.wall, ...(city?.onWalls || [])].map(name => name && db.type(name)).filter(type => type?.has('Land_Model_Name'));
 
-// The model files of all that stands on a map, to load before the ground is made. city: how a city goes on, if it is one.
-export const sceneryModels = (map, city = null) => new Set([...map.objects.map(object => object.type).filter(isScenery), ...wallTypes(city)].map(type => landModelName(type, map)).filter(Boolean));
+// The model files of all that stands on a map, to load before the ground is made. numbers: those of the ground (groundfiles.js).
+export const sceneryModels = (map, { city = null, isMade = false } = {}) => new Set([...map.objects.map(object => object.type).filter(type => isScenery(type, isMade)), ...wallTypes(city)].map(type => landModelName(type, map)).filter(Boolean));
 
 // A sheet of moving water is a piece of a brook, which the wider ground would leave lying about.
 const isWaterSheet = data => !!data?.meshes?.length && data.meshes.every(mesh => mesh.subs?.length && mesh.subs.every(sub => /scroll/i.test(sub.material?.shader || '')));
@@ -69,8 +70,12 @@ export class GroundThings {
 
   standAll() {
     const { ground } = this,
-      objects = this.sceneryOf(ground.map),
-      places = ground.city ? this.cityOf(objects) : [...this.copiesOf(objects), ...this.sownOf(objects)],
+      objects = this.sceneryOf(ground.map);
+    if (ground.numbers.isMade) {
+      for (const place of madePlaces(ground, objects)) this.stand(place);
+      return;
+    }
+    const places = ground.city ? this.cityOf(objects) : [...this.copiesOf(objects), ...this.sownOf(objects)],
       kept = this.thinned(places);
     if (!ground.city) for (const place of kept) this.levelFor(place);
     for (const place of kept) {
@@ -81,15 +86,16 @@ export class GroundThings {
 
   // The map's own scenery: { object, type, name, model, shape, grows }.
   sceneryOf(map) {
-    const found = [];
+    const found = [],
+      { isMade, notSolid, keepsBuildings } = this.ground.numbers;
     for (const object of map.objects) {
       const { type } = object;
-      if (!isScenery(type)) continue;
+      if (!isScenery(type, isMade)) continue;
       const model = landModelName(type, map),
         data = this.modelOf(model),
         name = type.name + ' ' + model;
-      if (!data || isWaterSheet(data) || (!this.ground.numbers.keepsBuildings && !grows(name))) continue;
-      found.push({ object, type, name, model, shape: drawnSolidOf(data), grows: grows(name), scale: type.num('Scale_Factor', 1) * (object.scale || 1) });
+      if (!data || (!isMade && (isWaterSheet(data) || (!keepsBuildings && !grows(name))))) continue;
+      found.push({ object, type, name, model, shape: isMade ? madeShape(data, name, notSolid) : drawnSolidOf(data), grows: grows(name), scale: type.num('Scale_Factor', 1) * (object.scale || 1) });
     }
     return found;
   }
@@ -409,6 +415,7 @@ export class GroundThings {
       scale: place.scale,
       isSolid: false,
       isFar: place.isFar,
+      isKept: !!place.isKept,
       ...placeMatrix(place),
       shape,
       unit: null,
@@ -420,7 +427,7 @@ export class GroundThings {
     };
     this.measure(thing);
     this.list.push(thing);
-    thing.isSolid = !!shape && !place.isFar && !SOFT.test(place.name) && thing.top - thing.floor >= LEAST_TALL;
+    thing.isSolid = !!shape && !place.isFar && !SOFT.test(place.name) && (place.isKept || thing.top - thing.floor >= LEAST_TALL);
     if (thing.isSolid) this.makeSolid(thing);
   }
 
@@ -515,7 +522,7 @@ export class GroundThings {
   settle({ x, y, radius, isKept }) {
     this.list = this.list.filter(thing => {
       const away = Math.hypot(thing.x - x, thing.y - y);
-      if (away > radius * 2 || thing.isFar) return true;
+      if (away > radius * 2 || thing.isFar || thing.isKept) return true;
       if (isKept && away < radius + BORDER) {
         this.takeAway(thing);
         return false;
@@ -603,7 +610,7 @@ function passesBy(thing, x0, y0, z0, dx, dy, dz) {
 }
 
 // The line in the thing's own space, against its model.
-function hitThing({ inverse, shape }, x0, y0, z0, x1, y1, z1, outNormal) {
+export function hitThing({ inverse, shape }, x0, y0, z0, x1, y1, z1, outNormal) {
   const fromX = inverse[0] * x0 + inverse[4] * y0 + inverse[8] * z0 + inverse[12],
     fromY = inverse[1] * x0 + inverse[5] * y0 + inverse[9] * z0 + inverse[13],
     fromZ = inverse[2] * x0 + inverse[6] * y0 + inverse[10] * z0 + inverse[14],

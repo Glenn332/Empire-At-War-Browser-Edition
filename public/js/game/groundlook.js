@@ -5,6 +5,7 @@
 //     <Low_Flight Over="Dust" Event="..." Volume="0.75" />    a sound of flying low over: Dust, Snow, Water
 //     <Air Haze="1" Streaks="1" />                         haze and streaks that a pilot flies through (groundair.js)
 //     <Depths From="0" To="-600" Haze="0.05 0.14 0.16" />  another haze and shade further down (grounddepths.js)
+//     <Ground_Detail Close="1" Contrast="1.2" />         ground made to be flown over low (grounddetail.js)
 //     <Shield Unit="..." Color="0, 0.62, 1" />                the building whose shield a dome looks like
 //   </Ground_Look>
 //
@@ -14,6 +15,7 @@ import { fetchText } from '../vfs.js';
 import { parseXML } from '../xml.js';
 import { colorOf, file, hazeOf, isYes, number, words } from './effectrows.js';
 import { readDepths } from './grounddepths.js';
+import { readGroundDetail } from './grounddetail.js';
 
 export const LOW_FLIGHT_OVER = ['Dust', 'Snow', 'Water'];
 const MOST_AIR = 4; // times the usual thickness
@@ -26,6 +28,7 @@ const PLAIN = {
   lowFlight: {},
   air: null,
   depths: null,
+  detail: null,
   shieldUnit: '',
   shieldColor: [0, 0.62, 1]
 };
@@ -44,6 +47,7 @@ export function readGroundLook(node) {
   const air = node.child('Air');
   if (air) look.air = { haze: Math.min(MOST_AIR, number(air, 'Haze', 1)), streaks: Math.min(MOST_AIR, number(air, 'Streaks', 1)) };
   look.depths = readDepths(node.child('Depths'));
+  look.detail = readGroundDetail(node.child('Ground_Detail'));
   const shield = node.child('Shield');
   if (shield) {
     look.shieldUnit = file(shield, 'Unit');

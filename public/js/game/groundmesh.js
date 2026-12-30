@@ -153,6 +153,14 @@ export class GroundMesh {
     return true;
   }
 
+  // Puts the shadows of other clouds on it than the map's (groundclouds.js): their picture, so many units wide, and how far
+  // it has moved.
+  shadeWith(clouds, x, y, wide) {
+    this.material.uniforms.clouds.value = lighting.cloudMap.value = clouds;
+    this.material.uniforms.cloudAt.value.set(x, y, wide);
+    lighting.cloudAt.value.set(x, y, wide);
+  }
+
   // Moves the shadows of the clouds.
   step(seconds) {
     const place = this.material.uniforms.cloudAt.value;

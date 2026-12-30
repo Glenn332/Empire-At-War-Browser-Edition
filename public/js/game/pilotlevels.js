@@ -73,7 +73,8 @@ export const PILOT_VALUES = {
   Chase_Time: [4, 0, 60],
   // over land: how near the ground and what stands on it it flies when it goes low, and how often it looks for cover there
   Ground_Room: [45, 5, 500],
-  Cover: [0, 0, 1]
+  Cover: [0, 0, 1],
+  Ways: [0.5, 0, 1] // the chance that it takes a way of the land (groundways.js) when one helps
 };
 
 const within = (value, [standard, least, most]) => (Number.isFinite(value) ? Math.min(most, Math.max(least, value)) : standard);

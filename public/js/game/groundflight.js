@@ -33,8 +33,8 @@ export class GroundFlight {
   }
 
   // Where a craft flies that wants to go to a place. room: how near the ground and what stands on it may be for one that
-  // wants to be low, 0 for all others
-  guide(craft, x, y, z, room = 0) {
+  // wants to be low, 0 for all others. isOnWay: it follows a way of the land (pilotways.js), which is free as it is
+  guide(craft, x, y, z, room = 0, isOnWay = false) {
     const { ground } = this.world,
       { way } = this,
       here = ground.clearHeightAt(craft.x, craft.y),
@@ -42,6 +42,11 @@ export class GroundFlight {
     way.x = x;
     way.y = y;
     way.z = Math.min(z, ground.ceiling);
+    if (isOnWay) {
+      way.canLoop = false;
+      way.least = NaN;
+      return way;
+    }
     way.canLoop = height - here > (2 * craft.speed) / Math.max(0.2, this.world.flight(craft).lift || 0) + PULL_OUT;
     const isAround = this.goRound(craft, way);
     if (room > 0 && !isAround && height < here + room && this.isWayOpen(craft, way, room)) {

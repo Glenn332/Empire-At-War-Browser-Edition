@@ -1,7 +1,7 @@
 // The weather a mode chooses for its battles over land (<Weathers>, battleweather.js): what the file says, which one a
 // setting and the kind of land give, how far missiles, guns and pilots reach in it, and what scripts are told.
 import assert from 'node:assert/strict';
-import { gunReach, isInWeather, missileReach, underWeather, weatherOn, weathersFor, weatherState } from '../public/js/game/battleweather.js';
+import { gunReach, isInWeather, missileReach, underWeather, weatherOn, weathersFor, weatherState, windAt } from '../public/js/game/battleweather.js';
 import { readGroundFile } from '../public/js/game/groundfiles.js';
 import { canFight } from '../public/js/game/pilotsenses.js';
 
@@ -60,6 +60,43 @@ assert.deepEqual(
   [1, 0.5, 0]
 );
 assert.equal(weatherState(wet).Name, 'Rain');
+
+// ---- its wind ----
+const blown = attrs => read(`<Weathers Setting="Sky"><Weather Value="1" Name="A" ${attrs} /></Weathers>`).rows[0].wind;
+assert.equal(blown('Gusts="1"'), null, 'no wind without a strength');
+for (const wrong of ['', 'word', '-7', '1e9', '1e400', 'NaN', '-1e300'])
+  for (const attrs of [
+    `Wind="${wrong}"`,
+    `Wind="1" Gusts="${wrong}"`,
+    `Wind="1" Wind_From="${wrong}"`,
+    `Wind="${wrong}" Gusts="${wrong}" Wind_From="${wrong}"`
+  ])
+    for (const seed of [0, 7, 4294967295])
+      for (const time of [0, 100000]) {
+        const { x, y, strength, blown: way } = windAt(blown(attrs), seed, time);
+        assert.ok(Math.abs(Math.hypot(x, y) - 1) < 1e-9 && strength >= 0 && strength <= 2 && Number.isFinite(way), attrs);
+      }
+assert.deepEqual(
+  [blown('Wind="9"'), blown('Wind="0.5" Gusts="0.4" Wind_From="90"')],
+  [
+    { strength: 2, gusts: 0, from: null },
+    { strength: 0.5, gusts: 0.4, from: 90 }
+  ]
+);
+const steady = windAt(blown('Wind="0.5" Wind_From="90"'), 7, 30),
+  gusts = Array.from({ length: 600 }, (_, time) => windAt(blown('Wind="0.8" Gusts="0.5"'), 5000, time).strength);
+assert.deepEqual(
+  [Math.round(steady.x) + 0, steady.y, steady.strength, steady.blown],
+  [0, -1, 0.5, 900],
+  'it blows away from where it comes from'
+);
+assert.ok(
+  Math.min(...gusts) < 0.45 && Math.min(...gusts) >= 0.4 && Math.max(...gusts) > 0.75 && Math.max(...gusts) <= 0.8,
+  'it drops between its gusts'
+);
+assert.notEqual(windAt(blown('Wind="1"'), 5, 0).x, windAt(blown('Wind="1"'), 96, 0).x, 'chance gives it a way');
+assert.equal(weatherState({ ground: { weather: { name: 'A', wind: blown('Wind="0.5"'), seed: 1 } }, time: 9 }).Wind, 0.5);
+
 
 // ---- the light under it ----
 const light = value => ({ color: [value, value, value], specular: [1, 1, 1], dir: [0, 0, 1] }),

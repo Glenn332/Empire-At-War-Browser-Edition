@@ -270,6 +270,10 @@ export const TAGS = [
     intro: 'The file that `<Battle_Ground>` names: the land maps a battle in space can be flown over, and how large they become. The numbers in `<Grounds>` count for all maps, those in a `<Ground>` for that one.',
     rows: [
       ['<Ground Map Name Offered>', 'A land map, such as `_MP_LAND_GEONOSIS`. Maps the game does not have are left out. `Name` is for you. With `Offered="No"` it is only there for a battle that names the map itself.'],
+      ['Made="Yes"', 'For a land map made for such a battle: its land and all props on it are taken just as the map file has them, also those that hang in the air, such as roofs, bridges and rock over a cave. Nothing is spread out, smoothed, moved, added or left out, and past the edge the last heights of the map go on. The battle is as large as the play area of the map, or as `Half` says. Craft and shots hit the props by their own shape. `Spread`, `Height`, `Steepest`, `Mountains`, `More_Plants`, `Most_Things`, `Buildings` and `<City>` do nothing here. Props can be types from `<Type_Copies>`, so the map needs no `GameObjectFiles.xml` of its own.'],
+      ['Floor="0"', 'The height in the map file that becomes height 0 of the battle, where battles in space are fought too. Without it this is the middling height of the land.'],
+      ['Drawn="No"', 'With `Made`: the land itself is not drawn, only met by craft and shots. For a map whose ground is made of props with a shader of their own, which lie just over the land. It is drawn when this is left out.'],
+      ['Not_Solid="My_Lamp Leaves"', 'With `Made`: parts of names, with spaces between them. Craft and shots go through props with one of them in the name of their type or model, and through parts of a model with one in theirs. Grass, bushes and lights are never solid.'],
       ['Not_With="A_TYPE"', 'Types that only some mods have. In a game with one of them there are no battles over land.'],
       ['Spread="2"', 'How many times larger than the map the land is.'],
       ['Height="2"', 'How many times higher its hills are.'],
@@ -299,6 +303,30 @@ export const TAGS = [
     ]
   },
   {
+    name: 'Ways',
+    intro:
+      'The ways computer pilots know through a land map: along a tunnel, under a street or between trees. Without them they stay above everything. The file goes in `Data/XML/Grounds/Ways`, and the `<Ground>` of the map names it.',
+    rows: [
+      ['<Ground Ways="My_Ways">', 'The file with the ways of this map, without `.xml`.'],
+      [
+        '<Way Name>',
+        'One way. `Name` is for you. Pilots fly along it in both directions, to get away from someone behind them or after an enemy who is in it. Where the end of a way lies in another, they can fly on into that one.'
+      ],
+      [
+        '<Point>-1200, 300, 90</Point>',
+        'The line in the middle of the way, from two points on: x, y and the height to fly at. They are places of the battle, as your scripts have them: 0, 0 is the middle of the map, and heights count from its middling ground or from `Floor`. Pilots fly in at the first or the last, so let these lie a little outside, where a craft has room to line up and nothing is over it.'
+      ],
+      ['Width="100"', 'How wide the free room round the line is.'],
+      ['Height="80"', 'How far above and below the line there is room.'],
+      ['Round="200"', 'The radius of the bends at the corners. Without it the corners are sharp. Pilots slow down for tight ones.'],
+      [
+        'Covered="Yes"',
+        'Something is over it, so pilots only fly out at its ends. Without it they also climb out along the way when nobody is after them any more.'
+      ],
+      ['Follow="Yes"', 'Pilots only fly into it after an enemy.']
+    ]
+  },
+  {
     name: 'Weathers',
     intro:
       'Weather your mode chooses for a battle over land, in the file that `<Battle_Ground>` names. Each `<Weather>` stands for one value of a setting. `Value` and `Name` are enough for clear weather, and `Scenario` for one that falls. See Battles over land.',
@@ -323,6 +351,15 @@ export const TAGS = [
         'How far off pilots see other craft, for people and computer pilots of both sides. A craft farther away has no mark and cannot be a target. When left out, or at 0, they see as far as ever.'
       ],
       [
+        'Wind="0.6"',
+        'How strong the wind of this weather is: 0 for still air, 1 for a storm, 2 at most. A compiled shader (`.fxo`) of your models gets it as a `float4` with the semantic `WIND_BEND_VECTOR`, as the headers of the game name it: where it blows as x and y, in z how far it has blown so far, and how strong it is now. So your trees and flags can bend alike on every computer, and with `dot(place.xy, wind.xy) - wind.z` gusts can run over them. The shaders of the game do not use it.'
+      ],
+      ['Gusts="0.5"', 'With `Wind`: how far it drops between its gusts. 0, when left out, for a steady wind, 1 for one that nearly stops.'],
+      [
+        'Wind_From="240"',
+        'With `Wind`: where it comes from, in degrees as in the map editor: 0 is the right edge of the map, 90 the top and 180 the left. When left out chance decides for each battle. The clouds go the same way.'
+      ],
+      [
         'Sky="0.4 0.45 0.5"',
         'The colour of the clouds of this weather, as red, green and blue from 0 to 1. They cover the sky and hide the sun, and the haze has their colour. At night they are darker. Without it the map keeps its own sky.'
       ],
@@ -334,6 +371,58 @@ export const TAGS = [
         'Haze="0.4"',
         'How far off the haze of `<Ground_Look>` is in it: 0.4 brings it to less than half the distance. From 0.05 to 4, and 1 when left out.'
       ]
+    ]
+  },
+  {
+    name: 'Times',
+    intro:
+      'Times of day for a battle over land, in the file that `<Battle_Ground>` names. `<Times>` and `<Lamps>` go in `<Grounds>` and count for all its maps, a `<Light>` goes in a `<Ground>`. `<Light Time="Night" />` is enough for a map file with a light of that name. See Battles over land.',
+    rows: [
+      [
+        '<Times Setting="Time_Of_Day">',
+        'The time of day your mode chooses, by one of your settings, like the weather: `<Setting Name="Time_Of_Day" Label="Time of day" Type="Choice" Choices="Random, Day, Night" Random="2 3" />`. On a map that lacks the time, chance takes one it has. The weather is laid over its light.'
+      ],
+      ['<Time Value="3" Name="Night">', 'The time of day for this value of the setting. `<Light>` and your scripts use the name.'],
+      [
+        '<Lamps Names="Windows Signs">',
+        'Up to 16 groups of lamps on your maps, with names of your own. A compiled shader (`.fxo`) of your models gets their brightness as sixteen numbers in this order, in a constant `float4 lamps[4]` with the semantic `MAP_LAMPS`, and draws each lamp as bright as its group.'
+      ],
+      [
+        '<Light Time="Night">',
+        'In a `<Ground>`: the map has this time of day from `<Times>`. A map without any `<Light>` keeps its own light.'
+      ],
+      [
+        'Environment="Night"',
+        'The light of the map file it has then, by its name in the map editor. Without it that is the one with the name of the time.'
+      ],
+      ['Haze="1500 9000"', 'From where to where what is far off fades then, in place of the `Haze` of `<Ground_Look>`.'],
+      [
+        'Lamps="Windows:0.5 Signs:1"',
+        'How bright each group of `<Lamps>` is then, from 0 to 4. A group that is not named keeps the brightness 1.'
+      ],
+      [
+        '<Depths From="0" To="-600">',
+        'In a `<Light>`: the haze and shade further down at this time, in place of the `<Depths>` of `<Ground_Look>`, with the same attributes.'
+      ]
+    ]
+  },
+  {
+    name: 'Lane',
+    intro:
+      'Traffic over the land: things that fly along a line, one behind the other and one way. A `<Lane>` goes in a `<Ground>` of the file that `<Battle_Ground>` names, for a map of the game as for one of your own, and needs only `Models` and two points.',
+    rows: [
+      [
+        '<Lane Models="My_Speeder">',
+        'In a `<Ground>`: what flies there. `Models` are their files without `.alo`, in the folder `Data/Art/Models`; each thing gets one of them by chance. The front of a model looks along -y, as with ships. Craft and shots hit them, and everyone sees each at the same place.'
+      ],
+      [
+        '<Point>-9000, -620, -130</Point>',
+        'In a `<Lane>`: a corner of its line, as x, y and height in the battle, which has its middle at 0, 0. Heights count from the middling ground of the map or from `Floor`, as for `<Ways>`, so keep it above the hills on its way. It needs two or more. Things come in at the first and are gone at the last, so put both out of sight, or make them the same place for a round trip. Two of the points have to be different.'
+      ],
+      ['Speed="74"', 'How fast they fly, in units a second, from 1 to 1000. 70 when left out.'],
+      ['Gap="90"', 'How far one is behind the other on average, from 10 to 5000. They fly in loose groups. 100 when left out.'],
+      ['Round="260"', 'The radius of the bends at the corners. Without it the corners are sharp.'],
+      ['Solid="No"', 'Craft and shots go through them. They hit them when it is left out.']
     ]
   },
   {
@@ -352,7 +441,55 @@ export const TAGS = [
         'Shade="0.1 0.22 0.25"',
         'In `<Depths>`: the light down there where the sun does not reach. The sun, lamps and shots shine as before.'
       ],
+      [
+        '<Ground_Detail Close="1" Contrast="1.2">',
+        'The land is drawn for pilots who fly low: its pictures do not show how they repeat, lie on cliffs from the side instead of running down them, and stay sharp close by. `Close` is how strong the finest detail is, from 0 to 2. `Contrast` is how far light and shade differ, from 1, as on the map, to 2. The numbers are those you get without them. It costs more to draw. Without the row the land looks as in a land battle.'
+      ],
       ['<Shield Unit Color>', 'The shield over a place on the ground. `Unit` is the building whose shield it looks like, without it one of the same faction. `Color` is three numbers from 0 to 1 that are mixed into its own.']
+    ]
+  },
+  {
+    name: 'Clouds',
+    intro:
+      'Clouds over the land that craft fly past and through, with shadows on the ground. `<Clouds />` alone gives a good sky: how much of it they cover follows the kind of land, and no two battles have the same. In `<Grounds>` the row counts for all maps, in a `<Ground>` for that map, and in a `<Weather>` for that weather. A weather with a `Sky` has only those of its own row. Without a row there are no clouds.',
+    rows: [
+      [
+        'Kind="Heaps"',
+        '`Heaps` are single clouds with a flat foot and a round top, for fair weather. `Ceiling` is a low, torn cover for rain and snow. `Banks` lie on the ground and stand round the battle like a wall, for a sandstorm. `Heaps` when left out.'
+      ],
+      ['Cover="0.4"', 'How much of the sky they cover, from 0 to 1.'],
+      [
+        'Foot="260, 1260"',
+        'How far above the highest ground the lowest and the highest cloud begin. The room below is free of them. One number gives all of them the same height. For `Banks` it counts from the lowest ground.'
+      ],
+      ['Top="2500"', 'How far up the tallest cloud reaches, counted from the same ground as `Foot`.'],
+      ['Color="1 0.95 0.9"', 'Their colour as a share of the light of the map, so they are dark at night. White is `1 1 1`.'],
+      [
+        'Dark="0.72"',
+        'How light their shaded side is, from 0 to 2: 0 is black and 1 as light as the haze of the map. 0.72 when left out, and 0.41 for `Ceiling` and `Banks`.'
+      ],
+      ['Softness="2"', 'How easy it is to see through them: 2 is twice as easy as usual. From 0.1 to 10, and 1 when left out.'],
+      [
+        'Shadow="0.42"',
+        'How much of the sunlight their shadow takes, from 0 to 1. A ceiling and banks have no shadow of their own when it is left out.'
+      ],
+      ['Speed="18"', 'How fast they drift, in units a second.'],
+      [
+        'High="0.8"',
+        'How much there is of the thin clouds far above, which no craft reaches: streaks and ripples over `Heaps`, a closed grey sheet over a `Ceiling`. 0 for none.'
+      ],
+      [
+        'Lock_Time="2.5"',
+        'How many times as long a lock takes when clouds hide the target completely, and in proportion when they hide a part of it. Computer pilots wait as much longer between their missiles. Without this and the next two, clouds are only to be seen.'
+      ],
+      [
+        'Missile_Cone="0.4"',
+        'The share of its cone that is left to a missile whose target is hidden completely. For the missiles of the rules `Missile_Cone` and `Torpedo_Cone`.'
+      ],
+      [
+        'Missile_Looks="0.5"',
+        'How many seconds pass between two looks of such a missile at its target. In between it flies for where the target was.'
+      ]
     ]
   },
   {
@@ -512,7 +649,8 @@ export const TAGS = [
       ['<Run_Swing>', 'How far such a bomber swings to either side on its way in while an enemy is behind it. Needs `Run_Break`.'],
       ['<Person_Lead>', 'How much of the motion of a person its shots are aimed ahead by, from 0 to 1. Below 1 (when left out) they fall behind a person who keeps moving.'],
       ['<Chase_Gap>, <Chase_Turn>, <Chase_Time>', 'How it lets a person chase it: how far ahead it stays, how hard it turns meanwhile, and for how long.'],
-      ['<Ground_Room>, <Cover>', 'In a battle over land. Craft keep clear of the ground, and only go low after an enemy that does or to get away from one. `Ground_Room` is how near they then come to the ground and to what stands on it, and `Cover` the chance, from 0 to 1, that a pilot who is chased down there looks for something to hide behind. It is 0 when left out.']
+      ['<Ground_Room>, <Cover>', 'In a battle over land. Craft keep clear of the ground, and only go low after an enemy that does or to get away from one. `Ground_Room` is how near they then come to the ground and to what stands on it, and `Cover` the chance, from 0 to 1, that a pilot who is chased down there looks for something to hide behind. It is 0 when left out.'],
+      ['<Ways>', 'The chance, from 0 to 1, that a pilot takes a way of the land when one helps. It is 0.5 when left out. See Ways.']
     ]
   },
   {
@@ -953,7 +1091,7 @@ export const OBJECTS = [
         ['Is_Hero, Is_Repairing', 'Whether the craft is a hero, and whether a ship repairs it now (`Control.Set_Repairs`).'],
         [
           'Weather',
-          'The weather your `<Weathers>` chose: `Name` and `Level`, as from `Battle.Get_Weather`. Nil without one. The script of your lights can hand it to your glass, for rain or dust on it.'
+          'The weather your `<Weathers>` chose: `Name`, `Level` and `Wind`, as from `Battle.Get_Weather`. Nil without one. The script of your lights can hand it to your glass, for rain or dust on it.'
         ],
         ['Missile_Warning, Is_Over_Land', 'Whether a missile is on its way to the craft, and whether the battle is fought over land.'],
         ['Held_Key', 'While a key with `Hold` is held: its `Action`, and `Share`, how far it is from 0 to 1. Otherwise nil.'],
@@ -1289,7 +1427,7 @@ export const OBJECTS = [
       ['Get_Time()', 'Seconds since the battle began. It stops while the game is paused.'],
       [
         'Get_Weather()',
-        'The weather your `<Weathers>` chose for a battle over land: `Name`, and in `Level` how strong it is now, from 0 to 1. Nil without one.'
+        'The weather your `<Weathers>` chose for a battle over land: `Name`, in `Level` how strong it is now, from 0 to 1, and in `Wind` how strong its wind is now. Nil without one.'
       ],
       ['Get_Players()', 'The players that fight in this battle.'],
       ['Get_Map_Center()', 'The position in the middle of the map.'],
@@ -1513,6 +1651,8 @@ export const OBJECTS = [
     rows: [
       ['Is_On()', 'Whether this battle is fought over land.'],
       ['Get_Height(position)', 'How high the land is there, or the water over it.'],
+      ['Get_Time_Of_Day()', 'The name of the time of day your `<Times>` chose, such as `Night`. Nil when the map keeps its own light.'],
+      ['Get_Markers(name)', 'The places your map has marked, in the order of its file: everything in it whose type has this name, or this text as its hint in the map editor, in capitals or not. Each has `Name`, the type, `Position` and `Facing` in degrees. An empty list when there are none.'],
       ['Find_Building(options)', 'The name of a building of the land battles of this game: the first with one of the land models in the list `Models` (without `.alo`), or else one with the text `Like` in its name. Buildings of the faction of `Player` come first. Nil when there is none.'],
       ['Get_Size(type)', 'The `Length`, `Width` and `Height` of a building as large as the game has it, and its `Reach` from the middle over the ground. The first call loads the model. Until it is there you get nil, so ask again.'],
       ['Find_Place(options)', 'The most level dry place for a building within `Within` of the position `Around`. `Room` is how far from its middle it needs level ground. It stays `Apart` from the positions in the list `From`.'],
@@ -2381,7 +2521,7 @@ end`
 	<Weathers Setting="Weather">
 		<Weather Value="1" Name="Clear" />
 		<Weather Value="2" Name="Rain" Scenario="Rain_Constant" Lands="Temperate Forest Swamp Urban" Sight="1400" Missile_Range="0.8" Sky="0.42 0.47 0.52" Sun="0.2" Haze="0.35" />
-		<Weather Value="3" Name="Sandstorm" Scenario="Sandstorm_Constant" Lands="Desert" Sight="1000" Missile_Range="0.6" Sky="0.7 0.56 0.39" Sun="0.42" Haze="0.45" />
+		<Weather Value="3" Name="Sandstorm" Scenario="Sandstorm_Constant" Lands="Desert" Wind="0.8" Gusts="0.5" Sight="1000" Missile_Range="0.6" Sky="0.7 0.56 0.39" Sun="0.42" Haze="0.45" />
 	</Weathers>
 	<Ground Map="_MP_LAND_GEONOSIS" />
 	<Ground Map="_MP_LAND_ENDOR" Height="1.5" />
@@ -2394,8 +2534,73 @@ end`
 	<Group Name="Battlefield">
 		<Setting Name="Place" Label="Battlefield" Type="Choice" Choices="Space, Land" Default="Land" />
 		<Setting Name="Weather" Label="Weather over land" Type="Choice" Choices="Clear, Rain, Sandstorm" Default="Rain" />
+		<Setting Name="Time_Of_Day" Label="Time of day over land" Type="Choice" Choices="Random, Day, Night" Random="2 3" />
 	</Group>
 </Tweaks_Page>`
+  },
+  'made-ground': {
+    title: 'Data/XML/Grounds/My_Grounds.xml',
+    code: `<Grounds Ceiling="1100">
+	<Times Setting="Time_Of_Day">
+		<Time Value="2" Name="Day" />
+		<Time Value="3" Name="Night" />
+	</Times>
+	<Lamps Names="Windows Signs" />
+	<Ground Map="MY_CITY" Made="Yes" Not_Solid="My_Lamp">
+		<Light Time="Day" Lamps="Windows:0 Signs:0.5" />
+		<Light Time="Night" Haze="1500 9000">
+			<Depths From="0" To="-600" Haze="0.05 0.14 0.16" />
+		</Light>
+		<Lane Models="My_Speeder My_Truck" Speed="74" Gap="90" Round="260">
+			<Point>-9000, -600, 120</Point>
+			<Point>800, -600, 120</Point>
+			<Point>800, 9000, 200</Point>
+		</Lane>
+	</Ground>
+</Grounds>`
+  },
+  'made-ground-script': {
+    title: 'Data/Scripts/Modes/My_Mode.lua',
+    code: `function On_Battle_Start()
+	local owner = Find_Player("Empire")
+	for _, place in ipairs(Ground.Get_Markers("My_Gun") or {}) do
+		Ground.Place_Building("E_Ground_Turbolaser_Tower", owner, place.Position, place.Facing, { Hull = 1500 })
+	end
+	if Ground.Get_Time_Of_Day() == "Night" then
+		Battle.Message("They cannot see you well in the dark.")
+	end
+end`
+  },
+  'battle-clouds': {
+    title: 'Data/XML/Grounds/My_Grounds.xml',
+    code: `<Grounds Spread="2" Height="2" Ceiling="1100">
+	<Clouds />
+	<Weathers Setting="Weather">
+		<Weather Value="1" Name="Fair" />
+		<Weather Value="2" Name="Rain" Scenario="Rain_Constant" Sky="0.4 0.45 0.5" Sun="0.35" Haze="0.4">
+			<Clouds Kind="Ceiling" Lock_Time="2.5" Missile_Cone="0.4" Missile_Looks="0.5" />
+		</Weather>
+	</Weathers>
+	<Ground Map="_MP_LAND_GEONOSIS">
+		<Clouds Cover="0.15" Foot="600, 1400" />
+	</Ground>
+	<Ground Map="_MP_LAND_ENDOR" />
+</Grounds>`
+  },
+  'ground-ways': {
+    title: 'Data/XML/Grounds/Ways/My_Ways.xml',
+    code: `<Ways>
+	<Way Name="Canyon" Width="140" Height="90" Round="200">
+		<Point>-1800, 200, 80</Point>
+		<Point>-600, 200, 80</Point>
+		<Point>300, 900, 110</Point>
+		<Point>1100, 900, 110</Point>
+	</Way>
+	<Way Name="Tunnel" Width="110" Height="50" Covered="Yes" Follow="Yes">
+		<Point>1100, 900, 110</Point>
+		<Point>2000, 400, 60</Point>
+	</Way>
+</Ways>`
   },
   'battle-ground-script': {
     title: 'Data/Scripts/Modes/My_Mode.lua',

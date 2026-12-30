@@ -6,7 +6,10 @@ import { fetchText } from '../vfs.js';
 import { parseXML } from '../xml.js';
 import { db } from '../gamedata.js';
 import { loadMapHeader, skirmishMaps } from '../ted.js';
+import { readClouds } from './battleclouds.js';
+import { readLampNames, readLights, readTimes } from './battletimes.js';
 import { readWeathers } from './battleweather.js';
+import { readLanes } from './groundtraffic.js';
 
 // The attributes of <Grounds>, or of one <Ground>, and the numbers of the ground they set: name, least, most.
 const NUMBERS = {
@@ -23,10 +26,12 @@ const NUMBERS = {
   Deadly: ['deadly', 0.01, 10],
   Steepest: ['steepest', 0.2, 20],
   Mountains: ['mountains', 0, 10000],
+  Floor: ['floor', -100000, 100000],
   More_Plants: ['morePlants', 0, 10],
   Most_Things: ['mostThings', 0, 40000],
   Fly_Over: ['flyOver', 0, 2000]
 };
+const MADE_CELL = 20; // the ground of a made map is as fine as the map
 const isNo = text => /^\s*(no|false|0)\s*$/i.test(text || '');
 
 export function readBattleGround(node) {
@@ -43,6 +48,7 @@ function readNumbers({ attrs }) {
   }
   if (attrs.Buildings !== undefined) numbers.keepsBuildings = !isNo(attrs.Buildings);
   if (attrs.Falling_Craft !== undefined) numbers.craftFall = !isNo(attrs.Falling_Craft);
+  if (attrs.Ways) numbers.ways = attrs.Ways.trim().replace(/\.xml$/i, '');
   return numbers;
 }
 
@@ -75,20 +81,47 @@ function readCity(node) {
   };
 }
 
+// The numbers of one <Ground>. A map made for such a battle keeps its size and heights, and how fine it is unless its own
+// row says otherwise.
+function numbersOf(row, shared) {
+  const own = readNumbers(row);
+  if (isNo(row.attrs.Made ?? 'No')) return { ...shared, ...own, ...readCity(row.child('City')) };
+  return {
+    ...shared,
+    cell: MADE_CELL,
+    ...own,
+    spread: 1,
+    height: 1,
+    isMade: true,
+    isDrawn: !isNo(row.attrs.Drawn),
+    notSolid: wordsOf(row.attrs.Not_Solid)
+  };
+}
+
 const mapFile = name => name.trim().replace(/\.ted$/i, '') + '.TED';
 
 export function readGroundFile(text) {
   const root = parseXML(text).child('Grounds');
   if (!root) return { grounds: [], notWith: [] };
   const shared = readNumbers(root),
-    weathers = readWeathers(root.child('Weathers'));
-  const readGround = row => ({
-    map: mapFile(row.attrs.Map),
-    name: row.attrs.Name || '',
-    isOffered: !isNo(row.attrs.Offered),
-    numbers: { ...shared, ...readNumbers(row), ...readCity(row.child('City')) },
-    ...(weathers ? { weathers } : {})
-  });
+    weathers = readWeathers(root.child('Weathers')),
+    times = readTimes(root.child('Times')),
+    lampNames = readLampNames(root.child('Lamps')),
+    sharedClouds = readClouds(root.child('Clouds'));
+  const readGround = row => {
+    const clouds = readClouds(row.child('Clouds')) || sharedClouds,
+      lights = readLights(row, lampNames),
+      lanes = readLanes(row);
+    return {
+      map: mapFile(row.attrs.Map),
+      name: row.attrs.Name || '',
+      isOffered: !isNo(row.attrs.Offered),
+      numbers: { ...numbersOf(row, shared), ...(lanes.length ? { lanes } : {}) },
+      ...(weathers ? { weathers } : {}),
+      ...(times && lights.length ? { times, lights } : {}),
+      ...(clouds ? { clouds } : {})
+    };
+  };
   return {
     notWith: wordsOf(root.attrs.Not_With),
     grounds: root
@@ -117,7 +150,7 @@ async function loadGrounds(file) {
   return found;
 }
 
-// The grounds of a mode that this game has: { map, name, isOffered, numbers, weathers }.
+// The grounds of a mode that this game has: { map, name, isOffered, numbers, weathers, times, lights, clouds }.
 export function groundsOf(mode) {
   if (!mode?.ground) return Promise.resolve([]);
   const key = mode.ground.file.toUpperCase();

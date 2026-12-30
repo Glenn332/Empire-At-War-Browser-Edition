@@ -39,6 +39,7 @@ const PER_DRAW_VECTORS = /^(EYE_POSITION|EYE_OBJ_POSITION|LIGHT_SCALE|DIR_LIGHT_
 const perDrawSemantic = semantic => MATRICES.has(semantic) || PER_DRAW_VECTORS.test(semantic);
 // (the per-draw values a pixel shader works out itself; it is handed the others by the vertex shader)
 const PIXEL_OWN = new Set(['EYE_POSITION', 'LIGHT_SCALE', 'VIEW', 'VIEWINVERSE']);
+const LAMP_GROUPS = 16; // of a land map (game/battletimes.js): MAP_LAMPS, four in each register
 const PALETTE = 'SKINMATRIXARRAY';
 const BONES = 24;
 
@@ -459,6 +460,8 @@ function refreshFrame(lighting) {
   signature += lighting.fogRange.value.x * 3 + lighting.fogRange.value.y * 5 + lighting.fowSide.value + (lighting.mapColourScale ?? 0.5);
   const map = lighting.mapLights?.value;
   if (map) for (const light of map.lights) signature = signature * 31 + light.color[0] * 7 + light.color[1] * 13 + light.color[2] * 17 + light.direction[0] * 19 + light.direction[2] * 23;
+  const lamps = lighting.lamps?.value;
+  if (lamps) for (const bright of lamps) signature = signature * 31 + bright;
   if (signature === frameState.signature) return false;
   frameState.signature = signature;
   const direction = v => {
@@ -482,14 +485,16 @@ function refreshFrame(lighting) {
   sphMatrices(frameState.lights.slice(1), frameState.ambient, frameState.sphFill);
   frameState.fog = lighting.fogRange.value.y > 0 ? [lighting.fogRange.value.x, lighting.fogRange.value.y] : null;
   frameState.fowSide = lighting.fowSide.value;
+  frameState.lamps = lamps ? Array.from({ length: LAMP_GROUPS }, (_, group) => lamps[group] ?? 1) : null;
   return true;
 }
 
-// The cloud shadows drift every frame: their place is read apart from the lights (only effects that read it refresh
-// for it).
-function refreshClouds(lighting) {
+// The cloud shadows drift and the wind swells every frame: they are read apart from the lights (only effects that read them
+// refresh for them).
+function refreshAir(lighting) {
   const frameState = frameOf(lighting);
   const at = lighting.cloudAt?.value;
+  frameState.wind = lighting.wind?.value || null;
   frameState.cloud = at && at.z > 0 && lighting.cloudMap?.value ? at : null;
 }
 
@@ -506,6 +511,8 @@ function frameValue(frameState, semantic, clock) {
     case 'SPH_LIGHT_ALL': return frameState.sphAll;
     case 'SPH_LIGHT_FILL': return frameState.sphFill;
     case 'TIME': return [clock];
+    case 'MAP_LAMPS': return frameState.lamps;
+    case 'WIND_BEND_VECTOR': return frameState.wind && [frameState.wind.x, frameState.wind.y, frameState.wind.blown, frameState.wind.strength];
     case 'FOG_VALS': {
       if (!frameState.fog) return [0, 1, 0, 0];
       const [start, end] = frameState.fog;
@@ -565,7 +572,7 @@ export function constantTables(compiled, params, teamColor, lighting, clock) {
     }
   };
   tables.refresh = () => {
-    refreshClouds(lighting);
+    refreshAir(lighting);
     const changed = refreshFrame(lighting);
     const frameState = frameOf(lighting);
     if (!changed && tables.signature === frameState.signature && !params[CHANGING_VALUES] && !stages.some(s => s.usesTime)) return;

@@ -5,8 +5,11 @@ import { loadMapHeader } from '../ted.js';
 import { FlightGround } from './flightground.js';
 import { gameModes, modeSetup, withChoices, withControlRules } from './gamemodes.js';
 import { sceneryModels } from './groundthings.js';
-import { underWeather, weatherOn, weathersFor } from './battleweather.js';
+import { environmentOf, lightFor } from './battletimes.js';
+import { cloudsOver, cloudsUnder } from './battleclouds.js';
+import { underWeather, weatherOn, weathersFor, windWay } from './battleweather.js';
 import { asksForGround, groundsOf, offeredGrounds } from './groundfiles.js';
+import { loadWays } from './groundways.js';
 import { loadLandTables } from './landtables.js';
 
 const BLACK = 0.14; // a haze darker than this stands as a black band round the ground
@@ -25,7 +28,7 @@ function anyGround(grounds, chance) {
   return offered[Math.floor(chance() * offered.length)] || null;
 }
 
-// What a battle over a ground adds to its setup: { modes, mapFile, ground: { map, seed, numbers, weathers } }. Null
+// What a battle over a ground adds to its setup: { modes, mapFile, ground: { map, seed, numbers, weathers, light } }. Null
 // when none of its modes can be fought over one, and without `ground` when this battle is not. One of the ground maps is
 // always fought over; chance decides for the ground only where the planet of the chosen map has one.
 export async function decideGround(setup, chance = Math.random) {
@@ -46,7 +49,8 @@ export async function decideGround(setup, chance = Math.random) {
       site = own || (asksForGround(mode, entry.settings) && (home || anyGround(grounds, chance)));
     if (!site) continue;
     const { map, numbers } = site,
-      weathers = weathersFor(site.weathers, entry.settings);
+      weathers = weathersFor(site.weathers, entry.settings),
+      light = lightFor(site, entry.settings, chance);
     modes[index] = { ...entry, settings: { ...entry.settings, [mode.ground.setting]: mode.ground.value } };
     return {
       modes,
@@ -55,7 +59,9 @@ export async function decideGround(setup, chance = Math.random) {
         map,
         numbers,
         seed: (chance() * 4294967296) >>> 0,
-        ...(weathers ? { weathers } : {})
+        ...(weathers ? { weathers } : {}),
+        ...(light ? { light } : {}),
+        ...(site.clouds ? { clouds: site.clouds } : {})
       }
     };
   }
@@ -77,23 +83,28 @@ function environmentFor({ environments = [], environment }, seed) {
   return offered.length ? offered[seed % offered.length] : environment;
 }
 
-// The same, with this weather in place of its own: one of the map's that has it, where there is one.
-async function environmentWith(weather, land, seed) {
+// The same, with this weather in place of its own: one of the map's that has it, where there is one. light: that of the time
+// of day (battletimes.js), which the weather then covers.
+async function environmentWith(weather, land, seed, light) {
   const { scenarios } = await loadLandTables(),
     falls = name => scenarios.get(String(name || '').toUpperCase())?.emitter || '',
     alike = (land.environments || []).filter(other => falls(other.weather) === falls(weather.scenario)),
-    environment = environmentFor(alike.length ? { environments: alike } : land, seed);
+    environment = light || environmentFor(alike.length ? { environments: alike } : land, seed);
   weather.phases = scenarios.get(weather.scenario)?.phases || [];
   return environment && { ...underWeather(environment, weather), weather: weather.scenario };
 }
 
 // Makes the map of a battle out of a land map: an empty battlefield as large as its ground, which is map.ground.
-export async function layGround(land, { seed, numbers, weathers }) {
-  await preloadModels([...sceneryModels(land, numbers?.city)]);
+export async function layGround(land, { seed, numbers, weathers, light, clouds }) {
+  await preloadModels([...sceneryModels(land, numbers), ...(numbers?.lanes || []).flatMap(lane => lane.models)]);
   const ground = new FlightGround(land, numbers, getModelData),
     weather = { ...weatherOn(weathers, land.terrainType) },
-    environment = weather.name ? await environmentWith(weather, land, seed) : environmentFor(land, seed);
+    lit = light && environmentOf(land, light),
+    environment = weather.name ? await environmentWith(weather, land, seed, lit) : lit || environmentFor(land, seed);
   if (weather.name) ground.weather = { ...weather, seed };
+  if (light) ground.light = light;
+  ground.clouds = cloudsOver(cloudsUnder(weather, clouds), ground, { seed, land: land.terrainType, way: windWay(weather.wind, seed) });
+  if (numbers?.ways) ground.ways = await loadWays(numbers.ways);
   return {
     ...land,
     objects: [],

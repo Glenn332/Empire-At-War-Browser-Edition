@@ -7,13 +7,17 @@
 //   groundlife.js      what moves and burns, marks  grounddust.js      dust and spray under craft, shots and blasts
 //   groundshadows.js   shadows                      groundshield.js    the domes of shields
 //   groundfight.js     the fight on the ground      groundcamera.js    the camera kept out of hills
+//   trafficview.js     what flies along its lanes
 //   groundair.js       haze and streaks in the air  groundfalls.js     craft that fall as they burn
+//   groundclouds.js    clouds that craft fly through
 import * as THREE from 'three';
 import { releaseCanvas } from '../canvasrelease.js';
 import { lighting, resetLighting } from '../model.js';
 import { clearSkyAtlas, renderSkyAtlas } from '../skyreflect.js';
+import { windAt } from './battleweather.js';
 import { GroundAir } from './groundair.js';
 import { GroundCamera } from './groundcamera.js';
+import { GroundClouds } from './groundclouds.js';
 import { GroundDust } from './grounddust.js';
 import { GroundFalls } from './groundfalls.js';
 import { GroundFight } from './groundfight.js';
@@ -28,6 +32,7 @@ import { GroundWater } from './groundwater.js';
 import { GroundWeather } from './groundweather.js';
 import { loadLandTables } from './landtables.js';
 import { drawSky } from './terrain.js';
+import { TrafficView } from './trafficview.js';
 
 const SKY_TURNS = 5; // the sky that shiny things mirror is drawn so many times, a second apart, as its pictures arrive
 const HIT = { near: 5, size: 9, strength: 0.8 }; // a shot that ends this near to the ground
@@ -87,6 +92,8 @@ export class GroundView {
     this.dust = null;
     this.falls = null;
     this.air = null;
+    this.traffic = null;
+    this.clouds = null;
     this.marks = null;
     this.weather = null;
     this.shadows = null;
@@ -121,7 +128,8 @@ export class GroundView {
       life.load()
     ]);
     if (this.isGone) return this.letGo();
-    await props.load();
+    if (ground.clouds) this.clouds = new GroundClouds(renderer, ground.clouds);
+    await Promise.all([props.load(), this.clouds?.load()]);
     if (this.isGone) return this.letGo();
     this.dust = new GroundDust(ground, colors, daylight());
     if (ground.numbers.craftFall) this.falls = new GroundFalls(ground, { sprites: renderer.sprites, dust: this.dust });
@@ -131,6 +139,8 @@ export class GroundView {
         this.look.air,
         daylight().map(value => Math.min(1, 0.35 + 0.65 * value))
       );
+    if (ground.traffic) this.traffic = await new TrafficView(ground.traffic, props).load();
+    if (this.isGone) return this.letGo();
     this.marks = new GroundMarks(ground, tables, this.root);
     this.weather = new GroundWeather({
       environment: setting,
@@ -139,12 +149,15 @@ export class GroundView {
       audio: this.audio,
       flashes: this.flashes
     });
-    this.shadows = new GroundShadows(ground, this.mesh, props);
+    const { isDrawn } = ground.numbers;
+    this.mesh.root.visible = isDrawn;
+    this.shadows = new GroundShadows(ground, isDrawn ? this.mesh : { pieces: [] }, props);
     this.picture = pictureOf(ground);
     still(this.mesh.root);
     still(props.root);
     this.root.add(this.mesh.root, props.root, this.water.root, life.root, this.blots.root, this.shields.root, this.dust.root);
     if (this.air) this.root.add(this.air.root);
+    if (this.traffic) this.root.add(this.traffic.root);
     this.root.updateMatrixWorld(true);
     renderer.scene.add(this.root);
     props.show(renderer.camera.position);
@@ -177,6 +190,8 @@ export class GroundView {
     this.sky.step(seconds);
     this.weather.step(seconds, world.time, renderer.camera);
     lighting.fogRange.value.x = this.hazeFrom * (1 - this.weather.now.fog);
+    const { wind, seed } = this.ground.weather || {};
+    lighting.wind.value = wind ? windAt(wind, seed, world.time) : null;
     this.life.step(seconds, eye);
     this.marks.step(world.time);
     this.shields.step(seconds);
@@ -185,9 +200,11 @@ export class GroundView {
     this.dust.followCraft(world.units, this.pilot(), seconds, eye);
     if (this.ground.fight !== this.fightAsked) this.showFight().catch(error => console.warn('fight below', error));
     this.fight?.step(seconds, world.time, eye);
+    this.traffic?.step(seconds, eye);
     this.falls?.step(seconds, eye);
     this.dust.step(seconds, eye);
     this.air?.step(this.pilot(), this.isBoosting(), eye);
+    this.clouds?.step(world.time, (this.weather.lightning.light?.strength || 0) * this.flashes(), this.mesh);
     this.shadows.followMovers(renderer.shadowsOn ? this.movers() : []);
   }
 
@@ -199,6 +216,7 @@ export class GroundView {
   // Before the picture itself is drawn: what is mirrored.
   drawMirrors(drawer) {
     this.drawSkyAtlas(drawer);
+    this.clouds?.draw(drawer);
     const { renderer, water } = this;
     water.reflect(drawer, renderer.camera, renderer.skyFar || 0, this.world.units, (eye, craft) => this.drawMirrored(drawer, eye, craft));
   }
@@ -306,6 +324,8 @@ export class GroundView {
       this.marks,
       this.dust,
       this.air,
+      this.clouds,
+      this.traffic,
       this.shields,
       this.blots,
       this.shadows,

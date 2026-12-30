@@ -2545,6 +2545,7 @@ export class World {
     this.pilotAbilities = null;
     // the land the battle is fought over (flightground.js), or null in space
     this.ground = map.ground || null;
+    if (this.ground?.traffic) this.ground.traffic.world = this;
     // the share of a craft's way a pilot aims ahead of it (combatpilots.js), where a mode says how good pilots are
     this.leadShare = null;
     // and how far one misjudges where a craft will be
@@ -6981,9 +6982,10 @@ export class World {
             wz = p.vz;
           if (tt) {
             const tp =
-              p.targetHp && p.targetHp.alive && p.targetHp.unit === tt
+              p.sight?.seen ||
+              (p.targetHp && p.targetHp.alive && p.targetHp.unit === tt
                 ? p.targetHp.worldPos(_p)
-                : ((_p.x = tt.x), (_p.y = tt.y), (_p.z = rangedTargetHeight(tt)), _p);
+                : ((_p.x = tt.x), (_p.y = tt.y), (_p.z = rangedTargetHeight(tt)), _p));
             let gx = tp.x,
               gy = tp.y,
               gz = tp.z;
@@ -8564,7 +8566,8 @@ export class World {
       const o = s && s.order;
       wantIfHit = o && o.kind === 'guard' && o.target ? Math.min(low, top * 0.5) : low;
     }
-    let lowRoom = 0; // how near the ground its pilot wants to fly, in a battle over land
+    let lowRoom = 0, // how near the ground its pilot wants to fly, in a battle over land
+      isOnWay = false; // and whether it follows a way of that land
     // Battlefront mode hooks: a detour around a hangar wins over the evade jink; the obstacle probe in the move
     // step still overrides both.
     const around = this.detour ? this.detour(u, gx, gy, gz !== gz ? gzDefault : gz) : null;
@@ -8582,13 +8585,14 @@ export class World {
         if (E.k) k = E.k;
         if (E.fire) fireAt = E.fire;
         lowRoom = E.low || 0;
+        isOnWay = !!E.isOnWay;
       }
     }
     st.fireAt = fireAt;
     let loops = !(mode === 'idle' && !tgt),
       leastZ = NaN;
     if (this.ground) {
-      const way = (this.groundFlight ||= new GroundFlight(this)).guide(u, gx, gy, gz !== gz ? gzDefault : gz, lowRoom);
+      const way = (this.groundFlight ||= new GroundFlight(this)).guide(u, gx, gy, gz !== gz ? gzDefault : gz, lowRoom, isOnWay);
       gx = way.x;
       gy = way.y;
       gz = way.z;

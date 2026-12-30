@@ -125,6 +125,12 @@ export class GroundProps {
     return this;
   }
 
+  // The parts a model is drawn with here: { geometry, material, matrix, ... }.
+  async partsOf(name) {
+    await this.loadKind(name);
+    return this.kinds.get(kindKey(name))?.parts || [];
+  }
+
   async loadKind(name, state = 0) {
     const key = kindKey(name, state);
     if (this.kinds.has(key)) return;
