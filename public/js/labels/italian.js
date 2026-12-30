@@ -242,6 +242,7 @@ export default {
   Camera: 'Telecamera',
   CAPTURE: 'CONQUISTA',
   Centre: 'Centro',
+  'Choose a camera': 'Scegli una telecamera',
   Cinema: 'Cinema',
   Cold: 'Freddo',
   Colour: 'Colore',

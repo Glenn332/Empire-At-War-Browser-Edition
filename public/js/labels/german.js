@@ -244,6 +244,7 @@ export default {
   Camera: 'Kamera',
   CAPTURE: 'EINNAHME',
   Centre: 'Mitte',
+  'Choose a camera': 'Kamera wählen',
   Cinema: 'Kino',
   Cold: 'Kalt',
   Colour: 'Farbe',

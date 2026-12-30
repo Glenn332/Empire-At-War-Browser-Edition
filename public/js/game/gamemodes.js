@@ -5,6 +5,7 @@ import { fetchText, shippedWith, simulationFiles } from '../vfs.js';
 import { embeddedOn } from '../embedded.js';
 import { parseXML } from '../xml.js';
 import { readFlightKeys } from './flightkeys.js';
+import { readPilotViews } from './pilotviewrows.js';
 import { readBattleEffects, readBattleSounds, readStandIns, readVoices } from './battleeffects.js';
 import { combinedRules, readBattleRules, readMapRules } from './battlerules.js';
 import { readBriefings } from './briefings.js';
@@ -185,6 +186,8 @@ export function readGameModes(text) {
       briefings: readBriefings(node.child('Briefings'), plain),
       // the keys of its own for its pilots (flightkeys.js)
       flightKeys: readFlightKeys(node.child('Flight_Keys')),
+      // more cameras for its pilots (pilotviewrows.js, pilotviews.js)
+      pilotViews: readPilotViews(node.child('Pilot_Views')),
       // how shots, blasts, engines and jumps look up close (flighteffects.js)
       battleEffects: readBattleEffects(node.child('Battle_Effects')),
       // the script that chooses the music (battlemusic.js)

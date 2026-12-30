@@ -159,6 +159,7 @@ export const TAGS = [
       ['<Pilot_Abilities>', 'With `<Direct_Control>` in space: the file with abilities for craft flown by pilots and the squadrons that have them, from `Data/XML/Pilot_Abilities` and without `.xml`. See Pilot_Abilities.'],
       ['<Made_Sounds>', 'With `<Direct_Control>` in space: the file with sounds the game makes from tones and hiss, from `Data/XML/Made_Sounds` and without `.xml`. See Made_Sounds.'],
       ['<Flight_Keys>', 'With `<Direct_Control>` in space: keys and controller buttons of your own for flying a craft. See Keys of your own.'],
+      ['<Pilot_Views>', 'With `<Direct_Control>` in space and `<Flight_Keys>`: more cameras for a pilot. See Pilot_Views.'],
       ['<Fronts>', '`Space Land` makes a battle on land and in space at the same time, like Planetary. The mode gets an entry among the battle types, and the script gets `Fronts`.'],
       ['<Tweaks_Page>', 'A page of settings in the Tweaks menu. A mode can have several.']
     ]
@@ -512,6 +513,34 @@ export const TAGS = [
       ['Hold="0.6"', 'With the actions `Own_1` to `Own_4`, whose work your battle script does in `On_Flight_Key`: how many seconds the key is held until it counts, up to 5. Without it, it counts at once.'],
       ['Label', 'What the list shows as the key. Without it the names of the keys.'],
       ['Text', 'What the list says about it. Without it the usual words.']
+    ]
+  },
+  {
+    name: 'Pilot_Views',
+    intro:
+      'In a mode with `<Direct_Control>` in space and `<Flight_Keys>`: more cameras for the craft a pilot flies. The pilot holds the key you give the action `Pick_View` and presses the key of a view; the key of `Change_View` goes back. The craft flies and aims as before. Distances are times the size of the craft, up to 40. Every pilot has them in multiplayer too, each for themselves.',
+    rows: [
+      [
+        '<View Key="..." Name="...">',
+        'A view, up to 20. `Key` is the code of its key as in `<Flight_Keys>`, such as `Digit4` or `KeyV`, and `Name` is what `Camera` in `View.Get_State()` says.'
+      ],
+      ['Show="Cockpit"', 'One of the usual views in place of a camera of its own: `Cockpit` or `Behind`.'],
+      [
+        'At="-0.9 0 -0.3"',
+        'Where the camera is: how far ahead of the craft, to its left and above it. `0 0 0`, the middle of the craft, when left out. It rides on the craft unless the view has `Round` or `Wait`. Of `Show`, `Round` and `Wait` the first in this order counts.'
+      ],
+      ['Look="Craft"', 'A camera on the craft looks at the craft. Without it, it looks ahead with it.'],
+      ['Tilt="8"', 'How many degrees a camera that looks ahead is tipped up, or down below 0. 89 at most either way.'],
+      ['Top="Nose"', 'For a camera above or below that looks at the craft: the nose of the craft points to the top of the picture.'],
+      [
+        'Round="40"',
+        'The camera goes slowly round the craft, level, once in so many seconds, from 4 to 600, as far away and as high as `At` is.'
+      ],
+      [
+        'Wait="6"',
+        'The camera stands still at `At` ahead of the craft while it flies past, by turns to its left and right. Then it waits again farther on, after so many seconds at the latest, from 1 to 60.'
+      ],
+      ['Lens="68"', 'How wide it sees, in degrees from 15 to 110. 68 when left out.']
     ]
   },
   {
@@ -885,6 +914,7 @@ export const OBJECTS = [
         ['Name', 'The name of the craft.'],
         ['Speed, Top_Speed, Throttle, Boost, Is_Boosting', 'Its speed, its speed at full throttle, and from 0 to 1 the throttle and what is left of the boost.'],
         ['Is_Drifting, Is_Inside, Is_Ionized', 'Whether it slides with its engines cut, whether the pilot looks from the cockpit, and whether ion shots hold it.'],
+        ['Camera', 'The `Name` of the view of `<Pilot_Views>` the pilot looks from, or nil in the usual ones.'],
         ['Countermeasures, Protected', 'Seconds until countermeasures are ready again, and until the protection of a craft that just arrived ends. 0 when there is nothing to wait for. `Countermeasures` is nil when the rule turns them off.'],
         ['Power', 'How the power is split: `Engines`, `Weapons`, `Shields` (nil without shields) and `Most`, the most one of them can have. Nil when the rule `Power_Split` is off.'],
         ['Kills, Assists, Deaths, Score, Points', 'What the pilot did in this battle, and the points left to buy craft with.'],
@@ -933,7 +963,7 @@ export const OBJECTS = [
       ['Keep_Part(part, on)', 'Keeps a part of the HUD of the game, or with `false` leaves it out again. All are left out at first. See below.'],
       ['Get_Units(range)', 'The ships and craft on the screen, up to 80 and the nearest first: `X`, `Y`, `Distance`, `Is_Enemy`, `Is_Craft`, `Is_Target`, and `Pilot`, the name of a player who flies it. Cloaked enemies are not in it.'],
       ['Get_Target()', 'Where the target is, or nil: a place with `Distance`, `Reach`, how far it reaches to each side of that place on the screen, the places to aim at, `Lead` for the guns and `Weapon_Lead` for the missiles, each with `In_Reach`, and `Hardpoints`, a list of places with `Name`, `Hull` and `Is_Chosen`. Its name and health are in `Flight.Get_State().Target`.'],
-      ['Get_Aim()', 'Where the guns point: `X` and `Y`. `Stick_X` and `Stick_Y` are how far the pilot steers, from -1 to 1, and `Has_Pad` is true with a controller.'],
+      ['Get_Aim()', 'Where the guns point: `X` and `Y`. `Is_Behind` is true while a camera looks the other way, so the place is not in the picture. `Stick_X` and `Stick_Y` are how far the pilot steers, from -1 to 1, and `Has_Pad` is true with a controller.'],
       ['Get_Markers()', 'The marks of your battle script (`HUD.Marker`): places with `Distance`, `Reach`, how far a marked ship reaches to each side on the screen (0 for a place), `Text`, `Color` and `Is_Edge`, which your script asked for to have an arrow at the edge of the screen.'],
       ['Is_Over_Land()', 'Whether the battle is fought over land (`<Battle_Ground>`), where marks need a darker back to be read.'],
       ['Get_Value(name)', 'A value your battle script gave with `HUD.Set_Value`, or nil.'],
@@ -2104,6 +2134,27 @@ end`
 		<Shared_Notes>My_Record</Shared_Notes>
 	</Game_Mode>
 </Game_Modes>`
+  },
+  'pilot-views': {
+    title: 'In Data/XML/Modes/My_Mode.xml',
+    code: `<Flight_Keys>
+	<Group Name="Keyboard">
+		<Key Label="Mouse" Text="Pitch, yaw and fire" />
+		<Key Code="KeyW KeyS" Action="Throttle_Up Throttle_Down" Text="Throttle" />
+		<Key Code="KeyA KeyD" Action="Roll_Left Roll_Right" Text="Roll" />
+		<Key Code="ShiftLeft" Action="Boost" Label="Shift" />
+		<Key Code="KeyE" Action="Nearest_Enemy" />
+		<Key Code="KeyC" Action="Change_View" />
+		<Key Code="KeyN" Action="Pick_View" Label="N (hold) + 1 to 5" Text="Cameras" />
+	</Group>
+</Flight_Keys>
+<Pilot_Views>
+	<View Key="Digit1" Name="Behind" Show="Behind" />
+	<View Key="Digit2" Name="Under" At="-0.9 0 -0.4" Tilt="8" />
+	<View Key="Digit3" Name="Above" At="-1 0 6.5" Look="Craft" Top="Nose" />
+	<View Key="Digit4" Name="Round" At="4 0 0.7" Round="40" />
+	<View Key="Digit5" Name="Fly past" At="8 1.2 0.4" Wait="6" />
+</Pilot_Views>`
   },
   'flight-keys': {
     title: 'In Data/XML/Modes/My_Mode.xml',

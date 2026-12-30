@@ -243,6 +243,7 @@ export default {
   Camera: 'Caméra',
   CAPTURE: 'CAPTURE',
   Centre: 'Centre',
+  'Choose a camera': 'Choisir une caméra',
   Cinema: 'Cinéma',
   Cold: 'Froid',
   Colour: 'Couleur',

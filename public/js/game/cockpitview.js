@@ -96,7 +96,9 @@ function litGeometryOf(part) {
 function picturesOf(group) {
   const pictures = [];
   group.traverse(({ material }) => {
-    if (material) for (const picture of [material.map, ...Object.values(material.uniforms || {}).map(({ value }) => value)]) if (picture?.userData?.ready) pictures.push(picture.userData.ready);
+    if (material)
+      for (const picture of [material.map, ...Object.values(material.uniforms || {}).map(({ value }) => value)])
+        if (picture?.userData?.ready) pictures.push(picture.userData.ready);
   });
   return Promise.allSettled(pictures);
 }
@@ -170,9 +172,13 @@ export class CockpitView {
         moving = parts?.of(mesh.bone);
       for (const { geometry, material } of mesh.subs) {
         if (!geometry.vertices || !geometry.indices) continue;
-        const drawn = cockpit.lit && !picture ? this.litParts(geometry, material, light) : [this.part(geometryOf(geometry), picture || loadTexture(material.params.BaseTexture), !!picture)];
+        const drawn =
+          cockpit.lit && !picture
+            ? this.litParts(geometry, material, light)
+            : [this.part(geometryOf(geometry), picture || loadTexture(material.params.BaseTexture), !!picture)];
         // the pilot sees through glass
-        if (picture || !drawn.every(({ material: { transparent } }) => transparent)) coverGrid(grid, moving ? placed(geometry, moving.rest) : geometry, picture ? SCREEN : BODY);
+        if (picture || !drawn.every(({ material: { transparent } }) => transparent))
+          coverGrid(grid, moving ? placed(geometry, moving.rest) : geometry, picture ? SCREEN : BODY);
         (moving?.group || group).add(...drawn);
         light.add(mesh.name, drawn);
       }
@@ -219,7 +225,7 @@ export class CockpitView {
 
   // The camera of this frame, after the view from behind was set up.
   place(camera, dt, size) {
-    const goal = this.wanted && this.group ? 1 : 0;
+    const goal = this.wanted && this.group && !this.shooter.views?.current ? 1 : 0;
     this.inside = clamp(this.inside + Math.sign(goal - this.inside) * (dt / SWITCH_TIME), Math.min(goal, this.inside), Math.max(goal, this.inside));
     this.show(this.inside > 0.5);
     if (!this.inside) return 0;
@@ -275,6 +281,12 @@ export class CockpitView {
     if (this.group) this.group.visible = inside;
     if (this.craft) this.craft.flownInside = inside;
     this.shooter.setNear(inside ? NEAR : this.shooter.fighterNear());
+  }
+
+  // At once behind the craft again, for another camera (pilotviews.js).
+  stepOut() {
+    this.inside = 0;
+    this.show(false);
   }
 
   leave() {

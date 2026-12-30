@@ -45,6 +45,7 @@ import { OWN_ACTIONS } from './flightkeys.js';
 import { flyBack } from './flightreturn.js';
 import { FlightScenes } from './flightscene.js';
 import { OwnKeys } from './ownkeys.js';
+import { PilotViews } from './pilotviews.js';
 import { ComputerCrashes, crashShare, surfaceAt } from './crashes.js';
 import { boltSpeed } from './boltspeeds.js';
 import { crashOnGround, groundRules, meetGround, speedAfter, wayAfter } from './groundhits.js';
@@ -583,7 +584,8 @@ const FLIGHT_COMMANDS = {
   Invert_Pitch: shooter => shooter.invertPitch(),
   Nearest_Enemy: shooter => shooter.targetNearest(),
   Look_Behind: shooter => { shooter.cam.ready = false; },
-  Change_View: shooter => (shooter.cockpit ? shooter.cockpit.toggle() : shooter.press('KeyB')),
+  Pick_View: HOLDS,
+  Change_View: shooter => (shooter.views?.leave() ? undefined : shooter.cockpit ? shooter.cockpit.toggle() : shooter.press('KeyB')),
   Hide_HUD: () => document.body.classList.toggle('hud-hidden'),
   Show_Controls: shooter => shooter.toggleHelp(),
   Wing_Attack: shooter => shooter.orderWing('Attack'),
@@ -765,7 +767,7 @@ export class SpaceShooter extends CraftCommander {
     this.news = [];
     // the keys of a mode's own (flightkeys.js), and what its rules can add to flying a craft
     this.flightKeys = null;
-    this.combatPilots = null;
+    this.views = null;
     this.ownKeys = new OwnKeys(this);
     // the pilot's use of <Pilot_Abilities> (abilitypilot.js), and the sounds a mode makes itself (madesounds.js)
     this.heroSkills = null;
@@ -852,6 +854,7 @@ export class SpaceShooter extends CraftCommander {
   async loadFlightKeys() {
     const [mode] = await this.modesFor('flightKeys');
     this.flightKeys = mode?.flightKeys || null;
+    this.views = mode?.pilotViews ? new PilotViews(this, mode.pilotViews) : null;
   }
 
   async loadCockpits() {
@@ -1387,11 +1390,12 @@ export class SpaceShooter extends CraftCommander {
   }
 
   ownKey(e) {
-    const code = this.layout?.of(e.code);
-    if (!code) return false;
+    const code = this.layout?.of(e.code),
+      picks = this.layout && this.views && this.keys.has('Pick_View') && (e.repeat || this.views.pick(e.code));
+    if (!code && !picks) return false;
     e.preventDefault();
     e.stopImmediatePropagation();
-    if (!e.repeat) this.hold(code);
+    if (!e.repeat && !picks) this.hold(code);
     return true;
   }
 
@@ -5666,7 +5670,10 @@ export class SpaceShooter extends CraftCommander {
         _fq.copy(cam.quaternion);
         cam.position.lerpVectors(L.cam0.p, cam.position, e);
         cam.quaternion.slerpQuaternions(L.cam0.q, _fq, e);
-      } else if (this.cockpit) fov -= 4 * this.cockpit.place(cam, dt, S);
+      } else {
+        if (this.cockpit) fov -= 4 * this.cockpit.place(cam, dt, S);
+        fov = this.views?.place(cam, dt, S, shake) || fov;
+      }
     } else {
       const D = S * 2.2 * this.cam.dist + 60,
         Hh = Math.max(u.height || 0, S * 0.25);
@@ -6344,13 +6351,14 @@ export class SpaceShooter extends CraftCommander {
       D = lead ? this.aimDistance(lead) : 800;
     this.r.project(u.x + _f.x * D, u.y + _f.y * D, u.z + _f.z * D, _s);
     const A = (this.aimScreen ||= { x: cx, y: cy });
+    A.isBehind = _s.behind;
     if (!_s.behind) {
       A.x = _s.x;
       A.y = _s.y;
     }
     // (the cockpit's own instruments show these)
     if (own('Gauges') && !this.cockpit?.isInside) this.scaled(g, W, H, (w, h) => this.drawGauges(g, w, h));
-    if (!own('Reticle')) return;
+    if (!own('Reticle') || (A.isBehind && this.views?.current)) return;
     const ok = this.gunsReady,
       T = this.target && !this.target.dead ? this.target : null,
       inRange = !!T && !!lead && Math.hypot(T.x - u.x, T.y - u.y, (T.z || 0) - u.z) <= lead.range,

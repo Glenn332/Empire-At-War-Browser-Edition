@@ -483,6 +483,7 @@
           <li><a href="#flight-hud">A HUD of your own</a></li>
           <li><a href="#ground-hud">A HUD of your own on land</a></li>
           <li><a href="#flight-keys">Keys of your own</a></li>
+          <li><a href="#pilot-views">More cameras for pilots</a></li>
           <li><a href="#deploy-screen">A deploy screen of your own</a></li>
           <li><a href="#score-screen">A scoreboard of your own</a></li>
           <li><a href="#effects-and-music">Effects and music of your own</a></li>
@@ -851,12 +852,26 @@
             <code>Level</code>, <code>Invert_Pitch</code>, <code>Boost</code>, <code>Drift</code>, <code>Fire</code>, 
             <code>Second_Weapon</code>, <code>Switch_Guns</code>, <code>Switch_Launcher</code>, <code>Countermeasures</code>, <code>Target_Ahead</code>, <code>Next_Enemy</code>, 
             <code>Nearest_Enemy</code>, <code>Target_Attacker</code>, <code>Next_Hardpoint</code>, <code>Focus</code>, 
-            <code>Look_Around</code>, <code>Look_Behind</code>, <code>Change_View</code>, <code>Hide_HUD</code>, <code>Show_Controls</code>, 
+            <code>Look_Around</code>, <code>Look_Behind</code>, <code>Change_View</code>, <code>Pick_View</code>, <code>Hide_HUD</code>, <code>Show_Controls</code>, 
             <code>Scoreboard</code>, <code>Wing_Switch</code>, <code>Wing_Attack</code>, <code>Wing_Cover</code>, <code>Wing_Form_Up</code>, 
             <code>Wing_Formation</code>, <code>Wing_Spacing</code>, <code>Ability_1</code>, <code>Ability_2</code>, 
             <code>Ability_3</code>, <code>Ability_4</code>, <code>S_Foils</code>, <code>Hero_Ability</code>, <code>Power_Engines</code>, 
             <code>Power_Weapons</code>, <code>Power_Shields</code>, <code>Power_Balance</code>, <code>Chat</code>, <code>Land</code>, 
             <code>Change_Craft</code>, <code>Own_1</code>, <code>Own_2</code>, <code>Own_3</code>, <code>Own_4</code></p>
+        </section>
+
+        <section id="pilot-views">
+          <h2>More cameras for pilots</h2>
+          <p>
+            Beside the view from behind and the cockpit, a mode with <code>&lt;Flight_Keys&gt;</code> can have cameras of its own: on the
+            craft, going round it, or standing still while it flies past. The pilot holds the key of <code>Pick_View</code> and presses the
+            key of a view. The key of <code>Change_View</code> goes back.
+          </p>
+          <div data-snippet="pilot-views"></div>
+          <p>
+            Only the picture changes. The craft flies and aims as before, and the crosshair goes away while a camera looks the other way.
+            Over land a camera stays above the ground.
+          </p>
         </section>
 
         <section id="deploy-screen">

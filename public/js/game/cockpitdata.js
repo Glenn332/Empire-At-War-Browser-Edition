@@ -99,6 +99,7 @@ export function flightState(shooter, book) {
     Is_Boosting: !!shooter.boosting,
     Is_Drifting: !!shooter.drifting,
     Is_Inside: !!shooter.cockpit?.isInside,
+    Camera: shooter.views?.current?.name,
     Is_Ionized: me.ionUntil > world.time,
     // seconds until countermeasures are ready again, and until the protection of a new craft ends
     Countermeasures: shooter.control.Countermeasures ? Math.max(0, shooter.cm || 0) : undefined,
