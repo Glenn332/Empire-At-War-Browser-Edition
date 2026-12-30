@@ -13,14 +13,14 @@ import { db, selectionBoxColors } from '../gamedata.js';
 import { switchTarget } from './switchsides.js';
 import { BattleEditor, editsBattle } from './battleeditor.js';
 import { applyMapAI, loadMap, startEnvironment } from '../ted.js';
-import { loadModel, lighting, setPlanetEnvironment, depthMaterial, programSources, planetClock } from '../model.js';
+import { loadModel, lighting, setPlanetEnvironment, setWind, depthMaterial, programSources, planetClock } from '../model.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
 import { loadALO } from '../alo.js';
 import { iconUrl, iconCanvasRect, iconAtlas, atlasIcon } from '../icons.js';
 import { renderSkyAtlas, clearSkyAtlas } from '../skyreflect.js';
 import { refreshModEffects } from '../d3d9/material.js';
 import { texturesReady } from '../dds.js';
-import { buildTerrain, buildWater, drawSky, skyMaterial, heightAt, paintFog, fogTexture, CELL } from './terrain.js';
+import { buildTerrain, buildWater, drawSky, skyMaterial, lightSky, heightAt, paintFog, fogTexture, CELL } from './terrain.js';
 import { LandWorld, costOf, timeOf, isUpgrade, buildsFor, FACING, placeRotation, landPop } from './land.js';
 import { showHand, formation, slotAt, stretched, laidOut, WHEEL_TURN } from './placehand.js';
 import { ArcView } from './directview.js';
@@ -1398,6 +1398,8 @@ export class LandGame {
         this.audio.play(db.faction(this.factions[side]).str('Reinforcements_Ready_SFXEvent'));
     };
     const fx = (this.fx = new ParticleManager(scene, this.camera));
+    // heat haze is drawn into a picture of its own, which bends the finished one (post.js)
+    fx.heatScene = new THREE.Scene();
     this.shotLooks = new Shots(scene, fx);
     const decals = (this.decals = new Decals(world, scene));
     const particle = name => {
@@ -2384,7 +2386,9 @@ export class LandGame {
         ambient: [...env.ambient]
       };
     } else lighting.mapLights.value = null;
-    lighting.shadowTint.value.setRGB(-1, -1, -1);
+    lighting.shadowTint.value.setRGB(...(env?.shadow || [0.5, 0.5, 0.5]));
+    setWind(env?.wind);
+    lightSky(lighting.mapLights.value);
 
     const generation = (this.environmentGeneration = (this.environmentGeneration || 0) + 1);
     this.environmentSkies ||= new Map();
@@ -2413,7 +2417,7 @@ export class LandGame {
               if (!o.isMesh) return;
               const params = domes.get(name);
               if (params) {
-                o.material = skyMaterial(params);
+                o.material = skyMaterial(params, o.geometry);
                 entry.ticks.push(o.material.userData.tick);
               } else {
                 const src = o.material;
@@ -2452,6 +2456,7 @@ export class LandGame {
     const s = (this.lightningNow ||= lightningState()),
       was = !!s.light,
       light = stepLightning(s, L, real);
+    if (light || was) lightSky(lighting.mapLights.value, light);
     if (light) {
       const b = light.strength;
       if (this.bombardLit) lighting.fillColor2.value.setRGB(...lighting.fillColor2.value.toArray().map(c => c + b));
@@ -4190,6 +4195,7 @@ export class LandGame {
     }
     this.weatherLightning(wx.lightning || 0, real);
     this.fx.wind = windDisturbances(w, dt, this.fx.wind || []);
+    this.fx.heatOn = !!gfx.heat && !this.shooter;
     this.fx.update(dt);
     const L = this.audio.listener;
     const cineLook = this.tacticalCinematics?.on ? this.tacticalCinematics.evaluate('target') : null;
@@ -4794,8 +4800,10 @@ export class LandGame {
     F.end(U);
   }
 
+  // The glow of bright parts and the heat haze over the finished picture, with the grade of Cinematic Lighting on top.
   extraPost(R) {
-    if (!extraFxOn()) return null;
+    const isGraded = extraFxOn();
+    if (!isGraded && !gfx.bloom && !gfx.heat) return null;
     if (this.gpuOn && !this.extraGpu) {
       this.extraGpuLoad ||= Promise.all([import('../gpu/programs-space.js'), import('../gpu/programs-lens.js')]).then(
         () => (this.extraGpu = true),
@@ -4806,13 +4814,11 @@ export class LandGame {
     let P = this.extraFx;
     if (!P) {
       P = this.extraFx = new PostFX(R);
-      P.strength = GRADE.bloom;
-      P.mBright.uniforms.cutoff.value = GRADE.cutoff;
-      useGrade(P, true);
+      P.heatScene = this.fx.heatScene;
       this.extraCompiled = !R.compileAsync || !!R.isMirror || R === this.gpu;
       if (!this.extraCompiled)
         (async () => {
-          for (const m of [P.mBright, P.mBlur, P.mCombine, P.extraLens]) {
+          for (const m of [P.mBright, P.mBlur, P.mCombine]) {
             P.quad.material = m;
             await Promise.resolve(R.compileAsync(P.quad, P.quadCam, P.quadScene)).catch(() => {});
           }
@@ -4826,6 +4832,12 @@ export class LandGame {
       P.pr = R.getPixelRatio();
     }
     P.bloom = !!gfx.bloom;
+    P.heat = !!gfx.heat;
+    useGrade(P, isGraded);
+    P.smoothsEdges = isGraded;
+    const mapBloom = this.map.environment?.bloom;
+    // (the grade has a soft glow of its own on maps that ask for less)
+    P.setBloom(isGraded && (mapBloom?.strength ?? 0) < GRADE.bloom ? { strength: GRADE.bloom, cutoff: GRADE.cutoff, size: 0.25 } : mapBloom);
     return P;
   }
 

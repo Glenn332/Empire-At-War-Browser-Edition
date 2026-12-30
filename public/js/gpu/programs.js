@@ -67,7 +67,9 @@ const MODEL_DEFINES = [
   'INSTSKIN',
   'REFLECT',
   'SELF_SHADOW',
-  'SKYDOME'
+  'SKYDOME',
+  'WIND_TREE',
+  'WIND_GRASS'
 ];
 const LIGHTING_KEYS = [
   'sunDir',
@@ -118,9 +120,24 @@ fn skydomeColour(base: vec3f, cloud: vec4f, vertexColor: vec4f, normal: vec3f) -
   return clamp(mix(base, cloud.rgb, cloud.a * vertexColor.a) * light * 2.0, vec3f(0.0), vec3f(1.0));
 }`;
 
+// Trees and grass in the wind (WIND_GLSL in model.js); the wind takes the uvScrollRate slot, BendScale the detailScale one.
+const WIND_TREE_WGSL = `
+fn windPush(local: vec3f, root: vec2f, windBend: f32) -> vec2f {
+  let place = sin(root * 0.0062831853);
+  return D.uvScrollRate * windBend * D.detailScale * 0.5 * (sin(D.time * 2.0943951 + place.x * 6.2831853 * place.y) + 1.0);
+}`;
+const WIND_GRASS_WGSL = `
+fn windPush(local: vec3f, root: vec2f, windBend: f32) -> vec2f {
+  let speed = length(D.uvScrollRate); let bend = speed * D.detailScale;
+  if (speed <= 0.0) { return vec2f(0.0); }
+  let wave = 0.5 + 0.5 * sin(6.2831853 * fract(0.05 * (local.x + local.y) + (0.125 + 0.0875 * bend) * D.time));
+  return D.uvScrollRate / speed * windBend * (bend + (10.0 + 1.05 * bend) * wave);
+}`;
+
 function modelCode(D, instanced, depth, turned = false) {
   const L = [];
   const on = k => !!D[k];
+  const windy = on('WIND_TREE') || on('WIND_GRASS');
   L.push(
     PASS_WGSL,
     MODEL_DRAW_WGSL,
@@ -154,10 +171,12 @@ fn skyAt(r: vec3f) -> vec3f {
 fn arenaAt(at: u32, n: u32) -> u32 { return min(at, arrayLength(&arena) - n); }
 fn boneAt(b: f32, inst: u32) -> mat4x4f { let at = arenaAt(D.boneBase + inst * 96u + u32(clamp(i32(b), 0, 23)) * 4u, 4u); return mat4x4f(arena[at], arena[at + 1u], arena[at + 2u], arena[at + 3u]); }
 `);
+  if (windy) L.push(on('WIND_TREE') ? WIND_TREE_WGSL : WIND_GRASS_WGSL);
   L.push(`
 struct VIn {
   @location(0) position: vec3f, @location(1) normal: vec3f, @location(2) uv: vec2f,
   @location(3) tangent: vec3f, @location(4) binormal: vec3f,
+  ${windy ? '@location(8) windBend: f32,' : ''}
   ${on('USE_VCOLOR') ? '@location(5) color: vec4f,' : ''}
   ${on('SKINNED') ? '@location(6) skinIndex: vec4f, @location(7) skinWeight: vec4f,' : ''}
   @builtin(instance_index) ii: u32,
@@ -199,8 +218,9 @@ struct VOut {
   let vn = normalize(mat3x3f(P.view[0].xyz, P.view[1].xyz, P.view[2].xyz) * (mat3x3f(mm[0].xyz, mm[1].xyz, mm[2].xyz) * i.normal));
   var facing = vn.z * vn.z; facing *= facing; facing *= facing;
   o.vShade = clamp(${on('USE_VCOLOR') ? 'i.color.rgb' : 'vec3f(1.0)'} * (2.0 * facing + 0.1), vec3f(0.0), vec3f(1.0));`
-      : 'let wp = mm * vec4f(i.position, 1.0);'
+      : 'var wp = mm * vec4f(i.position, 1.0);'
   }
+  ${windy ? 'wp = vec4f(wp.xy + windPush(i.position, mm[3].xy, i.windBend), wp.zw);' : ''}
   o.vWorldPos = wp.xyz;
   ${on('DETAIL') ? 'o.vObjPos = i.position;' : ''}
   let nm = mat3x3f(mm[0].xyz, mm[1].xyz, mm[2].xyz);
@@ -425,6 +445,7 @@ const model = {
       ];
     if (D.USE_VCOLOR) a.push(['color', 4, 5]);
     if (D.SKINNED) a.push(['skinIndex', 4, 6], ['skinWeight', 4, 7]);
+    if (D.WIND_TREE || D.WIND_GRASS) a.push(['windBend', 1, 8]);
     return { vertex: a, instance: [] };
   },
   storage: true,
@@ -447,7 +468,7 @@ const model = {
     col3(f, o + 16, U.nebulaWave ? U.nebulaWave.value : U.specular && U.specular.value);
     f[o + 19] = num(U.glow);
     const s = U.uvScroll && U.uvScroll.value,
-      scrollRate = U.uvScrollRate || U.skyCloudScroll,
+      scrollRate = U.uvScrollRate || U.skyCloudScroll || (U.bendScale && U.wind),
       r = scrollRate && scrollRate.value;
     f[o + 20] = s ? s.x : 0;
     f[o + 21] = s ? s.y : 0;
@@ -456,7 +477,7 @@ const model = {
     f[o + 24] = num(U.ghost);
     f[o + 25] = num(U.dissolve);
     f[o + 26] = num(U.time);
-    f[o + 27] = num(U.detailScale);
+    f[o + 27] = num(U.detailScale || U.bendScale);
     f[o + 31] = U.alphaRef ? U.alphaRef.value : -1;
   },
   boneSource(m) {
@@ -546,7 +567,7 @@ fn sunlit(wp: vec3f) -> f32 {
   var s = textureSampleCompareLevel(shadowMap, shadowS, p.xy, d);
   s += textureSampleCompareLevel(shadowMap, shadowS, p.xy + vec2f(-o, -o), d) + textureSampleCompareLevel(shadowMap, shadowS, p.xy + vec2f(o, -o), d) + textureSampleCompareLevel(shadowMap, shadowS, p.xy + vec2f(-o, o), d) + textureSampleCompareLevel(shadowMap, shadowS, p.xy + vec2f(o, o), d);
   let e = min(p.xy, 1.0 - p.xy);
-  return mix(1.0, mix(0.5, 1.0, s / 5.0), smoothstep(0.0, 0.05, min(e.x, e.y)));
+  return mix(1.0, s / 5.0, smoothstep(0.0, 0.05, min(e.x, e.y)));
 }
 var<private> n: vec3f;
 var<private> toEye: vec3f;
@@ -598,7 +619,7 @@ fn layer(slot: f32) -> vec3f {
     if (w.z > 0.004) { c += layer(Ly.z) * w.z; }
     if (w.w > 0.004) { c += layer(Ly.w) * w.w; }
   }
-  c *= cl * sunlit(vWorld);
+  c *= cl * mix(max(P.shadowTint, vec3f(0.0)), vec3f(1.0), sunlit(vWorld));
   var glow = vec3f(0.0);
   for (var i = 0; i < 8; i++) {
     let G = T.glowAt[i];
@@ -683,10 +704,12 @@ struct Draw { model: mat4x4f, modelView: mat4x4f }
 @group(1) @binding(1) var mapS: sampler;
 @group(1) @binding(2) var framesT: texture_2d<f32>;
 @group(1) @binding(3) var sceneD: texture_2d<f32>;
+${kind === 'lit' ? '@group(1) @binding(4) var normalsT: texture_2d<f32>;\n@group(1) @binding(5) var normalsS: sampler;' : ''}
 @group(2) @binding(0) var<uniform> D: Draw;
 struct VIn { @location(0) position: vec3f, @location(1) center: vec4f, @location(2) tint: vec4f, @location(3) cell: vec4f, @location(4) slot: f32, @location(5) dir: vec4f }
-struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(1) vTint: vec4f, @location(2) vView: vec2f }
+struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(1) vTint: vec4f, @location(2) vView: vec2f${kind === 'lit' ? ', @location(3) vToSun: vec3f, @location(4) vHalfway: vec3f, @location(5) vAround: vec3f' : ''} }
 ${SOFT_WGSL}
+fn reach(facing: vec3f, way: vec3f) -> f32 { let x = dot(facing, way); return 0.25 + 0.5 * x + 0.3125 * (1.5 * x * x - 0.5); }
 @vertex fn vs(i: VIn) -> VOut {
   var o: VOut;
   o.vTint = i.tint;
@@ -702,6 +725,17 @@ ${SOFT_WGSL}
     let lx = at.x * co + at.z * so; let rz = at.z * co - at.x * so;
     let ly = at.y * cq + rz * sq; let lz = rz * cq - at.y * sq;
     at = vec3f(fa.x + cr * lx - sr * ly, fa.y + sr * lx + cr * ly, fa.z + lz);
+  }
+  ${
+    kind === 'lit'
+      ? `let axes = transpose(mat3x3f(P.view[0].xyz, P.view[1].xyz, P.view[2].xyz));
+  let facing = axes[2];
+  let along = axes[0] * cos(i.cell.w) + axes[1] * sin(i.cell.w); let across = cross(facing, along);
+  let halfway = normalize(normalize(P.cameraPosition - at) + P.sunDir);
+  o.vToSun = vec3f(dot(P.sunDir, along), dot(P.sunDir, across), dot(P.sunDir, facing));
+  o.vHalfway = vec3f(dot(halfway, along), dot(halfway, across), dot(halfway, facing));
+  o.vAround = P.fillColor * reach(facing, P.fillDir) + P.fillColor2 * reach(facing, P.fillDir2) + P.ambient;`
+      : ''
   }
   var mv = P.view * vec4f(at, 1.0);
   if (i.dir.w > 0.0) {
@@ -730,7 +764,13 @@ ${SOFT_WGSL}
       ? 'let t = textureSample(mapT, mapS, v.vUv); return vec4f(t.rg, 0.0, t.a * v.vTint.a);'
       : kind === 'add'
         ? 'let t = textureSample(mapT, mapS, v.vUv); return vec4f(t.rgb * v.vTint.rgb * softFade(v.pos, v.vView), 1.0);'
-        : 'let t = textureSample(mapT, mapS, v.vUv) * v.vTint; return vec4f(t.rgb, t.a * softFade(v.pos, v.vView));'
+        : kind === 'lit'
+          ? `let t = textureSample(mapT, mapS, v.vUv); let n = textureSample(normalsT, normalsS, v.vUv);
+  let bump = n.xyz * 2.0 - 1.0;
+  let shine = clamp(dot(bump, v.vHalfway), 0.0, 1.0); let shine2 = shine * shine;
+  let lit = t.rgb * (P.sunColor * clamp(dot(bump, v.vToSun), 0.0, 1.0) + v.vAround) + 0.5 * P.sunSpecular * n.a * shine * shine2 * shine2;
+  return vec4f(lit, t.a * v.vTint.a * softFade(v.pos, v.vView));`
+          : 'let t = textureSample(mapT, mapS, v.vUv) * v.vTint; return vec4f(t.rgb, t.a * softFade(v.pos, v.vView));'
   }
 }`;
 const particleKind = m =>
@@ -741,6 +781,7 @@ const particles = {
     m.isShaderMaterial &&
     !!m.uniforms &&
     !!m.uniforms.frames &&
+    !m.uniforms.normals &&
     m.vertexShader.startsWith('attribute vec4 center; attribute vec4 tint; attribute vec4 cell; attribute float slot;'),
   key: m => 'particles|' + particleKind(m),
   code: m => particleCode(particleKind(m)),
@@ -762,6 +803,18 @@ const particles = {
   textures: m => [m.uniforms.map.value, m.uniforms.frames.value, particleKind(m) === 'heat' ? null : env.softDepth],
   soft: m => particleKind(m) !== 'heat',
   params() {}
+};
+
+// Particles with a normal map, lit by the sun (LIT_FRAGMENT in particles.js).
+const litParticles = {
+  ...particles,
+  name: 'litParticles',
+  match: m => m.isShaderMaterial && !!m.uniforms && !!m.uniforms.frames && !!m.uniforms.normals,
+  key: () => 'litParticles',
+  code: () => particleCode('lit'),
+  layout: [...particles.layout, ...texBinding(4)],
+  textures: m => [m.uniforms.map.value, m.uniforms.frames.value, env.softDepth, m.uniforms.normals.value],
+  soft: () => true
 };
 
 const basicCode = (map, instanced, opaque, colors) =>
@@ -1009,23 +1062,35 @@ const skydome = simple({
   name: 'skydome',
   match: m => m.isShaderMaterial && !!m.uniforms && !!m.uniforms.clouds && !!m.uniforms.cloudScale && !!m.uniforms.cloudRate,
   params: [
+    ['skyLights', 'm4'],
+    ['skyLightsY', 'c3'],
     ['cloudScale', 'f'],
+    ['skyLightsZ', 'c3'],
     ['cloudRate', 'f'],
+    ['emissive', 'c3'],
     ['time', 'f']
   ],
   textures: ['map', 'clouds'],
   vertex: () => [
     ['position', 3, 0],
-    ['uv', 2, 1]
+    ['uv', 2, 1],
+    ['normal', 3, 2],
+    ['color', 4, 3]
   ],
   code: () => `
-struct VIn { @location(0) position: vec3f, @location(1) uv: vec2f }
-struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(1) vDir: vec3f }
-@vertex fn vs(i: VIn) -> VOut { var o: VOut; o.vUv = i.uv; o.vDir = (D.model * vec4f(i.position, 1.0)).xyz - P.cameraPosition; o.pos = glDepth(P.proj * D.modelView * vec4f(i.position, 1.0)); return o; }
+struct VIn { @location(0) position: vec3f, @location(1) uv: vec2f, @location(2) normal: vec3f, @location(3) color: vec4f }
+struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(1) vDir: vec3f, @location(2) vNormal: vec3f, @location(3) vColor: vec4f }
+@vertex fn vs(i: VIn) -> VOut { var o: VOut; o.vUv = i.uv; o.vColor = i.color; o.vNormal = (D.model * vec4f(i.normal, 0.0)).xyz; o.vDir = (D.model * vec4f(i.position, 1.0)).xyz - P.cameraPosition; o.pos = glDepth(P.proj * D.modelView * vec4f(i.position, 1.0)); return o; }
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
   let base = textureSample(mapT, mapS, v.vUv).rgb;
-  let c = textureSample(cloudsT, cloudsS, v.vUv * D.cloudScale + vec2f(D.time * D.cloudRate, 0.0));
-  var col = base + c.rgb * c.a * 0.35;
+  let c = textureSample(cloudsT, cloudsS, vec2f(v.vUv.x + D.time * D.cloudRate, v.vUv.y) * D.cloudScale);
+  let inward = -normalize(v.vNormal);
+  let ways = transpose(mat3x3f(vec3f(D.skyLights[0].w, D.skyLights[1].w, D.skyLights[2].w), D.skyLightsY, D.skyLightsZ));
+  let x = inward * ways;
+  let reach = 0.25 + 0.5 * x + 0.3125 * (1.5 * x * x - 0.5);
+  let summed = D.skyLights[0].rgb * reach.x + D.skyLights[1].rgb * reach.y + D.skyLights[2].rgb * reach.z + D.skyLights[3].rgb;
+  let light = clamp(summed * v.vColor.rgb + D.emissive, vec3f(0.0), vec3f(1.0));
+  var col = clamp(mix(base, c.rgb, c.a * v.vColor.a) * light * 2.0, vec3f(0.0), vec3f(1.0));
   // the map's fog toward the horizon (see SKY_HAZE in terrain.js)
   if (P.fogRange.y > 0.0) { col = mix(col, P.fogTint, 1.0 - smoothstep(-0.02, 0.2, normalize(v.vDir).z)); }
   return vec4f(col, 1.0);
@@ -1115,63 +1180,44 @@ const sheetVertex = () => [
   ['depth', 1, 1]
 ];
 
-const waterUnder = simple({
-  name: 'waterUnder',
-
-  match: m => m.isShaderMaterial && !!m.uniforms && !!m.uniforms.under && !!m.uniforms.shore,
-
-  params: [
-    ['under', 'c3'],
-    ['time', 'f'],
-    ['shore', 'v2']
-  ],
-
-  vertex: sheetVertex,
-
-  code: () =>
-    SHEET_WGSL +
-    SHORE_WGSL +
-    sheetVS(false) +
-    `
-
-@fragment fn fs(v: VOut) -> @location(0) vec4f { let a = shoreAlpha(v.vDepth) * sheetHaze(v.vWorld); return vec4f(vec3f(1.0 - a) + a * D.under, 1.0); }`
-});
-
-const waterOver = simple({
-  name: 'waterOver',
-
-  match: m => m.isShaderMaterial && !!m.uniforms && !!m.uniforms.over && !!m.uniforms.ripple,
-
+const water = simple({
+  name: 'water',
+  match: m => m.isShaderMaterial && !!m.uniforms && !!m.uniforms.refraction && !!m.uniforms.under && !!m.uniforms.ripple,
   params: [
     ['mirror', 'm4'],
     ['over', 'c3'],
     ['bend', 'f'],
+    ['under', 'c3'],
+    ['bendUnder', 'f'],
     ['ripple', 'v4'],
+    ['shore', 'v2'],
     ['side', 'f'],
-    ['time', 'f'],
-    ['shore', 'v2']
+    ['time', 'f']
   ],
-
-  textures: ['bump', 'reflection', 'fog'],
-
+  textures: ['bump', 'reflection', 'refraction', 'fog', 'skyMap'],
   vertex: sheetVertex,
-
   code: () =>
     SHEET_WGSL +
     SHORE_WGSL +
     sheetVS(true) +
     `
-
+fn skyToward(way: vec3f) -> vec3f {
+  let a = abs(way);
+  var face = 0.0; var forward = vec3f(0.0); var up = vec3f(0.0, 0.0, 1.0);
+  if (a.x >= a.y && a.x >= a.z) { face = select(1.0, 0.0, way.x > 0.0); forward = vec3f(sign(way.x), 0.0, 0.0); }
+  else if (a.y >= a.z) { face = select(3.0, 2.0, way.y > 0.0); forward = vec3f(0.0, sign(way.y), 0.0); }
+  else { face = select(5.0, 4.0, way.z > 0.0); forward = vec3f(0.0, 0.0, sign(way.z)); up = vec3f(0.0, 1.0, 0.0); }
+  let at = clamp(vec2f(dot(way, cross(forward, up)), dot(way, up)) / max(dot(way, forward), 1e-4) * 0.5 + 0.5, vec2f(0.004), vec2f(0.996));
+  return textureSampleLevel(skyMapT, skyMapS, vec2f((face + at.x) / 6.0, at.y), 0.0).rgb;
+}
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
-
-  let d = (textureSample(bumpT, bumpS, slide(v.vWorld, D.ripple, -0.7853982)).xy - 0.5) * 2.0 + (textureSample(bumpT, bumpS, slide(v.vWorld, D.ripple, 0.7853982)).xy - 0.5) * 2.0;
-
-  let r = textureSample(reflectionT, reflectionS, clamp((v.vMirror.xy + d * D.bend * 200.0) / v.vMirror.w, vec2f(0.002), vec2f(0.998))).rgb;
-
+  let d = (textureSample(bumpT, bumpS, slide(v.vWorld, D.ripple, -0.7853982)).xyz - 0.5) * 2.0 + (textureSample(bumpT, bumpS, slide(v.vWorld, D.ripple, 0.7853982)).xyz - 0.5) * 2.0;
+  let push = d.xy * 200.0 / v.vMirror.w;
+  let mirrored = textureSample(reflectionT, reflectionS, clamp(v.vMirror.xy / v.vMirror.w + push * D.bend, vec2f(0.002), vec2f(0.998))).rgb;
+  let below = textureSampleLevel(refractionT, refractionS, clamp(v.pos.xy / vec2f(textureDimensions(refractionT)) + push * D.bendUnder, vec2f(0.002), vec2f(0.998)), 0.0).rgb;
+  let sky = skyToward(reflect(normalize(v.vWorld - P.cameraPosition), normalize(d * vec3f(1.0, 1.0, 15.0))));
   let seen = mix(0.3, 1.0, textureSample(fogT, fogS, v.vWorld.xy / D.side).r);
-
-  return vec4f(r * D.over * shoreAlpha(v.vDepth) * seen * sheetHaze(v.vWorld), 1.0);
-
+  return vec4f((mirrored * D.over * seen + below * D.under) * sky, shoreAlpha(v.vDepth) * sheetHaze(v.vWorld));
 }`
 });
 
@@ -1436,6 +1482,7 @@ export const families = [
   modelReflect,
   terrain,
   particles,
+  litParticles,
   basic,
   baySurface,
   decals,
@@ -1445,8 +1492,7 @@ export const families = [
   pills,
   bolts,
   ghost,
-  waterUnder,
-  waterOver,
+  water,
   lava,
   ice,
   laserBeam,

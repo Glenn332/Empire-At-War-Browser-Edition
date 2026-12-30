@@ -942,17 +942,45 @@ export class GPURenderer {
     rp.setBindGroup(0, T.softGroup);
     rp.draw(3);
     rp.end();
+    this.resumePass(T, ctx);
+  }
+
+  // Copies what is drawn so far into the texture (see scenepicture.js), and goes on drawing.
+  copyScene(texture) {
+    const T = this.passT;
+    if (!this.pass) return;
+    this.pass.end();
+    let copy = this.textures.get(texture);
+    if (!copy || copy.w !== T.w || copy.h !== T.h || copy.format !== T.format) {
+      if (copy) this.later(copy.tex);
+      const tex = this.device.createTexture({
+        size: [T.w, T.h],
+        format: T.format,
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+      });
+      copy = { tex, view: tex.createView(), w: T.w, h: T.h, format: T.format, gen: (this.targetGen = (this.targetGen || 0) + 1), version: texture.version, rt: true, dim: '2d', levels: 1 };
+      this.textures.set(texture, copy);
+    }
+    if (T.samples > 1)
+      this.encoder.beginRenderPass({ colorAttachments: [{ view: T.colorView, resolveTarget: copy.view, loadOp: 'load', storeOp: 'store' }] }).end();
+    else this.encoder.copyTextureToTexture({ texture: T.color }, { texture: copy.tex }, [T.w, T.h]);
+    this.resumePass(T, this.ctx);
+  }
+
+  resumePass(T, ctx) {
     const pass = this.encoder.beginRenderPass({
       colorAttachments: [
         { view: T.colorView, resolveTarget: T.samples > 1 && !this.holdResolve ? T.resolve : undefined, loadOp: 'load', storeOp: 'store' }
       ],
-      depthStencilAttachment: {
-        view: T.depthView,
-        depthLoadOp: 'load',
-        depthStoreOp: 'store',
-        stencilLoadOp: 'load',
-        stencilStoreOp: 'store'
-      }
+      depthStencilAttachment: T.depthView
+        ? {
+            view: T.depthView,
+            depthLoadOp: 'load',
+            depthStoreOp: 'store',
+            stencilLoadOp: 'load',
+            stencilStoreOp: 'store'
+          }
+        : undefined
     });
     this.pass = pass;
     this.last = { pipeline: null, g1: null, g3: null, vb: [], vo: [], ib: null, ref: 0 };

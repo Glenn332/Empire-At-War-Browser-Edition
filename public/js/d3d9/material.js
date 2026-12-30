@@ -470,11 +470,14 @@ function refreshFrame(lighting) {
   return true;
 }
 
-// The cloud shadows drift every frame: their place is read apart from the lights (only effects that read it refresh
+// The cloud shadows drift every frame: their place, and the wind, is read apart from the lights (only effects that read it refresh
 // for it).
-function refreshClouds(lighting) {
+function refreshWeather(lighting) {
   const frameState = frameOf(lighting);
   const at = lighting.cloudAt?.value;
+  const wind = lighting.wind?.value,
+    speed = wind ? Math.hypot(wind.x, wind.y) : 0;
+  frameState.wind = speed > 0 ? [wind.x / speed, wind.y / speed, 0, speed] : [0, 0, 0, 0];
   frameState.cloud = at && at.z > 0 && lighting.cloudMap?.value ? at : null;
 }
 
@@ -501,6 +504,7 @@ function frameValue(frameState, semantic, clock) {
         height = globalThis.innerHeight || 1080;
       return [width, height, 0.5 / width, 0.5 / height];
     }
+    case 'WIND_GRASS_PARAMS': return frameState.wind;
     case 'FOW_TEX_U': return frameState.fowSide > 0 ? [1 / frameState.fowSide, 0, 0, 0] : null;
     case 'CLOUD_TEX_U': return frameState.cloud ? [1 / frameState.cloud.z, 0, 0, frameState.cloud.x / frameState.cloud.z] : null;
     case 'CLOUD_TEX_V': return frameState.cloud ? [0, 1 / frameState.cloud.z, 0, frameState.cloud.y / frameState.cloud.z] : null;
@@ -550,7 +554,7 @@ export function constantTables(compiled, params, teamColor, lighting, clock) {
     }
   };
   tables.refresh = () => {
-    refreshClouds(lighting);
+    refreshWeather(lighting);
     const changed = refreshFrame(lighting);
     const frameState = frameOf(lighting);
     if (!changed && tables.signature === frameState.signature && !params[CHANGING_VALUES] && !stages.some(s => s.usesTime)) return;

@@ -44,6 +44,8 @@ export const lighting = {
   // the land map's cloud shadow texture and where it lies: (drift x, drift y, tile size), tile 0 for none
   cloudMap: { value: null },
   cloudAt: { value: new THREE.Vector3(0, 0, 0) },
+  // the map's wind: the way it blows, as long as it is strong
+  wind: { value: new THREE.Vector2() },
   // the map's own lights as the original game hands them to its effects, when the colours above are our own look
   // rather than the map's (land): { lights: [{ direction, color, specular }] (sun, fill, fill), ambient }, or null
   mapLights: { value: null }
@@ -54,6 +56,11 @@ export const boltLights = {
   boltN: { value: 0 }
 };
 gpuEnv.bolts = boltLights;
+
+export function setWind({ heading, speed } = { heading: 0, speed: 0 }) {
+  const angle = THREE.MathUtils.degToRad(heading);
+  lighting.wind.value.set(Math.cos(angle) * speed, Math.sin(angle) * speed);
+}
 const lightingAtStart = Object.fromEntries(
   Object.entries(lighting).map(([k, u]) => [k, u.value === null || u.value?.isTexture || typeof u.value !== 'object' ? u.value : u.value.clone()])
 );
@@ -81,6 +88,7 @@ export function setPlanetEnvironment(env) {
   for (const [key, value] of Object.entries(planetEnvironment(env))) planetLighting[key].value.fromArray(value);
 }
 
+const BENDS_IN_WIND = { 'tree.fx': 'WIND_TREE', 'grass.fx': 'WIND_GRASS' };
 const SKIP = /collision|shadowvolume|lightvisualize|meshheat/;
 const ADDITIVE = /additive|nebula|meshshield/;
 const SPEC_GLOW = /^(mesh|rskin)bumpspecglowcolorize\.fx$/;
@@ -102,6 +110,25 @@ vec3 skyIrradiance(vec3 n) {
 vec3 skydomeColour(vec3 base, vec4 cloud, vec4 vertexColor, vec3 normal) {
   vec3 light = clamp(skyIrradiance(-normal) * vertexColor.rgb + emissive, 0.0, 1.0);
   return clamp(mix(base, cloud.rgb, cloud.a * vertexColor.a) * light * 2.0, 0.0, 1.0);
+}`;
+
+// Trees and grass in the wind, as in the original game. A tree leans and rights itself every three seconds, each one at
+// its own moment by where it stands. Over grass a slower wave runs along the blades. windBend is how far a vertex gives
+// way (addWindBend).
+const WIND_GLSL = `
+attribute float windBend;
+uniform vec2 wind;
+uniform float bendScale;
+vec2 windPush(vec3 local, vec2 root) {
+#ifdef WIND_TREE
+  vec2 place = sin(root * 0.0062831853);
+  return wind * windBend * bendScale * 0.5 * (sin(time * 2.0943951 + place.x * 6.2831853 * place.y) + 1.0);
+#else
+  float speed = length(wind), bend = speed * bendScale;
+  if (speed <= 0.0) return vec2(0.0);
+  float wave = 0.5 + 0.5 * sin(6.2831853 * fract(0.05 * (local.x + local.y) + (0.125 + 0.0875 * bend) * time));
+  return wind / speed * windBend * (bend + (10.0 + 1.05 * bend) * wave);
+#endif
 }`;
 
 const VERT = `
@@ -127,8 +154,11 @@ uniform vec2 uvScroll;
 #ifdef UV_SCROLL_RATE
 uniform vec2 uvScrollRate;
 #endif
-#if defined(UV_SCROLL_RATE) || defined(SKYDOME)
+#if defined(UV_SCROLL_RATE) || defined(SKYDOME) || defined(WIND_TREE) || defined(WIND_GRASS)
 uniform float time;
+#endif
+#if defined(WIND_TREE) || defined(WIND_GRASS)
+${WIND_GLSL}
 #endif
 #ifdef SKYDOME
 // x: the material's CloudScrollRate, y: its CloudScale
@@ -186,6 +216,9 @@ void main() {
   #endif
 #else
   vec4 wp = mm * vec4(position, 1.0);
+#endif
+#if defined(WIND_TREE) || defined(WIND_GRASS)
+  wp.xy += windPush(position, mm[3].xy);
 #endif
   vWorldPos = wp.xyz;
 #ifdef DETAIL
@@ -761,6 +794,8 @@ function makeMaterial(mat, format, teamColor, selfShadow = false) {
   const rocky = !unlit && /asteroid/i.test(p.BaseTexture || '');
   if (rocky) defines.DETAIL = 1;
   if (skinned) defines.SKINNED = 1;
+  const bends = !skinned && BENDS_IN_WIND[shader];
+  if (bends) defines[bends] = 1;
   if (selfShadow && !unlit) defines.SELF_SHADOW = 1;
   const c3 = (v, d) => (Array.isArray(v) ? new THREE.Color(v[0], v[1], v[2]) : new THREE.Color(d, d, d));
   const diffuse = emissiveAdditive
@@ -803,6 +838,7 @@ function makeMaterial(mat, format, teamColor, selfShadow = false) {
       ...(nebula ? { nebulaWave: { value: new THREE.Vector3(p.DistortionScale ?? 0, p.SFreq ?? 0, p.TFreq ?? 0) } } : {}),
       ...(rocky ? { detailScale: { value: 0.09 } } : {}),
       ...(skydome ? skydomeUniforms(p) : {}),
+      ...(bends ? { bendScale: { value: p.BendScale ?? 1 }, time: planetClock } : {}),
       ...(defines.REFLECT ? { skyAtlas } : {}),
       ...(skinned ? { boneMatrices: { value: IDENTITY_BONES } } : {})
     },
@@ -1252,6 +1288,17 @@ function buildGeometry(model, g) {
   return geo;
 }
 
+// How far each vertex gives way to the wind: a tree more the higher it is, next to its size, and grass at the top of its
+// picture, with its foot held.
+function addWindBend(geometry, shader) {
+  if (!BENDS_IN_WIND[shader] || geometry.attributes.windBend || !geometry.attributes.uv) return;
+  const { position, uv } = geometry.attributes,
+    radius = geometry.boundingSphere.radius || 1,
+    bend = new Float32Array(position.count);
+  for (let i = 0; i < bend.length; i++) bend[i] = shader === 'tree.fx' ? (position.getZ(i) / radius) ** 2 : 1 - uv.getY(i);
+  geometry.setAttribute('windBend', new THREE.BufferAttribute(bend, 1));
+}
+
 const RIG_PARTS = {
   CLAV: 'CLAV',
   CLAVICLE: 'CLAV',
@@ -1632,6 +1679,7 @@ export function buildModel(model, { teamColor = null, showHidden = false, alt = 
         }
         continue;
       }
+      addWindBend(geo, sub.material.shader);
       const obj = new PartMesh(geo, makeMaterial(sub.material, sub.geometry.format, teamColor, selfShadow));
       if (obj.material.defines.SKINNED && sub.geometry.boneMap) {
         const skin = { mesh: obj, boneMap: sub.geometry.boneMap, mats: null };

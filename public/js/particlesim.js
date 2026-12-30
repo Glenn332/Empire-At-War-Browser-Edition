@@ -740,6 +740,8 @@ export const PARTICLE_CAP = { def: 30000, min: 30000, max: 50000, step: 1000 };
 // Emitters that keep running (engines, beams, ambient smoke) stop at this share of the particle budget, so a full
 // budget still leaves room for short effects such as explosions, impacts and muzzle flashes.
 const SUSTAINED_SHARE = 0.85;
+// The blend mode of particles with a normal map, lit by the sun.
+const BUMP_BLEND = 11;
 const SHORT_SYSTEM_SECONDS = 5;
 
 export class ParticleSim {
@@ -763,14 +765,15 @@ export class ParticleSim {
       own = !heat && this.ownModes.has(e.blend);
     if (b && b.heat === heat && b.own === own) return b.batch;
     const additive = e.blend === 1 || e.blend === 4;
-    const stretch = !!e.stretch && !heat;
+    const stretch = !!e.stretch && !heat,
+      normals = e.blend === BUMP_BLEND && !heat && !own ? e.normals || null : null;
     const key =
-      e.texture.toUpperCase() + (heat ? '|H' : own ? '|M' + e.blend : additive ? '|A' : '|B') + (e.noDepth ? 'N' : '') + (stretch ? 'S' : '');
+      e.texture.toUpperCase() + (heat ? '|H' : own ? '|M' + e.blend : additive ? '|A' : normals ? '|L' + normals.toUpperCase() : '|B') + (e.noDepth ? 'N' : '') + (stretch ? 'S' : '');
     let batch = this.batches.get(key);
     if (!batch)
       this.batches.set(
         key,
-        (batch = new Batch(key, { key, texture: e.texture, additive, noDepth: !!e.noDepth, heat: !!heat, stretch, mode: own ? e.blend : null }))
+        (batch = new Batch(key, { key, texture: e.texture, normals, additive, noDepth: !!e.noDepth, heat: !!heat, stretch, mode: own ? e.blend : null }))
       );
     e._batch = { heat, own, batch };
     return batch;
