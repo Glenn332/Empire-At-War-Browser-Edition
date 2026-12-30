@@ -185,7 +185,10 @@ export const TAGS = [
       ['<Damaged_Craft Smoke Smoke_Below Fire Fire_Below>', 'Trails of damaged craft: the particle file `Smoke` below the hull `Smoke_Below` (0.5 is half), and `Fire` below `Fire_Below`. Made for a craft of size 10.'],
       ['<Dust Amount>', 'Dust that flies past the pilot, up to an `Amount` of 1000.'],
       ['<Ion_Lightning>', 'Lightning over what an ion shot has stopped.'],
+      ['<Broken_Craft Pieces Seconds Fire>', 'The hull of a craft that is destroyed breaks into `Pieces`, 2 to 8 and 4 when left out, that fly on the way it had for about `Seconds`, 0.5 to 20 and 4 when left out. Over land they fall. `Fire` is a particle file each of them burns with, made for a piece of size 5. An example is `<Broken_Craft Fire="P_My_Smoke" />`.'],
       ['<Engine_Glow Size Color>, <Craft Types Color Engines>', 'Light at the engines of the pilot\'s craft, with a flare on boost, by `Size` and `Color`. Each `<Craft>` in it gives `Types` a `Color` or `Engines`: places as `forward left up` with commas between them, such as `"-3 0.5 0"`, for models that do not mark their engines. A place on the left also counts on the right.'],
+      ['<Engine_Flames Color Length Boost_Length Glow Boost_Glow Idle>', 'Light in the engines of all craft and ships, a glow about them and a flame behind them that grow with the speed, in place of the effects on their models and of `<Engine_Glow>`. An example is `<Engine_Flames />`. `Length` and `Boost_Length` are how long flames of craft are at full speed (1) and in a boost (2.5), and `Glow` how wide the glow is (1.6), all in widths of the engine, up to 40. `Boost_Glow` is the share by which the glow grows in a boost (0.4), and `Idle` how much of its light an engine keeps at rest, from 0 to 1 (0.36). Those of ships are a quarter as long. Engines on a part of a craft that moves, such as a wing that opens, move with it.'],
+      ['<Craft Types Color Length Boost_Length Glow Boost_Glow Idle Engines>', 'In `<Engine_Flames>`: the same for the `Types` it names, craft or ships. `Engines` are their places as in `<Engine_Glow>`, used instead of those on the model; they do not move with its parts. A fourth number is how wide an engine is, and a fifth how tall, for one that is a slot: `"-6 0 0.5 9 1"`.'],
       ['<Missile_Glow Size Color Torpedo_Color Hide_Models>', 'Light and a trail on the missiles of craft, by `Size`, `Color` and `Torpedo_Color`. The models of those named in `Hide_Models` are not drawn.'],
       ['<Hyperspace_Streaks Color Stretch Burn_Up>', 'Ships become lines of light as they jump, in `Color`. With `Stretch="Yes"` their hulls are drawn out along their way too, come from farther off, and leave with their engines burning white. `Burn_Up` is how long before the jump that begins, in seconds (1.5), or `Whole` for a glow that grows from the moment they are sent away.'],
       ['<Flak File Every Reach Size>', 'Bursts between ships of both sides, which hit nothing: the particle file `File`, one `Every` so many seconds ("0.65 1.35", from and to), between ships that are `Reach` apart ("400 3200"), of the size `Size` ("16 36").'],
@@ -2267,6 +2270,13 @@ end`
 	</Engine_Glow>
 </Battle_Effects>
 <Battle_Music>Battle_Music/My_Music</Battle_Music>`
+  },
+  'engine-flames': {
+    title: 'In <Battle_Effects>',
+    code: `<Engine_Flames Color="0.55 0.8 1" Boost_Length="3">
+	<Craft Types="X-WING" Color="1 0.4 0.46" />
+	<Craft Types="TIE_FIGHTER" Color="1 0.2 0.13" Length="0" Boost_Glow="0.9" Engines="-3 0.5 0 0.8" />
+</Engine_Flames>`
   },
   'distant-battle': {
     title: 'Data/Scripts/Modes/My_Mode.lua',

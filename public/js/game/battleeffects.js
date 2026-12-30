@@ -6,19 +6,44 @@ import { readShots } from './shotreader.js';
 
 export { rowFor };
 const isYes = (node, name) => /^(yes|true|1)$/i.test(node.attrs[name] || '');
+const FARTHEST = 1e5; // no number of a range is larger
 // "0.65 1.35": from the first number to the second.
 function range(node, name, fallback) {
   const parts = (node.attrs[name] || '').trim().split(/[\s,]+/).map(parseFloat);
-  return parts.length === 2 && parts.every(part => part >= 0) && parts[0] <= parts[1] ? parts : fallback;
+  const isRange = parts.length === 2 && parts.every(part => Number.isFinite(part) && part >= 0) && parts[0] <= parts[1];
+  return isRange ? parts.map(part => Math.min(FARTHEST, part)) : fallback;
 }
 
-// "-6.5 1 0, -3 0 0": the engines on the left and in the middle, each on the left with its match on the right.
+// "-6.5 1 0, -3 0 0": the engines on the left and in the middle, each on the left with its match on the right. A fourth and a
+// fifth number are how wide and how tall a nozzle is.
 const places = text =>
   (text || '')
     .split(',')
     .map(place => place.trim().split(/\s+/).map(Number))
-    .filter(place => place.length === 3 && place.every(Number.isFinite))
-    .flatMap(([x, y, z]) => (y ? [{ x, y, z }, { x, y: -y, z }] : [{ x, y, z }]));
+    .filter(place => place.length >= 3 && place.length <= 5 && place.every(Number.isFinite))
+    .flatMap(([x, y, z, wide, tall = wide]) => {
+      const size = wide > 0 && tall > 0 ? { wide: wide / 2, tall: tall / 2 } : {};
+      return y
+        ? [
+            { x, y, z, ...size },
+            { x, y: -y, z, ...size }
+          ]
+        : [{ x, y, z, ...size }];
+    });
+
+// A colour no darker than black and no brighter than BRIGHTEST times white, so that a slip in a row does not fill the screen.
+const BRIGHTEST = 4;
+const tint = (node, name, fallback) => color(node, name, fallback)?.map(value => Math.min(BRIGHTEST, Math.max(0, value))) ?? null;
+const LONGEST = 40; // widths of the nozzle
+// How engines burn, in widths of the nozzle. What a row leaves out is as in `usual`.
+const flames = (node, usual) => ({
+  color: tint(node, 'Color', usual.color),
+  length: Math.min(LONGEST, number(node, 'Length', usual.length)),
+  boost: Math.min(LONGEST, number(node, 'Boost_Length', usual.boost)),
+  glow: Math.min(LONGEST, number(node, 'Glow', usual.glow)),
+  boostGlow: Math.min(LONGEST, number(node, 'Boost_Glow', usual.boostGlow)),
+});
+
 
 const READERS = {
   // for ships and craft whose own data has no explosion
@@ -53,6 +78,7 @@ const READERS = {
     fire: file(node, 'Fire'),
     fireBelow: number(node, 'Fire_Below', 0.25)
   }),
+  // the hull of a craft goes to pieces as it is destroyed (brokencraft.js)
   Dust: node => ({ amount: Math.min(1000, number(node, 'Amount', 300)) }),
   Ion_Lightning: () => ({}),
   Engine_Glow: node => ({
@@ -60,6 +86,14 @@ const READERS = {
     color: color(node, 'Color', [0.65, 0.9, 1]),
     craft: node.all('Craft').map(row => ({ ...scopeOf(row, 'Types'), color: color(row, 'Color', null), engines: places(row.attrs.Engines) }))
   }),
+  // light, glow and flame at the engines of all craft and ships (engineflames.js)
+  Engine_Flames: node => {
+    const usual = flames(node, { color: [0.55, 0.8, 1], length: 1, boost: 2.5, glow: 1.6, boostGlow: 0.4, idle: 0.36, fire: '' });
+    return {
+      usual,
+      craft: node.all('Craft').map(row => ({ ...scopeOf(row, 'Types'), ...flames(row, usual), engines: places(row.attrs.Engines) }))
+    };
+  },
   Missile_Glow: node => ({
     size: number(node, 'Size', 21),
     missile: color(node, 'Color', [1, 0.7, 0.35]),

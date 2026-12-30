@@ -351,4 +351,82 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) field: vec2f }
 }`
 });
 
-families.push(compartment, bayField, bayProgram(true), bayProgram(false), sprites, beams, ringCut, spaceFog, bright, blur, combine, flare);
+// game/engineflames.js
+const engineFlames = simple({
+  name: 'engineFlames',
+  match: m => m.isShaderMaterial && m.name === 'engineFlames',
+  vertex: () => [['position', 3, 0]],
+  perInstance: ['at', 'back', 'side', 'tint', 'look'].map((field, i) => [field, 4, i + 1]),
+  params: [
+    ['time', 'f'],
+    ['pixel', 'f']
+  ],
+  code: () => `
+struct VIn { @location(0) position: vec3f, @location(1) at: vec4f, @location(2) back: vec4f, @location(3) side: vec4f, @location(4) tint: vec4f, @location(5) look: vec4f }
+struct VOut { @builtin(position) pos: vec4f, @location(0) vPlace: vec4f, @location(1) vTint: vec4f, @location(2) vLook: vec3f }
+@vertex fn vs(i: VIn) -> VOut {
+  var o: VOut;
+  let A = (P.view * vec4f(i.at.xyz, 1.0)).xyz; let B = (P.view * vec4f(i.back.xyz, 0.0)).xyz; let S = (P.view * vec4f(i.side.xyz, 0.0)).xyz; let U = cross(S, B);
+  let far = max(length(A), 1e-3); let w = i.at.w; let h = i.side.w; let small = min(w, h); let part = i.position.z;
+  let E = -A / far; let q = i.position.xy; let face = dot(E, B); let slot = step(1.8, max(w / h, h / w));
+  var broad = 0.0; var p: vec3f; var strength: f32;
+  if (part < 0.5) {
+    p = A + S * q.x * w + U * q.y * h + B * small * 0.08;
+    strength = smoothstep(0.02, 0.3, face);
+  } else if (part < 1.5) {
+    var X = S - E * dot(S, E); let l = length(X);
+    if (l > 0.05) { X = X / l; } else { X = normalize(U - E * dot(U, E)); }
+    let Y = cross(E, X);
+    let wide = max(small, max(abs(dot(S, X)) * w, abs(dot(U, X)) * h)); let tall = max(small, max(abs(dot(S, Y)) * w, abs(dot(U, Y)) * h));
+    p = (A + B * small * 0.5 + (X * q.x * wide + Y * q.y * tall) * i.look.z) * max(0.3, 1.0 - small * 1.2 / far);
+    strength = smoothstep(-0.35, 0.7, face);
+  } else {
+    var across = cross(B, E); let l = length(across); let y = q.y * 0.5 + 0.5;
+    across = across / max(l, 1e-4);
+    p = A + B * (y * (i.back.w + 0.3 * small) - 0.3 * small) + across * q.x * length(vec2f(dot(S, across) * w, dot(U, across) * h));
+    strength = smoothstep(0.04, 0.32, l) * smoothstep(0.05, 0.6, i.back.w / small);
+    let level = abs(dot(S, across)); let up = abs(dot(U, across));
+    broad = slot * select(step(level, up), step(up, level), w > h);
+    strength = strength * mix(1.0, smoothstep(0.35, 0.7, l) * smoothstep(0.8, 0.96, max(level, up)), slot);
+  }
+  strength = strength * (1.0 + 0.08 * (1.0 - i.look.w) * (0.6 * sin(D.time * 47.0 + i.look.y) + 0.4 * sin(D.time * 69.0 + i.look.y * 2.3)));
+  o.vPlace = vec4f(q, part, select(2.0 * small / (far * D.pixel), broad, part > 1.5));
+  o.vTint = vec4f(i.tint.rgb, i.tint.a * strength); o.vLook = vec3f(i.look.x, w / h, i.look.y);
+  o.pos = glDepth(P.proj * vec4f(p, 1.0));
+  return o;
+}
+@fragment fn fs(v: VOut) -> @location(0) vec4f {
+  let t = v.vTint.rgb; var c: vec3f; let x = v.vPlace.x; let y = v.vPlace.y; let r = v.vLook.y; let slot = step(1.8, max(r, 1.0 / r));
+  let hot = mix(t, vec3f(1.0), mix(0.25 + 0.7 * v.vLook.x, 0.1 + 0.4 * v.vLook.x, slot));
+  if (v.vPlace.z < 0.5) {
+    let d = mix(length(v.vPlace.xy), pow(x * x * x * x + y * y * y * y, 0.25), slot);
+    let across = select(d, select(x, y, r > 1.0), slot > 0.5); let core = exp(-across * across * mix(9.0, 3.4, v.vLook.x));
+    let rings = 0.5 + 0.5 * cos(d * 21.0 - D.time * 0.7 + v.vLook.z); let blades = 0.5 + 0.5 * cos(atan2(y, x) * 12.0 + v.vLook.z); let ribs = 0.5 + 0.5 * cos(select(y / r, x * r, r > 1.0) * 7.0);
+    let made = mix(mix(0.55 + 0.45 * rings, 1.0, 0.45 * blades), 0.72 + 0.28 * ribs, slot);
+    c = (t * mix(0.5 + 0.35 * core, 0.45, slot) + hot * core * mix(0.95, 0.5, slot)) * (1.0 - smoothstep(0.8, 1.0, d)) * mix(1.0, made, smoothstep(36.0, 130.0, v.vPlace.w) * (1.0 - 0.75 * core));
+  } else if (v.vPlace.z < 1.5) {
+    let d = length(v.vPlace.xy); let g = max(0.0, 1.0 - d);
+    c = (t * g * g * 0.62 + hot * exp(-d * d * 16.0) * 0.3) * mix(1.0, 0.5, slot);
+  } else {
+    let k = clamp(y * 0.5 + 0.5, 0.0, 1.0); let s = 1.0 - k; let n = x / mix(1.0, 0.28, pow(k, 0.8)); let edge = 1.0 - smoothstep(0.64, 1.0, x * x);
+    c = (t * mix(exp(-n * n * 4.0), 0.7, v.vPlace.w) * edge * 0.8 + hot * mix(exp(-n * n * 15.0), 0.3 * edge, v.vPlace.w) * s * s * 0.85) * pow(s, 1.35) * smoothstep(0.0, 0.1, k);
+  }
+  return vec4f(c * v.vTint.a, 1.0);
+}`
+});
+
+families.push(
+  engineFlames,
+  compartment,
+  bayField,
+  bayProgram(true),
+  bayProgram(false),
+  sprites,
+  beams,
+  ringCut,
+  spaceFog,
+  bright,
+  blur,
+  combine,
+  flare
+);

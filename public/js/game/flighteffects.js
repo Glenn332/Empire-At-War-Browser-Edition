@@ -7,13 +7,16 @@ import { lighting } from '../model.js';
 import { rowFor } from './battleeffects.js';
 import { AbilityLooks } from './abilitylooks.js';
 import { BattleFlak } from './battleflak.js';
+import { BrokenCraft } from './brokencraft.js';
 import { hasLeapt } from './departure.js';
+import { EngineFlames } from './engineflames.js';
 import { boltTint } from './extrafx.js';
 import { isJumping } from './groundarrival.js';
 import { HullFires } from './hullfires.js';
 import { HullTones } from './hulltones.js';
 import { isLeaving, JumpingHulls } from './jumpinghull.js';
 import { LaserBatch } from './laser.js';
+import { hangOn, nozzlesNow } from './movingnozzles.js';
 import { ShotStyles } from './shotstyles.js';
 import { HYPER } from './sim.js';
 
@@ -42,7 +45,8 @@ const HURT = { most: 16, reach: 1500 };
 const DUST = { box: 500, near: 12, fade: 90, streak: 0.02, most: 7 };
 const ARCS = { perSecond: 14, reach: 5000 };
 const JUMP = { lead: 5, flight: 10, shutter: 0.8, places: 96, craft: 22, threads: 8, mostThreads: 60, leaving: 2000 };
-const MOST_NOZZLES = 14;
+const MOST_NOZZLES = 30;
+const MOST_CORNERS = 16; // a mesh whose corners are the places of engines has no more (a Corellian ship has 15)
 
 const _cell = { u: 0, v: 0, size: 0.5, r: 1, g: 1, b: 1 };
 const NOT_MOVED = { shift: 0, faster: 0 };
@@ -65,10 +69,13 @@ export class FlightEffects {
     this.stunned = new Map();
     this.threads = [];
     this.nozzles = new WeakMap();
+    this.flameLooks = new Map();
     this.hulls = new Map();
     this.jumped = new WeakSet();
     this.motes = Float32Array.from({ length: (effects.Dust?.amount || 0) * 4 }, (_, i) => wave(i, 12.9898));
     this.hullFires = effects.Hull_Fires ? new HullFires(this, effects.Hull_Fires) : null;
+    this.brokenCraft = effects.Broken_Craft ? new BrokenCraft(renderer, effects.Broken_Craft) : null;
+    this.engineFlames = effects.Engine_Flames ? new EngineFlames(renderer) : null;
     this.flak = effects.Flak ? new BattleFlak(this, effects.Flak) : null;
     this.jumpingHulls = effects.Hyperspace_Streaks?.stretch ? new JumpingHulls(this) : null;
     if (effects.picture) this.takePicture(effects.picture);
@@ -90,8 +97,21 @@ export class FlightEffects {
 
   // Loads the files before they are needed.
   warm() {
-    const { Explosions, Strikes, Damaged_Craft, Flak, Hull_Fires } = this.effects;
-    const files = [Explosions?.small, Explosions?.large, Explosions?.huge, Strikes?.hull, Strikes?.shield, Damaged_Craft?.smoke, Damaged_Craft?.fire, Flak?.file, Hull_Fires?.fire, Hull_Fires?.smoke, Hull_Fires?.blast];
+    const { Explosions, Strikes, Damaged_Craft, Broken_Craft, Engine_Flames, Flak, Hull_Fires } = this.effects;
+    const files = [
+      Explosions?.small,
+      Explosions?.large,
+      Explosions?.huge,
+      Strikes?.hull,
+      Strikes?.shield,
+      Damaged_Craft?.smoke,
+      Damaged_Craft?.fire,
+      Broken_Craft?.fire,
+      Flak?.file,
+      Hull_Fires?.fire,
+      Hull_Fires?.smoke,
+      Hull_Fires?.blast
+    ];
     for (const name of new Set(files)) if (name) this.renderer.fxParticles.state(name);
   }
 
@@ -99,6 +119,8 @@ export class FlightEffects {
     for (const { handle } of this.burning.values()) handle.release();
     this.burning.clear();
     this.hullFires?.dispose();
+    this.brokenCraft?.dispose();
+    this.engineFlames?.dispose();
     this.hullTones?.dispose();
     this.abilityLooks?.dispose();
     if (!this.batch) return;
@@ -112,7 +134,9 @@ export class FlightEffects {
     this.dt = dt || 0;
     this.hurt.length = 0;
     this.hullFires?.begin();
+    this.engineFlames?.begin(this.dt);
     if (world) this.flak?.step(this.dt);
+    if (world) this.brokenCraft?.step(this.dt, world.ground);
     this.styles?.begin(world, this.dt, this.shooter.cockpit?.isInside ? this.flown : null);
     const { batch, renderer } = this;
     if (!batch) return;
@@ -126,6 +150,7 @@ export class FlightEffects {
       this.hullFires?.end();
       this.jumpingHulls?.end(this.dt, this.renderer.sprites);
     }
+    this.engineFlames?.end();
     this.styles?.end(this.renderer.sprites, this.renderer.bolts);
     if (this.world) this.abilityLooks?.draw(this.world, this.dt);
     this.drawDust();
@@ -153,6 +178,11 @@ export class FlightEffects {
     if (!files) return false;
     const name = size >= files.hugeFrom ? files.huge : big ? files.large : files.small;
     return this.play(name, x, y, z || 0, size / EFFECT_SIZE);
+  }
+
+  // A craft that flew `way` is destroyed where its model `at` is: true when it goes to pieces.
+  craftGone(unit, way, at = unit.obj) {
+    return !!this.brokenCraft?.begin(unit, way, at);
   }
 
   strike(x, y, z, shotName, absorbed, growth = 1) {
@@ -298,6 +328,7 @@ export class FlightEffects {
     this.jumpingHulls?.burnUp(unit, sprites);
     this.hullFires?.unit(unit, sprites);
     if (this.effects.Ion_Lightning) this.lightning(unit, sprites, bolts);
+    this.flames(unit);
     if (!unit.isFighter) return;
     this.engines(unit, sprites);
     this.watchHurt(unit);
@@ -330,10 +361,35 @@ export class FlightEffects {
     }
   }
 
+  // The flames of a unit's engines. The pilot sees none of their own from inside.
+  flames(unit) {
+    const { engineFlames, shooter } = this,
+      isOwn = unit === this.flown;
+    if (!engineFlames || !unit.isMobile || !unit.engineAlive() || (isOwn && shooter.cockpit?.isInside)) return;
+    // (over land water may mirror what is behind the camera)
+    if (unit.isFighter && !isOwn && !this.world.ground && engineFlames.isBehind(unit)) return;
+    const asked = isOwn && { throttle: shooter.throttle, boost: shooter.boosting ? 1 : 0 };
+    let nozzles = this.nozzlesOf(unit);
+    if (unit.isFighter) nozzles = nozzlesNow(nozzles, unit);
+    if (nozzles.length)
+      engineFlames.draw(unit, nozzles, this.flameLook(unit.type), placing(unit), asked, stunnedUntil(unit) > this.world.time);
+  }
+
+  flameLook(type) {
+    const { usual, craft } = this.effects.Engine_Flames;
+    if (!this.flameLooks.has(type)) this.flameLooks.set(type, rowFor(craft, type.name.toUpperCase()) || usual);
+    return this.flameLooks.get(type);
+  }
+
+  // Whether <Engine_Flames> take the place of an engine effect on a model.
+  replaces(name) {
+    return !!this.engineFlames && IS_ENGINE.test(name);
+  }
+
   engines(unit, sprites) {
     const glow = this.effects.Engine_Glow,
       pilot = unit === this.flown;
-    if (!glow || !unit.engineAlive()) return;
+    if (!glow || this.engineFlames || !unit.engineAlive()) return;
     if (!pilot && !(this.shooter.me && unit.squad && unit.squad === this.shooter.me.squad)) return;
     const pace = (unit.speed || 0) / Math.max(1, unit.maxSpeed || 1),
       boost = pilot ? this.boostOf() : clamp01((pace - 1.05) * 2.5);
@@ -373,8 +429,11 @@ export class FlightEffects {
   nozzlesOf(unit) {
     let list = this.nozzles.get(unit);
     if (!list) {
-      const row = rowFor(this.effects.Engine_Glow?.craft || [], unit.type.name.toUpperCase());
-      this.nozzles.set(unit, (list = findNozzles(unit, row?.engines)));
+      const name = unit.type.name.toUpperCase(),
+        row = rowFor(this.effects.Engine_Glow?.craft || [], name),
+        own = this.effects.Engine_Flames && rowFor(this.effects.Engine_Flames.craft, name)?.engines;
+      this.nozzles.set(unit, (list = own?.length ? own : findNozzles(unit, row?.engines)));
+      if (this.engineFlames) darkenEngines(unit);
     }
     return list;
   }
@@ -490,7 +549,7 @@ export class FlightEffects {
   smearEngines(unit, nozzles, [fx, fy], long, strength, sprites) {
     const wide = Math.max(0.6, ((unit.hitB || 10) * 0.34) / Math.sqrt(nozzles.length)),
       place = placing(unit),
-      tint = this.effects.Engine_Glow ? this.engineTint(unit.type) : [0.5, 0.72, 1];
+      tint = this.engineFlames ? this.flameLook(unit.type).color : this.effects.Engine_Glow ? this.engineTint(unit.type) : [0.5, 0.72, 1];
     for (const nozzle of nozzles) {
       place(nozzle.x, nozzle.y, nozzle.z);
       this.line(0, _at.x, _at.y, _at.z, fx, fy, 0, long, wide, tint, 0.8 * strength);
@@ -633,7 +692,15 @@ function placing(unit) {
     _at.x = unit.x + ch * ahead - sh * side;
     _at.y = unit.y + sh * ahead + ch * side;
     _at.z = (unit.z || 0) + x * sp + up * cp;
+    return _at;
   };
+}
+
+// Hides the glowing meshes at the engines of a model, for the flames that are drawn there.
+function darkenEngines(unit) {
+  for (const [name, group] of unit.model?.meshByName || [])
+    if (IS_ENGINE.test(name) && group.children.some(mesh => mesh.material?.userData?.additive)) group.visible = false;
+  unit.instPlan = null;
 }
 
 // The points of a list, those closer together than a share of the craft taken as one.
@@ -663,8 +730,16 @@ export function findNozzles(unit, listed = []) {
   let points = [];
   for (const proxy of unit.proxies || []) {
     if (proxy.damage || proxy.byBone || !(IS_ENGINE.test(proxy.name) || proxy.plain)) continue;
-    const corners = distinct((unit.proxyPoints(proxy) || []).map(([x, y, z]) => ({ x: proxy.local.x - y, y: proxy.local.y + x, z: proxy.local.z + z })), near);
-    points.push(...(corners.length && corners.length <= 8 ? corners : [proxy.local]));
+    const { x: ahead, y: left, z: up } = unit.localOf(proxy.bone),
+      corners = distinct(
+        (unit.proxyPoints(proxy) || []).map(([x, y, z]) => ({ x: ahead - y, y: left + x, z: up + z })),
+        near
+      );
+    points.push(
+      ...(corners.length && corners.length <= MOST_CORNERS ? corners : [{ x: ahead, y: left, z: up }]).map(place =>
+        hangOn(proxy.bone, place, unit)
+      )
+    );
   }
   if (!points.length && unit.model)
     for (const [name, group] of unit.model.meshByName) {
@@ -672,8 +747,14 @@ export function findNozzles(unit, listed = []) {
       for (const mesh of group.children) {
         const places = mesh.geometry?.attributes.position;
         if (!places || places.count > 400) continue;
-        const matrix = placeInModel(unit, group, mesh);
-        for (let i = 0; i < places.count; i++) points.push(ofModel(_point.fromBufferAttribute(places, i).applyMatrix4(matrix), scale));
+        const matrix = placeInModel(unit, group, mesh),
+          skin = unit.model.skins?.find(one => one.mesh === mesh),
+          bones = mesh.geometry.attributes.skinIndex;
+        for (let i = 0; i < places.count; i++) {
+          const place = ofModel(_point.fromBufferAttribute(places, i).applyMatrix4(matrix), scale),
+            bone = skin ? unit.model.bones[skin.boneMap[bones.getX(i)]] : group.userData.bone || group.parent;
+          points.push(bone ? hangOn(bone, place, unit, !!skin) : place);
+        }
       }
     }
   points = distinct(points, near);

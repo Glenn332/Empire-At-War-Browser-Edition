@@ -4,6 +4,9 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { rowFor } from '../public/js/game/battleeffects.js';
+import { BrokenCraft } from '../public/js/game/brokencraft.js';
+import { EngineFlames } from '../public/js/game/engineflames.js';
+import { hangOn, nozzlesNow } from '../public/js/game/movingnozzles.js';
 import { BattleMusic } from '../public/js/game/battlemusic.js';
 import { findNozzles } from '../public/js/game/flighteffects.js';
 import { readGameModes } from '../public/js/game/gamemodes.js';
@@ -36,6 +39,128 @@ const tie = rowFor(effects.Engine_Glow.craft, 'TIE_FIGHTER');
 assert.deepEqual(tie.engines, [{ x: -3, y: 0.5, z: 0 }, { x: -3, y: -0.5, z: 0 }, { x: -4, y: 0, z: 1 }]);
 assert.equal(rowFor(effects.Engine_Glow.craft, 'A-WING'), undefined);
 
+// ---- craft that go to pieces ----
+{
+  const effectsOf = row =>
+    readGameModes(
+      `<Game_Modes><Game_Mode Name="A"><Direct_Control>Yes</Direct_Control><Battle_Effects>${row}</Battle_Effects></Game_Mode></Game_Modes>`
+    )[0].battleEffects;
+  assert.equal(effectsOf('<Dust />').Broken_Craft, undefined);
+
+  const scene = new THREE.Scene(),
+    fires = [],
+    particles = {
+      state: () => 'ready',
+      spawn: (name, frame) => (fires.push(frame), { release: () => fires.splice(fires.indexOf(frame), 1) })
+    },
+    broken = new BrokenCraft(
+      { scene, camera: { position: new THREE.Vector3() }, fxParticles: particles },
+      { pieces: 2, seconds: 2, fire: 'P_F' }
+    ),
+    half = x => ({ group: new THREE.Group().add(new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2))).translateX(x), r: 1 }),
+    unit = { type: { name: 'X' }, player: { id: 1 }, scale: 2, visualRadius: 10, obj: new THREE.Group() };
+  broken.hulls.set('X 1', [half(-3), half(3)]);
+  assert(broken.begin(unit, { x: 100, y: 0, z: 0 }));
+  assert.deepEqual(
+    scene.children.map(piece => piece.position.x),
+    [-6, 6],
+    'its pieces are where the hull was'
+  );
+  for (let i = 0; i < 30; i++) broken.step(1 / 30);
+  assert(scene.children.every(piece => piece.position.x > 60) && fires.length === 2, 'they keep its way and burn');
+  for (let i = 0; i < 40; i++) broken.step(1 / 30);
+  assert.deepEqual([scene.children.length, fires.length], [0, 0], 'and are gone after their time');
+  unit.obj.position.x = 9000;
+  assert.equal(broken.begin(unit, { x: 0, y: 0, z: 0 }), false, 'nothing is done for one far off');
+}
+
+// ---- flames at the engines ----
+{
+  const flamesOf = row =>
+    readGameModes(
+      `<Game_Modes><Game_Mode Name="A"><Direct_Control>Yes</Direct_Control><Battle_Effects>${row}</Battle_Effects></Game_Mode></Game_Modes>`
+    )[0].battleEffects.Engine_Flames;
+  assert.equal(flamesOf('<Dust />'), undefined);
+
+  const scene = new THREE.Scene(),
+    camera = new THREE.PerspectiveCamera(),
+    flames = new EngineFlames({ scene, camera, height: 1080 }),
+    unit = { id: 1, isFighter: true, speed: 0, maxSpeed: 100, health: 1, maxHealth: 1, visualRadius: 10 },
+    place = (x, y, z) => ({ x: x + 50, y, z }),
+    look = { color: [1, 0, 0], length: 1, boost: 3, glow: 1.6, boostGlow: 0.9, idle: 0.36 },
+    nozzles = [
+      { x: -5, y: 1, z: 0 },
+      { x: -5, y: -1, z: 0 }
+    ],
+    drawn = (speed, asked) => {
+      unit.speed = speed;
+      for (let i = 0; i < 60; i++) {
+        flames.begin(1 / 30);
+        flames.draw(unit, nozzles, look, place, asked, false);
+        flames.end();
+      }
+      const [, back, , tint, looks] = flames.fields;
+      return {
+        count: flames.mesh.geometry.instanceCount,
+        long: back.getW(0),
+        bright: tint.getW(0),
+        way: back.getX(0),
+        glow: looks.getZ(0)
+      };
+    },
+    slow = drawn(0),
+    fast = drawn(100),
+    boosted = drawn(100, { throttle: 1, boost: 1 });
+  assert.equal(slow.count, 2);
+  assert(slow.bright > 0.3 && slow.long === 0 && slow.way === -1, 'an engine at rest glows without a flame');
+  assert(fast.bright > slow.bright && fast.long > 0 && boosted.long > fast.long * 1.5, 'and burns brighter and longer with the speed');
+  assert(Math.abs(fast.glow - 1.6) < 1e-4 && boosted.glow > 2, 'the glow grows in a boost');
+  // the camera looks down, against z
+  const away = z => flames.isBehind({ x: 0, y: 0, z, visualRadius: 10 });
+  assert.deepEqual([away(-500), away(60), away(500)], [false, false, true], 'only a craft well behind the camera is left out');
+  const wasFast = flames.workOf(unit).thrust;
+  unit.speed = 0;
+  flames.begin(1);
+  assert(wasFast > 0.9 && flames.workOf(unit).thrust === 0, 'one that comes back into view burns as it flies then');
+  camera.position.set(90000, 0, 0);
+  assert.equal(drawn(100).count, 1, 'far off all engines of a craft are one light');
+  flames.dispose();
+  assert.equal(scene.children.length, 0);
+}
+
+// ---- engines on wings that open ----
+{
+  const root = new THREE.Group(),
+    wing = new THREE.Group(),
+    unit = {
+      scale: 2,
+      model: { root },
+      modelMatrix: (node, out) => (root.updateWorldMatrix(true, true), out.copy(root.matrixWorld).invert().multiply(node.matrixWorld))
+    },
+    round = ({ x, y, z }) => [x, y, z].map(value => Math.round(value * 1000) / 1000 + 0);
+  root.position.set(500, 0, 0);
+  wing.position.set(1, 0, 0);
+  root.add(wing);
+  const nozzles = [hangOn(wing, { x: -8, y: 6, z: 0 }, unit), { x: -8, y: 0, z: 1 }];
+  assert.deepEqual(
+    nozzlesNow(nozzles, unit).map(round),
+    [
+      [-8, 6, 0],
+      [-8, 0, 1]
+    ],
+    'at first they are where they were found'
+  );
+  wing.rotation.y = -Math.PI / 2;
+  assert.deepEqual(
+    nozzlesNow(nozzles, unit).map(round),
+    [
+      [-8, 2, 4],
+      [-8, 0, 1]
+    ],
+    'and then where the wing takes them'
+  );
+}
+
 // ---- engines on the back of the hull of a craft that marks none ----
 // A ball of size 2 in the middle, and wings that reach back to 9. Forward is -y in a model.
 function craftOf() {
@@ -59,6 +184,20 @@ function craftOf() {
   ball.children[0].matrixWorldAutoUpdate = false;
   ball.children[0].matrixWorld.makeTranslation(500, 500, 0);
   return { scale: 0.5, hitA: 9, hitB: 6, visualRadius: 9, proxies: [], engineGlows: [], modelMatrix, model: { meshByName: new Map([['BALL', ball], ['WINGS', wings]]) } };
+}
+// a ship whose hidden mesh has a corner for each of its eleven engines
+{
+  const corners = Array.from({ length: 11 }, (_, i) => [(i % 4) * 3, 0, Math.floor(i / 4) * 3]),
+    ship = {
+      ...craftOf(),
+      scale: 1,
+      visualRadius: 40,
+      proxies: [{ name: 'PE_ENGINES', bone: new THREE.Group() }],
+      proxyPoints: () => corners,
+      localOf: () => ({ x: -30, y: 0, z: 0 }),
+      modelMatrix: (node, out) => out.identity()
+    };
+  assert.equal(findNozzles(ship).length, 11, 'each corner is an engine');
 }
 const guessed = findNozzles(craftOf());
 assert.equal(guessed.length, 2);

@@ -1529,7 +1529,8 @@ export class Renderer {
     const per = type.num('Death_Persistence_Duration', 0),
       limit = spin ? T : per < 0 ? Infinity : (anim ? anim.duration : 0) + per + (end ? 0 : type.num('Death_Fade_Time', 0));
     const kept = spin || ((!!anim || !type.bool('Remove_Upon_Death')) && limit > 0);
-    if (!kept || !data || !u.obj.visible || this.clones.length - (this.wreckView ? this.wreckView.drawn : 0) >= 24) {
+    const isBroken = !spin && u.isFighter && this.flightEffects?.craftGone(u, { x: vx, y: vy, z: vz });
+    if (isBroken || !kept || !data || !u.obj.visible || this.clones.length - (this.wreckView ? this.wreckView.drawn : 0) >= 24) {
       if (rolled) this.explosion(u.x, u.y, u.z, size, false, boom);
       if (end && u.obj.visible) this.explosion(u.x, u.y, u.z, size, false, this.particleOf(end));
       return;
@@ -1588,12 +1589,26 @@ export class Renderer {
         roll: u.roll || 0,
         rate: type.num('Max_Rate_Of_Turn', 2.3) * 30 * (Math.PI / 180) * db.constants.num('Object_Max_Speed_Multiplier_Space', 1),
         boom,
-        size
+        size,
+        way: { x: vx, y: vy, z: vz }
       };
       u.wreck = { x: u.x, y: u.y, gone: false };
       // (over land it falls: groundfalls.js)
+      path.fall = this.groundView?.falls?.begin(holder, path, path.way, size);
     }
-    this.clones.push({ holder, inst, state, proxies, age: 0, limit, path, wreck: u.wreck || null, end: end ? this.particleOf(end) : '', size: size || 40 });
+    this.clones.push({
+      unit: u,
+      holder,
+      inst,
+      state,
+      proxies,
+      age: 0,
+      limit: path?.fall?.seconds ?? limit,
+      path,
+      wreck: u.wreck || null,
+      end: end ? this.particleOf(end) : '',
+      size: size || 40
+    });
     if (this.gloryCamera && type.str('Glory_Cinematics')) this.gloryCamera.begin(type, holder);
   }
 
@@ -1765,7 +1780,7 @@ export class Renderer {
         f.vz = u.speed * sp;
         return (
           u.obj.visible &&
-          (!isJumping(u) || (u === this.sceneShip && u.hyper.shown)) &&
+          !this.flightEffects?.replaces(px.name) &&
           (!px.engine || u.engineAlive()) &&
           (!px.turbo || u.turboOn()) &&
           (!px.plain || !u.turboOn()) &&
@@ -2066,7 +2081,9 @@ export class Renderer {
       if (!flying || c.age > c.limit) {
         const h = c.holder.position;
         c.path?.fall?.end();
+        if (c.path) {
         if (c.path) this.explosion(h.x, h.y, h.z, c.path.size, false, c.path.boom);
+        }
         if (c.end) this.explosion(h.x, h.y, h.z, c.size, false, c.end);
         if (c.wreck) c.wreck.gone = true;
         for (const p of c.proxies) if (p.sys) p.sys.release();
@@ -2351,7 +2368,7 @@ export class Renderer {
           const on = !isJumping(u) && (u.retreatFlight || u.speed > u.maxSpeed * 0.08) && u.engineAlive();
           for (const m of u.engineMeshes) if (m.visible !== on) m.visible = on;
         }
-        if (u.isMobile && !isJumping(u) && u.engineGlows.length) {
+        if (u.isMobile && !isJumping(u) && u.engineGlows.length && !effects?.engineFlames) {
           const thrust = u.retreatFlight ? 1 : 0.55 + 0.45 * Math.min(1, u.speed / (u.maxSpeed || 1));
           const V = u.view || u,
             c = Math.cos(V.heading),
