@@ -10,7 +10,7 @@ import { readBattleEffects, readBattleSounds, readStandIns, readVoices } from '.
 import { combinedRules, readBattleRules, readMapRules } from './battlerules.js';
 import { readBriefings } from './briefings.js';
 import { readMapObjects } from './mapobjects.js';
-import { readSkies } from './mapskies.js';
+import { readSkies, readSpaceSky } from './mapskies.js';
 import { readSpaceFields } from './spacefields.js';
 import { readBattleGround, withKnownGrounds } from './groundfiles.js';
 import { ownText } from '../ownlabels.js';
@@ -209,6 +209,8 @@ export function readGameModes(text) {
       mapObjects: readMapObjects(node.child('Map_Objects')),
       // the skies its space battles have in place of those of the maps (mapskies.js), or null
       skies: readSkies(node.child('Skies')),
+      // how the sky of its space battles is drawn (spacesky.js), or null
+      spaceSky: readSpaceSky(node.child('Space_Sky')),
       // how the nebulae, ion storms and asteroid fields of its maps work (spacefields.js), or null
       spaceFields: readSpaceFields(node.child('Space_Fields')),
       // the land maps it can be fought over (groundfiles.js), or null
@@ -341,10 +343,13 @@ export const frontModes = async () => (await offeredModes()).filter(mode => mode
 
 // The modes fought as one of the units that can be chosen: those with an entry among the battle types, or those behind the
 // button `menu` of the main menu, or all with null.
-export const controlModes = async (menu = '') => (await offeredModes()).filter(mode => mode.control && mode.script && (menu === null || mode.mainMenu === menu));
+export const controlModes = async (menu = '') =>
+  (await offeredModes()).filter(mode => mode.control && mode.script && (menu === null || mode.mainMenu === menu));
 
 // The buttons the modes add to the main menu, in the order of their files.
-export const mainMenus = async () => [...new Set((await offeredModes()).filter(mode => mode.control && mode.script && mode.mainMenu).map(mode => mode.mainMenu))];
+export const mainMenus = async () => [
+  ...new Set((await offeredModes()).filter(mode => mode.control && mode.script && mode.mainMenu).map(mode => mode.mainMenu))
+];
 
 // The modes of a battle, with the mode that rules this kind of battle added when none of them does.
 async function withRules(setup, kind, id) {
@@ -363,9 +368,8 @@ export const withFrontRules = setup => withRules(setup, 'fronts', setup.frontRul
 export const withControlRules = setup => withRules(setup, 'control', setup.controlRules || DEFAULT_CONTROL);
 
 // The modes of a battle with something of their own for its players: `groundHud` on land, and in space `cockpits`,
-// `flightHud`, `deployScreen`,
-// `flightKeys`, `battleEffects`, `battleMusic`, `trueSizes`, `mapObjects`, `skies`, `spaceFields`, `typeCopies`, `computerPilots`,
-// `pilotAbilities`, `madeSounds` or `voices`.
+// `flightHud`, `deployScreen`, `flightKeys`, `battleEffects`, `battleMusic`, `trueSizes`, `mapObjects`, `skies`, `spaceSky`,
+// `spaceFields`, `typeCopies`, `computerPilots`, `pilotAbilities`, `madeSounds` or `voices`.
 export async function modesWith(part, setup) {
   const chosen = new Set((await withControlRules(setup || {})).map(entry => entry.id));
   return (await gameModes()).filter(mode => mode.control && mode[part] && chosen.has(mode.id));

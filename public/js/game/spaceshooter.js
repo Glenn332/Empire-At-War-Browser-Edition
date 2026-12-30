@@ -6487,7 +6487,8 @@ export class SpaceShooter extends ShooterBattle {
       h = 94,
       y = H - 28 - h,
       hl = clamp(u.healthFrac ?? u.health / u.maxHealth, 0, 1),
-      sh = u.maxShield > 0 ? clamp(u.shield / u.maxShield, 0, 1) : -1,
+      isOut = u.shieldBarDown && !!this.game.fieldRules?.height,
+      sh = u.maxShield > 0 ? (isOut ? 0 : clamp(u.shield / u.maxShield, 0, 1)) : -1,
       low = hl < 0.3;
     glass(g, x, y, w, h, 'left');
     label(g, u.name, x + 16, y + 22, { size: 11 });

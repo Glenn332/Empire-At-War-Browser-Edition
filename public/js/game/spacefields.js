@@ -2,10 +2,46 @@
 // them while it places a map, and the battle keeps to them in sim.js updateFields. The host decides about its fields, so
 // every player of a multiplayer battle has those of the host. No mode shipped with the game has them.
 import * as THREE from '../../vendor/three/build/three.module.js';
-import { isYes } from './effectrows.js';
+import { colorOf, isNo, isYes, numberIn } from './effectrows.js';
 
-export function readSpaceFields(node) {
-  return node && { height: isYes(node.attrs.Height) };
+const KINDS = ['Nebula', 'Ion_Storm'];
+// What a <Solid_Cloud> can say in a number: what it is when left out, and from where to where it goes.
+const NUMBERS = { Density: [1, 0, 3], Size: [1, 0.3, 3], Brightness: [1, 0, 4] };
+
+function readCloud(node, kind) {
+  const amount = name => numberIn(node.attrs[name], ...NUMBERS[name]);
+  return {
+    color: colorOf(node.attrs.Color),
+    density: amount('Density'),
+    size: amount('Size'),
+    brightness: amount('Brightness'),
+    lightning: node.attrs.Lightning ? isYes(node.attrs.Lightning) : kind === 'Ion_Storm'
+  };
+}
+
+// How the rocks of asteroid fields are drawn (fieldrocks.js): how many small stones, and whether the large ones never leap.
+const MOST_STONES = 3;
+function readRocks(node) {
+  if (!node) return null;
+  return { small: numberIn(node.attrs.Small, 1, 0, MOST_STONES), isSteady: !isNo(node.attrs.Steady) };
+}
+
+// { height, clouds, rocks }: whether fields have a height, by kind how its solid cloud looks (fieldclouds.js), or null, and
+// what <Rocks> says, or null.
+export function readSpaceFields(node, warn = text => console.warn(text)) {
+  if (!node) return null;
+  const clouds = {};
+  for (const row of node.all('Solid_Cloud')) {
+    const given = (row.attrs.Kind || '').trim(),
+      kind = KINDS.find(name => name.toUpperCase() === given.toUpperCase());
+    if (kind) clouds[kind] = readCloud(row, kind);
+    else warn(`Solid_Cloud: there is no kind ${given || 'without a name'}`);
+  }
+  return {
+    height: isYes(node.attrs.Height),
+    clouds: Object.keys(clouds).length ? clouds : null,
+    rocks: readRocks(node.child('Rocks'))
+  };
 }
 
 // Gives a field the height it is drawn with: `z` is its middle and `h` half its height. It is measured along the axes of its

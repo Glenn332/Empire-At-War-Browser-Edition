@@ -227,6 +227,14 @@ step(2);
 assert(shooter.flying && shooter.me !== first && !shooter.me.dead);
 assert.equal(mirror.toW.get(shooter.me), squad.fighters[0].id);
 assert(squad.pilot);
+const flown = squad.fighters[0];
+flown.maxShield = 100;
+flown.shieldDownTimer = 5;
+step(4);
+assert(flown.shieldBarDown && shooter.me.shieldBarDown, 'the pilot is told that the shields are out');
+flown.shieldDownTimer = 0;
+step(4);
+assert(!shooter.me.shieldBarDown);
 
 // ---- without a wait the view glides to the next craft at once ----
 {

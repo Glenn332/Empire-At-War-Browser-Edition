@@ -815,6 +815,11 @@ export class Renderer {
   dispose(keep = false) {
     removeEventListener('resize', this.onResize);
     this.groundView?.dispose();
+    this.spaceSky?.dispose();
+    this.fieldClouds?.dispose();
+    this.fieldClouds = null;
+    this.fieldRocks?.dispose();
+    this.fieldRocks = null;
     this.groundView = null;
     this.fxParticles?.dispose();
     this.instances?.jobs?.stop();
@@ -824,8 +829,10 @@ export class Renderer {
       this.shadows.target.dispose();
       this.shadows = null;
     }
-    if (this.fog?.canvas) {
-      releaseCanvas(this.fog.canvas);
+    if (this.fog) {
+      this.fog.texture.dispose();
+      this.fog.material.dispose();
+      this.fog.mesh.geometry.dispose();
       this.fog = null;
     }
     releaseCanvas(this.overlay);
@@ -865,7 +872,7 @@ export class Renderer {
       this.sunMesh = null;
       for (const s of this.skydomes) for (const [name, grp] of s.meshByName) if (/^SUN/.test(name)) this.sunMesh = grp;
     }
-    if (this.sunMesh) return this.sunMesh.getWorldPosition(_sun);
+    if (this.sunMesh && this.spaceSky?.state !== 'done') return this.sunMesh.getWorldPosition(_sun);
     return _sun.copy(lighting.sunDir.value).multiplyScalar(60000).add(cam.position);
   }
 
@@ -922,6 +929,8 @@ export class Renderer {
   }
 
   updateHaze(u, dt, modelOpacity = 1) {
+    // Inside a <Solid_Cloud> the cloud itself is what hides a craft. See-through as well, it would be lost to its pilot.
+    const isHazed = !!u.inNebula && !this.fieldClouds?.isOver(u);
     let h = u.haze;
     if (!h) {
       const c = db.constants.list('Nebula_Effect_Color').map(Number);
@@ -933,7 +942,7 @@ export class Renderer {
         inside: false
       };
     }
-    if ((u.inNebula && !h.inside) || (modelOpacity < 1 && !u.fogFading)) {
+    if ((isHazed && !h.inside) || (modelOpacity < 1 && !u.fogFading)) {
       u.obj.traverse(o => {
         const m = o.material;
         if (!o.isMesh || !m || !m.uniforms || !m.uniforms.tint || o.userData.hazed) return;
@@ -957,8 +966,8 @@ export class Renderer {
       });
     }
     u.fogFading = modelOpacity < 1;
-    h.inside = !!u.inNebula;
-    const target = u.inNebula ? 1 : 0,
+    h.inside = isHazed;
+    const target = isHazed ? 1 : 0,
       omega = 2 / 0.5,
       x = omega * dt;
     const k = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x),
@@ -966,7 +975,7 @@ export class Renderer {
       tmp = (h.vel + omega * d) * dt;
     h.vel = (h.vel - omega * tmp) * k;
     h.v = target + (d + tmp) * k;
-    if (!u.inNebula && h.v < 0.004) {
+    if (!isHazed && h.v < 0.004) {
       h.v = 0;
       h.vel = 0;
     }
@@ -1215,6 +1224,8 @@ export class Renderer {
   setEnvironment(env) {
     if (!env || this.groundView) return;
     for (const s of this.skydomes) this.bgScene.remove(s.root);
+    this.spaceSky?.dispose();
+    this.spaceSky = null;
     this.skydomes = [];
     this.skyFar = 0;
     this.sunMesh = undefined;
@@ -1236,6 +1247,7 @@ export class Renderer {
       const data = getModelData(t.str('Space_Model_Name'));
       if (!data) continue;
       const inst = buildModel(data);
+      inst.model = t.str('Space_Model_Name');
       inst.root.scale.setScalar(t.num('Scale_Factor', 1));
       const [ax, az] = env.skyAngles?.[t.name.toUpperCase()] || [0, 0];
       inst.root.quaternion.setFromEuler(new THREE.Euler((ax * Math.PI) / 180, 0, (az * Math.PI) / 180, 'ZYX')).multiply(SKY_TURN);
@@ -1262,6 +1274,7 @@ export class Renderer {
       this.bgScene.add(inst.root);
       this.skydomes.push(inst);
     }
+    this.spaceSky = this.makeSky?.(this.bgScene, this.skydomes) || null;
   }
 
   spawnParticle(x, y, z, vx, vy, vz, size, grow, life, r, g, b, a = 1) {
@@ -1806,7 +1819,7 @@ export class Renderer {
           (!px.ion || u.ionUntil > u.world.time)
         );
       },
-      { points: u.proxyPoints(px), basis: u.proxyBasis(px) }
+      { points: u.proxyPoints(px), basis: u.proxyBasis(px), emitters: px.emitters }
     );
     px.engine = /engine/i.test(px.name);
     px.sys = sys;
@@ -2540,6 +2553,9 @@ export class Renderer {
     diag.lap('shadows');
     refreshModEffects();
     if (world) this.groundView?.drawMirrors(r);
+    if (world) this.fieldClouds?.frame(r, cam);
+    if (world) this.fieldRocks?.frame(world.time);
+    this.spaceSky?.frame(r, cam, this.height * this.renderer.getPixelRatio());
     const post = this.post;
     post.r = r;
     useGrade(post, !!world && extraFxOn());
@@ -2591,7 +2607,8 @@ export class Renderer {
     }
     diag.lap('draw');
     if (offscreen) post.end(cam);
-    if (post.flare && !cam.userData.shipInterior) post.drawFlare(cam, this.sunPoint(cam), this.sunBlocked(world, cam), dt || 0.016);
+    if (post.flare && !cam.userData.shipInterior)
+      post.drawFlare(cam, this.sunPoint(cam), this.sunBlocked(world, cam) || !!this.spaceSky?.hidesSun, dt || 0.016);
     if (photoMode.isOn) photoMode.finish();
     if (r.endFrame) r.endFrame();
     diag.lap('post');

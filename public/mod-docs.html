@@ -490,6 +490,7 @@
           <li><a href="#effects-and-music">Effects and music of your own</a></li>
           <li><a href="#distant-battle">A battle in the distance and voices</a></li>
           <li><a href="#true-sizes">Ships at their true size</a></li>
+          <li><a href="#space-sky">The sky and the planet</a></li>
           <li><a href="#space-fields">Nebulae and asteroid fields</a></li>
           <li><a href="#battles-over-land">Battles over land</a></li>
           <li><a href="#pilot-abilities">Abilities for pilots</a></li>
@@ -994,6 +995,22 @@
           </p>
         </section>
 
+        <section id="space-sky">
+          <h2>The sky and the planet</h2>
+          <p>
+            The skies of the maps are small pictures, made for a camera that looks down on the fleets. From a cockpit their nebulae are
+            blocks, and the planet is a ball that ships fly through. A space mode with <code>&lt;Direct_Control&gt;</code> can have both
+            drawn finer:
+          </p>
+          <div data-snippet="space-sky"></div>
+          <p>
+            <code>&lt;Space_Sky&gt;</code> keeps the colours and places of the nebula of each map, or of the sky that
+            <code>&lt;Skies&gt;</code> chose, and draws its threads, its dust and the stars anew. <code>Planet="Low"</code> puts the planet
+            of the map below the battle, so large that its edge is curved and lit by the sun. Each works without the other. Only the picture
+            changes: nothing in the battle is moved, and all players see the same sky.
+          </p>
+        </section>
+
         <section id="space-fields">
           <h2>Nebulae and asteroid fields</h2>
           <p>
@@ -1004,6 +1021,18 @@
           <div data-snippet="space-fields"></div>
           <p>The script of your HUD hears which field the craft is in, and can tell the pilot what it does:</p>
           <div data-snippet="space-fields-hud"></div>
+          <p>
+            Nebulae and ion storms are made to be seen from far above. From a cockpit they are flat skins with a hard edge.
+            <code>&lt;Solid_Cloud&gt;</code> draws them as clouds one can fly into, in the same place and in their own colours, or in yours.
+            Craft inside a field then stay solid, where the game draws them half see-through, and what is far in a cloud takes a little of
+            its colour. On a graphics card without WebGPU this is only so close to a cloud and inside it: from far off, a rock that reaches
+            out of its far side is coloured only on the part inside:
+          </p>
+          <div data-snippet="space-fields-clouds"></div>
+          <p>
+            <code>&lt;Rocks&gt;</code> does the same for asteroid fields: their small stones are flat cards that come and go in the game,
+            and some of their large rocks leap as their clip starts again.
+          </p>
           <p>
             What a field does stays with the game: a nebula stops abilities, an ion storm takes the shields, and asteroids hurt ships with
             the behaviour

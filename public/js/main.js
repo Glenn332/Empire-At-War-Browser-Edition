@@ -2,7 +2,9 @@
 import './detmath.js';
 import { useMadeTypes } from './game/madetypes.js';
 import { MapObjects } from './game/mapobjects.js';
-import { changeSkies } from './game/mapskies.js';
+import { changeSkies, skyNumber } from './game/mapskies.js';
+import { FieldClouds } from './game/fieldclouds.js';
+import { FieldRocks } from './game/fieldrocks.js';
 import { measureField } from './game/spacefields.js';
 import { addBattlePilots } from './game/battlepilots.js';
 import { addPortals } from './game/portalrules.js';
@@ -524,7 +526,10 @@ class Game {
           ' | ' +
           (v ? 'v' + v[1] : 'no version');
     }
+    this.mapObjects = spaceShooter ? await this.shownMapObjects() : null;
+    if (spaceShooter) await this.prepareSky(map);
     this.renderer.setEnvironment(map.environment);
+    if (this.renderer.spaceSky?.isKept) this.mapObjects?.keepPlanets();
     progress('Preparing effects and shaders', 1);
     const warmFrom = performance.now();
     const query = new URLSearchParams(location.search),
@@ -594,8 +599,9 @@ class Game {
     if (spaceShooter) await this.useTrueSizes(world);
     if (spaceShooter) await this.usePilotAbilities(world);
     if (world.ground) await this.showGround(world);
-    this.mapObjects = spaceShooter ? await this.shownMapObjects() : null;
     this.fieldRules = spaceShooter ? await this.spaceFieldRules() : null;
+    if (this.fieldRules?.clouds) this.renderer.fieldClouds = await FieldClouds.create(this.renderer, this.fieldRules.clouds);
+    if (this.fieldRules?.rocks) this.renderer.fieldRocks = await FieldRocks.create(this.renderer, this.fieldRules.rocks);
     // in multiplayer the host's Fighter size counts for everyone: hits are worked out on the host
     if (spaceShooter) world.craftScale = Math.max(1, Math.min(4, +(this.setup.craftScale ?? spaceCfg.size) || 1));
     world.colorize = colorizes(this.setup);
@@ -1014,6 +1020,7 @@ class Game {
     this.spectatorView = null;
     this.reportView?.destroy();
     this.reportView = null;
+    this.groundLoading?.dispose();
     this.bench?.dispose();
     this.bench = null;
     releaseTacticalSpeech(this);
@@ -1086,8 +1093,20 @@ class Game {
     const [[mode], { GroundView }, { loadGroundLook }, { settingReader }] = await Promise.all([modesWith('ground', this.setup), import('./game/groundview.js'), import('./game/groundlook.js'), import('./game/settingsview.js')]),
       look = await loadGroundLook(mode?.ground.file || '', { map: this.setup.mapFile, land: world.ground.map.terrainType }),
       read = mode && look.waterSetting ? settingReader(mode, this.setup) : () => true,
-      view = new GroundView(this.renderer, world.ground, { world, audio, look, pilot: () => this.spaceShooter?.me || null, isBoosting: () => !!this.spaceShooter?.boosting, isWaterDetailed: () => read(look.waterSetting) !== false, flashes: () => this.spaceShooter?.liking.flashes ?? 1 });
-    this.renderer.groundView = await view.load();
+      view = new GroundView(this.renderer, world.ground, {
+        world,
+        audio,
+        look,
+        pilot: () => this.spaceShooter?.me || null,
+        isBoosting: () => !!this.spaceShooter?.boosting,
+        isWaterDetailed: () => read(look.waterSetting) !== false,
+        flashes: () => this.spaceShooter?.liking.flashes ?? 1
+      });
+    const { renderer } = this;
+    this.groundLoading = view;
+    await view.load();
+    this.groundLoading = null;
+    if (!view.isGone) renderer.groundView = view;
   }
 
   async usePilotAbilities(world) {
@@ -1101,6 +1120,17 @@ class Game {
   async changeSkies(map) {
     const [mode] = await modesWith('skies', this.setup);
     if (mode) changeSkies(map, mode.skies);
+  }
+
+  // How the mode draws the sky, each time the map's own is set.
+  async prepareSky(map) {
+    const [mode] = await modesWith('spaceSky', this.setup),
+      planet = this.mapObjects?.planetOf(map, this.setup.campaign, this.artSeen);
+    if (map.ground || !(mode || planet)) return;
+    const { SpaceSky, planetLook } = await import('./game/spacesky.js');
+    if (this.renderer.gpu) await import('./gpu/programs-spacesky.js');
+    const look = { seed: skyNumber(map) || 1, rules: mode?.spaceSky || { stars: 0, depth: 0, keep: [] }, planet: planetLook(planet) };
+    this.renderer.makeSky = (scene, domes) => new SpaceSky(scene, domes, look);
   }
 
   async shownMapObjects() {
@@ -1451,13 +1481,13 @@ class Game {
         if (type && type !== o.type) o = { ...o, type };
       }
       if (o.type.behaviors().has('MARKER') || o.type.bool('Is_Marker')) continue;
+      if (this.mapObjects?.hides(o)) continue;
       if (isSuperweaponTarget(o.type)) {
         if (again) continue;
         if (w.tacticalSuperweapons.planet?.destroyed) this.placeDestroyedPlanetRemains(o);
         else w.tacticalSuperweapons.addTarget(this.placeScenery(o));
         continue;
       }
-      if (this.mapObjects?.hides(o)) continue;
       let field;
       if (!again) {
         field = w.addField(o.type, o.pos[0], o.pos[1], o.type.num('Scale_Factor', 1) * (o.scale || 1));
@@ -1492,6 +1522,8 @@ class Game {
         w.mapObjects.set(mapIndex, [u]);
         placeMapShip(u, o, mapOwner ? null : tiltAsAuthored);
         if (field?.h) measureField(field, u);
+        if (field) this.renderer.fieldClouds?.add(field, u);
+        this.renderer.fieldRocks?.add(u);
         // a squadron keeps its map index too, so a save and the battle thread still find it by its hint
         u.mapIndex = mapIndex;
       }
@@ -3839,7 +3871,11 @@ async function boot() {
   const multiplayer = async (kind, menu = '') => {
     leaveFor('multiplayer');
     hideSplash();
-    history.replaceState(null, '', location.pathname + '?multiplayer' + (kind === 'lan' ? '=lan' : '') + (menu ? '&menu=' + encodeURIComponent(menu) : ''));
+    history.replaceState(
+      null,
+      '',
+      location.pathname + '?multiplayer' + (kind === 'lan' ? '=lan' : '') + (menu ? '&menu=' + encodeURIComponent(menu) : '')
+    );
     const ok = await openMultiplayer({
       maps,
       landMaps,
@@ -4105,7 +4141,7 @@ async function startFrontEnd(mapFile, { lobby, instant, ownMode, multiplayer, lo
     document.body.classList.add('attract', 'hud-hidden');
     window.game = game;
   }
-  // Module-level handler so a pending pointerdown listener never retains a finished Game via closure.
+  // (not a function made here, which would keep this game in memory until somebody clicks)
   addEventListener('pointerdown', unlockAudioOnce, { capture: true, once: true });
   const front = (game.front = new FrontEnd(game, {
     skirmish: (cancel, of) => lobby(cancel, of),

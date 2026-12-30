@@ -403,7 +403,7 @@ const BATCH_MIN = 256,
   BATCH_SHRINK_SETS = 1200;
 
 export class Batch {
-  // (`material`: one to draw with in place of our own, see EffectBatch)
+  // (`material`: one to draw with in place of the usual one, see EffectBatch)
   constructor(texture, additive, noDepth, heat, frames, material = null) {
     this.cap = BATCH_MIN;
     this.count = 0;
@@ -580,8 +580,8 @@ function ownModes() {
 
 // Particles drawn with a mod's own effect. The game hands its particle effects flat quads facing the camera, with a
 // colour and one texture coordinate and no normal, and sets the particle's texture on the first stage itself: the
-// quads are laid out by the vertex shader, in front of the effect's own, from the same per-particle values our own
-// batch has.
+// quads are laid out by the vertex shader, in front of the effect's own, from the same per-particle values a
+// Batch has.
 export class EffectBatch extends Batch {
   constructor(effect, texture, noDepth, frames) {
     const material = gameEffectMaterial(effect, { [STAGE_TEXTURES]: [texture] }, 'NU2C');
@@ -748,9 +748,12 @@ export class ParticleManager {
       return null;
     }
     if (!d || d instanceof Promise) return null;
+    // (`emitters` makes those to use from the effect's own; the same name with it is an effect of its own to the worker)
+    const def = opts.emitters ? { ...d, emitters: opts.emitters(d.emitters) } : d;
+    if (opts.emitters) key += '|own';
     if (!this.sent.has(key)) {
       this.sent.add(key);
-      this.worker.postMessage({ type: 'def', key, def: d });
+      this.worker.postMessage({ type: 'def', key, def });
     }
     const h = new Handle(this.nextId++, frame, this.freeSlots.length ? this.freeSlots.pop() : -1, d.leave !== false);
     frame(h.f);

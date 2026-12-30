@@ -141,7 +141,8 @@ export const TAGS = [
       ['<Largest_Map>', 'With `<Direct_Control>`: the longest side a space map may have, such as `20200`. Larger maps are not offered for the mode.'],
       ['<Map_Objects>', 'With `<Direct_Control>` in space: which objects of the map are there, and how low its planets are. See Map_Objects.'],
       ['<Skies>, <Sky Type Brightness Game>', 'With `<Direct_Control>` in space: skies in place of those of the maps, for games whose maps are mostly dark. `<Sky Type="Teal_Nebula" Brightness="0.5" Game="A_TYPE" />` names a type with a `Space_Model_Name`, how bright it is drawn against its own colours, and a type only that game or mod has. `Brightness` is 1 and every game counts when they are left out. Each map always gets the same one of them. A map that has one already keeps its own, as do battles over land, and the lights stay those of the map.'],
-      ['<Space_Fields>', 'With `<Direct_Control>` in space: how nebulae, ion storms and asteroid fields work. See Space_Fields.'],
+      ['<Space_Sky Stars Depth Keep>', 'With `<Direct_Control>` in space: how the sky is drawn, where `<Skies>` says which sky it is. The nebula gets finer threads and dust in its own place and colours, and the stars are drawn as points of many strengths. `Stars` is how many there are and `Depth` how strong the threads and the dust are, each from 0 to 3 and 1 when left out; with 0 the stars or the nebula of the map stay. `Keep="Bespin, My_Sky"` names words in the names of sky models that are left alone: with a sky model of the map whose `Space_Model_Name` has one of them in it, in capitals or not, the whole sky stays as the map has it. The sun stands where the light comes from. The large planets of a map are another row: `Planet` of `<Map_Objects>`.'],
+      ['<Space_Fields>', 'With `<Direct_Control>` in space: how nebulae, ion storms and asteroid fields work and look. See Space_Fields.'],
       ['<Type_Copies>', 'With `<Direct_Control>` in space: the file with the types it copies for its battles, from `Data/XML/Type_Copies` and without `.xml`. See Type_Copies.'],
       ['<Briefings>', 'With `<Direct_Control>` in space: what the loading screen says. Each `<Title When="...">` and `<Briefing When="...">` holds a text. The first title and one of the texts that fit are shown. `When="Target=1 Team=2 | Target=2"` names values of settings and the player\'s team, 1 or 2; `|` separates lists of which one has to fit. `<Side Factions="EMPIRE" Word="Imperial" />` gives the word for a side, with a `Marker` only in the game that has that type. In a text `{own}` and `{enemy}` are those words, `{an enemy}` has its article, `{near}` is "near Kuat" or "in deep space", `{on}` is "on Kuat" or "on the planet below" and `{place}` the planet or the map. `{Own}` starts a sentence.'],
       ['<Cockpits>', 'With `<Direct_Control>` in space: the file with the cockpits players can fly from, from `Data/XML/Cockpits` and without `.xml`. See Cockpits.'],
@@ -269,17 +270,41 @@ export const TAGS = [
       ['Nebulae', 'Nebulae and ion storms.'],
       ['Structures', 'Everything else, such as wrecks and buildings of nobody. Markers and the targets of superweapons always stay. `Fleet.Clear_Map` still removes the units among them.'],
       ['Background_Drop="6000"', 'Lowers what is in the background and below the battle by so much, for more room over a planet. `Fleet.Get_Scenery` tells its lowered place.'],
+      ['Planet="Low"', 'Draws the planet of the map as part of the sky, large and low with its curved edge in view, so nothing in the battle is ever behind it. It is the largest object in the background below the battle whose model is drawn as a planet with air and that is at least 4000 long, or `Planet_Size` if that is less. All such objects then leave the map, and moons stay. In a battle of a campaign that a superweapon can come to, or over a world that is destroyed, the planet or what is left of it stays in its place on the map instead. With `Background_Drop` as well, the planet goes by `Planet` and everything else by the drop. Works with and without `<Space_Sky>`. Where the sky stays as the map has it, by `Keep` or because it shows the air of a planet instead of space, the planets stay in their places too.'],
       ['Planet_Size="20000"', 'From which size on something in the background is the planet and not scenery. 20000 when left out.']
     ]
   },
   {
     name: 'Space_Fields',
     intro:
-      'In a mode with `<Direct_Control>` in space: how the nebulae, ion storms and asteroid fields of the maps work.',
+      'In a mode with `<Direct_Control>` in space: how the nebulae, ion storms and asteroid fields of the maps work and look. Each part is off until you ask for it.',
     rows: [
       [
         'Height="Yes"',
         'Each field works only as high and as low as it is drawn, so craft can fly over and under it. An ion storm then puts out the shields of a craft at most a quarter of a second after it flies in, and until `Ion_Storm_Shield_Disable_Time` of `GameConstants.xml` has passed since it left. The ways ships choose and the map functions `Is_Point_In_Nebula`, `Is_Point_In_Ion_Storm` and `Is_Point_In_Asteroid_Field` still count the field at every height. Without this all of it does, as in the original.'
+      ],
+      [
+        '<Solid_Cloud Kind="Nebula">',
+        'Draws the nebulae, or with `Kind="Ion_Storm"` the ion storms, as solid clouds in the place of the skins and puffs of the game. The row alone is enough. A field that is both is an ion storm here. These are not the `<Clouds>` of battles over land. It never takes more than a fifth of the light of a craft or a ship away.'
+      ],
+      [
+        'Color="0.4 0.7 1"',
+        'With `<Solid_Cloud>`: red, green and blue from 0 to 1. Without it each cloud has the colours it has in the game or the mod beside yours.'
+      ],
+      ['Density="1"', 'With `<Solid_Cloud>`: how much of the stars it hides, from 0 to 3.'],
+      ['Size="1"', 'With `<Solid_Cloud>`: how large it is drawn next to where it works, from 0.3 to 3. At 1 both are the same.'],
+      ['Brightness="1"', 'With `<Solid_Cloud>`: how bright it shines, from 0 to 4.'],
+      [
+        'Lightning="Yes"',
+        'With `<Solid_Cloud>`: keeps the flashes the game has in it. `Yes` for an ion storm and `No` for a nebula when left out.'
+      ],
+      [
+        '<Rocks Small="1">',
+        'Draws the small stones of asteroid fields, and the scraps of fields of wreckage, as solid lumps that stay in their places, in place of the flat cards that fade and come again elsewhere. `Small` is how many there are, from 0 to 3 and 1 when left out. Craft fly through them, as they do through the cards. This is for objects of the map with `Is_Asteroid_Field`, or with `ASTEROID` or `JUNK` in their name, and of their effects for those with `asteroid_field` in the name or a name that starts with `p_junk` and a number. Other effects stay flat cards.'
+      ],
+      [
+        'Steady="Yes"',
+        'With `<Rocks>`: the large rocks turn on without end, where the clip of some leaps back to its start. `Yes` when left out. What a craft hits stays where it is.'
       ]
     ]
   },
@@ -1183,6 +1208,10 @@ export const OBJECTS = [
           'The weather your `<Weathers>` chose: `Name`, `Level` and `Wind`, as from `Battle.Get_Weather`. Nil without one. The script of your lights can hand it to your glass, for rain or dust on it.'
         ],
         ['Is_In_Nebula, Is_In_Ion_Storm, Is_In_Asteroid_Field', 'Whether the craft is in such a field of the map now.'],
+        [
+          'Are_Shields_Out',
+          'Whether its shields stop nothing now: in an ion storm and for some seconds after, or because they were shot down.'
+        ],
         ['Missile_Warning, Is_Over_Land', 'Whether a missile is on its way to the craft, and whether the battle is fought over land.'],
         ['Held_Key', 'While a key with `Hold` is held: its `Action`, and `Share`, how far it is from 0 to 1. Otherwise nil.'],
         ['Strain', 'How long and hard the craft has been turning, from 0 to 1.'],
@@ -2794,6 +2823,19 @@ end`
     title: 'In Data/XML/Modes/My_Mode.xml',
     code: `<Space_Fields Height="Yes" />
 <Flight_HUD>Flight_HUD/My_HUD</Flight_HUD>`
+  },
+  'space-fields-clouds': {
+    title: 'In Data/XML/Modes/My_Mode.xml',
+    code: `<Space_Fields Height="Yes">
+	<Solid_Cloud Kind="Nebula" />
+	<Solid_Cloud Kind="Ion_Storm" Color="0.4 0.7 1" Brightness="1.2" />
+	<Rocks Small="1" Steady="Yes" />
+</Space_Fields>`
+  },
+  'space-sky': {
+    title: 'In Data/XML/Modes/My_Mode.xml',
+    code: `<Space_Sky Stars="1.2" Depth="1" />
+<Map_Objects Planet="Low" />`
   },
   'space-fields-hud': {
     title: 'Data/Scripts/Flight_HUD/My_HUD.lua',
