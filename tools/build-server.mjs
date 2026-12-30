@@ -1,13 +1,15 @@
 // Packs the dedicated server into one zip for Windows and Linux (dist-server/). Its owner needs Node and the game.
 // With --site <folder>, the finished files of a site, the zip has those files and is put on that site, where the servers
-// of its channel (server/package/channel.mjs) find it.
+// of its channel (server/package/channel.mjs) find it. --channel says which channel that is (stable if left out).
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
 import path from 'node:path';
 import { makeZip } from '../public/js/zipwriter.js';
 import { buildName, stampBuild } from './buildstamp.mjs';
+import { SITES } from '../server/package/channel.mjs';
 
 const NAME = 'EmpireAtWarServer',
   // the parts of direct links that are made for one system
@@ -23,8 +25,8 @@ const web = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'),
   folder = path.join(out, NAME),
   downloads = path.join(web, 'node_modules', '.cache', 'server-package');
 
-const siteAt = process.argv.indexOf('--site'),
-  site = siteAt > 0 ? path.resolve(process.argv[siteAt + 1]) : null,
+const { values: options } = parseArgs({ options: { site: { type: 'string' }, channel: { type: 'string', default: 'stable' } } }),
+  site = options.site ? path.resolve(options.site) : null,
   pages = site ?? path.join(web, 'public');
 
 const copy = (from, to = from, filter = () => true) =>
@@ -49,6 +51,14 @@ async function systemPart(name) {
   return path.join(kept, 'package');
 }
 
+// The settings the first start makes are for the players of the site the zip is from.
+function setChannel() {
+  if (!SITES[options.channel]) throw new Error(`There is no channel "${options.channel}"`);
+  const file = path.join(folder, 'server.example.json'),
+    settings = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, JSON.stringify({ ...settings, channel: options.channel }, null, 2) + '\n');
+}
+
 function filesIn(root) {
   return readdirSync(root, { recursive: true, withFileTypes: true })
     .filter(entry => entry.isFile())
@@ -61,6 +71,7 @@ mkdirSync(folder, { recursive: true });
 
 copy('server', 'server', source => source !== path.join(web, 'server', 'package'));
 copy('server/package', '.');
+setChannel();
 copy('server/README.md', 'README.md');
 copy('tools/megfs.mjs');
 copy('LICENSE');
@@ -83,6 +94,6 @@ if (site) {
   mkdirSync(offered, { recursive: true });
   writeFileSync(path.join(offered, `${NAME}.zip`), zip);
   const sha256 = createHash('sha256').update(zip).digest('hex');
-  writeFileSync(path.join(offered, 'latest.json'), JSON.stringify({ build, file: `${NAME}.zip`, sha256 }) + '\n');
+  writeFileSync(path.join(offered, 'latest.json'), JSON.stringify({ build, file: `${NAME}.zip`, size: zip.length, sha256 }) + '\n');
 }
 console.log(`built ${NAME}.zip (${build}): ${files.length} files, ${(zip.length / 1048576).toFixed(1)} MB`);

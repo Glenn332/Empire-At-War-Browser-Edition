@@ -416,6 +416,21 @@
         justify-content: flex-end;
         gap: 8px;
       }
+      .desk .quiet {
+        padding: 12px 18px;
+        border: 1px solid var(--line-hi);
+        font: 600 13px/1 var(--disp);
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        text-decoration: none;
+        color: var(--bone);
+      }
+      .desk .quiet:hover {
+        border-color: var(--imp);
+      }
+      .desk + .desk {
+        margin-top: -27px;
+      }
       .desk pre {
         max-height: 9em;
         overflow: auto;
@@ -1279,6 +1294,19 @@
         <div class="acts" id="deskActs"></div>
       </section>
 
+      <section id="serverCard" class="desk hidden">
+        <div class="badge">Server</div>
+        <div>
+          <div class="what">Host your own dedicated server</div>
+          <div class="state">Games go on when a player leaves, for you and your friends, with or without mods.</div>
+          <div class="store" data-server-note></div>
+        </div>
+        <div class="acts">
+          <a class="quiet" href="dedicated-server.html">How it works</a>
+          <a class="quiet" data-server-download download>Download</a>
+        </div>
+      </section>
+
       <section id="link" class="link" aria-live="polite">
         <div class="lamp" aria-hidden="true"></div>
         <div>
@@ -1566,6 +1594,7 @@
       import { inApp, appSetup, appPickFolder } from './js/localfolder.js';
       import { embeddedMods, embeddedOn, setEmbeddedOn, embeddedArchive } from './js/embedded.js';
       import { desktopStrip } from './js/appupdate.js';
+      import { serverCard } from './js/serveroffer.js';
 
       const $ = id => document.getElementById(id);
 
@@ -3243,6 +3272,7 @@
       showMods();
       findLocal();
       desktopStrip();
+      serverCard($('serverCard'));
       if (modsSupported())
         nameMods().then(
           changed => changed && showMods(),

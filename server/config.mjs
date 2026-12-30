@@ -34,7 +34,7 @@ const HIGHEST_PORT = 65535,
 const NUMBERS = ['minimumPlayers', 'autosaveMinutes', 'autosaveKeep', 'resultsSeconds', 'emptyMinutes', 'port'];
 const SWITCHES = ['hotJoin', 'listed', 'directLinks', 'resume', 'shutDownWhenEmpty'];
 const LISTS = ['maps', 'mods', 'adminAddress'];
-const KNOWN = new Set([...Object.keys(DEFAULTS), 'gameFolder', 'lobby', 'code', 'version', 'slots', 'teamFactions', 'welcome']);
+export const KNOWN = new Set([...Object.keys(DEFAULTS), 'gameFolder', 'lobby', 'code', 'version', 'slots', 'teamFactions', 'welcome']);
 
 function fromCommandLine(words) {
   const given = {};

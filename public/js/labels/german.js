@@ -6,6 +6,7 @@ export default {
   '  ·  Offline': '  ·  Ausgefallen',
   '  ·  click to target': '  ·  Klicken zum Anvisieren',
   ' (Planetary)': ' (Planetar)',
+  ' (dedicated)': ' (dediziert)',
   ' (in battle)': ' (in der Schlacht)',
   ' (in use)': ' (im Einsatz)',
   ' (on)': ' (an)',
@@ -63,6 +64,8 @@ export default {
   'A battle is being fought: you join when it is over.': 'Eine Schlacht läuft: Ihr tretet bei, sobald sie vorbei ist.',
   'A click on the reinforcement window adds the unit to a hand at the cursor, to call several in together. Off: one at a time.':
     'Ein Klick im Verstärkungsfenster nimmt die Einheit an den Mauszeiger, um mehrere zusammen zu rufen. Aus: eine nach der anderen.',
+  'A dedicated server: no player is the host, so the game goes on when somebody leaves':
+    'Ein dedizierter Server: Kein Spieler ist der Host, daher läuft das Spiel weiter, wenn jemand geht',
   'A multiplayer battle goes on while you take pictures.': 'Eine Mehrspielerschlacht läuft weiter, während Ihr Bilder macht.',
   'A new game: the saved game is put away.': 'Ein neues Spiel: Der Spielstand wird weggelegt.',
   'A small health bar under each hardpoint reticle, besides the reticle colour.':
@@ -405,6 +408,7 @@ export default {
   Defend: 'Schilde',
   'Defend consoles': 'Verteidigt die Konsolen',
   Delete: 'Löschen',
+  'Dedicated Server': 'Dedizierter Server',
   'Delete "{name}"?': '"{name}" löschen?',
   'Delete this save': 'Diesen Spielstand löschen',
   Deploy: 'Einsatz',

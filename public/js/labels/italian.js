@@ -6,6 +6,7 @@ export default {
   '  ·  Offline': '  ·  Fuori uso',
   '  ·  click to target': '  ·  clicca per puntare',
   ' (Planetary)': ' (Planetario)',
+  ' (dedicated)': ' (dedicato)',
   ' (in battle)': ' (in battaglia)',
   ' (in use)': ' (in uso)',
   ' (on)': ' (attiva)',
@@ -62,6 +63,8 @@ export default {
   'A battle is being fought: you join when it is over.': 'È in corso una battaglia: entrerai quando sarà finita.',
   'A click on the reinforcement window adds the unit to a hand at the cursor, to call several in together. Off: one at a time.':
     "Un clic nella finestra dei rinforzi aggiunge l'unità al cursore, per chiamarne più insieme. Disattivato: una alla volta.",
+  'A dedicated server: no player is the host, so the game goes on when somebody leaves':
+    'Un server dedicato: nessun giocatore è l’host, quindi la partita continua quando qualcuno esce',
   'A multiplayer battle goes on while you take pictures.': 'Una battaglia multigiocatore continua mentre scatti foto.',
   'A new game: the saved game is put away.': 'Nuova partita: il salvataggio viene messo da parte.',
   'A small health bar under each hardpoint reticle, besides the reticle colour.':
@@ -403,6 +406,7 @@ export default {
   Defend: 'Scudi',
   'Defend consoles': 'Difendi le console',
   Delete: 'Elimina',
+  'Dedicated Server': 'Server dedicato',
   'Delete "{name}"?': 'Eliminare "{name}"?',
   'Delete this save': 'Elimina questo salvataggio',
   Deploy: 'Schiera',

@@ -3,6 +3,9 @@
 Hosts multiplayer games without a page, a player or a graphics card. Players find and join it as any other game: in the
 game list, with its join code or through an invite link. It needs Node 24 or newer and a copy of the game.
 
+For players there is a [guide](https://playeaw.com/dedicated-server) (`public/dedicated-server.html`), which has the zip to
+download. This page has the details.
+
 **From the zip** (Windows and Linux, the same one): install Node, unpack it and run `start.bat`, or `sh start.sh` on Linux.
 The first start makes a `server.json`. Set `gameFolder` in it and start again. It keeps itself up to date (see below).
 
@@ -14,7 +17,7 @@ node server/dedicated.mjs --config server.json
 ```
 
 `npm run build:server` makes the zip, in `dist-server`. `npm run build:prod` and the Pages workflow also put one on the site
-they build, as `server/EmpireAtWarServer.zip`.
+they build, as `server/EmpireAtWarServer.zip`, with the `channel` of that site in its example settings.
 
 A small `server.json`:
 

@@ -325,6 +325,7 @@ function cleanMeta(meta) {
     mod: s(meta.mod, 64),
     content: cleanContent(meta.content),
     locked: !!meta.locked,
+    dedicated: !!meta.dedicated,
     started: !!meta.started,
     hotjoin: !!meta.hotjoin
   };

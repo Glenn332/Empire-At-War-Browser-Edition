@@ -20,6 +20,7 @@ import { controlModes, frontModes, runningMods } from './gamemodes.js';
 import { decideGround, watchGrounds } from './battlegrounds.js';
 import { tellPiloting } from './squadronpiloting.js';
 import { limitsMaps, loadMapSizes, mapFits } from './mapsizes.js';
+import { serverGuide } from '../serveroffer.js';
 import { listingContent, listLocalPref, setListLocalPref, describeListing, detailLines } from './lobbycontent.js';
 import { listSaves, getSave, deleteSave, importSaveFile, validate, packSave, unpackMatchSave } from './savegame.js';
 import { inApp } from '../platform.js';
@@ -652,7 +653,7 @@ export async function openMultiplayer({
       key: g.id,
       label: g.name,
       parts: [
-        (g.locked ? '* ' : '') + g.name + (g.started ? ownText(' (in battle)') : '') + (ours(g) ? '' : ownText(' (other version)')) + `  [${ids.get(g.id).label} #${ids.get(g.id).hash}]`,
+        (g.locked ? '* ' : '') + g.name + (g.dedicated ? ownText(' (dedicated)') : '') + (g.started ? ownText(' (in battle)') : '') + (ours(g) ? '' : ownText(' (other version)')) + `  [${ids.get(g.id).label} #${ids.get(g.id).hash}]`,
         typeLabel(g.mode),
         `${g.players}/${g.slots}`,
         g.mode === 'galactic' ? campaignName(g.map) : mapName(g.map),
@@ -848,7 +849,18 @@ export async function openMultiplayer({
     stop();
     back();
   });
+  offerServerGuide(dlg);
   return true;
+}
+
+// The original's Community button has no use here: it leads to the guide for hosting a dedicated server.
+async function offerServerGuide(dlg) {
+  const button = 'IDC_INTERNET_COMMUNITY_BUTTON',
+    guide = dlg.ctl(button) && (await serverGuide());
+  if (!guide || !dlg.ctl(button)) return;
+  dlg.setText(button, () => ownText('Dedicated Server'));
+  dlg.enable(button, true);
+  dlg.on(button, () => window.open(guide, '_blank', 'noopener'));
 }
 
 const CHEATS_BOX_OFFSET = 240;

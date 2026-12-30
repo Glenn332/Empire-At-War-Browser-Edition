@@ -41,7 +41,7 @@ jobs:
       - name: Dedicated server of this build
         run: |
           npm ci
-          node tools/build-server.mjs --site public
+          node tools/build-server.mjs --site public --channel nightly
       - uses: actions/upload-pages-artifact@v3
         with:
           path: public

@@ -19,7 +19,7 @@ const ask = async (url, longest) => {
 
 export const feedOf = site => `${site}/server/latest.json`;
 
-// What the site offers: { build, file, sha256 }.
+// What the site offers: { build, file, size, sha256 }.
 export async function newestBuild(feed) {
   const offered = await (await ask(feed, LONGEST_ANSWER)).json();
   if (!BUILD_NAME.test(offered?.build)) throw new Error(`${feed} names no build`);

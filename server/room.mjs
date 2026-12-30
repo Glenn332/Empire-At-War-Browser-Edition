@@ -208,6 +208,7 @@ export class Room {
     return {
       name,
       host: 'Dedicated server',
+      dedicated: true,
       map: mapFile,
       mode: this.campaign ? 'galactic' : type === 'land' || type === 'space' ? (isLand ? 'land' : 'space') : type,
       locked: this.net.locked,

@@ -46,12 +46,21 @@ lets you play offline afterwards. The start page walks you through both options.
 - **Galactic conquest:** the campaigns and the galaxy map, with invasions that lead into real space and land
   battles. This mode is still in progress.
 - **Multiplayer:** internet and LAN games through the original lobby screens, including saving a multiplayer game.
+- **Dedicated servers:** run a server of your own that hosts games without a player as the host (see below).
 - **Mods:** Steam Workshop and local mods load the way the original loads them, and you can stack several in your
   own order. Fixes are made in the engine, never for one particular mod.
 - **More for modders:** with XML and Lua a mod can also add scripts for every battle, settings, screens and game modes.
   Battlefront, Planetary and Sandbox are mods made this way, and [the documentation](https://playeaw.com/mod-docs) shows how.
 
 [progression.md](progression.md) shows exactly what is finished, what is partial and what is still missing.
+
+## Host your own server
+
+A dedicated server runs multiplayer games by itself, so a game goes on when somebody leaves. It hosts skirmishes,
+Battlefront, Planetary and Galactic Conquest, with or without mods, on Windows or Linux. It needs
+[Node.js](https://nodejs.org) 24 or newer and a copy of the game, and no graphics card.
+
+[The guide](https://playeaw.com/dedicated-server) has the download and shows how to set it up.
 
 ## Built for big battles
 
