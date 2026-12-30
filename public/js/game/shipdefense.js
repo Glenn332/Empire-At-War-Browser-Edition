@@ -2,6 +2,7 @@
 // bomber strikes that do a set share of the work whatever they fly. A mode's script asks for it with
 // Fleet.Set_Defense, Fleet.Set_Strike and Fleet.Strengthen_Hardpoint; without that every hit is as always.
 import { asNumber } from './scriptdisplay.js';
+import { closeShip, openHardpoints } from './closedtargets.js';
 
 const MISSILE = /MISSILE|TORP|ROCKET|BOMB/i;
 const MOST_TIMES = 100;
@@ -50,6 +51,8 @@ export function setDefense(ship, given) {
   if (given.Strike_Share !== undefined) defense.strikeShare = portion(given.Strike_Share, 0);
   if (given.Person_Hit !== undefined) defense.personHit = between(asNumber(given.Person_Hit), 0, 1);
   if (given.Strike_Hardpoints !== undefined) defense.goals = hardpointsOf(ship, given.Strike_Hardpoints).filter(part => part.destroyable);
+  if (given.Targetable !== undefined) closeShip(ship, given.Targetable === false);
+  if (given.Targets !== undefined) openHardpoints(ship, given.Targets === true ? null : hardpointsOf(ship, given.Targets));
   if (given.Shield_Recharge !== undefined) ship.shieldRate = Math.max(0, asNumber(given.Shield_Recharge));
   setGuns(ship, given);
 }

@@ -61,6 +61,7 @@ function boxHit(least, most, from, to, out) {
 let number = 0;
 const levels = readPilotLevels(`<Computer_Pilots>
   <Level Name="Bold"><Reaction>0.2</Reaction><Judgement>1</Judgement><Turn>1</Turn><Ground_Room>28</Ground_Room><Cover>1</Cover></Level>
+  <Level Name="Blind" Like="Bold"><Chase_Blindness>1.3</Chase_Blindness></Level>
   <Level Name="Plain"><Reaction>0.2</Reaction><Judgement>1</Judgement><Turn>1</Turn></Level>
 </Computer_Pilots>`);
 assert.equal(levels.get('PLAIN').Cover, 0);
@@ -142,6 +143,26 @@ for (const [x, wide] of [[0, 60], [30, 160]]) {
   assert.equal(order.low, 0, 'and up again');
   hunter.pitch = -0.6;
   assert(scene.flight.guide(hunter, 500, 0, 35, 28).z >= 70, 'not with its nose at the ground');
+}
+
+// ---- close behind an enemy who flies round something ----
+{
+  const crashes = level => {
+    let count = 0;
+    for (let run = 0; run < 24; run++) {
+      const scene = battle(withTower(0, 0, 60, 1200), level),
+        side = run & 1 ? 1 : -1;
+      craft(scene, 1, -700, side * (70 + run), 60, 0, { straight: true, speed: 200, maxSpeed: 200 });
+      const hunter = craft(scene, 0, -1100, -side * (40 + run * 6), 60, 0);
+      for (let steps = 0; steps < 240 && !scene.hits; steps++) step(scene);
+      count += scene.hits > 0 ? 1 : 0;
+      assert(scene.world.time < 20 && hunter.fstate.mind);
+    }
+    return count;
+  };
+  const [bold, blind] = [crashes('Bold'), crashes('Blind')];
+  console.log(`crashes behind an enemy who flies close round a tower: ${bold} of 24, and ${blind} with eyes only for it`);
+  assert(bold <= 1 && blind >= 4 && blind < 24);
 }
 
 // ---- bombers and buildings ----

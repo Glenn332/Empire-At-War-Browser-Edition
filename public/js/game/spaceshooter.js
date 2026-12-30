@@ -5237,7 +5237,8 @@ export class SpaceShooter extends CraftCommander {
     }
     this.mouse.dx = this.mouse.dy = 0;
     this.pilotWatch?.look(real, paused);
-    if (this.target && this.target.dead) this.setTarget(null, true);
+    if (this.target && (this.target.dead || this.target.isClosed)) this.setTarget(null, true);
+    if (this.target?.hardpoints[this.sub]?.isClosed) this.sub = -1;
     this.pain = Math.max(0, this.pain - real * 0.5);
     if (u.shield > u.maxShield * 0.3) this.shieldGoneSaid = false;
     this.missileWatch(u, now);

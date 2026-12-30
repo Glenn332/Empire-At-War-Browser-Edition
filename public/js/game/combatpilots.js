@@ -22,6 +22,9 @@ const TAKE_WITHIN = 1150;
 const KEEP_WITHIN = 1700;
 const HELP_WITHIN = 2300;
 const HOLD_TARGET = 2;
+const HUNTS_WITHIN = 1200;
+const THINKS_OF_FRIENDS = 4; // seconds that it goes by the same thought of helping them
+const BEFORE_GUNS = { within: 600, ahead: 0.95 };
 const FRIEND_WITHIN = 1000;
 const PASS = { slash: 200, crowd: 145, turnBack: 520 };
 const STALEMATE = { within: 520, time: 4.5 };
@@ -30,6 +33,9 @@ const HIT_FOR = 1; // seconds after a hit that a pilot is still just hit
 const RUSH = { from: 1500, pace: 1.25 }; // a bomber still so far from the ship it was sent at flies there this much faster
 const RUN_HEIGHT = 190; // how far above or below a ship a bomber flies on after its run
 const CIRCLE_AHEAD = 0.6; // radians along its circle that a passive craft flies towards
+// one that stays round a place: how far off an enemy may be that it goes after, or that it goes on after, as shares of its
+// reach, and how near one always counts, any other or whoever attacks it or a friend
+const POST = { take: 0.9, keep: 1.1, atHand: 700, attacker: 1000 };
 const PATROL = 0.35; // a pair without an enemy circles its part of the battle this share of its reach from the middle
 const CIRCLE = 950; // how far from a person those wait who may not attack yet
 const DEG = Math.PI / 180;
@@ -66,6 +72,8 @@ class Pilot {
     this.stalemate = 0;
     this.attacker = null; // of its wingman
     this.attackerAt = 0;
+    this.helps = false; // it looks for friends in trouble
+    this.helpsUntil = 0;
     this.call = null; // a friend leads this enemy past its guns
     this.callUntil = 0;
     this.away = 0; // seconds it still flies on after a pass
@@ -222,6 +230,7 @@ export class CombatPilots {
     }
     const order = this.asChosen(pilot, this.decide(pilot, seconds));
     if (order && this.world.ground) this.guideOverLand(pilot, order);
+    else if (craft.fstate.seesLate) craft.fstate.seesLate = 0;
     return order;
   }
 
@@ -236,9 +245,25 @@ export class CombatPilots {
   asChosen(pilot, order) {
     const choice = this.choiceFor(pilot.craft);
     if (!choice) return order;
-    const flown = order || (choice.passive ? this.circle(pilot, choice) : null);
+    const flown = order || (choice.passive ? this.circle(pilot, choice) : this.backToPost(pilot, choice));
     if (flown) flown.v *= choice.speed;
     return flown;
+  }
+
+  // One that stays round a place and is too far from it with nobody to fight.
+  backToPost(pilot, { around, stay }) {
+    return stay && !around.dead && distance(pilot.craft, around) > stay ? this.circle(pilot, { around, radius: stay * PATROL }) : null;
+  }
+
+  // Whether an enemy is near enough to the place a craft stays round (Control.Set_Pilot) for it to fight. attacks: it is
+  // after the craft or a friend it helps.
+  isInPost(pilot, enemy, attacks = false) {
+    const { craft, target } = pilot,
+      { around, stay } = this.choiceFor(craft) || {};
+    if (!stay || around.dead) return true;
+    const isKept = target === enemy;
+    if (distance(craft, around) < stay && distance(craft, enemy) < (attacks ? POST.attacker : POST.atHand) * (isKept ? POST.keep : 1)) return true;
+    return distance(enemy, around) < stay * (isKept ? POST.keep : POST.take);
   }
 
   // The ship a bomber was sent at. It holds its course there, whoever follows it.
@@ -400,23 +425,31 @@ export class CombatPilots {
   choose(pilot, squadron, strikes) {
     const { craft, level } = pilot;
     if (pilot.call) {
-      if (pilot.now < pilot.callUntil && canFight(craft, pilot.call)) return pilot.take(pilot.call);
-      pilot.call = null;
+      if (pilot.now >= pilot.callUntil || !canFight(craft, pilot.call) || !this.isInPost(pilot, pilot.call, true)) pilot.call = null;
+      else if (!this.finishes(pilot, pilot.call)) return pilot.take(pilot.call);
     }
     const attacker = squadron?.isBomber ? null : this.wingmansAttacker(pilot);
-    if (attacker) return pilot.take(attacker);
+    if (attacker && this.isInPost(pilot, attacker, true) && !this.finishes(pilot, attacker)) return pilot.take(attacker);
     const { target } = pilot,
-      kept = canFight(craft, target) && distance(craft, target) < KEEP_WITHIN;
+      kept = canFight(craft, target) && distance(craft, target) < KEEP_WITHIN && this.isInPost(pilot, target, target === pilot.behind || target === pilot.hitBy);
     if (kept && pilot.now - pilot.targetAt < HOLD_TARGET) return;
     const sector = this.sectors.of(craft);
     if (sector) return this.keepTo(pilot, squadron, sector);
     // those sent for a ship or on their way fight only what they are already in a fight with
     if (strikes || squadron?.isBomber || squadron?.mode === 'move') return kept ? undefined : this.leaveFight(pilot);
-    const best = this.bestTarget(pilot, squadron);
+    const best = this.bestTarget(pilot, squadron) || (kept ? null : this.unansweredNear(pilot));
     if (best) return pilot.take(best);
     if (kept && !this.crowded(pilot, target, level)) return;
     pilot.take(null);
     pilot.waitsFor = this.personToWaitFor(pilot, squadron);
+  }
+
+  // Whether it stays with its own target for now although a friend needs help against another: one it has just taken, or
+  // has before its guns.
+  finishes({ craft, level, target, targetAt, now }, other) {
+    const held = now - targetAt;
+    if (held >= level.Finish_Target || target === other || !canFight(craft, target)) return false;
+    return held < HOLD_TARGET || (distance(craft, target) < BEFORE_GUNS.within && ahead(craft, target) > BEFORE_GUNS.ahead);
   }
 
   // Whoever is near, or else the enemy its pair is after in its part of the battle.
@@ -447,15 +480,56 @@ export class CombatPilots {
     return pilot.now - pilot.attackerAt >= level.Help_Reaction ? by : null;
   }
 
+  // Whether it goes by who hunts its friends now.
+  helpsFriends(pilot) {
+    if (!pilot.level.Help_Any_Friend) return false;
+    if (pilot.now >= pilot.helpsUntil) {
+      pilot.helps = simRandom() < pilot.level.Help_Any_Friend;
+      pilot.helpsUntil = pilot.now + THINKS_OF_FRIENDS;
+    }
+    return pilot.helps;
+  }
+
+  // Whether an enemy is after a friend near it, or has just hit one, and nobody else is after that enemy.
+  isUnanswered(pilot, enemy) {
+    const { craft, now } = pilot;
+    if (this.senses.huntersOf(enemy) - (pilot.target === enemy ? 1 : 0) > 0) return false;
+    if (!this.isPerson(enemy)) {
+      const prey = enemy.fstate?.mind?.target;
+      return !!prey && !prey.dead && prey.player.team === craft.player.team && distance(enemy, prey) < HUNTS_WITHIN;
+    }
+    let hunts = false;
+    this.senses.near(enemy, HUNTS_WITHIN, friend => {
+      const mind = friend.player.team === craft.player.team && friend.fstate?.mind;
+      hunts ||= !!mind && mind.hitBy === enemy && now - mind.hitAt < HOLD_TARGET;
+    });
+    return hunts;
+  }
+
+  // The nearest such enemy, for a pilot with nobody to fight: from as far off as it helps its wingman.
+  unansweredNear(pilot) {
+    const { craft, level } = pilot;
+    let best = null,
+      least = HELP_WITHIN;
+    if (!this.helpsFriends(pilot)) return null;
+    this.senses.near(craft, HELP_WITHIN, (enemy, far) => {
+      if (far >= least || !canFight(craft, enemy) || !this.isInPost(pilot, enemy, true) || !this.isUnanswered(pilot, enemy) || this.crowded(pilot, enemy, level)) return;
+      best = enemy;
+      least = far;
+    });
+    return best;
+  }
+
   bestTarget(pilot, squadron) {
     const { craft, level } = pilot,
-      sent = squadron?.target?.isSquad ? squadron.target : null;
+      sent = squadron?.target?.isSquad ? squadron.target : null,
+      helps = this.helpsFriends(pilot);
     let best = null,
       least = Infinity;
     this.senses.near(craft, TAKE_WITHIN, (enemy, far) => {
       if (!canFight(craft, enemy)) return;
       let score = far * far;
-      if (score * 0.1 >= least) return;
+      if (score * 0.1 >= least || !this.isInPost(pilot, enemy)) return;
       if (sent && enemy.squad === sent) score *= 0.72;
       if (ahead(enemy, craft) > 0.8) score *= 0.6;
       if (enemy.squad?.isBomber) score *= 0.5;
@@ -465,7 +539,8 @@ export class CombatPilots {
       if (this.isPerson(enemy)) {
         if (this.crowded(pilot, enemy, level)) return;
         score *= 1 - 0.45 * level.Hunt_Strays;
-      }
+      } else if (this.crowded(pilot, enemy, level)) return;
+      if (helps && this.isUnanswered(pilot, enemy)) score *= 0.5;
       if (score < least) {
         best = enemy;
         least = score;
@@ -474,11 +549,12 @@ export class CombatPilots {
     return best;
   }
 
-  // Whether enough others are after a person already.
+  // Whether enough others are after a craft already. Whoever goes after any but a person keeps it.
   crowded(pilot, enemy, level) {
-    if (!this.isPerson(enemy)) return false;
+    const any = level.Most_On_Craft || Infinity;
+    if (!this.isPerson(enemy)) return pilot.target !== enemy && this.senses.huntersOf(enemy) >= any;
     this.senses.odds(enemy, pilot.odds);
-    const most = pilot.odds.friends > 3 ? level.Most_On_Person_With_Friends : level.Most_On_Person;
+    const most = Math.min(any, pilot.odds.friends > 3 ? level.Most_On_Person_With_Friends : level.Most_On_Person);
     return this.senses.huntersOf(enemy) - (pilot.target === enemy ? 1 : 0) >= most;
   }
 

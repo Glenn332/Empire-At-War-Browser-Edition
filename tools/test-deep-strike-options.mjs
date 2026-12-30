@@ -15,10 +15,12 @@ serveMods(new Map([
     </Briefings>
     <Tweaks_Page Name="Raid"><Group Name="Battle">
       <Setting Name="Goal" Label="Goal" Type="Slider" Default="0" Min="0" Max="3" Step="1" Random="1 2 3" />
+      <Setting Name="Hour" Type="Choice" Choices="Random, Day, Night" Random="2 3" />
       <Setting Name="Holds" Label="Holds" Type="Toggle" Default="No" />
     </Group></Tweaks_Page></Game_Mode></Game_Modes>`]
 ]));
 const { defended, harmTo, setDefense, setStrike, sparesHull, strengthenHardpoint, strikeSpent } = await import('../public/js/game/shipdefense.js');
+const { CLOSED_FLAG, closedFlag, closeShip, stateOf, takeHardpointState, worksIn } = await import('../public/js/game/closedtargets.js');
 const { briefingFor } = await import('../public/js/game/briefings.js');
 const { gameModes, modeSetup, withChoices } = await import('../public/js/game/gamemodes.js');
 const { db } = await import('../public/js/gamedata.js');
@@ -50,6 +52,41 @@ near(harmTo({ isFighter: true, x: 500, y: 0 }, ship), 0.4, 'guns on near craft')
 near(harmTo({ isFighter: true, x: 1450, y: 0 }, ship), 0.4 * 0.575, 'guns halfway');
 near(harmTo({ isFighter: true, x: 5000, y: 0 }, ship), 0.4 * 0.15, 'guns on far craft');
 near(harmTo({ isFighter: false }, ship), 1, 'guns on ships');
+
+// ---- targets a script closes for a while ----
+const closing = Object.assign(makeShip(), { targetableUnit: true });
+closing.hardpoints.push(hardpoint(0));
+closing.hardpoints.forEach((part, index) => (part.targetable = index !== 2)); // (the last one never is, by its file)
+const drawn = Object.assign(makeShip(), { targetableUnit: true });
+drawn.hardpoints.push(hardpoint(0));
+drawn.hardpoints.forEach((part, index) => (part.targetable = index !== 2));
+const open = ({ hardpoints }) => hardpoints.map(({ targetable }) => targetable);
+// (what the row of the unit tells a page that only draws the battle)
+const tell = () => {
+  closeShip(drawn, !!(closedFlag(closing) & CLOSED_FLAG));
+  drawn.hardpoints.forEach((part, index) => takeHardpointState(part, stateOf(closing.hardpoints[index])));
+  assert.deepEqual([drawn.targetableUnit, open(drawn)], [closing.targetableUnit, open(closing)], 'the same on every page');
+};
+tell();
+assert.deepEqual([closedFlag(closing), closing.hardpoints.map(stateOf)], [0, [1, 1, 1]], 'a plain battle is told as before');
+setDefense(closing, { Targets: [2, 3, 9] });
+assert.deepEqual(open(closing), [false, true, false]);
+tell();
+setDefense(closing, { Targets: [1] });
+assert.deepEqual(open(closing), [true, false, false]);
+near(hit(closing, pilot, { proj: laser, hp: { unit: closing, route: closing.hardpoints[1] } }).amount, 10, 'what hits a closed one counts');
+closing.hardpoints[1].alive = false;
+assert(!worksIn(stateOf(closing.hardpoints[1])) && worksIn(stateOf(closing.hardpoints[0])));
+tell();
+setDefense(closing, { Targetable: false, Targets: true });
+assert.deepEqual([closing.targetableUnit, open(closing)], [false, [true, true, false]]);
+tell();
+setDefense(closing, { Targetable: false });
+setDefense(closing, { Least_Hull: 0.2 });
+assert.equal(closing.targetableUnit, false, 'only what the table names changes');
+setDefense(closing, { Targetable: true });
+assert.equal(closing.targetableUnit, true);
+tell();
 
 // ---- hardpoints ----
 const [front, back] = ship.hardpoints;
@@ -102,6 +139,8 @@ const mode = (await gameModes()).find(({ id }) => id === 'RAID');
 const [entry] = await withChoices([modeSetup(mode)], () => 0.5);
 assert.equal(entry.settings.Goal, 2);
 assert.equal((await withChoices([{ id: mode.id, settings: { Goal: 3 } }]))[0].settings.Goal, 3, 'a choice of the player stays');
+assert.equal(entry.settings.Hour, 3, 'a choice on its first word is left to chance');
+assert.equal((await withChoices([{ id: mode.id, settings: { Hour: 2 } }]))[0].settings.Hour, 2, 'on another it stays');
 
 // ---- the loading screen ----
 const about = (settings, humanTeam, where = { planet: 'The Maw', map: 'Map' }) => briefingFor(

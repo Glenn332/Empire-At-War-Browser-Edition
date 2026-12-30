@@ -24,6 +24,8 @@ const O = await import('../public/js/game/orders.js');
 const { loadMap } = await import('../public/js/ted.js');
 const { preloadModels } = await import('../public/js/model.js');
 const { seedSim } = await import('../public/js/game/simrandom.js');
+const { stateOf, takeHardpointState } = await import('../public/js/game/closedtargets.js');
+const { setDefense } = await import('../public/js/game/shipdefense.js');
 
 const DT = 1 / 30;
 const T = n => {
@@ -266,6 +268,57 @@ const d2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
   O.orderMove([f4], 2100, -2500);
   run(DT);
   assert.notEqual(f3.order.wing, f4.order.wing, 'different goals: no merge');
+}
+
+// Hardpoints a mode's script closes: squadrons and ships choose among the open ones, and leave one that closes.
+{
+  const { w, empire, rebel, run } = battle(29);
+  const foe = w.spawn(T('Nebulon_B_Frigate'), rebel, 0, 0, 0);
+  foe.setOrder({ kind: 'idle' });
+  foe.holdFire = true;
+  const parts = foe.hardpoints.filter(part => part.destroyable),
+    [first, second] = parts;
+  for (const part of parts) part.maxHealth = part.health = 1e6;
+  // (the same ship as a page draws it that is only told of the battle)
+  const drawn = w.spawn(T('Nebulon_B_Frigate'), rebel, 9000, 9000, 0);
+  const open = part => {
+    setDefense(foe, { Targets: part ? [foe.hardpoints.indexOf(part) + 1] : true });
+    foe.hardpoints.forEach((each, i) => takeHardpointState(drawn.hardpoints[i], stateOf(each)));
+    const targets = foe.hardpoints.map(each => each.targetable);
+    const told = drawn.hardpoints.map(each => each.targetable);
+    assert.deepEqual(told, targets, 'the same on every page');
+    return targets;
+  };
+  const usual = foe.hardpoints.map(each => each.targetable);
+  const onlySecond = foe.hardpoints.map(each => each === second);
+  assert.deepEqual(open(second), onlySecond, 'only the one the script names can be targeted');
+  const bombers = w.spawn(T('TIE_Bomber_Squadron'), empire, -900, 0, 0),
+    ship = w.spawn(T('Tartan_Patrol_Cruiser'), empire, -500, 300, 0);
+  O.orderAttack([bombers], foe);
+  O.orderAttack([ship], foe);
+  run(3);
+  assert(bombers.aimHp === second, 'a squadron goes for the only open hardpoint');
+  assert(w.orderHp(ship, foe) === second, 'and so does a ship');
+  open(first);
+  run(1);
+  assert(bombers.aimHp === first, 'a squadron leaves a hardpoint that closes while it attacks');
+  assert(w.orderHp(ship, foe) === first);
+  assert(ship.order.force.hp === first, 'with the group it attacks in');
+  ship.targetHp = second;
+  const aimed = new Set();
+  const real = w.launch.bind(w);
+  w.launch = (proj, shooter, target, part, ...rest) => {
+    if (shooter === ship || shooter.squad === bombers) aimed.add(part);
+    return real(proj, shooter, target, part, ...rest);
+  };
+  run(12);
+  assert(aimed.has(first) && !aimed.has(second), 'their shots go for the open one, also after the closed one was chosen');
+  ship.targetHp = second;
+  const facing = w.attackFacing(ship, foe);
+  ship.targetHp = null;
+  assert.equal(facing, w.attackFacing(ship, foe), 'it turns to the ship, no longer to the closed hardpoint');
+  assert.deepEqual(open(null), usual);
+  assert(w.orderHp(ship, foe) === first, 'opened again, the choice stays');
 }
 
 {

@@ -312,13 +312,15 @@ export function modeSetup(mode) {
   return { id: mode.id, settings, ...(mode.edits ? { edits: true } : {}) };
 }
 
-// The entries of a battle with every setting that is left to chance (Random) decided. isOffered(mode, name, value): whether
-// chance may choose this value in this battle.
+// The entries of a battle with every setting that is left to chance (Random) decided: a number at 0, or a choice at its
+// first word. isOffered(mode, name, value): whether chance may choose this value in this battle.
 export async function withChoices(entries, random = Math.random, isOffered = () => true) {
   const known = await gameModes();
   return entries.map(entry => {
     const mode = known.find(({ id }) => id === entry.id),
-      open = settingsOf(mode).filter(setting => setting.random.length && entry.settings?.[setting.name] === 0);
+      open = settingsOf(mode).filter(
+        setting => setting.random.length && entry.settings?.[setting.name] === (setting.choices.length ? 1 : 0)
+      );
     if (!open.length) return entry;
     const choose = ({ name, random: all }) => {
       const some = all.filter(value => isOffered(mode, name, value)),

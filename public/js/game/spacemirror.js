@@ -3,6 +3,7 @@ import { madeTypes } from './madetypes.js';
 import { db } from '../gamedata.js';
 import { spawnedType } from './groundbuildings.js';
 import { LEAVING_FLAG, takeDeparture } from './departure.js';
+import { CLOSED_FLAG, closeShip, takeHardpointState, worksIn } from './closedtargets.js';
 import { refreshMods } from './abilities.js';
 import { applySideRows } from './shieldsides.js';
 import { buildListFor, Player, Team } from './sim.js';
@@ -712,6 +713,7 @@ export class SpaceMirror {
       }
       if (e.departs || flags & LEAVING_FLAG) takeDeparture(e, flags, U[o + 12]);
       e.cloaked = !!(flags & 8);
+      closeShip(e, !!(flags & CLOSED_FLAG));
       if (flags & 32) e.flip = true;
       e.seenBy = U[o + 13] | seeAll;
       e.target = U[o + 14] >= 0 ? this.byW.get(U[o + 14]) || null : null;
@@ -737,7 +739,8 @@ export class SpaceMirror {
       const u = lastUnit,
         hp = u && !u.dead && u.hardpoints && u.hardpoints[H[o + 1]];
       if (!hp) continue;
-      if (!H[o + 2] && hp.alive) this.hardpointLost(u, hp);
+      if (!worksIn(H[o + 2]) && hp.alive) this.hardpointLost(u, hp);
+      takeHardpointState(hp, H[o + 2]);
       hp.target = H[o + 3] >= 0 ? this.byW.get(H[o + 3]) || null : null;
       if (hp.maxHealth) hp.health = H[o + 4] * hp.maxHealth;
       const pivot = hp.turretPivot;

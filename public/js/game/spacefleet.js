@@ -359,7 +359,12 @@ export class SpaceDirector {
   // Craft that come in at a height fly at it until they have an enemy.
   liftTo(craft, height) {
     if (craft.isSquad) craft.flightHeight = height;
-    for (const fighter of craft.isSquad ? craft.fighters : [craft]) fighter.z = height;
+    for (const fighter of craft.isSquad ? craft.fighters : [craft]) {
+      const { hyper } = fighter;
+      // (those on their way in over land come clear of the ground, and the height is over that)
+      if (hyper?.least !== undefined) fighter.z = hyper.least += Math.max(0, height);
+      else fighter.z = height;
+    }
   }
 
   // A place for a craft to come out of hyperspace.

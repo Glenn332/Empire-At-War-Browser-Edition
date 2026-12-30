@@ -14,9 +14,12 @@ const levels = readPilotLevels(`<Computer_Pilots>
   <Level Name="Calm"><Reaction>3</Reaction><Jink_Time>0</Jink_Time><Turn>99</Turn><Missile_Dodge>0</Missile_Dodge></Level>
   <Level Name="Sharp"><Reaction>0.2</Reaction><Judgement>1</Judgement><Missile_Dodge>1</Missile_Dodge><Help_Reaction>0</Help_Reaction><Drag>0</Drag><Telegraph>0</Telegraph></Level>
   <Level Name="Winding" Like="Sharp"><Corkscrew>120</Corkscrew><Break_Curve>1</Break_Curve><Person_Hit_Speed>0.5</Person_Hit_Speed><Person_Craft_Speed>0.8</Person_Craft_Speed></Level>
+  <Level Name="Sharing" Like="Sharp"><Most_On_Craft>2</Most_On_Craft></Level>
+  <Level Name="Steady" Like="Sharp"><Finish_Target>4</Finish_Target></Level>
+  <Level Name="Helpful" Like="Sharp"><Help_Any_Friend>1</Help_Any_Friend></Level>
   <Level Name="Sharper" Like="Sharp"><Reaction>0.1</Reaction></Level>
 </Computer_Pilots>`);
-assert.deepEqual([...levels.keys()], ['CALM', 'SHARP', 'WINDING', 'SHARPER']);
+assert.deepEqual([...levels.keys()], ['CALM', 'SHARP', 'WINDING', 'SHARING', 'STEADY', 'HELPFUL', 'SHARPER']);
 assert.equal(levels.get('CALM').Turn, PILOT_VALUES.Turn[2], 'never past the most');
 assert.equal(levels.get('CALM').Judgement, PILOT_VALUES.Judgement[0]);
 assert.deepEqual([levels.get('SHARPER').Reaction, levels.get('SHARPER').Missile_Dodge], [0.1, 1]);
@@ -78,6 +81,79 @@ function run(scene, seconds, each) {
     }
     if (each?.() === false) return;
   }
+}
+
+// many meet one enemy with others farther off: a level can limit how many go after it
+{
+  const most = {};
+  for (const level of ['Sharp', 'Sharing']) {
+    const scene = battle(level);
+    for (let count = 0; count < 12; count++) craft(scene, 0, 0, count * 40, 0);
+    const first = craft(scene, 1, 600, 200, 0, { straight: true });
+    for (let count = 0; count < 8; count++) craft(scene, 1, 850, count * 60, 0, { straight: true });
+    most[level] = 0;
+    run(scene, 3, () => { most[level] = Math.max(most[level], ...scene.world.units.map(unit => scene.pilots.senses.huntersOf(unit))); });
+    assert(!first.dead);
+  }
+  assert(most.Sharp > 3 && most.Sharing <= 2, `${most.Sharp} without a limit, ${most.Sharing} with one`);
+}
+
+// a friend in trouble makes it leave the enemy before its guns, at once or when it has had its time with that one
+{
+  const turnsAfter = level => {
+    const scene = battle(level),
+      helper = craft(scene, 0, 0, 0, 0),
+      own = craft(scene, 1, 500, 0, 0, { straight: true }),
+      other = craft(scene, 1, 0, 700, 0, { straight: true }),
+      mind = scene.pilots.pilotOf(helper);
+    run(scene, 0.5);
+    assert.equal(mind.target, own, level);
+    let after = null;
+    Object.assign(mind, { call: other, callUntil: 99 });
+    run(scene, 8, () => {
+      if (after === null && mind.target === other) after = scene.world.time - 1;
+    });
+    return after;
+  };
+  const [soon, late] = [turnsAfter('Sharp'), turnsAfter('Steady')];
+  assert(soon < 1 && late > 3.5 && late < 5.5, `${soon} and ${late}`);
+}
+
+// a pilot with nobody to fight goes to a friend that is hunted out of its own reach
+{
+  const goes = level => {
+    const scene = battle(level),
+      idle = craft(scene, 0, 0, 0, 0),
+      friend = craft(scene, 0, 2100, 0, 0, { still: true }),
+      hunter = craft(scene, 1, 1700, 0, 0, { still: true });
+    squadron(idle);
+    squadron(friend);
+    scene.pilots.pilotOf(hunter).take(friend);
+    run(scene, 1);
+    return idle.fstate.mind.target === hunter;
+  };
+  assert.deepEqual([goes('Sharp'), goes('Helpful')], [false, true]);
+}
+
+// an escort goes after what comes near the craft it stays with, and comes back to that; one without a post goes anywhere
+{
+  const chases = (choice, away) => {
+    const scene = battle(),
+      bomber = { x: 0, y: 0, z: 0, dead: false },
+      escort = craft(scene, 0, 0, 200, 0),
+      enemy = craft(scene, 1, 950, 200, 0, { straight: true, speed: away });
+    squadron(escort);
+    if (choice) scene.world.controlRules.setPilot(escort.squad, { level: 'SHARP', passive: false, around: bomber, radius: 500, speed: 1, stay: 1200 });
+    let farthest = 0;
+    run(scene, 25, () => {
+      farthest = Math.max(farthest, escort.x);
+    });
+    return { farthest, ends: Math.hypot(escort.x, escort.y), took: escort.fstate.mind.targetAt > 0, enemy };
+  };
+  const free = chases(false, 190),
+    tied = chases(true, 190);
+  assert(tied.took, 'it does go after it');
+  assert(free.farthest > 3000 && tied.farthest < 1900 && tied.ends < 1500, `${free.farthest}, ${tied.farthest}, ends ${tied.ends} off`);
 }
 
 // a bomber sent at a ship holds its course, faster while it is far, whoever follows it

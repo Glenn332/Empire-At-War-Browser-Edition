@@ -3,6 +3,7 @@
 // as the way is open. Only used in a battle that has ground.
 const LOOK_AHEAD = { least: 500, seconds: 3 }; // how far ahead it climbs for
 const LOOK_FOR_WALLS = { least: 200, seconds: 1.65 };
+const SHORTEST = 0.15; // seconds ahead that even the most careless pilot looks
 const LOOK_EVERY = 0.07; // seconds between two looks for walls
 const HOLD_TURN = 0.6; // seconds it goes on along a wall after it last saw it
 const FLAT = 0.7; // a surface that faces up more than this is flown over, any other round
@@ -89,8 +90,11 @@ export class GroundFlight {
     return true;
   }
 
+  // (a pilot with eyes only for an enemy close ahead sees everything later: pilotcover.js)
   reachOf(craft) {
-    return Math.max(LOOK_FOR_WALLS.least, craft.speed * LOOK_FOR_WALLS.seconds);
+    const late = craft.fstate.seesLate || 0,
+      reach = Math.max(LOOK_FOR_WALLS.least, craft.speed * LOOK_FOR_WALLS.seconds);
+    return late ? Math.max(craft.speed * SHORTEST, reach - craft.speed * late) : reach;
   }
 
   lookForWalls(craft, way, course, now) {
@@ -152,10 +156,12 @@ export class GroundFlight {
   isWayOpen(craft, goal, room) {
     const speed = Math.max(WAY.leastSpeed, craft.speed || 0),
       pitch = craft.pitch || 0,
-      flat = Math.cos(pitch);
+      flat = Math.cos(pitch),
+      late = craft.fstate?.seesLate || 0,
+      farOf = seconds => speed * Math.max(SHORTEST, seconds - late);
     return (
-      this.isOpen(craft, goal, room, speed * WAY.goalSeconds) &&
-      this.isOpenAlong(craft, Math.cos(craft.heading) * flat, Math.sin(craft.heading) * flat, Math.sin(pitch), speed * WAY.noseSeconds, room)
+      this.isOpen(craft, goal, room, farOf(WAY.goalSeconds)) &&
+      this.isOpenAlong(craft, Math.cos(craft.heading) * flat, Math.sin(craft.heading) * flat, Math.sin(pitch), farOf(WAY.noseSeconds), room)
     );
   }
 

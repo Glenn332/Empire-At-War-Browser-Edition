@@ -5,6 +5,7 @@
 import { Box3, Vector3 } from '../../vendor/three/build/three.module.js';
 import { db } from '../gamedata.js';
 import { buildModel, getModelData } from '../model.js';
+import { closeShip } from './closedtargets.js';
 import { asNumber } from './scriptdisplay.js';
 import { screensOf } from './controlscreens.js';
 import { jumpOut, setCourse, startDuel, takeAway } from './shipcourse.js';
@@ -203,7 +204,7 @@ export function fleetObject(scripts) {
         unit.leastHull = Math.min(1, Math.max(0, asNumber(given.Least_Hull)));
         if (given.Reach !== undefined) setReach(unit, Math.min(LONGEST_REACH, Math.max(0, asNumber(given.Reach))), given.Reach_Guns);
         if (given.Invulnerable === true) unit.invulnerable = true;
-        if (given.Targetable === false) unit.targetableUnit = false;
+        if (given.Targetable === false) closeShip(unit, true);
         if (given.Launches === false) unit.noGarrison = true;
       }
       if (given.Jump !== false && (unit.isSquad || unit.isMobile)) world.startHyperspace(unit);

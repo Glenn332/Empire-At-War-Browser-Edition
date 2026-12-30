@@ -52,12 +52,15 @@ export const PILOT_VALUES = {
   Run_Break: [0, 0, 20],
   Run_Swing: [0, 0, 2000],
   Help_Reaction: [0.9, 0, 20], // until it turns on whoever attacks its wingman
+  Finish_Target: [0, 0, 60], // it stays with an enemy it has before its guns for so long before it helps a friend
+  Help_Any_Friend: [0, 0, 1], // the chance that it goes after an enemy who hunts a friend while nobody is after that one
   Teamwork: [0.5, 0, 1], // the chance to come at a shared target from the side
   Drag: [0.4, 0, 1], // the chance to lead a pursuer past the guns of a friend
   Hunt_Strays: [0.5, 0, 1], // how much it prefers enemies who are alone or damaged
   Retreat_Odds: [2.5, 1, 100], // badly hurt, it falls back when this many times outnumbered
   Boost: [0.5, 0, 1], // the chance to boost when that helps
   Ability_Chance: [0.6, 0, 1], // the chance that it uses an ability of <Pilot_Abilities> when it could help, twice a second
+  Most_On_Craft: [0, 0, 50], // how many go after one craft, whoever flies it; 0: any number
   Most_On_Person: [2, 1, 50], // how many go after one person
   Most_On_Person_With_Friends: [2, 1, 50],
   // against a craft flown by a person: shares of its speed and turning, and how it lets itself be chased
@@ -74,7 +77,8 @@ export const PILOT_VALUES = {
   // over land: how near the ground and what stands on it it flies when it goes low, and how often it looks for cover there
   Ground_Room: [45, 5, 500],
   Cover: [0, 0, 1],
-  Ways: [0.5, 0, 1] // the chance that it takes a way of the land (groundways.js) when one helps
+  Ways: [0.5, 0, 1], // the chance that it takes a way of the land (groundways.js) when one helps
+  Chase_Blindness: [0, 0, 1.5] // so many seconds later it sees what is in its way there while it is close behind an enemy
 };
 
 const within = (value, [standard, least, most]) => (Number.isFinite(value) ? Math.min(most, Math.max(least, value)) : standard);

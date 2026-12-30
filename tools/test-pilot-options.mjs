@@ -61,6 +61,21 @@ const flying = (more = {}) => ({ isFighter: true, dead: false, l1x: 80, l1y: 50,
   assert.equal(harmed.length, 1, 'not again at once');
 }
 
+// the craft it was chasing gets the kill where the mode says so, if nobody else has a better claim
+for (const [rule, far, isIts] of [
+  [0, 300, false],
+  [1, 300, true],
+  [1, 3000, false]
+]) {
+  const { crashes, world, shooter } = crashing({ Computer_Crashes: 1, Crash_Speed: 2, Crash_Credits_Chased: rule }),
+    chased = { isFighter: true, dead: false, x: 105 + far, y: 50, z: 0, player: { id: 1, team: 'B' } },
+    craft = flying({ player: { id: 0, team: 'A' }, fstate: { mind: { now: 10, hitAt: -99, hitBy: null, behind: null, target: chased } } });
+  crashes.step(craft);
+  world.time = 10;
+  crashes.step(craft);
+  assert.equal(shooter.lastBy.get(craft) === chased, isIts);
+}
+
 // ---- missiles ----
 const level = (more = {}) => ({ ...Object.fromEntries(Object.entries(PILOT_VALUES).map(([name, [value]]) => [name, value])), ...more });
 const gun = (name, category = 'MISSILE') => ({ proj: { name, str: () => category, num: (key, usual) => usual } });

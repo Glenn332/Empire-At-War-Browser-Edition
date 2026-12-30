@@ -634,10 +634,13 @@ export const TAGS = [
       ['<Missile_Gap_On_Craft>, <Missile_Gap_On_Person>', 'The seconds between two missiles at the same craft of a computer pilot, or of a person.'],
       ['<Missile_Least>, <Torpedo_Least>', 'No missile is fired at anything nearer than this, and no torpedo at a craft nearer than this.'],
       ['<Help_Reaction>', 'How long until it turns on whoever attacks its wingman.'],
+      ['<Help_Any_Friend>', 'The chance, from 0 to 1, that it goes after an enemy who hunts any friend, also one that is not its wingman, while nobody is after that enemy. It is 0 when left out.'],
+      ['<Finish_Target>', 'Before it helps a friend it stays with an enemy it has just gone after, or has right before its guns, for up to this long. An example is `5`. It is 0 when left out, and it turns away at once.'],
       ['<Teamwork>, <Drag>', 'The chances that it comes at a shared target from the side, and that it leads a pursuer past the guns of a friend.'],
       ['<Hunt_Strays>', 'How much it prefers enemies who are alone or damaged.'],
       ['<Retreat_Odds>', 'Badly hurt, it falls back when it is outnumbered this many times.'],
       ['<Boost>', 'The chance that it boosts when that helps.'],
+      ['<Most_On_Craft>', 'How many go after one craft at once, whoever flies it. For a person the lower of this and the next two counts. Whoever defends its wingman comes on top. A low number also means fewer kills. There is no limit when it is left out.'],
       ['<Most_On_Person>, <Most_On_Person_With_Friends>', 'How many go after one person at once, without and with other people on the side of that person.'],
       ['<Person_Speed>, <Person_Turn>, <Person_Break_Away>', 'Its speed, turning and `Break_Away` against a person, as shares of the usual ones.'],
       ['<Person_Hit_Speed>', 'Its speed against a person just after it was hit, in place of `Person_Speed`.'],
@@ -650,7 +653,11 @@ export const TAGS = [
       ['<Person_Lead>', 'How much of the motion of a person its shots are aimed ahead by, from 0 to 1. Below 1 (when left out) they fall behind a person who keeps moving.'],
       ['<Chase_Gap>, <Chase_Turn>, <Chase_Time>', 'How it lets a person chase it: how far ahead it stays, how hard it turns meanwhile, and for how long.'],
       ['<Ground_Room>, <Cover>', 'In a battle over land. Craft keep clear of the ground, and only go low after an enemy that does or to get away from one. `Ground_Room` is how near they then come to the ground and to what stands on it, and `Cover` the chance, from 0 to 1, that a pilot who is chased down there looks for something to hide behind. It is 0 when left out.'],
-      ['<Ways>', 'The chance, from 0 to 1, that a pilot takes a way of the land when one helps. It is 0.5 when left out. See Ways.']
+      ['<Ways>', 'The chance, from 0 to 1, that a pilot takes a way of the land when one helps. It is 0.5 when left out. See Ways.'],
+      [
+        '<Chase_Blindness>',
+        'How much later, up to 1.5 seconds, it sees a wall while it is low and close behind an enemy. Whoever is chased can then make it crash by flying close round things. An example is `0.8`. It is 0 when left out.'
+      ]
     ]
   },
   {
@@ -754,12 +761,15 @@ export const TAGS = [
       ['Type="Slider"', '`Slider` for a number, `Toggle` for on and off, `Choice` for one of several words, or `Info` for a line that only tells something.'],
       ['Choices="Full, Half, None"', 'The words of a `Choice`. The script reads the number of the one that is picked, from 1.'],
       ['Text="None"', 'What an `Info` line says. A script changes it with `HUD.Set_Value` and the name of the row. The menu shows it as it was when it opened.'],
-      ['Default="120"', 'The value until the player changes it. `Yes` or `No` for a toggle.'],
+      ['Default="120"', 'The value until the player changes it. `Yes` or `No` for a toggle, and for a `Choice` the word or its number.'],
       ['Min, Max, Step', 'The range of a slider and the size of one step. 0, 100 and 1 when left out.'],
       ['Steps="50 500:10 2000:50"', 'Steps that grow: from 50 by tens to 500, then by fifties to 2000. Use it in place of `Min`, `Max` and `Step`.'],
       ['Format="Percent"', 'How the value is written: `Percent`, `Percent_Multiplier` (150 as 1.50x), `Tenths` (15 as 1.5), `Tenths_Multiplier` (15 as 1.5x) or `Seconds`.'],
       ['Zero_Text="Off"', 'A word shown in place of 0.'],
-      ['Random="1 2 3"', 'While the setting is 0, each battle gets one of these values by chance, and the script reads that one.'],
+      [
+        'Random="1 2 3"',
+        'While the setting is 0, or a `Choice` is on its first word, each battle gets one of these values by chance, and the script reads that one. For a `Choice` leave out 1, the word itself.'
+      ],
       ['Max_Text="Unlimited"', 'A word shown in place of the highest value.'],
       ['Tip="..."', 'What the player reads while the mouse rests on the row.'],
       ['Extra_Width="36"', 'More room for a long value, in pixels.'],
@@ -1588,7 +1598,7 @@ export const OBJECTS = [
       ['Set_Respawn_Delay(player, seconds)', 'How long the people of one player wait for their next craft. `nil`: as the rule `Respawn_Delay` says.'],
       ['Set_Pilots(player, level)', 'How well the computer pilots of a side fly: the name of a level of your `<Computer_Pilots>`. Without a call they fly as in Battlefront.'],
       ['Set_Sectors(player, places, reach)', 'Spreads the computer pilots of a side over the battle. The places are a list of tables with `X`, `Y` and `Z`. Each pair of craft keeps to one of them and fights what comes within `reach`, 2200 when left out. Bombers, wingmen of a person and craft with an order of your script are left alone. Needs `<Computer_Pilots>`. An empty list stops it.'],
-      ['Set_Pilot(squadron, values)', 'The same for one squadron: `Level`, `Speed` (a share of its own), and `Is_Passive` for a target that only circles `Around` (a unit or a position) at `Radius` and dodges. Its guns fire unless you call `Prevent_All_Fire` on it. With `Keeps_Abilities = true` it uses no ability until your script does with `Activate_Ability`. `false` lets it fly as its side again. Needs `<Computer_Pilots>`.'],
+      ['Set_Pilot(squadron, values)', 'The same for one squadron: `Level`, `Speed` (a share of its own), and `Is_Passive` for a target that only circles `Around` (a unit or a position) at `Radius` and dodges. Its guns fire unless you call `Prevent_All_Fire` on it. With `Keeps_Abilities = true` it uses no ability until your script does with `Activate_Ability`. With `Stay_Within = 2000` it fights only what comes that near to `Around`, or right up to it, and flies back when it is farther off: for the escort of a bomber or the guards of a ship. `false` lets it fly as its side again. Needs `<Computer_Pilots>`.'],
       ['Allow(seat, on)', 'Whether people may take over such a unit or seat. The seats are listed under Rules of direct control.'],
       ['Get_Loading_Players()', 'How many people of a multiplayer battle in space are not in it yet, because their pages are still loading. 0 when everyone is there. A script that waits for them should not wait forever.'],
       ['Get_Units(player)', 'The units people play now, of one player or of all.']
@@ -1685,7 +1695,7 @@ export const OBJECTS = [
       ['Get_Ram(ship)', '"Coming", "Pushing", "Met", when the ships have met and the first one backs off, or "Failed". Nil for a ship that rams nothing.'],
       ['Fall(ship, options)', 'The ship falls out of the battle, nose down and faster and faster. It is gone `Depth` below the lowest of the other ships, and breaks up over one in its way or at the height `Floor`. With `Away_From`, a ship, it turns away from that one.'],
       ['Set_Fires(ship, amount)', 'How much of a ship burns, from 0 to 1, in a mode with `<Hull_Fires>`. The ship never burns less than it does by itself.'],
-      ['Set_Defense(ship, options)', 'For a ship the battle is about: how much of what hits it counts. Changes only the options in the table. `Least_Hull` as in `Bring_In`, which is also the one option for a squadron. `From_Craft` and `From_Bombers`: the shares of damage by fighters and by bombers that count. `Hull_Only`: hits on hardpoints count for the hull. `Own_Hull`: losing hardpoints neither lowers the hull nor destroys the ship. `Shield_Recharge`: shield points a second. `Damage_To_Ships` and `Damage_To_Craft` as in `Bring_In`. `Craft_Range = { 900, 2000, 0.15 }`: its guns do less to craft from the first distance on, down to that share at the second.'],
+      ['Set_Defense(ship, options)', 'For a ship the battle is about: how much of what hits it counts. Changes only the options in the table. `Least_Hull` as in `Bring_In`, which is also the one option for a squadron. `From_Craft` and `From_Bombers`: the shares of damage by fighters and by bombers that count. `Hull_Only`: hits on hardpoints count for the hull. `Own_Hull`: losing hardpoints neither lowers the hull nor destroys the ship. `Shield_Recharge`: shield points a second. `Damage_To_Ships` and `Damage_To_Craft` as in `Bring_In`. `Craft_Range = { 900, 2000, 0.15 }`: its guns do less to craft from the first distance on, down to that share at the second. `Targetable = false`: nobody can target the ship, and whoever flies loses it as a target, until you give `true`. `Targets = { 2, 5 }`: only these of its hardpoints can be targeted, by their `Number` in `Ships.Get_Hardpoints`, and `true` opens all again. What hits a closed one still counts.'],
       ['Get_Craft(squadron)', 'A list of the fighters or bombers of a squadron. Ask for it right after `Fleet.Bring_In`: in space battles flown by players each craft soon flies on its own, and the squadron stands for one of them.'],
       ['Set_Strike(squadrons, options)', 'Makes a list of squadrons one bomber strike. They fly as bombers, whatever their game calls them. Together they take the `Strike_Share` of a ship\'s hull and shield that its `Set_Defense` names, or of the hardpoints in its `Strike_Hardpoints`, whatever they fly. Each craft does its part with `Hits` missiles, 2 when left out. A craft shot down takes its part with it. `Other_Damage` is the share its other hits on such a ship do, `Damage_Taken` how much more craft do to it. A `Person_Hit` in `Set_Defense` lets missiles of a bomber flown by a person count as well, as a share of a whole strike each.'],
       ['Is_Strike_Spent(squadron)', 'Whether every craft left of a squadron of a strike has done its part.'],
@@ -1964,6 +1974,7 @@ export const RULE_GROUPS = [
       Ship_Repairs: '0: ships and stations do not mend themselves or each other, whatever the game gives them. The repair of fighters and bombers stays.',
       Longest_Engine_Cut: 'The most seconds an ion hit stops the engines of a fighter or bomber, or slows it. The ion guns of the base game stop them for about a minute, which is meant for battles seen from above.',
       Computer_Crashes: 'At 1 computer pilots who fly into a ship or a rock are hurt by it as people are, by `Crash_Speed` and `Crash_Fatal`. The kill goes to whoever has just hit them or is after them.',
+      Crash_Credits_Chased: 'At 1 the kill goes to the craft a computer pilot was close behind when it crashed, if nobody had just hit it or was after it. This also counts over land.',
       Squadron_Pilots: 'At 1 a whole squadron is one computer pilot on your `<Score_Screen>`: its kills count together, and only the loss of the craft that leads it counts as a death. What the wingmen of a person do counts for that person. At 0 each craft is a pilot.',
       Damage_Per_Point: 'Pilots earn a point for so much damage to ships and stations. 0: none.',
       Shield_Pause: 'Seconds without a hit until the shields of a fighter or bomber fill again.',

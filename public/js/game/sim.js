@@ -69,6 +69,7 @@ import { unitNameFor } from './unitnames.js';
 import { CombatMods, MOD, SPACE, bonusSourceDefs, bonusTypeFits, bonusOwnerFits } from './combatmods.js';
 import { powerOn } from './battlepowers.js';
 import { missileReach } from './battleweather.js';
+import { canAimAt } from './closedtargets.js';
 export const spacePop = t =>
   t.has('Space_Override_Population_Value') ? t.num('Space_Override_Population_Value', 0) : t.num('Population_Value', 0);
 
@@ -3796,7 +3797,7 @@ export class World {
       bd = Infinity,
       bk = Infinity;
     for (const h of target.hardpoints) {
-      if (!h.alive || !h.destroyable) continue;
+      if (!canAimAt(h) || !h.destroyable) continue;
       const kind = h.kind.replace(/^HARD_POINT_/, '');
       if (set && set.noHardPoints && set.noHardPoints.has(kind)) continue;
       const i = order ? order.indexOf(kind) : -1,
@@ -5502,7 +5503,7 @@ export class World {
         u.setOrder({ kind: 'idle' });
       } else {
         const sys =
-          u.targetHp && u.targetHp.alive && u.targetHp.unit === t ? u.targetHp.worldPos((u.sysAt ||= { x: 0, y: 0, z: 0 })) : null;
+          u.targetHp && canAimAt(u.targetHp) && u.targetHp.unit === t ? u.targetHp.worldPos((u.sysAt ||= { x: 0, y: 0, z: 0 })) : null;
         const ext = t.hitRadius || 0,
           want = ord.reach
             ? ord.reach + (sys ? 0 : ext)
@@ -5692,7 +5693,7 @@ export class World {
   }
 
   attackFacing(u, t) {
-    const h = u.targetHp && u.targetHp.alive && u.targetHp.unit === t ? u.targetHp.worldPos(_ph) : t;
+    const h = u.targetHp && canAimAt(u.targetHp) && u.targetHp.unit === t ? u.targetHp.worldPos(_ph) : t;
     const want = Math.atan2(h.y - u.y, h.x - u.x);
     if (!(u.unitAI ??= u.type.behaviors().has('UNIT_AI'))) return want;
     return want + this.facingOffset(u, wrapAngle(want - u.heading));
@@ -6018,7 +6019,7 @@ export class World {
   aimHardpoint(u, hp, t) {
     hp.target = t;
     const ord = u.order.kind === 'attack' && t.hpDriven && this.resolveTarget(u.order.target) === t;
-    hp.targetHp = u.targetHp && u.targetHp.unit === t && u.targetHp.alive ? u.targetHp : ord ? this.orderHp(u, t) : null;
+    hp.targetHp = u.targetHp && u.targetHp.unit === t && canAimAt(u.targetHp) ? u.targetHp : ord ? this.orderHp(u, t) : null;
     if (hp.targetHp) {
       // A chosen hardpoint is in reach while it lies within the weapon's range plus the target ship's radius, as in
       // the original game, so a weapon that reaches the hull also reaches a hardpoint deep inside it.
@@ -6257,7 +6258,7 @@ export class World {
 
   orderHp(u, t) {
     const h = u.orderHp;
-    if (h && h.alive && h.unit === t) return h;
+    if (h && h.unit === t && canAimAt(h)) return h;
     return (u.orderHp = this.pickHardpoint(t, u.x, u.y, u));
   }
 
@@ -7944,9 +7945,9 @@ export class World {
         aim.y = T.y;
         aim.z = T.z;
       } else {
-        hp = ord.kind === 'attack' && ord.target === tgt && ord.hp && ord.hp.alive ? ord.hp : null;
+        hp = ord.kind === 'attack' && ord.target === tgt && ord.hp && canAimAt(ord.hp) ? ord.hp : null;
         if (!hp && tgt.hpDriven) {
-          if (s.pickOf !== tgt || !s.pickHp || !s.pickHp.alive) {
+          if (s.pickOf !== tgt || !s.pickHp || !canAimAt(s.pickHp)) {
             s.pickHp = this.pickHardpoint(tgt, lead.x, lead.y, lead);
             s.pickOf = tgt;
           }
