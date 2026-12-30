@@ -2260,8 +2260,7 @@ export class SpaceShooter extends ShooterBattle {
     this.levelling = false;
     this.fireAtWill = true;
     this.focus = true;
-    this.sys = u.maxShield > 0 ? 3 : 2;
-    this.pow = this.sys === 3 ? [2, 2, 2] : [2, 2];
+    this.countSystems();
     this.status = null;
     for (const st of e.abilities || [])
       if (st.active && st.def.toggle && (st.def.mods.get('WEAPON_DELAY_MULTIPLIER') ?? 1) > 1) w.useAbility(e, st.def.kind, false);
@@ -3038,25 +3037,22 @@ export class SpaceShooter extends ShooterBattle {
     return out.setFromRotationMatrix(_m).normalize();
   }
 
-  toEuler(u, q) {
-    _f.copy(X).applyQuaternion(q);
-    _u.copy(Z).applyQuaternion(q);
-    const h = Math.abs(_f.z) < 0.9995 ? Math.atan2(_f.y, _f.x) : u.heading || 0;
-    const p = Math.asin(clamp(_f.z, -1, 1));
-    const ch = Math.cos(h),
-      sh = Math.sin(h),
-      sp = Math.sin(p),
-      cp = Math.cos(p);
-    const a = _u.x * -sh + _u.y * ch,
-      b = _u.x * (-sp * ch) + _u.y * (-sp * sh) + _u.z * cp;
-    u.heading = h;
-    u.pitch = p;
-    u.roll = Math.atan2(a, b);
-    return u;
+  countSystems() {
+    this.sys = this.me.maxShield > 0 ? 3 : 2;
+    this.pow = this.sys === 3 ? [2, 2, 2] : [2, 2];
+  }
+
+  // The numbers of a mode (craftfit.js) can reach a craft after its pilot has taken it, and bring missiles or shields.
+  refit() {
+    if (this.armedBy === this.me.numbers) return;
+    this.countSystems();
+    this.applyPower();
+    this.buildGuns();
   }
 
   buildGuns() {
     const u = this.me;
+    this.armedBy = u.numbers;
     this.guns = [];
     this.gun2 = [];
     this.gunChoice = null;
@@ -4172,6 +4168,7 @@ export class SpaceShooter extends ShooterBattle {
       }
     } else this.ammoT = 0;
     this.lockStep(u, dt);
+    this.refit();
     this.fighterGuns(u, dt);
   }
 

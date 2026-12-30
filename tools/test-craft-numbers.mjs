@@ -72,6 +72,29 @@ fitCraft(heavy, { Gun_Damage: 5, Gun_Delay: 0.3, Linked: 2, Missiles: 0 });
 near(heavy.hardpoints[0].rechargeMax, 0.3, 'two guns, two bolts at once');
 assert.deepEqual([heavy.hardpoints[2].isWeapon, heavy.maxHealth, heavy.launcher], [false, 200, undefined]);
 
+// ---- a pilot who took the craft before its numbers came ----
+{
+  const { SpaceShooter } = await import('../public/js/game/spaceshooter.js'),
+    none = new Set(),
+    names = { behaviors: () => none, str: () => '', num: (key, usual) => usual, list: () => [] },
+    taken = craft({ maxShield: 0, type: { name: 'Dart', ...names } }),
+    pilot = Object.assign(Object.create(SpaceShooter.prototype), {
+      me: taken,
+      world: { controlRules: rules },
+      offers: { mine: null },
+      applyPower() {}
+    });
+  pilot.countSystems();
+  pilot.buildGuns();
+  assert.deepEqual([pilot.gun2.length, pilot.ammo, pilot.pow.length], [0, 0, 2]);
+  const { guns } = pilot;
+  pilot.refit();
+  assert.equal(pilot.guns, guns, 'nothing new, nothing built again');
+  fitCraft(taken, NUMBERS);
+  pilot.refit();
+  assert.deepEqual([pilot.gun2.length, pilot.ammo, pilot.pow.length], [1, 6, 3], 'its missiles and shields are there');
+}
+
 // ---- what its shots do to other craft ----
 const hit = setHit(lead, 4, { proj: LASER, damageType: 'Damage_Test' });
 assert.equal(hit.amount, 4);
