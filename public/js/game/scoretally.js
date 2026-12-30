@@ -2,6 +2,8 @@
 // computer pilots of each side. Craft are lost all the time, so a computer pilot is a place on the board with a name:
 // a craft that scores or is lost without one takes a place nobody flies for now, or one with the fewest craft, and gives
 // it back when it is lost. Only where the battle runs; the pages of the other players get the finished rows.
+import { simRandom } from './simrandom.js';
+
 const PLACES = 16; // computer pilots of a side when the script names none (Control.Set_Pilot_Names)
 
 const newRecord = () => ({ kills: 0, assists: 0, deaths: 0, hardpoints: 0, score: 0, at: 0, spent: 0, dealt: 0 });
@@ -59,7 +61,7 @@ export class ScoreTally {
     const places = this.placesOf(craft.player.team),
       fewest = Math.min(...places.map(place => place.crafts)),
       open = places.filter(place => place.crafts === fewest),
-      place = open[this.bySquadron ? 0 : Math.floor(Math.random() * open.length)];
+      place = open[this.bySquadron ? 0 : Math.floor(simRandom() * open.length)];
     place.crafts++;
     place.name ||= craft.name;
     this.placeOf.set(this.keyOf(craft), place);

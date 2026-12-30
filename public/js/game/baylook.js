@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three/build/three.module.js';
 import { loadTexture, parseTexture } from '../dds.js';
 import { decodeDXT } from '../ddsdecode.js';
 import { fetchBinary } from '../vfs.js';

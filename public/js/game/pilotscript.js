@@ -83,6 +83,8 @@ export function pilotObject(scripts) {
   const { world, game } = scripts;
   const flown = () => {
     if (scripts.land || !game.spaceShooter) throw new Error('Pilot needs a battle in space with Direct_Control');
+    if (game.spaceShooter.net?.isPageless)
+      throw new Error('Pilot, except for Recall and Get_Craft, does not work in a mode with Battle_Thread');
     return game.spaceShooter;
   };
   const watch = () => {
@@ -120,8 +122,9 @@ export function pilotObject(scripts) {
     // the pilot leaves the craft, which stays in the battle, for the deploy screen
     // person: the number of a player who joined, as On_Flight_Key gives it; 0 or nothing for the one at this computer
     Recall: person => {
+      const { net } = game.spaceShooter || {};
+      if (person > 0 || net?.isPageless) return net?.recall?.(person || 0);
       const shooter = flown();
-      if (person > 0) return shooter.net?.recall?.(person);
       if (shooter.me) shooter.leave();
       else if (shooter.state === 'dead') shooter.openDeploy();
     },

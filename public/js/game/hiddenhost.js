@@ -12,11 +12,18 @@ export function stepHidden(game, now = () => performance.now()) {
   const from = now(),
     seconds = Math.max(0, Math.min(MOST, (from - game.last) / 1000));
   if (!game.paused && !game.orbitalWin && !game.tacticalMovies?.pausesMode) {
-    game.stepBattle(seconds);
+    if (game.mirror) stepCopy(game, seconds);
+    else game.stepBattle(seconds);
     game.scripts?.updateStory(seconds * game.speed);
   }
   const to = now();
   game.last = to - from > seconds * 1000 ? to : from;
+}
+
+// The battle runs on a thread of its own, and only what this page shows of it has to keep up.
+function stepCopy({ mirror, spaceNet }, seconds) {
+  spaceNet?.clientFrame(seconds);
+  mirror.frame(seconds);
 }
 
 // Returns what ends it.

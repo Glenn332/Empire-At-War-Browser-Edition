@@ -5,7 +5,17 @@ import { revealApplies } from './fogreveal.js';
 import { absorb, recharge, sharesOf, strengthen } from './shieldsides.js';
 import { leaveWreck, stepWrecks, stopShot, wreckBlocks, wreckStrike } from './wrecks.js';
 import { groundInFront, isBehindGround, isOnGround } from './groundhits.js';
-import { isBehindPortal, isPartBehind, isPartlyThrough, leaveStep, levelOut, portalLeft, portalOf, portalRate, strikeThrough } from './portalrules.js';
+import {
+  isBehindPortal,
+  isPartBehind,
+  isPartlyThrough,
+  leaveStep,
+  levelOut,
+  portalLeft,
+  portalOf,
+  portalRate,
+  strikeThrough
+} from './portalrules.js';
 import { takeAway } from './shipcourse.js';
 import { flyIn, flyStep } from './groundarrival.js';
 import { credit, noteHit } from './shiprecords.js';
@@ -6540,6 +6550,7 @@ export class World {
       aim,
       flown: 0,
       reach,
+      ahead: opts?.ahead || 0,
       fall: 0,
       team: shooter.player.team,
       path:
@@ -6937,17 +6948,20 @@ export class World {
       }
       if (store.kind[row] === SHOT_PLAIN) {
         // a plain bolt flies straight from its row of numbers; the shot itself is only needed when it may hit or ends
-        const step = store.speed[row] * dt,
-          age = (store.age[row] += dt),
+        // (the first step of one that was fired a moment ago is longer: remoteLaunch in remotepilot.js)
+        const time = dt + store.ahead[row],
+          step = store.speed[row] * time,
+          age = (store.age[row] += time),
           x0 = store.x[row],
           y0 = store.y[row],
           z0 = store.z[row],
-          x1 = (store.x[row] = x0 + store.vx[row] * dt),
-          y1 = (store.y[row] = y0 + store.vy[row] * dt),
-          z1 = (store.z[row] = z0 + store.vz[row] * dt),
+          x1 = (store.x[row] = x0 + store.vx[row] * time),
+          y1 = (store.y[row] = y0 + store.vy[row] * time),
+          z1 = (store.z[row] = z0 + store.vz[row] * time),
           flown = (store.flown[row] += step),
           reach = store.reach[row],
           struck = this.shotStrike(store.team[row], x0, y0, z0, x1, y1, z1, step);
+        store.ahead[row] = 0;
         const stopped = this.ground || this.wrecks?.length ? this.stoppedAt(struck, x0, y0, z0, x1, y1, z1) : -1;
         if (struck < 0 && stopped < 0 && !(reach > 0 ? flown >= reach : store.life[row] > 0 && age >= store.life[row])) {
           this.shotRows[n] = row;

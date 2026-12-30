@@ -134,6 +134,7 @@ export const TAGS = [
       ['<Own_Menu>', 'Gives the mode an entry of its own under Single Player, with an empty battle. See below.'],
       ['<Edits_Battle>', '`Yes` lets the script place, move and change units and props. It adds the objects `Teams`, `Battlefield`, `Object_Types` and `Object_Values`.'],
       ['<Direct_Control>', '`Yes` makes a battle players fight as one of the units, like Battlefront. The mode gets an entry among the battle types, and the script gets `Reinforcements`, `Orders`, `Control`, `Hangars`, `Boarding` and `Deploy`.'],
+      ['<Battle_Thread>', 'With `<Direct_Control>`: `Yes` runs its battles in space, also those over land, on a thread of their own, alone and as the host, so that a big battle takes less from the frames. When a step on it takes longer than 15 seconds, or the thread has stopped, the battle ends for everyone without a winner. Every mode with a script that is on in the battle has to say it. Your script then cannot reach the page of the player: `Pilot`, except for `Recall` and `Get_Craft`, `On_Quit` and `On_Deploy_Choice` do not work, and the console says so. Campaign battles and saved ones stay on the page.'],
       ['<Main_Menu Label At_Once>', 'With `<Direct_Control>`: a name. The main menu then has a button of this name, and the modes with the same name are found behind it, with a Multiplayer entry of their own, in place of the battle types of Skirmish Battles. `Label="..."` is what the button of this mode says there; `<Text>` when left out. `At_Once="Yes"` starts the battle from that button without the setup screen, for training and the like: on the first map the mode may use, with the first two factions and the settings the player last chose.'],
       ['<Force_Limits>', 'With `<Direct_Control>`: how many units a side may have. See below.'],
       ['<Smallest_Map>', 'With `<Direct_Control>`: the shortest side a space map needs, such as `12000`. Smaller maps are not offered for the mode.'],
@@ -893,7 +894,10 @@ export const CALLBACKS = [
         'On_Flight_Key(player, name, person)',
         'With `<Flight_Keys>`: a pilot used a key with one of the actions `Own_1` to `Own_4`, and `name` is that action. `person` is 0 for the one whose computer runs the battle, and otherwise the number of the player who joined.'
       ],
-      ['On_Quit()', 'The player picked Quit in the menu and confirmed it. Return true to stay for now, for example to show how it went first. Quitting again within 20 seconds always leaves.'],
+      [
+        'On_Quit()',
+        'The player picked Quit in the menu and confirmed it. Return true to stay for now, for example to show how it went first. Quitting again within 20 seconds always leaves. Not in a battle in space with `<Battle_Thread>`.'
+      ],
       ['On_Battle_End()', 'The battle is over.']
     ]
   },
@@ -951,7 +955,7 @@ export const CALLBACKS = [
   {
     title: 'With Deploy_Screen',
     rows: [
-      ['On_Deploy_Choice(player, name, value)', 'In your battle script: a player chose something on the screen, which sent it with `Deploy_Screen.Tell`. Only for players on the computer that runs the battle, so for the host in multiplayer.'],
+      ['On_Deploy_Choice(player, name, value)', 'In your battle script: a player chose something on the screen, which sent it with `Deploy_Screen.Tell`. Only for players on the computer that runs the battle, so for the host in multiplayer. Not in a battle in space with `<Battle_Thread>`.'],
       ['Draw_Deploy(Pen)', 'Draw the whole window, which starts empty. Runs up to 20 times a second while the screen is up, and right after the player did something.'],
       ['On_Press(name)', 'The player clicked or tapped a place you marked with `Pen.Mark_Area`.'],
       ['On_Key(code)', 'A key or a button of the controller, by the names Keys of your own uses. The left stick counts as `Pad_Up`, `Pad_Down`, `Pad_Left` and `Pad_Right`. Return true when you used it, or the game does what it always does with the key.'],
@@ -1697,7 +1701,8 @@ export const OBJECTS = [
   {
     name: 'Pilot',
     needs: 'Direct_Control',
-    intro: 'The person at this computer in their craft, for training and missions of one player in space. In multiplayer it is the host. Without a call to it nothing is watched or locked.',
+    intro:
+      'The person at this computer in their craft, for training and missions of one player in space. In multiplayer it is the host. Without a call to it nothing is watched or locked. With `<Battle_Thread>` only `Recall` and `Get_Craft` work.',
     rows: [
       ['Get_State()', 'What the pilot does now. See below.'],
       ['Get_Uses(action)', 'How often the pilot used a control, by the names of `<Flight_Keys>`. The mouse buttons and triggers do not count.'],

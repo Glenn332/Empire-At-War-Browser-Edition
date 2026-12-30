@@ -48,7 +48,7 @@ export class ScoreScreen extends PageCanvas {
   }
 
   get isHost() {
-    return this.shooter.game.setup?.shooterNet?.role !== 'client';
+    return !this.shooter.game.netClient;
   }
 
   // After the battle.

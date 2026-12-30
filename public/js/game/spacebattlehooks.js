@@ -77,7 +77,8 @@ export function send(post, message, transfer, said) {
   return post(message, transfer);
 }
 
-export function hookBattle(w, events, spawns) {
+// rowOf: what the page is told about a new unit, if not the usual
+export function hookBattle(w, events, spawns, rowOf = () => null) {
   w.onEvent = (kind, data) => {
     events.push(['world', 'onEvent', [kind, plain(data)]]);
   };
@@ -85,15 +86,17 @@ export function hookBattle(w, events, spawns) {
   w.spawn = (...a) => {
     const en = spawn(...a);
     if (en)
-      spawns.push({
-        wid: en.id,
-        type: en.type.name,
-        player: en.player.id,
-        x: en.x,
-        y: en.y,
-        heading: en.heading || 0,
-        fighters: en.isSquad ? en.fighters.map(f => f.id) : null
-      });
+      spawns.push(
+        rowOf(en) || {
+          wid: en.id,
+          type: en.type.name,
+          player: en.player.id,
+          x: en.x,
+          y: en.y,
+          heading: en.heading || 0,
+          fighters: en.isSquad ? en.fighters.map(f => f.id) : null
+        }
+      );
     return en;
   };
   const play = Unit.prototype.playAnim;

@@ -44,7 +44,8 @@ import { loadTacticalCamera, loadTacticalCameraData } from './game/tacticalcamer
 import { World, Player, Team, modelsForType, buildListFor, isUpgradeType, resetEntityIds, isBuildPadType, isSquadronType, placeMapShip } from './game/sim.js';
 import { UnitPoses } from './game/unitposes.js';
 import { benchFleet } from './game/benchfleet.js';
-import { modePage, shareOf } from './game/modshare.js';
+import { modePage } from './game/modepage.js';
+import { shareOf } from './game/modshare.js';
 import { seedSim, simSeed } from './game/simrandom.js';
 import { startUnitNames, takeUnitName } from './game/unitnames.js';
 import { Lockstep, TURN, CHAT_MAX, chatText, loadBeacon, waitText } from './game/netgame.js';
@@ -91,6 +92,7 @@ import { LandGame } from './game/landgame.js';
 import { ConquestFleet } from './game/spacefleet.js';
 import { SpaceShooter, spaceShooterWanted, spaceCfg, saveSpaceCfg } from './game/spaceshooter.js';
 import { SpaceNet } from './game/spacenet.js';
+import { pilotStart, ThreadNet, wantsPilotThread } from './game/pilotthread.js';
 import { keepHosting } from './game/hiddenhost.js';
 import { GalacticGame } from './game/galactic.js';
 import { startServiceWorker, assetsAvailable } from './pack.js';
@@ -146,7 +148,7 @@ import { tacticalAnnouncement } from './game/tacticalvictory.js';
 import { loadBlackMarket } from './game/blackmarket.js';
 import { giveFreeUpgrades } from './game/planetabilities.js';
 import { loadCampaignData, findCampaign, campaignFromAddress, missingCampaignText, MissingCampaignError } from './game/galaxy.js';
-import { stageStart, unstash, setInPlace, toMainMenu } from './game/transit.js';
+import { stageStart, startTogether, unstash, setInPlace, toMainMenu } from './game/transit.js';
 import { TacticalCinematics } from './game/tacticalcinematics.js';
 import { stepDualFlash, tutorialFx, tutorialReward } from './game/tutorialrewards.js';
 import { openRetryDialog } from './game/retrydialog.js';
@@ -412,7 +414,8 @@ class Game {
     await addModScripts(this.setup, 'space');
     const forceRules = spaceShooter ? await ForceRules.of(this.setup) : null;
     const networkBattle = !!this.setup.net && !this.setup.orbitalSpace && !spaceShooter;
-    this.workerMode = networkBattle || (this.wantsWorker() && !spaceShooter);
+    const pilotThread = spaceShooter && this.wantsWorker() && (await wantsPilotThread(this.setup));
+    this.workerMode = networkBattle || (this.wantsWorker() && !spaceShooter) || pilotThread;
     const remoteBattle = networkBattle && this.setup.net.me !== 0;
     if (this.workerMode && this.setup.campaign && !remoteBattle) {
       const { prepareBattleWorker } = await import('./game/spacemirror.js');
@@ -604,7 +607,8 @@ class Game {
     world.onEvent = (kind, data) => this.onEvent(kind, data);
     this.mirrorCampaign = this.workerMode && !!this.setup.campaign;
     // Space Battlefront mode in multiplayer: the host runs the battle, the other pages mirror it (game/spacenet.js)
-    this.netClient = !!spaceShooter && this.setup.shooterNet?.role === 'client';
+    // the battle thread does as well (game/pilotthread.js)
+    this.netClient = !!spaceShooter && (pilotThread || this.setup.shooterNet?.role === 'client');
     if (!this.workerMode && !this.netClient && !new URLSearchParams(location.search).has('noscripts'))
       this.scriptsReady = ScriptHost.create(this)
         .then(h => {
@@ -894,9 +898,16 @@ class Game {
     }
     if (this.workerMode) {
       const { SpaceMirror } = await import('./game/spacemirror.js');
+      if (pilotThread) this.pilotStart = await pilotStart(this);
       this.mirror = remoteBattle ? SpaceMirror.headless(this) : new SpaceMirror(this, this.loadedSave);
       progress('Preparing the battle', 1);
-      await this.mirror.whenReady;
+      try {
+        await this.mirror.whenReady;
+      } catch (error) {
+        if (!pilotThread) throw error;
+        console.warn('the battle of the pilots runs on the page:', error);
+        return this.startOnPage();
+      }
     }
     if (this.setup.net) await this.prepareLockstep();
     if (!this.setup.attract) hideSplash();
@@ -923,11 +934,12 @@ class Game {
     if (this.observer) this.spectatorView = new SpectatorView(this);
     this.reportView = this.spectatorView || (this.setup.benchmark || this.setup.attract ? null : new SpectatorView(this, 'space', { quiet: true }));
     if (spaceShooter && !this.observer) this.spaceShooter = new SpaceShooter(this);
-    if (this.spaceShooter && this.setup.shooterNet) {
-      this.spaceNet = new SpaceNet(this, this.setup.shooterNet);
+    if (this.spaceShooter && (this.setup.shooterNet || pilotThread)) {
+      this.spaceNet = pilotThread ? new ThreadNet(this, this.mirror, this.setup.shooterNet) : new SpaceNet(this, this.setup.shooterNet);
       this.spaceShooter.net = this.spaceNet;
       this.spaceShooter.director.client = this.netClient;
       await this.spaceNet.start();
+      if (this.modeSuspended) return; // (left while its room was being opened)
       if (this.netClient) {
         this.mirror = this.spaceNet.mirror;
         this.spaceNet.attach(this.spaceShooter);
@@ -947,6 +959,14 @@ class Game {
     }));
     Game.loading = null;
     await this.endLoading();
+  }
+
+  // Starts the same battle again without the thread, when that could not begin it.
+  startOnPage() {
+    const { shooterNet, ...setup } = { ...this.setup, pilotThread: false };
+    // (for the page this is the battle to end first)
+    window.game = this;
+    return shooterNet ? startTogether(shooterNet.session || {}, setup, shooterNet) : stageStart(setup);
   }
 
   restartAttract() {
@@ -2733,6 +2753,7 @@ class Game {
         this.instant?.step(TICK);
         this.retreat?.step(TICK);
         this.stepCinematicJumps(TICK);
+        this.spaceShooter?.battleStep(TICK);
         diag.lap('ai');
         this.remember();
         this.spaceNet?.hostStep();

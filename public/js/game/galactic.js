@@ -100,7 +100,7 @@ import { PlanetInfo } from './planetinfo.js';
 import { ScriptUI } from './scriptui.js';
 import { openPauseShell } from './pauseshell.js';
 import { GalacticStoryHost } from './galacticstory.js';
-import { modePage } from './modshare.js';
+import { modePage } from './modepage.js';
 import { storyMoviesDone } from './storyrewards.js';
 import { constructStory } from './galacticbattleevents.js';
 import { GalacticScreenText } from './galacticscreentext.js';
@@ -383,10 +383,6 @@ export class GalacticGame {
     this.disposeParticles();
     releaseCanvas(this.names);
     this.names = null;
-    if (this.tints) {
-      for (const cv of this.tints.values()) releaseCanvas(cv);
-      this.tints.clear();
-    }
     if (this.labelRasterCache) {
       for (const cv of this.labelRasterCache.values()) releaseCanvas(cv);
       this.labelRasterCache.clear();

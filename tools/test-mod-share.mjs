@@ -1,7 +1,8 @@
 // A multiplayer game with mod scripts: the host runs them, every player sees what is meant for them, and what a player
 // clicks reaches the script as theirs. Nothing a machine sends can use a screen it was not shown.
 import assert from 'node:assert/strict';
-import { ModShare, modePage, shareOf } from '../public/js/game/modshare.js';
+import { modePage } from '../public/js/game/modepage.js';
+import { ModShare, shareOf } from '../public/js/game/modshare.js';
 import { cleanScreen, packScreen } from '../public/js/game/modescreendata.js';
 import { viewerOf } from '../public/js/game/modehud.js';
 import { ScriptDisplay } from '../public/js/game/scriptdisplay.js';

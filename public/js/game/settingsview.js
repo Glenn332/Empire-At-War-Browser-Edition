@@ -33,7 +33,7 @@ export function heldTo(setting, value) {
 export function playerValue(game, player, setting, person) {
   if (game.setup?.net) return setting.initial;
   const isOwn = person === undefined ? player === game.human : person === 0;
-  if (isOwn) return ownValue(setting);
+  if (isOwn) return game.ownSettings ? heldTo(setting, game.ownSettings[keyOf(setting)]) : ownValue(setting);
   const net = game.spaceShooter?.net,
     told = person === undefined ? net?.toldSettings?.get(player.id) : net?.toldByPeer?.get(person);
   return heldTo(setting, told?.[keyOf(setting)]);
@@ -41,6 +41,14 @@ export function playerValue(game, player, setting, person) {
 
 // What a page tells the host.
 export const personalValues = modes => Object.fromEntries(modes.flatMap(settingsOf).filter(setting => setting.personal).slice(0, MOST).map(setting => [keyOf(setting), ownValue(setting)]));
+
+// The modes of a battle whose settings those are.
+export async function chosenModes(setup) {
+  const [known, chosen] = await Promise.all([gameModes(), withControlRules(setup)]);
+  return known.filter(mode => chosen.some(entry => entry.id === mode.id));
+}
+
+export const ownValues = async setup => personalValues(await chosenModes(setup));
 
 // Sends the player's own settings to the host, and again when one changes. Returns what ends it.
 export function tellSettings(setup, send) {
@@ -54,8 +62,8 @@ export function tellSettings(setup, send) {
     send(values);
   };
   const timer = setInterval(look, LOOK_EVERY);
-  Promise.all([gameModes(), withControlRules(setup)]).then(([known, chosen]) => {
-    modes = known.filter(mode => chosen.some(entry => entry.id === mode.id));
+  chosenModes(setup).then(found => {
+    modes = found;
     look();
   });
   return () => clearInterval(timer);

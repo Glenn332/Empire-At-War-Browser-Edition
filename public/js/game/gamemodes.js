@@ -215,6 +215,8 @@ export function readGameModes(text) {
       ground: readBattleGround(node.child('Battle_Ground')),
       // changes units, teams and the map while the battle runs, so the battle runs on the page (see battleeditor.js)
       edits: yes(node.val('Edits_Battle')),
+      // its battles in space may run on the battle thread (pilotthread.js)
+      battleThread: yes(node.val('Battle_Thread')),
       ownMenu: readOwnMenu(node.child('Own_Menu')),
       // the button on the main menu it is found behind, and what its own button there says (frontend.js)
       mainMenu: yes(node.val('Direct_Control')) ? plain(node.val('Main_Menu')) : '',

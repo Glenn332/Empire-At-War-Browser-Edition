@@ -194,7 +194,8 @@ import { releaseRenderer } from '../rendererrelease.js';
 import { releaseCanvas } from '../canvasrelease.js';
 import { TacticalMovies } from './tacticalmovies.js';
 import { escapeStoryCutscene, stepCutsceneSkip } from './cutsceneskip.js';
-import { modePage, shareOf } from './modshare.js';
+import { modePage } from './modepage.js';
+import { shareOf } from './modshare.js';
 import { ownLine, ownText } from '../ownlabels.js';
 
 const LAND_TICK = 1 / 30;

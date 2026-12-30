@@ -1,5 +1,5 @@
 import { ownText } from '../ownlabels.js';
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three/build/three.module.js';
 import { db } from '../gamedata.js';
 import { loadModel } from '../model.js';
 import { scaleIn } from './sim.js';
@@ -28,6 +28,22 @@ const shell = (w, d, h, tex, tint, tile) => {
   if (map) map.wrapS = map.wrapT = THREE.RepeatWrapping;
   const face = k => bayMaterial(map, k * tint);
   return new THREE.Mesh(geo, [face(0.62), face(0.55), face(0.7), face(0.66), face(0.92), face(0.3)]);
+};
+
+// How a person walks and fights in a hangar, in shares of its craft (F).
+export const FOOT = {
+  tall: 0.15,
+  walk: 1.5,
+  run: 3.4,
+  reach: 0.8,
+  back: 2.2,
+  lift: 0.75,
+  side: 0.3,
+  pad: 0.3,
+  aim: 0.55,
+  every: 0.22,
+  bolt: 70,
+  far: 600
 };
 
 export class Hangar {
@@ -114,6 +130,16 @@ export class Hangar {
   }
 
   build() {
+    const { D, W, F } = this;
+    this.door = { x: -D / 2 + F * 0.3, y: 0 };
+    for (const x of PADS.rows)
+      for (const y of PADS.cols)
+        this.slots.push({ x: x * D, y: y * W, type: null, holder: null, inst: null, rest: 0, busy: null, loading: false });
+    // the battle thread draws nothing
+    if (!this.world.modelOpts?.headless) this.buildWalls();
+  }
+
+  buildWalls() {
     const { D, W, H, t, F, look } = this,
       L = look,
       wallTile = F * 2.2,
@@ -153,20 +179,12 @@ export class Hangar {
       new THREE.MeshBasicMaterial({ color: FIELD.color, transparent: true, opacity: FIELD.opacity, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, fog: false })
     );
     this.add(field, D / 2 - F * 0.05, 0, H / 2);
-    this.door = { x: -D / 2 + F * 0.3, y: 0 };
     const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(F * 0.08, F * 0.55, F * 0.36), new THREE.MeshBasicMaterial({ color: 0x0a1220, fog: false }));
     this.add(doorFrame, -D / 2 + F * 0.03, 0, F * 0.205);
     const doorLight = new THREE.Mesh(new THREE.BoxGeometry(F * 0.03, F * 0.5, F * 0.02), new THREE.MeshBasicMaterial({ color: 0x7dffb0, fog: false }));
     this.add(doorLight, -D / 2 + F * 0.08, 0, F * 0.38);
     const ring = new THREE.MeshBasicMaterial({ color: 0xffc23c, transparent: true, opacity: 0.55, depthWrite: false, fog: false });
-    for (const rx of PADS.rows)
-      for (const ry of PADS.cols) {
-        const x = rx * D,
-          y = ry * W,
-          r = new THREE.Mesh(new THREE.RingGeometry(F * 0.62, F * 0.68, 40), ring);
-        this.add(r, x, y, F * 0.03);
-        this.slots.push({ x, y, type: null, holder: null, inst: null, rest: 0, busy: null, loading: false });
-      }
+    for (const { x, y } of this.slots) this.add(new THREE.Mesh(new THREE.RingGeometry(F * 0.62, F * 0.68, 40), ring), x, y, F * 0.03);
     const S = this.station,
       a = this.toLocal(S.x, S.y, this.z + this.H * 0.35),
       from = { x: -D / 2 - t, y: 0 },
@@ -189,7 +207,7 @@ export class Hangar {
     if (!file) return;
     s.loading = true;
     const color = this.player && this.player.id >= 0 ? this.player.color : null;
-    loadModel(file, { teamColor: color }).then(inst => {
+    loadModel(file, { teamColor: color, ...this.world.modelOpts }).then(inst => {
       s.loading = false;
       if (!inst || this.gone || s.type !== type || s.holder) return;
       const holder = new THREE.Group(),

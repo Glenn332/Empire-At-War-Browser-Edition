@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three/build/three.module.js';
 import { shipFinish, panelUV } from './shipfinish.js';
 import { db, spawnList } from '../gamedata.js';
 import { loadModel } from '../model.js';
