@@ -10,7 +10,7 @@
     <meta name="color-scheme" content="dark" />
     <meta
       name="description"
-      content="How to run your own dedicated server for Empire at War: Browser Edition: skirmishes, Battlefront and Galactic Conquest with friends, with or without mods, on Windows or Linux."
+      content="How to run your own dedicated server for Empire at War: Browser Edition: skirmishes, Battlefront and Galactic Conquest with friends, with or without mods, on any computer that runs Node.js."
     />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -51,7 +51,10 @@
         <section id="needs">
           <h2>What you need</h2>
           <ul>
-            <li>A computer with Windows or Linux (x86-64) that stays on while people play. It needs no graphics card.</li>
+            <li>
+              A computer that stays on while people play, with any system Node.js runs on: Windows, Linux or macOS. It needs no graphics
+              card.
+            </li>
             <li><a href="https://nodejs.org" target="_blank" rel="noopener">Node.js</a> 24 or newer.</li>
             <li>The installed game: Star Wars: Empire at War Gold Pack, on that same computer.</li>
             <li>1 to 2 GB of free memory for each server, and more with large mods.</li>
@@ -64,7 +67,8 @@
             <li>Install Node.js.</li>
             <li>Download the server and unpack the zip.</li>
             <li>
-              Run <code>start.bat</code>, or <code>sh start.sh</code> on Linux. The first start makes a file named <code>server.json</code>.
+              Run <code>start.bat</code>, or <code>sh start.sh</code> on Linux and macOS. The first start makes a file named
+              <code>server.json</code>.
             </li>
             <li>Open <code>server.json</code> in a text editor and set <code>gameFolder</code> to the folder the game is installed in.</li>
             <li>Run it again. Once it shows a join code, the server is open.</li>
@@ -91,6 +95,10 @@
               For friends only, set a <code>password</code>, or set <code>listed</code> to <code>false</code> and send them the join code.
             </li>
             <li>You do not have to open a port. Players who cannot reach the server directly are connected through the lobby.</li>
+            <li>
+              Direct connections work on Windows and Linux with an Intel or AMD processor (x86-64). On other systems, such as macOS or a
+              Raspberry Pi, all players are connected through the lobby.
+            </li>
             <li>
               A direct connection is faster. If the log says players come in through the lobby, set <code>port</code> to a number such as
               <code>27500</code> and let that UDP port through your router and firewall.

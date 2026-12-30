@@ -57,8 +57,8 @@ lets you play offline afterwards. The start page walks you through both options.
 ## Host your own server
 
 A dedicated server runs multiplayer games by itself, so a game goes on when somebody leaves. It hosts skirmishes,
-Battlefront, Planetary and Galactic Conquest, with or without mods, on Windows or Linux. It needs
-[Node.js](https://nodejs.org) 24 or newer and a copy of the game, and no graphics card.
+Battlefront, Planetary and Galactic Conquest, with or without mods, on any system that runs
+[Node.js](https://nodejs.org) 24 or newer. It needs a copy of the game and no graphics card.
 
 [The guide](https://playeaw.com/dedicated-server) has the download and shows how to set it up.
 

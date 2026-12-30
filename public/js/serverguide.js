@@ -9,6 +9,6 @@ const server = await offeredServer(),
   download = document.getElementById('download');
 if (server) {
   download.querySelector('a').href = server.url;
-  download.querySelector('span').textContent = `${serverSize(server)}, for Windows and Linux. Build ${server.build}.`;
+  download.querySelector('span').textContent = `${serverSize(server)}, for Windows, Linux and macOS. Build ${server.build}.`;
   download.hidden = false;
 } else document.getElementById('noDownload').hidden = false;

@@ -32,6 +32,6 @@ export async function serverCard(card) {
   if (!server) return;
   card.querySelector('[data-server-download]').href = server.url;
   card.querySelector('[data-server-note]').textContent =
-    `${serverSize(server)} · Windows and Linux · needs Node 24 and your copy of the game`;
+    `${serverSize(server)} · Windows, Linux and macOS · needs Node 24 and your copy of the game`;
   card.classList.remove('hidden');
 }

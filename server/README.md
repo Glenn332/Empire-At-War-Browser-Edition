@@ -6,7 +6,7 @@ game list, with its join code or through an invite link. It needs Node 24 or new
 For players there is a [guide](https://playeaw.com/dedicated-server) (`public/dedicated-server.html`), which has the zip to
 download. This page has the details.
 
-**From the zip** (Windows and Linux, the same one): install Node, unpack it and run `start.bat`, or `sh start.sh` on Linux.
+**From the zip** (the same one for every system): install Node, unpack it and run `start.bat`, or `sh start.sh` on Linux and macOS.
 The first start makes a `server.json`. Set `gameFolder` in it and start again. It keeps itself up to date (see below).
 
 **From the source**:
@@ -154,7 +154,8 @@ admin help
 - Players connect to the server directly where they can, and through the lobby service where they cannot. The log says which.
   Whoever is let in directly can see the address of the server. Set `directLinks` to false to hide it.
 - Behind a router or a firewall, set `port` and let that UDP port through. Every server on the machine needs its own.
-- Direct links use the optional package `node-datachannel`. Where it is not installed the server goes on without them.
+- Direct links use the optional package `node-datachannel`. The zip has it for Windows and Linux on
+  x86-64. Where it is missing the server goes on without direct links, and players connect through the lobby.
 - The lobby lists only a few games for one address.
 - Only an admin can pause a game or change its speed.
 - A campaign that goes on from a save cannot be joined while it runs.

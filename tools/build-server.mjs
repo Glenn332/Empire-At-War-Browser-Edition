@@ -1,4 +1,4 @@
-// Packs the dedicated server into one zip for Windows and Linux (dist-server/). Its owner needs Node and the game.
+// Packs the dedicated server into one zip (dist-server/). Its owner needs Node and the game.
 // With --site <folder>, the finished files of a site, the zip has those files and is put on that site, where the servers
 // of its channel (server/package/channel.mjs) find it. --channel says which channel that is (stable if left out).
 import { createHash } from 'node:crypto';
@@ -12,7 +12,7 @@ import { buildName, stampBuild } from './buildstamp.mjs';
 import { SITES } from '../server/package/channel.mjs';
 
 const NAME = 'EmpireAtWarServer',
-  // the parts of direct links that are made for one system
+  // the parts of direct links that are made for one system. Any other system runs the server without direct links
   SYSTEMS = ['win32-x64-msvc', 'linux-x64-gnu'],
   LIBRARIES = ['node-datachannel', 'detect-libc'],
   // (what a page needs and a server does not)
