@@ -80,9 +80,9 @@ function fetchNow(u) {
   if (worker === null) {
     try {
       // only the page fetches through a worker: a thread such as the battle's is off the page already, and a worker
-      // inside a worker does not start in the desktop app's WebView2
+      // inside a worker does not start in the desktop app's WebView2. The dedicated server reads its files directly.
       worker =
-        typeof Worker !== 'undefined' && typeof document !== 'undefined'
+        typeof Worker !== 'undefined' && typeof document !== 'undefined' && !globalThis.headlessHost
           ? new Worker(new URL('./fetchworker.js', import.meta.url), { type: 'module' })
           : false;
       if (worker) {

@@ -81,7 +81,7 @@ export class GroundSway {
   }
 
   step(units, seconds, time, eye) {
-    const { x, y, strength, blown } = lighting.wind.value || { x: 1, y: 0, strength: BREEZE, blown: time * BREEZE_SPEED };
+    const { x, y, strength, blown } = lighting.weatherWind.value || { x: 1, y: 0, strength: BREEZE, blown: time * BREEZE_SPEED };
     swayValues.wind.value.set(x, y, Math.min(HARDEST, strength * this.sway), blown);
     if (this.bend) for (const craft of units) this.pushFrom(craft, seconds, eye);
     this.pushes = this.pushes.filter(push => (push.age += seconds) < CRAFT.seconds);

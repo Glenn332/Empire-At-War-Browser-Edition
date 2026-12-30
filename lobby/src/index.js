@@ -36,6 +36,14 @@ async function secretHash(secret) {
   return Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('');
 }
 
+// (whoever has an IPv6 network can take any address in it)
+function networkOf(address) {
+  if (!address.includes(':')) return address;
+  const [start, end] = address.split('::').map(part => part.split(':').filter(Boolean)),
+    zeros = end ? Array(Math.max(0, 8 - start.length - end.length)).fill('0') : [];
+  return [...start, ...zeros, ...(end ?? [])].slice(0, 4).join(':');
+}
+
 const buckets = new WeakMap();
 function spend(socket, burst, rate) {
   const now = Date.now();
@@ -318,6 +326,7 @@ function cleanMeta(meta) {
     mod: s(meta.mod, 64),
     content: cleanContent(meta.content),
     locked: !!meta.locked,
+    dedicated: !!meta.dedicated,
     started: !!meta.started,
     hotjoin: !!meta.hotjoin
   };
@@ -494,7 +503,16 @@ export class Lobby {
     if (!credentials) this.ctx.acceptWebSocket(socket);
     socket.serializeAttachment({ id, role, name, ip, gated, pending, at: Date.now() });
     this.send(socket, { t: 'welcome', id, token, resumed: resume !== null, relayGroups: role === 'host' });
-    if (host && resume === null) this.send(host.ws, { t: 'join', id, name });
+    if (host && resume === null) this.send(host.ws, { t: 'join', id, name, mark: await this.markOf(ip) });
+  }
+
+  // Tells a host that a player comes from an address it has seen before (to keep a banned one out), without telling it
+  // the address. Each game code has marks of its own.
+  async markOf(ip) {
+    if (!ip) return undefined;
+    let salt = await this.ctx.storage.get('salt');
+    if (!salt) await this.ctx.storage.put('salt', (salt = crypto.randomUUID()));
+    return (await secretHash(salt + networkOf(ip))).slice(0, 32);
   }
 
   async webSocketMessage(ws, raw) {
@@ -668,8 +686,10 @@ export class Lobby {
       const lobby = await this.ctx.storage.get('lobby');
       if (lobby) await this.registry().fetch('https://registry/del', { method: 'POST', body: JSON.stringify({ id: lobby }) });
       const owner = await this.ctx.storage.get('owner');
+      const salt = await this.ctx.storage.get('salt');
       await this.ctx.storage.deleteAll();
       if (owner) await this.ctx.storage.put('owner', owner);
+      if (salt) await this.ctx.storage.put('salt', salt);
     } else {
       await this.ctx.storage.delete('tok:' + id);
       const host = this.sockets().find(s => s.a.role === 'host');

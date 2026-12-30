@@ -22,7 +22,7 @@ const DAYLIGHT = [
     'deepHaze',
     'deepShade'
   ],
-  SHADOW = ['shadowMap', 'shadowMatrix', 'shadowOn', 'shadowTexel'];
+  SHADOW = ['shadowMap', 'shadowMatrix', 'shadowOn', 'shadowTexel', 'shadowTint'];
 
 const HAZE_VALUES = ['fogTint', 'fogRange', 'depths', 'deepHaze', 'deepShade'];
 const HAZE = `
@@ -116,7 +116,7 @@ const grassVertex = isSwaying => `
 const GRASS_FRAGMENT = `
   uniform sampler2D map; uniform float bright;
   uniform vec3 sunDir, sunColor, fillDir, fillColor, fillDir2, fillColor2, ambient;
-  uniform highp sampler2DShadow shadowMap; uniform mat4 shadowMatrix; uniform float shadowOn, shadowTexel;
+  uniform highp sampler2DShadow shadowMap; uniform mat4 shadowMatrix; uniform float shadowOn, shadowTexel; uniform vec3 shadowTint;
   varying vec2 vUv; varying vec3 vPlace; varying float vUp; varying vec4 vGround;
   ${HAZE}
   float sunlit(vec3 place) {
@@ -124,7 +124,7 @@ const GRASS_FRAGMENT = `
     vec3 at = (shadowMatrix * vec4(place + vec3(0.0, 0.0, 3.0), 1.0)).xyz;
     if (min(at.x, at.y) < 0.0 || max(at.x, max(at.y, at.z)) > 1.0) return 1.0;
     vec2 edge = min(at.xy, 1.0 - at.xy);
-    return mix(1.0, mix(0.5, 1.0, texture(shadowMap, vec3(at.xy, at.z - 0.0015))), smoothstep(0.0, 0.05, min(edge.x, edge.y)));
+    return mix(1.0, texture(shadowMap, vec3(at.xy, at.z - 0.0015)), smoothstep(0.0, 0.05, min(edge.x, edge.y)));
   }
   void main() {
     vec4 picture = texture2D(map, vUv);
@@ -135,7 +135,7 @@ const GRASS_FRAGMENT = `
     float ownShare = (0.3 + 0.55 * vUp) * (1.0 - 0.6 * smoothstep(700.0, 3200.0, distance(cameraPosition, vPlace)));
     float deepShare = shadeShare(vPlace);
     vec3 light = mix(ambient, deepShade.rgb, deepShare) + (fillColor * max(fillDir.z, 0.0) + fillColor2 * max(fillDir2.z, 0.0)) * (1.0 - deepShare) + sunColor * max(sunDir.z, 0.0);
-    vec3 color = mix(vGround.rgb, own, ownShare) * (0.78 + 0.34 * vUp) * light * sunlit(vPlace) * vGround.a;
+    vec3 color = mix(vGround.rgb, own, ownShare) * (0.78 + 0.34 * vUp) * light * mix(max(shadowTint, vec3(0.0)), vec3(1.0), sunlit(vPlace)) * vGround.a;
     gl_FragColor = vec4(mix(hazeAt(vPlace), color, clearTo(vPlace)), alpha);
   }`;
 

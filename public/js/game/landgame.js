@@ -13,14 +13,14 @@ import { db, selectionBoxColors } from '../gamedata.js';
 import { switchTarget } from './switchsides.js';
 import { BattleEditor, editsBattle } from './battleeditor.js';
 import { applyMapAI, loadMap, startEnvironment } from '../ted.js';
-import { loadModel, lighting, setPlanetEnvironment, depthMaterial, programSources, planetClock } from '../model.js';
+import { loadModel, lighting, setPlanetEnvironment, setWind, depthMaterial, programSources, planetClock } from '../model.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
 import { loadALO } from '../alo.js';
 import { iconUrl, iconCanvasRect, iconAtlas, atlasIcon } from '../icons.js';
 import { renderSkyAtlas, clearSkyAtlas } from '../skyreflect.js';
 import { refreshModEffects } from '../d3d9/material.js';
 import { texturesReady } from '../dds.js';
-import { buildTerrain, buildWater, drawSky, skyMaterial, heightAt, paintFog, fogTexture, CELL } from './terrain.js';
+import { buildTerrain, buildWater, drawSky, skyMaterial, lightSky, heightAt, paintFog, fogTexture, CELL } from './terrain.js';
 import { LandWorld, costOf, timeOf, isUpgrade, buildsFor, FACING, placeRotation, landPop } from './land.js';
 import { showHand, formation, slotAt, stretched, laidOut, WHEEL_TURN } from './placehand.js';
 import { ArcView } from './directview.js';
@@ -199,6 +199,8 @@ import { shareOf } from './modshare.js';
 import { ownLine, ownText } from '../ownlabels.js';
 
 const LAND_TICK = 1 / 30;
+// how often a Battlefront side looks whether it can research the next tech level, in seconds
+const TECH_CHECK = 3;
 // The engine blends into an ability's attack animation over 0.2 s before its model proxy starts emitting.
 const PROXY_FX_BLEND_SECONDS = 0.2;
 // cos of 10 degrees: how far a unit's proxy bone may turn before its particle system is made again
@@ -463,6 +465,7 @@ export class LandGame {
     this.editor?.dispose();
     this.orbitalRTS?.dispose();
     this.shooter?.dispose();
+    this.shooterNet?.dispose();
     this.fx?.dispose();
     releaseTacticalSpeech(this);
     this.modeSuspended = true;
@@ -470,7 +473,6 @@ export class LandGame {
     this.life.abort();
     this.setupLabel?.remove();
     this.missTicker?.stop();
-    this.shooterNet?.battle?.close();
     this.lock?.close();
     this.cine?.stop?.();
     if (this.menus) while (this.menus.stack.length) this.menus.stack.pop().close();
@@ -1016,7 +1018,7 @@ export class LandGame {
 
     const glOpts = { antialias: gfx.aa !== false, powerPreference: 'high-performance', stencil: true };
     const onThread = /[?&]worker(&|$)/.test(location.search) && mirrorSupported();
-    const renderer = (this.renderer = onThread ? new MirrorRenderer({ ...glOpts, webgpu: wantGPU() }) : new THREE.WebGLRenderer(glOpts));
+    const renderer = (this.renderer = globalThis.headlessHost?.renderer() ?? (onThread ? new MirrorRenderer({ ...glOpts, webgpu: wantGPU() }) : new THREE.WebGLRenderer(glOpts)));
     if (renderer.isMirror && renderer.webgpu) renderer.gpuEnv(lighting, programSources);
     renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     renderer.debug.checkShaderErrors = /[?&]shadercheck/.test(location.search);
@@ -1417,6 +1419,8 @@ export class LandGame {
         this.audio.play(db.faction(this.factions[side]).str('Reinforcements_Ready_SFXEvent'));
     };
     const fx = (this.fx = new ParticleManager(scene));
+    // heat haze is drawn into a picture of its own, which bends the finished one (post.js)
+    fx.heatScene = new THREE.Scene();
     this.shotLooks = new Shots(scene, fx);
     const decals = (this.decals = new Decals(world, scene));
     const particle = name => {
@@ -1537,8 +1541,9 @@ export class LandGame {
     this.menus = new Menus(this);
     this.buildHud();
     P('Command bar', 0.95);
-    if (setup.headless) {
-      Object.assign(this, { ui: setup.headless.ui, cine: setup.headless.cine, cam: setup.headless.cam });
+    const headless = setup.headless ?? globalThis.headlessHost?.land();
+    if (headless) {
+      Object.assign(this, { ui: headless.ui, cine: headless.cine, cam: headless.cam });
       sidePlayersOf(this);
     } else {
       const assets = await loadHudAssets(this.factions[this.me]).catch(e => {
@@ -1554,7 +1559,7 @@ export class LandGame {
     }
     this.view.dist = this.cam.start;
     this.viewHome = { ...this.view };
-    if (!setup.headless) this.bindInput();
+    if (!headless) this.bindInput();
     const me = db.faction(this.factions[this.me]);
     const climate = String(db.type(this.map.planet || '')?.str('Terrain') || '').toUpperCase();
     const tracks = tag => {
@@ -2416,7 +2421,9 @@ export class LandGame {
         ambient: [...env.ambient]
       };
     } else lighting.mapLights.value = null;
-    lighting.shadowTint.value.setRGB(-1, -1, -1);
+    lighting.shadowTint.value.setRGB(...(env?.shadow || [0.5, 0.5, 0.5]));
+    setWind(env?.wind);
+    lightSky(lighting.mapLights.value);
 
     const generation = (this.environmentGeneration = (this.environmentGeneration || 0) + 1);
     this.environmentSkies ||= new Map();
@@ -2445,7 +2452,7 @@ export class LandGame {
               if (!o.isMesh) return;
               const params = domes.get(name);
               if (params) {
-                o.material = skyMaterial(params);
+                o.material = skyMaterial(params, o.geometry);
                 entry.ticks.push(o.material.userData.tick);
               } else {
                 const src = o.material;
@@ -2484,6 +2491,7 @@ export class LandGame {
     const s = (this.lightningNow ||= lightningState()),
       was = !!s.light,
       light = stepLightning(s, L, real);
+    if (light || was) lightSky(lighting.mapLights.value, light);
     if (light) {
       const b = light.strength;
       if (this.bombardLit) lighting.fillColor2.value.setRGB(...lighting.fillColor2.value.toArray().map(c => c + b));
@@ -3728,16 +3736,25 @@ export class LandGame {
 
   // Battlefront replaces skirmish mining and unit production with income and
   // respawns, so the usual upgrade goals can stay inactive for the whole match.
-  researchBattlefrontTech(side, buildings) {
-    const world = this.world;
-    if (!this.shooter || world.campaign || this.players[side].human) return;
-    const advancesTech = type => isUpgrade(type) && type.bool('Tactical_Build_Increments_Tech_Level');
+  // A player's side researches by itself too, or its bigger vehicles would never come.
+  researchBattlefrontTech(side) {
+    const world = this.world,
+      buildings = world.units.filter(unit => unit.structure && !unit.dead && world.ally(unit.side, side)),
+      advancesTech = type => isUpgrade(type) && type.bool('Tactical_Build_Increments_Tech_Level');
     if (world.teamSides(side).some(ally => world.queues[ally].upgrades.some(item => advancesTech(item.type)))) return;
     for (const building of buildings) {
       for (const type of world.productionOptions(building.type, side)) {
         if (advancesTech(type) && !world.owned[side].has(type.name) && !world.buy(building, type, side)) return;
       }
     }
+  }
+
+  stepBattlefrontTech(dt) {
+    const world = this.world;
+    if (!this.shooter || world.campaign || world.aiSuspended || this.setup.benchmark || (this.techTimer = (this.techTimer ?? TECH_CHECK) - dt) > 0) return;
+    this.techTimer = TECH_CHECK;
+    for (let side = 0; side < this.players.length; side++)
+      if (!world.beaten.has(this.teams[side]) && !this.ai[side].disabled && !this.editor?.commanderIdle(side)) this.researchBattlefrontTech(side);
   }
 
   think(side, army = true) {
@@ -3833,7 +3850,6 @@ export class LandGame {
       }
       ai.wait = { credits: [2000, 3000, 4000][Math.min(2, tech)], until: w.time + [30, 45, 60][Math.min(2, tech)] };
     }
-    this.researchBattlefrontTech(side, mine);
     const home = w.points.find(p => p.reinforce && p.side >= 0 && w.ally(p.side, side)) || this.shooter?.home(side) || null;
     if (
       home &&
@@ -3859,6 +3875,7 @@ export class LandGame {
     const w = this.world;
     if (this.setup.benchmark && !this.shooter) this.benchOrders(dt);
     this.shooter?.tick(dt);
+    this.stepBattlefrontTech(dt);
     this.players.forEach((p, i) => {
       if (this.ai[i].disabled || (p.human && !this.ai[i].playerType && !(this.shooter && i === this.me))) return;
       if (w.aiSuspended || w.beaten.has(this.teams[i]) || this.setup.benchmark) return;
@@ -3968,6 +3985,73 @@ export class LandGame {
     }
   }
 
+  // The battle's own steps for the time that passed, by whichever clock this machine runs it on.
+  advanceBattle(real, dt) {
+    const w = this.world;
+    const surfaceDone = () => !!this.fronts?.surface && this.fronts.freezes && !this.fronts.link.failed;
+    if (surfaceDone() && !this.lock && this.netRole !== 'client') {
+      if (dt > 0) this.stepEnd(dt);
+    } else if (this.lock) this.lockFrame(real);
+    else if (this.netRole === 'client') {
+      if (dt > 0) this.shooterNet?.clientStep(dt);
+    } else if (this.setupPhase) {
+      if (dt > 0) stepLandSetup(this, dt);
+    } else if (dt > 0 && w.interp) {
+      this.acc = Math.min((this.acc || 0) + dt, 0.1 * (this.speed || 1) + LAND_TICK);
+      while (this.acc >= LAND_TICK && !this.over && !surfaceDone()) {
+        w.update(LAND_TICK);
+        this.cinematicTransports?.update();
+        if (this.scripts) this.scripts.update(LAND_TICK);
+        this.landRetreat?.step(LAND_TICK);
+        this.stepCommanders(LAND_TICK);
+        this.stepEnd(LAND_TICK);
+        this.acc -= LAND_TICK;
+        // a skipped cutscene ends on the step that hands control back: the battle goes on at its own speed from there
+        if (this.cutsceneSkip) {
+          stepCutsceneSkip(this);
+          if (!this.cutsceneSkip) this.acc = Math.min(this.acc, LAND_TICK);
+        }
+      }
+    } else if (dt > 0) {
+      for (let left = dt; left > 1e-5; left -= 1 / 30) {
+        w.update(Math.min(left, 1 / 30));
+        this.cinematicTransports?.update();
+        if (this.scripts) this.scripts.update(Math.min(left, 1 / 30));
+        this.landRetreat?.step(Math.min(left, 1 / 30));
+      }
+      this.stepCommanders(dt);
+      this.stepEnd(dt);
+    }
+    if (this.netRole === 'host') this.shooterNet?.hostStep();
+  }
+
+  // A frame of a battle that is run and not drawn: Battlefront on a dedicated server (server/).
+  unseenFrame(real) {
+    if (this.modeSuspended) return;
+    const w = this.world,
+      dt = this.paused || this.over ? 0 : real * this.speed;
+    w.look = null;
+    this.advanceBattle(real, dt);
+    w.poseQueued(w.interp ? dt : 0);
+    this.scripts?.host.updateStory(dt);
+    this.tacticalStory?.update();
+    if (this.deathModels?.length) this.stepDeathModels();
+    if ((this.hudTimer -= real) <= 0) {
+      this.hudTimer = 0.25;
+      this.showEveryUnit();
+    }
+    this.shooter?.frame(real, this.camera);
+  }
+
+  showEveryUnit() {
+    const w = this.world;
+    for (const u of w.units) {
+      u.seen = true;
+      const concealed = this.tacticalCinematics?.on && u.cloaked && !w.ally(u.side, this.me);
+      u.holder.visible = !concealed && !u.inside && !u.scriptHidden && !u.netHidden;
+    }
+  }
+
   frame(now) {
     if (this.modeSuspended) return;
     this.orbitalRTS?.sync();
@@ -4035,41 +4119,7 @@ export class LandGame {
         : { x: v.x, y: v.y, r: this.lookReach(v) + (this.chase?.active ? 3000 : 0) };
     if (w.look && !this.noCull) w.look.see = viewTest(this.camera);
     w.lerpOut();
-    const surfaceDone = () => !!this.fronts?.surface && this.fronts.freezes && !this.fronts.link.failed;
-    if (surfaceDone() && !this.lock && this.netRole !== 'client') {
-      if (dt > 0) this.stepEnd(dt);
-    } else if (this.lock) this.lockFrame(real);
-    else if (this.netRole === 'client') {
-      if (dt > 0) this.shooterNet?.clientStep(dt);
-    } else if (this.setupPhase) {
-      if (dt > 0) stepLandSetup(this, dt);
-    } else if (dt > 0 && w.interp) {
-      this.acc = Math.min((this.acc || 0) + dt, 0.1 * (this.speed || 1) + LAND_TICK);
-      while (this.acc >= LAND_TICK && !this.over && !surfaceDone()) {
-        w.update(LAND_TICK);
-        this.cinematicTransports?.update();
-        if (this.scripts) this.scripts.update(LAND_TICK);
-        this.landRetreat?.step(LAND_TICK);
-        this.stepCommanders(LAND_TICK);
-        this.stepEnd(LAND_TICK);
-        this.acc -= LAND_TICK;
-        // a skipped cutscene ends on the step that hands control back: the battle goes on at its own speed from there
-        if (this.cutsceneSkip) {
-          stepCutsceneSkip(this);
-          if (!this.cutsceneSkip) this.acc = Math.min(this.acc, LAND_TICK);
-        }
-      }
-    } else if (dt > 0) {
-      for (let left = dt; left > 1e-5; left -= 1 / 30) {
-        w.update(Math.min(left, 1 / 30));
-        this.cinematicTransports?.update();
-        if (this.scripts) this.scripts.update(Math.min(left, 1 / 30));
-        this.landRetreat?.step(Math.min(left, 1 / 30));
-      }
-      this.stepCommanders(dt);
-      this.stepEnd(dt);
-    }
-    if (this.netRole === 'host') this.shooterNet?.hostStep();
+    this.advanceBattle(real, dt);
     if (!w.interp) w.poseQueued();
     if (!this.lock) this.scripts?.host.updateStory(dt);
     this.tacticalMovies?.update(real, !!this.paused || !!this.menus?.open);
@@ -4109,11 +4159,7 @@ export class LandGame {
         for (const p of this.props || []) p.grp.visible = !p.scriptHidden;
       } else {
         w.viewSide = undefined;
-        for (const u of w.units) {
-          u.seen = true;
-          const concealed = this.tacticalCinematics?.on && u.cloaked && !w.ally(u.side, this.me);
-          u.holder.visible = !concealed && !u.inside && !u.scriptHidden && !u.netHidden;
-        }
+        this.showEveryUnit();
         for (const prop of this.props || []) prop.grp.visible = !prop.scriptHidden;
         paintFog(this.terrain, null, false);
       }
@@ -4235,6 +4281,7 @@ export class LandGame {
     }
     this.weatherLightning(wx.lightning || 0, real);
     this.fx.wind = windDisturbances(w, dt, this.fx.wind || []);
+    this.fx.heatOn = !!gfx.heat && !this.shooter;
     this.fx.update(dt);
     const L = this.audio.listener;
     const cineLook = this.tacticalCinematics?.on ? this.tacticalCinematics.evaluate('target') : null;
@@ -4892,8 +4939,10 @@ export class LandGame {
     F.end(U);
   }
 
+  // The glow of bright parts and the heat haze over the finished picture, with the grade of Cinematic Lighting on top.
   extraPost(R) {
-    if (!extraFxOn()) return null;
+    const isGraded = extraFxOn();
+    if (!isGraded && !gfx.bloom && !gfx.heat) return null;
     if (this.gpuOn && !this.extraGpu) {
       this.extraGpuLoad ||= Promise.all([import('../gpu/programs-space.js'), import('../gpu/programs-lens.js')]).then(
         () => (this.extraGpu = true),
@@ -4904,13 +4953,11 @@ export class LandGame {
     let P = this.extraFx;
     if (!P) {
       P = this.extraFx = new PostFX(R);
-      P.strength = GRADE.bloom;
-      P.mBright.uniforms.cutoff.value = GRADE.cutoff;
-      useGrade(P, true);
+      P.heatScene = this.fx.heatScene;
       this.extraCompiled = !R.compileAsync || !!R.isMirror || R === this.gpu;
       if (!this.extraCompiled)
         (async () => {
-          for (const m of [P.mBright, P.mBlur, P.mCombine, P.extraLens]) {
+          for (const m of [P.mBright, P.mBlur, P.mCombine]) {
             P.quad.material = m;
             await Promise.resolve(R.compileAsync(P.quad, P.quadCam, P.quadScene)).catch(() => {});
           }
@@ -4924,6 +4971,12 @@ export class LandGame {
       P.pr = R.getPixelRatio();
     }
     P.bloom = !!gfx.bloom;
+    P.heat = !!gfx.heat;
+    useGrade(P, isGraded);
+    P.smoothsEdges = isGraded;
+    const mapBloom = this.map.environment?.bloom;
+    // (the grade has a soft glow of its own on maps that ask for less)
+    P.setBloom(isGraded && (mapBloom?.strength ?? 0) < GRADE.bloom ? { strength: GRADE.bloom, cutoff: GRADE.cutoff, size: 0.25 } : mapBloom);
     return P;
   }
 
@@ -5254,7 +5307,7 @@ export class LandGame {
   // with its model, idle animation and Scale_Factor and removes it after Particle_Lifetime_Frames. Its emitters, if
   // any, play through the particle manager; an effect with no meshes stops here.
   async effectModel(t, file, x, y, z) {
-    if (this.setup.headless || !this.scene) return;
+    if (this.setup.headless || globalThis.headlessHost || !this.scene) return;
     const kinds = (this.effectMeshes ||= new Map()),
       key = file.toUpperCase();
     if (kinds.get(key) === false) return;
@@ -5698,7 +5751,7 @@ export class LandGame {
         600
       );
       this.shadows.frustumCulled = false;
-      this.shadows.renderOrder = 1;
+      this.shadows.renderOrder = 0.8;
       scene.add(this.shadows);
       this.shadowM = new THREE.Matrix4();
       this.shadowQ = new THREE.Quaternion();

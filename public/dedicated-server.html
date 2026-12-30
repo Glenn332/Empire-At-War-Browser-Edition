@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Host a dedicated server - Empire at War: Browser Edition</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <link rel="icon" href="favicon.ico" sizes="48x48" />
+    <link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192" />
+    <meta name="theme-color" content="#010307" />
+    <meta name="color-scheme" content="dark" />
+    <meta
+      name="description"
+      content="How to run your own dedicated server for Empire at War: Browser Edition: skirmishes, Battlefront and Galactic Conquest with friends, with or without mods, on any computer that runs Node.js."
+    />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      crossorigin
+      href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=IBM+Plex+Mono:ital,wght@0,400;0,500;1,400&display=swap"
+    />
+    <link rel="stylesheet" href="docs.css" />
+  </head>
+  <body>
+    <div class="page">
+      <header>
+        <a href="index.html">Back to the start page</a>
+        <h1>Host a dedicated server</h1>
+        <p>
+          A dedicated server runs multiplayer games by itself. No player has to be the host, so the game goes on when somebody leaves, and
+          your friends can play while you are away.
+        </p>
+        <p id="download" hidden><a class="get" download>Download the server</a> <span></span></p>
+        <p id="noDownload" hidden>This site has no server to download at the moment.</p>
+      </header>
+
+      <nav aria-label="Contents">
+        <ul>
+          <li><a href="#needs">What you need</a></li>
+          <li><a href="#start">Set it up</a></li>
+          <li><a href="#join">Let players in</a></li>
+          <li><a href="#games">Choose the game</a></li>
+          <li><a href="#mods">Play with mods</a></li>
+          <li><a href="#admins">Be an admin</a></li>
+          <li><a href="#empty">When everyone leaves</a></li>
+          <li><a href="#updates">Updates, stable and nightly</a></li>
+          <li><a href="#settings">All settings</a></li>
+        </ul>
+      </nav>
+
+      <main>
+        <section id="needs">
+          <h2>What you need</h2>
+          <ul>
+            <li>
+              A computer that stays on while people play, with any system Node.js runs on: Windows, Linux or macOS. It needs no graphics
+              card.
+            </li>
+            <li><a href="https://nodejs.org" target="_blank" rel="noopener">Node.js</a> 24 or newer.</li>
+            <li>The installed game: Star Wars: Empire at War Gold Pack, on that same computer.</li>
+            <li>1 to 2 GB of free memory for each server, and more with large mods.</li>
+          </ul>
+        </section>
+
+        <section id="start">
+          <h2>Set it up</h2>
+          <ol>
+            <li>Install Node.js.</li>
+            <li>Download the server and unpack the zip.</li>
+            <li>
+              Run <code>start.bat</code>, or <code>sh start.sh</code> on Linux and macOS. The first start makes a file named
+              <code>server.json</code>.
+            </li>
+            <li>Open <code>server.json</code> in a text editor and set <code>gameFolder</code> to the folder the game is installed in.</li>
+            <li>Run it again. Once it shows a join code, the server is open.</li>
+          </ol>
+          <p>In <code>server.json</code> write paths with <code>/</code>, also on Windows:</p>
+          <figure class="code">
+            <pre><code>{
+  "gameFolder": "D:/Steam/steamapps/common/Star Wars Empire at War",
+  "name": "Friday night server",
+  "game": "space",
+  "maps": ["_MP_SPACE_ALDERAAN", "_MP_SPACE_KUAT"]
+}</code></pre>
+          </figure>
+        </section>
+
+        <section id="join">
+          <h2>Let players in</h2>
+          <p>
+            In the game, open Multiplayer and then Internet. Your server is in the list, marked as dedicated. Players can also enter its
+            join code at Join by Code. The game starts once everyone in the room has accepted.
+          </p>
+          <ul>
+            <li>
+              For friends only, set a <code>password</code>, or set <code>listed</code> to <code>false</code> and send them the join code.
+            </li>
+            <li>You do not have to open a port. Players who cannot reach the server directly are connected through the lobby.</li>
+            <li>
+              Direct connections work on Windows, macOS and Linux, with Intel, AMD and ARM processors (64-bit). On other systems, and on
+              Alpine Linux, all game traffic is passed on by the lobby.
+            </li>
+            <li>
+              A direct connection is faster. If the log says players come in through the lobby, set <code>port</code> to a number such as
+              <code>27500</code> and let that UDP port through your router and firewall.
+            </li>
+            <li>
+              Players who connect directly can see the server's IP address. Set <code>directLinks</code> to <code>false</code> to keep it
+              hidden.
+            </li>
+          </ul>
+        </section>
+
+        <section id="games">
+          <h2>Choose the game</h2>
+          <p>One server runs one kind of game, set with <code>game</code>:</p>
+          <div class="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Value</th>
+                  <th>What is played</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>space</code>, <code>land</code></td>
+                  <td>Skirmish in space or on land</td>
+                </tr>
+                <tr>
+                  <td><code>control</code></td>
+                  <td>Land skirmish won by holding the control points</td>
+                </tr>
+                <tr>
+                  <td><code>campaign</code></td>
+                  <td>Galactic Conquest</td>
+                </tr>
+                <tr>
+                  <td><code>battlefront-space</code>, <code>battlefront-land</code></td>
+                  <td>Battlefront in space or on land</td>
+                </tr>
+                <tr>
+                  <td><code>planetary</code>, <code>battlefront-planetary</code></td>
+                  <td>Space and land at once, as a commander or as a soldier or pilot</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            <code>maps</code> lists the maps, or the conquests, to play in turn. A part of a name is enough. To see what there is, enter a
+            name that does not exist: the server then lists them all.
+          </p>
+        </section>
+
+        <section id="mods">
+          <h2>Play with mods</h2>
+          <p>
+            <code>mods</code> takes the folder of each mod, the one with <code>Data</code> in it. For a mod of the Steam workshop that is
+            the folder with its number:
+          </p>
+          <figure class="code">
+            <pre><code>"mods": ["D:/Steam/steamapps/workshop/content/32470/1125571106"]</code></pre>
+          </figure>
+          <ul>
+            <li>For a submod, put the mod it builds on first and the submod last.</li>
+            <li>Players need the same mods in the same order. The game list shows them which.</li>
+            <li>One server runs one set of mods. For another set, start another server from its own folder.</li>
+            <li>
+              On a rented server you need a copy of the game and of the mods. Steam updates the mods of your players by itself, but not that
+              copy, so copy a mod again after it was updated.
+            </li>
+          </ul>
+        </section>
+
+        <section id="admins">
+          <h2>Be an admin</h2>
+          <p>
+            Set an <code>adminPassword</code> of at least 8 characters. Then join your server as a player, open the console with the
+            <code>`</code> key and enter:
+          </p>
+          <figure class="code">
+            <pre><code>admin login your-password
+admin help</code></pre>
+          </figure>
+          <p>
+            An admin can pause the game and change its speed, kick and ban players, end a battle, save a conquest and shut the server down.
+            <code>admin help</code> lists the commands. With <code>adminAddress</code> only players from that IP address can log in.
+          </p>
+        </section>
+
+        <section id="empty">
+          <h2>When everyone leaves</h2>
+          <ul>
+            <li>
+              With <code>hotJoin</code> on, a battle goes on. The computer plays every side until somebody joins, and the next map follows.
+              With it off, the battle ends after <code>emptyMinutes</code>.
+            </li>
+            <li>
+              A conquest is saved as the last player leaves, and the server goes on from that save later. Set
+              <code>shutDownWhenEmpty</code> to <code>true</code> to stop the server instead of keeping its room open.
+            </li>
+            <li>
+              A conquest is also saved while it is played, every <code>autosaveMinutes</code>. The last few saves are kept, as many as
+              <code>autosaveKeep</code> says. After a crash the server starts again and goes on from the newest.
+            </li>
+          </ul>
+        </section>
+
+        <section id="updates">
+          <h2>Updates, stable and nightly</h2>
+          <p>
+            Players can only join a server with the same version of the game as theirs, so the server keeps itself up to date. It looks for
+            a new version when it starts and every ten minutes after that, and changes to it once nobody is playing. A conquest is saved
+            first. If a new version needs a newer Node.js than you have, the log tells you.
+          </p>
+          <p>
+            The stable game (playeaw.com and the desktop app) and the nightly one (nightly.playeaw.com, or the app switched to it) are
+            different versions with a game list each. <code>channel</code> says which players the server is for: <code>stable</code> or
+            <code>nightly</code>. A server you download here is already set for the players of this site.
+          </p>
+        </section>
+
+        <section id="settings">
+          <h2>All settings</h2>
+          <p>Only <code>gameFolder</code> is required. Start the server again after a change.</p>
+          <dl class="entries" id="settingRows">
+            <div class="entry">
+              <dt><code>gameFolder</code></dt>
+              <dd>The folder the game is installed in.</dd>
+            </div>
+            <div class="entry">
+              <dt><code>name</code></dt>
+              <dd>What the server is called in the game list.</dd>
+            </div>
+            <div class="entry">
+              <dt><code>password</code></dt>
+              <dd>Players need it to get in. Empty for none.</dd>
+            </div>
+            <div class="entry">
+              <dt><code>welcome</code></dt>
+              <dd>A line said to everyone who joins.</dd>
+            </div>
+            <div class="entry">
+              <dt><code>channel</code></dt>
+              <dd>Which players the server is for: <code>stable</code> or <code>nightly</code>.</dd>
+            </div>
+            <div class="entry">
+              <dt><code>game</code></dt>
+              <dd>The kind of game, see <a href="#games">Choose the game</a>.</dd>
+            </div>
+            <div class="entry">
+              <dt><code>maps</code></dt>
+              <dd>The maps or conquests, played in turn. All of them if left empty; a conquest server then opens the first there is.</dd>
+            </div>
+            <div class="entry">
+              <dt><code>mods</code></dt>
+              <dd>The folders of the mods, the one that wins last.</dd>
+            </div>
+            <div class="entry">
+              <dt><code>slots</code></dt>
+              <dd>
+                The seats: <code>"open"</code>, <code>"easy"</code>, <code>"medium"</code>, <code>"hard"</code>, or a seat with a side, such
+                as <code>{ "kind": "open", "team": 1, "faction": "Empire" }</code>. One open seat for each player of the map if left out.
+              </dd>
+            </div>
+            <div class="entry">
+              <dt><code>teamFactions</code></dt>
+              <dd>The faction of each team.</dd>
+            </div>
+            <div class="entry">
+              <dt><code>settings</code></dt>
+              <dd>
+                The options of the room, such as <code>credits</code>, <code>popCap</code>, <code>fog</code>, <code>cheats</code>,
+                <code>tech</code>, <code>maxTech</code> and <code>autoResolve</code>.
+              </dd>
+            </div>
+            <div class="entry">
+              <dt><code>minimumPlayers</code></dt>
+              <dd>How many players have to be there before the game starts. 1 if left out.</dd>
+            </div>
+            <div class="entry">
+              <dt><code>hotJoin</code></dt>
+              <dd>Players may join a running game. On if left out.</dd>
+            </div>
+            <div class="entry">
+              <dt><code>listed</code></dt>
+              <dd>The server is shown in the game list. On if left out.</dd>
+            </div>
+            <div class="entry">
+              <dt><code>code</code></dt>
+              <dd>The join code. The server makes one up and keeps it if left out.</dd>
+            </div>
+            <div class="entry">
+              <dt><code>directLinks</code></dt>
+              <dd>Players may connect directly to the server. On if left out.</dd>
+            </div>
+            <div class="entry">
+              <dt><code>port</code></dt>
+              <dd>The UDP port for direct connections. Any free one if left out. Each server on a computer needs its own.</dd>
+            </div>
+            <div class="entry">
+              <dt><code>adminPassword</code></dt>
+              <dd>Makes the players who know it admins. At least 8 characters, without spaces.</dd>
+            </div>
+            <div class="entry">
+              <dt><code>adminAddress</code></dt>
+              <dd>The IP address admins may log in from, or a list of them. Any if left out.</dd>
+            </div>
+            <div class="entry">
+              <dt><code>autosaveMinutes</code></dt>
+              <dd>How often a conquest is saved, in minutes. 10 if left out, 0 for never.</dd>
+            </div>
+            <div class="entry">
+              <dt><code>autosaveKeep</code></dt>
+              <dd>How many of those saves are kept. 3 if left out.</dd>
+            </div>
+            <div class="entry">
+              <dt><code>resume</code></dt>
+              <dd>Go on with the conquest that was running when the server starts again. On if left out.</dd>
+            </div>
+            <div class="entry">
+              <dt><code>resultsSeconds</code></dt>
+              <dd>How long the results of a battle stay before the room opens again. 20 if left out.</dd>
+            </div>
+            <div class="entry">
+              <dt><code>emptyMinutes</code></dt>
+              <dd>How long a conquest, or a battle without <code>hotJoin</code>, goes on with nobody there. 5 if left out.</dd>
+            </div>
+            <div class="entry">
+              <dt><code>shutDownWhenEmpty</code></dt>
+              <dd>Stop the server once everyone has left a conquest for that long. Off if left out.</dd>
+            </div>
+            <div class="entry">
+              <dt><code>dataFolder</code></dt>
+              <dd>Where saves, bans and the join code are kept. <code>dedicated-data</code> if left out.</dd>
+            </div>
+            <div class="entry">
+              <dt><code>lobby</code></dt>
+              <dd>Another lobby service than the game's own.</dd>
+            </div>
+            <div class="entry">
+              <dt><code>version</code></dt>
+              <dd>
+                Keeps the server at the build it was downloaded with, so it no longer updates itself. For servers that run from the source.
+              </dd>
+            </div>
+          </dl>
+        </section>
+      </main>
+    </div>
+    <script type="module" src="js/serverguide.js"></script>
+  </body>
+</html>

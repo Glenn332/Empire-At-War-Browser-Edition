@@ -7,6 +7,7 @@
 import { helloRefusal } from './mathcheck.js';
 import { dataFingerprint } from './datafingerprint.js';
 import { cleanName } from '../net.js';
+import { ownLine, ownText } from '../ownlabels.js';
 
 const LISTING_EVERY = 30000,
   WATCH_EVERY = 1000,
@@ -125,7 +126,7 @@ export class HotJoin {
   hello(from, m) {
     if (this.browsing.has(from)) return this.showSlots(from);
     if (!this.open) return this.refuse(from, 'The battle is over.');
-    const refusal = helloRefusal(m, this.data, this.version);
+    const refusal = helloRefusal(m, this.data, this.version) || this.session.barred?.(from);
     if (refusal) return this.refuse(from, refusal);
     if (!this.session.passwordAccepted(from, m)) return;
     if (!this.seats.some(s => s.peer === null)) return this.refuse(from, 'The game is full.');
@@ -208,14 +209,24 @@ export class HotJoin {
     for (const peer of [...this.browsing]) this.refuse(peer, 'The battle is over.');
   }
 
-  // the host left the battle: everyone else's game ends with it
-  dispose() {
+  // the battle is done with, and its players go on together (back to the game setup)
+  retire() {
     if (this.open) this.close();
     clearInterval(this.watch);
     for (const off of this.offs) off();
+  }
+
+  // the host left the battle: everyone else's game ends with it
+  dispose() {
+    this.retire();
     this.session.close();
   }
 }
+
+// What a player reads when the game ends under them: why they were sent away, or that the host is gone.
+export const closedText = (session, why) =>
+  ownLine(session.raw?.sentAway || session.sentAway) ||
+  (why === 'host left' ? ownText('The host has left the game.') : ownText('The connection to the game was lost.'));
 
 // A player in a hot-join game leaves the game (and frees their seat) when they leave the battle; a battle put back on
 // the host's (session.relaunching) hands the watch to the battle that replaces it.

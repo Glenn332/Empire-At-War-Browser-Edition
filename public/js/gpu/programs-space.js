@@ -183,7 +183,7 @@ const combine = screen('combine', f => f.includes('vec3 smoothEdges(vec2 uv)'), 
     ['texel', 'v2'],
     ['bloom', 'f'],
     ['haze', 'f'],
-    ['fxaa', 'f']
+    ['smoothing', 'f']
   ],
   code: () =>
     screenVS +
@@ -207,11 +207,11 @@ fn smoothEdges(uv: vec2f) -> vec3f {
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
   var uv = v.vUv;
   if (D.haze > 0.0) {
-    let hz = textureSampleLevel(heatT, heatS, v.vUv, 0.0).rg - 0.5;
-    uv += hz * step(0.006, max(abs(hz.x), abs(hz.y))) * D.haze;
+    let push = textureSampleLevel(heatT, heatS, v.vUv, 0.0).rg - 0.501961;
+    uv = clamp(uv + push * D.haze, vec2f(0.0), vec2f(1.0));
   }
   var c: vec3f;
-  if (D.fxaa > 0.5) { c = smoothEdges(uv); } else { c = textureSampleLevel(sceneT, sceneS, uv, 0.0).rgb; }
+  if (D.smoothing > 0.5) { c = smoothEdges(uv); } else { c = textureSampleLevel(sceneT, sceneS, uv, 0.0).rgb; }
   if (D.bloom > 0.0) {
     let gl = textureSampleLevel(glowT, glowS, v.vUv, 0.0).rgb;
     let g = clamp(gl * D.bloom, vec3f(0.0), vec3f(1.0));

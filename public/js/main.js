@@ -67,6 +67,7 @@ import { loadGameFonts } from './fonts.js';
 import { diag } from './diag.js';
 import './aidebug.js';
 import './cheatconsole.js';
+import './admincommand.js';
 import { BenchOverlay } from './benchoverlay.js';
 import { texturesReady, eachTextureReady, loadTexture, textureBytes, dxtSupported, releaseKeptPictures } from './dds.js';
 import { loadParticles } from './particles.js';
@@ -189,7 +190,7 @@ const ATTRACT_AI_PLAYERS = [
   [0, 'BasicRebel'],
   [6, 'AI_Player_Underworld']
 ];
-const audio = new Audio();
+const audio = globalThis.headlessHost?.audio ?? new Audio();
 const unlockAudioOnce = () => audio.unlock();
 let spareRenderer = null;
 
@@ -510,9 +511,9 @@ class Game {
 
     const previousRenderer = spareRenderer;
     spareRenderer = null;
-    this.renderer = await Renderer.create($('view'), previousRenderer, this.setup.attract);
+    this.renderer = globalThis.headlessHost?.spaceRenderer() ?? (await Renderer.create($('view'), previousRenderer, this.setup.attract));
     if (this.renderer.gpu) this.renderer.gpu.sceneName = this.setup.attract ? 'space menu' : 'space battle';
-    window.applyGraphics(this.renderer);
+    window.applyGraphics?.(this.renderer);
     if (/[?&]gfxinfo/.test(location.search)) {
       const tag = $('buildTag'),
         g = this.renderer.gpu,
@@ -806,16 +807,18 @@ class Game {
     await loadDialogs().catch(() => null);
     this.losses = new Map();
     this.renderer.setSelectionArt(human.faction);
-    this.hudAssets = await loadHudAssets(human.factionName).catch(e => {
-      console.warn('command bar', e);
-      return null;
-    });
+    this.hudAssets = globalThis.headlessHost
+      ? null
+      : await loadHudAssets(human.factionName).catch(e => {
+          console.warn('command bar', e);
+          return null;
+        });
     // the Unlocked camera lens (clip planes) the cinematic shot camera and scripted cinematics draw through
     this.tacticalCameraData ||= await loadTacticalCameraData().catch(() => null);
     this.cine = new Cinematic(this);
     this.menus = new Menus(this);
     this.advisor = new Advisor(this);
-    this.ui = new UI(this);
+    this.ui = globalThis.headlessHost?.ui() ?? new UI(this);
     if (this.hudAssets) this.superweaponHUD = new TacticalSuperweaponHUD(this, this.hudAssets);
     if (this.hudAssets) this.pauseShell = new TacticalPauseShell(this, this.hudAssets.comps);
     if (this.ui.bar && this.superweaponHUD) this.ui.bar.covers = [{ node: this.superweaponHUD.button, build: false }];
@@ -875,7 +878,7 @@ class Game {
     const peace = audioXml && /<Music_Space_Battle_To_Ambient_Peace_Seconds>\s*([\d.]+)/i.exec(audioXml);
     this.music.peace = peace ? parseFloat(peace[1]) : 15;
 
-    const icon = iconUrl(human.faction.str('Icon_Name'));
+    const icon = !globalThis.headlessHost && iconUrl(human.faction.str('Icon_Name'));
     $('factionIcon').innerHTML = icon ? `<img src="${icon}">` : '';
     if (this.setup.benchmark) this.startBenchmark(this.setup.benchmark);
     if (new URLSearchParams(location.search).has('spaceprobe'))
@@ -1150,7 +1153,7 @@ class Game {
       gl = R.renderer;
     const files = await findFiles('MODELS\\\\P[A-Z]{0,2}_[^\\\\]*\\.ALO$').catch(() => []);
     const defs = await Promise.all(files.map(f => Promise.resolve(loadParticles(f.split('\\').pop())).catch(() => null)));
-    for (const d of defs) if (d && d.emitters) for (const e of d.emitters) if (e.texture) loadTexture(e.texture, { repeat: false });
+    for (const d of defs) if (d && d.emitters) for (const e of d.emitters) for (const name of [e.texture, e.normals]) if (name) loadTexture(name, { repeat: false });
     progress('Preparing effects and shaders', 0.3);
     const park = new THREE.Group();
     this.artOnCard ||= new WeakSet();
@@ -2764,8 +2767,8 @@ class Game {
     diag.lap('logic');
   }
 
-  // A battle on the page goes on for so many seconds: all steps that are due, and part of the next.
-  stepBattle(real) {
+  // The battle's own ticks for the time that passed: single player, and Battlefront on the machine that hosts it.
+  ownClockFrame(real) {
     const w = this.world;
     this.settle();
     this.owed = Math.min((this.owed || 0) + real * this.speed, 4 * TICK);
@@ -2799,6 +2802,16 @@ class Game {
     }
   }
 
+  // A frame of a battle that is run and not drawn: Battlefront on a dedicated server (server/).
+  unseenFrame(real) {
+    if (this.modeSuspended) return;
+    const running = this.orbitalWin || this.paused ? 0 : real * this.speed;
+    if (running) this.ownClockFrame(real);
+    this.scripts?.updateStory(running);
+    this.tacticalStory?.update();
+    this.spaceShooter?.frame(real);
+  }
+
   frame(now) {
     if (this.modeSuspended) return;
     // a battle draws at most the frame cap (the menu backdrop at most MENU_FPS); the benchmark measures uncapped
@@ -2822,7 +2835,7 @@ class Game {
       this.present(Math.min(1, (this.planetaryHost.owed || 0) / TICK));
     } else if (this.lock) this.lockFrame(real);
     else if (!this.orbitalWin && !this.paused && !this.tacticalMovies?.pausesMode) {
-      this.stepBattle(real);
+      this.ownClockFrame(real);
       this.present(this.owed / TICK);
       diag.lap('logic');
     }
@@ -3956,51 +3969,7 @@ async function boot() {
     load: id => setTimeout(() => loadSave(id))
   });
   notePage();
-  const linked = window.parent !== window && window.parent.game?.linkedMission;
-  if (params.has('linked-tactical') && linked?.frame.contentWindow === window) {
-    await launch(linked.setup);
-    return;
-  }
-  const mpGalaxy = params.has('mp-galaxy') && galaxyFrameSetup();
-  if (mpGalaxy) {
-    hideSplash();
-    await launch(mpGalaxy);
-    return;
-  }
-  // the space battle of a galactic conquest's Orbital Battlefront, run in its land battle's frame (see orbitlink.js)
-  const orbitalParent = params.has('orbital-space') && window.parent !== window && window.parent.game;
-  const orbitalSpace = orbitalParent && (orbitalParent.orbitalRTS || orbitalParent.shooter?.link)?.spaceSetup;
-  if (orbitalSpace) {
-    // (in multiplayer on the battle's own channel for its space battle, see galacticmpbattle.js)
-    const net = window.parent.game.setup.orbitalNet;
-    if (orbitalSpace.orbitalRTS) window.orbitalHidden = true;
-    const setup = JSON.parse(JSON.stringify(orbitalSpace));
-    if (net) setup.shooterNet = net;
-    if (setup.orbitalRTS && orbitalParent.setup.net) {
-      const { me, spectators } = orbitalParent.setup.net;
-      setup.net = { me, spectators };
-    }
-    const link = orbitalParent.orbitalRTS || orbitalParent.shooter.link;
-    if (!orbitalSpace.orbitalRTS && !link.spaceReady) return launch(setup);
-    const currentFrame = () => (link.frameEl || link.frame)?.contentWindow === window;
-    try {
-      await launch(setup);
-      if (!window.game?.world) throw new Error('Space battle did not start');
-      await import('./game/orbitspace.js');
-      if (!currentFrame()) return;
-      if (orbitalSpace.orbitalRTS) link.join(window.game, window.orbitalSpace);
-      else if (window.game.spaceShooter) link.joined(window.game);
-      else throw new Error('Space Battlefront did not start');
-    } catch (error) {
-      if (currentFrame()) link.fail(error);
-    }
-    return;
-  }
-  const mpParent = params.has('mp-battle') && mpBattleParent();
-  if (mpParent) {
-    await launch(mpParent.mpBattles.current.setup);
-    return;
-  }
+  if (await launchInFrame(params, launch)) return;
   if (window.parent === window) watchForResume(() => window.game);
   keepGameThroughGraphicsLoss(
     () => window.game,
@@ -4175,4 +4144,59 @@ async function startFrontEnd(mapFile, { lobby, instant, ownMode, multiplayer, lo
   return true;
 }
 
-watchBoot(boot());
+// A battle or galaxy opened in a frame takes its setup from the game around it. Tells whether this window was one.
+async function launchInFrame(params, launch) {
+  const linked = window.parent !== window && window.parent.game?.linkedMission;
+  if (params.has('linked-tactical') && linked?.frame.contentWindow === window) {
+    await launch(linked.setup);
+    return true;
+  }
+  const mpGalaxy = params.has('mp-galaxy') && galaxyFrameSetup();
+  if (mpGalaxy) {
+    hideSplash();
+    await launch(mpGalaxy);
+    return true;
+  }
+  // the space battle of a galactic conquest's Orbital Battlefront, run in its land battle's frame (see orbitlink.js)
+  const orbitalParent = params.has('orbital-space') && window.parent !== window && window.parent.game;
+  const orbitalSpace = orbitalParent && (orbitalParent.orbitalRTS || orbitalParent.shooter?.link)?.spaceSetup;
+  if (orbitalSpace) {
+    // (in multiplayer on the battle's own channel for its space battle, see galacticmpbattle.js)
+    const net = window.parent.game.setup.orbitalNet;
+    if (orbitalSpace.orbitalRTS) window.orbitalHidden = true;
+    const setup = JSON.parse(JSON.stringify(orbitalSpace));
+    if (net) setup.shooterNet = net;
+    if (setup.orbitalRTS && orbitalParent.setup.net) {
+      const { me, spectators } = orbitalParent.setup.net;
+      setup.net = { me, spectators };
+    }
+    const link = orbitalParent.orbitalRTS || orbitalParent.shooter.link;
+    if (!orbitalSpace.orbitalRTS && !link.spaceReady) {
+      await launch(setup);
+      return true;
+    }
+    const currentFrame = () => (link.frameEl || link.frame)?.contentWindow === window;
+    try {
+      await launch(setup);
+      if (!window.game?.world) throw new Error('Space battle did not start');
+      await import('./game/orbitspace.js');
+      if (!currentFrame()) return true;
+      if (orbitalSpace.orbitalRTS) link.join(window.game, window.orbitalSpace);
+      else if (window.game.spaceShooter) link.joined(window.game);
+      else throw new Error('Space Battlefront did not start');
+    } catch (error) {
+      if (currentFrame()) link.fail(error);
+    }
+    return true;
+  }
+  const mpParent = params.has('mp-battle') && mpBattleParent();
+  if (mpParent) {
+    await launch(mpParent.mpBattles.current.setup);
+    return true;
+  }
+  return false;
+}
+
+// The dedicated server (server/) runs the battle classes itself, without the page around them.
+export { Game, launchInFrame };
+if (!globalThis.headlessHost) watchBoot(boot());

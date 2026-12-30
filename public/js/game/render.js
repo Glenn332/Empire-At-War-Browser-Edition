@@ -1230,6 +1230,7 @@ export class Renderer {
     this.skyFar = 0;
     this.sunMesh = undefined;
     setPlanetEnvironment(env);
+    this.post.setBloom(env.bloom);
     const [sun, f1, f2] = env.lights;
     const n = v => new THREE.Vector3(...v).normalize();
     lighting.sunDir.value.copy(n(sun.nativeDir || sun.dir));

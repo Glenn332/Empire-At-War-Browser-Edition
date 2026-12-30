@@ -2,9 +2,7 @@ import { cpSync, rmSync, writeFileSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-
-const LOBBY = 'https://lobby.playeaw.com';
-const FFMPEG = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm/ffmpeg-core.js';
+import { buildName, stampBuild } from './buildstamp.mjs';
 
 const web = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pub = path.join(web, 'public'),
@@ -14,19 +12,14 @@ const esbuild = args => run('npx', ['--yes', 'esbuild@0.25.10', '--minify', '--a
 
 execFileSync(process.execPath, [path.join(web, 'tools', 'test-module-graph.mjs')], { cwd: web, stdio: 'inherit' });
 
-const commit = run('git', ['rev-parse', '--short', 'HEAD']);
-const build = commit + (run('git', ['status', '--porcelain', '--', 'public']) ? '-dirty' : '');
+const build = buildName(web);
 
 const skip = new Set([path.join('vendor', 'ffmpeg')]);
 rmSync(dist, { recursive: true, force: true });
 cpSync(pub, dist, { recursive: true, filter: src => !skip.has(path.relative(pub, src)) });
 
-writeFileSync(path.join(dist, 'js', 'build.js'), `export const BUILD = '${build}';\n`);
+stampBuild(dist, build);
 writeFileSync(path.join(dist, 'build.json'), JSON.stringify({ build }) + '\n');
-writeFileSync(
-  path.join(dist, 'js', 'deploy.js'),
-  `export const LOBBY = ${JSON.stringify(LOBBY)};\nexport const SITE = 'https://playeaw.com';\nexport const FFMPEG = ${JSON.stringify(FFMPEG)};\n`
-);
 writeFileSync(path.join(dist, '_headers'), '/*\n  Cross-Origin-Opener-Policy: same-origin\n  Cross-Origin-Embedder-Policy: require-corp\n');
 writeFileSync(path.join(dist, '404.html'), '<!doctype html><meta charset="utf-8"><title>Not found</title><p>Not found.</p>\n');
 
@@ -41,5 +34,7 @@ run('node', [
     .filter(f => f.endsWith('.html'))
     .map(f => path.join('dist', f))
 ]);
+
+run('node', ['tools/build-server.mjs', '--site', 'dist']);
 
 console.log(`built dist/ (${build})`);

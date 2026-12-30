@@ -5,10 +5,10 @@ import { parseXML } from '../xml.js';
 import { loadTexture } from '../dds.js';
 import { gfx } from '../gfx.js';
 
-const BLOOM_CUTOFF = 0.9,
-  BLOOM_STRENGTH = 1,
-  BLOOM_SIZE = 0.25,
+const USUAL_BLOOM = { strength: 1, cutoff: 0.9, size: 0.25 },
   BLOOM_PASSES = 4,
+  // how far the heat picture pushes the scene, in screens for the full range of its two colours
+  HEAT_PUSH = 0.5,
   SCENE_SAMPLES = 4;
 const VERT = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 
@@ -29,7 +29,7 @@ void main() {
 const COMBINE = `
 uniform sampler2D scene, glow, heat;
 uniform vec2 texel;
-uniform float bloom, haze, fxaa; varying vec2 vUv;
+uniform float bloom, haze, smoothing; varying vec2 vUv;
 vec3 smoothEdges(vec2 uv) {
   vec3 nw = texture2D(scene, uv + vec2(-1.0, -1.0) * texel).rgb, ne = texture2D(scene, uv + vec2(1.0, -1.0) * texel).rgb;
   vec3 sw = texture2D(scene, uv + vec2(-1.0, 1.0) * texel).rgb, se = texture2D(scene, uv + vec2(1.0, 1.0) * texel).rgb;
@@ -47,10 +47,9 @@ vec3 smoothEdges(vec2 uv) {
 }
 void main() {
   vec2 uv = vUv;
-  if (haze > 0.0) { vec2 push = texture2D(heat, vUv).rg - 0.5; uv += push * step(0.006, max(abs(push.x), abs(push.y))) * haze; }
-  vec3 c;
-  if (fxaa > 0.5) c = smoothEdges(uv);
-  else c = texture2D(scene, uv).rgb;
+  // (128 of 255 is no push, see the clear colour of the heat picture)
+  if (haze > 0.0) uv = clamp(uv + (texture2D(heat, vUv).rg - 0.501961) * haze, 0.0, 1.0);
+  vec3 c = smoothing > 0.5 ? smoothEdges(uv) : texture2D(scene, uv).rgb;
   if (bloom > 0.0) { vec3 g = clamp(texture2D(glow, vUv).rgb * bloom, 0.0, 1.0); c = clamp(c, 0.0, 1.0); c += g * (1.0 - c); }
   gl_FragColor = vec4(c, 1.0);
 }`;
@@ -70,7 +69,7 @@ export class PostFX {
     this.quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     const mat = (frag, uniforms) =>
       new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: frag, uniforms, depthTest: false, depthWrite: false });
-    this.mBright = mat(BRIGHT, { map: { value: null }, cutoff: { value: BLOOM_CUTOFF } });
+    this.mBright = mat(BRIGHT, { map: { value: null }, cutoff: { value: USUAL_BLOOM.cutoff } });
     this.mBlur = mat(BLUR, { map: { value: null }, offset: { value: new THREE.Vector2() } });
     this.mCombine = mat(COMBINE, {
       texel: { value: new THREE.Vector2() },
@@ -79,15 +78,29 @@ export class PostFX {
       heat: { value: null },
       bloom: { value: 0 },
       haze: { value: 0 },
-      fxaa: { value: 0 }
+      smoothing: { value: 1 }
     });
     this.flares = null;
     this.flareLevel = 0;
     this.finish = null;
-    this.strength = BLOOM_STRENGTH;
+    this.strength = USUAL_BLOOM.strength;
+    this.bloomSize = USUAL_BLOOM.size;
+    // whether a filter over the finished picture smooths its edges (ours)
+    this.smoothsEdges = true;
     // where the finished frame goes: the screen, or the texture photo mode works with
     this.output = null;
     this.sceneSamples = undefined;
+  }
+
+  // The glow of a map's bright parts, as its environment sets it.
+  setBloom({ strength, cutoff, size } = USUAL_BLOOM) {
+    this.strength = strength;
+    this.bloomSize = size;
+    this.mBright.uniforms.cutoff.value = cutoff;
+  }
+
+  get glows() {
+    return this.bloom && this.strength > 0;
   }
 
   get active() {
@@ -169,14 +182,15 @@ export class PostFX {
       r.render(this.heatScene, camera);
       r.setClearColor(_clear, alpha);
     }
-    if (this.bloom) {
+    if (this.glows) {
       this.mBright.uniforms.map.value = t.scene.texture;
       this.pass(this.mBright, t.a1);
       let src = t.a1,
         dst = t.a2;
       for (let i = 0; i < BLOOM_PASSES; i++) {
         this.mBlur.uniforms.map.value = src.texture;
-        this.mBlur.uniforms.offset.value.set((BLOOM_SIZE * (2 * i + 1) * 0.5) / src.width, (BLOOM_SIZE * (2 * i + 1) * 0.5) / src.height);
+        const reach = this.bloomSize * (2 * i + 1) * 0.5;
+        this.mBlur.uniforms.offset.value.set(reach / src.width, reach / src.height);
         this.pass(this.mBlur, dst);
         [src, dst] = [dst, src];
       }
@@ -186,9 +200,9 @@ export class PostFX {
     u.glow.value = t.a1.texture;
     u.heat.value = t.heat.texture;
     u.texel.value.set(1 / t.scene.width, 1 / t.scene.height);
-    u.bloom.value = this.bloom ? this.strength : 0;
-    u.haze.value = this.heat ? 0.035 : 0;
-    u.fxaa.value = gfx.aa !== false ? 1 : 0;
+    u.bloom.value = this.glows ? this.strength : 0;
+    u.haze.value = this.heat ? HEAT_PUSH : 0;
+    u.smoothing.value = this.smoothsEdges && gfx.aa !== false ? 1 : 0;
     if (this.finish && t.mid) {
       this.pass(this.mCombine, t.mid);
       this.finish(t.mid);
@@ -274,4 +288,4 @@ export class PostFX {
 }
 const _v = new THREE.Vector3();
 const _clear = new THREE.Color(),
-  _rest = new THREE.Color().setRGB(0.5, 0.5, 0);
+  _rest = new THREE.Color().setRGB(128 / 255, 128 / 255, 0);

@@ -1,0 +1,8 @@
+{
+  "name": "empire-at-war-server",
+  "description": "Dedicated server of Empire at War: Browser Edition",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "license": "GPL-3.0-or-later"
+}

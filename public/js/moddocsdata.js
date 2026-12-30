@@ -1022,7 +1022,7 @@ export const CALLBACKS = [
     rows: [
       ['On_Casualty(player, kind, type)', 'Land: a unit fell. `kind` is "Soldier" or "Vehicle".'],
       ['On_Reinforced(player, size, count, replacement)', 'Space: craft or a warship arrived. `size` is "Fighter", "Corvette", "Frigate", "Capital" or "Super_Capital". `replacement` is false while a side fills its ranks for the first time.'],
-      ['On_Choose_Unit(player, choices)', 'A side sends a new unit. Return the place of your choice in the list. Each choice has `Type`, `Kind` and `Cost`. Land choices also have `Range`, and in a conquest `Reserve`, the soldiers their company has left.'],
+      ['On_Choose_Unit(player, choices)', 'A side sends a new unit. Return the place of your choice in the list. Each choice has `Type`, `Kind` and `Cost`. Land choices also have `Range` and `Power` (the unit\'s `AI_Combat_Power`), and in a conquest `Reserve`, the soldiers their company has left.'],
       ['On_Choose_Role(soldier, soldiers)', 'Land: return "Trooper", "Rocket", "Scout" or "Heavy". Each soldier has `Type`, `Health`, `Firepower`, `Range` and `Launcher`.']
     ]
   },
@@ -1659,6 +1659,7 @@ export const OBJECTS = [
       ['Set_Limit(kind, amount, player)', 'Changes that limit. A negative number means no limit. Without a player it is for everyone.'],
       ['Set_Available(type, on, player)', 'Whether a unit can be sent and chosen. `type` is a type or its XML name.'],
       ['Get_Fleet_Value(player)', 'Space: the build cost of the warships a team has.'],
+      ['Get_Vehicle_Power(player)', 'Land: the `AI_Combat_Power` of all vehicles a team has on the field or on their way, divided by its number of players. Heroes do not count.'],
       ['Set_Hero_Cost(points)', 'The points a player needs to deploy as a hero.'],
       ['Set_Hero_Health(drain, regain)', 'The shares of its health a hero loses every second and gains by a kill, from 0 to 1.']
     ]

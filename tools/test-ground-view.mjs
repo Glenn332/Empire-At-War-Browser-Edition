@@ -128,7 +128,7 @@ assert.deepEqual(weatherAt(phases, 5), weatherAt(phases, 5 + 36), 'round and rou
 // ---- the sky ----
 // What a grey place of the sky's picture comes out as, by the sum both languages of the shader do.
 {
-  assert(skyMaterial({}).fragmentShader.includes('col = mix(col, cover.rgb * ('), 'the sum below is the shader\'s');
+  assert(skyMaterial({}, new BoxGeometry()).fragmentShader.includes('col = mix(col, cover.rgb * ('), 'the sum below is the shader\'s');
   const grey = 0.5,
     shown = material => {
       const { x, w } = material.uniforms.cover.value;
@@ -144,7 +144,7 @@ assert.deepEqual(weatherAt(phases, 5), weatherAt(phases, 5 + 36), 'round and rou
       );
       return shown(dome.material);
     };
-  close(shown(skyMaterial({})), grey); // (a plain battle on land)
+  close(shown(skyMaterial({}, new BoxGeometry())), grey); // (a plain battle on land)
   close(over(null), grey); // clear weather
   close(over([0.42, 0.47, 0.52]), 0.42 * 0.78); // rain
 }

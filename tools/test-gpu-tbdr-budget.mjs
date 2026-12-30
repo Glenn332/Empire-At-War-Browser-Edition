@@ -31,6 +31,7 @@ const { families } = await import('../public/js/gpu/programs.js');
 await import('../public/js/gpu/programs-space.js');
 const { GPURenderer } = await import('../public/js/gpu/renderer.js');
 const { PostFX } = await import('../public/js/game/post.js');
+const { ScenePicture } = await import('../public/js/scenepicture.js');
 const { gfx } = await import('../public/js/gfx.js');
 const { renderGalacticScenes } = await import('../public/js/game/galacticscenes.js');
 const { lighting, programSources } = await import('../public/js/model.js');
@@ -39,7 +40,7 @@ env.programSources = programSources;
 env.lighting = lighting;
 
 function makeMockDevice() {
-  const created = { textures: [], passes: [], pipelines: [], modules: [], bundleEncoders: [], buffers: [] };
+  const created = { textures: [], passes: [], pipelines: [], modules: [], bundleEncoders: [], buffers: [], copies: [] };
   const makeView = (owner, desc) => ({ owner, desc });
   const device = {
     limits: { maxTextureDimension2D: 8192 },
@@ -110,6 +111,7 @@ function makeMockDevice() {
         };
       },
       copyTextureToBuffer() {},
+      copyTextureToTexture: (from, to) => created.copies.push([from.texture, to.texture]),
       finish: () => ({})
     }),
     queue: {
@@ -420,20 +422,20 @@ function makeRenderer(w = 1920, h = 1080) {
     assert.equal(post.begin(), true);
     assert.equal(r.canvasFlat, true, 'PostFX.begin sets canvasFlat when active');
     post.end(new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1));
-    assert.equal(post.mCombine.uniforms.fxaa.value, 1, 'FXAA stays enabled when gfx.aa is true even with 4x MSAA');
+    assert.equal(post.mCombine.uniforms.smoothing.value, 1, 'FXAA stays enabled when gfx.aa is true even with 4x MSAA');
     r.endFrame();
 
     // 1x scene target with gfx.aa !== false -> FXAA on
     post.targets.scene.samples = 1;
     post.end(new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1));
-    assert.equal(post.mCombine.uniforms.fxaa.value, 1, 'FXAA enabled when scene target is 1x and AA is on');
+    assert.equal(post.mCombine.uniforms.smoothing.value, 1, 'FXAA enabled when scene target is 1x and AA is on');
     r.endFrame();
 
     // gfx.aa === false -> FXAA off
     gfx.aa = false;
     post.targets.scene.samples = 1;
     post.end(new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1));
-    assert.equal(post.mCombine.uniforms.fxaa.value, 0, 'FXAA disabled when gfx.aa is false');
+    assert.equal(post.mCombine.uniforms.smoothing.value, 0, 'FXAA disabled when gfx.aa is false');
     r.endFrame();
 
     // PostFX inactive -> canvasFlat reset to false
@@ -443,11 +445,11 @@ function makeRenderer(w = 1920, h = 1080) {
     assert.equal(post.begin(), false);
     assert.equal(r.canvasFlat, false, 'PostFX.begin clears canvasFlat when inactive');
 
-    // combine WGSL branches on D.fxaa (does not unconditionally execute smoothEdges)
+    // combine WGSL branches on D.smoothing (does not unconditionally execute smoothEdges)
     const combineFam = families.find(f => f.name === 'combine');
     assert.ok(combineFam, 'combine family exists');
     const combineWgsl = combineFam.code(post.mCombine, false);
-    assert.ok(combineWgsl.includes('if (D.fxaa > 0.5)'), 'combine WGSL branches on D.fxaa');
+    assert.ok(combineWgsl.includes('if (D.smoothing > 0.5)'), 'combine WGSL branches on D.smoothing');
     assert.ok(combineWgsl.includes('if (D.bloom > 0.0) {'), 'combine WGSL guards bloom tap inside branch');
     assert.ok(combineWgsl.includes('if (D.haze > 0.0) {'), 'combine WGSL guards heat tap inside branch');
   } finally {
@@ -456,7 +458,7 @@ function makeRenderer(w = 1920, h = 1080) {
   }
 }
 
-// 5. Half-res softTex dimensions, softSplit skip when zero soft instances, pass 2 discards depth
+// 5. Half-size depth for soft particles, softSplit skip when zero soft instances, pass 2 discards depth
 {
   const { r, created } = makeRenderer(1000, 600);
   const cam = new THREE.PerspectiveCamera(45, 1000 / 600, 1, 1000);
@@ -499,8 +501,7 @@ function makeRenderer(w = 1920, h = 1080) {
   r.discardDepth = true;
   r.render(scene, cam);
   r.endFrame();
-  assert.equal(r.softTex.w, 500, 'softTex width is half of canvas width');
-  assert.equal(r.softTex.h, 300, 'softTex height is half of canvas height');
+  assert.deepEqual(r.targetOf(null).solid.tex.size, [500, 300], 'the depth for soft particles is half as wide and high as the canvas');
   assert.equal(created.passes.length, 3, 'softSplit creates pass1 + copy + pass2');
   assert.equal(created.passes[0].depthStencilAttachment.depthStoreOp, 'store', 'softSplit pass 1 stores depth for copy and pass 2');
   assert.equal(created.passes[2].depthStencilAttachment.depthStoreOp, 'discard', 'softSplit pass 2 discards unused depth');
@@ -514,7 +515,35 @@ function makeRenderer(w = 1920, h = 1080) {
   );
   assert.ok(softCopyMod.code.includes('min(min(d00, d10), min(d01, d11))'), 'soft copy shader stores min depth of 2x2 block');
   const spriteWgsl = families.find(f => f.name === 'sprites').code(spriteMat, false);
-  assert.ok(spriteWgsl.includes('pos.xy * 0.5'), 'softFade samples half-res softTex at pos.xy * 0.5');
+  assert.ok(spriteWgsl.includes('pos.xy * 0.5'), 'softFade samples the half-size depth at pos.xy * 0.5');
+}
+
+// Water takes a picture of what is drawn so far in the middle of the pass: the depth stays for what is drawn after it.
+{
+  const water = new THREE.ShaderMaterial({
+      uniforms: { refraction: { value: null }, under: { value: null }, ripple: { value: null } },
+      transparent: true
+    }),
+    sheet = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), water),
+    picture = new ScenePicture(),
+    scene = new THREE.Scene().add(sheet),
+    cam = new THREE.PerspectiveCamera(45, 1000 / 600, 1, 1000);
+  sheet.geometry.setAttribute('depth', new THREE.BufferAttribute(new Float32Array(4), 1));
+  sheet.frustumCulled = false;
+  sheet.onBeforeRender = drawer => picture.take(drawer);
+  for (const antialias of [true, false]) {
+    const { r, created } = makeRenderer(1000, 600);
+    r.antialias = antialias;
+    r.discardDepth = true;
+    r.render(scene, cam);
+    r.endFrame();
+    const passes = created.passes.filter(pass => pass.depthStencilAttachment);
+    assert.equal(passes.length, 2, 'the pass goes on after the picture');
+    assert.equal(passes[0].depthStencilAttachment.depthStoreOp, 'store', 'with the depth from before');
+    assert.equal(passes[1].depthStencilAttachment.depthLoadOp, 'load');
+    assert.equal(created.copies.length, antialias ? 0 : 1);
+    for (const [from] of created.copies) assert.ok(from, 'without antialiasing the picture is of the canvas itself');
+  }
 }
 
 // 6. Land terrain WGSL shader loop guards & T.lit.x / T.lit.y active counts

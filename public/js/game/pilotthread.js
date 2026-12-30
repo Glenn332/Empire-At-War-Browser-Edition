@@ -217,11 +217,10 @@ export class ThreadNet extends SpaceNet {
     return this.flown * 1000;
   }
 
-  // The player's own craft stands still with the battle and flies at its speed.
+  // The player's own craft also stands still while a movie holds the battle.
   clientFrame(real) {
-    const { paused, speed, tacticalMovies } = this.game;
     for (const record of this.mirror.queue) this.learnLooks(record.fresh);
-    super.clientFrame(paused || tacticalMovies?.pausesMode ? 0 : real * speed);
+    super.clientFrame(this.game.tacticalMovies?.pausesMode ? 0 : real);
   }
 
   afterMirror(real) {

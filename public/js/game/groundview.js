@@ -209,7 +209,7 @@ export class GroundView {
     this.weather.step(seconds, world.time, renderer.camera);
     lighting.fogRange.value.x = this.hazeFrom * (1 - this.weather.now.fog);
     const { wind, seed } = this.ground.weather || {};
-    lighting.wind.value = wind ? windAt(wind, seed, world.time) : null;
+    lighting.weatherWind.value = wind ? windAt(wind, seed, world.time) : null;
     lighting.wetness.value = wetnessAt(this.ground.weather || {}, world.time);
     this.sway?.step(world.units, seconds, world.time, eye);
     this.life.step(seconds, eye);

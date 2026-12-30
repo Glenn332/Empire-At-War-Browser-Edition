@@ -213,16 +213,18 @@ assert.notEqual(C.contentHash('1', '2x'), C.contentHash('12', 'x'), 'the pair is
   await host.meta({ name: 'mine', version: 'v1', mod: 'aa:5', content: huge });
   const [g] = await host.list();
   assert.equal(g.content.mods.length, 32);
+  assert.equal(g.dedicated, false);
   assert.ok(JSON.stringify(g.content).length < 4000, 'a listing stays small: ' + JSON.stringify(g.content).length);
   assert.equal(g.content.local, 64);
   assert.ok(g.content.names.length <= 3 && g.content.names.every(n => n.length <= 48));
 }
 {
   const host = await hostIn('abcdefj', '3.3.3.3');
-  await host.meta({ name: 'mine', content: 'junk' });
+  await host.meta({ name: 'mine', content: 'junk', dedicated: 1 });
   const [g] = await host.list();
   assert.equal(g.content, null, 'junk content is dropped, the listing stays');
   assert.equal(g.name, 'mine');
+  assert.equal(g.dedicated, true, 'a dedicated server is listed as one');
 }
 {
   const host = await hostIn('abcdefh', '2.2.2.2');

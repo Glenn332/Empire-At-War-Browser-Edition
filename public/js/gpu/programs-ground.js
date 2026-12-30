@@ -175,7 +175,7 @@ fn sunlit(place: vec3f) -> f32 {
   let at = (P.shadowMatrix * vec4f(place + vec3f(0.0, 0.0, 3.0), 1.0)).xyz;
   if (min(at.x, at.y) < 0.0 || max(at.x, max(at.y, at.z)) > 1.0) { return 1.0; }
   let edge = min(at.xy, 1.0 - at.xy);
-  return mix(1.0, mix(0.5, 1.0, textureSampleCompareLevel(shadowMap, shadowS, at.xy, at.z - 0.0015)), smoothstep(0.0, 0.05, min(edge.x, edge.y)));
+  return mix(1.0, textureSampleCompareLevel(shadowMap, shadowS, at.xy, at.z - 0.0015), smoothstep(0.0, 0.05, min(edge.x, edge.y)));
 }
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
   let picture = textureSample(mapT, mapS, v.vUv);
@@ -185,7 +185,7 @@ fn sunlit(place: vec3f) -> f32 {
   let ownShare = (0.3 + 0.55 * v.vUp) * (1.0 - 0.6 * smoothstep(700.0, 3200.0, distance(P.cameraPosition, v.vPlace)));
   let deepShare = shadeShare(v.vPlace);
   let light = mix(P.ambient, P.deepShade.rgb, deepShare) + (P.fillColor * max(P.fillDir.z, 0.0) + P.fillColor2 * max(P.fillDir2.z, 0.0)) * (1.0 - deepShare) + P.sunColor * max(P.sunDir.z, 0.0);
-  let color = mix(v.vGround.rgb, own, ownShare) * (0.78 + 0.34 * v.vUp) * light * sunlit(v.vPlace) * v.vGround.a;
+  let color = mix(v.vGround.rgb, own, ownShare) * (0.78 + 0.34 * v.vUp) * light * mix(max(P.shadowTint, vec3f(0.0)), vec3f(1.0), sunlit(v.vPlace)) * v.vGround.a;
   return vec4f(mix(hazeAt(v.vPlace), color, clearTo(v.vPlace)), alpha);
 }`
 });

@@ -365,9 +365,12 @@ export class OrbitLink {
   // The two battles pause together: as the one the player is in does (its menu, its briefing before the start),
   // so does the other.
   syncPause() {
-    // (a multiplayer battle does not pause: its space battle only waits for the land battle to start)
+    // (in multiplayer the space battle waits for the land battle to start, and then only the host holds the two)
     if (this.game.shooterNet) {
-      if (this.space.paused && this.game.begun) this.space.paused = false;
+      if (this.host) {
+        this.space.speed = this.game.speed;
+        this.space.paused = !this.game.begun || !!this.game.userPaused;
+      } else if (this.space.paused && this.game.begun && !this.space.userPaused) this.space.paused = false;
       return;
     }
     const lead = this.inSpace ? this.space : this.game,

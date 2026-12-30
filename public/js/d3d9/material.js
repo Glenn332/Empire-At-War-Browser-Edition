@@ -489,12 +489,15 @@ function refreshFrame(lighting) {
   return true;
 }
 
-// The cloud shadows drift and the wind swells every frame: they are read apart from the lights (only effects that read them
-// refresh for them).
-function refreshAir(lighting) {
+// The cloud shadows drift and the wind swells every frame: they are read apart from the lights (only effects that read
+// them refresh for them).
+function refreshWeather(lighting) {
   const frameState = frameOf(lighting);
   const at = lighting.cloudAt?.value;
-  frameState.wind = lighting.wind?.value || null;
+  const wind = lighting.wind?.value,
+    speed = wind ? Math.hypot(wind.x, wind.y) : 0;
+  frameState.wind = speed > 0 ? [wind.x / speed, wind.y / speed, 0, speed] : [0, 0, 0, 0];
+  frameState.weatherWind = lighting.weatherWind?.value || null;
   frameState.wetness = lighting.wetness?.value ?? null;
   frameState.cloud = at && at.z > 0 && lighting.cloudMap?.value ? at : null;
 }
@@ -514,7 +517,10 @@ function frameValue(frameState, semantic, clock) {
     case 'TIME': return [clock];
     case 'MAP_LAMPS': return frameState.lamps;
     case 'MAP_WETNESS': return frameState.wetness === null ? null : [frameState.wetness];
-    case 'WIND_BEND_VECTOR': return frameState.wind && [frameState.wind.x, frameState.wind.y, frameState.wind.blown, frameState.wind.strength];
+    case 'WIND_BEND_VECTOR': {
+      const wind = frameState.weatherWind;
+      return wind && [wind.x, wind.y, wind.blown, wind.strength];
+    }
     case 'FOG_VALS': {
       if (!frameState.fog) return [0, 1, 0, 0];
       const [start, end] = frameState.fog;
@@ -525,6 +531,7 @@ function frameValue(frameState, semantic, clock) {
         height = globalThis.innerHeight || 1080;
       return [width, height, 0.5 / width, 0.5 / height];
     }
+    case 'WIND_GRASS_PARAMS': return frameState.wind;
     case 'FOW_TEX_U': return frameState.fowSide > 0 ? [1 / frameState.fowSide, 0, 0, 0] : null;
     case 'CLOUD_TEX_U': return frameState.cloud ? [1 / frameState.cloud.z, 0, 0, frameState.cloud.x / frameState.cloud.z] : null;
     case 'CLOUD_TEX_V': return frameState.cloud ? [0, 1 / frameState.cloud.z, 0, frameState.cloud.y / frameState.cloud.z] : null;
@@ -576,7 +583,7 @@ export function constantTables(compiled, params, teamColor, lighting, clock) {
     }
   };
   tables.refresh = () => {
-    refreshAir(lighting);
+    refreshWeather(lighting);
     const changed = refreshFrame(lighting);
     const frameState = frameOf(lighting);
     if (!changed && tables.signature === frameState.signature && !params[CHANGING_VALUES] && !stages.some(s => s.usesTime)) return;

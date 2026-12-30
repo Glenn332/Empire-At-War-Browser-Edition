@@ -114,7 +114,7 @@ export class CraftBlasts {
   // pieces: what flies of broken craft (brokencraft.js); those of a blast have its look. flashes: the share the player wants.
   step(seconds, { eye, cards, ground = null, pieces = [], flashes = 1 }) {
     this.letGo();
-    Object.assign(this, { eye, cards, ground, flashes, wind: ground ? lighting.wind.value : null });
+    Object.assign(this, { eye, cards, ground, flashes, wind: ground ? lighting.weatherWind.value : null });
     this.blasts = this.blasts.filter(blast => {
       blast.age += seconds;
       if (blast.age >= blast.life) return false;

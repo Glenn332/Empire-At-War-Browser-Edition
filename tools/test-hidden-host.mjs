@@ -9,7 +9,7 @@ const battle = cost => ({
   over: false,
   paused: false,
   done: [],
-  stepBattle(seconds) {
+  ownClockFrame(seconds) {
     this.done.push(seconds);
     time += cost;
   }
@@ -57,7 +57,7 @@ const hosted = {
   last: performance.now(),
   over: false,
   steps: 0,
-  stepBattle() {
+  ownClockFrame() {
     this.steps++;
   }
 };

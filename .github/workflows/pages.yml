@@ -38,6 +38,10 @@ jobs:
           npx --yes esbuild@0.25.10 public/sw.js --minify --format=iife --outfile=public/sw.js --allow-overwrite --log-level=error
           npx --yes esbuild@0.25.10 public/style.css --minify --outfile=public/style.css --allow-overwrite --log-level=error
           node tools/minify-html.mjs public/*.html
+      - name: Dedicated server of this build
+        run: |
+          npm ci
+          node tools/build-server.mjs --site public --channel nightly
       - uses: actions/upload-pages-artifact@v3
         with:
           path: public

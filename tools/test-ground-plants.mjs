@@ -82,10 +82,10 @@ const ground = { surfaceAt: () => 100 },
   { wind, clock, push } = swayValues,
   sway = new GroundSway(ground, { sway: 1, bend: 1 }),
   craft = { isFighter: true, speed: 200, x: 50, y: 0, z: 130, visualRadius: 14 };
-lighting.wind.value = null;
+lighting.weatherWind.value = null;
 sway.step([], 0.1, 5, eye);
 assert(wind.value.z > 0 && wind.value.z < 0.5 && clock.value.y === 0, 'a breeze without a wind');
-lighting.wind.value = { x: 0, y: 1, strength: 1.2, blown: 300 };
+lighting.weatherWind.value = { x: 0, y: 1, strength: 1.2, blown: 300 };
 sway.step([craft], 0.1, 5.1, eye);
 assert.deepEqual([wind.value.x, wind.value.y, wind.value.w], [0, 1, 300], 'the wind of the weather');
 assert.equal(clock.value.y, 1, 'a low craft pushes them');
@@ -105,7 +105,7 @@ stiff.step([craft], 0.1, 5, eye);
 assert.deepEqual([wind.value.z, clock.value.y], [0, 0], 'neither with 0');
 for (let i = 0; i < 40; i++) sway.step([], 0.1, 6 + i / 10, eye);
 assert.equal(clock.value.y, 0, 'they come to rest again');
-lighting.wind.value = null;
+lighting.weatherWind.value = null;
 
 // ---- both renderers ----
 const known = families.length;

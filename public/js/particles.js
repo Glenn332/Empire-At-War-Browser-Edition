@@ -5,7 +5,7 @@ import { loadTexture } from './dds.js';
 import { gfx } from './gfx.js';
 import { FRAME, PARTICLE_CAP } from './particlesim.js';
 import { loadModEffect, particleEffect, STAGE_TEXTURES } from './d3d9/material.js';
-import { gameEffectMaterial } from './model.js';
+import { gameEffectMaterial, lighting } from './model.js';
 
 const TAU = Math.PI * 2;
 const SAMPLES = 32;
@@ -71,6 +71,7 @@ function parseEmitter(r, c) {
   const e = {
     name: '',
     texture: 'p_particle_master.tga',
+    normals: '',
     blend: 1,
     burst: false,
     objectSpace: false,
@@ -122,6 +123,7 @@ function parseEmitter(r, c) {
   for (const k of r.chunks(c.start, c.end)) {
     if (k.type === 0x03) e.texture = r.str(k.start, k.end).split(/[\\/]/).pop() || e.texture;
     else if (k.type === 0x16) e.name = r.str(k.start, k.end);
+    else if (k.type === 0x45) e.normals = r.str(k.start, k.end).split(/[\\/]/).pop();
     else if (k.type === 0x02) {
       for (const m of r.minis(k)) {
         const p = m.start;
@@ -402,9 +404,34 @@ const BATCH_MIN = 256,
   // sets of a batch (two each worker step) over which its peak use is watched before it may shrink
   BATCH_SHRINK_SETS = 1200;
 
+// What a particle lit by the battle's lights (rocks) takes on top of its picture: a normal map turned with it, on a
+// surface that faces the camera. As in the original game the sun falls on the bumps, the other lights on the surface.
+const LIT_VERTEX = `
+        uniform vec3 sunDir, fillDir, fillColor, fillDir2, fillColor2, ambient;
+        varying vec3 vToSun, vHalfway, vAround;
+        float reach(vec3 facing, vec3 way) { float x = dot(facing, way); return 0.25 + 0.5 * x + 0.3125 * (1.5 * x * x - 0.5); }
+        void light(vec3 at) {
+          vec3 facing = vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
+          vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+          vec3 along = right * cos(cell.w) + up * sin(cell.w), across = cross(facing, along);
+          vec3 halfway = normalize(normalize(cameraPosition - at) + sunDir);
+          vToSun = vec3(dot(sunDir, along), dot(sunDir, across), dot(sunDir, facing));
+          vHalfway = vec3(dot(halfway, along), dot(halfway, across), dot(halfway, facing));
+          vAround = fillColor * reach(facing, fillDir) + fillColor2 * reach(facing, fillDir2) + ambient;
+        }`,
+  LIT_FRAGMENT = `uniform sampler2D map, normals; uniform vec3 sunColor, sunSpecular;
+           varying vec2 vUv; varying vec4 vTint; varying vec3 vToSun, vHalfway, vAround;
+           void main() {
+             vec4 t = texture2D(map, vUv), n = texture2D(normals, vUv);
+             vec3 bump = n.xyz * 2.0 - 1.0;
+             float shine = clamp(dot(bump, vHalfway), 0.0, 1.0), shine2 = shine * shine;
+             vec3 lit = t.rgb * (sunColor * clamp(dot(bump, vToSun), 0.0, 1.0) + vAround) + 0.5 * sunSpecular * n.a * shine * shine2 * shine2;
+             gl_FragColor = vec4(lit, t.a * vTint.a); }`,
+  LIT_BY = ['sunDir', 'sunColor', 'sunSpecular', 'fillDir', 'fillColor', 'fillDir2', 'fillColor2', 'ambient'];
+
 export class Batch {
-  // (`material`: one to draw with in place of the usual one, see EffectBatch)
-  constructor(texture, additive, noDepth, heat, frames, material = null) {
+  // (`normals`: its normal map when it is lit; `material`: one to draw with in place of the usual one, see EffectBatch)
+  constructor(texture, additive, noDepth, heat, frames, normals = null, material = null) {
     this.cap = BATCH_MIN;
     this.count = 0;
     this.peak = 0;
@@ -416,10 +443,10 @@ export class Batch {
     if (heat) additive = false;
     this.material = material;
     this.material ??= new THREE.ShaderMaterial({
-      uniforms: { map: { value: texture }, frames },
+      uniforms: { map: { value: texture }, frames, ...(normals ? { normals: { value: normals }, ...Object.fromEntries(LIT_BY.map(name => [name, lighting[name]])) } : {}) },
       vertexShader: `attribute vec4 center; attribute vec4 tint; attribute vec4 cell; attribute float slot; attribute vec4 dir;
         uniform highp sampler2D frames;
-        varying vec2 vUv; varying vec4 vTint;
+        varying vec2 vUv; varying vec4 vTint;${normals ? LIT_VERTEX : ''}
         void main() { vTint = tint;
           vUv = (cell.xy + vec2(position.x * 0.5 + 0.5, 0.5 - position.y * 0.5)) * cell.z;
           float c = cos(cell.w), s = sin(cell.w);
@@ -432,6 +459,7 @@ export class Batch {
             float ly = at.y * cq + rz * sq, lz = rz * cq - at.y * sq;
             at = vec3(fa.x + cr * lx - sr * ly, fa.y + sr * lx + cr * ly, fa.z + lz);
           }
+          ${normals ? 'light(at);' : ''}
           vec4 mv = viewMatrix * vec4(at, 1.0);
           if (dir.w > 0.0) {
             vec3 v = mat3(viewMatrix) * dir.xyz;
@@ -455,7 +483,7 @@ export class Batch {
         : additive
           ? `uniform sampler2D map; varying vec2 vUv; varying vec4 vTint;
            void main() { gl_FragColor = vec4(texture2D(map, vUv).rgb * vTint.rgb, 1.0); }`
-          : `uniform sampler2D map; varying vec2 vUv; varying vec4 vTint;
+          : normals ? LIT_FRAGMENT : `uniform sampler2D map; varying vec2 vUv; varying vec4 vTint;
            void main() { gl_FragColor = texture2D(map, vUv) * vTint; }`,
       transparent: true,
       depthWrite: false,
@@ -587,7 +615,7 @@ export class EffectBatch extends Batch {
     const material = gameEffectMaterial(effect, { [STAGE_TEXTURES]: [texture] }, 'NU2C');
     material.uniforms.sw_frames = frames;
     if (noDepth && !depthAlways) material.depthTest = false;
-    super(texture, effect.blend.kind === 'additive', noDepth, false, frames, material);
+    super(texture, effect.blend.kind === 'additive', noDepth, false, frames, null, material);
   }
   alloc() {
     super.alloc();
@@ -672,8 +700,9 @@ export class ParticleManager {
     this.kept = [
       [false, false],
       [true, false],
-      [false, true]
-    ].map(([additive, heat]) => new Batch(tex, additive, false, heat, this.frames));
+      [false, true],
+      [false, false, tex]
+    ].map(([additive, heat, normals]) => new Batch(tex, additive, false, heat, this.frames, normals));
     const g = new THREE.Group();
     for (const b of this.kept) {
       b.mesh.visible = true;
@@ -702,7 +731,7 @@ export class ParticleManager {
           effect = d.mode != null ? modeEffects.get(d.mode) : null;
         b = effect
           ? new EffectBatch(effect, texture, d.noDepth, this.frames)
-          : new Batch(texture, d.additive, d.noDepth, d.heat, this.frames);
+          : new Batch(texture, d.additive, d.noDepth, d.heat, this.frames, d.normals ? loadTexture(d.normals, { repeat: false }) : null);
         this.batches.set(o.key, b);
         (d.heat && this.heatScene ? this.heatScene : this.scene).add(b.mesh);
       }

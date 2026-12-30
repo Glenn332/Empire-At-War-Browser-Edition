@@ -5,7 +5,7 @@ import { orderCompany, productionMenu } from './planetarydeploy.js';
 import { mapOrder } from './orbitalorders.js';
 import { NetSession, cleanName } from '../net.js';
 import { heightAt } from './terrain.js';
-import { HotJoin, battlefrontBinding, leaveWithBattle, connectDropIn } from './hotjoin.js';
+import { HotJoin, battlefrontBinding, leaveWithBattle, connectDropIn, closedText } from './hotjoin.js';
 import { ownText } from '../ownlabels.js';
 
 // snapshots: played `delay` behind the host's clock, more when they come in with less than `spare` seconds of newer
@@ -48,6 +48,7 @@ export class ShooterNet {
     this.recvAt = 0;
     this.waiting = new Map();
     this.names = new Map();
+    this.offs = [];
     this.stats = new Map();
     this.players = [];
     this.rosterAt = 0;
@@ -82,9 +83,9 @@ export class ShooterNet {
           if (p && !p.peers?.includes(peer)) p.peers = [...(p.peers || []), peer];
         });
       this.hookHost();
-      S.on('message', (from, message) => { if (!this.battle.receive(from, message) && !share.receive(from, message)) this.hostMessage(from, message); });
-      S.on('join', (p, name) => this.names.set(p, cleanName(name, 'Player ' + p)));
-      S.on('leave', p => {
+      this.listen('message', (from, message) => { if (!this.battle.receive(from, message) && !share.receive(from, message)) this.hostMessage(from, message); });
+      this.listen('join', (p, name) => this.names.set(p, cleanName(name, 'Player ' + p)));
+      this.listen('leave', p => {
         this.peers.delete(p);
         share.leave(p);
         this.mapReadyAt.delete(p);
@@ -95,15 +96,15 @@ export class ShooterNet {
     } else {
       this.hookClient();
       if (this.game.setup.hotjoin) leaveWithBattle(this.game, S);
-      S.on('message', (from, m) => {
+      this.listen('message', (from, m) => {
         if (!this.battle.receive(from, m) && !share.receive(from, m)) this.clientMessage(m);
       });
-      S.on('closed', () => {
+      this.listen('closed', why => {
         const g = this.game;
-        g.shooter?.announce(ownText('The host left the game'), 'bad');
+        g.shooter?.announce(closedText(S, why), 'bad');
         setTimeout(() => {
           if (g.over) return;
-          if (g.shooter) g.shooter.endTitle = ownText('Host left');
+          if (g.shooter) g.shooter.endTitle = why === 'host left' ? ownText('Host left') : ownText('Disconnected');
           g.end(false, { suppress: true });
         }, 3000);
       });
@@ -113,6 +114,17 @@ export class ShooterNet {
         else S.send(0, { k: 'sh-ready' });
       }, READY.every * 1000);
     }
+  }
+
+  // Until this battle makes room for the next one on the same connection.
+  listen(event, handler) {
+    this.offs.push(this.session.on(event, handler));
+  }
+
+  dispose() {
+    this.battle?.close();
+    for (const off of this.offs) off();
+    clearInterval(this.readyTimer);
   }
 
   // The side a person plays, or undefined for someone who only watches.
@@ -709,7 +721,8 @@ export class ShooterNet {
       if (!R) this.rateMark = { t: m.t, at: now };
       else if (now - R.at >= SNAP.window * 1000) {
         const rate = (m.t - R.t) / ((now - R.at) / 1000);
-        this.hostRate += (Math.min(SNAP.fastest, Math.max(SNAP.slowest, rate)) - this.hostRate) * SNAP.blend;
+        const pace = this.game.speed || 1;
+        this.hostRate += (Math.min(SNAP.fastest * pace, Math.max(SNAP.slowest * pace, rate)) - this.hostRate) * SNAP.blend;
         this.rateMark = { t: m.t, at: now };
       }
       this.hostT = m.t;
@@ -912,12 +925,20 @@ export class ShooterNet {
     }
   }
 
+  // The battle was held, let go on or set to another speed: the host's clock is measured anew.
+  paceChanged() {
+    this.hostRate = this.game.speed || 1;
+    this.rateMark = null;
+    this.recvAt = performance.now();
+  }
+
+  // dt: the time that passed in the battle, at its own speed
   clientStep(dt) {
     const w = this.world;
     if (this.clock === null) return;
     this.snapDelay = Math.max(SNAP.delay, this.snapDelay - SNAP.ease * dt);
     const est = this.hostT + ((performance.now() - this.recvAt) / 1000) * this.hostRate - this.snapDelay;
-    this.clock += dt * this.hostRate;
+    this.clock += (dt / (this.game.speed || 1)) * this.hostRate;
     if (Math.abs(est - this.clock) > SNAP.drift) this.clock = est;
     else this.clock += (est - this.clock) * Math.min(1, dt * 2);
     if (this.later && this.later.length) {

@@ -163,7 +163,7 @@ export class RemotePilot extends CraftCommander {
       top = Math.max(POSE_REACH.least, u.maxSpeed || 0),
       last = this.pose || [u.x, u.y, u.z || 0],
       since = this.heardAt ? Math.max(0, (now - this.heardAt) / 1000) : 0,
-      most = POSE_REACH.base + top * POSE_REACH.speed * (since + POSE_REACH.slack),
+      most = POSE_REACH.base + top * POSE_REACH.speed * (this.net.game?.speed || 1) * (since + POSE_REACH.slack),
       d = [p[0] - last[0], p[1] - last[1], p[2] - last[2]],
       len = Math.hypot(d[0], d[1], d[2]),
       k = len > most ? most / len : 1,

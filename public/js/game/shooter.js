@@ -731,6 +731,9 @@ export class Shooter {
     this.respawns = [];
     this.spawningN = [];
     this.carsComing = [];
+    this.powerComing = [];
+    // sides that had a building which makes vehicles
+    this.hadVehicleWorks = new Set();
     this.optionsAt = [];
     this.options = [];
     this.noFootClass = [];
@@ -984,7 +987,7 @@ export class Shooter {
     } else {
       if (this.conquest || (m.kind !== 'VEHICLE' && m.kind !== 'AIR')) return false;
       let n = 0;
-      for (const u of w.units) if (!u.dead && !u.gone && u.side === q.side && !u.foot && !u.structure && u.speed > 0 && (u.kind === 'VEHICLE' || u.kind === 'AIR') && !u.squad?.native) n++;
+      for (const u of w.units) if (u.side === q.side && this.isGroundVehicle(u) && (u.kind === 'VEHICLE' || u.kind === 'AIR') && !u.squad?.native) n++;
       if (n <= this.vehicleCap(q.side)) return false;
     }
     this.discard(q);
@@ -5469,10 +5472,12 @@ export class Shooter {
           foot = walksFoot(shape);
         if (!foot && !vehicles) continue;
         if (inCategory(shape, 'STRUCTURE') || shape.tag === 'GroundStructure') continue;
+        if (!foot) this.hadVehicleWorks.add(side);
         if (missingFor(w, side, t).length) continue;
         this.addCards(out, { company: t, foot, cost: Math.max(0, Math.round(costOf(t, faction) / Math.max(1, kinds.length))), dummy }, dummy ? this.realTypes(dummy) || kinds : kinds, real || k);
       }
     }
+    if (vehicles && !this.hadVehicleWorks.has(side)) this.addFactionVehicles(out, side, faction);
     const buildsInfantry = [...out.values()].some(c => c.foot);
     for (const holder of buildsInfantry ? [] : w.units) {
       if (holder.dead || holder.inside || !w.ally(holder.side, side) || !isSpawner(holder.type)) continue;
@@ -5531,6 +5536,37 @@ export class Shooter {
     if (!open) return list;
     const known = list.filter(c => !(c.dummy && c.unit === c.dummy));
     return known.some(c => c.foot && !c.hero && !c.heroSpawn) ? known : list;
+  }
+
+  // A side whose base came without a factory (Battlefront's AI never builds one) sends the vehicles its faction can
+  // build at a base in a skirmish. A side that lost its factories goes without. Tech counts only for a side with a
+  // command center: without one nobody can research.
+  addFactionVehicles(out, side, faction) {
+    const researches = !!this.hq(side);
+    for (const company of this.factionVehicles(faction)) {
+      if (out.has(company.name) || (researches && missingFor(this.world, side, company).length)) continue;
+      const kinds = company.list('Company_Units').map(name => db.type(name)).filter(Boolean),
+        dummy = this.isDummy(kinds[0]) ? kinds[0] : null,
+        real = dummy ? this.realOf(dummy) : null;
+      this.addCards(out, { company, foot: false, cost: Math.max(0, Math.round(costOf(company, faction) / Math.max(1, kinds.length))), dummy }, dummy ? this.realTypes(dummy) || kinds : kinds, real || kinds[0]);
+    }
+  }
+
+  factionVehicles(faction) {
+    const known = (this.trainableVehicles ||= new Map());
+    if (!known.has(faction)) {
+      // Base buildings have a price; a captured outpost that sells pirate vehicles has none.
+      const companies = new Set();
+      for (const holder of db.types.values()) {
+        if (!holder.has('Tactical_Buildable_Objects_Multiplayer') || !(holder.num('Build_Cost_Credits', 0) > 0)) continue;
+        for (const company of buildsFor(holder, faction)) if (company.has('Company_Units') && !isUpgrade(company) && !isHeroCompany(company)) companies.add(company);
+      }
+      known.set(faction, [...companies].filter(company => {
+        const lead = db.type(company.list('Company_Units')[0]);
+        return lead && !inCategory(lead, 'HERO') && !lead.bool('Is_Named_Hero') && this.isVehicleType((this.isDummy(lead) && this.realOf(lead)) || lead);
+      }));
+    }
+    return known.get(faction);
   }
 
   factionCompanies(faction) {
@@ -5594,9 +5630,30 @@ export class Shooter {
   // The class a bot comes back as: the mode's script chooses, else any soldier.
   chooseUnit(side, soldiers, vehicles) {
     const choices = [...soldiers, ...vehicles],
-      described = choices.map(c => ({ Type: c.unit, Kind: c.foot ? 'Soldier' : 'Vehicle', Cost: c.cost || 0, Range: this.reachOfClass(c), ...(c.gid ? { Reserve: c.spare || 0 } : {}) })),
+      described = choices.map(c => ({ Type: c.unit, Kind: c.foot ? 'Soldier' : 'Vehicle', Cost: c.cost || 0, Range: this.reachOfClass(c), Power: this.combatPower(c.unit), ...(c.gid ? { Reserve: c.spare || 0 } : {}) })),
       chosen = this.game.scripts?.host?.modes?.chooseUnit(this.world.sidePlayers[side], described) ?? -1;
     return choices[chosen] || soldiers[Math.floor(Math.random() * soldiers.length)];
+  }
+
+  // A vehicle on the field. The craft of a Planetary space battle that fly over the ground are none: they take no
+  // vehicle's place.
+  isGroundVehicle(u) {
+    return !u.dead && !u.gone && !u.foot && !u.structure && u.speed > 0 && !u.type.orbitSpace;
+  }
+
+  combatPower(type) {
+    return Math.max(0, type.num('AI_Combat_Power', 0));
+  }
+
+  // The combat power of the vehicles a team has on the field and on their way, for each of its players.
+  vehiclePower(side) {
+    const w = this.world,
+      sides = this.game.factions.map((faction, other) => other).filter(other => w.ally(other, side));
+    let power = 0;
+    for (const other of sides) power += this.powerComing[other] || 0;
+    for (const u of w.units)
+      if (sides.includes(u.side) && this.isGroundVehicle(u) && !this.isHeroType(u.type)) power += this.combatPower(u.type);
+    return power / Math.max(1, sides.length);
   }
 
   // Battlefront: a vehicle that carries troops inside (a garrison transport: GARRISON_VEHICLE or GARRISON_HOVER;
@@ -5639,7 +5696,7 @@ export class Shooter {
     if (!feet.length || !pts.length) return false;
     // Vehicles still on their way count too, or several respawns in a row all see room under the cap.
     let rides = this.carsComing[s] || 0;
-    if (cars.length) for (const u of w.units) if (!u.dead && u.side === s && !u.structure && u.speed > 0 && !u.foot) rides++;
+    if (cars.length) for (const u of w.units) if (u.side === s && this.isGroundVehicle(u)) rides++;
     const pick = this.chooseUnit(s, feet, rides < this.vehicleCap(s) ? cars : []);
     const kinds = pick.units || [pick.unit],
       t = kinds[Math.floor(Math.random() * kinds.length)],
@@ -5648,13 +5705,20 @@ export class Shooter {
       o = this.spawnNear(p, need);
     if (!o) return false;
     const release = this.reserveSpawn(s, pick.gid);
-    const car = !pick.foot;
-    if (car) this.carsComing[s] = (this.carsComing[s] || 0) + 1;
+    const car = !pick.foot,
+      power = this.combatPower(t);
+    if (car) {
+      this.carsComing[s] = (this.carsComing[s] || 0) + 1;
+      this.powerComing[s] = (this.powerComing[s] || 0) + power;
+    }
     if (pick.gid) pick.spare--;
     const face = Math.atan2(w.n * 10 - o.y, w.n * 10 - o.x),
       done = q => {
         release();
-        if (car) this.carsComing[s] = Math.max(0, (this.carsComing[s] || 1) - 1);
+        if (car) {
+          this.carsComing[s] = Math.max(0, (this.carsComing[s] || 1) - 1);
+          this.powerComing[s] = Math.max(0, (this.powerComing[s] || 0) - power);
+        }
         if (q && pick.gid) this.claimFor(q, pick.gid);
       };
     if (this.waves.on()) {
@@ -7214,19 +7278,27 @@ export class Shooter {
     let at = now;
     // stamped with the sender's clock: even spacing whatever the network did, and late or reordered samples dropped
     if (Number.isFinite(m.t)) {
-      const gap = now - m.t;
+      // (that clock runs in real time, the battle at its own speed)
+      const pace = this.game.speed || 1,
+        sent = m.t * pace,
+        gap = now - sent;
+      if (R.pace !== pace) {
+        R.pace = pace;
+        R.off = R.offAt = R.late = undefined;
+        R.s.length = 0;
+      }
       const since = R.offAt === undefined ? 0 : Math.max(0, now - R.offAt);
       R.off = R.off === undefined ? gap : Math.min(gap, R.off + since * REMOTE.drift);
       R.offAt = now;
       const fade = Math.max(0, 1 - since * REMOTE.forget),
         last = R.s.length ? R.s[R.s.length - 1].sent : undefined;
       R.late = Math.max(gap - R.off, (R.late || 0) * fade);
-      R.spacing = Math.max(last !== undefined ? m.t - last : 0, (R.spacing || 0) * fade);
+      R.spacing = Math.max(last !== undefined ? sent - last : 0, (R.spacing || 0) * fade);
       R.delay = Math.min(REMOTE.most, Math.max(REMOTE.delay, R.late + R.spacing + REMOTE.margin));
-      at = m.t + R.off;
+      at = sent + R.off;
       if (R.s.length && at <= R.s[R.s.length - 1].t) return;
     }
-    R.s.push({ t: at, sent: Number.isFinite(m.t) ? m.t : undefined, x: m.x, y: m.y, z: m.z, h: m.h, r: Number.isFinite(m.r) ? m.r : 0, p: Number.isFinite(m.p) ? m.p : 0, kind: typeof m.a === 'string' ? m.a.slice(0, 40) : R.kind });
+    R.s.push({ t: at, sent: Number.isFinite(m.t) ? m.t * (this.game.speed || 1) : undefined, x: m.x, y: m.y, z: m.z, h: m.h, r: Number.isFinite(m.r) ? m.r : 0, p: Number.isFinite(m.p) ? m.p : 0, kind: typeof m.a === 'string' ? m.a.slice(0, 40) : R.kind });
     if (R.s.length > REMOTE.keep) R.s.splice(0, R.s.length - REMOTE.keep);
   }
 

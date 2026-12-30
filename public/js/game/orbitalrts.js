@@ -114,7 +114,7 @@ export class OrbitalRTS {
     this.space.paused = this.game.paused;
     const campaign = this.game.setup.campaign?.orbital;
     if (campaign?.from === 'space' || this.fronts.startsInSpace(this.game.me)) this.show(true);
-    this.overview = new PlanetaryOverview(this);
+    if (!globalThis.headlessHost) this.overview = new PlanetaryOverview(this);
   }
 
   travel(inSpace) {

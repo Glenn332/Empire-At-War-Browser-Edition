@@ -21,6 +21,7 @@ function Definitions()
 	Out_Since = {}
 	Plans = {}
 	Warned = {}
+	Vehicles_Sent = {}
 end
 
 -- One player of every team that is still in the battle. A team shares its reinforcements.

@@ -16,8 +16,8 @@ const LONG = 120; // seconds each battle runs
 
 // the page's own loop, as main.js has it
 const source = readFileSync(new URL('../public/js/main.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n'),
-  loop = source.match(/\n {2}(stepBattle\(real\) \{\n[\s\S]*?\n {2}\})\n/)[1],
-  { stepBattle } = new Function('TICK', 'diag', `return { ${loop} }`)(TICK, { lap() {} });
+  loop = source.match(/\n {2}(ownClockFrame\(real\) \{\n[\s\S]*?\n {2}\})\n/)[1],
+  { ownClockFrame } = new Function('TICK', 'diag', `return { ${loop} }`)(TICK, { lap() {} });
 
 const shot = { name: 'Shot', str: () => '' },
   craftType = {
@@ -118,7 +118,7 @@ function battle() {
     speed: 1,
     human: me.player,
     spaceShooter: pilot,
-    stepBattle,
+    ownClockFrame,
     settle() {},
     campaignVictoryStep() {},
     stepCinematicJumps() {},
@@ -144,7 +144,7 @@ const rounded = result => JSON.parse(JSON.stringify(result, (_, value) => (typeo
 function drawn(rate, speed = 1) {
   const { game, result } = battle();
   game.speed = speed;
-  while (game.world.time < LONG - 1e-6) game.stepBattle(1 / rate);
+  while (game.world.time < LONG - 1e-6) game.ownClockFrame(1 / rate);
   return rounded(result());
 }
 
@@ -168,5 +168,5 @@ assert.deepEqual(rounded(away.result()), usual, 'while the page is hidden');
 // nothing goes on after the end
 const { game: ended, result } = battle();
 ended.over = true;
-for (let i = 0; i < 300; i++) ended.stepBattle(1 / 30);
+for (let i = 0; i < 300; i++) ended.ownClockFrame(1 / 30);
 assert.deepEqual([result().launched.length, result().shots], [0, 0]);

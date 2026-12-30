@@ -17,7 +17,7 @@ export const SHAPES = { side: 512, cover: 0.5, isAlone: false }; // of the map o
 const PARTS = 32; // how finely the thickness of clouds is counted
 const MOST_ADDED = 0.5;
 const PALEST = 0.9; // no cloud is lighter: more would burn out
-const VEIL = 0.35; // how much light a cloud of the map adds to its dome (terrain.js skyMaterial)
+const VEIL = 0.35; // how much of the light of its thin clouds is on the dome of a map
 const LONGEST = 1000; // after so far each layer of clouds is where it began
 
 // { clouds, glow }, or null without the row

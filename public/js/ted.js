@@ -232,6 +232,10 @@ function parseEnvironment(r, c) {
     skydomes: []
   };
   env.fog = { on: m.has(16) && r.dv.getUint8(m.get(16).start) !== 0, start: f(17, 0), end: f(18, 0), color: v3(15) || [0.8, 0.8, 0.8] };
+  // how the map's bright parts glow (post.js); a map that does not say takes the original game's usual values
+  env.bloom = { strength: f(0x23, 1), cutoff: f(0x24, 0.9), size: f(0x28, 0.25) };
+  // the wind that bends trees and grass (model.js): the way it blows in degrees, and how strong it is
+  env.wind = { heading: f(0x2b, 0), speed: f(0x2c, 2) };
   env.weather = m.has(41) ? r.str(m.get(41).start, m.get(41).start + m.get(41).size) : '';
   for (let i = 0; i < 3; i++) {
     const color = v3(i) || [1, 1, 1],

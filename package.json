@@ -4,6 +4,8 @@
   "description": "Empire at War: Browser Edition - Star Wars: Empire at War and Forces of Corruption in the browser, running on your own copy of the game",
   "scripts": {
     "start": "node server.mjs",
+    "server": "node server/dedicated.mjs",
+    "build:server": "node tools/build-server.mjs",
     "vendor": "node tools/vendor.mjs",
     "build:prod": "node tools/build.mjs",
     "deploy:prod": "node tools/build.mjs && cd lobby && npx wrangler deploy --env production && npx wrangler pages deploy ../dist --project-name empire-at-war-browser-edition --branch main --commit-dirty=true && cd .. && node tools/release-app.mjs tag",
@@ -35,5 +37,8 @@
     "fengari-web": "^0.1.4",
     "prettier": "3.3.3",
     "three": "^0.169.0"
+  },
+  "optionalDependencies": {
+    "node-datachannel": "0.33.7"
   }
 }

@@ -13,7 +13,7 @@ export function stepHidden(game, now = () => performance.now()) {
     seconds = Math.max(0, Math.min(MOST, (from - game.last) / 1000));
   if (!game.paused && !game.orbitalWin && !game.tacticalMovies?.pausesMode) {
     if (game.mirror) stepCopy(game, seconds);
-    else game.stepBattle(seconds);
+    else game.ownClockFrame(seconds);
     game.scripts?.updateStory(seconds * game.speed);
   }
   const to = now();

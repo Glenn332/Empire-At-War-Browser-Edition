@@ -7,5 +7,7 @@ src-tauri/target/
 src-tauri/gen/schemas/
 dist-app/
 dist-release/
+dist-server/
 
 tools/baselines/
+dedicated-data/

@@ -110,6 +110,7 @@ export function detailLines(g, ours = {}) {
   const lines = [d.can ? ownText('{name}: {label}, content #{hash} (matches yours, you can join)', { name: g.name, label: d.label, hash: d.hash }) : ownText('{name}: {label}, content #{hash} (differs from yours)', { name: g.name, label: d.label, hash: d.hash })];
   if (d.mods.length) lines.push(ownText('Workshop mods needed: ') + d.mods.map(m => `${m.name || 'mod'} (workshop ${m.id}${m.v ? ' ' + m.v : ''})`).join(', '));
   if (d.local) lines.push(d.names.length ? ownText('Local mods (listed by the host): {names}', { names: d.names.join(', ') }) : ownText('Local mods: {local} (names not shared by the host)', { local: d.local }));
+  if (g.dedicated) lines.push(ownText('A dedicated server: no player is the host, so the game goes on when somebody leaves'));
   if (d.mh) lines.push(ownText('Mod list #{mh}', { mh: d.mh }));
   return lines;
 }

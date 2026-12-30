@@ -1,0 +1,15 @@
+{
+  "gameFolder": "C:/Program Files (x86)/Steam/steamapps/common/Star Wars Empire at War",
+  "channel": "stable",
+  "mods": [],
+  "name": "My server",
+  "password": "",
+  "listed": true,
+  "game": "space",
+  "maps": [],
+  "hotJoin": true,
+  "adminPassword": "",
+  "autosaveMinutes": 10,
+  "autosaveKeep": 3,
+  "shutDownWhenEmpty": false
+}
