@@ -5,15 +5,20 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseArgs } from 'node:util';
+import { parseArgs, promisify } from 'node:util';
 import path from 'node:path';
+import { brotliCompress, constants } from 'node:zlib';
 import { makeZip } from '../public/js/zipwriter.js';
 import { buildName, stampBuild } from './buildstamp.mjs';
 import { SITES } from '../server/package/channel.mjs';
+import { PACKED } from '../server/systemparts.mjs';
 
 const NAME = 'EmpireAtWarServer',
   // the parts of direct links that are made for one system. Any other system runs the server without direct links
-  SYSTEMS = ['win32-x64-msvc', 'linux-x64-gnu'],
+  SYSTEMS = ['win32-x64-msvc', 'win32-arm64-msvc', 'linux-x64-gnu', 'linux-arm64-gnu', 'darwin-x64', 'darwin-arm64'],
+  PART = 'node_datachannel.node',
+  // (what the host of the site takes for one file)
+  LARGEST = 25 * 1024 * 1024,
   LIBRARIES = ['node-datachannel', 'detect-libc'],
   // (what a page needs and a server does not)
   LEFT_OUT = [path.join('vendor', 'ffmpeg')],
@@ -31,6 +36,22 @@ const { values: options } = parseArgs({ options: { site: { type: 'string' }, cha
 
 const copy = (from, to = from, filter = () => true) =>
   cpSync(path.join(web, from), path.join(folder, to), { recursive: true, filter: source => filter(source) });
+
+// Packing takes long, so the result is kept for the next build.
+async function packSystemPart(name) {
+  const from = await systemPart(name),
+    to = path.join(folder, 'node_modules', '@node-datachannel', name),
+    { version } = JSON.parse(readFileSync(path.join(from, 'package.json'), 'utf8')),
+    kept = path.join(downloads, `${name}-${version}${PACKED}`);
+  if (!existsSync(kept)) {
+    const params = { [constants.BROTLI_PARAM_LGWIN]: constants.BROTLI_MAX_WINDOW_BITS },
+      packed = await promisify(brotliCompress)(readFileSync(path.join(from, PART)), { params });
+    mkdirSync(downloads, { recursive: true });
+    writeFileSync(kept, packed);
+  }
+  cpSync(from, to, { recursive: true, filter: source => path.basename(source) !== PART });
+  cpSync(kept, path.join(to, PART + PACKED));
+}
 
 // npm installs the part for this system only. The others are fetched as the lock file has them.
 async function systemPart(name) {
@@ -82,13 +103,13 @@ for (const part of ['js', 'mods', 'vendor'])
   });
 if (!site) stampBuild(path.join(folder, 'public'), buildName(web));
 for (const name of LIBRARIES) copy(`node_modules/${name}`, `node_modules/${name}`, source => !LIBRARY_SOURCES.test(source));
-for (const name of SYSTEMS)
-  cpSync(await systemPart(name), path.join(folder, 'node_modules', '@node-datachannel', name), { recursive: true });
+await Promise.all(SYSTEMS.map(packSystemPart));
 
 const { BUILD: build } = await import(pathToFileURL(path.join(folder, 'public', 'js', 'build.js')).href),
   files = filesIn(folder).map(file => ({ name: path.relative(out, file).replaceAll('\\', '/'), data: readFileSync(file) })),
   zip = Buffer.from(await (await makeZip(files)).arrayBuffer());
 writeFileSync(path.join(out, `${NAME}.zip`), zip);
+if (zip.length > LARGEST) throw new Error(`${NAME}.zip has ${zip.length} bytes, and the site takes no file over ${LARGEST}`);
 if (site) {
   const offered = path.join(site, 'server');
   mkdirSync(offered, { recursive: true });

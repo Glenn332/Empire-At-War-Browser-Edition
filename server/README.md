@@ -154,8 +154,9 @@ admin help
 - Players connect to the server directly where they can, and through the lobby service where they cannot. The log says which.
   Whoever is let in directly can see the address of the server. Set `directLinks` to false to hide it.
 - Behind a router or a firewall, set `port` and let that UDP port through. Every server on the machine needs its own.
-- Direct links use the optional package `node-datachannel`. The zip has it for Windows and Linux on
-  x86-64. Where it is missing the server goes on without direct links, and players connect through the lobby.
+- Direct links use the optional package `node-datachannel`. The zip has it for Windows, macOS and
+  Linux with glibc, on x86-64 and ARM64. Where it is missing the server goes on without direct links, and the lobby
+  passes the game traffic on.
 - The lobby lists only a few games for one address.
 - Only an admin can pause a game or change its speed.
 - A campaign that goes on from a save cannot be joined while it runs.
@@ -174,7 +175,7 @@ admin help
 | `match.mjs`, `launch.mjs`, `frameboot.mjs` | one game, from its setup to its end |
 | `frames.mjs`, `realm.mjs` | the windows a game opens (a campaign and its battles, the two fronts of a planet), each with globals and modules of its own |
 | `runtime.mjs`, `standins.mjs`, `headlesshost.mjs` | what the game expects of a page, a screen and speakers |
-| `directlinks.mjs` | direct links to the players |
+| `directlinks.mjs`, `systemparts.mjs` | direct links to the players, and the part of their library for this system |
 | `admins.mjs`, `bans.mjs`, `gameclock.mjs` | what admins may do, who is kept out, and the pause and speed of the running game |
 | `gamefiles.mjs`, `threads.mjs`, `workerthread.mjs`, `libraries.mjs` | the game's files, its worker threads and its libraries in Node |
 

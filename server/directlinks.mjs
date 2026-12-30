@@ -1,6 +1,8 @@
 // Direct links between the server and its players. The game's connection (public/js/net.js) offers one wherever there is
 // an RTCPeerConnection, which Node does not have by itself. Without the library, or without a way through, the players
 // stay on the lobby's relay.
+import { unpackSystemPart } from './systemparts.mjs';
+
 const LIBRARY = 'node-datachannel/polyfill';
 
 // All players share the one port, so it is all a firewall has to let through.
@@ -30,6 +32,7 @@ export function addressOf(link) {
 export async function openDirectLinks({ port, library = LIBRARY }) {
   let RTCPeerConnection;
   try {
+    unpackSystemPart();
     ({ RTCPeerConnection } = await import(library));
   } catch (error) {
     return error.message.split('\n')[0];
