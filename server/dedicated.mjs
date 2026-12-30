@@ -11,7 +11,9 @@ const HOST = fileURLToPath(new URL('./host.mjs', import.meta.url)),
   LONGEST_WAIT = 60000,
   // (what host.mjs ends with when the server is to stay down)
   SHUT_DOWN = 3,
-  WRONG_SETTINGS = 4;
+  WRONG_SETTINGS = 4,
+  // (for start.mjs, which gets the newer build)
+  UPDATE = 5;
 let child = null,
   stopping = false,
   failures = 0,
@@ -28,6 +30,7 @@ function start() {
   child.on('exit', code => {
     if (stopping || code === SHUT_DOWN) process.exit(0);
     if (code === WRONG_SETTINGS) process.exit(1);
+    if (code === UPDATE) process.exit(UPDATE);
     failures = code && Date.now() - started < QUICK ? failures + 1 : 0;
     if (failures > 5) {
       console.error('The server keeps failing as it starts. It is not tried again.');
@@ -42,4 +45,6 @@ for (const signal of ['SIGINT', 'SIGTERM'])
     stopping = true;
     child?.kill(signal);
   });
+// (ended together with what started it: start.mjs, and this for host.mjs)
+process.once('disconnect', () => process.exit(0));
 start();

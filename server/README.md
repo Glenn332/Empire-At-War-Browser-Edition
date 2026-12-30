@@ -4,8 +4,7 @@ Hosts multiplayer games without a page, a player or a graphics card. Players fin
 game list, with its join code or through an invite link. It needs Node 24 or newer and a copy of the game.
 
 **From the zip** (Windows and Linux, the same one): install Node, unpack it and run `start.bat`, or `sh start.sh` on Linux.
-The first start makes a `server.json`. Set `gameFolder` in it and start again. To update, unpack a newer zip over it: your
-`server.json` and `dedicated-data` stay. Players need the same build of the game, so update with every new version of it.
+The first start makes a `server.json`. Set `gameFolder` in it and start again. It keeps itself up to date (see below).
 
 **From the source**:
 
@@ -14,7 +13,8 @@ npm install
 node server/dedicated.mjs --config server.json
 ```
 
-`npm run build:server` makes the zip, in `dist-server`.
+`npm run build:server` makes the zip, in `dist-server`. `npm run build:prod` and the Pages workflow also put one on the site
+they build, as `server/EmpireAtWarServer.zip`.
 
 A small `server.json`:
 
@@ -33,6 +33,7 @@ the file count from the folder the file is in.
 | Setting | |
 |---|---|
 | `gameFolder` | the installed game (required) |
+| `channel` | `stable` or `nightly`: which players the server is for (stable). See below |
 | `mods` | mod folders, the one that wins last. Players need the same mods |
 | `game` | `space`, `land`, `control`, `campaign`, `battlefront-space`, `battlefront-land`, `battlefront-planetary` or `planetary` |
 | `maps` | map files, or campaign names, played in turn. A part of a name is enough. A name that is not there lists what is |
@@ -55,8 +56,20 @@ the file count from the folder the file is in.
 | `port` | the UDP port for direct links, shared by all players. Any free one if left out |
 | `code` | the join code. One is made up and kept if left out |
 | `lobby` | another lobby service than the game's own |
-| `version` | the version players have, for a server that runs from the source (see below) |
+| `version` | the version players have, for a server that runs from the source (see below). A server from the zip that has it keeps the build of the zip |
 | `dataFolder` | where saves and the join code are kept (`dedicated-data`) |
+
+## Stable and nightly
+
+Stable (playeaw.com and the desktop app as it is installed) and nightly (nightly.playeaw.com, or the app switched to it)
+are different builds with a lobby each. Players of one never see the games of the other, so a server is for one of them:
+
+- As it starts, the server from the zip asks the site of its `channel` for the build players have there, and gets it if it
+  is another one. Builds are kept in `builds`. Where the site cannot be reached it goes on with the last one.
+- While it runs it asks again every ten minutes, and changes to a newer build once nobody is in it. A conquest is saved
+  first and goes on from there. Until then players of the newer build cannot get in.
+- After changing `channel`, start the server again. For both, run two servers with their own folders.
+- A server from the source runs what is checked out, whatever `channel` says.
 
 ## Mods
 
@@ -149,7 +162,8 @@ admin help
 
 | File | |
 |---|---|
-| `package/` | what the zip has beside the server: the start scripts and the example settings |
+| `package/` | what the zip has beside the server: the start scripts, the example settings, and `channel.mjs`, which gets the build of the channel |
+| `updates.mjs` | tells a running server about a newer build |
 | `dedicated.mjs` | starts `host.mjs`, and starts it again when it ends |
 | `host.mjs`, `config.mjs`, `storage.mjs` | one run of the server, its settings, its files |
 | `room.mjs`, `games.mjs`, `catalog.mjs` | the room: seats, start, results; the kinds of game; the maps and campaigns there are |

@@ -35,4 +35,6 @@ run('node', [
     .map(f => path.join('dist', f))
 ]);
 
+run('node', ['tools/build-server.mjs', '--site', 'dist']);
+
 console.log(`built dist/ (${build})`);

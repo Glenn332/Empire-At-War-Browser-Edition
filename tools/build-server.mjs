@@ -1,8 +1,10 @@
 // Packs the dedicated server into one zip for Windows and Linux (dist-server/). Its owner needs Node and the game.
+// With --site <folder>, the finished files of a site, the zip has those files and is put on that site, where the servers
+// of its channel (server/package/channel.mjs) find it.
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { makeZip } from '../public/js/zipwriter.js';
 import { buildName, stampBuild } from './buildstamp.mjs';
@@ -20,6 +22,10 @@ const web = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'),
   out = path.join(web, 'dist-server'),
   folder = path.join(out, NAME),
   downloads = path.join(web, 'node_modules', '.cache', 'server-package');
+
+const siteAt = process.argv.indexOf('--site'),
+  site = siteAt > 0 ? path.resolve(process.argv[siteAt + 1]) : null,
+  pages = site ?? path.join(web, 'public');
 
 const copy = (from, to = from, filter = () => true) =>
   cpSync(path.join(web, from), path.join(folder, to), { recursive: true, filter: source => filter(source) });
@@ -50,7 +56,6 @@ function filesIn(root) {
     .sort();
 }
 
-const build = buildName(web);
 rmSync(out, { recursive: true, force: true });
 mkdirSync(folder, { recursive: true });
 
@@ -59,15 +64,25 @@ copy('server/package', '.');
 copy('server/README.md', 'README.md');
 copy('tools/megfs.mjs');
 copy('LICENSE');
-copy('public/js');
-copy('public/mods');
-copy('public/vendor', 'public/vendor', source => !LEFT_OUT.includes(path.relative(path.join(web, 'public'), source)));
-stampBuild(path.join(folder, 'public'), build);
+for (const part of ['js', 'mods', 'vendor'])
+  cpSync(path.join(pages, part), path.join(folder, 'public', part), {
+    recursive: true,
+    filter: source => !LEFT_OUT.includes(path.relative(pages, source))
+  });
+if (!site) stampBuild(path.join(folder, 'public'), buildName(web));
 for (const name of LIBRARIES) copy(`node_modules/${name}`, `node_modules/${name}`, source => !LIBRARY_SOURCES.test(source));
 for (const name of SYSTEMS)
   cpSync(await systemPart(name), path.join(folder, 'node_modules', '@node-datachannel', name), { recursive: true });
 
-const files = filesIn(folder).map(file => ({ name: path.relative(out, file).replaceAll('\\', '/'), data: readFileSync(file) })),
-  zip = path.join(out, `${NAME}.zip`);
-writeFileSync(zip, Buffer.from(await (await makeZip(files)).arrayBuffer()));
-console.log(`built ${path.relative(web, zip)} (${build}): ${files.length} files, ${(readFileSync(zip).length / 1048576).toFixed(1)} MB`);
+const { BUILD: build } = await import(pathToFileURL(path.join(folder, 'public', 'js', 'build.js')).href),
+  files = filesIn(folder).map(file => ({ name: path.relative(out, file).replaceAll('\\', '/'), data: readFileSync(file) })),
+  zip = Buffer.from(await (await makeZip(files)).arrayBuffer());
+writeFileSync(path.join(out, `${NAME}.zip`), zip);
+if (site) {
+  const offered = path.join(site, 'server');
+  mkdirSync(offered, { recursive: true });
+  writeFileSync(path.join(offered, `${NAME}.zip`), zip);
+  const sha256 = createHash('sha256').update(zip).digest('hex');
+  writeFileSync(path.join(offered, 'latest.json'), JSON.stringify({ build, file: `${NAME}.zip`, sha256 }) + '\n');
+}
+console.log(`built ${NAME}.zip (${build}): ${files.length} files, ${(zip.length / 1048576).toFixed(1)} MB`);

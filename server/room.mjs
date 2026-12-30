@@ -319,6 +319,12 @@ export class Room {
     return !this.net.admitted.size;
   }
 
+  // Whether the server may start again. A conquest that is about to shut it down does that instead.
+  get isFree() {
+    const isShuttingDown = this.config.shutDownWhenEmpty && this.hadPlayers && !!this.campaign;
+    return this.isEmpty && !this.stopping && !isShuttingDown;
+  }
+
   // An empty battle goes on where players may still join it. A conquest does not go on without its players.
   get endsWhenEmpty() {
     return this.playing === 'galactic' || !this.hot;

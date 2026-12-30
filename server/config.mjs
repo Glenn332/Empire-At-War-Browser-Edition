@@ -6,6 +6,7 @@ import { GAME_NAMES } from './games.mjs';
 import { SettingsError } from './settingserror.mjs';
 
 const DEFAULTS = {
+  channel: 'stable',
   name: 'Dedicated server',
   password: '',
   adminPassword: '',
@@ -27,6 +28,7 @@ const DEFAULTS = {
   dataFolder: 'dedicated-data',
   settings: {}
 };
+const CHANNELS = ['stable', 'nightly'];
 const HIGHEST_PORT = 65535,
   SHORTEST_ADMIN_PASSWORD = 8;
 const NUMBERS = ['minimumPlayers', 'autosaveMinutes', 'autosaveKeep', 'resultsSeconds', 'emptyMinutes', 'port'];
@@ -76,6 +78,7 @@ export function readConfig(words) {
   if (unknown.length) throw new SettingsError(`Unknown settings: ${unknown.join(', ')}`);
   if (!config.gameFolder) throw new SettingsError('Set gameFolder to the folder the game is installed in.');
   if (!GAME_NAMES.includes(config.game)) throw new SettingsError(`Unknown game "${config.game}". Use one of: ${GAME_NAMES.join(', ')}`);
+  if (!CHANNELS.includes(config.channel)) throw new SettingsError(`Unknown channel "${config.channel}". Use stable or nightly.`);
   for (const name of NUMBERS)
     if (!Number.isFinite(config[name]) || config[name] < 0) throw new SettingsError(`${name} has to be a number.`);
   if (!Number.isInteger(config.port) || config.port > HIGHEST_PORT)

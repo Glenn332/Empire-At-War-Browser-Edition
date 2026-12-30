@@ -8,11 +8,13 @@ import { GameClock } from './gameclock.mjs';
 import { addressOf, openDirectLinks } from './directlinks.mjs';
 import { startRuntime } from './runtime.mjs';
 import { fileStorage } from './storage.mjs';
+import { watchForUpdates } from './updates.mjs';
 
 const AGAIN = 0,
   FAILED = 1,
   SHUT_DOWN = 3,
   WRONG_SETTINGS = 4,
+  UPDATE = 5,
   HELD_TRIES = 20,
   HELD_WAIT = 5000;
 const log = (...words) => console.log(new Date().toISOString().slice(0, 19).replace('T', ' '), ...words);
@@ -100,6 +102,7 @@ async function main() {
     log(`The room was closed: ${why}`);
     end(FAILED);
   });
+  let isUpdating = false;
   const room = new Room({
     net,
     config,
@@ -120,15 +123,29 @@ async function main() {
       if (error) log('The room could not be opened again', error);
       if (over) localStorage.removeItem(LAST_KEY);
       room.close();
-      end(error ? FAILED : shutDown ? SHUT_DOWN : AGAIN);
+      end(error ? FAILED : isUpdating ? UPDATE : shutDown ? SHUT_DOWN : AGAIN);
     }
   });
   await openAdminDesk({ net, room, clock: new GameClock(room), bans: new BanList(localStorage), config, code, log });
   await room.open();
   if (config.game === 'campaign' && !save) localStorage.setItem(LAST_KEY, JSON.stringify({ since: Date.now(), maps: String(config.maps) }));
   log(`Join code: ${code}`);
-  for (const signal of ['SIGINT', 'SIGTERM'])
-    process.on(signal, () => {
+  const { DEDICATED_FEED: feed, DEDICATED_LOOK_SECONDS: lookSeconds } = process.env;
+  if (feed)
+    watchForUpdates({
+      feed,
+      build: BUILD,
+      isFree: () => room.isFree,
+      update(build) {
+        isUpdating = true;
+        room.shutDown(`Changing to build ${build}`);
+      },
+      log,
+      ...(lookSeconds ? { every: lookSeconds * 1000 } : {})
+    });
+  // ('disconnect': dedicated.mjs is gone)
+  for (const signal of ['SIGINT', 'SIGTERM', 'disconnect'])
+    process.once(signal, () => {
       room.close();
       end(AGAIN);
     });
