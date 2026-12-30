@@ -6,6 +6,7 @@ import { releaseCanvas } from '../canvasrelease.js';
 import { cleanName } from '../net.js';
 import { NextBattle } from './nextbattle.js';
 import { absent, PageCanvas } from './pagecanvas.js';
+import { bookOf, loadNote, saveNote } from './pagenotes.js';
 import { loadPageScripts } from './pagescripts.js';
 import { rowsFrom, ScoreTally } from './scoretally.js';
 import { moduleName } from './scriptfiles.js';
@@ -27,6 +28,7 @@ export class ScoreScreen extends PageCanvas {
   constructor(shooter, mode, script, fengari, sources) {
     super(script);
     this.shooter = shooter;
+    this.book = bookOf(mode, script);
     this.tally = this.isHost ? new ScoreTally(shooter) : null;
     this.sentRows = [];
     this.toldAt = -Infinity;
@@ -205,6 +207,8 @@ export class ScoreScreen extends PageCanvas {
       Launch: () => this.isOpen && next.launch(),
       Play_Again: () => this.isOpen && next.playAgain(),
       Leave: () => this.leave(),
+      Save: (name, value) => saveNote(this.book, name, value),
+      Load: name => loadNote(this.book, name),
       __missing: absent
     };
   }

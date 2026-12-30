@@ -35,16 +35,18 @@ export const listingNote = (ok, why) =>
       ? ownText('The game could not be put on the game list ({why}). Players can still join with the invite link or the join code.', { why: ownLine(why).replace(/\.$/, '') })
       : ownText('The game could not be put on the game list. Players can still join with the invite link or the join code.');
 
-const loadSetup = () => {
+// (the modes behind a button of the main menu keep a setup of their own, by the name of the button)
+const setupKey = menu => (menu ? `${SETUP_KEY} ${menu}` : SETUP_KEY);
+const loadSetup = menu => {
   try {
-    return JSON.parse(localStorage.getItem(SETUP_KEY) || 'null');
+    return JSON.parse(localStorage.getItem(setupKey(menu)) || 'null');
   } catch {
     return null;
   }
 };
-const saveSetup = setup => {
+const saveSetup = (setup, menu) => {
   try {
-    localStorage.setItem(SETUP_KEY, JSON.stringify(setup));
+    localStorage.setItem(setupKey(menu), JSON.stringify(setup));
   } catch {}
 };
 
@@ -113,13 +115,19 @@ export async function openLobby({
   init,
   start,
   audio,
-  cancel = null
+  cancel = null,
+  // the button of the main menu whose modes are offered, and which of them comes first
+  menu = '',
+  first = null,
+  // starts the battle with what the screen would offer, and shows the screen only if that is not possible
+  atOnce = false
 }) {
   const dialogId = 'IDD_SKIRMISH_STAGING_DIALOG';
   const layout = battlefrontLayout((await loadDialogs())?.dialogs.get(dialogId), skirmishLists);
   const dlg = await openDialog(dialogId, { modal: false, ...layout });
   if (!dlg) return false;
-  const saved = loadSetup() || {};
+  if (atOnce) dlg.veil.style.display = 'none';
+  const saved = (!atOnce && loadSetup(menu)) || {};
   const dynamic = maps.filter(isDynamic),
     official = { space: maps.filter(m => !isDynamic(m)), land: landMaps };
   const listFor = (custom, mode) =>
@@ -307,14 +315,19 @@ export async function openLobby({
     shown = null;
     freshPreview();
   };
-  const kinds = [{ key: 'space', label: T('TEXT_GAME_TYPE_TEAM_SPACE', 'Space') }];
-  if (landMaps.length || customMaps.land.length) kinds.push({ key: 'land', label: T('TEXT_GAME_TYPE_TEAM_LAND', 'Land') });
+  const kinds = menu ? [] : [{ key: 'space', label: T('TEXT_GAME_TYPE_TEAM_SPACE', 'Space') }];
+  if (!menu && (landMaps.length || customMaps.land.length)) kinds.push({ key: 'land', label: T('TEXT_GAME_TYPE_TEAM_LAND', 'Land') });
   // every mode fought as one of the units has a row, and so has every mode on two fronts
-  const controlled = await controlModes().catch(() => []);
+  const controlled = await controlModes(menu).catch(() => []);
   if (controlled.some(limitsMaps)) await loadMapSizes([...official.space, ...customMaps.space]);
   for (const mode of controlled) kinds.push({ key: 'battlefront', label: ownText(mode.name), rules: mode.id });
+  if (menu && controlled.length) {
+    if (st.kind !== 'battlefront') st.variant = 'orbital';
+    st.kind = 'battlefront';
+    st.control = first || st.control;
+  }
   if (!controlled.length && st.kind === 'battlefront') st.kind = st.variant = st.mode;
-  const paired = officialPairs.size || customPairs.size ? await frontModes().catch(() => []) : [];
+  const paired = !menu && (officialPairs.size || customPairs.size) ? await frontModes().catch(() => []) : [];
   for (const mode of paired) kinds.push({ key: 'orbitalRTS', label: ownText(mode.name), rules: mode.id });
   if (!paired.length && st.kind === 'orbitalRTS') st.kind = st.variant = st.mode;
   st.rules = (paired.find(mode => mode.id === st.rules) || paired[0])?.id;
@@ -478,7 +491,7 @@ export async function openLobby({
       control: st.control,
       teamFactions: st.teamFactions,
       slots: slots.map(({ kind, team, color, auto }) => ({ kind, team, color, auto }))
-    });
+    }, menu);
   dlg.on('IDC_SELECT_OPTIONS', async () => {
     if (await advancedOptions(st)) remember();
   });
@@ -491,6 +504,8 @@ export async function openLobby({
     } else leaveTo('./');
   });
   dlg.on('IDC_SKIRMISH_START_GAME_BUTTON', async () => {
+  let begun = false;
+  const begin = async () => {
     const spectate = slots.some(s => s.kind === 'you' && s.team === SPECTATOR_TEAM);
     const players = slots
       .filter(playing)
@@ -514,7 +529,8 @@ export async function openLobby({
       return;
     }
     for (const p of players) p.team = used.indexOf(p.team);
-    remember();
+    begun = true;
+    if (!atOnce) remember();
     const modes = await chosenModes(st);
     stopWatching();
     dlg.close();
@@ -533,6 +549,13 @@ export async function openLobby({
       players,
       ...(spectate ? { spectate: true } : {})
     });
+  };
+  dlg.on('IDC_SKIRMISH_START_GAME_BUTTON', begin);
+  if (atOnce) {
+    await begin();
+    if (!begun) dlg.veil.style.display = '';
+    atOnce = false;
+  }
   });
   return true;
 }

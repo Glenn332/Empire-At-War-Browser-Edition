@@ -311,6 +311,7 @@ function cleanMeta(meta) {
     host: s(meta.host, NAME_LEN),
     map: s(meta.map, 64),
     mode: s(meta.mode, 16),
+    rules: s(meta.rules, 64),
     players: i(meta.players, 0, 100),
     slots: i(meta.slots, 0, 100),
     version: s(meta.version, 64),

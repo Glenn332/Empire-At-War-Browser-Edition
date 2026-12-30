@@ -1,6 +1,6 @@
 // The keys and buttons of a mode's own for its pilots, from <Flight_Keys> in its XML. The battle knows its actions by the
 // keys it gives them itself, so a layout only says which key stands for which of those.
-import { keyName, keysOf } from './keybinds.js';
+import { MAX_KEYS, keyName, keysOf } from './keybinds.js';
 
 // Every action as [the battle's own key or a name of its own, what the controls say]. A key that is held works until it
 // is let go.
@@ -66,29 +66,102 @@ const wordsOf = text => String(text || '').trim().split(/[\s,]+/).filter(Boolean
 const flat = text => String(text || '').trim().slice(0, 60);
 const nameOf = code => MOUSE_NAMES[code] || (code.startsWith('Pad_') ? code.slice(4).replace(/^LB_/, 'LB + ') : keyName(code));
 
+// What players made of the layouts they may change, by the layout's name and then by action, its buttons under Pad_ and the
+// action.
+const STORE = 'swr-flight-keys';
+function stored() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORE) || '{}');
+    return saved && typeof saved === 'object' ? saved : {};
+  } catch {
+    return {};
+  }
+}
+const isPad = code => code.startsWith('Pad_');
+const PAD_CODES = new Set(BUTTONS.flatMap(button => ['Pad_' + button, 'Pad_LB_' + button]));
+
+// The code of the button of a controller that went down, by itself or with LB held; null when none did.
+export function padCode(held, was) {
+  const index = BUTTONS.findIndex((_, at) => held[at] && !was[at]);
+  if (index < 0) return null;
+  return (held[MODIFIER] && index !== MODIFIER ? 'Pad_LB_' : 'Pad_') + BUTTONS[index];
+}
+
+const idOf = (action, pad) => (pad ? 'Pad_' : '') + action;
+
 export function readFlightKeys(node, warn = text => console.warn(text)) {
   if (!node) return null;
-  const rows = [],
-    codes = new Map();
+  const lines = [];
   for (const group of node.all('Group'))
     for (const key of group.all('Key')) {
       const actions = wordsOf(key.attrs.Action).map(name => known(Object.keys(FLIGHT_ACTIONS), name) || warn(`Flight_Keys: there is no action ${name}`)).filter(Boolean),
         own = wordsOf(key.attrs.Code).map(code => known(Object.keys(MOUSE_NAMES), code) || known(BUTTONS.flatMap(button => ['Pad_' + button, 'Pad_LB_' + button]), code) || code);
-      // several keys for one action, or each key its own
-      own.forEach((code, index) => actions.length && codes.set(code, actions[Math.min(index, actions.length - 1)]));
-      const text = flat(key.attrs.Text) || actions.map(name => FLIGHT_ACTIONS[name][1]).join(' / ');
-      if (text) rows.push({ group: flat(group.attrs.Name), key: flat(key.attrs.Label) || own.map(nameOf).join(' / '), text, action: actions[0] });
+      lines.push({
+        group: flat(group.attrs.Name),
+        label: flat(key.attrs.Label),
+        text: flat(key.attrs.Text) || actions.map(name => FLIGHT_ACTIONS[name][1]).join(' / '),
+        actions,
+        // several keys for one action, or each key its own
+        codes: actions.length ? own.map((code, index) => [code, actions[Math.min(index, actions.length - 1)]]) : own.map(code => [code, null])
+      });
     }
-  return codes.size ? new FlightKeys(rows, codes) : null;
+  return lines.some(line => line.actions.length && line.codes.length) ? new FlightKeys(lines, flat(node.attrs.Change_As)) : null;
 }
 
 export class FlightKeys {
-  constructor(rows, codes) {
-    this.rows = rows;
-    this.codes = codes;
-    this.hasPad = [...codes.keys()].some(code => code.startsWith('Pad_'));
+  // `changeAs`: the name players change its keys under in the keyboard settings, or nothing when they may not.
+  constructor(lines, changeAs = '') {
+    this.lines = lines;
+    this.changeAs = changeAs;
+    this.arrange(changeAs ? stored()[changeAs] : null);
+    this.hasPad = lines.some(line => line.codes.some(([code, action]) => action && isPad(code)));
     // the action each button began, so letting LB go first does not leave it held
     this.pressed = new Map();
+  }
+
+  // The layout with the player's own keys and buttons in it, `changes` by the id of an action (see changeable).
+  arrange(changes) {
+    const changeable = new Map([...this.changeable(), ...this.changeable(true)].map(entry => [entry.id, entry]));
+    this.changes = Object.fromEntries(
+      Object.entries(changes || {})
+        .filter(([id, codes]) => changeable.has(id) && Array.isArray(codes))
+        .map(([id, codes]) => [id, codes.filter(code => typeof code === 'string' && code && (changeable.get(id).pad ? PAD_CODES.has(code) : !isPad(code))).slice(0, MAX_KEYS)])
+    );
+    const isChanged = (action, pad) => Object.hasOwn(this.changes, idOf(action, pad));
+    this.codes = new Map();
+    for (const { codes } of this.lines) for (const [code, action] of codes) if (action && !isChanged(action, isPad(code))) this.codes.set(code, action);
+    for (const [id, codes] of Object.entries(this.changes)) for (const code of codes) this.codes.set(code, changeable.get(id).action);
+    this.rows = this.lines
+      .filter(line => line.text)
+      .map(({ group, label, text, actions, codes }) => {
+        const names = codes.map(([code]) => nameOf(code)),
+          pad = codes.some(([code]) => isPad(code)),
+          own = actions.some(action => isChanged(action, pad));
+        return { group, key: own ? actions.map(action => this.namesOf(idOf(action, pad))).join(' / ') : label || names.join(' / '), text, action: actions[0] };
+      });
+  }
+
+  // The actions a player may give other keys, with those the mode gives them, or for `pad` other buttons of a controller.
+  // Each has an id of its own, as an action can have both.
+  changeable(pad = false) {
+    const found = new Map();
+    for (const { actions, codes, text, label } of this.lines) {
+      if (codes.some(([code]) => isPad(code)) !== pad) continue;
+      for (const action of actions) {
+        const known = found.get(action) || { id: idOf(action, pad), action, pad, keys: [], text: actions.length === 1 && text ? text : FLIGHT_ACTIONS[action][1], label: codes.length ? '' : label };
+        known.keys.push(...codes.filter(([, own]) => own === action).map(([code]) => code));
+        found.set(action, known);
+      }
+    }
+    return [...found.values()];
+  }
+
+  keysOf(id) {
+    return this.changes[id] || this.changeable(id.startsWith('Pad_')).find(entry => entry.id === id)?.keys || [];
+  }
+
+  namesOf(id) {
+    return this.keysOf(id).map(nameOf).join(', ') || keyName(null);
   }
 
   // The battle's own key for what this key does here; undefined when the layout has nothing for it.
@@ -118,6 +191,41 @@ export class FlightKeys {
     }
   }
 }
+
+// What players may change in the layouts of these modes: for each name its actions, with the keys the first mode that has
+// them gives them (`keys`) and those the player has now (`now`), first for keys and then for buttons (`pad`). Modes with the
+// same name share their keys.
+export function changeableLayouts(modes) {
+  const found = new Map();
+  for (const { flightKeys } of modes) {
+    if (!flightKeys?.changeAs) continue;
+    if (!found.has(flightKeys.changeAs)) found.set(flightKeys.changeAs, new Map());
+    const actions = found.get(flightKeys.changeAs);
+    for (const entry of [...flightKeys.changeable(), ...flightKeys.changeable(true)]) if (!actions.has(entry.id)) actions.set(entry.id, { ...entry, now: flightKeys.keysOf(entry.id).slice() });
+  }
+  return [...found].map(([changeAs, actions]) => ({ changeAs, actions: [...actions.values()] }));
+}
+
+// Keeps what the player chose for the layouts of one name, by the id of an action, and has them all use it at once.
+export function changeFlightKeys(modes, name, keys) {
+  const layout = changeableLayouts(modes).find(({ changeAs }) => changeAs === name);
+  if (!layout) return;
+  const changes = Object.fromEntries(
+    layout.actions
+      .filter(({ id, keys: own }) => keys[id] && keys[id].join() !== own.join())
+      .map(({ id }) => [id, keys[id].slice()])
+  );
+  const saved = stored();
+  if (Object.keys(changes).length) saved[name] = changes;
+  else delete saved[name];
+  try {
+    if (Object.keys(saved).length) localStorage.setItem(STORE, JSON.stringify(saved));
+    else localStorage.removeItem(STORE);
+  } catch {}
+  for (const { flightKeys } of modes) if (flightKeys?.changeAs === name) flightKeys.arrange(changes);
+}
+
+export const flightKeyName = nameOf;
 
 // The key of an action when the mode has no layout of its own.
 export function standardKeyOf(action) {

@@ -478,6 +478,7 @@
           <li><a href="#fonts">Use your own fonts</a></li>
           <li><a href="#languages">Your texts in other languages</a></li>
           <li><a href="#command-bars">A command bar per faction</a></li>
+          <li><a href="#main-menu">A main menu button of your own</a></li>
           <li><a href="#cockpits">Cockpits for craft</a></li>
           <li><a href="#flight-hud">A HUD of your own</a></li>
           <li><a href="#ground-hud">A HUD of your own on land</a></li>
@@ -747,6 +748,20 @@
             to be in the big command bar texture. A button takes the size of its texture.
           </p>
           <p>Names that end in <code>_g</code> are for the galaxy map and names that end in <code>_t</code> for battles, so most buttons have two parts.</p>
+        </section>
+
+        <section id="main-menu">
+          <h2>A main menu button of your own</h2>
+          <p>
+            Modes with <code>&lt;Direct_Control&gt;</code> are found under Skirmish Battles. With <code>&lt;Main_Menu&gt;</code> they get a
+            button on the main menu instead. All modes that give the same name are behind one button, with a game list of their own for
+            multiplayer:
+          </p>
+          <div data-snippet="main-menu"></div>
+          <p>
+            Each mode needs its script as usual. <code>&lt;Shared_Notes&gt;</code> lets the two keep one record of the player: what a deploy
+            screen or scoreboard saves in one mode, the other can load.
+          </p>
         </section>
 
         <section id="cockpits">

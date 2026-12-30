@@ -12,7 +12,7 @@ globalThis.localStorage = { getItem: key => store.get(key) ?? null, setItem: (ke
 const { AIM, codeOf, PilotWatch } = await import('../public/js/game/pilotwatch.js');
 const { pilotObject } = await import('../public/js/game/pilotscript.js');
 const { isOfferedHero } = await import('../public/js/game/craftoffers.js');
-const { loadNote, saveNote } = await import('../public/js/game/pagenotes.js');
+const { bookOf, loadNote, saveNote } = await import('../public/js/game/pagenotes.js');
 const { ControlRules } = await import('../public/js/game/controlrules.js');
 const { CombatPilots } = await import('../public/js/game/combatpilots.js');
 const { clearMap } = await import('../public/js/game/fleetscript.js');
@@ -135,6 +135,14 @@ saveNote('One', 'Done');
 assert.equal(loadNote('One', 'Done'), undefined);
 for (let index = 0; index < 80; index++) saveNote('Three', 'Note' + index, 1);
 assert.equal(saveNote('Three', 'One more', 1), false, 'there is an end to it');
+// a book two screens of a mode share
+const book = bookOf({ sharedNotes: 'Pilot' }, 'ONE');
+assert.deepEqual([book, bookOf({ sharedNotes: 'Pilot' }, 'TWO'), bookOf({}, 'ONE'), bookOf(undefined, 'ONE')], [book, book, 'ONE', 'ONE']);
+for (let index = 0; index < 600; index++) saveNote(book, 'Note' + index, index);
+assert.deepEqual(
+  [loadNote(book, 'Note599'), saveNote(book, 'One more', 1), saveNote(book, 'Note3', 'new'), loadNote('ONE', 'Note3')],
+  [599, false, true, undefined]
+);
 store.set('swr-page-notes', 'broken');
 assert.equal(loadNote('One', 'Done'), undefined);
 

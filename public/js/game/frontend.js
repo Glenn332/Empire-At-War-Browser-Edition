@@ -1,6 +1,6 @@
 import { db } from '../gamedata.js';
 import { MenuArtwork } from './menuartwork.js';
-import { offeredModes } from './gamemodes.js';
+import { controlModes, mainMenus, offeredModes } from './gamemodes.js';
 import { openCampaignMenu } from './campaignmenu.js';
 import { openMainCampaignMenu, suggestTutorial, tutorialSuggested, markTutorialSuggested } from './storycampaignmenu.js';
 import { TacticalMovies } from './tacticalmovies.js';
@@ -9,6 +9,7 @@ import { loadDialogs } from './dialogs.js';
 import { registerPicture } from '../icons.js';
 import { ownText } from '../ownlabels.js';
 
+const T = (id, fallback) => db.t(id) || fallback;
 const PANEL = { cls: 'front', stretch: true };
 
 // The options column gains a Tweaks button. Empire at War draws the button pads into its panel art
@@ -29,6 +30,48 @@ function optionsColumn(def, frameBackground) {
   const tweaks = { x: back.x, y: back.y - step, w: back.w, h: back.h, skin: back.id };
   const moved = controls.filter(c => c.id !== back.id && c.id !== 'IDC_MENU_PETRO_LOGO' && c.y < back.y);
   return { tweaks, placed: new Map(moved.map(c => [c.id, { ...c, y: c.y - step }])), replaces: null };
+}
+
+// A gap this many times the step of the main menu's column parts it into boxes.
+const BREAK = 1.5;
+// The buttons the modes of mods add to the main menu go under Multiplayer, in the column's own step. Everything above them
+// moves up, so the bottom of the menu stays where the game has it. In a column that is drawn in boxes the box keeps its top
+// and bottom, and its buttons share that height evenly.
+export function mainColumn(def, count) {
+  const controls = def?.controls || [],
+    like = controls.find(c => c.id === 'IDC_MAIN_MENU_MULTIPLAYER');
+  if (!like || !count) return null;
+  const column = controls
+      .filter(c => /PUSHBUTTON/.test(c.kind) && c.x === like.x && c.id !== 'IDC_MAIN_MENU_PLAY_DEMO')
+      .sort((a, b) => a.y - b.y),
+    gaps = column
+      .slice(1)
+      .map((c, i) => c.y - column[i].y)
+      .filter(gap => gap > 0),
+    step = gaps.length ? Math.min(...gaps) : 36,
+    button = { x: like.x, w: like.w, h: like.h || 22, skin: like.id },
+    isParted = i => column[i].y - column[i - 1].y >= step * BREAK,
+    at = column.indexOf(like);
+  let first = at,
+    last = at;
+  while (first > 0 && !isParted(first)) first--;
+  while (last < column.length - 1 && !isParted(last + 1)) last++;
+  const box = column.slice(first, last + 1),
+    even = (box.at(-1).y - box[0].y) / (box.length - 1 + count);
+  if (box.length < column.length && even >= button.h) {
+    const y = i => Math.round(box[0].y + even * i),
+      own = at - first;
+    return {
+      buttons: Array.from({ length: count }, (_, i) => ({ ...button, y: y(own + 1 + i) })),
+      placed: new Map(box.map((c, i) => [c.id, { ...c, y: y(i > own ? i + count : i) }]))
+    };
+  }
+  return {
+    buttons: Array.from({ length: count }, (_, i) => ({ ...button, y: like.y - (count - 1 - i) * step })),
+    placed: new Map(
+      controls.filter(c => c.id !== 'IDC_MENU_PETRO_LOGO' && c.x >= 0 && c.y <= like.y).map(c => [c.id, { ...c, y: c.y - count * step }])
+    )
+  };
 }
 
 export class FrontEnd {
@@ -103,8 +146,25 @@ export class FrontEnd {
   }
 
   async main() {
-    const dlg = await this.screen('IDD_MAIN_MENU_DIALOG', ['IDC_MAIN_MENU_PLAY_DEMO']);
+    const names = await mainMenus().catch(() => []),
+      column = names.length ? mainColumn((await loadDialogs())?.dialogs.get('IDD_MAIN_MENU_DIALOG'), names.length) : null,
+      idOf = i => 'IDC_MAIN_MENU_MODES_' + i;
+    const dlg = await this.screen(
+      'IDD_MAIN_MENU_DIALOG',
+      ['IDC_MAIN_MENU_PLAY_DEMO'],
+      column
+        ? {
+            extra: column.buttons.map((button, i) => ({ kind: 'PUSHBUTTON', text: '', ...button, id: idOf(i), style: '' })),
+            adjust: c => column.placed.get(c.id) || null
+          }
+        : {}
+    );
     if (!dlg) return false;
+    if (column)
+      names.forEach((name, i) => {
+        dlg.setText(idOf(i), name);
+        dlg.on(idOf(i), () => this.modeMenu(name));
+      });
     dlg.on('IDC_MAIN_MENU_TUTORIAL', () => this.campaign(dlg, true));
     dlg.on('IDC_MAIN_MENU_MULTIPLAYER', () => this.multiplayer());
     dlg.on('IDC_MAIN_MENU_SINGLE_PLAYER_GAMES', () => this.single());
@@ -112,6 +172,36 @@ export class FrontEnd {
     dlg.on('IDC_OPTIONS', () => this.options());
     dlg.on('IDC_MAIN_MENU_EXIT2', () => this.leave());
     return true;
+  }
+
+  // The screen behind a button the modes of a mod add to the main menu (Main_Menu in their XML): one button for each of
+  // them, and Multiplayer. It is the game's own Single Player screen without the campaigns.
+  async modeMenu(menu) {
+    const modes = await controlModes(menu),
+      entries = [
+        ...modes.map(mode => ({
+          label: mode.menuLabel || mode.name,
+          open: cancel => this.skirmish(cancel, { menu, first: mode.id, atOnce: mode.startsAtOnce })
+        })),
+        { label: T('TEXT_BUTTON_MULTIPLAYER', 'Multiplayer'), open: () => (this.openLobbies('internet', menu), true) }
+      ];
+    const dlg = await this.screen('IDD_SINGLE_PLAYER_GAMES_MENU_DIALOG', [
+      'IDC_HINT_LIST',
+      'IDC_DEBUG_LOAD_SKIRMISH_MAP_BUTTON',
+      'IDC_NEW_CAMPAIGN_BUTTON',
+      'IDC_CUSTOM_CAMPAIGN_BUTTON'
+    ]);
+    if (!dlg) return;
+    const show = on => {
+      dlg.veil.style.display = on ? '' : 'none';
+      if (this.overlay) this.overlay.style.display = on ? '' : 'none';
+    };
+    const [first, ...rest] = entries;
+    dlg.setText('IDC_STATIC_OPTIONS', menu);
+    dlg.setText('IDC_SKIRMISH_GAMES_BUTTON', first.label);
+    dlg.on('IDC_SKIRMISH_GAMES_BUTTON', () => this.runMode(first, show));
+    dlg.on('IDC_BACK_BUTTON_MAIN', () => this.menus.pop());
+    rest.forEach((entry, i) => this.extraEntry(dlg, entry, i, rest.length, show));
   }
 
   // Extra single player modes this edition adds below Skirmish Battles: Instant Battle and the game modes with

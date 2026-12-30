@@ -86,6 +86,14 @@ export function listingContent(content, { listLocal = false } = {}) {
   return out;
 }
 
+// Whether a game is listed behind the button `menu` of the main menu, or in the ordinary list with ''. `modes` are the modes
+// fought as one of the units. A game whose listing does not name its mode is in the ordinary list, and behind a button if it
+// may be one of its modes.
+export function listedBehind(g, menu, modes) {
+  const mode = modes.find(({ id }) => id === g.rules);
+  return mode ? (mode.mainMenu || '') === menu : !menu || (!g.rules && g.mode === 'planetary');
+}
+
 // what the list shows for a game, from its listing (version, mod = data fingerprint, content)
 export function describeListing(g, ours = {}) {
   const c = g?.content;

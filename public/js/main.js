@@ -3750,8 +3750,9 @@ async function boot() {
     };
   }
   $('loading').classList.add('hidden');
-  const lobby = cancel =>
+  const lobby = (cancel, of = {}) =>
     openLobby({
+      ...of,
       maps: [...maps, ...dynamicMaps()],
       landMaps,
       customMaps,
@@ -3790,10 +3791,10 @@ async function boot() {
         launch(setup);
       }
     });
-  const multiplayer = async kind => {
+  const multiplayer = async (kind, menu = '') => {
     leaveFor('multiplayer');
     hideSplash();
-    history.replaceState(null, '', location.pathname + '?multiplayer' + (kind === 'lan' ? '=lan' : ''));
+    history.replaceState(null, '', location.pathname + '?multiplayer' + (kind === 'lan' ? '=lan' : '') + (menu ? '&menu=' + encodeURIComponent(menu) : ''));
     const ok = await openMultiplayer({
       maps,
       landMaps,
@@ -3805,6 +3806,7 @@ async function boot() {
       relaunch,
       quit: () => leaveFor('multiplayer'),
       kind,
+      menu,
       back: () => leaveTo(location.pathname)
     }).catch(e => {
       console.warn('multiplayer', e);
@@ -3987,6 +3989,7 @@ async function boot() {
       quit: () => leaveFor('multiplayer'),
       join: params.get('join'),
       kind: params.get('multiplayer') === 'lan' ? 'lan' : 'internet',
+      menu: params.get('menu') || '',
       back: () => leaveTo(location.pathname)
     }).catch(e => {
       console.warn('multiplayer', e);
@@ -4060,7 +4063,7 @@ async function startFrontEnd(mapFile, { lobby, instant, ownMode, multiplayer, lo
   // Module-level handler so a pending pointerdown listener never retains a finished Game via closure.
   addEventListener('pointerdown', unlockAudioOnce, { capture: true, once: true });
   const front = (game.front = new FrontEnd(game, {
-    skirmish: cancel => lobby(cancel),
+    skirmish: (cancel, of) => lobby(cancel, of),
     instant: cancel => instant(cancel),
     ownMode: (mode, cancel) => ownMode(mode, cancel),
     multiplayer,

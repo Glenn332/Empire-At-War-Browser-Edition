@@ -134,6 +134,7 @@ export const TAGS = [
       ['<Own_Menu>', 'Gives the mode an entry of its own under Single Player, with an empty battle. See below.'],
       ['<Edits_Battle>', '`Yes` lets the script place, move and change units and props. It adds the objects `Teams`, `Battlefield`, `Object_Types` and `Object_Values`.'],
       ['<Direct_Control>', '`Yes` makes a battle players fight as one of the units, like Battlefront. The mode gets an entry among the battle types, and the script gets `Reinforcements`, `Orders`, `Control`, `Hangars`, `Boarding` and `Deploy`.'],
+      ['<Main_Menu Label At_Once>', 'With `<Direct_Control>`: a name. The main menu then has a button of this name, and the modes with the same name are found behind it, with a Multiplayer entry of their own, in place of the battle types of Skirmish Battles. `Label="..."` is what the button of this mode says there; `<Text>` when left out. `At_Once="Yes"` starts the battle from that button without the setup screen, for training and the like: on the first map the mode may use, with the first two factions and the settings the player last chose.'],
       ['<Force_Limits>', 'With `<Direct_Control>`: how many units a side may have. See below.'],
       ['<Smallest_Map>', 'With `<Direct_Control>`: the shortest side a space map needs, such as `12000`. Smaller maps are not offered for the mode.'],
       ['<Largest_Map>', 'With `<Direct_Control>`: the longest side a space map may have, such as `20200`. Larger maps are not offered for the mode.'],
@@ -146,6 +147,7 @@ export const TAGS = [
       ['<Ground_HUD>', 'With `<Direct_Control>` on land: the script that draws your own HUD while a player fights on foot or in a vehicle, from `Data/Scripts` and without `.lua`: `Ground_HUD/My_HUD`. See A HUD of your own on land.'],
       ['<Deploy_Screen>', 'With `<Direct_Control>` in space: the script that draws your own screen where a player chooses a craft, from `Data/Scripts` and without `.lua`: `Deploy_Screen/My_Hangar`. See A deploy screen of your own.'],
       ['<Score_Screen Countdown="20" Vary="Target">', 'With `<Direct_Control>` in space: the script that draws your own scoreboard and the choice of the next map, from `Data/Scripts` and without `.lua`: `Score_Screen/My_Scores`. `Countdown` is how many seconds players have to choose, 20 when left out. `Vary` names a number setting of your mode that each map on offer gets another value of, from 1 up. See A scoreboard of your own.'],
+      ['<Shared_Notes>', 'A name. What the deploy screen and the scoreboard keep with `Save` then goes into one book of this name, up to 600 notes, for every mode that names it: a record of all battles a player flew, for example. Without it each script has 60 of its own.'],
       ['<Battle_Effects>', 'With `<Direct_Control>` in space: explosions, shots, engine glow and other effects of your own. See Effects and music of your own.'],
       ['<Battle_Music>', 'With `<Direct_Control>` in space: the script that chooses the music, from `Data/Scripts` and without `.lua`: `Battle_Music/My_Music`. See Effects and music of your own.'],
       ['<Stand_In_Sounds>', 'With `<Direct_Control>` in space: sounds for events that the game or a mod beside yours does not have.'],
@@ -437,6 +439,10 @@ export const TAGS = [
     name: 'Flight_Keys',
     intro: 'In a mode with `<Direct_Control>` in space: the keys and controller buttons for flying a craft, in the groups the list of controls shows. See Keys of your own.',
     rows: [
+      [
+        'Change_As="My Mod"',
+        'On `<Flight_Keys>`: players can then give its actions other keys, on a page of this name in the keyboard settings. Buttons of a controller (`Pad_`) stay as they are. Modes with the same name share what a player chose.'
+      ],
       ['<Group Name="...">', 'A column of the list of controls.'],
       ['<Key Code="..." Action="...">', 'What a key or button does. Several codes with one action all do it; with as many actions each code gets its own. Leave `Code` out for a line that only tells players something, such as what the mouse does.'],
       ['Label', 'What the list shows as the key. Without it the names of the keys.'],
@@ -923,7 +929,10 @@ export const OBJECTS = [
       ['Launch()', 'Asks for what is chosen. Nothing happens when the player cannot have it now.'],
       ['Tell(name, value)', 'Sends something the player chose here to your battle script, which hears it in `On_Deploy_Choice`.'],
       ['Get_Icon(type)', 'The picture of the button of a type, for `Pen.Draw_Icon`, or nil.'],
-      ['Save(name, value)', 'Keeps a number or a short text on this computer, for your screen alone, such as the lessons a player finished. Up to 60 of them; without a value it is thrown away.'],
+      [
+        'Save(name, value)',
+        'Keeps a number or a short text on this computer, for your screen alone or, with `<Shared_Notes>`, for the scoreboard too, such as the lessons a player finished. Without a value it is thrown away.'
+      ],
       ['Load(name)', 'What `Save` kept, or nil.'],
       ['Quit()', 'Leaves the battle for the main menu.'],
       ['Open_Settings()', 'Opens the settings of Battlefront. Leave it out if your screen should have no way to them.'],
@@ -958,7 +967,12 @@ export const OBJECTS = [
       ['Swap_Sides()', 'Turns changing sides on or off. Only for the host of a multiplayer battle, where it begins switched on.'],
       ['Launch()', 'Starts the next battle now. Only alone or as the host.'],
       ['Play_Again()', 'Starts the same battle again. Only alone.'],
-      ['Leave()', 'Goes to the main menu, or back to Galactic Conquest.']
+      ['Leave()', 'Goes to the main menu, or back to Galactic Conquest.'],
+      [
+        'Save(name, value)',
+        'Keeps a number or a short text on this computer. Without a value it is thrown away. With `<Shared_Notes>` the deploy screen reads it too.'
+      ],
+      ['Load(name)', 'What `Save` kept, or nil.']
     ],
     fields: {
       title: 'What each of the pilots tells',
@@ -1933,9 +1947,30 @@ export const SNIPPETS = {
 	</Cockpit>
 </Cockpits>`
   },
+  'main-menu': {
+    title: 'Data/XML/Modes/My_Modes.xml',
+    code: `<Game_Modes>
+	<Game_Mode Name="My_Battle">
+		<Text>Battle over Tatooine</Text>
+		<Lua_Script>Modes/My_Battle</Lua_Script>
+		<Battles>Space</Battles>
+		<Direct_Control>Yes</Direct_Control>
+		<Main_Menu Label="Battle">My Mod</Main_Menu>
+		<Shared_Notes>My_Record</Shared_Notes>
+	</Game_Mode>
+	<Game_Mode Name="My_Training">
+		<Text>Flight training</Text>
+		<Lua_Script>Modes/My_Training</Lua_Script>
+		<Battles>Space</Battles>
+		<Direct_Control>Yes</Direct_Control>
+		<Main_Menu Label="Training" At_Once="Yes">My Mod</Main_Menu>
+		<Shared_Notes>My_Record</Shared_Notes>
+	</Game_Mode>
+</Game_Modes>`
+  },
   'flight-keys': {
     title: 'In Data/XML/Modes/My_Mode.xml',
-    code: `<Flight_Keys>
+    code: `<Flight_Keys Change_As="My Mod">
 	<Group Name="Keyboard">
 		<Key Label="Mouse" Text="Pitch and yaw" />
 		<Key Code="KeyW KeyS" Action="Throttle_Up Throttle_Down" Text="Throttle" />
@@ -2287,8 +2322,8 @@ function Draw_Panel()
 		{ Type = "Text", Text = "Wave " .. wave },
 		{ Type = "Row",
 			{ Type = "Button", Text = "Next wave", On_Click = Next_Wave },
-			{ Type = "Button", Text = "Close", On_Click = Close_Panel },
-		},
+			{ Type = "Button", Text = "Close", On_Click = Close_Panel }
+		}
 	})
 end
 

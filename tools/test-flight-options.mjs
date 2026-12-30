@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import * as THREE from '../public/vendor/three/build/three.module.js';
 import { AlternateBudget, AlternateFire } from '../public/js/game/alternatefire.js';
 import { ControlRules, RULES } from '../public/js/game/controlrules.js';
-import { FlightKeys, readFlightKeys } from '../public/js/game/flightkeys.js';
+import { FlightKeys, changeableLayouts, changeFlightKeys, padCode, readFlightKeys } from '../public/js/game/flightkeys.js';
 import { GunHeat } from '../public/js/game/gunheat.js';
 import { RepairShips } from '../public/js/game/repairships.js';
 import { UnitPoses } from '../public/js/game/unitposes.js';
@@ -167,6 +167,47 @@ buttons({ 0: true });
 buttons({ 4: false });
 buttons({ 0: false });
 assert.deepEqual(calls, ['+Level', '-Level'], 'a button ends what it began, though LB went first');
+
+// ---- keys a player may change ----
+const saved = new Map();
+globalThis.localStorage = { getItem: key => saved.get(key) ?? null, setItem: (key, value) => void saved.set(key, value), removeItem: key => void saved.delete(key) };
+const layoutXml = name => `<R><Flight_Keys ${name}><Group Name="All"><Key Label="Mouse" Text="Aim" /><Key Code="KeyW KeyS" Action="Throttle_Up Throttle_Down" /><Key Code="ShiftLeft ShiftRight" Action="Boost" Label="Shift" /><Key Action="Second_Weapon" Label="Right click" /><Key Code="Pad_A" Action="Boost" /></Group></Flight_Keys></R>`,
+  read = name => ({ flightKeys: readFlightKeys(parseXML(layoutXml(name)).child('R').child('Flight_Keys')) }),
+  modes = [read('Change_As="Mine"'), read('Change_As="Mine"'), read('')],
+  [first, second, fixed] = modes.map(mode => mode.flightKeys);
+assert.deepEqual(changeableLayouts(modes).map(layout => layout.changeAs), ['Mine'], 'one page for each name, none for a layout without one');
+const more = { flightKeys: readFlightKeys(parseXML('<R><Flight_Keys Change_As="Mine"><Group Name="All"><Key Code="KeyY" Action="Chat" /></Group></Flight_Keys></R>').child('R').child('Flight_Keys')) };
+assert.deepEqual(changeableLayouts([...modes, more])[0].actions.map(({ action, keys }) => action + ':' + keys), ['Throttle_Up:KeyW', 'Throttle_Down:KeyS', 'Boost:ShiftLeft,ShiftRight', 'Second_Weapon:', 'Boost:Pad_A', 'Chat:KeyY'], 'with what any of its modes has');
+assert.deepEqual(first.changeable().map(({ action }) => action), ['Throttle_Up', 'Throttle_Down', 'Boost', 'Second_Weapon']);
+const before = first.rows.map(row => row.key);
+changeFlightKeys(modes, 'Mine', { Throttle_Up: ['KeyW'], Boost: ['KeyB'], Second_Weapon: ['KeyV'] });
+for (const layout of [first, second, read('Change_As="Mine"').flightKeys]) {
+  assert.deepEqual([layout.of('KeyB'), layout.of('ShiftLeft'), layout.of('KeyV'), layout.of('KeyW'), layout.of('Pad_A')], ['ShiftLeft', undefined, 'Second_Weapon', 'KeyW', 'ShiftLeft']);
+  assert.deepEqual(layout.rows.slice(1).map(row => row.key), [before[1], 'B', 'V', 'A'], 'the list of controls says the new keys');
+}
+assert.deepEqual([fixed.of('KeyB'), fixed.of('ShiftLeft')], [undefined, 'ShiftLeft'], 'a layout without a name stays');
+assert.deepEqual(JSON.parse(saved.get('swr-flight-keys')), { Mine: { Boost: ['KeyB'], Second_Weapon: ['KeyV'] } }, 'only what differs is kept');
+changeFlightKeys(modes, 'Mine', { Boost: [] });
+assert.equal(first.of('ShiftLeft'), undefined, 'an action can be left without a key');
+changeFlightKeys(modes, 'Mine', {});
+assert.deepEqual([first.of('ShiftLeft'), first.rows.map(row => row.key), saved.size], ['ShiftLeft', before, 0], 'and back as the mode has it');
+// ---- and buttons of a controller ----
+changeFlightKeys(modes, 'Mine', { Pad_Boost: ['Pad_LB_X'], Boost: ['KeyB'] });
+for (const layout of [first, read('Change_As="Mine"').flightKeys]) {
+  assert.deepEqual([layout.of('Pad_A'), layout.of('Pad_LB_X'), layout.of('KeyB'), layout.of('ShiftLeft')], [undefined, 'ShiftLeft', 'ShiftLeft', undefined], 'an action keeps its keys and its buttons apart');
+  assert.equal(layout.rows.at(-1).key, 'LB + X', 'the list of controls says the new button');
+}
+changeFlightKeys(modes, 'Mine', { Pad_Boost: [] });
+assert.ok(first.hasPad && first.of('Pad_A') === undefined, 'a layout with no button left does not go back to the buttons of the game');
+saved.set('swr-flight-keys', '{"Mine":{"Pad_Boost":["Pad_Nothing","KeyJ","Pad_B"]}}');
+assert.deepEqual(read('Change_As="Mine"').flightKeys.changes, { Pad_Boost: ['Pad_B'] });
+changeFlightKeys(modes, 'Mine', {});
+const down = (...indices) => Array.from({ length: 16 }, (_, index) => indices.includes(index));
+assert.deepEqual([padCode(down(), down()), padCode(down(2), down()), padCode(down(2), down(2)), padCode(down(4), down()), padCode(down(4, 2), down(4)), padCode(down(), down(2))], [null, 'Pad_X', null, 'Pad_LB', 'Pad_LB_X', null]);
+
+saved.set('swr-flight-keys', '{"Mine":{"Boost":[5,"Pad_B","KeyJ"],"Dance":["KeyD"],"Throttle_Up":7}}');
+const odd = read('Change_As="Mine"').flightKeys;
+assert.deepEqual([odd.of('KeyJ'), odd.of('Pad_B'), odd.of('KeyD'), odd.of('KeyW')], ['ShiftLeft', undefined, undefined, 'KeyW'], 'what makes no sense in the store is left out');
 
 // ---- a ship that never moves is drawn where it is, also for a player who joins later ----
 const poses = new UnitPoses(),

@@ -1,5 +1,6 @@
 import { ticketPosition } from './battlefronttickets.js';
-import { modeTweakPages, pausePage, settingValue, storeSetting } from './gamemodes.js';
+import { changeableLayouts, changeFlightKeys, flightKeyName } from './flightkeys.js';
+import { modeTweakPages, offeredModes, pausePage, settingValue, storeSetting } from './gamemodes.js';
 import { expansion } from '../edition.js';
 import { languageChoices, chooseLanguage, LANGUAGE_TIP } from '../languagechoice.js';
 import { activeLanguage } from '../language.js';
@@ -661,7 +662,8 @@ export class Menus {
   }
 
   // A mouse action (a camera drag) takes a mouse button with any modifier keys held; the other actions take keys.
-  listenKeys(command, current, mouse = false) {
+  // `single`: one key by itself, as a mode's flight keys are (flightkeys.js).
+  listenKeys(command, current, mouse = false, single = false) {
     return new Promise(async done => {
       const LEFT = 'IDC_DIALOG_BOX_BUTTON_LEFT',
         ADD = 'IDC_DIALOG_BOX_BUTTON_SWR_ADD',
@@ -682,7 +684,7 @@ export class Menus {
       const combo = () => (codes.length ? comboFrom(mods, codes) : null);
       const paint = () => {
         const c = combo();
-        dlg.setText('IDC_USER_TEXT_STRING_2', c ? keyName(c) : '...');
+        dlg.setText('IDC_USER_TEXT_STRING_2', c ? (single ? flightKeyName(c) : keyName(c)) : '...');
         dlg.enable(LEFT, !!c);
         dlg.enable(ADD, !!c && current.length > 0 && current.length < MAX_KEYS && !current.some(k => sameCombo(k, c)));
       };
@@ -714,7 +716,8 @@ export class Menus {
           codes = [];
         }
         held.add(e.code);
-        if (m) {
+        if (single) codes = [e.code];
+        else if (m) {
           if (!mods.includes(m)) mods.push(m);
         } else if (!mouse && !codes.includes(e.code) && codes.length < 4) codes.push(e.code);
         paint();
@@ -753,9 +756,14 @@ export class Menus {
       dlg.setText('IDC_CAPTION', command);
       dlg.setText(
         'IDC_USER_TEXT_STRING_1',
-        () => mouse ? ownText('Hold any modifiers and press a mouse button.') : ownText('Hold the keys for this command together.')
+        () =>
+          mouse
+            ? ownText('Hold any modifiers and press a mouse button.')
+            : single
+              ? ownText('Press the key for this command.')
+              : ownText('Hold the keys for this command together.')
       );
-      dlg.setText('IDC_USER_TEXT_STRING_3', () => ownText('Now: ') + keyNames(current));
+      dlg.setText('IDC_USER_TEXT_STRING_3', () => ownText('Now: ') + (single && current.length ? current.map(flightKeyName).join(', ') : keyNames(current)));
       dlg.setText(LEFT, () => ownText('Set'));
       dlg.setText(ADD, () => ownText('Add'));
       dlg.setText(UNSET, () => ownText('Unset'));
@@ -792,8 +800,34 @@ export class Menus {
       'IDC_KEYBOARD_OPTIONS_5',
       'IDC_KEYBOARD_OPTIONS_SWR'
     ];
-    const own = page === 5,
-      rows = ACTIONS.filter(a => a.page === page);
+    // behind the game's own pages: one for each layout of a mod's modes that players may change (flightkeys.js)
+    const modes = await offeredModes(),
+      layouts = changeableLayouts(modes),
+      layout = layouts[page - PAGES.length];
+    layouts.forEach((_, index) => {
+      PAGES.push(PAGES[5]);
+      TABS.push('IDC_KEYBOARD_OPTIONS_SWR_FLIGHT_' + index);
+    });
+    const flightRows = layouts.flatMap((layout, index) =>
+      layout.actions.map(({ action, text, label, keys, now }, place, all) => {
+        const half = Math.ceil(all.length / 2);
+        return {
+          id: `FLIGHT ${layout.changeAs} ${action}`,
+          changes: action,
+          page: 6 + index,
+          extra: { col: place < half ? 0 : 1, row: place % half },
+          label: text,
+          unset: label,
+          keys,
+          now
+        };
+      })
+    );
+    for (const { id, now } of flightRows) work[id] ||= now;
+    const own = page >= 5,
+      rows = (layout ? flightRows : ACTIONS).filter(a => a.page === page),
+      nameOf = a => (layout ? a.label : actionName(a.id)),
+      namesOf = a => (layout ? work[a.id].map(flightKeyName).join(', ') || a.unset || keyNames([]) : keyNames(work[a.id]));
     const editOf = a => a.edit || 'IDC_EDIT_SWR_' + a.id;
     const placed = rows.filter(a => a.extra);
     const grid = keyboardGrid((await loadDialogs())?.dialogs.get(PAGES[page]));
@@ -813,6 +847,23 @@ export class Menus {
         w: 93,
         h: 18
       },
+      // (one tab for all of them, as there is room for one beside the title; a button below turns to the next)
+      ...(layouts.length
+        ? [
+            {
+              kind: 'CONTROL',
+              text: '',
+              id: TABS[layout ? page : 6],
+              skin: TABS[0],
+              cls: 'Button',
+              style: 'BS_AUTORADIOBUTTON | BS_PUSHLIKE',
+              x: 142,
+              y: 24,
+              w: 93,
+              h: 18
+            }
+          ]
+        : []),
       ...placed.flatMap(a => [
           { kind: 'LTEXT', text: a.label, id: 'IDC_STATIC_SWR_' + a.id, x: grid.labelX[a.extra.col], y: rowY(a), w: 235, h: 23, style: '' },
           {
@@ -820,9 +871,10 @@ export class Menus {
             text: '',
             id: editOf(a),
             x: grid.editX[a.extra.col],
-            y: rowY(a) - 5,
+            // (a page of many rows has its boxes level with their labels, and tall enough for the name of a key)
+            y: layout ? rowY(a) + 1 : rowY(a) - 5,
             w: 108,
-            h: 15,
+            h: layout ? Math.min(19, rowStep - 3) : 15,
             style: 'ES_CENTER | ES_AUTOHSCROLL'
           }
         ])
@@ -830,6 +882,17 @@ export class Menus {
     const dlg = swap ? await this.swap(PAGES[page], { extra }) : await this.push(PAGES[page], { extra });
     if (!dlg) return;
     dlg.setText(TABS[5], () => ownText('Other'));
+    if (layouts.length) dlg.setText(TABS[layout ? page : 6], () => ownText((layout || layouts[0]).changeAs));
+    if (layout && layouts.length > 1) {
+      const next = layouts[(page - 5) % layouts.length],
+        [left, right] = ['IDC_OK', 'IDC_RESTORE_DEFAULTS'].map(id => dlg.el.querySelector(`[data-id="${id}"]`));
+      if (left && right) {
+        const between = (Math.min(left.offsetLeft, right.offsetLeft) + left.offsetWidth + right.offsetLeft - right.offsetWidth) / 2;
+        this.extra(dlg, 'IDC_RESTORE_DEFAULTS', ownText(next.changeAs), between, null, right.offsetWidth, () =>
+          this.keyboard(6 + layouts.indexOf(next), work, true)
+        );
+      }
+    }
     for (const a of rows) if (a.extra) dlg.setText('IDC_STATIC_SWR_' + a.id, () => ownText(a.label));
     const fit = inp => {
       inp.style.fontSize = '';
@@ -840,7 +903,7 @@ export class Menus {
       for (const a of rows) {
         const inp = dlg.edit(editOf(a));
         if (inp) {
-          inp.value = keyNames(work[a.id]);
+          inp.value = namesOf(a);
           inp.title = inp.value;
           fit(inp);
         }
@@ -853,7 +916,8 @@ export class Menus {
     };
     const mine = new Set(rows.map(editOf));
     if (own) {
-      dlg.setText('IDC_STATIC_MEDIUM', () => ownText('Game Controls'));
+      // (the tab beside it has the name of the layout)
+      dlg.setText('IDC_STATIC_MEDIUM', () => (layout ? ownText('Flight Keys') : ownText('Game Controls')));
       for (const e of dlg.el.querySelectorAll('.dlg-txt[data-id="IDC_STATIC"], .dlg-edit')) if (!mine.has(e.dataset.id)) e.hidden = true;
     }
     for (const c of dlg.def.controls) {
@@ -872,7 +936,7 @@ export class Menus {
       inp.style.caretColor = 'transparent';
       inp.style.cursor = 'pointer';
       const listen = async () => {
-        const r = await this.listenKeys(actionName(a.id), work[a.id], isMouseAction(a.id));
+        const r = await this.listenKeys(nameOf(a), work[a.id], isMouseAction(a.id), !!layout);
         if (!r) return;
         if (!r.combo) {
           work[a.id] = [];
@@ -882,21 +946,21 @@ export class Menus {
         const k = r.combo;
         if (!r.add && work[a.id].length === 1 && sameCombo(work[a.id][0], k)) return;
         const own = id => id.startsWith('SHOOTER_');
-        const from = ACTIONS.find(o => o !== a && own(o.id) === own(a.id) && work[o.id].some(x => sameCombo(x, k)));
+        const from = (layout ? rows : ACTIONS).find(o => o !== a && own(o.id) === own(a.id) && work[o.id].some(x => sameCombo(x, k)));
         if (!from) {
           set(a, k, null, r.add);
           return;
         }
-        const name = keyName(k);
+        const name = layout ? flightKeyName(k) : keyName(k);
         this.ask(
           T('TEXT_KEYBOARD_OPTIONS', 'Keyboard'),
           [
             T('TEXT_KEYBIND_WARNING_0', '##0 is already assigned to the game command ##1.')
               .replace(/##0/g, name)
-              .replace(/##1/g, actionName(from.id)),
+              .replace(/##1/g, nameOf(from)),
             T('TEXT_KEYBIND_WARNING_1', 'Do you want to re-assign ##0 to game command ##2?')
               .replace(/##0/g, name)
-              .replace(/##2/g, actionName(a.id))
+              .replace(/##2/g, nameOf(a))
           ],
           () => set(a, k, from, r.add)
         );
@@ -914,10 +978,16 @@ export class Menus {
     dlg.on('IDC_OK', () => this.pop());
     dlg.on('IDC_APPLY', () => {
       setBindings(work);
+      for (const { changeAs } of layouts)
+        changeFlightKeys(
+          modes,
+          changeAs,
+          Object.fromEntries(flightRows.filter(a => a.id.startsWith(`FLIGHT ${changeAs} `)).map(a => [a.changes, work[a.id]]))
+        );
       this.pop();
     });
     dlg.on('IDC_RESTORE_DEFAULTS', () => {
-      Object.assign(work, defaultBindings());
+      Object.assign(work, defaultBindings(), Object.fromEntries(flightRows.map(a => [a.id, a.keys.slice()])));
       show();
     });
   }
