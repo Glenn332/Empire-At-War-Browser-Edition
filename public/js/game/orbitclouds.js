@@ -224,7 +224,10 @@ export class CloudDeck {
         lost = Number.isFinite(reach) ? 1 - CLOUD.lost * smooth(reach, reach * CLOUD.deep, depth) : 1,
         seen = b.alpha * rim * top * by * lost * amount;
       if (seen < 0.5 / LEVELS || depth < near) continue;
-      const pull = depth > keep ? keep / depth : 1;
+      // (the whole card within the camera's reach: one that faces the eye from off to the side has corners farther on
+      // than its middle)
+      const past = cloudHeight == null ? 0 : (size * Math.SQRT1_2 * Math.sqrt(Math.max(0, x * x + y * y + z * z - depth * depth))) / Math.hypot(x, y, z),
+        pull = depth + past > keep ? keep / (depth + past) : 1;
       b.wx = x * pull;
       b.wy = y * pull;
       b.wz = z * pull;

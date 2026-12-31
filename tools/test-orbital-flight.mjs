@@ -99,6 +99,19 @@ for (let i = 1; i < 50; i++) {
     checked++;
   }
   assert.ok(checked > 10);
+  // Looking down with the camera's reach drawn in: every corner of every bank stays within it, or it is cut straight across.
+  const far = 900;
+  camera.position.set(0, 0, 700);
+  camera.rotation.set(0.2, 0, 0.6);
+  camera.updateMatrixWorld();
+  deck.draw(scene, camera, 1, 50, 1, [1, 1, 1], far, Infinity, 0);
+  const inverse = camera.matrixWorld.clone().invert();
+  const points = deck.mesh.geometry.attributes.position.array;
+  assert.ok(deck.order.some(bank => bank.depth > far));
+  for (let i = 0; i < deck.order.length * 4; i++) {
+    const corner = new THREE.Vector3().fromArray(points, i * 3).applyMatrix4(inverse);
+    assert.ok(-corner.z <= far * 0.9 + 0.01);
+  }
   deck.dispose();
 }
 
