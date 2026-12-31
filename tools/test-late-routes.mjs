@@ -1,5 +1,6 @@
 // A route is worked out on another thread and comes some frames after it was asked for. Ships fly on until then and go over
-// to it smoothly: they never turn faster than they can, and never turn back to a point they have passed.
+// to it smoothly: they never turn faster than they can, and never turn back to a point they have passed. The same holds
+// when a ship goes on with a route on which it was held up.
 import assert from 'node:assert/strict';
 import { db } from '../public/js/gamedata.js';
 import { Pathfinder } from '../public/js/game/pathfind.js';
@@ -119,6 +120,46 @@ for (const [name, kind] of Object.entries(SHIPS))
       const fastest = await redirect(kind, late, course);
       assert.ok(fastest < 2, `${name}, sent elsewhere, answers ${late} frames late, course ${course}: flew ${fastest.toFixed(1)} times as fast as it can`);
     }
+
+// A ship on an attack-move stops for each enemy it meets and goes on when that one is gone. It drifts on while it brakes, so
+// it can be past the next points of its route by then, beside a bend, or just before or past the end. Returns the sharpest
+// turn in one frame, how often it flew backwards, and how far from its goal it ended.
+async function interrupted(kind, late, course, distance, every) {
+  const { speed, turnRate } = kind,
+    { world, planner, clock, deliver, ship } = await shipUnderWay(kind, late, 0),
+    order = { kind: 'attackmove', x: distance * Math.cos(course), y: distance * Math.sin(course) };
+  ship.order = order;
+  ship.speed = 0;
+  planner.searchMs = Infinity;
+  let sharpest = 0,
+    backwards = 0;
+  for (; clock.frame < 9000 && ship.order === order; clock.frame++) {
+    world.time += FRAME;
+    deliver();
+    planner.sync();
+    const before = { x: ship.x, y: ship.y, heading: ship.heading },
+      fighting = clock.frame % every > every * 0.7;
+    world.flyShip(ship, FRAME, fighting ? null : order, 12, null, false, 0);
+    sharpest = Math.max(sharpest, Math.abs(between(before.heading, ship.heading)) / (turnRate * FRAME));
+    if ((ship.x - before.x) * Math.cos(before.heading) + (ship.y - before.y) * Math.sin(before.heading) < -1e-6) backwards++;
+  }
+  return { sharpest, backwards, arrived: ship.order !== order, missed: Math.hypot(ship.x - order.x, ship.y - order.y) };
+}
+
+for (const [name, kind] of Object.entries(SHIPS))
+  for (const late of [1, 12])
+    for (const every of [97, 160, 230])
+      for (const distance of [250, 1200, 3000])
+        for (let course = 0; course < 4; course++) {
+          const { sharpest, backwards, arrived, missed } = await interrupted(kind, late, course, distance, every),
+            what = `${name}, held up every ${every} frames on ${distance} units, answers ${late} frames late, course ${course}`,
+            stopping = kind.speed ** 2 / (2 * kind.accel * 1.5);
+          assert.ok(sharpest < 1.5, `${what}: turned ${sharpest.toFixed(1)} times as fast as it can`);
+          assert.equal(backwards, 0, `${what}: flew backwards`);
+          // A goal inside its turning circle can take a ship that is held up all the time many rounds.
+          if (distance > 250) assert.ok(arrived, `${what}: never arrived`);
+          if (arrived) assert.ok(missed < stopping + 2, `${what}: ended ${missed.toFixed(0)} units from its goal`);
+        }
 
 // An answer later than planned for: what the ship has already flown takes no time, and a route too short for that is refused.
 const asked = { x: 0, y: 0, heading: 0, time: 5 },

@@ -56,9 +56,108 @@ export function continueFrom(points, asked, unit) {
   return result;
 }
 
+// How a ship flies a leg it does not begin at the planned speed: it speeds up, holds the top speed the leg allows, and
+// slows down in time for the end, as far as it can.
+function legPace(startSpeed, wantedSpeed, distance, allowedSpeed, acceleration, deceleration) {
+  const slowest = Math.sqrt(Math.max(0, startSpeed ** 2 - 2 * deceleration * distance));
+  const fastest = Math.sqrt(startSpeed ** 2 + 2 * acceleration * distance);
+  const endSpeed = Math.min(fastest, Math.max(slowest, wantedSpeed));
+  const highest = Math.sqrt((2 * acceleration * deceleration * distance + deceleration * startSpeed ** 2 + acceleration * endSpeed ** 2) /
+    (acceleration + deceleration));
+  const topSpeed = Math.max(startSpeed, endSpeed, Math.min(allowedSpeed, highest));
+  const gaining = (topSpeed - startSpeed) / acceleration, slowing = (topSpeed - endSpeed) / deceleration;
+  const held = distance - (gaining * (startSpeed + topSpeed) + slowing * (topSpeed + endSpeed)) / 2;
+  const duration = gaining + slowing + (topSpeed > 0 ? Math.max(0, held) / topSpeed : 0);
+  return { startSpeed, topSpeed, endSpeed, gaining, slowing, duration, distance };
+}
+
+// How much of the leg lies behind the ship at that time, and its speed then.
+function alongLeg(pace, time) {
+  const { startSpeed, topSpeed, endSpeed, gaining, slowing, duration, distance } = pace;
+  const left = Math.max(0, duration - time);
+  let covered, speed;
+  if (left < slowing) {
+    speed = endSpeed + ((topSpeed - endSpeed) * left) / slowing;
+    covered = distance - (left * (endSpeed + speed)) / 2;
+  } else if (time < gaining) {
+    speed = startSpeed + ((topSpeed - startSpeed) * time) / gaining;
+    covered = (time * (startSpeed + speed)) / 2;
+  } else {
+    speed = topSpeed;
+    covered = (gaining * (startSpeed + topSpeed)) / 2 + (time - gaining) * topSpeed;
+  }
+  return { fraction: distance > 0 ? Math.min(1, Math.max(0, covered / distance)) : 1, speed };
+}
+
+// Works out again when a ship reaches each point if it begins its route at another speed than planned, or if the legs up to
+// the changed one are no longer the planned ones. From the first leg flown as planned on, only the times shift. No leg is
+// flown faster than planned: bends to a facing are tight and slow. enteredAt is the planned speed at the start.
+function retimed(points, changed, start, enteredAt, now, unit, idleSpeed) {
+  const deceleration = unit.deceleration || unit.accel * 1.5;
+  const result = [];
+  let previous = start, time = now, asPlanned = false;
+  for (let i = 0; i < points.length; i++) {
+    const point = { ...points[i] };
+    if (asPlanned) time += points[i].t - points[i - 1].t;
+    else if (point.turn) {
+      time += Math.abs(wrap(point.h - previous.h)) / unit.turnRate;
+      point.speed = 0;
+    } else {
+      const wanted = i === points.length - 1 ? idleSpeed : point.speed;
+      const distance = Math.hypot(point.x - previous.x, point.y - previous.y);
+      point.pace = legPace(previous.speed, wanted, distance, Math.max(points[i - 1]?.speed ?? enteredAt, points[i].speed), unit.accel, deceleration);
+      point.speed = point.pace.endSpeed;
+      time += point.pace.duration;
+    }
+    point.t = time;
+    asPlanned ||= i >= changed && point.speed === points[i].speed;
+    result.push(point);
+    previous = point;
+  }
+  return result;
+}
+
+// The rest of a route for a ship that was held up on it and goes on. While it braked it drifted straight ahead, so it can
+// have passed the next points or lie beside a bend it had begun. The course before the first leg that can make up the
+// difference moves along with it. A goal it can no longer steer to but that is within the way it needs to stop counts as
+// reached. Null when neither will do: it then needs a new route.
+export function resumeCourse(route, unit, now, idleSpeed) {
+  const points = route.pts.slice(route.i), goal = points[points.length - 1];
+  const deceleration = unit.deceleration || unit.accel * 1.5, cruise = unit.cruise || unit.maxSpeed;
+  const start = { x: unit.x, y: unit.y, h: unit.heading, speed: unit.speed };
+  const enteredAt = (route.enteredAt = route.pts[route.i - 1]?.speed ?? route.enteredAt ?? cruise);
+  const driftX = route.heldAt ? unit.x - route.heldAt.x : 0, driftY = route.heldAt ? unit.y - route.heldAt.y : 0;
+  const moved = [];
+  for (let i = 0; i < points.length; i++) {
+    const from = moved[i - 1] || start;
+    let point = points[i];
+    if (point === goal && !point.turn && route.face === undefined) {
+      // Any heading will do at the end, so it takes the one of an even bend.
+      const direction = Math.atan2(point.y - from.y, point.x - from.x);
+      point = { ...point, h: direction + wrap(direction - from.h) };
+    }
+    if (!point.turn && canFly(from, point, Math.max(points[i - 1]?.speed ?? enteredAt, point.speed), unit.turnRate))
+      return retimed([...moved, point, ...points.slice(i + 1)], i, start, enteredAt, now, unit, idleSpeed);
+    moved.push({ ...point, x: point.x + driftX, y: point.y + driftY });
+  }
+  const stopping = cruise ** 2 / (2 * deceleration);
+  if (Math.hypot(goal.x - unit.x, goal.y - unit.y) > stopping + 1) return null;
+  const braking = unit.speed ** 2 / (2 * deceleration);
+  const rest = { ...goal, x: unit.x + Math.cos(unit.heading) * braking, y: unit.y + Math.sin(unit.heading) * braking, h: unit.heading, turn: false };
+  return retimed([rest], 0, start, cruise, now, unit, 0);
+}
+
+// Whether a curve from one point to the next at that speed turns no faster than the ship can.
+function canFly(from, to, speed, turnRate) {
+  const direction = Math.atan2(to.y - from.y, to.x - from.x);
+  const leaving = wrap(direction - from.h), arriving = wrap(to.h - direction);
+  const sharpest = Math.max(Math.abs(4 * leaving - 2 * arriving), Math.abs(4 * arriving - 2 * leaving));
+  return sharpest * speed <= turnRate * 1.1 * Math.hypot(to.x - from.x, to.y - from.y);
+}
+
 // The ship can have slowed down or stopped while it waited for its route. It first gets up to speed again, and everything
 // after that comes as much later as this takes.
-export function regainSpeed(points, asked, unit) {
+export function regainSpeed(points, asked, unit, idleSpeed) {
   const first = points[0];
   if (first.turn || asked.speed - unit.speed < minimumSpeed) return points;
   const { accel, deceleration } = unit;
@@ -68,7 +167,8 @@ export function regainSpeed(points, asked, unit) {
   const distance = Math.hypot(x, y);
   const gaining = (cruise ** 2 - unit.speed ** 2) / (2 * accel);
   const delayed = arrival => points.map(point => ({ ...point, t: point.t + arrival - first.t }));
-  if (gaining < 0.01 || gaining >= distance) return delayed(asked.time + speedTime(unit.speed, endSpeed, distance, accel, deceleration));
+  if (gaining >= distance) return retimed(points, 0, { x: unit.x, y: unit.y, h: unit.heading, speed: unit.speed }, cruise, asked.time, unit, idleSpeed);
+  if (gaining < 0.01) return delayed(asked.time + speedTime(unit.speed, endSpeed, distance, accel, deceleration));
   const upToSpeed = {
     x: unit.x + (x * gaining) / distance, y: unit.y + (y * gaining) / distance, h: unit.heading,
     speed: cruise, t: asked.time + (cruise - unit.speed) / accel, turn: false, turnStep: first.turnStep
@@ -98,9 +198,12 @@ export function startFlight(unit, route, now, settings) {
         key.x = previous.x;
         key.y = previous.y;
       }
-      if (i === route.pts.length - 1) brake(key, previous, deceleration, idleSpeed);
-      const change = speedChange(previous, key, unit.accel, deceleration, alignment);
-      if (change) keys.push(change);
+      if (point.pace) previous.pace = point.pace;
+      else {
+        if (i === route.pts.length - 1) brake(key, previous, deceleration, idleSpeed);
+        const change = speedChange(previous, key, unit.accel, deceleration, alignment);
+        if (change) keys.push(change);
+      }
       keys.push(key);
     }
   }
@@ -116,7 +219,8 @@ function sample(keys, index, frame, output, positionOnly = false) {
   while (index + 2 < keys.length && keys[index + 1].t <= time + 1e-10) index++;
   const start = keys[index], end = keys[index + 1];
   const duration = end.t - start.t;
-  const fraction = duration > 0 ? Math.min(1, Math.max(0, (time - start.t) / duration)) : 1;
+  const paced = start.pace && alongLeg(start.pace, time - start.t);
+  const fraction = paced ? paced.fraction : duration > 0 ? Math.min(1, Math.max(0, (time - start.t) / duration)) : 1;
   const x = end.x - start.x, y = end.y - start.y;
   if (!x && !y) {
     output.x = start.x;
@@ -126,8 +230,10 @@ function sample(keys, index, frame, output, positionOnly = false) {
     return index;
   }
   if (!start.curve) {
-    const startX = Math.cos(start.h) * start.speed * duration, startY = Math.sin(start.h) * start.speed * duration;
-    const endX = Math.cos(end.h) * end.speed * duration, endY = Math.sin(end.h) * end.speed * duration;
+    // The shape of a leg with a pace of its own does not depend on its speeds, so the ship leaves in its own direction.
+    const leaving = start.pace ? start.pace.distance : start.speed * duration, arriving = start.pace ? start.pace.distance : end.speed * duration;
+    const startX = Math.cos(start.h) * leaving, startY = Math.sin(start.h) * leaving;
+    const endX = Math.cos(end.h) * arriving, endY = Math.sin(end.h) * arriving;
     const cubicX = startX + endX - 2 * x, cubicY = startY + endY - 2 * y;
     start.curve = { startX, startY, cubicX, cubicY, quadraticX: x - startX - cubicX, quadraticY: y - startY - cubicY };
   }
@@ -137,8 +243,9 @@ function sample(keys, index, frame, output, positionOnly = false) {
   if (positionOnly) return index;
   const velocityX = startX + fraction * (2 * quadraticX + fraction * 3 * cubicX);
   const velocityY = startY + fraction * (2 * quadraticY + fraction * 3 * cubicY);
-  output.speed = duration > 0 ? Math.sqrt(velocityX ** 2 + velocityY ** 2) / duration : 0;
-  if (output.speed > minimumSpeed) output.heading = Math.atan2(velocityY, velocityX);
+  if (paced) output.speed = paced.speed;
+  else output.speed = duration > 0 ? Math.sqrt(velocityX ** 2 + velocityY ** 2) / duration : 0;
+  if (paced || output.speed > minimumSpeed) output.heading = Math.atan2(velocityY, velocityX);
   return index;
 }
 

@@ -1,7 +1,7 @@
 import { diag } from '../diag.js';
 import { db } from '../gamedata.js';
-import { PathCore, MOVING, STILL, SCELL, loadPathWasm, searchBudget, speedTime } from './pathcore.js';
-import { continueFrom, poseAhead, regainSpeed } from './spaceflight.js';
+import { PathCore, MOVING, STILL, SCELL, loadPathWasm, searchBudget } from './pathcore.js';
+import { continueFrom, poseAhead, regainSpeed, resumeCourse } from './spaceflight.js';
 import { unitHash } from './desyncreport.js';
 
 const LAYER_BITS = { CORVETTE: 1, FRIGATE: 2, CAPITAL: 4, SUPERCAPITAL: 8 };
@@ -348,7 +348,7 @@ export class Pathfinder extends PathCore {
       late = m.pts && !failed ? continueFrom(m.pts, planned, u) : m.pts;
     if ((failed || (m.pts && !late)) && this.holdOld(u, t)) return;
     let pts = late || m.pts;
-    if (pts?.length) pts = regainSpeed(pts, planned, u);
+    if (pts?.length) pts = regainSpeed(pts, planned, u, this.K.idleSpeed || 0);
     u.route = {
       gx: a.gx,
       gy: a.gy,
@@ -558,8 +558,7 @@ export class Pathfinder extends PathCore {
     r = u.route;
     if (r && r.order !== u.order && (r.gx !== goal.x || r.gy !== goal.y || r.face !== face)) r = u.route = null;
     if (r?.paused) {
-      if (r.order !== u.order || !r.pts?.length || !this.stillGood(u, r, goal)) r = u.route = null;
-      else this.resume(u, r, t);
+      if (r.order !== u.order || !r.pts?.length || !this.resume(u, r, t) || !this.stillGood(u, r, goal)) r = u.route = null;
     }
     const replanDistance = Math.max(MOVING_GOAL_REPLAN, chaseDistance),
       moved = r && ((r.gx - goal.x) ** 2 + (r.gy - goal.y) ** 2 > replanDistance * replanDistance || r.face !== face);
@@ -610,21 +609,18 @@ export class Pathfinder extends PathCore {
     return r;
   }
 
+  // Goes on with a course that was held up. False when the ship needs a new one.
   resume(unit, route, now) {
-    const points = route.pts.slice(route.i);
-    const first = points[0];
-    const distance = Math.hypot(first.x - unit.x, first.y - unit.y);
-    const angle = first.h - unit.heading;
-    const duration = first.turn ? Math.abs(Math.atan2(Math.sin(angle), Math.cos(angle))) / unit.turnRate :
-      speedTime(unit.speed, first.speed, distance, unit.accel, unit.deceleration);
-    const shift = now + duration - first.t;
-    for (const point of points) point.t += shift;
-    first.turnStep = route.pts[0].turnStep;
+    const points = resumeCourse(route, unit, now, this.K.idleSpeed || 0);
+    if (!points) return false;
+    points[0].turnStep = route.pts[0].turnStep;
     route.pts = points;
     route.i = 0;
     route.plannedAt = now;
     route.flight = null;
     route.paused = false;
+    route.heldAt = null;
+    return true;
   }
 
   finishPartial(route) {
