@@ -410,6 +410,15 @@ const DEATH_EMITTER = /^P_(EXPLOSION|GROUND_FIRE_DEATH)/i;
 // What an enemy builds stays unknown until the player sees the place.
 export const siteBarShown = (world, site, side) => world.ally(site.building.side, side) || !world.viewFogged(site.x, site.y);
 
+// Kept once what is being drawn is in sight: two frames after finished() is kept, and that twice, as the first picture
+// can lack what was still being prepared.
+const onCanvas = async finished => {
+  for (let i = 0; i < 2; i++) {
+    await finished();
+    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+  }
+};
+
 export class LandGame {
   constructor(setup, { audio, progress }) {
     this.setup = setup;
@@ -4408,7 +4417,7 @@ export class LandGame {
       if (R === this.gpu) R.endFrame();
       if (this.sameFrame) this.sameFrame(cam);
     }
-    if (!skip) this.shooter?.link?.cover?.drawn('land');
+    if (!skip && !R.isMirror) this.shooter?.link?.cover?.drawn('land', R === this.gpu ? () => onCanvas(() => R.settle()) : null);
     if (photoMode.isOn) photoMode.restore();
     if (B) {
       this.scene.matrixWorldAutoUpdate = true;
@@ -4426,6 +4435,7 @@ export class LandGame {
         return;
       }
       R.flush();
+      this.shooter?.link?.cover?.drawn('land', () => onCanvas(() => R.idle()));
       if (this.bench) this.bench.tick(this.skipped, performance.now());
       this.skipped = 0;
       return;

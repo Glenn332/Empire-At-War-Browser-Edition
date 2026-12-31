@@ -30,7 +30,25 @@ isReady = true;
 cover.drawn('space');
 assert.equal(looks.size, 0);
 
+// drawn on another thread: shown when the picture is finished, not when it is sent
+let finish;
+cover.toLand();
+cover.drawn('land', () => new Promise(resolve => (finish = resolve)));
+await new Promise(resolve => setTimeout(resolve, 5));
+assert.ok(looks.has('held'), 'the picture is sent but not finished');
+finish();
+await new Promise(resolve => setTimeout(resolve, 5));
+assert.equal(looks.size, 0);
+
+// a picture finished after the next change of battle does not uncover that one
+cover.toLand();
+cover.drawn('land', () => new Promise(resolve => (finish = resolve)));
 cover.toSpace();
-await new Promise(resolve => setTimeout(resolve, 500));
+finish();
+await new Promise(resolve => setTimeout(resolve, 5));
+assert.ok(looks.has('waiting'));
+
+cover.toSpace();
+await new Promise(resolve => setTimeout(resolve, 1100));
 assert.equal(looks.size, 0, 'shown in any case after the time limit');
 console.log('switch cover: ok');
