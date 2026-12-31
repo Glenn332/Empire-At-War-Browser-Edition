@@ -340,6 +340,8 @@ export class RetreatCoordinator {
       const total = a.cameraStart?.(this.state, going) ?? 89;
       this.flight = { player, list: going, frame: 0, released: 0, wait: 0, acc: 0, total };
       a.flightStart?.(this.state, going);
+      // the ships turn to the way out behind the cut, so the shot has to be there from this step on
+      a.cameraFrame?.(0);
       if (total <= 0) this.finish();
       return;
     }

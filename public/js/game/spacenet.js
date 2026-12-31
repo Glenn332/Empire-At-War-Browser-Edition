@@ -18,6 +18,7 @@ import { leadOf } from './remotepilot.js';
 import { CraftDesk } from './craftsales.js';
 import { Hangar } from './hangar.js';
 import { closedText, leaveWithBattle } from './hotjoin.js';
+import { mirrored, wentOverTop } from './unitposes.js';
 
 const SS = SpaceShooter.prototype;
 
@@ -589,8 +590,9 @@ export class SpaceNet extends SpaceHost {
     // moved since its last step by something else (a jump, a push): drawn where it is, and the steps go on from there
     const now = poseOf(u);
     if (now.some((v, i) => v !== O.cur[i])) O.prev = O.cur = now;
-    const [x0, y0, z0, h0, p0, r0] = O.prev,
+    const [x0, y0, z0, ...before] = O.prev,
       [x1, y1, z1, h1, p1, r1] = O.cur,
+      [h0, p0, r0] = wentOverTop(...before, h1, p1, r1) ? mirrored(...before) : before,
       k = 1 - Math.min(1, part);
     // drawn a part of a step behind the true pose, so it never runs ahead of where the flight model has been
     u.x = x1 + (x0 - x1) * k;

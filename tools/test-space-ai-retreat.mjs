@@ -133,5 +133,24 @@ assert.ok(level > 0 && stationForce > 0);
   world.teams[1].firstStation = book.station;
   assert.equal(mindAt(60).level, 0);
 }
+// The ships turn to the way out behind the cut to the shot of the retreat: at once, not in view of the player.
+{
+  const { world, game } = battle({ computer: 1 }),
+    shots = [];
+  game.retreatCameraStart = () => shots.push('start');
+  game.retreatCameraFrame = frame => shots.push(frame);
+  world.time = 100;
+  world.retreatDir = { x: 0, y: 1 };
+  assert.equal(game.retreat.request(game.human), 0);
+  const { list } = world.retreatState;
+  for (let i = 0; i < 3000 && !shots.length; i++) game.retreat.step(1 / 30);
+  assert.deepEqual(shots.slice(0, 2), ['start', 0], 'the shot is there from the step on in which they turn');
+  const going = [...list].flatMap(entity => entity.fighters || [entity]);
+  assert.ok(going.length > 0);
+  for (const unit of going) {
+    assert.ok(Math.abs(unit.heading - Math.PI / 2) < 1e-9);
+    assert.equal(unit.isPlaced, true, 'it is not drawn on its way round');
+  }
+}
 console.log('space AI retreat ok');
 process.exit(0);

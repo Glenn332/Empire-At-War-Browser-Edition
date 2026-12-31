@@ -3,6 +3,9 @@
 // kept side by side in one array of numbers (ours). In a battle of thousands of fighters every frame reads and writes
 // all of it, and as separate fields on each unit that was most of the cost of drawing between steps.
 
+// In the flags of a unit's row (spacerecord.js): it was put where it is in one step.
+export const PLACED_FLAG = 2048;
+
 const PREVIOUS = 0,
   CURRENT = 5,
   TRUE = 10,
@@ -18,6 +21,19 @@ const HEADING = 3,
 // A unit's roll and pitch may be unset; they are kept as not-a-number and given back unset.
 const kept = value => (value === undefined ? NaN : value);
 const givenBack = value => (value !== value ? undefined : value);
+
+const between = (from, to) => Math.abs(Math.atan2(Math.sin(to - from), Math.cos(to - from)));
+
+// Whether a craft flew over the top from one pose to the next. Its heading, pitch and roll all change to the other side
+// there though it hardly turned: the first pose has to be mirrored (see mirrored) before one is shown turning to the other.
+export function wentOverTop(heading0, pitch0, roll0, heading1, pitch1, roll1) {
+  if (between(heading0, heading1) < Math.PI / 2) return false;
+  return between(heading0 + Math.PI, heading1) + between(Math.PI - pitch0, pitch1) + between(roll0 + Math.PI, roll1) <
+    between(heading0, heading1) + between(pitch0, pitch1) + between(roll0, roll1);
+}
+
+// The same pose said the other way round.
+export const mirrored = (heading, pitch, roll) => [heading + (heading > 0 ? -Math.PI : Math.PI), (pitch < 0 ? -Math.PI : Math.PI) - pitch, roll + (roll > 0 ? -Math.PI : Math.PI)];
 
 export class UnitPoses {
   constructor() {
@@ -98,12 +114,17 @@ export class UnitPoses {
       const pitch = unit.pitch || 0;
       values[row + PREVIOUS_PITCH] = first ? pitch : values[row + CURRENT_PITCH];
       values[row + CURRENT_PITCH] = pitch;
-      if (unit.flip) {
-        // the fighter flew over the top: it is shown turning on from the mirrored pose
+      if (unit.isPlaced) {
+        // it was put there in one step (a mission script, the cut to a retreat): it is not shown on its way
+        unit.isPlaced = unit.flip = false;
+        values.copyWithin(row + PREVIOUS, row + CURRENT, row + CURRENT + ROLL + 1);
+        values[row + PREVIOUS_PITCH] = pitch;
+      }
+      const heading0 = values[row + PREVIOUS + HEADING], pitch0 = values[row + PREVIOUS_PITCH], roll0 = values[row + PREVIOUS + ROLL];
+      if (unit.flip || ((pitch || pitch0) && wentOverTop(heading0, pitch0, roll0, unit.heading, pitch, roll))) {
+        // it is shown turning on from the mirrored pose
         unit.flip = false;
-        values[row + PREVIOUS + HEADING] += values[row + PREVIOUS + HEADING] > 0 ? -Math.PI : Math.PI;
-        values[row + PREVIOUS_PITCH] = (values[row + PREVIOUS_PITCH] < 0 ? -Math.PI : Math.PI) - values[row + PREVIOUS_PITCH];
-        values[row + PREVIOUS + ROLL] += values[row + PREVIOUS + ROLL] > 0 ? -Math.PI : Math.PI;
+        [values[row + PREVIOUS + HEADING], values[row + PREVIOUS_PITCH], values[row + PREVIOUS + ROLL]] = mirrored(heading0, pitch0, roll0);
       }
     }
   }
@@ -156,11 +177,14 @@ export class UnitPoses {
       let turn = currentHeading - previousHeading;
       if (turn > Math.PI) turn -= 2 * Math.PI;
       else if (turn < -Math.PI) turn += 2 * Math.PI;
+      let rolling = currentRoll - previousRoll;
+      if (rolling > Math.PI) rolling -= 2 * Math.PI;
+      else if (rolling < -Math.PI) rolling += 2 * Math.PI;
       const x = (unit.x = values[row + SHOWN] = previousX + (currentX - previousX) * part),
         y = (unit.y = values[row + SHOWN + 1] = previousY + (currentY - previousY) * part),
         z = (unit.z = values[row + SHOWN + 2] = previousZ + (currentZ - previousZ) * part);
       const heading = (unit.heading = values[row + SHOWN + HEADING] = previousHeading + turn * part),
-        roll = (unit.roll = values[row + SHOWN + ROLL] = previousRoll + (currentRoll - previousRoll) * part);
+        roll = (unit.roll = values[row + SHOWN + ROLL] = previousRoll + rolling * part);
       const object = unit.obj,
         e = object.matrix.elements,
         scale = object.scale.x,

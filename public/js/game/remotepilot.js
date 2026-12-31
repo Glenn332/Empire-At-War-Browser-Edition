@@ -8,6 +8,7 @@ import { CraftCommander, VOLLEY, isBomb, isHoming } from './craftcommander.js';
 import { shotDamage } from './sim.js';
 import { goRound, leavingOf } from './wingarrival.js';
 import { WingOrders } from './wingorders.js';
+import { wentOverTop } from './unitposes.js';
 
 export const leadOf = e => (e && e.isSquad ? e.fighters[0] : e);
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
@@ -191,7 +192,9 @@ export class RemotePilot extends CraftCommander {
     u.x += (p[0] + (V ? V[0] * ahead : 0) - u.x) * k;
     u.y += (p[1] + (V ? V[1] * ahead : 0) - u.y) * k;
     u.z = (u.z || 0) + (p[2] + (V ? V[2] * ahead : 0) - (u.z || 0)) * k;
-    u.heading = wrap(u.heading + wrap(p[3] - u.heading) * k);
+    const overTop = wentOverTop(u.heading, u.pitch || 0, u.roll || 0, p[3], p[4], p[5]),
+      from = overTop ? u.heading + Math.PI : u.heading;
+    u.heading = wrap(from + wrap(p[3] - from) * k);
     u.pitch = p[4];
     u.roll = p[5];
     u.speed = p[6];

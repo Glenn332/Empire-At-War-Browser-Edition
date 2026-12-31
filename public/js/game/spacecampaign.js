@@ -83,6 +83,7 @@ export function spaceRetreat(game, cb) {
           u.retreatFlight = true;
           u.targetableUnit = false;
           u.heading = Math.atan2(d.y, d.x);
+          u.isPlaced = true;
         }
     },
     move: (e, distance) => {

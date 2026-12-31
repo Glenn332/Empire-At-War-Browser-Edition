@@ -783,6 +783,7 @@ export class ScriptHost {
         u.y += dy;
         if (z !== undefined && u.type) u.z = z + u.type.num('Layer_Z_Adjust', 0);
         if (heading !== undefined) u.heading = heading;
+        u.isPlaced = true;
         // The engine's Teleport sets the locomotor down at the new spot, so an idle unit holds there
         // instead of flying back to where it idled before.
         u.homeOf = null;
@@ -914,6 +915,7 @@ export class ScriptHost {
         if (self.cmd.face) return self.cmd.face(e, p);
         for (const u of members()) {
           u.heading = Math.atan2(p.y - u.y, p.x - u.x);
+          u.isPlaced = true;
           if (u.syncObj) u.syncObj();
         }
       },

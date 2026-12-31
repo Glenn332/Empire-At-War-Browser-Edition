@@ -4,6 +4,7 @@ import { db } from '../gamedata.js';
 import { spawnedType } from './groundbuildings.js';
 import { LEAVING_FLAG, takeDeparture } from './departure.js';
 import { CLOSED_FLAG, closeShip, takeHardpointState, worksIn } from './closedtargets.js';
+import { PLACED_FLAG } from './unitposes.js';
 import { refreshMods } from './abilities.js';
 import { takeJump } from './portalrules.js';
 import { applySideRows } from './shieldsides.js';
@@ -755,6 +756,7 @@ export class SpaceMirror {
       e.cloaked = !!(flags & 8);
       closeShip(e, !!(flags & CLOSED_FLAG));
       if (flags & 32) e.flip = true;
+      if (flags & PLACED_FLAG) e.isPlaced = true;
       e.seenBy = U[o + 13] | seeAll;
       e.target = U[o + 14] >= 0 ? this.byW.get(U[o + 14]) || null : null;
       e.aim = Number.isNaN(U[o + 15]) ? undefined : U[o + 15];

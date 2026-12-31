@@ -1,5 +1,6 @@
 import { departureFlags, secondsToLeap } from './departure.js';
 import { closedFlag, stateOf } from './closedtargets.js';
+import { PLACED_FLAG } from './unitposes.js';
 import { jumpNumber } from './portalrules.js';
 
 export const UNIT = 16,
@@ -232,11 +233,12 @@ export class SpaceRecorder {
         (u.hyper ? 4 : 0) |
         (u.cloaked ? 8 : 0) |
         (u.flip ? 32 : 0) |
+        (u.isPlaced ? PLACED_FLAG : 0) |
         (u.hyper && !u.hyper.shown ? 64 : 0) |
         (u.shieldBarDown ? 128 : 0) |
         closedFlag(u) |
         departureFlags(u);
-      u.flip = false;
+      u.flip = u.isPlaced = false;
       U[o + 2] = u.x;
       U[o + 3] = u.y;
       U[o + 4] = u.z || 0;
