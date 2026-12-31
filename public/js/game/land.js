@@ -7872,25 +7872,52 @@ export class LandWorld {
     u.anim.speed = this.animRate(u, 'MOVE') * Math.max(0.1, Math.min(1, (u.v || 0) / u.speed));
   }
 
-  walkEnd(u) {
-    const ends = WALK_ENDS.map(K => variants(u.type, K, this.map)).filter(Boolean);
-    if (!ends.length) return;
-    const a = u.anim,
-      starting = u.once === 'move';
-    let k = 0,
-      at = 0;
-    if (!starting && a && u.animKind === 'move' && a.anim.duration > 0) {
-      const part = a.anim.duration / ends.length,
-        t = ((u.animT0 || 0) + (this.time - (u.animAt ?? this.time)) * (a.speed || 1)) % a.anim.duration;
-      k = Math.min(ends.length - 1, Math.floor(t / part));
-      at = t - k * part;
-    } else if (!starting) return;
-    const clip = ends[k][0];
-    u.anim = new AnimState(u.inst, clip, { loop: false, time: Math.min(at, clip.duration * 0.99), speed: this.animRate(u, 'MOVE_ENDONE') });
-    u.once = 'idle';
-    u.onceEnd = this.time + (clip.duration - u.anim.time) / u.anim.speed;
-    u.animKind = '~';
-    u.fromStart = false;
+  startWalk(unit) {
+    if (this.oneShot(unit, 'MOVESTART', 'move')) unit.fromStart = true;
+  }
+
+  // The step a walker comes to a halt with: the one that carries on from where its legs are. A walker that follows
+  // another machine's battle is told which one it is.
+  walkEnd(unit, toldKind = null) {
+    const kinds = WALK_ENDS.filter(kind => variants(unit.type, kind, this.map));
+    if (!kinds.length || (toldKind && !kinds.includes(toldKind))) return;
+    const walk = unit.anim,
+      starting = unit.once === 'move';
+    let step = 0,
+      offset = 0;
+    if (!starting && walk && unit.animKind === 'move' && walk.anim.duration > 0) {
+      const stepTime = walk.anim.duration / kinds.length,
+        walked = ((unit.animT0 || 0) + (this.time - (unit.animAt ?? this.time)) * (walk.speed || 1)) % walk.anim.duration;
+      step = Math.min(kinds.length - 1, Math.floor(walked / stepTime));
+      offset = walked - step * stepTime;
+    } else if (!starting && !toldKind) return;
+    const kind = toldKind || kinds[step],
+      clip = variants(unit.type, kind, this.map)[0];
+    unit.anim = new AnimState(unit.inst, clip, { loop: false, time: Math.min(offset, clip.duration * 0.99), speed: this.animRate(unit, kind) });
+    unit.once = 'idle';
+    unit.onceKind = kind;
+    unit.onceEnd = this.time + (clip.duration - unit.anim.time) / unit.anim.speed;
+    unit.animKind = '~';
+    unit.fromStart = false;
+  }
+
+  // Plays what a unit does on the machine that steers it: '~CLIP|during' is a clip played once, anything else a kind of
+  // setAnim. Gives back what is shown now: null while a clip played once still has to end, so that it is asked again.
+  followAnim(unit, kind, shown) {
+    let playing = kind;
+    if (kind && kind !== shown) {
+      if (kind[0] === '~') {
+        const [clipKind, during] = kind.slice(1).split('|');
+        if (clipKind === 'MOVESTART') this.startWalk(unit);
+        else if (WALK_ENDS.includes(clipKind)) this.walkEnd(unit, clipKind);
+        else if (clipKind) this.oneShot(unit, clipKind, during || 'idle');
+      } else {
+        this.setAnim(unit, kind);
+        if (unit.animKind?.startsWith('~')) playing = null;
+      }
+    }
+    this.moveRate(unit);
+    return playing;
   }
 
   locoOf(u) {
@@ -10252,7 +10279,7 @@ export class LandWorld {
           pivot = !aligned && !(mv > 0) && (off > L.close || frac <= L.minFrac || frac < 0.05);
         if (pivot || (!aligned && mv > 0 && frac <= L.minFrac)) goal = 0;
         u.mv = Math.max(0, Math.min(cap, mv + Math.max(-L.dec * dt, Math.min(L.acc * dt, goal - mv))));
-        if (!pivot && !u.walking && u.walkTrans && this.oneShot(u, 'MOVESTART', 'move')) u.fromStart = true;
+        if (!pivot && !u.walking && u.walkTrans) this.startWalk(u);
         u.walking = !pivot;
         u.slow = pace < 0.75;
         if (!pivot && u.mv > 0) {

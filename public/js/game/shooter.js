@@ -7353,12 +7353,9 @@ export class Shooter {
         u.netTilt = (a.p || 0) + ((b.p || 0) - (a.p || 0)) * k;
       }
       const kind = k < 0.5 ? a.kind : b.kind;
-      if (kind && kind !== R.kind) {
+      if (kind) {
         R.kind = kind;
-        if (kind[0] === '~') {
-          const [K, during] = kind.slice(1).split('|');
-          if (K) w.oneShot(u, K, during || 'idle');
-        } else w.setAnim(u, kind);
+        R.shownKind = w.followAnim(u, kind, R.shownKind);
       }
     }
     u.holder.position.set(u.x, u.y, u.z);

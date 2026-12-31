@@ -1060,14 +1060,7 @@ export class ShooterNet {
       u.z = a.z + (b.z - a.z) * Math.min(k, 1);
       u.heading = a.h + dh * Math.min(k, 1);
       if (u.maxHealth > 0 && !this.game.remoteBattle) u.health = (u.maxHealth * (k < 0.5 ? a.hp : b.hp)) / 100;
-      const kind = k < 0.5 ? a.kind : b.kind;
-      if (kind !== T.kind) {
-        T.kind = kind;
-        if (kind && kind[0] === '~') {
-          const [K, during] = kind.slice(1).split('|');
-          if (K) w.oneShot(u, K, during || 'idle');
-        } else if (kind) w.setAnim(u, kind);
-      }
+      T.kind = w.followAnim(u, k < 0.5 ? a.kind : b.kind, T.kind);
     } else if (!u.structure) u.z = heightAt(w.terrain, u.x, u.y) + (u.lift || 0) + (u.hoverZ || 0);
     if (u.holder) {
       u.holder.position.set(u.x, u.y, u.z);
