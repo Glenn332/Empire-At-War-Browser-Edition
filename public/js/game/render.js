@@ -28,7 +28,10 @@ import { BoltFeed, boltTint, clearBolts, extraFxOn, useGrade } from './extrafx.j
 import { unitOut, unitIn } from './sim.js';
 import { WreckView } from './wreckview.js';
 import { isJumping } from './groundarrival.js';
+import { isBehindPortal, isPartlyThrough, portalOf } from './portalrules.js';
+import { cutRemains, planeOf } from './portalview.js';
 import { releaseRenderer } from '../rendererrelease.js';
+import { releaseCanvas } from '../canvasrelease.js';
 
 const DEG = Math.PI / 180;
 const NO_FX = [];
@@ -812,6 +815,11 @@ export class Renderer {
   dispose(keep = false) {
     removeEventListener('resize', this.onResize);
     this.groundView?.dispose();
+    this.spaceSky?.dispose();
+    this.fieldClouds?.dispose();
+    this.fieldClouds = null;
+    this.fieldRocks?.dispose();
+    this.fieldRocks = null;
     this.groundView = null;
     this.fxParticles?.dispose();
     this.instances?.jobs?.stop();
@@ -821,8 +829,16 @@ export class Renderer {
       this.shadows.target.dispose();
       this.shadows = null;
     }
-    this.dom.remove();
-    this.overlay.remove();
+    if (this.fog) {
+      this.fog.texture.dispose();
+      this.fog.material.dispose();
+      this.fog.mesh.geometry.dispose();
+      this.fog = null;
+    }
+    releaseCanvas(this.overlay);
+    this.overlay = null;
+    this.ctx = null;
+    this.dom?.remove();
     if (keep && !this.menuOnly) return this.renderer;
     if (this.gpu) this.gpu.dispose();
     else {
@@ -830,6 +846,8 @@ export class Renderer {
       this.renderer.dispose();
       this.renderer.forceContextLoss();
     }
+    releaseCanvas(this.dom);
+    this.dom = null;
     return null;
   }
 
@@ -854,12 +872,13 @@ export class Renderer {
       this.sunMesh = null;
       for (const s of this.skydomes) for (const [name, grp] of s.meshByName) if (/^SUN/.test(name)) this.sunMesh = grp;
     }
-    if (this.sunMesh) return this.sunMesh.getWorldPosition(_sun);
+    if (this.sunMesh && this.spaceSky?.state !== 'done') return this.sunMesh.getWorldPosition(_sun);
     return _sun.copy(lighting.sunDir.value).multiplyScalar(60000).add(cam.position);
   }
 
   sunBlocked(world, cam) {
     if (!world) return false;
+    if (this.cockpit?.covers(_sun.x, _sun.y, _sun.z)) return true;
     const o = cam.position,
       d = _sunDir.copy(_sun).sub(o).normalize();
     for (const u of world.units) {
@@ -875,10 +894,16 @@ export class Renderer {
     return !!this.groundView?.blocksSun(o, d);
   }
 
+  // The plane a unit is cut at as it comes through a portal (portalview.js). The pilot's own craft are whole.
+  portalPlane(u) {
+    return u.world?.portals && this.flightEffects?.portals ? planeOf(u, this.flightEffects.isRiding(u)) : null;
+  }
+
   darken(u) {
     if (u.darkHooked) return;
     u.darkHooked = true;
-    const lit = () => !!this.flightEffects?.lights(u);
+    const lit = () => !!this.flightEffects?.lights(u),
+      plane = () => this.portalPlane(u);
     const dark = new THREE.Vector4(0, 0, 0, 0);
     u.obj.traverse(o => {
       const m = o.material;
@@ -889,7 +914,7 @@ export class Renderer {
         before.apply(this, a);
         if (u.hyper && !lit()) {
           dark.w = Math.max(0, Math.min(1, u.hyper.dark ?? 1));
-          this.material.uniforms.tint.value = dark;
+          this.material.uniforms.tint.value = plane() || dark;
           this.material.uniformsNeedUpdate = true;
         }
       };
@@ -904,6 +929,8 @@ export class Renderer {
   }
 
   updateHaze(u, dt, modelOpacity = 1) {
+    // Inside a <Solid_Cloud> the cloud itself is what hides a craft. See-through as well, it would be lost to its pilot.
+    const isHazed = !!u.inNebula && !this.fieldClouds?.isOver(u);
     let h = u.haze;
     if (!h) {
       const c = db.constants.list('Nebula_Effect_Color').map(Number);
@@ -915,7 +942,7 @@ export class Renderer {
         inside: false
       };
     }
-    if ((u.inNebula && !h.inside) || (modelOpacity < 1 && !u.fogFading)) {
+    if ((isHazed && !h.inside) || (modelOpacity < 1 && !u.fogFading)) {
       u.obj.traverse(o => {
         const m = o.material;
         if (!o.isMesh || !m || !m.uniforms || !m.uniforms.tint || o.userData.hazed) return;
@@ -939,8 +966,8 @@ export class Renderer {
       });
     }
     u.fogFading = modelOpacity < 1;
-    h.inside = !!u.inNebula;
-    const target = u.inNebula ? 1 : 0,
+    h.inside = isHazed;
+    const target = isHazed ? 1 : 0,
       omega = 2 / 0.5,
       x = omega * dt;
     const k = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x),
@@ -948,7 +975,7 @@ export class Renderer {
       tmp = (h.vel + omega * d) * dt;
     h.vel = (h.vel - omega * tmp) * k;
     h.v = target + (d + tmp) * k;
-    if (!u.inNebula && h.v < 0.004) {
+    if (!isHazed && h.v < 0.004) {
       h.v = 0;
       h.vel = 0;
     }
@@ -1053,7 +1080,7 @@ export class Renderer {
     if (unit.squad) return false;
     const rig = this.shadowRig || this.rig,
       reach = shadowHalfExtent(rig.dist) * SHADOW_CASTER_REACH + (unit.visualRadius || 0);
-    return (unit.x - rig.x) ** 2 + (unit.y - rig.y) ** 2 <= reach * reach;
+    return (unit.x - rig.x) ** 2 + (unit.y - rig.y) ** 2 <= reach * reach && !(unit.hyper && portalOf(unit));
   }
 
   // Points the camera of the shadow map at what the battle's camera looks at.
@@ -1093,6 +1120,7 @@ export class Renderer {
     if (!sh) {
       const size = shadowSize();
       const target = new THREE.WebGLRenderTarget(size, size, { depthBuffer: true });
+      target.depthOnly = true;
       target.depthTexture = new THREE.DepthTexture(size, size);
       target.depthTexture.type = THREE.UnsignedIntType;
       target.depthTexture.compareFunction = THREE.LessEqualCompare;
@@ -1196,6 +1224,8 @@ export class Renderer {
   setEnvironment(env) {
     if (!env || this.groundView) return;
     for (const s of this.skydomes) this.bgScene.remove(s.root);
+    this.spaceSky?.dispose();
+    this.spaceSky = null;
     this.skydomes = [];
     this.skyFar = 0;
     this.sunMesh = undefined;
@@ -1218,6 +1248,7 @@ export class Renderer {
       const data = getModelData(t.str('Space_Model_Name'));
       if (!data) continue;
       const inst = buildModel(data);
+      inst.model = t.str('Space_Model_Name');
       inst.root.scale.setScalar(t.num('Scale_Factor', 1));
       const [ax, az] = env.skyAngles?.[t.name.toUpperCase()] || [0, 0];
       inst.root.quaternion.setFromEuler(new THREE.Euler((ax * Math.PI) / 180, 0, (az * Math.PI) / 180, 'ZYX')).multiply(SKY_TURN);
@@ -1244,6 +1275,7 @@ export class Renderer {
       this.bgScene.add(inst.root);
       this.skydomes.push(inst);
     }
+    this.spaceSky = this.makeSky?.(this.bgScene, this.skydomes) || null;
   }
 
   spawnParticle(x, y, z, vx, vy, vz, size, grow, life, r, g, b, a = 1) {
@@ -1265,8 +1297,8 @@ export class Renderer {
       const nx = Math.max(8, Math.round(w / cell)),
         ny = Math.max(8, Math.round(h / cell));
       const state = new Float32Array(nx * ny).fill(1);
-      const bytes = new Uint8Array(nx * ny * 4);
-      const texture = new THREE.DataTexture(bytes, nx, ny, THREE.RGBAFormat);
+      const bytes = new Uint8Array(nx * ny);
+      const texture = new THREE.DataTexture(bytes, nx, ny, THREE.RedFormat);
       texture.magFilter = texture.minFilter = THREE.LinearFilter;
       texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
       texture.colorSpace = THREE.NoColorSpace;
@@ -1326,13 +1358,7 @@ export class Renderer {
       mesh.position.set((world.min.x + world.max.x) / 2, (world.min.y + world.max.y) / 2, c.num('SpaceFOWHeight', -80));
       mesh.renderOrder = -100;
       this.scene.add(mesh);
-      const canvas = document.createElement('canvas');
-      canvas.width = nx;
-      canvas.height = ny;
       f = this.fog = {
-        canvas,
-        ctx: canvas.getContext('2d'),
-        image: new ImageData(nx, ny),
         texture,
         mesh,
         material,
@@ -1342,6 +1368,11 @@ export class Renderer {
         ny,
         cell,
         timer: 0,
+        uploaded: false,
+        eyeDedup: new Map(),
+        eyeX: [],
+        eyeY: [],
+        eyeR: [],
         regrow: Math.max(0.1, c.num('SpaceFOWRegrowTime', 6))
       };
       fetchBinary('Data/Art/Textures/W_SPACE_FOW_GRID.DDS').then(buf => {
@@ -1367,6 +1398,10 @@ export class Renderer {
       sy = ny / (world.max.y - world.min.y);
     const team = world.viewer.team;
     const clear = (x, y, r) => {
+      if (!Number.isFinite(r)) {
+        if (r > 0) state.fill(0);
+        return;
+      }
       const cx = (x - world.min.x) * sx,
         cy = (y - world.min.y) * sy,
         cr = r * sx;
@@ -1380,27 +1415,86 @@ export class Renderer {
       for (let j = y0; j <= y1; j++) {
         const dy = j + 0.5 - cy,
           dy2 = dy * dy,
-          row = j * nx;
-        for (let i = x0; i <= x1; i++) {
-          const dx = i + 0.5 - cx,
-            dd = dx * dx + dy2;
-          if (dd >= out2) continue;
-          const k = row + i;
-          if (dd <= in2) {
-            state[k] = 0;
+          remOut = out2 - dy2;
+        if (remOut <= 0) continue;
+        const hwOut = Math.sqrt(remOut);
+        let ox0 = Math.max(x0, Math.floor(cx - 0.5 - hwOut)),
+          ox1 = Math.min(x1, Math.ceil(cx - 0.5 + hwOut));
+        while (ox0 <= ox1 && (ox0 + 0.5 - cx) ** 2 + dy2 >= out2) ox0++;
+        while (ox1 >= ox0 && (ox1 + 0.5 - cx) ** 2 + dy2 >= out2) ox1--;
+        if (ox0 > ox1) continue;
+        const row = j * nx;
+        const remIn = in2 - dy2;
+        if (remIn >= 0) {
+          const hwIn = Math.sqrt(remIn);
+          let ix0 = Math.max(ox0, Math.ceil(cx - 0.5 - hwIn)),
+            ix1 = Math.min(ox1, Math.floor(cx - 0.5 + hwIn));
+          while (ix0 <= ix1 && (ix0 + 0.5 - cx) ** 2 + dy2 > in2) ix0++;
+          while (ix1 >= ix0 && (ix1 + 0.5 - cx) ** 2 + dy2 > in2) ix1--;
+          if (ix0 <= ix1) {
+            for (let i = ix0; i <= ix1; i++) state[row + i] = 0;
+            for (let i = ox0; i < ix0; i++) {
+              const dx = i + 0.5 - cx,
+                d = Math.sqrt(dx * dx + dy2) - cr;
+              if (d >= 1) continue;
+              const v = d <= -1 ? 0 : (d + 1) * 0.5,
+                k = row + i;
+              if (v < state[k]) state[k] = v;
+            }
+            for (let i = ix1 + 1; i <= ox1; i++) {
+              const dx = i + 0.5 - cx,
+                d = Math.sqrt(dx * dx + dy2) - cr;
+              if (d >= 1) continue;
+              const v = d <= -1 ? 0 : (d + 1) * 0.5,
+                k = row + i;
+              if (v < state[k]) state[k] = v;
+            }
             continue;
           }
-          const d = Math.sqrt(dd) - cr;
+        }
+        for (let i = ox0; i <= ox1; i++) {
+          const dx = i + 0.5 - cx,
+            d = Math.sqrt(dx * dx + dy2) - cr;
           if (d >= 1) continue;
-          const v = d <= -1 ? 0 : (d + 1) * 0.5;
+          const v = d <= -1 ? 0 : (d + 1) * 0.5,
+            k = row + i;
           if (v < state[k]) state[k] = v;
         }
       }
     };
-    for (const u of world.units) if (!u.dead && u.player.team === team) clear(u.x, u.y, u.revealRange);
-    for (const r of world.reveals) if (revealApplies(r, world.viewer.id, team.id)) clear(r.x, r.y, r.r);
-    const bytes = f.bytes,
-      img = f.image.data;
+    const dedup = f.eyeDedup,
+      ex = f.eyeX,
+      ey = f.eyeY,
+      er = f.eyeR,
+      stride = nx * 2 + 1;
+    dedup.clear();
+    let eyeCount = 0;
+    const addEye = (x, y, r) => {
+      if (!(r >= 0)) return;
+      const bx = Math.round((x - world.min.x) * sx * 2),
+        by = Math.round((y - world.min.y) * sy * 2);
+      if (!(bx >= 0 && bx <= nx * 2 && by >= 0 && by <= ny * 2)) {
+        clear(x, y, r);
+        return;
+      }
+      const key = by * stride + bx,
+        idx = dedup.get(key);
+      if (idx === undefined) {
+        dedup.set(key, eyeCount);
+        ex[eyeCount] = x;
+        ey[eyeCount] = y;
+        er[eyeCount] = r;
+        eyeCount++;
+      } else if (r > er[idx]) {
+        ex[idx] = x;
+        ey[idx] = y;
+        er[idx] = r;
+      }
+    };
+    for (const u of world.units) if (!u.dead && u.player.team === team) addEye(u.x, u.y, u.revealRange);
+    for (const r of world.reveals) if (revealApplies(r, world.viewer.id, team.id)) addEye(r.x, r.y, r.r);
+    for (let i = 0; i < eyeCount; i++) clear(ex[i], ey[i], er[i]);
+    const bytes = f.bytes;
     let barred = null;
     if (placing) {
       barred = f.barred && f.barred.length === state.length ? f.barred.fill(0) : (f.barred = new Uint8Array(state.length));
@@ -1425,19 +1519,18 @@ export class Renderer {
         }
       }
     }
-    for (let j = 0; j < ny; j++)
-      for (let i = 0; i < nx; i++) {
-        const v = barred && barred[j * nx + i] && state[j * nx + i] < 0.75 ? 255 : Math.round(state[j * nx + i] * 255),
-          o = (j * nx + i) * 4;
-        bytes[o] = bytes[o + 1] = bytes[o + 2] = bytes[o + 3] = v;
-        const q = ((ny - 1 - j) * nx + i) * 4;
-        img[q] = 2;
-        img[q + 1] = 5;
-        img[q + 2] = 10;
-        img[q + 3] = Math.round(v * 0.72);
+    let dirty = !f.uploaded;
+    for (let k = 0; k < bytes.length; k++) {
+      const v = barred && barred[k] && state[k] < 0.75 ? 255 : Math.round(state[k] * 255);
+      if (bytes[k] !== v) {
+        bytes[k] = v;
+        dirty = true;
       }
-    f.texture.needsUpdate = true;
-    f.ctx.putImageData(f.image, 0, 0);
+    }
+    if (dirty) {
+      f.texture.needsUpdate = true;
+      f.uploaded = true;
+    }
   }
 
   addIdle(inst, modelFile) {
@@ -1458,7 +1551,13 @@ export class Renderer {
     const per = type.num('Death_Persistence_Duration', 0),
       limit = spin ? T : per < 0 ? Infinity : (anim ? anim.duration : 0) + per + (end ? 0 : type.num('Death_Fade_Time', 0));
     const kept = spin || ((!!anim || !type.bool('Remove_Upon_Death')) && limit > 0);
-    if (!kept || !data || !u.obj.visible || this.clones.length - (this.wreckView ? this.wreckView.drawn : 0) >= 24) {
+    const isBroken = !spin && u.isFighter && this.flightEffects?.craftGone(u, { x: vx, y: vy, z: vz }),
+      blasts = u.isFighter ? this.flightEffects?.craftBlasts : null;
+    if (isBroken || !kept || !data || !u.obj.visible || this.clones.length - (this.wreckView ? this.wreckView.drawn : 0) >= 24) {
+      if (blasts) {
+        if (spin) this.flightEffects.craftGone(u, { x: vx, y: vy, z: vz });
+        return;
+      }
       if (rolled) this.explosion(u.x, u.y, u.z, size, false, boom);
       if (end && u.obj.visible) this.explosion(u.x, u.y, u.z, size, false, this.particleOf(end));
       return;
@@ -1471,6 +1570,7 @@ export class Renderer {
     holder.scale.setScalar(type === u.type ? u.scale : u.world?.trueSizes?.scaleOf(type) || type.num('Scale_Factor', u.scale));
     holder.add(inst.root);
     for (const [name, mesh] of inst.meshByName) if (/BLAST/.test(name)) mesh.visible = true;
+    if (u.hyper && portalOf(u)) cutRemains(u, holder);
     this.scene.add(holder);
     const proxies = inst.proxies.filter(p => !/engine/i.test(p.name)).map(p => ({ name: p.name, bone: p.bone, on: false }));
     const state = anim ? new AnimState(inst, anim, {}) : null;
@@ -1517,11 +1617,28 @@ export class Renderer {
         roll: u.roll || 0,
         rate: type.num('Max_Rate_Of_Turn', 2.3) * 30 * (Math.PI / 180) * db.constants.num('Object_Max_Speed_Multiplier_Space', 1),
         boom,
-        size
+        size,
+        way: { x: vx, y: vy, z: vz }
       };
       u.wreck = { x: u.x, y: u.y, gone: false };
+      // (over land it falls: groundfalls.js)
+      path.fall = this.groundView?.falls?.begin(holder, path, path.way, size);
+      blasts?.begin(u, path.way, holder.position, u.world?.ground, true);
+      blasts?.follow(holder, u);
     }
-    this.clones.push({ holder, inst, state, proxies, age: 0, limit, path, wreck: u.wreck || null, end: end ? this.particleOf(end) : '', size: size || 40 });
+    this.clones.push({
+      unit: u,
+      holder,
+      inst,
+      state,
+      proxies,
+      age: 0,
+      limit: path?.fall?.seconds ?? limit,
+      path,
+      wreck: u.wreck || null,
+      end: end ? this.particleOf(end) : '',
+      size: size || 40
+    });
     if (this.gloryCamera && type.str('Glory_Cinematics')) this.gloryCamera.begin(type, holder);
   }
 
@@ -1693,7 +1810,8 @@ export class Renderer {
         f.vz = u.speed * sp;
         return (
           u.obj.visible &&
-          (!isJumping(u) || (u === this.sceneShip && u.hyper.shown)) &&
+          !this.flightEffects?.replaces(px.name) &&
+          (!isJumping(u) || (u.hyper.shown && (u === this.sceneShip || !!portalOf(u)) && !isBehindPortal(u, f.x, f.y))) &&
           (!px.engine || u.engineAlive()) &&
           (!px.turbo || u.turboOn()) &&
           (!px.plain || !u.turboOn()) &&
@@ -1702,7 +1820,7 @@ export class Renderer {
           (!px.ion || u.ionUntil > u.world.time)
         );
       },
-      { points: u.proxyPoints(px), basis: u.proxyBasis(px) }
+      { points: u.proxyPoints(px), basis: u.proxyBasis(px), emitters: px.emitters }
     );
     px.engine = /engine/i.test(px.name);
     px.sys = sys;
@@ -1713,6 +1831,13 @@ export class Renderer {
   explosion(x, y, z, size, big = false, file = '') {
     if (x === undefined) return;
     this.groundView?.blasted(x, y, z, size);
+    // (one that is of a craft may be drawn another way)
+    const blasts = this.flightEffects?.craftBlasts;
+    if (blasts && !big) blasts.hold({ x, y, z }, () => this.showExplosion(x, y, z, size, big, file));
+    else this.showExplosion(x, y, z, size, big, file);
+  }
+
+  showExplosion(x, y, z, size, big, file) {
     if (extraFxOn()) {
       const list = (this.blasts ||= []);
       list.push({ x, y, z, r: Math.max(SPACE_BOLT.blastMin, size * SPACE_BOLT.blastScale), until: performance.now() + SPACE_BOLT.blastTime * 1000 });
@@ -1951,7 +2076,7 @@ export class Renderer {
     for (const c of this.clones) {
       c.age += dt;
       if (c.state) c.state.step(dt);
-      const flying = !c.path || this.spinStep(c, dt);
+      const flying = !c.path || (c.path.fall ? c.path.fall.step(dt) : this.spinStep(c, dt));
       if (c.wreck) {
         c.wreck.x = c.holder.position.x;
         c.wreck.y = c.holder.position.y;
@@ -1993,7 +2118,12 @@ export class Renderer {
       }
       if (!flying || c.age > c.limit) {
         const h = c.holder.position;
-        if (c.path) this.explosion(h.x, h.y, h.z, c.path.size, false, c.path.boom);
+        c.path?.fall?.end();
+        if (c.path) {
+          if (c.unit.isFighter && this.flightEffects?.craftBlasts) this.groundView?.blasted(h.x, h.y, h.z, c.path.size);
+          else this.explosion(h.x, h.y, h.z, c.path.size, false, c.path.boom);
+          if (c.unit.isFighter) this.flightEffects?.craftGone(c.unit, c.path.way, c.holder);
+        }
         if (c.end) this.explosion(h.x, h.y, h.z, c.size, false, c.end);
         if (c.wreck) c.wreck.gone = true;
         for (const p of c.proxies) if (p.sys) p.sys.release();
@@ -2273,12 +2403,16 @@ export class Renderer {
           if (u.shieldMesh.visible !== on) u.shieldMesh.visible = on;
         }
         if (u.hyper && !effects?.lights(u)) this.darken(u);
-        effects?.unit(u, sp, bolts);
+        effects?.unit(u, sp, bolts, lit);
         if (u.engineMeshes.length) {
-          const on = !isJumping(u) && (u.retreatFlight || u.speed > u.maxSpeed * 0.08) && u.engineAlive();
+          const on =
+            !effects?.engineFlames &&
+            (!isJumping(u) || isPartlyThrough(u)) &&
+            (u.retreatFlight || u.speed > u.maxSpeed * 0.08) &&
+            u.engineAlive();
           for (const m of u.engineMeshes) if (m.visible !== on) m.visible = on;
         }
-        if (u.isMobile && !isJumping(u) && u.engineGlows.length) {
+        if (u.isMobile && !isJumping(u) && u.engineGlows.length && !effects?.engineFlames) {
           const thrust = u.retreatFlight ? 1 : 0.55 + 0.45 * Math.min(1, u.speed / (u.maxSpeed || 1));
           const V = u.view || u,
             c = Math.cos(V.heading),
@@ -2415,41 +2549,67 @@ export class Renderer {
   draw(world, r, dt) {
     const cam = this.camera;
     r.autoClear = false;
+    if ('antialias' in r) r.antialias = gfx.aa !== false;
     this.updateShadows(world, r);
     diag.lap('shadows');
     refreshModEffects();
     if (world) this.groundView?.drawMirrors(r);
+    if (world) this.fieldClouds?.frame(r, cam);
+    if (world) this.fieldRocks?.frame(world.time);
+    this.spaceSky?.frame(r, cam, this.height * this.renderer.getPixelRatio());
     const post = this.post;
     post.r = r;
     useGrade(post, !!world && extraFxOn());
     if (photoMode.isOn) photoMode.effectsFor(post, r, this.width, this.height);
     const offscreen = post.begin();
     r.clear();
-    if (this.skyFar > cam.far) {
-      const far = cam.far;
-      cam.far = this.skyFar;
-      cam.updateProjectionMatrix();
-      r.render(this.bgScene, cam);
-      cam.far = far;
-      cam.updateProjectionMatrix();
-    } else r.render(this.bgScene, cam);
+    const hold = 'holdResolve' in r,
+      held = hold && r.holdResolve;
+    const drop = 'discardDepth' in r,
+      dropped = drop && r.discardDepth;
+    if (hold) r.holdResolve = true;
+    if (drop) r.discardDepth = true;
+    try {
+      if (this.skyFar > cam.far) {
+        const far = cam.far;
+        cam.far = this.skyFar;
+        cam.updateProjectionMatrix();
+        r.render(this.bgScene, cam);
+        cam.far = far;
+        cam.updateProjectionMatrix();
+      } else r.render(this.bgScene, cam);
+    } finally {
+      if (hold) r.holdResolve = held;
+      if (drop) r.discardDepth = dropped;
+    }
     r.clearDepth();
-    if (world && !NO_INSTANCING) {
-      for (const o of this.scene.children) if (!o.userData.ship) o.updateMatrixWorld();
-      this.instances ||= new Instances(this.scene);
-      this.instances.gpu = r === this.gpu ? r : null;
-      this.instances.renderer = r;
-      this.instances.camera = cam;
-      this.instances.collect(world.units, cam, unit => this.castsShadowInView(unit));
-      this.instances.hidden = this.instances.put.length;
-      this.scene.matrixWorldAutoUpdate = false;
-      r.render(this.scene, cam);
-      this.scene.matrixWorldAutoUpdate = true;
-      this.instances.restore();
-    } else r.render(this.scene, cam);
+    if (drop) r.discardDepth = true;
+    try {
+      if (world && !NO_INSTANCING) {
+        for (const o of this.scene.children) if (!o.userData.ship && !o.userData.still?.isKept()) o.updateMatrixWorld();
+        this.instances ||= new Instances(this.scene);
+        this.instances.gpu = r === this.gpu ? r : null;
+        this.instances.renderer = r;
+        this.instances.camera = cam;
+        this.instances.collect(
+          world.units,
+          cam,
+          unit => this.castsShadowInView(unit),
+          unit => this.portalPlane(unit)
+        );
+        this.instances.hidden = this.instances.put.length;
+        this.scene.matrixWorldAutoUpdate = false;
+        r.render(this.scene, cam);
+        this.scene.matrixWorldAutoUpdate = true;
+        this.instances.restore();
+      } else r.render(this.scene, cam);
+    } finally {
+      if (drop) r.discardDepth = dropped;
+    }
     diag.lap('draw');
     if (offscreen) post.end(cam);
-    if (post.flare && !cam.userData.shipInterior) post.drawFlare(cam, this.sunPoint(cam), this.sunBlocked(world, cam), dt || 0.016);
+    if (post.flare && !cam.userData.shipInterior)
+      post.drawFlare(cam, this.sunPoint(cam), this.sunBlocked(world, cam) || !!this.spaceSky?.hidesSun, dt || 0.016);
     if (photoMode.isOn) photoMode.finish();
     if (r.endFrame) r.endFrame();
     diag.lap('post');

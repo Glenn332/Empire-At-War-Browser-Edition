@@ -66,7 +66,10 @@ export function battleSnapshot(game, save = null, refs = null) {
     rules: w.tacticalRules || null,
     setup,
     net: net ? { seed: game.setup.seed >>> 0 } : null,
-    record: game.recording ? { seed: game.setup.seed >>> 0, replay: replay || null } : null,
+    pilot: game.pilotStart || null,
+    craftScale: w.craftScale,
+    // (what pilots do is not recorded)
+    record: game.recording && !game.pilotStart ? { seed: game.setup.seed >>> 0, replay: replay || null } : null,
     campaignWorld: game.campaignBook && game.mirrorCampaign ? campaignWorldState(game) : null,
     teams: w.teams.map(t => ({
       faction: t.factionName,

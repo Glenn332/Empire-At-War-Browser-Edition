@@ -1,6 +1,7 @@
 // Craft that fly into something, for the rules of a mode: how much a crash takes by its speed into the surface, and
 // computer pilots that can crash as people do (Computer_Crashes). Off unless a mode asks.
 import { crashOnGround, groundRules, meetGround, speedAfter, wayAfter } from './groundhits.js';
+import { canFight, distance } from './pilotsenses.js';
 
 const LEAST_SPEED = 45; // slower into the surface than this a craft comes away unhurt
 const LEAST_SHARE = 0.06;
@@ -156,12 +157,13 @@ export class ComputerCrashes {
     world.damage(craft, (craft.maxHealth + (craft.maxShield || 0)) * share, { damageType: 'Damage_Default', attacker: by?.player || null, x: craft.x, y: craft.y, z: craft.z });
   }
 
-  // Whoever has just hit the craft, or else is after it, made it crash.
+  // Whoever has just hit the craft, or else is after it, made it crash. By a rule also the one it was close behind.
   causeOf(craft) {
     const { shooter } = this,
-      { now, hitAt, hitBy, behind } = craft.fstate?.mind || {};
+      { now, hitAt, hitBy, behind, target } = craft.fstate?.mind || {};
     if (hitBy && !hitBy.dead && now - hitAt < HIT_WITHIN) return hitBy;
     if (behind && !behind.dead) return behind;
+    if (shooter.control.Crash_Credits_Chased && canFight(craft, target) && distance(craft, target) < CHASED_WITHIN) return target;
     const { me } = shooter;
     return me && !me.dead && shooter.kind === 'fighter' && shooter.target === craft && me.player.team !== craft.player.team && Math.hypot(me.x - craft.x, me.y - craft.y, me.z - craft.z) < CHASED_WITHIN ? me : null;
   }

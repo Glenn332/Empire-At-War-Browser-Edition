@@ -1,4 +1,6 @@
 import { departureFlags, secondsToLeap } from './departure.js';
+import { closedFlag, stateOf } from './closedtargets.js';
+import { jumpNumber } from './portalrules.js';
 
 export const UNIT = 16,
   SHOT = 9,
@@ -232,6 +234,7 @@ export class SpaceRecorder {
         (u.flip ? 32 : 0) |
         (u.hyper && !u.hyper.shown ? 64 : 0) |
         (u.shieldBarDown ? 128 : 0) |
+        closedFlag(u) |
         departureFlags(u);
       u.flip = false;
       U[o + 2] = u.x;
@@ -244,8 +247,8 @@ export class SpaceRecorder {
       U[o + 9] = u.maxShield ? u.shield / u.maxShield : 0;
       U[o + 10] = u.speed || 0;
       U[o + 11] = u.shieldFlash || 0;
-      // how dark a ship in its jump is, or the seconds left to one that is about to leave
-      U[o + 12] = u.hyper ? (u.hyper.dark ?? 1) : u.scriptCourse?.leaving >= 0 ? secondsToLeap(u.scriptCourse) : 0;
+      // how dark a ship in its jump is or the frame of its portal (portalrules.js), or the seconds left to one that is about to leave
+      U[o + 12] = u.hyper ? jumpNumber(u) : u.scriptCourse?.leaving >= 0 ? secondsToLeap(u.scriptCourse) : 0;
       U[o + 13] = u.seenBy || 0;
       U[o + 14] = u.target && !u.target.dead ? u.target.id : -1;
       U[o + 15] = u.aim === undefined ? NaN : u.aim;
@@ -266,23 +269,23 @@ export class SpaceRecorder {
       if (!sent || sent.length !== hs.length * 5) this.sentPoints.set(u.id, (sent = new Float64Array(hs.length * 5).fill(NaN)));
       for (let k = 0; k < hs.length; k++) {
         const hp = hs[k],
-          alive = hp.alive ? 1 : 0,
+          state = stateOf(hp),
           target = hp.target && !hp.target.dead ? hp.target.id : -1,
           health = hp.maxHealth ? hp.health / hp.maxHealth : 1,
           // (a turret hardpoint's turn and barrel lift, so the page draws the turret where its shots leave from)
           yaw = hp.turretPivot ? hp.turretPivot.yaw : 0,
           pitch = hp.turretPivot ? hp.turretPivot.pitch : 0,
           at = k * 5;
-        if (sent[at] === alive && sent[at + 1] === target && sent[at + 2] === health && sent[at + 3] === yaw && sent[at + 4] === pitch)
+        if (sent[at] === state && sent[at + 1] === target && sent[at + 2] === health && sent[at + 3] === yaw && sent[at + 4] === pitch)
           continue;
-        sent[at] = alive;
+        sent[at] = state;
         sent[at + 1] = target;
         sent[at + 2] = health;
         sent[at + 3] = yaw;
         sent[at + 4] = pitch;
         H[h] = u.id;
         H[h + 1] = k;
-        H[h + 2] = alive;
+        H[h + 2] = state;
         H[h + 3] = target;
         H[h + 4] = health;
         H[h + 5] = yaw;

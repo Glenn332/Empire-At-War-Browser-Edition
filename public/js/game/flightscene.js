@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { unitById } from './battleids.js';
 import { arrivalBlack } from './groundarrival.js';
+import { portalOf, secondsToOpen } from './portalrules.js';
 import { HYPER, LOGIC_FPS } from './sim.js';
 import { cameraAt, craftOf, Follower, halfOf, isHidden, lensFor, planShot, planWide } from './sceneshots.js';
 import { releaseAt } from './releaseshot.js';
@@ -17,6 +18,7 @@ const TUNNEL_END = 0.65; // the share of a ride from which it leaves the tunnel
 const LEAVES = 0.72; // and the seconds that takes
 const FOV = 50;
 const RIDE_FOV = 68;
+const RIDE_BACK = 4.3; // sizes of the craft the view is behind it
 const USUAL_PLACE = 800; // the size of what stands at a place, without one
 const USUAL_SHOT = 5; // seconds of a shot without a length
 const LARGEST_SHIPS = 10; // the ones shown behind the deploy screen
@@ -214,7 +216,7 @@ export class FlightScenes {
   shake(now) {
     if (!this.jolt) return;
     const since = now - this.jolt.at,
-      strength = this.jolt.strength * Math.exp(-since * JOLT_FADES);
+      strength = this.jolt.strength * this.shooter.liking.shake * Math.exp(-since * JOLT_FADES);
     if (strength < 0.0002) {
       this.jolt = null;
       return;
@@ -345,7 +347,7 @@ export class FlightScenes {
       size = shooter.sizeOf(riding),
       ahead = _spot.set(Math.cos(riding.heading), Math.sin(riding.heading), 0),
       z = riding.z || 0;
-    camera.position.set(riding.x - ahead.x * size * 4.3, riding.y - ahead.y * size * 4.3, z + size * 1.15);
+    camera.position.set(riding.x - ahead.x * size * RIDE_BACK, riding.y - ahead.y * size * RIDE_BACK, z + size * 1.15);
     this.aim(riding.x + ahead.x * size * 18, riding.y + ahead.y * size * 18, z + size * 0.7, RIDE_FOV);
   }
 
@@ -371,12 +373,14 @@ export class FlightScenes {
     const { riding } = this;
     if (!riding?.hyper) return undefined;
     const frame = Math.max(0, riding.hyper.f),
-      out = (frame - HYPER.show) / LOGIC_FPS;
+      portal = portalOf(riding),
+      out = portal ? -secondsToOpen(riding, this.shooter.sizeOf(riding) * RIDE_BACK) : (frame - HYPER.show) / LOGIC_FPS;
     return {
       Share: out < 0 ? 1 : Math.max(0, TUNNEL_END * (1 - out / LEAVES)),
       Time: seconds(),
       Left: Math.max(0, (HYPER.frames - frame) / LOGIC_FPS),
-      Name: this.shooter.offers.buyer.arriving?.name || riding.name
+      Name: this.shooter.offers.buyer.arriving?.name || riding.name,
+      Portal: portal ? { Color: portal.row.color, Deep_Color: portal.row.deep, Opens_In: Math.max(0, -out) } : undefined
     };
   }
 

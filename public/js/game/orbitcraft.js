@@ -66,6 +66,7 @@ function flightState(pilot, craft) {
     camDist: pilot.cam.dist || 1,
     fov: pilot.cam.fov,
     shake: pilot.cam.shake,
+    shaking: pilot.liking?.shake ?? 1,
     pull: pilot.pull,
     throttle: pilot.throttle,
     pitch: craft.pitch,

@@ -5,6 +5,7 @@
 import { Box3, Vector3 } from '../../vendor/three/build/three.module.js';
 import { db } from '../gamedata.js';
 import { buildModel, getModelData } from '../model.js';
+import { closeShip } from './closedtargets.js';
 import { asNumber } from './scriptdisplay.js';
 import { screensOf } from './controlscreens.js';
 import { jumpOut, setCourse, startDuel, takeAway } from './shipcourse.js';
@@ -70,27 +71,40 @@ function setReach(ship, reach, guns) {
   for (const range of ['attackRange', 'maxRange', 'engageRange']) ship[range] = Math.max(ship[range] || 0, reach);
 }
 
-// The planets, wrecks and rocks about the map as upright boxes, and its asteroid fields. A box all round the middle of
-// the battle, as a sky has, is none.
-function sceneryOf(world, scenery) {
+// The planets, wrecks and rocks about the map as upright boxes. A box all round the middle of the battle, as a sky has,
+// is none.
+export function sceneryBoxes(world, scenery) {
   const boxes = [],
     box = new Box3(),
     middle = new Vector3((world.min.x + world.max.x) / 2, (world.min.y + world.max.y) / 2, 0);
-  const add = (center, size, kind) => {
-    if (Math.max(size.x, size.y, size.z) >= SMALLEST_SCENERY) boxes.push({ X: center.x, Y: center.y, Z: center.z, Length: size.x, Width: size.y, Height: size.z, Kind: kind });
-  };
   for (const { group, inst } of scenery || []) {
     if (!inst || inst.box.isEmpty()) continue;
     group.updateMatrixWorld(true);
     box.copy(inst.box).applyMatrix4(inst.root.matrixWorld);
-    if (!box.containsPoint(middle)) add(box.getCenter(new Vector3()), box.getSize(new Vector3()), 'Scenery');
-  }
-  for (const field of world.units) {
-    if (field.dead || !field.type.bool('Is_Asteroid_Field') || !field.hitA) continue;
-    const wide = Math.max(field.hitA, field.hitB) * 2;
-    add({ x: field.x, y: field.y, z: field.z + field.hitZ }, { x: wide, y: wide, z: field.hitC * 2 }, 'Asteroids');
+    if (!box.containsPoint(middle)) boxes.push(boxRow(box.getCenter(new Vector3()), box.getSize(new Vector3()), 'Scenery'));
   }
   return boxes;
+}
+
+const boxRow = (center, size, kind) => ({
+  X: center.x,
+  Y: center.y,
+  Z: center.z,
+  Length: size.x,
+  Width: size.y,
+  Height: size.z,
+  Kind: kind
+});
+
+// Those and the asteroid fields, without the small ones. boxes: what the page of a battle on the battle thread measured.
+function sceneryOf(world, { scenery, boxes = sceneryBoxes(world, scenery) }) {
+  const fields = world.units
+    .filter(field => !field.dead && field.type.bool('Is_Asteroid_Field') && field.hitA)
+    .map(field => {
+      const wide = Math.max(field.hitA, field.hitB) * 2;
+      return boxRow({ x: field.x, y: field.y, z: field.z + field.hitZ }, { x: wide, y: wide, z: field.hitC * 2 }, 'Asteroids');
+    });
+  return [...boxes, ...fields].filter(({ Length, Width, Height }) => Math.max(Length, Width, Height) >= SMALLEST_SCENERY);
 }
 
 // The length, width and height of a type's hull and how high its middle is, once its model is loaded.
@@ -164,7 +178,7 @@ export function fleetObject(scripts) {
       return { Left: min.x, Right: max.x, Bottom: min.y, Top: max.y };
     },
     // what stands about the battlefield, for a script that lays courses round it
-    Get_Scenery: () => sceneryOf(world, scripts.game.scenery),
+    Get_Scenery: () => sceneryOf(world, scripts.game),
     Clear_Map: options => {
       directed();
       clearMap(world, options?.Scenery !== false);
@@ -199,11 +213,12 @@ export function fleetObject(scripts) {
       if (!unit.isSquad) {
         setStrength(unit, given.Health, given.Shield);
         setHandling(unit, given.Speed, given.Turning);
-        unit.z += asNumber(given.Height);
+        unit.flightHeight = asNumber(given.Height);
+        unit.z += unit.flightHeight;
         unit.leastHull = Math.min(1, Math.max(0, asNumber(given.Least_Hull)));
         if (given.Reach !== undefined) setReach(unit, Math.min(LONGEST_REACH, Math.max(0, asNumber(given.Reach))), given.Reach_Guns);
         if (given.Invulnerable === true) unit.invulnerable = true;
-        if (given.Targetable === false) unit.targetableUnit = false;
+        if (given.Targetable === false) closeShip(unit, true);
         if (given.Launches === false) unit.noGarrison = true;
       }
       if (given.Jump !== false && (unit.isSquad || unit.isMobile)) world.startHyperspace(unit);
@@ -231,7 +246,9 @@ export function fleetObject(scripts) {
       const { Find_Way, Time, Apart } = tableOf(options),
         time = Time === undefined ? undefined : Math.min(60, Math.max(0.1, asNumber(Time))),
         apart = Math.min(10, Math.max(0, asNumber(Apart, 0)));
-      leaversOf(what).filter(unit => !unit.dead && !unit.hyper).forEach((unit, index) => jumpOut(unit, { findsWay: Find_Way === true, time, wait: index * apart }));
+      leaversOf(what)
+        .filter(unit => !unit.dead)
+        .forEach((unit, index) => jumpOut(unit, { findsWay: Find_Way === true, time, wait: index * apart }));
     },
     // the craft of a squadron nobody has seen yet, still far off in their jump, never come
     Call_Off: squadron => {

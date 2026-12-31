@@ -4,7 +4,10 @@ import * as THREE from 'three';
 import { lighting, loadModel, setPlanetEnvironment, setWind } from '../model.js';
 import { loadALO } from '../alo.js';
 import { lightSky, skyMaterial } from './terrain.js';
+import { make, textureOf } from './groundclouds.js';
+import { SHAPES, landSkyMaterial } from './landsky.js';
 import { landModelName } from './landmodels.js';
+import { setDepths } from './grounddepths.js';
 
 const PLAIN_HAZE = [0.75, 0.8, 0.85];
 const wayOf = light => new THREE.Vector3(...light.dir).normalize();
@@ -24,7 +27,9 @@ export function daylightAround(environment, dimmest) {
 
 export function setGroundLight(environment, look) {
   lighting.fogTint.value.setRGB(...hazeColor(environment));
-  lighting.fogRange.value.set(...look.haze);
+  lighting.fogRange.value.set(...(environment?.haze || look.haze).map(far => far * (environment?.hazeShare ?? 1)));
+  setDepths(lighting, environment?.depths || look.depths);
+  lighting.lamps.value = environment?.lamps || null;
   if (!environment?.lights) return;
   setPlanetEnvironment(environment);
   const [sun, first, second] = environment.lights,
@@ -50,10 +55,22 @@ export function setGroundLight(environment, look) {
 // Stars shine by themselves, whatever the light.
 const domeParams = ({ shader, params }) => (/starfield/i.test(shader || '') ? { ...params, Emissive: [0.5, 0.5, 0.5] } : params);
 
+// The domes of a sky's model: the name of each and what its own material says.
+const domesIn = data =>
+  new Map(
+    (data?.meshes || [])
+      .filter(mesh => /skydome|starfield/i.test(mesh.subs[0]?.material.shader || ''))
+      .map(mesh => [mesh.name.toUpperCase(), domeParams(mesh.subs[0].material)])
+  );
+
 // The map's sky in place of the stars.
 export class GroundSky {
-  constructor(renderer) {
+  // look: the <Land_Sky> of the mod, or null
+  constructor(renderer, look = null) {
     this.renderer = renderer;
+    this.look = look;
+    this.shapes = null; // of the clouds of that sky
+    this.stops = new Set(); // of the worker that makes that picture
     this.steps = [];
     this.materials = [];
   }
@@ -67,22 +84,24 @@ export class GroundSky {
       const [tilt, turn] = environment.skyAngles?.[type.name.toUpperCase()] || [0, 0];
       sky.root.scale.setScalar(type.num('Scale_Factor', 1));
       sky.root.quaternion.setFromEuler(new THREE.Euler(radians(tilt), 0, radians(turn), 'ZYX')).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2));
-      this.dress(sky, data);
+      this.dress(sky, data, environment.cover, environment.cover ? undefined : await this.finerDomes(domesIn(data)));
       this.hang(sky);
       return;
     }
   }
 
   // Domes are drawn with the land's sky material, which goes over into the haze at the horizon (some mods draw theirs as
-  // stars, which would hide it); all else keeps its own. None of it has depth: it is behind everything.
-  dress(sky, data) {
-    const domes = new Map((data?.meshes || []).filter(mesh => /skydome|starfield/i.test(mesh.subs[0]?.material.shader || '')).map(mesh => [mesh.name.toUpperCase(), domeParams(mesh.subs[0].material)]));
+  // stars, which would hide it); all else keeps its own. None of it has depth: it is behind everything. Weather with clouds of
+  // its own (cover) hides the sun and all but the dome. finer: materials of a <Land_Sky> in place of the usual ones
+  dress(sky, data, cover, finer = new Map()) {
+    const domes = domesIn(data);
     for (const [name, node] of sky.meshByName)
       node.traverse(part => {
         if (!part.isMesh) return;
         const params = domes.get(name);
         if (params) {
-          part.material = skyMaterial(params, part.geometry);
+          part.material = finer.get(name) || skyMaterial(params, part.geometry);
+          if (cover) part.material.uniforms.cover.value.set(...cover, 1);
           this.steps.push(part.material.userData.tick);
         } else {
           const source = part.material;
@@ -91,8 +110,26 @@ export class GroundSky {
           part.material.depthTest = part.material.depthWrite = false;
         }
         part.frustumCulled = false;
+        // (a sun of the model's own stands where the map puts it, and not where its light comes from)
+        const isSun = !params && /sun/i.test(name);
+        if (!params && (cover || (finer.size && this.look.glow && isSun))) part.visible = false;
         this.materials.push(part.material);
       });
+  }
+
+  // The materials of those domes that a <Land_Sky> draws anew.
+  async finerDomes(domes) {
+    const { look } = this,
+      finer = new Map();
+    if (!look || !domes.size) return finer;
+    const picture = await make(this.stops, 'map', SHAPES);
+    if (!picture) return finer;
+    this.shapes = textureOf(picture, { isSmall: true });
+    for (const [name, params] of domes) {
+      const material = params.CloudTexture && (await landSkyMaterial(params, look, this.shapes));
+      if (material) finer.set(name, material);
+    }
+    return finer;
   }
 
   hang(sky) {
@@ -117,6 +154,8 @@ export class GroundSky {
   }
 
   dispose() {
+    for (const stop of this.stops) stop();
     for (const material of this.materials) material.dispose();
+    this.shapes?.dispose();
   }
 }

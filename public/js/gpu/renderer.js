@@ -3,9 +3,12 @@ import { families, PARAMS } from './programs.js';
 import './programs-galactic.js';
 import { env, webkit, dropGPU } from './env.js';
 import { dropDisposeHandlers } from '../rendererrelease.js';
+import { releaseCanvas } from '../canvasrelease.js';
 
 const SLOT = 256;
 const SLOTS = 4096;
+// Changed slots this near each other go to the card in one write.
+const SLOT_GAP = 8;
 const PASS = 1024;
 const PASSES = 64;
 const BONES = 1536;
@@ -192,6 +195,32 @@ function changedRows(names, attrs, g, count) {
   return hi > lo ? [lo, hi] : [0, 0];
 }
 
+// Puts `size` numbers a row into rows of `stride` numbers, from `at` on. (The usual sizes are written out: this is most of
+// the work of a geometry that changes every frame.)
+function copyRows(from, size, to, stride, at, first, end) {
+  let o = first * stride + at,
+    q = first * size;
+  if (size === 2)
+    for (let i = first; i < end; i++, o += stride, q += 2) {
+      to[o] = from[q];
+      to[o + 1] = from[q + 1];
+    }
+  else if (size === 3)
+    for (let i = first; i < end; i++, o += stride, q += 3) {
+      to[o] = from[q];
+      to[o + 1] = from[q + 1];
+      to[o + 2] = from[q + 2];
+    }
+  else if (size === 4)
+    for (let i = first; i < end; i++, o += stride, q += 4) {
+      to[o] = from[q];
+      to[o + 1] = from[q + 1];
+      to[o + 2] = from[q + 2];
+      to[o + 3] = from[q + 3];
+    }
+  else for (let i = first; i < end; i++, o += stride) for (let j = 0; j < size; j++) to[o + j] = from[q++];
+}
+
 const NOOP_OBJECT = THREE.Object3D.prototype.onBeforeRender,
   NOOP_OBJECT_AFTER = THREE.Object3D.prototype.onAfterRender,
   NOOP_MATERIAL = THREE.Material.prototype.onBeforeRender;
@@ -202,6 +231,13 @@ const _proj = new THREE.Matrix4(),
   _cam = new THREE.Vector3();
 
 const UPLOAD_WAIT_MS = 10000;
+
+// The solid parts in a batch of ships show their outside only, as in the original: its ship shaders leave culling on.
+// Asked at every draw, since a mod's own effect, which may want both sides, can load after the batch is made.
+const sideOf = (object, material) =>
+  object.outsideOnly && !material.transparent && material.side === THREE.DoubleSide && !material.userData.bothSides
+    ? THREE.FrontSide
+    : material.side;
 
 export class GPURenderer {
   static async open(wait = START_WAIT_MS, acceptAdapter = null) {
@@ -256,6 +292,12 @@ export class GPURenderer {
     this.autoClear = true;
     // a pass drawn under a later one on the same canvas: keep it in the MSAA target and let the last pass resolve it all once
     this.holdResolve = false;
+    // direct canvas uses MSAA unless disabled; PostFX fullscreen quads set canvasFlat to draw 1x directly to the swapchain with no depth
+    this.antialias = true;
+    this.canvasFlat = false;
+    // caller guarantees nothing reads or loads depth/stencil after the pass (never discards depth on depthTexture/depthOnly
+    // targets or softSplit pass 1)
+    this.discardDepth = false;
     this.sortObjects = true;
     this.outputColorSpace = THREE.LinearSRGBColorSpace;
     this.debug = { checkShaderErrors: false };
@@ -307,6 +349,9 @@ export class GPURenderer {
     this.instBufs = new WeakMap();
     this.framedAt = new WeakMap();
     this.geoSeen = new WeakMap();
+    this.keyOwners = new WeakMap();
+    this.idxOwners = new WeakMap();
+    this.geoKeys = new WeakMap();
     this.matState = new WeakMap();
     this.modules = new Map();
     this.pipelines = new Map();
@@ -404,7 +449,7 @@ export class GPURenderer {
       const t = d.createTexture({
         size: [1, 1, 1],
         format,
-        dimension: '2d',
+        dimension: dim === '3d' ? '3d' : '2d',
         usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
       });
       if (data) d.queue.writeTexture({ texture: t }, data, { bytesPerRow: data.byteLength }, [1, 1, 1]);
@@ -413,6 +458,7 @@ export class GPURenderer {
     this.empty = {
       '2d': tex('rgba8unorm', '2d', new Uint8Array([0, 0, 0, 255])),
       '2d-array': tex('rgba8unorm', '2d-array', new Uint8Array([0, 0, 0, 255])),
+      '3d': tex('rgba8unorm', '3d', new Uint8Array([0, 0, 0, 255])),
       'unfilterable-float': tex('rgba32float', '2d', new Float32Array(4))
     };
     this.noDepth = d
@@ -544,8 +590,19 @@ export class GPURenderer {
     this.sent(t);
   }
   // (for the target set now, as a program is made for one kind of picture)
-  compile(scene, camera) {
-    const T = this.targetOf(this.target);
+  compile(scene, camera, opts) {
+    const upload = !opts || opts.upload !== false;
+    const T =
+      !this.target && this.canvasFlat
+        ? {
+            key: 'canvas|' + this.format + '|' + this.depthFormat + (this.antialias ? '|ms' + MSAA : ''),
+            format: this.format,
+            depthFormat: this.depthFormat,
+            hasStencil: true,
+            depthOnly: false,
+            samples: this.antialias ? MSAA : 1
+          }
+        : this.targetOf(this.target);
     scene.traverseVisible(o => {
       if (!o.isMesh) return;
       for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
@@ -554,17 +611,20 @@ export class GPURenderer {
         const sides =
           m.transparent === true && m.side === THREE.DoubleSide && m.forceSinglePass === false
             ? [THREE.BackSide, THREE.FrontSide]
-            : [m.side];
+            : [sideOf(o, m)];
+        const cw = o.matrixWorld.determinant() < 0;
         for (const side of sides) {
-          const pipe = this.pipeline(S, m, !!o.isInstancedMesh, side, o.matrixWorld.determinant() < 0, T);
-          for (const t of S.fam.textures(m)) if (t) this.sent(t);
-          if (pipe.ready) this.materialGroup(S, m, pipe);
+          const pipe = this.pipeline(S, m, !!o.isInstancedMesh, side, cw, T);
+          // Also warm the fade-enabled variant so fog-of-war reveals and move ghosts never pop solid or invisible.
+          if (S.fam.fades && !(m.defines && m.defines.UNLIT)) this.pipeline(S, m, !!o.isInstancedMesh, side, cw, T, true);
+          if (upload) for (const t of S.fam.textures(m)) if (t) this.sent(t);
+          if (upload && pipe.ready) this.materialGroup(S, m, pipe);
         }
       }
     });
   }
-  compileAsync(scene, camera) {
-    this.compile(scene, camera);
+  compileAsync(scene, camera, _shaderScene, opts) {
+    this.compile(scene, camera, opts);
     // A camera cut can request many fading materials in the same frame. Compile
     // while each mesh is visible, then wait once for all work in this batch.
     if (!this.compileBatch) {
@@ -579,14 +639,51 @@ export class GPURenderer {
   }
   dispose() {
     this.disposed = true;
-    this.device.destroy();
+    try {
+      this.context?.unconfigure?.();
+    } catch {}
+    releaseCanvas(this.domElement);
+    this.context = null;
+    try {
+      this.device?.destroy?.();
+    } catch {}
+    this.device = null;
     // a render target that outlives the battle (the sky atlas) would keep this renderer, and its last frame's lists
     // the battle's meshes, in memory
-    if (this.onTargetDispose) dropDisposeHandlers(new Set([this.onTargetDispose]));
+    const handlers = new Set([this.onTargetDispose, this.onTextureDispose, this.onGeometryDispose].filter(Boolean));
+    if (handlers.size) dropDisposeHandlers(handlers);
     this.lists = { opaque: [], transparent: [], items: [], n: 0 };
+    this.clears?.clear?.();
+    this.unsupported?.clear?.();
+    this.modules?.clear?.();
+    this.pipelines?.clear?.();
+    this.layouts?.clear?.();
+    this.samplers?.clear?.();
+    this.pending?.clear?.();
+    this.chunks = [];
+    this.chunkAt = 0;
+    this.retired = [];
+    this.retiredSlots = [];
+    this.retiredPass = [];
+    this.trash = [];
+    this.passChunk = null;
+    this.arenaObj = null;
+    this.empty = null;
+    this.noDepth = null;
+    this.compareSampler = null;
+    this.defaults = null;
+    this.compileBatch = null;
+    this.encoder = null;
+    this.canvasTex = null;
+    this.capture = null;
+    this.target = null;
   }
   later(...xs) {
     for (const x of xs) if (x) this.trash.push(x);
+  }
+  destroyNowOrLater(...xs) {
+    if (this.encoder) this.later(...xs);
+    else for (const x of xs) x?.destroy();
   }
 
   // A render target's dispose() lets its GPU textures go now, as WebGL does: shadow maps, the full-screen bloom and
@@ -601,8 +698,85 @@ export class GPURenderer {
     if (t.depthTexture) this.depthViews.delete(t.depthTexture);
     t.removeEventListener?.('dispose', this.onTargetDispose);
     // a frame being recorded may still use them: they go after it is submitted
-    if (this.encoder) this.later(s.color, s.depth, s.multisampled, s.solid?.tex);
-    else for (const x of [s.color, s.depth, s.multisampled, s.solid?.tex]) x?.destroy();
+    this.destroyNowOrLater(s.color, s.depth, s.multisampled, s.solid?.tex);
+  }
+
+  // A texture's dispose() frees its GPU copy now, matching WebGL and dropTarget().
+  // A texture used again after dispose() uploads anew (or restores its file pixels).
+  dropTexture(t) {
+    const e = this.textures.get(t);
+    if (!e || e.rt) return;
+    this.textures.delete(t);
+    t.removeEventListener?.('dispose', this.onTextureDispose);
+    if (e.tex) this.destroyNowOrLater(e.tex);
+  }
+
+  trackGeoOwner(mapName, key, geo, recordField) {
+    if (!key || !geo) return;
+    const gk = (this.geoKeys ||= new WeakMap());
+    let rec = gk.get(geo);
+    // (asked for every draw: a shape that is on record already needs no look through the others that share its key)
+    if (rec?.[recordField].has(key)) return;
+    const owners = (this[mapName] ||= new WeakMap());
+    let set = owners.get(key);
+    if (!set) owners.set(key, (set = new Set()));
+    let found = false;
+    for (const ref of set) {
+      const o = ref.deref();
+      if (!o) set.delete(ref);
+      else if (o === geo) found = true;
+    }
+    if (!found) set.add(new WeakRef(geo));
+    if (!rec) gk.set(geo, (rec = { keys: new Set(), indices: new Set() }));
+    rec[recordField].add(key);
+  }
+
+  releaseGeoOwner(mapName, key, geo) {
+    const owners = this[mapName];
+    const set = owners?.get(key);
+    if (!set) return false;
+    let alive = false;
+    for (const ref of set) {
+      const o = ref.deref();
+      if (!o || o === geo) set.delete(ref);
+      else alive = true;
+    }
+    if (!set.size) owners.delete(key);
+    return alive;
+  }
+
+  // A geometry's dispose() frees its vertex and index GPU buffers only once no other live geometry shares them.
+  dropGeometry(geometry) {
+    const rec = this.geoKeys?.get(geometry);
+    const keys = rec ? [...rec.keys] : [];
+    const fallbackKey = geometry.attributes?.position || geometry;
+    if (!keys.includes(fallbackKey)) keys.push(fallbackKey);
+    const indices = rec ? [...rec.indices] : [];
+    if (geometry.index && !indices.includes(geometry.index)) indices.push(geometry.index);
+    const hasSeen = this.geoSeen.delete(geometry);
+    this.geoKeys?.delete(geometry);
+    geometry.removeEventListener?.('dispose', this.onGeometryDispose);
+    const toFree = new Set();
+    let touched = hasSeen;
+    for (const keyAttr of keys) {
+      const byKey = this.geos.get(keyAttr);
+      const stillOwned = this.releaseGeoOwner('keyOwners', keyAttr, geometry);
+      if (byKey && !stillOwned) {
+        touched = true;
+        this.geos.delete(keyAttr);
+        for (const g of byKey.values()) if (g.buffer) toFree.add(g.buffer);
+      }
+    }
+    for (const idx of indices) {
+      const idxBuf = this.instBufs.get(idx);
+      const stillOwned = this.releaseGeoOwner('idxOwners', idx, geometry);
+      if (idxBuf && !stillOwned) {
+        touched = true;
+        this.instBufs.delete(idx);
+        if (idxBuf.buffer) toFree.add(idxBuf.buffer);
+      }
+    }
+    if (touched && toFree.size) this.destroyNowOrLater(...toFree);
   }
 
   begin() {
@@ -645,10 +819,7 @@ export class GPURenderer {
       q.writeBuffer(I.buffer, 0, I.u32, 0, n * 5);
     }
     if (this.arenaObj.used) q.writeBuffer(this.arenaObj.buffer, 0, this.arenaObj.f32, 0, this.arenaObj.used / 4);
-    if (this.pslots.used) {
-      q.writeBuffer(this.pslots.buffer, 0, this.pslots.f32, 0, (this.pslots.used * SLOT) / 4);
-      q.writeBuffer(this.indirect.buffer, 0, this.indirect.u32, 0, this.pslots.used * 5);
-    }
+    if (this.pslots.used) this.sendSlots(q);
     for (const [C, n] of this.retiredPass) q.writeBuffer(C.buffer, 0, C.f32, 0, (n * PASS) / 4);
     if (this.passAt) q.writeBuffer(this.passChunk.buffer, 0, this.passChunk.f32, 0, (this.passAt * PASS) / 4);
     q.submit([enc.finish()]);
@@ -715,86 +886,104 @@ export class GPURenderer {
       const c = this.domElement,
         w = c.width,
         h = c.height;
+      const samples = this.antialias && !this.canvasFlat ? MSAA : 1;
+      const hasDepth = !this.canvasFlat;
       let s = this.canvasState;
-      if (!s || s.w !== w || s.h !== h) {
+      if (!s || s.w !== w || s.h !== h || s.samples !== samples || !!s.depth !== hasDepth) {
         if (s) this.later(s.color, s.depth, s.solid?.tex);
         const usage = GPUTextureUsage.RENDER_ATTACHMENT;
+        const depthFormat = hasDepth ? this.depthFormat : undefined;
+        const color = samples > 1 ? this.device.createTexture({ size: [w, h], format: this.format, sampleCount: samples, usage }) : null;
+        const depth = hasDepth
+          ? this.device.createTexture({
+              size: [w, h],
+              format: this.depthFormat,
+              sampleCount: samples,
+              usage: usage | GPUTextureUsage.TEXTURE_BINDING
+            })
+          : null;
         s = this.canvasState = {
           depthRead: null,
           w,
           h,
-          samples: MSAA,
+          samples,
           format: this.format,
-          color: this.device.createTexture({ size: [w, h], format: this.format, sampleCount: MSAA, usage }),
-          depth: this.device.createTexture({
-            size: [w, h],
-            format: this.depthFormat,
-            sampleCount: MSAA,
-            usage: usage | GPUTextureUsage.TEXTURE_BINDING
-          }),
-          depthFormat: this.depthFormat
+          color,
+          depth,
+          depthFormat,
+          hasStencil: hasDepth,
+          depthOnly: false,
+          colorView: color ? color.createView() : null,
+          depthView: depth ? depth.createView() : undefined,
+          key: 'canvas|' + this.format + '|' + (depthFormat || '') + (samples > 1 ? '|ms' + samples : '')
         };
-        s.colorView = s.color.createView();
-        s.depthView = s.depth.createView();
-        s.key = 'canvas|' + this.format + '|' + this.depthFormat;
       }
       return s;
     }
     let s = this.targets.get(t);
-    const samples = t.samples > 1 && !t.depthTexture ? MSAA : 1;
-    if (!s || s.w !== t.width || s.h !== t.height || s.samples !== samples) {
+    const depthOnly = !!(t.depthOnly && t.depthBuffer);
+    const samples = depthOnly || t.depthTexture || !(t.samples > 1) ? 1 : MSAA;
+    if (!s || s.w !== t.width || s.h !== t.height || s.samples !== samples || s.depthOnly !== depthOnly) {
       if (s) this.later(s.color, s.depth, s.multisampled, s.solid?.tex);
       else if (typeof t.addEventListener === 'function')
         t.addEventListener('dispose', (this.onTargetDispose ||= ev => this.dropTarget(ev.target)));
       const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC;
       const tx = t.texture,
         format = tx.type === THREE.HalfFloatType ? 'rgba16float' : 'rgba8unorm',
-        levels = tx.generateMipmaps && MIP_FILTERS.has(tx.minFilter) ? Math.floor(Math.log2(Math.max(t.width, t.height))) + 1 : 1;
+        levels =
+          !depthOnly && tx.generateMipmaps && MIP_FILTERS.has(tx.minFilter) ? Math.floor(Math.log2(Math.max(t.width, t.height))) + 1 : 1;
       // gen is unique over every target, so a bind group cached under it (pass groups key on the shadow map's gen)
       // never outlives the textures it was made with
       s = {
         w: t.width,
         h: t.height,
         samples,
-        format,
+        depthOnly,
+        format: depthOnly ? undefined : format,
+        color: null,
+        colorView: null,
         resolve: null,
         multisampled: null,
         gen: (this.targetGen = (this.targetGen || 0) + 1),
         levels
       };
-      s.color = this.device.createTexture({ size: [t.width, t.height], format, mipLevelCount: levels, usage });
-      if (samples > 1) {
-        s.multisampled = this.device.createTexture({
-          size: [t.width, t.height],
-          format,
-          sampleCount: samples,
-          usage: GPUTextureUsage.RENDER_ATTACHMENT
-        });
-        s.colorView = s.multisampled.createView();
-        s.resolve = s.color.createView({ baseMipLevel: 0, mipLevelCount: 1 });
-      } else s.colorView = s.color.createView({ baseMipLevel: 0, mipLevelCount: 1 });
-      s.depthFormat = t.depthBuffer ? DEPTH : undefined;
+      if (!depthOnly) {
+        s.color = this.device.createTexture({ size: [t.width, t.height], format, mipLevelCount: levels, usage });
+        if (samples > 1) {
+          s.multisampled = this.device.createTexture({
+            size: [t.width, t.height],
+            format,
+            sampleCount: samples,
+            usage: GPUTextureUsage.RENDER_ATTACHMENT
+          });
+          s.colorView = s.multisampled.createView();
+          s.resolve = s.color.createView({ baseMipLevel: 0, mipLevelCount: 1 });
+        } else s.colorView = s.color.createView({ baseMipLevel: 0, mipLevelCount: 1 });
+      }
+      s.depthFormat = depthOnly ? 'depth24plus' : t.depthBuffer ? DEPTH : undefined;
+      s.hasStencil = s.depthFormat === DEPTH;
       if (t.depthBuffer) {
         s.depth = this.device.createTexture({
           size: [t.width, t.height],
-          format: DEPTH,
+          format: s.depthFormat,
           sampleCount: samples,
           usage: samples > 1 ? GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING : usage
         });
         s.depthView = s.depth.createView();
       }
-      s.key = `rt|${format}|` + (t.depthBuffer ? 'd' : '') + (samples > 1 ? '|ms' + samples : '');
+      s.key = depthOnly ? 'rt|z|' + s.depthFormat : `rt|${format}|` + (t.depthBuffer ? 'd' : '') + (samples > 1 ? '|ms' + samples : '');
       this.targets.set(t, s);
       if (t.depthTexture && s.depth)
         this.depthViews.set(t.depthTexture, { view: s.depth.createView({ aspect: 'depth-only' }), gen: s.gen });
-      this.textures.set(t.texture, {
-        view: levels > 1 ? s.color.createView() : s.resolve || s.colorView,
-        gen: s.gen,
-        version: t.texture.version,
-        rt: true,
-        dim: '2d',
-        levels
-      });
+      if (!depthOnly)
+        this.textures.set(t.texture, {
+          view: levels > 1 ? s.color.createView() : s.resolve || s.colorView,
+          gen: s.gen,
+          version: t.texture.version,
+          rt: true,
+          dim: '2d',
+          levels
+        });
     }
     return s;
   }
@@ -825,27 +1014,41 @@ export class GPURenderer {
     if (!this.target) {
       if (!this.canvasTex) this.canvasTex = this.context.getCurrentTexture();
       T.resolve = this.canvasTex.createView();
+      if (T.samples === 1) T.colorView = T.resolve;
     }
     const soft = this.softWanted(L.transparent, T);
     this.softNow = soft;
-    const color = {
-      view: T.colorView,
-      resolveTarget: T.samples > 1 && !soft && !this.holdResolve ? T.resolve : undefined,
-      loadOp: owed && owed.color ? 'clear' : 'load',
-      storeOp: 'store',
-      clearValue: (owed && owed.value) || [0, 0, 0, 1]
-    };
+    // (a picture taken in the middle of the pass ends it and begins another, which needs the depth so far)
+    const dropDepth =
+      this.discardDepth &&
+      !T.depthOnly &&
+      !(this.target && this.target.depthTexture) &&
+      !L.transparent.some(it => this.stateOf(it.material).fam?.copiesScene);
+    const depthStore = !soft && dropDepth ? 'discard' : 'store';
+    const color = T.depthOnly
+      ? null
+      : {
+          view: T.colorView,
+          resolveTarget: T.samples > 1 && !soft && !this.holdResolve ? T.resolve : undefined,
+          loadOp: owed && owed.color ? 'clear' : 'load',
+          storeOp: 'store',
+          clearValue: (owed && owed.value) || [0, 0, 0, 1]
+        };
     const pass = this.encoder.beginRenderPass({
-      colorAttachments: [color],
+      colorAttachments: T.depthOnly ? [] : [color],
       depthStencilAttachment: T.depthView
         ? {
             view: T.depthView,
             depthLoadOp: owed && owed.depth ? 'clear' : 'load',
-            depthStoreOp: 'store',
+            depthStoreOp: depthStore,
             depthClearValue: 1,
-            stencilLoadOp: owed && owed.depth ? 'clear' : 'load',
-            stencilStoreOp: 'store',
-            stencilClearValue: 0
+            ...(T.hasStencil
+              ? {
+                  stencilLoadOp: owed && owed.depth ? 'clear' : 'load',
+                  stencilStoreOp: depthStore,
+                  stencilClearValue: 0
+                }
+              : {})
           }
         : undefined
     });
@@ -874,7 +1077,7 @@ export class GPURenderer {
       }
       this.renderObject(O[i++]);
     }
-    if (soft) this.softSplit(T, ctx);
+    if (soft) this.softSplit(T, ctx, dropDepth);
     for (const it of L.transparent) this.renderObject(it);
     this.pass.end();
     this.pass = null;
@@ -886,19 +1089,44 @@ export class GPURenderer {
     if (!this.softOn || env.soft === false || !T.depth || !list.length || (this.target && this.target.depthTexture)) return false;
     for (const it of list) {
       const S = this.stateOf(it.material);
-      if (S.fam && S.fam.soft && S.fam.soft(it.material)) return true;
+      if (!S.fam || !S.fam.soft || !S.fam.soft(it.material)) continue;
+      const g = it.geometry,
+        o = it.object;
+      if (o.isInstancedMesh) {
+        if (!(o.count > 0)) continue;
+      } else if (g.isInstancedBufferGeometry && !(g.instanceCount > 0)) continue;
+      const index = g.index,
+        pos = g.attributes && g.attributes.position,
+        dr = g.drawRange;
+      let start = dr.start,
+        end = dr.start + dr.count;
+      if (it.group !== null) {
+        start = Math.max(start, it.group.start);
+        end = Math.min(end, it.group.start + it.group.count);
+      }
+      if (index !== null) {
+        start = Math.max(start, 0);
+        end = Math.min(end, index.count);
+      } else if (pos) {
+        start = Math.max(start, 0);
+        end = Math.min(end, pos.count);
+      }
+      if (!(end - start > 0)) continue;
+      return true;
     }
     return false;
   }
 
-  softSplit(T, ctx) {
+  softSplit(T, ctx, dropDepth = false) {
     const d = this.device;
     this.pass.end();
-    // the depth of what is solid, one for each target: a frame can draw soft particles into more than one (the picture
-    // a lake mirrors, then the screen)
+    // the depth of what is solid, at half the size, one for each target: a frame can draw soft particles into more than one
+    // (the picture a lake mirrors, then the screen)
     if (!T.solid) {
+      const sw = Math.max(1, T.w >> 1),
+        sh = Math.max(1, T.h >> 1);
       const tex = d.createTexture({
-        size: [T.w, T.h],
+        size: [sw, sh],
         format: 'r32float',
         usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
       });
@@ -919,7 +1147,13 @@ export class GPURenderer {
   return vec4f(p * 2.0 - 1.0, 0.0, 1.0);
 }
 @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
-  return vec4f(textureLoad(dT, vec2i(p.xy), 0), 0.0, 0.0, 1.0);
+  let lim = vec2i(textureDimensions(dT)) - 1;
+  let c = vec2i(p.xy) * 2;
+  let d00 = textureLoad(dT, min(c, lim), 0);
+  let d10 = textureLoad(dT, min(c + vec2i(1, 0), lim), 0);
+  let d01 = textureLoad(dT, min(c + vec2i(0, 1), lim), 0);
+  let d11 = textureLoad(dT, min(c + vec2i(1, 1), lim), 0);
+  return vec4f(min(min(d00, d10), min(d01, d11)), 0.0, 0.0, 1.0);
 }`
       });
       R = this.softPipes[ms ? 'ms' : 'ss'] = {
@@ -944,7 +1178,7 @@ export class GPURenderer {
     rp.setBindGroup(0, T.softGroup);
     rp.draw(3);
     rp.end();
-    this.resumePass(T, ctx);
+    this.resumePass(T, ctx, dropDepth);
   }
 
   // Copies what is drawn so far into the texture (see scenepicture.js), and goes on drawing.
@@ -965,11 +1199,12 @@ export class GPURenderer {
     }
     if (T.samples > 1)
       this.encoder.beginRenderPass({ colorAttachments: [{ view: T.colorView, resolveTarget: copy.view, loadOp: 'load', storeOp: 'store' }] }).end();
-    else this.encoder.copyTextureToTexture({ texture: T.color }, { texture: copy.tex }, [T.w, T.h]);
+    else this.encoder.copyTextureToTexture({ texture: T.color || this.canvasTex }, { texture: copy.tex }, [T.w, T.h]);
     this.resumePass(T, this.ctx);
   }
 
-  resumePass(T, ctx) {
+  resumePass(T, ctx, dropDepth = false) {
+    const depthStore = dropDepth ? 'discard' : 'store';
     const pass = this.encoder.beginRenderPass({
       colorAttachments: [
         { view: T.colorView, resolveTarget: T.samples > 1 && !this.holdResolve ? T.resolve : undefined, loadOp: 'load', storeOp: 'store' }
@@ -978,9 +1213,8 @@ export class GPURenderer {
         ? {
             view: T.depthView,
             depthLoadOp: 'load',
-            depthStoreOp: 'store',
-            stencilLoadOp: 'load',
-            stencilStoreOp: 'store'
+            depthStoreOp: depthStore,
+            ...(T.hasStencil ? { stencilLoadOp: 'load', stencilStoreOp: depthStore } : {})
           }
         : undefined
     });
@@ -1060,6 +1294,12 @@ export class GPURenderer {
     v3(88, L.sunSpecular.value);
     if (L.shadowTint) v3(220, L.shadowTint.value);
     else f[o + 220] = f[o + 221] = f[o + 222] = -1;
+    f.fill(0, o + 224, o + 236);
+    if (L.depths) {
+      L.depths.value.toArray(f, o + 224);
+      L.deepHaze.value.toArray(f, o + 228);
+      L.deepShade.value.toArray(f, o + 232);
+    }
     const B = env.bolts,
       bn = B && L === this.lighting ? B.boltN.value : 0;
     f[o + 91] = bn;
@@ -1170,6 +1410,13 @@ export class GPURenderer {
   }
 
   push(object, geometry, material, groupOrder, z, group) {
+    if (
+      this.target?.depthOnly &&
+      this.target.depthBuffer &&
+      (material.depthWrite === false || material.depthTest === false) &&
+      !material.stencilWrite
+    )
+      return;
     const L = this.lists;
     let it = L.items[L.n];
     if (!it) L.items[L.n] = it = { id: 0, object: null, geometry: null, material: null, groupOrder: 0, renderOrder: 0, z: 0, group: null };
@@ -1207,7 +1454,7 @@ export class GPURenderer {
     if (material.transparent === true && material.side === THREE.DoubleSide && material.forceSinglePass === false) {
       this.draw(object, geometry, material, group, THREE.BackSide);
       this.draw(object, geometry, material, group, THREE.FrontSide);
-    } else this.draw(object, geometry, material, group, material.side);
+    } else this.draw(object, geometry, material, group, sideOf(object, material));
     object.onAfterRender(this, scene, camera, geometry, material, group);
   }
 
@@ -1296,7 +1543,7 @@ export class GPURenderer {
     r.vo.length = 0;
     this.vertexBuffers(r, pipe, geometry, object, instances);
     if (r.indexed) {
-      const ib = this.indexBuffer(index);
+      const ib = this.indexBuffer(index, geometry);
       r.ib = ib.buffer;
       r.ibFormat = ib.format;
     }
@@ -1311,6 +1558,7 @@ export class GPURenderer {
       r.slotGroup = P.group;
       r.slotOffset = k * SLOT;
       r.slot = k;
+      P.written.push(k);
       const a = this.indirect.u32,
         q = k * 5;
       a[q] = count;
@@ -1429,7 +1677,7 @@ export class GPURenderer {
     for (let k = i; k < j; k++) {
       const { object, geometry, material } = O[k];
       if (!object.layers.test(camera.layers)) continue;
-      const r = this.prepare(object, geometry, material, null, material.side, ctx);
+      const r = this.prepare(object, geometry, material, null, sideOf(object, material), ctx);
       if (!r) continue;
       let c = recs[n];
       if (!c) recs[n] = c = { vb: [], vo: [] };
@@ -1473,7 +1721,7 @@ export class GPURenderer {
     if (!same) {
       const T = this.passT;
       const enc = this.device.createRenderBundleEncoder({
-        colorFormats: [T.format],
+        colorFormats: T.depthOnly ? [] : [T.format],
         depthStencilFormat: T.depthFormat,
         sampleCount: T.samples
       });
@@ -1520,6 +1768,40 @@ export class GPURenderer {
     return this.pslots.used++;
   }
 
+  // Most things on the screen are drawn as they were a frame before. Of the slots written this frame only those that
+  // differ from what the card holds go to it, neighbours in one write. (A slot not written this frame is not drawn.)
+  sendSlots(queue) {
+    const { buffer, f32, u32, written, used, cap } = this.pslots,
+      { buffer: drawBuffer, u32: draws } = this.indirect,
+      words = SLOT / 4,
+      sent = this.pslots.sent;
+    if (!sent) {
+      queue.writeBuffer(buffer, 0, f32, 0, used * words);
+      queue.writeBuffer(drawBuffer, 0, draws, 0, used * 5);
+      this.pslots.sent = { slots: new Uint32Array(cap * words), draws: new Uint32Array(cap * 5) };
+      this.pslots.sent.slots.set(u32.subarray(0, used * words));
+      this.pslots.sent.draws.set(draws.subarray(0, used * 5));
+      written.length = 0;
+      return;
+    }
+    let changed = 0;
+    for (const slot of written)
+      if (differs(u32, sent.slots, slot * words, words) || differs(draws, sent.draws, slot * 5, 5)) written[changed++] = slot;
+    written.length = changed;
+    written.sort((a, b) => a - b);
+    for (let i = 0; i < changed; ) {
+      const from = written[i];
+      let to = from;
+      while (++i < changed && written[i] - to <= SLOT_GAP) to = written[i];
+      const count = to - from + 1;
+      queue.writeBuffer(buffer, from * SLOT, f32, from * words, count * words);
+      queue.writeBuffer(drawBuffer, from * 20, draws, from * 5, count * 5);
+      sent.slots.set(u32.subarray(from * words, (to + 1) * words), from * words);
+      sent.draws.set(draws.subarray(from * 5, (to + 1) * 5), from * 5);
+    }
+    written.length = 0;
+  }
+
   makeSlots(cap, f32 = new Float32Array((cap * SLOT) / 4), ind = new Uint32Array(cap * 5), used = 0) {
     const d = this.device,
       buffer = d.createBuffer({ size: cap * SLOT, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -1529,14 +1811,18 @@ export class GPURenderer {
       u32: new Uint32Array(f32.buffer),
       cap,
       used,
-      group: d.createBindGroup({ layout: this.g2, entries: [{ binding: 0, resource: { buffer, size: SLOT } }] })
+      group: d.createBindGroup({ layout: this.g2, entries: [{ binding: 0, resource: { buffer, size: SLOT } }] }),
+      written: [], // the slots written this frame
+      sent: null // what the card holds of the slots and of their indirect draws, null while it holds nothing
     };
     this.indirect = { buffer: d.createBuffer({ size: cap * 20, usage: GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST }), u32: ind };
   }
 
-  pipeline(S, m, instanced, side, cw, T) {
-    const flip = (side === THREE.BackSide) !== cw;
-    const vkey = (instanced ? 1 : 0) | (flip ? 2 : 0) | (side === THREE.DoubleSide ? 4 : 0);
+  pipeline(S, m, instanced, side, cw, T, forceFades = null) {
+    const fam = S.fam,
+      flip = (side === THREE.BackSide) !== cw,
+      fades = forceFades !== null ? !!forceFades : !!(fam.fades && fam.fades(m)),
+      vkey = (instanced ? 1 : 0) | (flip ? 2 : 0) | (side === THREE.DoubleSide ? 4 : 0) | (fades ? 8 : 0);
     let byT = S.variants.get(T.key);
     if (!byT) S.variants.set(T.key, (byT = []));
     let p = byT[vkey];
@@ -1545,12 +1831,18 @@ export class GPURenderer {
         p.pipeline = this.device.createRenderPipeline(p.desc);
         p.ready = true;
       }
+      if (p && !p.ready && !p.bad && fam.fades && forceFades === null) {
+        const alt = byT[vkey ^ 8];
+        if (alt && alt.ready) return alt;
+      }
       return p;
     }
-    const fam = S.fam,
-      d = this.device,
-      code = fam.code(m, instanced),
-      skey = fam.key(m, instanced);
+    const d = this.device,
+      depthOnly = !!T.depthOnly,
+      hasFrag = depthOnly ? !!(fam.depthFragment && fam.depthFragment(m, instanced)) : true,
+      opts = { fades, depthOnly },
+      code = fam.code(m, instanced, opts),
+      skey = fam.key(m, instanced, opts);
     let mod = this.modules.get(skey);
     if (!mod) {
       mod = d.createShaderModule({ code, label: skey });
@@ -1594,11 +1886,6 @@ export class GPURenderer {
       layout: layout.pl,
       label: skey,
       vertex: { module: mod, entryPoint: 'vs', buffers },
-      fragment: {
-        module: mod,
-        entryPoint: 'fs',
-        targets: [{ format: T.format, blend: blendOf(m), writeMask: m.colorWrite === false ? 0 : GPUColorWrite.ALL }]
-      },
       primitive: { topology: 'triangle-list', cullMode: side === THREE.DoubleSide ? 'none' : 'back', frontFace: flip ? 'ccw' : 'cw' },
       depthStencil: T.depthFormat
         ? {
@@ -1611,7 +1898,13 @@ export class GPURenderer {
         : undefined,
       multisample: { count: T.samples }
     };
-    if (m.stencilWrite && desc.depthStencil) {
+    if (hasFrag)
+      desc.fragment = {
+        module: mod,
+        entryPoint: 'fs',
+        targets: depthOnly ? [] : [{ format: T.format, blend: blendOf(m), writeMask: m.colorWrite === false ? 0 : GPUColorWrite.ALL }]
+      };
+    if (m.stencilWrite && desc.depthStencil && T.hasStencil) {
       const face = {
         compare: STENCIL_FN[m.stencilFunc],
         failOp: STENCIL_OP[m.stencilFail],
@@ -1626,7 +1919,15 @@ export class GPURenderer {
       });
     }
     const pkey =
-      skey + '|' + JSON.stringify([desc.fragment.targets, desc.primitive, desc.depthStencil, T.samples, buffers.map(b => b.arrayStride)]);
+      skey +
+      '|' +
+      JSON.stringify([
+        desc.fragment ? desc.fragment.targets : null,
+        desc.primitive,
+        desc.depthStencil,
+        T.samples,
+        buffers.map(b => b.arrayStride)
+      ]);
     p = this.pipelines.get(pkey);
     if (p && !p.ready && !p.bad && this.syncPipelines) {
       p.pipeline = d.createRenderPipeline(desc);
@@ -1642,7 +1943,7 @@ export class GPURenderer {
         stride,
         instance,
         vertex,
-        stencil: !!(m.stencilWrite && desc.depthStencil)
+        stencil: !!(m.stencilWrite && desc.depthStencil && T.hasStencil)
       };
       this.pipelines.set(pkey, p);
     }
@@ -1657,7 +1958,7 @@ export class GPURenderer {
         instance,
         vertex,
         desc,
-        stencil: !!(m.stencilWrite && desc.depthStencil)
+        stencil: !!(m.stencilWrite && desc.depthStencil && T.hasStencil)
       };
       const job = d.createRenderPipelineAsync(desc).then(
         q => {
@@ -1675,6 +1976,10 @@ export class GPURenderer {
       this.pipelines.set(pkey, p);
     }
     byT[vkey] = p;
+    if (p && !p.ready && !p.bad && fam.fades && forceFades === null) {
+      const alt = byT[vkey ^ 8];
+      if (alt && alt.ready) return alt;
+    }
     return p;
   }
 
@@ -1706,9 +2011,10 @@ export class GPURenderer {
     });
     if (fam.block) {
       if (!S.block) {
-        const f32 = new Float32Array(fam.block.size / 4);
+        const size = typeof fam.block.size === 'function' ? fam.block.size(m) : fam.block.size,
+          f32 = new Float32Array(size / 4);
         S.block = {
-          buffer: this.device.createBuffer({ size: fam.block.size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
+          buffer: this.device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
           f32,
           bits: new Uint32Array(f32.buffer),
           sent: null,
@@ -1740,7 +2046,11 @@ export class GPURenderer {
     const names = pipe.vertex,
       attrs = geometry.attributes;
     let byGeo = this.geoSeen.get(geometry);
-    if (!byGeo) this.geoSeen.set(geometry, (byGeo = new Map()));
+    if (!byGeo) {
+      this.geoSeen.set(geometry, (byGeo = new Map()));
+      if (typeof geometry.addEventListener === 'function')
+        geometry.addEventListener('dispose', (this.onGeometryDispose ||= ev => this.dropGeometry(ev.target)));
+    }
     let seen = byGeo.get(names);
     if (seen) {
       let same = true;
@@ -1759,6 +2069,7 @@ export class GPURenderer {
       sig += (a ? attrId(a) + '.' + a.version : '-') + ',';
     }
     const keyAttr = attrs.position || geometry;
+    this.trackGeoOwner('keyOwners', keyAttr, geometry, 'keys');
     let byKey = this.geos.get(keyAttr);
     if (!byKey) this.geos.set(keyAttr, (byKey = new Map()));
     const lay = names.map(n => n[0]).join(',');
@@ -1774,11 +2085,16 @@ export class GPURenderer {
         hi = span ? span[1] : count,
         data = span ? g.data : new Float32Array(rows * stride);
       let at = 0;
-      for (const [n, k] of names) {
-        const a = attrs[n];
+      for (let i = 0; i < names.length; i++) {
+        const [n, k] = names[i],
+          a = attrs[n];
+        // (of rows that are written again, what did not change is in them already)
+        if (span && a && a === g.attrs[i] && a.version === g.versions[i]) {
+          at += k;
+          continue;
+        }
         if (a && !a.isInterleavedBufferAttribute && !a.normalized && a.itemSize === k) {
-          const src = a.array;
-          for (let i = lo, o = lo * stride + at, q = lo * k; i < hi; i++, o += stride) for (let j = 0; j < k; j++) data[o + j] = src[q++];
+          copyRows(a.array, k, data, stride, at, lo, hi);
         } else if (a)
           for (let i = lo; i < hi; i++)
             for (let j = 0; j < k; j++)
@@ -1895,7 +2211,8 @@ export class GPURenderer {
     }
   }
 
-  indexBuffer(index) {
+  indexBuffer(index, owner = null) {
+    if (owner) this.trackGeoOwner('idxOwners', index, owner, 'indices');
     let b = this.instBufs.get(index);
     if (!b || b.version !== index.version) {
       const arr = index.array,
@@ -1937,13 +2254,22 @@ export class GPURenderer {
     if (!t) return { view: kind === 'unfilterable-float' ? this.empty['unfilterable-float'] : this.empty[dim], gen: 0, id: 0, levels: 1 };
     const dv = this.depthViews.get(t);
     if (dv) return dv;
-    if (t.isDepthTexture) return { view: kind === 'depth' ? this.noDepth : kind === 'unfilterable-float' ? this.empty['unfilterable-float'] : this.empty[dim], gen: 0, id: 0, levels: 1 };
+    if (t.isDepthTexture)
+      return {
+        view: kind === 'depth' ? this.noDepth : kind === 'unfilterable-float' ? this.empty['unfilterable-float'] : this.empty[dim],
+        gen: 0,
+        id: 0,
+        levels: 1
+      };
     let e = this.textures.get(t);
     if (e && e.rt) return e;
-    if (t.isRenderTargetTexture) return { view: kind === 'unfilterable-float' ? this.empty['unfilterable-float'] : this.empty[dim], gen: 0, id: 0, levels: 1 };
+    if (t.isRenderTargetTexture)
+      return { view: kind === 'unfilterable-float' ? this.empty['unfilterable-float'] : this.empty[dim], gen: 0, id: 0, levels: 1 };
     if (!e) {
       e = { id: attrId(t), gen: 0, version: 0, view: null, tex: null, levels: 1, w: 0, h: 0, fmt: '' };
       this.textures.set(t, e);
+      if (typeof t.addEventListener === 'function')
+        t.addEventListener('dispose', (this.onTextureDispose ||= ev => this.dropTexture(ev.target)));
     }
     if (t.version > 0 && e.version !== t.version) {
       try {
@@ -1977,7 +2303,12 @@ export class GPURenderer {
       external = null,
       genMips = false;
     if ((t.isCompressedTexture || t.isDataTexture) && !(t.mipmaps?.[0]?.data || t.image?.data)) {
-      if (!e.tex) void t.image?.complete;
+      if (!e.tex) {
+        void t.image?.complete;
+        // Warm-up asks for textures a battle may never draw: upload them as they arrive, or their pictures stay here.
+        const send = () => !this.disposed && d === this.device && this.sent(t);
+        Promise.resolve(t.userData?.pictures).then(send, () => {});
+      }
       return;
     }
     if (t.isCompressedTexture || t.isCompressedArrayTexture) {
@@ -2007,6 +2338,7 @@ export class GPURenderer {
       const img = t.image;
       w = img.width;
       h = img.height;
+      if (t.isData3DTexture) layers = img.depth;
       const float = t.type === THREE.FloatType,
         comps = t.format === THREE.RedFormat ? 1 : t.format === THREE.RGFormat ? 2 : 4;
       fmt = (comps === 1 ? 'r' : comps === 2 ? 'rg' : 'rgba') + (float ? '32float' : '8unorm');
@@ -2038,7 +2370,7 @@ export class GPURenderer {
           for (let y = 0; y < m.height; y++) o.set(src.subarray(y * row, y * row + tight), (m.height - 1 - y) * row);
           data = o;
         }
-        writes.push({ level: k, data, bytesPerRow: row, rows: m.height, size: [m.width, m.height, 1] });
+        writes.push({ level: k, data, bytesPerRow: row, rows: m.height, size: [m.width, m.height, layers] });
       });
       if (levels === 1 && t.generateMipmaps && MIP_FILTERS.has(t.minFilter) && !float) {
         genMips = true;
@@ -2072,16 +2404,19 @@ export class GPURenderer {
         size: [w, h, layers],
         format: fmt,
         mipLevelCount: levels,
-        dimension: '2d',
+        dimension: t.isData3DTexture ? '3d' : '2d',
         usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | (genMips || external ? GPUTextureUsage.RENDER_ATTACHMENT : 0)
       });
-      e.view = e.tex.createView({ dimension: t.isCompressedArrayTexture ? '2d-array' : dim === '2d-array' ? '2d-array' : '2d' });
+      e.view = e.tex.createView({
+        dimension: t.isData3DTexture ? '3d' : t.isCompressedArrayTexture ? '2d-array' : dim === '2d-array' ? '2d-array' : '2d'
+      });
       e.w = w;
       e.h = h;
       e.fmt = fmt;
       e.levels = levels;
       e.layers = layers;
-      e.gen++;
+      // gen is unique over every texture allocation so cached pass bind groups never alias a destroyed view
+      e.gen = this.texGen = (this.texGen || 0) + 1;
     }
     for (const x of writes)
       q.writeTexture({ texture: e.tex, mipLevel: x.level }, x.data, { bytesPerRow: x.bytesPerRow, rowsPerImage: x.rows }, x.size);
@@ -2147,6 +2482,7 @@ export class GPURenderer {
     const desc = {
       addressModeU: WRAP[t.wrapS] || 'clamp-to-edge',
       addressModeV: WRAP[t.wrapT] || 'clamp-to-edge',
+      addressModeW: WRAP[t.wrapR] || 'clamp-to-edge',
       magFilter: t.magFilter === THREE.NearestFilter ? 'nearest' : 'linear',
       minFilter: minLinear ? 'linear' : 'nearest',
       mipmapFilter: mipLinear ? 'linear' : 'nearest',
@@ -2159,6 +2495,11 @@ export class GPURenderer {
     if (!s) this.samplers.set(key, (s = this.device.createSampler(desc)));
     return s;
   }
+}
+
+function differs(now, before, at, count) {
+  for (let i = at; i < at + count; i++) if (now[i] !== before[i]) return true;
+  return false;
 }
 
 // Compared as bits, so that -0 and values that are no numbers count as what they are.

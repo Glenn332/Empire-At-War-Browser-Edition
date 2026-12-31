@@ -133,7 +133,21 @@ globalThis.window = { innerWidth: 800, innerHeight: 600, devicePixelRatio: 1, ad
 window.parent = window;
 function netOf(role) {
   const sent = [];
-  return { role, peers: new Set([1, 2]), cfg: { name: 'Ann' }, names: new Map(), sent, session: { id: role === 'client' ? 1 : 0, send: (to, message) => sent.push([to, message]), broadcast: message => sent.push(['all', message]), on: () => () => {} } };
+  const net = {
+    role,
+    peers: new Set([1, 2]),
+    cfg: { name: 'Ann' },
+    names: new Map(),
+    sent,
+    session: {
+      id: role === 'client' ? 1 : 0,
+      send: (to, message) => sent.push([to, message]),
+      broadcast: message => sent.push(['all', message]),
+      on: () => () => {}
+    }
+  };
+  net.party = net;
+  return net;
 }
 function nextWith(role) {
   const own = battle();
@@ -231,7 +245,7 @@ assert.equal(warnings.length, 1);
 // ---- a page that joined shows what the host sent ----
 const own = battle();
 own.net = netOf('client');
-own.game.setup.shooterNet = { role: 'client' };
+own.game.netClient = true;
 const page = screenWith('function Draw_Scores(Pen) end', own);
 assert.equal(page.tally, null);
 assert(page.receive({ k: 'ss-score', r: [{ name: 'Ann', team: 0, peer: 0, kills: 2 }, { name: 'Bob', team: 0, peer: 1 }] }));

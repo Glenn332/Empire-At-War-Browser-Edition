@@ -14,7 +14,8 @@ import { unitDetail } from './desyncreport.js';
 import { TacticalMarker } from './tacticalobjects.js';
 import { restore, snapshot } from './savegame.js';
 import { restoreBattleScripts } from './tacticalsave.js';
-import { preloadModels, getModelData } from '../model.js';
+import { preloadModels, modelSettled } from '../model.js';
+import { restoreEntityTypes, buildsAside } from './artpreload.js';
 import { keepPositionsOnly } from '../alo.js';
 import { scriptTypes } from './storyart.js';
 import { loadALA, animName } from '../ala.js';
@@ -34,6 +35,8 @@ import { placeSpecialWeapons, specialWeaponSource } from './superweapon.js';
 import { InstantRules } from './instantrules.js';
 import { campaignBattle } from './spacecampaignworker.js';
 import { addBattlePilots } from './battlepilots.js';
+import { addPortals } from './portalrules.js';
+import { layGround } from './battlegrounds.js';
 
 keepPositionsOnly();
 
@@ -68,6 +71,8 @@ for (const level of ['error', 'warn']) {
     } catch {}
   };
 }
+// a battle of pilots, whose steps run here as well (pilotthread.js)
+const pilotBattle = () => import('./pilotbattle.js');
 const nothing = new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => 0 : nothing), apply: () => undefined });
 
 const CLIP_KINDS = ['IDLE', 'DIE', 'DEPLOY', 'UNDEPLOY', 'BUILD'];
@@ -79,7 +84,8 @@ const fixedSeed = m => (m.net ? m.net.seed : m.record ? m.record.seed : null);
 // made at once and takes its models when they are in (world.lateArt). In a recorded or multiplayer battle the battle
 // also stops stepping while the models load (world.artLoading), so the thread resumes, and a late unit takes its
 // models, at the same step in every run and on every peer.
-function artLoader(world, fixed) {
+// What a side builds loads when it is queued (world.bring), and is not finished before its models are in (world.artReady).
+export function artLoader(world, fixed, net = false) {
   const loads = new Map(),
     settled = new Set(),
     late = new Set();
@@ -93,8 +99,8 @@ function artLoader(world, fixed) {
   };
   const artFor = type => {
     if (!type || settled.has(type)) return null;
-    const want = [...modelsForType(type, null, new Set(), new Set())].filter(Boolean);
-    if (want.every(name => getModelData(name))) return null;
+    const want = [...modelsForType(type, null, new Set(), new Set(), buildsAside(type, net))].filter(Boolean);
+    if (want.every(modelSettled)) return null;
     let load = loads.get(type);
     if (!load) {
       load = preloadModels(want)
@@ -123,7 +129,21 @@ function artLoader(world, fixed) {
   world.lateArt = unit => {
     if (artFor(unit.type)) late.add(unit);
   };
+  world.bring = artFor;
+  world.artReady = type => !artFor(type);
   return artFor;
+}
+
+// The models a battle starts with: its map's objects, the units of its save, and their queues and reserves. What they
+// can build loads when it is queued, and a unit a script spawns when it is made, through artLoader (see buildsAside).
+export function startModels(m) {
+  const names = new Set(),
+    seen = new Set();
+  for (const n of new Set([...m.mapObjects.map(x => x.type), ...restoreEntityTypes(m.save)])) {
+    const type = db.type(n);
+    if (type) modelsForType(type, null, names, seen, buildsAside(type, m.net));
+  }
+  return names;
 }
 
 let battleData;
@@ -148,19 +168,12 @@ async function setUp(m, events) {
   await prepareData(m);
   useMadeTypes(m.madeTypes);
   lap('data');
-  const map = m.map
+  let map = m.map
     ? { ...m.map, objects: m.map.objects.map(o => ({ ...o, type: db.type(o.type) })).filter(o => o.type) }
     : await loadMap(m.mapFile);
+  if (m.pilot && m.setup.ground) map = await layGround(map, m.setup.ground);
   lap('map');
-  const names = new Set(),
-    seen = new Set();
-  const types = new Set([...m.mapObjects.map(x => x.type), ...m.save.battle.entities.map(x => x.type)]);
-  for (const n of types) {
-    const ty = db.type(n);
-    if (ty) modelsForType(ty, null, names, seen);
-  }
-  // Units made later that are not in a build list here (called from a reserve, spawned by a script) load their
-  // models when they are made, through artLoader.
+  const names = startModels(m);
   await preloadModels([...names].filter(Boolean));
   const clips = new Set((await findFiles('MODELS\\\\[^\\\\]*_(IDLE|DIE|DEPLOY|UNDEPLOY|BUILD)_00\\.ALA$')).map(n => n.split('\\').pop()));
   const wanted = [];
@@ -176,7 +189,7 @@ async function setUp(m, events) {
   if (fixed) {
     resetEntityIds();
     seedSim(seed);
-  }
+  } else if (Number.isFinite(m.pilot?.seed)) seedSim(m.pilot.seed);
   const w = new World({
     battleEra: m.setup?.battleEra,
     carrierFighters: m.setup?.carrierFighters,
@@ -190,7 +203,10 @@ async function setUp(m, events) {
     const { SquadronPilots } = await import('./squadronpilots.js');
     w.squadronPilots = new SquadronPilots(w, w.battleRules.squadronPiloting);
   }
-  await addBattlePilots(w);
+  if (m.pilot) await (await pilotBattle()).readyWorld(w, m.setup);
+  else await addBattlePilots(w);
+  await addPortals(w, m.setup);
+  if (m.craftScale) w.craftScale = m.craftScale;
   w.modelOpts = { headless: true };
   w.artReady = () => true;
   w.onEvent = () => {};
@@ -355,6 +371,8 @@ async function minds(w, m, map, events, thing, refs) {
     // a multiplayer battle: every machine steps it alike, so scripts and story may not lean on this machine's player
     lockstepBattle: !!m.net,
     human: w.viewer,
+    ownSettings: m.pilot?.settings,
+    boxes: m.pilot?.boxes,
     ais: [],
     message: tell('message'),
     modeHud: tell('modeHud'),
@@ -377,17 +395,24 @@ async function minds(w, m, map, events, thing, refs) {
       known = new Set();
     for (const e of [...w.units, ...(w.squads || [])]) if (e.type) named.add(e.type.str('Lua_Script').trim());
     const more = new Set();
-    for (const t of await scriptTypes([...named]).catch(() => [])) modelsForType(t, null, more, known);
+    for (const t of await scriptTypes([...named]).catch(() => [])) modelsForType(t, null, more, known, buildsAside(t, m.net));
     await preloadModels([...more].filter(Boolean)).catch(() => null);
   }
+  const artFor = artLoader(w, fixed, !!m.net);
   if (scripts) {
-    game.artFor = artLoader(w, fixed);
+    const brought = new Set();
+    game.artFor = type => {
+      // the page of a pilot loads it as well, before it is there
+      if (m.pilot && type && !brought.has(type)) events.push(['world', 'bring', [plain(type)]]);
+      brought.add(type);
+      return artFor(type);
+    };
     game.scripts = w.scripts = scripts;
     if (!fixed) scripts.budgetMs = 4;
     if (has('noplans')) scripts.plansOff = true;
   }
   const ais = (game.ais = m.ai
-    ? w.players.filter(p => p.id >= 0 && !p.human && !p.team.mapSide).map(p => new SkirmishAI(w, p, p.difficulty))
+    ? w.players.filter(p => p.id >= 0 && (!p.human || m.pilot) && !p.team.mapSide).map(p => new SkirmishAI(w, p, p.difficulty))
     : []);
   w.goals = has('oldai') ? null : new SpaceGoals(w, () => ais);
   const freeStore = (ai, fs) => {
@@ -493,10 +518,12 @@ async function run(m) {
   // In multiplayer the first human is another peer for all but one page, so the page names its player. Scripts keep
   // game.human, which every peer agrees on.
   if (!m.observer && m.viewer !== null && m.viewer !== undefined) w.viewer = w.players.find(p => p.id === m.viewer) || w.viewer;
-  events.length = 0;
+  events.splice(0, events.length, ...events.filter(([to, name]) => to === 'world' && name === 'bring'));
   const told = w.onEvent;
-  hookBattle(w, events, spawns);
+  let pilots = null;
+  hookBattle(w, events, spawns, unit => pilots?.net.spawnRec(unit));
   w.onEvent = told;
+  if (m.pilot) pilots = await (await pilotBattle()).startPilotBattle(game, m.pilot, events, message => postMessage(message));
   const rules = m.setup?.instant
     ? new InstantRules(
         w,
@@ -507,6 +534,7 @@ async function run(m) {
     : null;
   const entity = id => w.units.find(u => u.id === id) || w.squads.find(q => q.id === id) || null;
   const rec = new SpaceRecorder(w);
+  if (pilots) pilots.net.rec = rec;
   let stepMs = 0,
     steps = 0;
   const phaseMs = { sim: 0, ai: 0, scripts: 0, rules: 0, record: 0, routeWait: 0 };
@@ -592,6 +620,7 @@ async function run(m) {
     guard(said, 'the computer players and scripts', () => think(phaseMs));
     const rulesFrom = performance.now();
     if (rules) guard(said, 'the battle rules', () => rules.step(TICK));
+    if (pilots) guard(said, 'the battle of the pilots', () => pilots.step(TICK));
     phaseMs.rules += performance.now() - rulesFrom;
     stepMs += performance.now() - s;
     steps++;
@@ -613,6 +642,7 @@ async function run(m) {
         }
       }
       message.jobs = steps % 30 === 0 && w.ahead ? w.ahead.report() : undefined;
+      pilots?.net.passOn(message);
       send(postMessage, message, transfer, said);
       sent = true;
     });
@@ -646,7 +676,7 @@ async function run(m) {
   };
   const commands = [];
   let speed = 1,
-    paused = false,
+    paused = !!pilots, // until the page of the player is there and says how fast the battle runs
     unseen = 0,
     waiting = false,
     routesPending = false,
@@ -675,7 +705,8 @@ async function run(m) {
         waiting = false;
         tick();
       }
-    } else if (c.k === 'cmd') commands.push([w.viewer ? w.viewer.id : 0, c.cmd]);
+    } else if (c.k === 'pilot') guard(said, 'a message of a pilot', () => pilots.hear(c));
+    else if (c.k === 'cmd') commands.push([w.viewer ? w.viewer.id : 0, c.cmd]);
     else if (c.k === 'diag') {
       const record = hashLog.find(r => r.step === c.step) || null;
       postMessage({
@@ -723,8 +754,8 @@ async function run(m) {
       if (w.ahead) w.ahead.on = !!c.on;
     } else if (c.k === 'resendAbilities') rec.sentAbilities.clear();
     else if (c.k === 'pace') {
-      speed = c.speed || 1;
-      paused = !!c.paused && !replaying;
+      speed = game.speed = c.speed || 1;
+      paused = game.paused = !!c.paused && !replaying;
     } else if (c.k === 'save') {
       try {
         const v = c.view,

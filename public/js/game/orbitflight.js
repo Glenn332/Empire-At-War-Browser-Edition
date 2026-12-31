@@ -84,6 +84,7 @@ export class SpaceFlight {
     this.fov = from.fov;
     this.near = 1;
     this.shake = from.shake || 0;
+    this.shaking = from.shaking ?? 1; // how much of it the player wants to see
     this.focusK = 0;
     this.power = 1;
     // the ceiling it flies up to over the ground (where holding the nose up climbs out), and whether boosting is held off
@@ -285,8 +286,8 @@ export class SpaceFlight {
     _f.copy(X).applyQuaternion(this.camQ);
     _u.copy(Z).applyQuaternion(this.camQ);
     cam.position.set(u.x, u.y, u.z).addScaledVector(_f, -back).addScaledVector(_u, up);
-    if (this.shake > 0.01) {
-      const m = this.shake * S * 0.12;
+    if (this.shake * this.shaking > 0.01) {
+      const m = this.shake * this.shaking * S * 0.12;
       cam.position.x += (Math.random() - 0.5) * m;
       cam.position.y += (Math.random() - 0.5) * m;
       cam.position.z += (Math.random() - 0.5) * m;

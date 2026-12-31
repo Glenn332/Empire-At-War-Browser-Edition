@@ -1,6 +1,6 @@
 import { diag } from './diag.js';
 import * as THREE from '../vendor/three/build/three.module.js';
-import { loadALO } from './alo.js';
+import { forgetOldModels, loadALO } from './alo.js';
 import { loadTexture, whiteTexture, blackTexture, capCopy, capClone } from './dds.js';
 import { gfx } from './gfx.js';
 import { planetVertex, planetFragment } from './planetshader.js';
@@ -9,7 +9,8 @@ import { fetchBinary } from './vfs.js';
 import { planetEnvironment } from './planetlighting.js';
 import { env as gpuEnv } from './gpu/env.js';
 import { skyAtlas } from './skyreflect.js';
-import { loadModEffect, modEffectNow, effectUniforms } from './d3d9/material.js';
+import { DEPTHS_GLSL } from './game/grounddepths.js';
+import { CHANGING_VALUES, loadModEffect, modEffectNow, effectUniforms } from './d3d9/material.js';
 
 const noShadow = new THREE.DepthTexture(1, 1);
 noShadow.compareFunction = THREE.LessEqualCompare;
@@ -36,6 +37,11 @@ export const lighting = {
   // where cloud round the eye takes from sight what the map's own fog leaves, such as particles, bolts and shields
   // (from, to): 0, 0 without any
   cloudRange: { value: new THREE.Vector2(0, 0) },
+  // a second haze and shade further down (game/grounddepths.js): where it begins and one over how far below that it is
+  // full, then its colours with 1 for one that is used
+  depths: { value: new THREE.Vector2(0, 0) },
+  deepHaze: { value: new THREE.Vector4(0, 0, 0, 0) },
+  deepShade: { value: new THREE.Vector4(0, 0, 0, 0) },
   fowMap: {
     value: (() => {
       const t = new THREE.DataTexture(new Uint8Array([255]), 1, 1, THREE.RedFormat);
@@ -51,7 +57,14 @@ export const lighting = {
   wind: { value: new THREE.Vector2() },
   // the map's own lights as the original game hands them to its effects, when the colours above are our own look
   // rather than the map's (land): { lights: [{ direction, color, specular }] (sun, fill, fill), ambient }, or null
-  mapLights: { value: null }
+  mapLights: { value: null },
+  // how bright each group of lamps on a land map is, for effects that ask for them (MAP_LAMPS), or null
+  lamps: { value: null },
+  // the wind of the weather of a battle over land, for effects that ask for it (WIND_BEND_VECTOR): { x, y, strength,
+  // blown } (battleweather.js), or null
+  weatherWind: { value: null },
+  // how wet the land is in the weather of a battle over it, 0 to 1, for effects that ask for it (MAP_WETNESS), or null
+  wetness: { value: null }
 };
 export const boltLights = {
   boltAt: { value: Array.from({ length: 16 }, () => new THREE.Vector4()) },
@@ -304,6 +317,7 @@ float sunlit(vec3 wp, vec3 n) {
 #endif
 uniform vec3 fogTint; uniform vec2 fogRange;
 ${CLOUD_GLSL}
+${DEPTHS_GLSL}
 #ifdef FOW_DIM
 uniform sampler2D fowMap; uniform float fowSide;
 #endif
@@ -335,9 +349,11 @@ ${SKYDOME_GLSL}
 #endif
 varying vec4 vTint;
 vec3 tinted(vec3 c, vec4 t) { return t.a < 0.0 ? c : mix(c, t.rgb, t.a); }
-vec4 objectTint(vec4 t) { return t.a < 0.0 ? vec4(t.rgb, t.a + 2.0) : vec4(1.0); }
+vec4 objectTint(vec4 t) { return t.a < 0.0 && t.a > -4.0 ? vec4(t.rgb, t.a + 2.0) : vec4(1.0); }
 varying vec2 vUv;
 varying vec3 vNormal, vTangent, vBinormal, vWorldPos;
+// (a tint below -4 is the plane a ship is cut at as it comes through a portal: game/portalview.js)
+bool cutAway(vec4 t) { return t.a < -4.0 && dot(vWorldPos.xy, t.xy) < t.z; }
 #ifdef USE_VCOLOR
 varying vec4 vColor;
 #endif
@@ -365,6 +381,7 @@ float rock(vec3 p) {
 }
 #endif
 void main() {
+  if (cutAway(tint)) discard;
   vec4 base = texture2D(map, vUv);
   vec3 albedo = base.rgb;
 #ifdef COLORIZE
@@ -399,7 +416,7 @@ void main() {
   #elif defined(ADDITIVE)
   gl_FragColor = vec4(col * a * opacity * glow * haze(vWorldPos), 1.0);
   #else
-  gl_FragColor = vec4(mix(fogTint, col, haze(vWorldPos)), a * opacity);
+  gl_FragColor = vec4(mix(hazeAt(vWorldPos), col, haze(vWorldPos)), a * opacity);
   #endif
 #else
   vec3 n = normalize(vNormal);
@@ -445,7 +462,8 @@ void main() {
   #else
   float sunTerm = fillTerm(gn, sunDir);
   #endif
-  vec3 light = ambient + fillColor * fillTerm(gn, fillDir) + fillColor2 * fillTerm(gn, fillDir2) + sunColor * sunTerm * sun;
+  float deepShare = shadeShare(vWorldPos);
+  vec3 light = mix(ambient, deepShade.rgb, deepShare) + (fillColor * fillTerm(gn, fillDir) + fillColor2 * fillTerm(gn, fillDir2)) * (1.0 - deepShare) + sunColor * sunTerm * sun;
   vec3 boltSum = vec3(0.0);
   for (int i = 0; i < 16; i++) {
     if (float(i) >= boltN) break;
@@ -476,7 +494,7 @@ void main() {
   #ifdef FOW_DIM
   if (fowSide > 0.0) col *= mix(0.3, 1.0, texture2D(fowMap, vWorldPos.xy / fowSide).r);
   #endif
-  col = mix(fogTint, col, haze(vWorldPos));
+  col = mix(hazeAt(vWorldPos), col, haze(vWorldPos));
   if (mapShadow) col *= mix(vec3(1.0), mix(shadowTint, vec3(1.0), shadowLit), throughCloud(vWorldPos));
   #ifdef ALPHA
   if (base.a * opacity <= alphaRef) discard;
@@ -502,10 +520,13 @@ function planetEffectInfo() {
 }
 
 // The largest planet texture, in texels, that planet materials made from now on keep (0 = the whole file). The galaxy
-// map loads its planets with a cap and lifts it per planet on zoom (capTexture).
+// map loads its planets with PLANET_TEXTURE_CAP and lifts it per planet on zoom (capTexture).
+export const PLANET_TEXTURE_CAP = 1024;
 let planetCap = 0;
 export function setPlanetTextureCap(cap) {
+  const before = planetCap;
   planetCap = cap | 0;
+  return before;
 }
 
 function makePlanetMaterial(p) {
@@ -527,7 +548,7 @@ function makePlanetMaterial(p) {
   });
   const tex = (name, sampler, stage) => {
     const source = name ? loadTexture(name) : whiteTexture(),
-      texture = name && cap ? capClone(source, cap) : source.clone();
+      texture = name ? capClone(source, cap) : source.clone();
     texture.userData = { ...source.userData, cap };
     const ready = Promise.all([source.userData.ready, selected]).then(([, { effect, technique, lod }]) => {
       texture.copy(source);
@@ -993,12 +1014,27 @@ const DEPTH_FUNCTIONS = [null, THREE.NeverDepth, THREE.LessDepth, THREE.EqualDep
 const STENCIL_FUNCTIONS = [null, THREE.NeverStencilFunc, THREE.LessStencilFunc, THREE.EqualStencilFunc, THREE.LessEqualStencilFunc, THREE.GreaterStencilFunc, THREE.NotEqualStencilFunc, THREE.GreaterEqualStencilFunc, THREE.AlwaysStencilFunc];
 const STENCIL_OPERATIONS = [null, THREE.KeepStencilOp, THREE.ZeroStencilOp, THREE.ReplaceStencilOp, THREE.IncrementStencilOp, THREE.DecrementStencilOp, THREE.InvertStencilOp, THREE.IncrementWrapStencilOp, THREE.DecrementWrapStencilOp];
 // D3DRENDERSTATETYPE
-const RS = { zEnable: 7, zFunc: 23, stencilEnable: 52, stencilFail: 53, stencilZFail: 54, stencilPass: 55, stencilFunc: 56, stencilRef: 57, stencilMask: 58, stencilWriteMask: 59, colorWriteEnable: 168 };
+const RS = {
+  zEnable: 7,
+  cullMode: 22,
+  zFunc: 23,
+  stencilEnable: 52,
+  stencilFail: 53,
+  stencilZFail: 54,
+  stencilPass: 55,
+  stencilFunc: 56,
+  stencilRef: 57,
+  stencilMask: 58,
+  stencilWriteMask: 59,
+  colorWriteEnable: 168
+};
 
 // The depth, colour write and stencil states a pass sets as plain values.
-function applyEffectStates(m, compiled) {
+export function applyEffectStates(m, compiled) {
   const states = compiled.renderStates;
   const has = number => states.has(number);
+  // (3 culls the back, which is what a pass that sets nothing gets)
+  if (has(RS.cullMode)) m.userData.bothSides = states.get(RS.cullMode) !== 3;
   if (has(RS.zEnable)) m.depthTest = !!states.get(RS.zEnable);
   if (has(RS.zFunc)) m.depthFunc = DEPTH_FUNCTIONS[states.get(RS.zFunc)] ?? m.depthFunc;
   if (has(RS.colorWriteEnable)) m.colorWrite = (states.get(RS.colorWriteEnable) & 7) !== 0;
@@ -1094,6 +1130,10 @@ function applyModEffect(m, compiled, params, format, teamColor, planet = false) 
     ...(ours.map ? { map: ours.map } : {}),
     fogTint: lighting.fogTint,
     fogRange: lighting.fogRange,
+    depths: lighting.depths,
+    deepHaze: lighting.deepHaze,
+    deepShade: lighting.deepShade,
+    ambient: lighting.ambient,
     sunDir: lights.sunDir,
     fillDir: lights.fillDir,
     fillDir2: lights.fillDir2
@@ -1104,6 +1144,7 @@ function applyModEffect(m, compiled, params, format, teamColor, planet = false) 
   m.defines = {
     D3D9_EFFECT: compiled.id * 2 + (vertexColor ? 1 : 0),
     ...(vertexColor ? { USE_VCOLOR: 1 } : {}),
+    ...(compiled.particles ? { D3D9_PARTICLES: 1 } : {}),
     ...(m.defines.SKINNED ? { SKINNED: 1 } : {}),
     ...(m.defines.INSTSKIN ? { INSTSKIN: 1 } : {})
   };
@@ -1125,6 +1166,19 @@ export function gameEffectMaterial(compiled, params, format = 'NU2') {
   const m = new THREE.ShaderMaterial({ vertexShader: '', fragmentShader: '', uniforms: effectDefaults(), defines: {} });
   applyModEffect(m, compiled, params, format, null);
   return m;
+}
+
+// What draws one surface of a model that stands by itself (a cockpit's): a material for each pass, and the values its
+// shader reads. These can change while it is drawn when the shader is a mod's own. Load its effect first (loadEffectsOf).
+export function surfaceMaterials({ shader, params }, format) {
+  const compiled = modEffectNow(shader, gfx.shader | 0),
+    all = material => [material, ...(extraPassMaterials.get(material) || [])];
+  if (!compiled || compiled.skinned) return { materials: all(makeMaterial({ shader, params }, format, null)), values: null };
+  const values = { ...params, [CHANGING_VALUES]: true },
+    materials = all(gameEffectMaterial(compiled, values, format));
+  for (const material of materials)
+    material.side = (compiled.renderStates.get(RS.cullMode) ?? 1) === 1 ? THREE.DoubleSide : THREE.FrontSide;
+  return { materials, values };
 }
 
 const shaderFound = new Map();
@@ -1182,7 +1236,12 @@ const geometryCache = new WeakMap();
 const geometryByContent = new Map();
 const VERTEX_PARTS = ['pos', 'nrm', 'uv', 'tan', 'bin', 'col', 'skinIndex', 'skinWeight'];
 const bytesOf = a => new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
-const sameVertices = (a, b) => VERTEX_PARTS.every(k => (!a[k] || !b[k] ? a[k] === b[k] : sameBytes(bytesOf(a[k]), bytesOf(b[k]))));
+// vertices whose tangents came as zeros and were worked out here: another copy of them still has the zeros
+const madeTangents = new WeakSet();
+const noTangents = v => !!v.tan && !v.tan.some(t => t !== 0);
+const samePart = (a, b, k) => (!a[k] || !b[k] ? a[k] === b[k] : sameBytes(bytesOf(a[k]), bytesOf(b[k])));
+const sameVertices = (a, b) =>
+  VERTEX_PARTS.every(k => (madeTangents.has(a) && (k === 'tan' || k === 'bin') ? noTangents(b) : samePart(a, b, k)));
 const sameBytes = (a, b) => {
   if (a.byteLength !== b.byteLength) return false;
   let i = 0;
@@ -1209,11 +1268,14 @@ function makeGeometry(model, g) {
   if (!alike) geometryByContent.set(shape, (alike = []));
   for (const c of alike)
     if (sameVertices(c.verts, verts) && sameBytes(c.idx, idx)) {
+      // the copy's arrays go too: nothing writes to them once the geometry is built, so it can read the first one's
+      g.vertices = c.verts;
+      g.indices = c.indices;
       perModel.set(g, c.geo);
       return c.geo;
     }
   geo = buildGeometry(model, g);
-  alike.push({ verts, idx, geo });
+  alike.push({ verts, indices: g.indices, idx, geo });
   perModel.set(g, geo);
   return geo;
 }
@@ -1306,7 +1368,13 @@ function buildGeometry(model, g) {
     pos = pos.slice();
     for (let i = 0; i < n; i++) if (bad[i]) for (let k = 0; k < 3; k++) pos[i * 3 + k] = at >= 0 ? pos[at + k] : 0;
   }
-  if (tan && bin && nrm && uv && !tan.some(v => v !== 0)) ({ tan, bin } = deriveTangents(pos, nrm, uv, indices, n));
+  if (bin && nrm && uv && noTangents(g.vertices)) {
+    // written over the zeros, which nothing else reads: a second pair of arrays would stay as long as the model
+    const made = deriveTangents(pos, nrm, uv, indices, n);
+    tan.set(made.tan);
+    bin.set(made.bin);
+    madeTangents.add(g.vertices);
+  }
   geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   // a positions-only parse (battle worker) has no other streams
@@ -1667,7 +1735,7 @@ export function buildModel(model, { teamColor = null, showHidden = false, alt = 
   shareRestPose(model, inst.bones, sharedRest);
 
   const chainOf = name => (/_LOD\d$/i.test(name) ? name.replace(/_LOD\d?/gi, '').toUpperCase() : null);
-  const tris = mesh => mesh.subs.reduce((n, sub) => n + (sub.geometry.indices ? sub.geometry.indices.length : 0), 0);
+  const tris = mesh => mesh.subs.reduce((n, sub) => n + (sub.geometry.indexCount ?? sub.geometry.indices?.length ?? 0), 0);
   const lodBest = new Map();
   for (const mesh of model.meshes) {
     const chain = chainOf(mesh.name);
@@ -1773,8 +1841,26 @@ export async function loadModel(name, opts) {
 
 const ready = new Map();
 
+// Parsed models stay between scenes, so the next battle has the ships and map objects of the last ones at once. Without
+// a limit every new faction and map added to them for the whole session. This holds about five battles of a large mod.
+const MODEL_BUDGET = 160 << 20;
+export function releaseOldModels(budget = MODEL_BUDGET) {
+  dropPrebuilt();
+  const rest = forgetOldModels(budget),
+    used = new Set();
+  for (const model of rest) for (const geometry of geometryCache.get(model)?.values() || []) used.add(geometry);
+  for (const [name, model] of ready) if (model && !rest.has(model)) ready.delete(name);
+  for (const [shape, alike] of geometryByContent) {
+    const left = alike.filter(c => used.has(c.geo));
+    if (left.length) geometryByContent.set(shape, left);
+    else geometryByContent.delete(shape);
+  }
+}
+
 export async function preloadModels(names, onProgress = () => {}) {
-  const list = [...new Set([...names].filter(Boolean).map(n => n.toUpperCase()))].filter(n => !ready.has(n));
+  const all = [...new Set([...names].filter(Boolean).map(n => n.toUpperCase()))],
+    list = all.filter(n => !ready.has(n));
+  for (const n of all) if (ready.get(n)) loadALO(n); // in use again
   let done = 0;
   await Promise.all(
     list.map(async n => {
@@ -1787,7 +1873,7 @@ export async function preloadModels(names, onProgress = () => {}) {
 }
 
 // A mod's changed shaders a model draws with, loaded before its materials are made.
-function loadEffectsOf(model) {
+export function loadEffectsOf(model) {
   // (the battle thread builds its models without materials)
   if (typeof document === 'undefined') return null;
   const shaders = new Set();

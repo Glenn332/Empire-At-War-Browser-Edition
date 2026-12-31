@@ -9,6 +9,7 @@ import { keyName, keysOf } from './keybinds.js';
 import { FIGHTER } from './spaceshooter.js';
 import { standardKeyOf } from './flightkeys.js';
 import { isDecor } from './spacefleet.js';
+import { isInWeather } from './battleweather.js';
 
 const { intercept } = FIGHTER;
 const MOST_UNITS = 80;
@@ -70,7 +71,7 @@ export class FlightSight {
   seen(unit) {
     const { me } = this.shooter;
     if (unit.dead || unit === me || unit.hyper || unit.player.id < 0 || unit.isPad || !unit.targetableUnit || isDecor(unit)) return false;
-    return !unit.cloaked || unit.player.team === me.player.team;
+    return unit.player.team === me.player.team || (!unit.cloaked && !isInWeather(me, unit));
   }
 
   distance({ x, y, z }) {
@@ -114,7 +115,7 @@ export class FlightSight {
       hardpoint.worldPos(_hardpoint);
       list.push({
         ...this.screenOf(_hardpoint.x, _hardpoint.y, _hardpoint.z),
-        Name: pretty(hardpoint.kind || hardpoint.def?.name || 'Hardpoint'),
+        Name: pretty((hardpoint.kind || hardpoint.def?.name || 'Hardpoint').replace(/^HARD_POINT_(WEAPON_)?/, '')),
         Hull: share(hardpoint.health, hardpoint.maxHealth),
         Is_Chosen: index === sub
       });
@@ -264,7 +265,14 @@ export class FlightSight {
       Get_Scene: () => shooter.scenes.state(),
       Get_Arrival: () => shooter.scenes.arrival(),
       Play_Sound: name => this.playSound(name),
-      Get_Aim: () => ({ X: shooter.aimScreen?.x, Y: shooter.aimScreen?.y, Stick_X: shooter.stick.x, Stick_Y: shooter.stick.y, Has_Pad: shooter.pad.active }),
+      Get_Aim: () => ({
+        X: shooter.aimScreen?.x,
+        Y: shooter.aimScreen?.y,
+        Is_Behind: !!shooter.aimScreen?.isBehind,
+        Stick_X: shooter.stick.x,
+        Stick_Y: shooter.stick.y,
+        Has_Pad: shooter.pad.active
+      }),
       Get_Markers: () => this.markers(),
       Get_Value: name => shooter.game.modeDisplay?.values.get(String(name)),
       Get_Warnings: () => this.warnings(),

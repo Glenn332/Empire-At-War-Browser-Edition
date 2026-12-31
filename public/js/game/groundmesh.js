@@ -1,6 +1,7 @@
 // The ground of a battle over land as it is drawn: the very triangles craft and shots meet (flightground.js), in pieces,
 // so that what is out of sight costs nothing, with the land game's own material and the map's textures.
 import * as THREE from 'three';
+import { sharperGround } from './groundpictures.js';
 import { groundMaterial } from './terrain.js';
 import { lighting } from '../model.js';
 
@@ -14,12 +15,25 @@ const white = () => {
 };
 
 export class GroundMesh {
-  // Loads the textures the ground is painted with.
-  static async load(ground) {
+  // Loads the textures the ground is painted with. detail, sharper: of the <Ground_Look>, or null; finish: gives the values
+  // of groundfinish.js for the names of these textures, or null
+  static async load(ground, { detail, sharper }, finish = () => null) {
     const { terrain } = ground.map,
       used = [...new Set(ground.far.layers)].filter(layer => terrain.layers[layer]?.texture).sort((one, other) => one - other),
       seen = white(),
-      material = await groundMaterial(terrain, used, seen, 1);
+      material = await groundMaterial(
+        terrain,
+        used,
+        seen,
+        1,
+        detail,
+        finish(used.map(layer => terrain.layers[layer].texture)),
+        sharper &&
+          (await sharperGround(
+            used.map(layer => terrain.layers[layer]),
+            sharper
+          ))
+      );
     return new GroundMesh(ground, material, new Map(used.map((layer, slot) => [layer, slot])), seen);
   }
 
@@ -151,6 +165,14 @@ export class GroundMesh {
         if (piece.firstColumn <= lastColumn && piece.firstColumn + piece.wide >= firstColumn && piece.firstRow <= lastRow && piece.firstRow + piece.deep >= firstRow) this.shapePiece(piece);
     }
     return true;
+  }
+
+  // Puts the shadows of other clouds on it than the map's (groundclouds.js): their picture, so many units wide, and how far
+  // it has moved.
+  shadeWith(clouds, x, y, wide) {
+    this.material.uniforms.clouds.value = lighting.cloudMap.value = clouds;
+    this.material.uniforms.cloudAt.value.set(x, y, wide);
+    lighting.cloudAt.value.set(x, y, wide);
   }
 
   // Moves the shadows of the clouds.

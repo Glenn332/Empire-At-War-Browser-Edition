@@ -4,7 +4,7 @@ import { db } from '../gamedata.js';
 import { describeType, linesBelow, loadDescriptions } from './descriptions.js';
 import { fontFamily } from '../fonts.js';
 import { componentFont, loadComponentFont, paintNativeText } from '../nativefont.js';
-import { iconUrl, iconCanvasRect, iconAtlas, drawIcon } from '../icons.js';
+import { iconUrl, iconCanvasRect, iconAtlas, drawIcon, tintedPieceUrl } from '../icons.js';
 import { loadTextureCanvas } from '../dds.js';
 import { uiBoneTransforms } from './hud.js';
 import { dialogFontPixels, textPixelRatio, uiTextHeight } from './dialogtext.js';
@@ -714,11 +714,8 @@ export class GalacticEncyclopedia {
     const sprite = this.sprite(name);
     let src = sprite?.url || iconUrl(name);
     if (tint.slice(0, 3).some(v => v !== 255)) {
-      const tinted = this.game.tinted(
-        name,
-        tint.slice(0, 3).map(v => v / 255)
-      );
-      if (tinted) src = tinted.toDataURL();
+      const url = tintedPieceUrl(iconCanvasRect(name), tint.slice(0, 3));
+      if (url) src = url;
       else if (sprite?.canvas) {
         const canvas = document.createElement('canvas');
         canvas.width = sprite.w;

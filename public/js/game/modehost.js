@@ -16,6 +16,7 @@ import { asNumber, ScriptDisplay } from './scriptdisplay.js';
 import { pilotObject } from './pilotscript.js';
 import { shipsObject } from './shipsscript.js';
 import { beatTeam, forceRulesOf, reinforcementsObject } from './reinforcements.js';
+import { weatherState } from './battleweather.js';
 
 const SLOWEST_SERVICE = 0.1;
 const SIZES = { FIGHTER: 'Fighter', CORVETTE: 'Corvette', FRIGATE: 'Frigate', CAPITAL: 'Capital', SUPER: 'Super_Capital' };
@@ -167,6 +168,12 @@ export class ModeHost {
   // A player chose something on the deploy screen of a mode's own (Deploy_Screen.Tell).
   chosen(player, name, value) {
     this.tell('On_Deploy_Choice', this.scripts.player(player), name, value);
+    this.flush();
+  }
+
+  // A pilot used a key of the mode's own (Own_1 to Own_4 in its Flight_Keys).
+  flightKey(player, name, person) {
+    this.tell('On_Flight_Key', this.scripts.player(player), name, person);
     this.flush();
   }
 
@@ -359,6 +366,7 @@ export class ModeHost {
       Is_Defeated: player => this.isDefeated(playerOf(player)),
       Defeat: player => this.defeat(playerOf(player)),
       Get_Time: () => scripts.world.time,
+      Get_Weather: () => weatherState(scripts.world),
       Get_Players: () => this.players().map(player => scripts.player(player)),
       Get_Map_Center: () => {
         const map = scripts.game.map;

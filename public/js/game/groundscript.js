@@ -3,6 +3,7 @@
 // the other functions give nil and do nothing.
 import { db } from '../gamedata.js';
 import { getModelData } from '../model.js';
+import { timeOfDay } from './battletimes.js';
 import { buildingType, siteOf, sizeOf, timesFor } from './groundbuildings.js';
 import { setLeastHull } from './shipdefense.js';
 import { landModelName } from './landmodels.js';
@@ -71,11 +72,39 @@ export function findPlace(ground, { around, within, room, apart = 0, from = [] }
   return best;
 }
 
+// What the file of the map has under a name, in its order: { name, x, y, z, facing }. On a map that is spread out they lie on
+// the ground.
+export function markersOf(ground, name) {
+  const isNamed = text => !!text && text.toUpperCase() === name.trim().toUpperCase();
+  return ground.map.objects
+    .filter(({ type, hint }) => isNamed(type.name) || isNamed(hint))
+    .map(({ type, pos, rot }) => {
+      const { x, y } = ground.fromMap(pos[0], pos[1]);
+      return {
+        name: type.name,
+        x,
+        y,
+        z: ground.numbers.isMade ? ground.fromMapHeight(pos[2]) : ground.surfaceAt(x, y),
+        facing: ((rot[2] % 360) + 360) % 360
+      };
+    });
+}
+
 // ---- the Lua object ----
 
 const shotOfHardpoints = type => type.list('HardPoints').map(name => db.hardpoint(name)?.str('Fire_Projectile_Type')).find(name => name && db.type(name)) || '';
 
-const GUN_OPTIONS = { Reach: [100, 10000], Damage: [0, 100000], Speed: [100, 20000], Shots: [1, 100], Between: [0.02, 10], Every: [0.05, 60], Turn: [1, 720], Sway: [0, 1000] };
+const GUN_OPTIONS = {
+  Reach: [100, 10000],
+  Damage: [0, 100000],
+  Speed: [100, 20000],
+  Shots: [1, 100],
+  Between: [0.02, 10],
+  Every: [0.05, 60],
+  Turn: [1, 720],
+  Sway: [0, 1000],
+  Strike: [0, 1]
+};
 
 // Without a shot of the game's named they fire the one the building has in land battles.
 function gunOptions(given, { of }) {
@@ -165,6 +194,16 @@ export function groundObject(scripts) {
       const { x, y } = placeOf(where);
       return ground().surfaceAt(x, y);
     }),
+    // the name of the time of day the <Times> of the ground's file gave this battle
+    Get_Time_Of_Day: () => timeOfDay(world),
+    // the places the map has marked: things of its file whose type, or the text they have in the map editor, is this name
+    Get_Markers: overGround(name =>
+      markersOf(ground(), String(name ?? '')).map(({ name: type, x, y, z, facing }) => ({
+        Name: type,
+        Position: scripts.pos(x, y, z),
+        Facing: facing
+      }))
+    ),
     Find_Building: overGround(options => {
       const { Models, Like, Player } = tableOf(options),
         found = findBuilding({ models: listOf(Models), like: String(Like ?? ''), faction: Player ? playerOf(Player).team.factionName : '' });

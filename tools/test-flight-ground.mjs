@@ -5,6 +5,7 @@ import { db } from '../public/js/gamedata.js';
 import { FlightGround } from '../public/js/game/flightground.js';
 import { ComputerCrashes } from '../public/js/game/crashes.js';
 import { flyAway, flyIn, flyStep, isJumping } from '../public/js/game/groundarrival.js';
+import { SpaceDirector } from '../public/js/game/spacefleet.js';
 import { BuildingSite, siteOf, timesFor } from '../public/js/game/groundbuildings.js';
 import { readBattleGround, readGroundFile } from '../public/js/game/groundfiles.js';
 import { GroundGun } from '../public/js/game/groundguns.js';
@@ -16,11 +17,26 @@ import { goRound, keepPlace, leavingOf } from '../public/js/game/wingarrival.js'
 let seedOfPlace = 1234;
 const STEP = 1 / 30,
   SIZE = 201; // corners of the map, 20 units apart
-function landOf(heightAt, numbers) {
+function landOf(heightAt, numbers, water = null) {
   const heights = new Float32Array(SIZE * SIZE);
   for (let row = 0; row < SIZE; row++) for (let column = 0; column < SIZE; column++) heights[row * SIZE + column] = heightAt((column - (SIZE - 1) / 2) * 40, (row - (SIZE - 1) / 2) * 40) / 2;
   const side = (SIZE - 1) * 20;
-  return new FlightGround({ objects: [], playMin: [0, 0], playMax: [side, side], terrain: { size: SIZE, heights, layerIndex: new Uint8Array(SIZE * SIZE), shade: new Uint8Array(SIZE * SIZE).fill(200), layers: [{ texture: 'grass' }], water: null } }, numbers);
+  return new FlightGround(
+    {
+      objects: [],
+      playMin: [0, 0],
+      playMax: [side, side],
+      terrain: {
+        size: SIZE,
+        heights,
+        layerIndex: new Uint8Array(SIZE * SIZE),
+        shade: new Uint8Array(SIZE * SIZE).fill(200),
+        layers: [{ texture: 'grass' }],
+        water
+      }
+    },
+    numbers
+  );
 }
 const rolling = (x, y) => 200 * Math.sin(x / 700) * Math.cos(y / 600);
 const near = (value, wanted, room, what) => assert(Math.abs(value - wanted) <= room, `${what}: ${value} is about ${wanted}`);
@@ -81,6 +97,41 @@ assert(seconds < 5 && lead.x > -ground.halfX, 'inside and free to fly');
 const higher = { isSquad: true, flightHeight: 100, fighters: [makeCraft(-ground.halfX, 0)] };
 flyIn(world, higher);
 near(higher.fighters[0].z - ground.heightAt(-ground.halfX, 0), above + 100, 1, 'the height a script asks for is added');
+// (craft of the deploy screen and of the computer get their height once they are on their way)
+const risen = { isSquad: true, fighters: [makeCraft(-ground.halfX, 0), makeCraft(-ground.halfX - 40, 60)] },
+  liftTo = SpaceDirector.prototype.liftTo;
+flyIn(world, risen);
+liftTo.call({}, risen, 0);
+near(
+  risen.fighters[0].z - ground.heightAt(-ground.halfX, 0),
+  above,
+  1,
+  'height 0 is not the height 0 of the battle, which can be inside a hill'
+);
+liftTo.call({}, risen, 100);
+near(risen.fighters[0].z - ground.heightAt(-ground.halfX, 0), above + 100, 1, 'as one asked for before');
+// (where the edge is a high plateau, a wall right behind it, or open water)
+const plateau = (x, y) => (Math.hypot(x, y) > 3000 ? 700 : 0),
+  wall = x => (Math.abs(x) < 3200 && Math.abs(x) > 2900 ? 800 : 0);
+for (const [land, what] of [
+  [landOf(plateau), 'a high edge'],
+  [landOf(wall), 'a wall behind the edge'],
+  [landOf(() => -200, undefined, { mode: 1, on: true, level: 100 }), 'water at the edge']
+]) {
+  const there = { ...world, ground: land },
+    coming = { isSquad: true, fighters: [makeCraft(-land.halfX, 0), makeCraft(-land.halfX - 40, 60)] };
+  for (const one of coming.fighters) one.world = there;
+  flyIn(there, coming);
+  liftTo.call({}, coming, 0);
+  for (const one of coming.fighters)
+    for (let steps = 0; one.hyper && steps < 600; steps++) {
+      flyStep(there, one, STEP);
+      assert(one.z > land.surfaceAt(one.x, one.y) + 20, what);
+    }
+}
+const inSpace = makeCraft(0, 0);
+liftTo.call({}, inSpace, 250);
+assert.equal(inSpace.z, 250, 'in space it is the height itself');
 flyAway(lead);
 for (seconds = 0; !removed.includes(lead) && seconds < 20; seconds += STEP) flyStep(world, lead, STEP);
 assert(removed.includes(lead) && lead.speed > 400, 'it is gone, and was fast by then');
@@ -203,6 +254,35 @@ assert.equal(launched.length, shotsBefore, 'it does not shoot at what cannot be 
 target.player.team = 'A';
 fly(1);
 assert.equal(gun.target, null, 'nor follows friends');
+
+// ---- bombers of a strike first ----
+{
+  const craftAt = (x, more) => ({
+      x,
+      y: 0,
+      z: 300,
+      heading: 0,
+      pitch: 0,
+      speed: 0,
+      isFighter: true,
+      player: { id: 1, team: 'B' },
+      ...more
+    }),
+    near = craftAt(500),
+    bomber = craftAt(1100, { strike: { left: 1 } }),
+    chosen = (strike, units) => {
+      const own = makeGun();
+      own.options.strike = strike;
+      own.time = 10;
+      own.choose({ ground: flat, units }, gunUnit);
+      return own.target;
+    };
+  assert.equal(chosen(1, [near, bomber]), near, 'the nearest, as ever');
+  assert.equal(chosen(0.4, [near, bomber]), bomber);
+  assert.equal(chosen(0.4, [craftAt(300), bomber]).x, 300, 'but not before one so much nearer');
+  assert.equal(chosen(0, [near, { ...bomber, x: 5000 }]), near, 'nor out of reach');
+  assert.equal(chosen(0.4, [near, { ...bomber, strike: { left: 0 } }]), near, 'nor one that has done its part');
+}
 
 // ---- the same on another page ----
 const here = { ground: landOf(rolling), units: [], players: [{ id: 3 }] },

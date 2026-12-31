@@ -42,7 +42,18 @@ export class SquadronShooter extends SpaceShooter {
 
   // The commander's own side of the battle has all of these.
   makeDirector() {
-    return { hangars: new Map(), hangarOf: none, playerFlight: none, claim: nothing, wingmen: nothing, sync: nothing, step: nothing, dispose: nothing, pilotTurn: craft => craft.turnRate };
+    return {
+      hangars: new Map(),
+      hangarOf: none,
+      playerFlight: none,
+      claim: nothing,
+      wingmen: nothing,
+      sync: nothing,
+      step: nothing,
+      showCrew: nothing,
+      dispose: nothing,
+      pilotTurn: craft => craft.turnRate
+    };
   }
 
   makeOverlord() {

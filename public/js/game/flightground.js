@@ -14,7 +14,10 @@
 //   version           goes up when the ground was made level or something was put on it or taken off it: draw them again
 import { GroundThings } from './groundthings.js';
 import { LandBeyond } from './groundbeyond.js';
+import { MadeCountry, MadeLand, keepMap } from './groundmade.js';
 import { GroundCity } from './groundcity.js';
+import { GroundTraffic } from './groundtraffic.js';
+import { drawnSolidOf } from './collmesh.js';
 import { clamp, eased, easedBetween, noise, shapeField } from './groundshape.js';
 
 export const MAP_CELL = 20; // units between two corners of a land map
@@ -37,7 +40,16 @@ export const GROUND_NUMBERS = {
   mostThings: 13000,
   flyOver: 240, // craft fly over things up to this tall, and round taller ones
   keepsBuildings: true, // whether what is built on the map stays
-  city: null // how a city goes on past its map (groundcity.js), or null: the land beyond it is open country
+  craftFall: false, // whether craft shot down fall to the ground (groundfalls.js)
+  isMade: false, // whether the map was made for such a battle and is taken as it is (groundmade.js)
+  hasCountry: false, // whether open country goes on past the edge of a made map, as round other maps
+  isDrawn: true, // whether the ground is seen: a made map can have models of its own over it
+  floor: null, // the height on the map that is height 0 of the battle, or null: its middling ground
+  notSolid: [], // parts of names of things on a made map that craft and shots go through
+  looks: [], // things that stand in a pose or a tint of their own (groundposes.js)
+  lanes: [], // along which things fly (groundtraffic.js)
+  city: null, // how a city goes on past its map (groundcity.js), or null: the land beyond it is open country
+  ways: '' // the file with the ways through it (groundways.js)
 };
 
 const GROWS = 1.07;
@@ -96,10 +108,18 @@ export class FlightGround {
     this.fight = null;
     this.measure(map);
     this.city = this.numbers.city ? new GroundCity(this, this.numbers.city) : null;
-    this.beyond = this.city ? null : new LandBeyond(this);
+    this.beyond = this.city
+      ? null
+      : !this.numbers.isMade
+        ? new LandBeyond(this)
+        : this.numbers.hasCountry
+          ? new MadeCountry(this)
+          : new MadeLand(this);
     this.layOut();
     this.paths = null;
+    this.ways = null; // the ways computer pilots know through it (groundways.js)
     this.standing = new GroundThings(this, modelOf);
+    this.traffic = modelOf && this.numbers.lanes.length ? new GroundTraffic(this.numbers.lanes, file => drawnSolidOf(modelOf(file))) : null;
   }
 
   // What stands on the ground: [{ type, model, x, y, z, heading, tilt, scale, isSolid, matrix }]
@@ -111,19 +131,21 @@ export class FlightGround {
     const { numbers } = this,
       wide = playMax[0] - playMin[0],
       deep = playMax[1] - playMin[1],
-      share = numbers.city ? 1 : Math.min(1, numbers.widest / (numbers.spread * Math.max(wide, deep))),
+      share = numbers.city || numbers.isMade ? 1 : Math.min(1, numbers.widest / (numbers.spread * Math.max(wide, deep))),
       // (a battle goes on into the city past the edges of its map)
       halfOf = side => (numbers.city && numbers.half < Infinity ? Math.max : Math.min)(numbers.half, (side * this.spread) / 2);
     this.spread = numbers.spread * share;
     this.rise = numbers.height * share;
     this.middle = { x: (playMin[0] + playMax[0]) / 2, y: (playMin[1] + playMax[1]) / 2 };
+    // (the lines of the ground go through the corners of a made map, so that it keeps its edges)
+    if (numbers.isMade) for (const axis of ['x', 'y']) this.middle[axis] = Math.round(this.middle[axis] / MAP_CELL) * MAP_CELL;
     this.halfX = halfOf(wide);
     this.halfY = halfOf(deep);
     this.half = Math.max(this.halfX, this.halfY);
     // heights count from the middling ground of the map, so that the battle is about height 0, as one in space
     const sorted = Float32Array.from(terrain.heights).sort();
-    this.base = sorted[sorted.length >> 1];
-    this.water = terrain.water?.mode ? (terrain.water.level - this.base) * this.rise : null;
+    this.base = numbers.floor ?? sorted[sorted.length >> 1];
+    this.water = terrain.water?.mode ? this.fromMapHeight(terrain.water.level) : null;
     this.hasOpenWater = this.water !== null && !!terrain.water.on;
     const side = (terrain.size - 1) * MAP_CELL,
       low = this.fromMap(0, 0),
@@ -137,6 +159,10 @@ export class FlightGround {
     return { x: (x - this.middle.x) * this.spread, y: (y - this.middle.y) * this.spread };
   }
 
+  fromMapHeight(height) {
+    return (height - this.base) * this.rise;
+  }
+
   columnOf(x) {
     return (x / this.spread + this.middle.x) / MAP_CELL;
   }
@@ -145,10 +171,11 @@ export class FlightGround {
     return (y / this.spread + this.middle.y) / MAP_CELL;
   }
 
-  // A place past an edge of the map is the one as far inside it.
+  // A place past an edge of the map is the one as far inside it, or the edge itself where nothing goes on round a made map.
   mirrored(value) {
-    const last = this.map.terrain.size - 1,
-      whole = 2 * last,
+    const last = this.map.terrain.size - 1;
+    if (this.beyond instanceof MadeLand) return clamp(value, 0, last - 0.001);
+    const whole = 2 * last,
       inside = ((value % whole) + whole) % whole;
     return clamp(inside > last ? whole - inside : inside, 0, last - 0.001);
   }
@@ -164,7 +191,7 @@ export class FlightGround {
       along = y - bottom,
       at = bottom * size + left;
     const height = (heights[at] * (1 - across) + heights[at + 1] * across) * (1 - along) + (heights[at + size] * (1 - across) + heights[at + size + 1] * across) * along;
-    return (height - this.base) * this.rise;
+    return this.fromMapHeight(height);
   }
 
   // The corner of the map nearest to a place.
@@ -197,12 +224,16 @@ export class FlightGround {
 
   plainHeight(x, y) {
     if (this.city) return this.city.heightAt(x, y);
+    if (this.beyond instanceof MadeLand) return this.beyond.heightAt(x, y);
     const { beyond, numbers } = this,
       share = this.shareBeyond(x, y),
       past = this.pastMap(x, y);
     let height = this.mapHeight(this.columnOf(x), this.rowOf(y));
-    if (share > 0) height += (beyond.heightAt(x, y) - height) * share;
-    height = beyond.withLakes(x, y, height);
+    if (numbers.isMade) height += share && (beyond.withLakes(x, y, beyond.heightAt(x, y)) - height) * share;
+    else {
+      if (share > 0) height += (beyond.heightAt(x, y) - height) * share;
+      height = beyond.withLakes(x, y, height);
+    }
     if (past <= MOUNTAINS_FROM) return height;
     // (ridges: noise folded over its middle, in three sizes)
     const ridges =
@@ -218,8 +249,16 @@ export class FlightGround {
       ys = along.lines,
       heights = new Float32Array(xs.length * ys.length);
     for (let row = 0, at = 0; row < ys.length; row++) for (let column = 0; column < xs.length; column++, at++) heights[at] = this.plainHeight(xs[column], ys[row]);
-    // (the streets of a city keep their edges)
-    this.shore = this.city ? null : shapeField({ xs, ys, heights }, { water: this.water, steepest: numbers.steepest, freeAt: this.hasOpenWater ? this.beyond.freeOfBuildings() : null });
+    // (the streets of a city keep their edges, and a made map all it has)
+    const own = numbers.hasCountry ? heights.slice() : null;
+    this.shore =
+      this.city || (numbers.isMade && !own)
+        ? null
+        : shapeField(
+            { xs, ys, heights },
+            { water: this.water, steepest: numbers.steepest, freeAt: this.hasOpenWater ? this.beyond.freeOfBuildings() : null }
+          );
+    if (own) keepMap(this, { xs, ys, heights }, own);
     this.far = new PaintedGrid(this, { xs, ys, columns: xs.length, rows: ys.length, heights, firstColumn: across.first, firstRow: along.first });
     const left = -across.edge,
       bottom = -along.edge,
@@ -361,8 +400,8 @@ export class FlightGround {
 
   // ---- how low craft can fly ----
 
-  // The highest there is around each place of a coarse grid: `ground` alone, `all` with what stands on it, and `under`
-  // with the domes that are up.
+  // The highest there is around each place of a coarse grid: `ground` alone, `all` with the domes that are up and what
+  // craft fly over, and `tops` with everything that stands on it, for ships.
   measurePaths() {
     const outX = this.halfX + PATH_MARGIN,
       outY = this.halfY + PATH_MARGIN,
@@ -383,10 +422,12 @@ export class FlightGround {
     };
     const { far } = this;
     for (let row = 0, at = 0; row < far.rows; row++) for (let column = 0; column < far.columns; column++, at++) raise(far.xs[column], far.ys[row], far.heights[at]);
-    this.paths = { outX, outY, columns, rows, ground: highestAround(heights, columns, rows, reach), all: null };
+    this.paths = { outX, outY, columns, rows, ground: highestAround(heights, columns, rows, reach), all: null, tops: null };
     this.standing?.raise(raiseAround);
     for (const dome of this.domes) if (dome.isUp) raiseAround(dome.x, dome.y, dome.radius + PATH_CELL, dome.z + dome.radius);
     this.paths.all = highestAround(heights, columns, rows, reach);
+    this.standing?.raise(raiseAround, Infinity);
+    this.paths.tops = highestAround(heights, columns, rows, 1);
     return this.paths;
   }
 
@@ -413,6 +454,27 @@ export class FlightGround {
     return this.highestNear((this.paths || this.measurePaths()).all, x, y) + room;
   }
 
+  // The highest there is under a hull that lies this way: hills, water and all that stands there, however tall. long, wide:
+  // half its length and width.
+  highestUnder(x, y, heading, long, wide) {
+    const { outX, outY, columns, rows, tops } = this.paths || this.measurePaths(),
+      cos = Math.cos(heading),
+      sin = Math.sin(heading),
+      // (each corner of the grid knows the next ones too)
+      alongs = Math.max(1, Math.ceil(long / PATH_CELL)),
+      asides = Math.max(1, Math.ceil(wide / PATH_CELL));
+    let highest = -Infinity;
+    for (let i = 0; i <= alongs; i++)
+      for (let k = 0; k <= asides; k++) {
+        const along = ((2 * i) / alongs - 1) * long,
+          aside = ((2 * k) / asides - 1) * wide,
+          column = clamp(Math.round((x + cos * along - sin * aside + outX) / PATH_CELL), 0, columns - 1),
+          row = clamp(Math.round((y + sin * along + cos * aside + outY) / PATH_CELL), 0, rows - 1);
+        highest = Math.max(highest, tops[row * columns + column]);
+      }
+    return highest;
+  }
+
   // The height to aim for on the way to a place, so that a craft begins to climb in time for what lies between.
   clearHeightAhead(x, y, z, toX, toY, ahead = 1500, room = this.numbers.clearance) {
     const distance = Math.hypot(toX - x, toY - y) || 1,
@@ -433,7 +495,12 @@ export class FlightGround {
 
   // Whether the ground, or anything on it, may be within `room` of a place.
   near(x, y, z, room) {
-    return this.isNearGround(x, y, z, room) || this.standing.near(x, y, z, room) || this.isNearDome(x, y, z, room);
+    return (
+      this.isNearGround(x, y, z, room) ||
+      this.standing.near(x, y, z, room) ||
+      this.isNearDome(x, y, z, room) ||
+      !!this.traffic?.near(x, y, z, room)
+    );
   }
 
   // The share, 0 to 1, of the way from one place to another at which it first meets the ground, something on it, a
@@ -447,6 +514,7 @@ export class FlightGround {
       if (outNormal) copyTo(outNormal, met);
     };
     take(this.standing.hit(x0, y0, z0, x1, y1, z1, outNormal && met, forShots));
+    if (this.traffic) take(this.traffic.hit(x0, y0, z0, x1, y1, z1, outNormal && met));
     if (this.domes.length) take(this.hitDome(x0, y0, z0, x1, y1, z1, outNormal && met));
     return first;
   }

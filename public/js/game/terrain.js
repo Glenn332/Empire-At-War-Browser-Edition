@@ -5,6 +5,9 @@ import { lighting, gameEffectMaterial } from '../model.js';
 import { loadDDS, loadTexture, textureFound, whiteTexture } from '../dds.js';
 import { buildMips, dxt3To5, encodeDXT, halved, mipsFit } from '../ddsmips.js';
 import { gfx } from '../gfx.js';
+import { DEPTHS_GLSL } from './grounddepths.js';
+import { DETAILED_LAYER_GLSL } from './grounddetail.js';
+import { FINISH_GLSL } from './groundfinish.js';
 import { loadModEffect, loadGameEffect, alphaBlendedEffect, CHANGING_VALUES } from '../d3d9/material.js';
 
 export const CELL = 20;
@@ -20,29 +23,8 @@ const VERT = `
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }`;
 
-const FRAG = `
-  precision highp sampler2DArray;
-  uniform sampler2DArray map, bump;
-  uniform vec4 texU[${SLOTS}], texV[${SLOTS}];
-  uniform vec3 matDiffuse[${SLOTS}], matSpecular[${SLOTS}];
-  uniform sampler2D fog, clouds; uniform float side, detail; uniform vec3 cloudAt;
-  uniform vec4 glowAt[8], glowTint[8], occAt[16];
-  uniform vec3 sunDir, sunColor, fillDir, fillColor, fillDir2, fillColor2, ambient, fogTint; uniform vec2 fogRange;
-  uniform highp sampler2DShadow shadowMap; uniform mat4 shadowMatrix; uniform float shadowOn, shadowTexel; uniform vec3 shadowTint;
-  // (what is in shadow is multiplied by the map's shadow colour, as in the original game)
-  float sunlit(vec3 wp) {
-    if (shadowOn < 0.5) return 1.0;
-    vec3 p = (shadowMatrix * vec4(wp + vec3(0.0, 0.0, 1.5), 1.0)).xyz;
-    if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) return 1.0;
-    float d = p.z - 0.0015, o = shadowTexel * 1.3, s = texture(shadowMap, vec3(p.xy, d));
-    s += texture(shadowMap, vec3(p.xy + vec2(-o, -o), d)) + texture(shadowMap, vec3(p.xy + vec2(o, -o), d)) + texture(shadowMap, vec3(p.xy + vec2(-o, o), d)) + texture(shadowMap, vec3(p.xy + vec2(o, o), d));
-    vec2 e = min(p.xy, 1.0 - p.xy);
-    return mix(1.0, s / 5.0, smoothstep(0.0, 0.05, min(e.x, e.y)));
-  }
-  in vec2 vCorner; in vec3 vNormal; in vec3 vWorld; in float vShade; flat in vec4 vLayers;
-  out vec4 outColor;
-  vec3 n, toEye, dPx, dPy, soft;
-  float nearK;
+// How one of its pictures is laid and lit. A battle flown over the land can have another one (grounddetail.js).
+const LAYER = `
   vec3 layer(float slot) {
     int i = int(slot + 0.5);
     vec3 U = texU[i].xyz, V = texV[i].xyz;
@@ -63,12 +45,40 @@ const FRAG = `
     vec3 h = normalize(toEye + sunDir), H = normalize(vec3(dot(h, T), dot(h, B), dot(h, n)));
     float shine = clamp(dot(b, H), 0.0, 1.0); shine *= shine; shine *= shine; shine *= shine; shine *= shine;
     return t.rgb * (sunColor * clamp(dot(b, L), 0.0, 1.0) + soft) * matDiffuse[i] + t.a * shine * 0.5 * sunColor * matSpecular[i];
+  }`;
+
+// finish: what a battle flown over the land has laid over it (groundfinish.js), or null
+const fragmentWith = (layer, finish = null) => `
+  precision highp sampler2DArray;
+  uniform sampler2DArray map, bump;
+  uniform vec4 texU[${SLOTS}], texV[${SLOTS}];
+  uniform vec3 matDiffuse[${SLOTS}], matSpecular[${SLOTS}];
+  uniform sampler2D fog, clouds; uniform float side, detail; uniform vec3 cloudAt;
+  uniform vec4 glowAt[8], glowTint[8], occAt[16];
+  uniform vec3 sunDir, sunColor, fillDir, fillColor, fillDir2, fillColor2, ambient, fogTint; uniform vec2 fogRange;
+  ${DEPTHS_GLSL}
+  uniform highp sampler2DShadow shadowMap; uniform mat4 shadowMatrix; uniform float shadowOn, shadowTexel; uniform vec3 shadowTint;${finish ? `\n  ${finish.declared}` : ''}
+  // (what is in shadow is multiplied by the map's shadow colour, as in the original game)
+  float sunlit(vec3 wp) {
+    if (shadowOn < 0.5) return 1.0;
+    vec3 p = (shadowMatrix * vec4(wp + vec3(0.0, 0.0, 1.5), 1.0)).xyz;
+    if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) return 1.0;
+    float d = p.z - 0.0015, o = shadowTexel * 1.3, s = texture(shadowMap, vec3(p.xy, d));
+    s += texture(shadowMap, vec3(p.xy + vec2(-o, -o), d)) + texture(shadowMap, vec3(p.xy + vec2(o, -o), d)) + texture(shadowMap, vec3(p.xy + vec2(-o, o), d)) + texture(shadowMap, vec3(p.xy + vec2(o, o), d));
+    vec2 e = min(p.xy, 1.0 - p.xy);
+    return mix(1.0, s / 5.0, smoothstep(0.0, 0.05, min(e.x, e.y)));
   }
+  in vec2 vCorner; in vec3 vNormal; in vec3 vWorld; in float vShade; flat in vec4 vLayers;
+  out vec4 outColor;
+  vec3 n, toEye, dPx, dPy, soft;
+  float nearK;
+${layer}
   void main() {
     n = normalize(vNormal); toEye = normalize(cameraPosition - vWorld);
     dPx = dFdx(vWorld); dPy = dFdy(vWorld);
     nearK = detail * (1.0 - smoothstep(25.0, 260.0, distance(cameraPosition, vWorld)));
-    soft = ambient + fillColor * max(dot(n, fillDir), 0.0) + fillColor2 * max(dot(n, fillDir2), 0.0);
+    float deepShare = shadeShare(vWorld);
+    soft = mix(ambient, deepShade.rgb, deepShare) + (fillColor * max(dot(n, fillDir), 0.0) + fillColor2 * max(dot(n, fillDir2), 0.0)) * (1.0 - deepShare);${finish?.read || ''}
     vec3 c;
     if (vLayers.x == vLayers.y && vLayers.x == vLayers.z && vLayers.x == vLayers.w) c = layer(vLayers.x);
     else {
@@ -82,7 +92,7 @@ const FRAG = `
       if (w.z > 0.004) c += layer(vLayers.z) * w.z;
       if (w.w > 0.004) c += layer(vLayers.w) * w.w;
     }
-    c *= texture(clouds, (vWorld.xy + cloudAt.xy) / cloudAt.z).rgb * mix(max(shadowTint, vec3(0.0)), vec3(1.0), sunlit(vWorld));
+    c *= texture(clouds, (vWorld.xy + cloudAt.xy) / cloudAt.z).rgb * mix(max(shadowTint, vec3(0.0)), vec3(1.0), sunlit(vWorld));${finish?.applied || ''}
     vec3 glow = vec3(0.0);
     for (int i = 0; i < 8; i++) {
       vec4 G = glowAt[i];
@@ -100,7 +110,7 @@ const FRAG = `
     c = c * occ + glow * (vec3(0.35) + c);
     float seen = texture(fog, vWorld.xy / side).r;
     float clear = fogRange.y > 0.0 ? clamp((fogRange.y - distance(cameraPosition, vWorld)) / max(1.0, fogRange.y - fogRange.x), 0.0, 1.0) : 1.0;
-    outColor = vec4(mix(fogTint, c * vShade * mix(0.3, 1.0, seen), clear), 1.0);
+    outColor = vec4(mix(hazeAt(vWorld), c * vShade * mix(0.3, 1.0, seen), clear), 1.0);
   }`;
 
 function texturePlanes(L) {
@@ -251,7 +261,7 @@ export function layerChain(dds, flat) {
   for (let k = chain.length; k < levels; k++) chain.push(flatBlocks(TILE >> k, flat));
   return chain.slice(0, levels).map((d, k) => (d.length === blocksOf(TILE >> k) * BLOCK ? d : flatBlocks(TILE >> k, flat)));
 }
-const PLAIN_TEXTURE = [128, 128, 128, 0],
+export const PLAIN_TEXTURE = [128, 128, 128, 0],
   PLAIN_BUMP = [128, 128, 255, 255],
   MISSING_FILE = [255, 255, 255, 255];
 // The picture file `name` as a layer of the ground's texture array, `plain` without a name. A file that does not exist
@@ -261,17 +271,18 @@ async function layerPicture(name, plain) {
   const dds = await loadDDS(name);
   return layerChain(dds, dds || (await textureFound(name)) ? plain : MISSING_FILE);
 }
-function arrayTexture(chains) {
+// The layers one over the other. chains: of each its sizes from `side` down
+export function arrayTexture(chains, side = TILE) {
   const depth = Math.max(1, chains.length),
     mips = [];
-  for (let k = 0; k <= Math.log2(TILE); k++) {
-    const w = Math.max(1, TILE >> k),
+  for (let k = 0; k <= Math.log2(side); k++) {
+    const w = Math.max(1, side >> k),
       each = blocksOf(w) * BLOCK,
       data = new Uint8Array(each * depth);
     chains.forEach((c, i) => data.set(c[k], i * each));
     mips.push({ data, width: w, height: w });
   }
-  const tex = new THREE.CompressedArrayTexture(mips, TILE, TILE, depth, THREE.RGBA_S3TC_DXT5_Format);
+  const tex = new THREE.CompressedArrayTexture(mips, side, side, depth, THREE.RGBA_S3TC_DXT5_Format);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
@@ -669,7 +680,9 @@ function effectGround(t, normals, effect, fogEffect, used) {
 
 // The material a map's ground is drawn with, for the layers `used` (their places in t.layers; a corner's `layers` count
 // from 0 along that list). fog: the fog of war over ground `side` wide.
-export async function groundMaterial(t, used, fog, side) {
+// detail: a <Ground_Detail>, or null; finish: the values of groundfinish.js, or null; sharper: the pictures of
+// groundpictures.js in place of the usual ones, or null
+export async function groundMaterial(t, used, fog, side, detail = null, finish = null, sharper = null) {
   const texU = [],
     texV = [],
     matDiffuse = [],
@@ -682,19 +695,23 @@ export async function groundMaterial(t, used, fog, side) {
     matDiffuse.push(new THREE.Vector3(...(L.diffuse || [1, 1, 1])));
     matSpecular.push(new THREE.Vector3(...(L.specular || [1, 1, 1])));
   }
-  const [textures, bumps] = await Promise.all([
-    Promise.all(used.map(i => layerPicture(t.layers[i].texture, PLAIN_TEXTURE))),
-    Promise.all(used.map(i => layerPicture(t.layers[i].bump, PLAIN_BUMP)))
-  ]);
-  const tex = arrayTexture(textures),
-    bump = arrayTexture(bumps);
+  const [textures, bumps] = sharper
+    ? []
+    : await Promise.all([
+        Promise.all(used.map(i => layerPicture(t.layers[i].texture, PLAIN_TEXTURE))),
+        Promise.all(used.map(i => layerPicture(t.layers[i].bump, PLAIN_BUMP)))
+      ]);
+  const tex = sharper?.map || arrayTexture(textures),
+    bump = sharper?.bump || arrayTexture(bumps);
   const C = t.clouds || {},
     cloudAt = new THREE.Vector3(0, 0, C.tile > 0 ? C.tile : 500);
   return new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
     vertexShader: VERT,
-    fragmentShader: FRAG,
+    fragmentShader: fragmentWith(detail ? DETAILED_LAYER_GLSL : LAYER, finish && FINISH_GLSL),
     uniforms: {
+      ...finish,
+      ...(detail && { detailed: { value: new THREE.Vector2(detail.close, detail.contrast) } }),
       map: { value: tex },
       bump: { value: bump },
       texU: { value: texU },
@@ -706,7 +723,8 @@ export async function groundMaterial(t, used, fog, side) {
       fog: { value: fog },
       side: { value: side },
       detail: { value: 0 },
-      glowAt: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
+      // (w is a glow's radius, 0 for none: a new Vector4 has w = 1, which made every pixel work out eight glows)
+      glowAt: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 0, 0)) },
       glowTint: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
       occAt: { value: Array.from({ length: 16 }, () => new THREE.Vector4()) },
       sunDir: lighting.sunDir,
@@ -718,6 +736,9 @@ export async function groundMaterial(t, used, fog, side) {
       ambient: lighting.ambient,
       fogTint: lighting.fogTint,
       fogRange: lighting.fogRange,
+      depths: lighting.depths,
+      deepHaze: lighting.deepHaze,
+      deepShade: lighting.deepShade,
       shadowMap: lighting.shadowMap,
       shadowMatrix: lighting.shadowMatrix,
       shadowOn: lighting.shadowOn,
@@ -1253,21 +1274,28 @@ export async function buildWater(t, surface = null) {
   }
   const frustum = new THREE.Frustum(),
     pv = new THREE.Matrix4();
-  let turn = 0;
+  let skipped = 0,
+    drawnOnce = false;
   group.userData.tick = dt => {
     time.value += dt;
     if (sliding) sliding();
   };
-  group.userData.mirror = (renderer, camera, draw) => {
+  group.userData.mirror = (renderer, camera, draw, defer = false) => {
     if (!glass && !under) return;
     if (skyMap) skyMap.value = skyAtlas.value.isRenderTargetTexture ? skyAtlas.value : whiteTexture();
     if (picture && !under && !ScenePicture.isTakenBy(renderer)) under = underOf(picture.target);
     frustum.setFromProjectionMatrix(pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     if (!frustum.intersectsBox(geo.boundingBox)) {
-      turn = 0;
+      skipped = 0;
+      drawnOnce = false;
       return;
     }
-    if (turn++ & 1) return;
+    if (drawnOnce && !(skipped >= 2 || (skipped >= 1 && !defer))) {
+      skipped++;
+      return;
+    }
+    drawnOnce = true;
+    skipped = 0;
     group.visible = false;
     if (glass) glass.render(renderer, camera, draw);
     if (under) under.render(renderer, camera, draw);
@@ -1285,7 +1313,7 @@ const SKY_VERT = `
 const SKY_HAZE = 0.2;
 // The light on it is the map's own, not our land look (see lightSky).
 const SKY_FRAG = `
-  uniform sampler2D map, clouds; uniform float cloudScale, cloudRate, time; uniform vec3 fogTint, emissive; uniform vec2 fogRange;
+  uniform sampler2D map, clouds; uniform float cloudScale, cloudRate, time; uniform vec4 cover; uniform vec3 fogTint, emissive; uniform vec2 fogRange;
   uniform mat4 skyLights; uniform vec3 skyLightsY, skyLightsZ;
   varying vec2 vUv; varying vec3 vDir, vNormal; varying vec4 vColor;
   void main() {
@@ -1297,6 +1325,8 @@ const SKY_FRAG = `
     }
     light = clamp(light * vColor.rgb + emissive, 0.0, 1.0);
     vec3 col = clamp(mix(base, c.rgb, c.a * vColor.a) * light * 2.0, 0.0, 1.0);
+    // a closed cloud over all of it, dark and light where the map's clouds are
+    col = mix(col, cover.rgb * (0.78 + 0.34 * dot(c.rgb, vec3(0.333)) * c.a), cover.a);
     if (fogRange.y > 0.0) col = mix(col, fogTint, 1.0 - smoothstep(-0.02, ${SKY_HAZE}, normalize(vDir).z));
     gl_FragColor = vec4(col, 1.0);
   }`;
@@ -1342,6 +1372,7 @@ export function skyMaterial(params, geometry) {
       skyLights,
       skyLightsY,
       skyLightsZ,
+      cover: { value: new THREE.Vector4(0, 0, 0, 0) }, // (the last number is how much of it; three.js begins with 1)
       fogTint: lighting.fogTint,
       fogRange: lighting.fogRange,
       time

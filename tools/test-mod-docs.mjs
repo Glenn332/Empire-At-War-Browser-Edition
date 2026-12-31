@@ -47,13 +47,19 @@ const { flightObject } = await import('../public/js/game/cockpitscreens.js');
 const { FlightHud, FLIGHT_PARTS } = await import('../public/js/game/flighthud.js');
 const { CockpitPen } = await import('../public/js/game/cockpitpen.js');
 const { DeployScreen } = await import('../public/js/game/deployscreen.js');
+const { SetupScreen } = await import('../public/js/game/setupscreen.js');
 const { ScoreScreen } = await import('../public/js/game/scorescreen.js');
 const [flight, pen, view, deployScreen, scoreScreen] = ['Flight', 'Pen', 'View', 'Deploy_Screen', 'Score_Screen'].map(name => docs.OBJECTS.find(object => object.name === name));
 same(flight.rows.map(nameOf), functionsOf(flightObject({})), 'Flight');
 same(pen.rows.map(nameOf), ['Get_Cockpit', 'Get_Mesh', 'Mark_Area', ...functionsOf(ScoreScreen.prototype.extraPen.call({})), ...functionsOf(new CockpitPen({}, 1, 1).functions())], 'Pen');
+const { CockpitLight } = await import('../public/js/game/cockpitlight.js');
+const light = docs.OBJECTS.find(object => object.name === 'Light');
+same(light.rows.map(nameOf), ['Get_Cockpit', ...functionsOf(new CockpitLight().functions())], 'Light');
 same(view.rows.map(nameOf), functionsOf(new FlightHud({}, 'NONE', await loadFengari(), new Map()).view), 'View');
 same(deployScreen.rows.map(nameOf), functionsOf(DeployScreen.prototype.object.call({ shooter: {} })), 'Deploy_Screen');
 same(scoreScreen.rows.map(nameOf), functionsOf(ScoreScreen.prototype.object.call({ shooter: {} })), 'Score_Screen');
+const setupScreen = docs.OBJECTS.find(object => object.name === 'Setup_Screen');
+same(setupScreen.rows.map(nameOf), functionsOf(SetupScreen.prototype.object.call({ room: {} })), 'Setup_Screen');
 same(view.fields.rows.flatMap(([names]) => names.split(', ')), FLIGHT_PARTS, 'the parts of the HUD');
 const { GroundHud, GROUND_PARTS } = await import('../public/js/game/groundhud.js');
 const { soldierObject } = await import('../public/js/game/groundsight.js');
@@ -64,7 +70,25 @@ same(landView.fields.rows.flatMap(([names]) => names.split(', ')), GROUND_PARTS,
 const { BattleMusic } = await import('../public/js/game/battlemusic.js');
 const music = docs.OBJECTS.find(object => object.name === 'Music');
 same(music.rows.map(nameOf), functionsOf(BattleMusic.prototype.object.call({})), 'Music');
-for (const object of docs.OBJECTS.filter(object => ![music, galaxyObject, typesObject, deployment, descriptions, flight, pen, view, soldier, landView, deployScreen, scoreScreen].includes(object))) {
+for (const object of docs.OBJECTS.filter(
+  object =>
+    ![
+      music,
+      galaxyObject,
+      typesObject,
+      deployment,
+      descriptions,
+      flight,
+      pen,
+      light,
+      view,
+      soldier,
+      landView,
+      deployScreen,
+      setupScreen,
+      scoreScreen
+    ].includes(object)
+)) {
   const real = objectsWith(TAG_OF[object.needs])[object.name];
   assert(real, `${object.name} is there with ${object.needs || 'every mode'}`);
   assert(!object.needs || object.id || !objectsWith({})[object.name], `${object.name} needs ${object.needs}`);
@@ -94,7 +118,18 @@ for (const row of docs.PLANET_FUNCTIONS) assert(planetPart.includes(`${nameOf(ro
 const callers = ['modehost.js', 'battleeditor.js', 'groundcommand.js', 'spacefleet.js', 'galaxyscripts.js', 'galacticstory.js', 'galactic.js', 'deployment.js', 'descriptionhost.js', 'menus.js'].map(source).join('\n');
 same(
   docs.CALLBACKS.flatMap(group => group.rows.map(nameOf)),
-  ['Definitions', 'Draw_Screen', ...found(source('battlemusic.js'), /call\('(\w+)'/g), ...found(source('scripthud.js') + source('flighthud.js') + source('deployscreen.js') + source('scorescreen.js'), /'(Draw_\w+)'/g), ...found(source('deployscreen.js') + source('pagecanvas.js'), /'(On_[A-Z]\w+)'/g), ...found(callers, /'(On_[A-Z]\w+)'/g)],
+  [
+    'Definitions',
+    'Draw_Screen',
+    ...found(source('battlemusic.js'), /call\('(\w+)'/g),
+    ...found(
+      source('scripthud.js') + source('flighthud.js') + source('deployscreen.js') + source('setupscreen.js') + source('scorescreen.js'),
+      /'(Draw_\w+)'/g
+    ),
+    ...found(source('cockpitscreens.js'), /'(Set_\w+)'/g),
+    ...found(source('deployscreen.js') + source('pagecanvas.js'), /'(On_[A-Z]\w+)'/g),
+    ...found(callers, /'(On_[A-Z]\w+)'/g)
+  ],
   'the callbacks'
 );
 
@@ -108,12 +143,31 @@ const effects = ['battleeffects.js', 'shotreader.js'].map(source).join('\n');
 const trueSizes = source('truesizes.js');
 const pilotLevels = source('pilotlevels.js');
 const mapObjects = source('mapobjects.js');
+const spaceFields = source('spacefields.js');
 const typeCopies = source('typecopies.js');
 const pilotAbilities = source('abilityfile.js');
 const madeSounds = source('madesounds.js');
 const cluster = source('missilecluster.js');
-const [groundLook] = source('groundlook.js').split('// The look in a file');
-const groundFiles = source('groundfiles.js');
+const [groundLook] = (
+  source('grounddepths.js') +
+  source('grounddetail.js') +
+  source('groundcliffs.js') +
+  source('groundfoot.js') +
+  source('groundleaves.js') +
+  source('groundpictures.js') +
+  source('groundshore.js') +
+  source('landsky.js') +
+  source('groundlook.js')
+).split('// The look in a file');
+const groundFiles =
+  source('groundfiles.js') +
+  source('battleweather.js') +
+  source('battletimes.js') +
+  source('groundtraffic.js') +
+  source('groundline.js') +
+  source('groundposes.js');
+const clouds = source('battleclouds.js');
+const groundWays = source('groundways.js');
 const ruleReaders = ['battlerules.js', 'shieldsides.js'].map(source).join('\n');
 const read = [
   ...[...ruleReaders.matchAll(/const (?:MAP_)?READERS = \{([^}]*)\}/g)].flatMap(([, readers]) => found(readers, /([A-Z]\w+):/g)),
@@ -129,7 +183,7 @@ const read = [
   ...found(effects, /^  ([A-Z]\w+): (?:node|\(\)) =>/gm),
   ...found(effects, /attrs\.([A-Z]\w+)/g),
   ...found(effects, /(?:child|all)\('([A-Z]\w+)'/g),
-  ...found(effects, /(?:number|file|color|range|isYes|scopeOf)\(\w+, '([A-Z]\w+)'/g),
+  ...found(effects, /(?:number|file|color|tint|range|isYes|scopeOf)\(\w+, '([A-Z]\w+)'/g),
   ...found(cockpits, /attrs\.([A-Z]\w+)/g),
   ...found(cockpits, /(?:val|child|all)\('([A-Z]\w+)'/g),
   ...found(cockpits, /number\(\w+, '([A-Z]\w+)'/g),
@@ -147,8 +201,13 @@ const read = [
   ...found(madeSounds, /attrs\.([A-Z]\w+)/g),
   ...found(madeSounds.match(/const \{([^}]*)\} = node\.attrs/)[1], /([A-Z]\w+):/g),
   ...found(madeSounds, /(?:child|all)\('([A-Z]\w+)'/g),
+  ...found(source('pilotviewrows.js'), /(?:attrs\.|all\(')([A-Z]\w+)/g),
   ...found(mapObjects, /attrs\.([A-Z]\w+)/g),
   ...found(source('mapskies.js'), /(?:attrs\.|all\(')([A-Z]\w+)/g),
+  ...found(spaceFields, /attrs\.([A-Z]\w+)/g),
+  ...found(spaceFields, /(?:child|all)\('([A-Z]\w+)'/g),
+  ...found(spaceFields, /color\(node, '(\w+)'/g),
+  ...found(spaceFields.match(/const NUMBERS = \{([^}]*)\}/)[1], /([A-Z]\w+):/g),
   ...found(mapObjects.match(/const KINDS = \[([^\]]*)\]/)[1], /'(\w+)'/g),
   ...found(typeCopies, /(?:child|all)\('([A-Z]\w+)'/g),
   ...found(typeCopies.match(/const \{([^}]*)\} = node\.attrs/)[1], /([A-Z]\w+):/g),
@@ -163,6 +222,11 @@ const read = [
   ...found(groundFiles, /attrs\.([A-Z]\w+)/g),
   ...found(groundFiles, /(?:child|all)\('([A-Z]\w+)'/g),
   ...found(groundFiles.match(/const \{([^}]*)\} = node\?\.attrs/)[1], /([A-Z]\w+):/g),
+  'Clouds',
+  ...found(clouds, /(?:attrs\.|number\(')([A-Z]\w+)/g),
+  ...found(groundWays, /attrs\.([A-Z]\w+)/g),
+  ...found(groundWays, /(?:child|all)\('([A-Z]\w+)'/g),
+  ...found(groundWays, /numberOf\(\w+, '([A-Z]\w+)'/g),
   ...found(trueSizes, /attrs\.([A-Z]\w+)/g),
   ...found(trueSizes, /(?:child|all)\('([A-Z]\w+)'/g),
   ...found(trueSizes, /number\(\w+, '([A-Z]\w+)'/g),
@@ -291,5 +355,60 @@ assert.equal(world.controlRules.allows('Vehicle'), false);
 // the part of the file shown is a part of the real one
 const real = readFileSync(here('../public/mods/battlefront/Data/Scripts/Modes/Battlefront_Control.lua'), 'utf8');
 for (const [, name, was] of docs.SNIPPETS['change-control'].code.matchAll(/(\w+) = [\d.]+,?\s+-- was ([\d.]+)/g)) assert(new RegExp(`${name} = ${was}\\b`).test(real), name);
+// what the files of the examples say is what the game reads
+const { parseXML } = await import('../public/js/xml.js');
+const { readGroundFile } = await import('../public/js/game/groundfiles.js');
+const { readGroundLook } = await import('../public/js/game/groundlook.js');
+const { readFlightKeys } = await import('../public/js/game/flightkeys.js');
+const { readGameModes } = await import('../public/js/game/gamemodes.js');
+const { code: weatherFile } = docs.SNIPPETS['battle-ground-weather'],
+  [firstGround] = readGroundFile(weatherFile).grounds;
+assert.deepEqual([firstGround.weathers.rows.length, firstGround.numbers.craftFall], [3, true]);
+assert.deepEqual(readGroundLook(parseXML(weatherFile).child('Grounds').child('Ground_Look')).air, { haze: 1, streaks: 1 });
+const modeOf = part =>
+  readGameModes(`<Game_Modes><Game_Mode Name="My_Mode"><Direct_Control>Yes</Direct_Control>${part}</Game_Mode></Game_Modes>`)[0];
+const landMode = modeOf(docs.SNIPPETS['battle-ground-mode'].code),
+  asked = landMode.pages[0].groups[0].settings;
+const [madeGround] = readGroundFile(docs.SNIPPETS['made-ground'].code).grounds;
+assert(madeGround.numbers.isMade);
+assert.deepEqual(
+  madeGround.lights.map(({ time, lamps, depths }) => [time, lamps, !!depths]),
+  [
+    ['Day', [0, 0.5], false],
+    ['Night', [1, 1], true]
+  ]
+);
+assert.deepEqual(
+  madeGround.numbers.lanes.map(({ models, points }) => [models.length, points.length]),
+  [[2, 3]]
+);
+const { grounds: cloudyGrounds } = readGroundFile(docs.SNIPPETS['battle-clouds'].code);
+assert.deepEqual(
+  cloudyGrounds.map(ground => ground.clouds.cover),
+  [0.15, null],
+  'the map with clouds of its own, and the one without'
+);
+assert.equal(cloudyGrounds[0].weathers.rows[1].clouds.kind, 'Ceiling');
+assert.deepEqual([landMode.ground.setting, landMode.ground.value, asked[0].choices[landMode.ground.value - 1]], ['Place', 2, 'Land']);
+assert.deepEqual(
+  asked[1].choices,
+  firstGround.weathers.rows.map(({ name }) => name),
+  'the weather has the names of the setting'
+);
+assert.deepEqual(modeOf(docs.SNIPPETS['space-fields'].code).spaceFields, { height: true, clouds: null, rocks: null });
+assert.deepEqual(Object.keys(modeOf(docs.SNIPPETS['space-fields-clouds'].code).spaceFields.clouds), ['Nebula', 'Ion_Storm']);
+for (const name of ['flight-keys', 'pilot-views']) assert(modeOf(docs.SNIPPETS[name].code).flightKeys, name);
+assert.equal(modeOf(docs.SNIPPETS['pilot-views'].code).pilotViews.length, 5);
+const menuModes = readGameModes(docs.SNIPPETS['main-menu'].code);
+assert.deepEqual(
+  menuModes.map(({ mainMenu, menuLabel, startsAtOnce }) => [mainMenu, menuLabel, startsAtOnce]),
+  [
+    ['My Mod', 'Battle', false],
+    ['My Mod', 'Training', true]
+  ]
+);
+run('own-key', `Pilot = { Recall = function(person) Control.Set_Rule("Respawn_Delay", person) end }\n${docs.SNIPPETS['own-key'].code}`);
+modes.flightKey(players[0], 'Own_1', 7);
+assert.equal(world.controlRules.get('Respawn_Delay'), 7, 'the key of the example calls the pilot back');
 assert.deepEqual([...host.errors], []);
 console.log('modder documentation ok');

@@ -3,7 +3,7 @@ import { fetchText } from '../vfs.js';
 import { loadTextureCanvas } from '../dds.js';
 import { loadALO } from '../alo.js';
 import { loadALA } from '../ala.js';
-import { iconAtlas, iconCanvasRect, tintCanvas } from '../icons.js';
+import { iconCanvasRect, tintedPiece } from '../icons.js';
 import { parseXML } from '../xml.js';
 
 const rgba = (v, def) => {
@@ -19,6 +19,24 @@ const yes = (t, k, def) => {
   return /^(yes|true|1)$/i.test(t.str(k).trim());
 };
 
+// Softens the field: each cell takes a quarter of its light from both sides and half from itself, along the rows and then
+// along the columns. Past an edge the cells of the edge go on.
+export function blurRadarField(src, w0, h0) {
+  const n = w0 * h0,
+    row = new Uint16Array(n),
+    out = new Uint8Array(n);
+  if (!n) return out;
+  for (let y = 0, i = 0; y < h0; y++) {
+    for (let x = 0; x < w0; x++, i++) row[i] = src[x ? i - 1 : i] + 2 * src[i] + src[x < w0 - 1 ? i + 1 : i];
+  }
+  for (let y = 0, i = 0; y < h0; y++) {
+    const up = y ? -w0 : 0,
+      down = y < h0 - 1 ? w0 : 0;
+    for (let x = 0; x < w0; x++, i++) out[i] = (row[i + up] + 2 * row[i] + row[i + down]) >> 4;
+  }
+  return out;
+}
+
 export class Radar {
   constructor() {
     this.events = [];
@@ -30,8 +48,9 @@ export class Radar {
 
   fieldLayer(w, W, H, X, Y, sx, sy, S) {
     const key = W + 'x' + H + ':' + w.radarFields.length;
-    if (this.fieldKey === key && this.fieldCanvas) return this.fieldCanvas;
+    if (this.fieldKey === key && this.fieldWorld === w && this.fieldCanvas) return this.fieldCanvas;
     this.fieldKey = key;
+    this.fieldWorld = w;
     const c = (this.fieldCanvas ||= document.createElement('canvas'));
     c.width = Math.max(1, Math.ceil(W));
     c.height = Math.max(1, Math.ceil(H));
@@ -62,24 +81,8 @@ export class Radar {
           e2 = Math.abs(p - left) + Math.abs(p - down);
         rim[i] = Math.min(255, Math.max(e1 > 85 ? e1 : 0, e2 > 85 ? e2 : 0));
       }
-    const blur = src => {
-      const out = new Uint8Array(w0 * h0),
-        k = [1, 2, 1];
-      for (let y = 0; y < h0; y++)
-        for (let x = 0; x < w0; x++) {
-          let sum = 0;
-          for (let j = -1; j <= 1; j++)
-            for (let i = -1; i <= 1; i++) {
-              const xx = Math.min(w0 - 1, Math.max(0, x + i)),
-                yy = Math.min(h0 - 1, Math.max(0, y + j));
-              sum += src[yy * w0 + xx] * k[i + 1] * k[j + 1];
-            }
-          out[y * w0 + x] = sum >> 4;
-        }
-      return out;
-    };
-    const m = blur(mask),
-      b = blur(rim),
+    const m = blurRadarField(mask, w0, h0),
+      b = blurRadarField(rim, w0, h0),
       g = c.getContext('2d'),
       img = g.createImageData(w0, h0),
       d = img.data,
@@ -215,17 +218,8 @@ export class Radar {
     const key = name.toUpperCase() + '|' + c.join(',');
     let cv = this.icons.get(key);
     if (cv !== undefined) return cv;
-    const atlas = iconAtlas(),
-      rect = iconCanvasRect(name);
-    cv = null;
-    if (atlas && rect) {
-      cv = document.createElement('canvas');
-      cv.width = rect.w;
-      cv.height = rect.h;
-      const g = cv.getContext('2d');
-      g.drawImage(atlas, rect.x, rect.y, rect.w, rect.h, 0, 0, rect.w, rect.h);
-      tintCanvas(g, rect.w, rect.h, c);
-    }
+    const rect = iconCanvasRect(name);
+    cv = rect ? tintedPiece(rect, c) : null;
     if (this.icons.size > 600) this.icons.clear();
     this.icons.set(key, cv);
     return cv;
@@ -595,8 +589,26 @@ export class Radar {
     const layer = this.iconLayer(W, H),
       key = this.iconKey;
     const selection = sel ? ui.selection : null;
-    if (key.time !== w.time || key.w !== W || key.h !== H || key.player !== player || key.radar !== radar || key.selection !== selection || key.selected !== (selection ? selection.length : 0) || key.fog !== (w.fog && !this.seeAll)) {
-      Object.assign(key, { time: w.time, w: W, h: H, player, radar, selection, selected: selection ? selection.length : 0, fog: w.fog && !this.seeAll });
+    if (
+      key.time !== w.time ||
+      key.w !== W ||
+      key.h !== H ||
+      key.player !== player ||
+      key.radar !== radar ||
+      key.selection !== selection ||
+      key.selected !== (selection ? selection.length : 0) ||
+      key.fog !== (w.fog && !this.seeAll)
+    ) {
+      Object.assign(key, {
+        time: w.time,
+        w: W,
+        h: H,
+        player,
+        radar,
+        selection,
+        selected: selection ? selection.length : 0,
+        fog: w.fog && !this.seeAll
+      });
       const lg = layer.getContext('2d');
       lg.setTransform(1, 0, 0, 1, 0, 0);
       lg.globalAlpha = 1;

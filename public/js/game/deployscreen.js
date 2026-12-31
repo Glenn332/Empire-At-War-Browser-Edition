@@ -1,12 +1,13 @@
 // The deploy screen of a mod's own, for a mode with <Deploy_Screen>: a Lua script that draws it on every player's page
 // and says what was chosen. What is offered, what it costs and who gets it stay with the battle, so a script cannot take
 // what the player may not have. The game's own deploy screen makes room, and is back if the script has an error.
+import { releaseCanvas } from '../canvasrelease.js';
 import { db } from '../gamedata.js';
 import { iconUrl } from '../icons.js';
 import { craftFacts } from './craftfacts.js';
 import { unitTypeOf } from './hangar.js';
 import { absent, PageCanvas } from './pagecanvas.js';
-import { loadNote, saveNote } from './pagenotes.js';
+import { bookOf, loadNote, saveNote } from './pagenotes.js';
 import { loadPageScripts } from './pagescripts.js';
 import { moduleName } from './scriptfiles.js';
 import { settingReader } from './settingsview.js';
@@ -19,13 +20,20 @@ const iconOf = type => [type, type && unitTypeOf(type)].map(each => each?.str('I
 export class DeployScreen extends PageCanvas {
   static async create(shooter, mode) {
     const script = moduleName(mode.deployScreen),
-      screen = new DeployScreen(shooter, script, ...(await loadPageScripts([script])), settingReader(mode, shooter.game.setup));
+      screen = new DeployScreen(
+        shooter,
+        script,
+        ...(await loadPageScripts([script])),
+        settingReader(mode, shooter.game.setup),
+        bookOf(mode, script)
+      );
     return screen.runs ? screen : null;
   }
 
-  constructor(shooter, script, fengari, sources, setting = absent) {
+  constructor(shooter, script, fengari, sources, setting = absent, book = script) {
     super(script);
     this.shooter = shooter;
+    this.book = book;
     this.setting = setting;
     this.start('Deploy screen', fengari, sources, () => ({ Deploy_Screen: this.object() }));
     this.canvas.className = 'ss-own';
@@ -43,6 +51,12 @@ export class DeployScreen extends PageCanvas {
     return this.isShown && (!settings || settings.classList.contains('hidden'));
   }
 
+  // Whether Enter launches as on the game's own screen when the script had no use for it: not while the script's screen is
+  // out of sight, as in a scene. It would not know that a craft it is to launch later has gone.
+  get leavesEnter() {
+    return !this.runs || this.listens;
+  }
+
   // The frame of the game's own screen gives way while the script runs.
   makeRoom() {
     this.shooter.deploy.classList.toggle('ss-replaced', this.runs);
@@ -53,7 +67,7 @@ export class DeployScreen extends PageCanvas {
   }
 
   dispose() {
-    this.canvas.remove();
+    releaseCanvas(this.canvas);
   }
 
   // ---- what the script knows and can do ----
@@ -72,8 +86,8 @@ export class DeployScreen extends PageCanvas {
       Get_Icon: type => iconOf(db.type(String(type))),
       // something the player chose here, for the script of the battle (On_Deploy_Choice)
       Tell: (name, value) => shooter.game.scripts?.modes?.chosen?.(shooter.game.human, String(name), value),
-      Save: (name, value) => saveNote(this.script, name, value),
-      Load: name => loadNote(this.script, name),
+      Save: (name, value) => saveNote(this.book, name, value),
+      Load: name => loadNote(this.book, name),
       Quit: () => toMainMenu(),
       Open_Settings: () => openSettings(shooter),
       Retreat: () => shooter.game.setup?.campaign && shooter.game.retreatClicked?.(),

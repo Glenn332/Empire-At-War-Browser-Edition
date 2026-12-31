@@ -1,6 +1,7 @@
 // Missiles of fighters and bombers that see only what is ahead of them, for modes that ask for it (the rules Missile_Cone
 // and Torpedo_Cone): they turn slowly after their target and lose it once it is out of sight, so a hard turn shakes
 // them off. A missile without a target takes the first enemy that comes in sight, so it can be fired without a lock.
+import { hiddenShare, missileSight } from './battleclouds.js';
 import { isTorpedo } from './repairships.js';
 
 const DEGREES = Math.PI / 180;
@@ -18,7 +19,9 @@ export function sightOf(rules, shooter, proj, target) {
     turn: (torpedo ? rules.Torpedo_Turning : rules.Missile_Turning) * DEGREES,
     speed: torpedo ? rules.Torpedo_Speed : rules.Missile_Speed,
     firedAt: target, // also once it has lost it
-    looksAt: 0
+    looksAt: 0,
+    seesAgainAt: 0, // (battleclouds.js)
+    seen: null // where its target was then
   };
 }
 
@@ -29,17 +32,26 @@ export function torpedoAtShip(rules, shooter, proj, target) {
   return { speed: rules.Torpedo_Ship_Speed, turn: rules.Torpedo_Ship_Turning * DEGREES };
 }
 
-const isInSight = (shot, target) => {
+const isInSight = (shot, target, least = shot.sight.least) => {
   const x = target.x - shot.x,
     y = target.y - shot.y,
     z = (target.z || 0) - shot.z;
-  return x * shot.vx + y * shot.vy + z * shot.vz >= shot.sight.least * Math.hypot(x, y, z) * shot.speed;
+  return x * shot.vx + y * shot.vy + z * shot.vz >= least * Math.hypot(x, y, z) * shot.speed;
 };
 
 // Before each step of the shot: drops a target out of sight, and now and then looks for another.
 export function keepInSight(world, shot) {
-  const { sight, target } = shot;
-  if (target && !target.dead && !target.free && !target.hyper && isInSight(shot, target)) return;
+  const { sight, target } = shot,
+    isThere = target && !target.dead && !target.free && !target.hyper;
+  if (isThere && world.time < sight.seesAgainAt) return;
+  // (through a cloud it sees less wide, and between two looks it flies for where its target was)
+  const { least, every } = missileSight(world, sight.least, isThere ? hiddenShare(world, shot, target) : 0);
+  if (isThere && isInSight(shot, target, least)) {
+    sight.seesAgainAt = world.time + every;
+    sight.seen = every ? { x: target.x, y: target.y, z: target.z || 0 } : null;
+    return;
+  }
+  sight.seen = null;
   shot.target = shot.targetHp = null;
   if (world.time < sight.looksAt || !(shot.scan > 0)) return;
   sight.looksAt = world.time + LOOKS_EVERY;

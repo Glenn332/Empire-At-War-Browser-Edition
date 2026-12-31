@@ -47,6 +47,8 @@ export const RULES = {
   Crash_Fatal: [0, 0, 10],
   // 1: computer pilots who fly into something are hurt by it as people are
   Computer_Crashes: [0, 0, 1],
+  // 1: when a computer pilot crashes that nobody hit or followed, the kill goes to the craft it was chasing
+  Crash_Credits_Chased: [0, 0, 1],
   // 1: on the scoreboard a squadron is one pilot, who is lost with the craft that leads it; 0: each craft is one
   Squadron_Pilots: [0, 0, 1],
   // a hit this many seconds before the loss of its target is an assist, worth these points (0: half of the kill's)
@@ -427,9 +429,22 @@ export function controlObject(scripts) {
     Set_Pilot: (squadron, values) => {
       const craft = squadron?.__entity;
       if (!craft?.isSquad && !craft?.isFighter) throw new Error('Control.Set_Pilot needs a squadron of this battle');
-      const { Level, Is_Passive, Around, Radius, Speed, Keeps_Abilities } = values && typeof values === 'object' ? values : {},
+      const { Level, Is_Passive, Around, Radius, Speed, Keeps_Abilities, Stay_Within } = values && typeof values === 'object' ? values : {},
         level = Level === undefined ? rules().pilots.get(craft.player.id) : String(Level).toUpperCase();
-      rules().setPilot(craft, values === false ? null : { level, passive: Is_Passive === true, around: Around?.__entity || (Around ? scripts.at(Around) : { x: craft.x, y: craft.y, z: 0 }), radius: within(Number.isFinite(Radius) ? Radius : 500, 100, 5000), speed: within(Number.isFinite(Speed) ? Speed : 1, 0.2, 2), keeps: Keeps_Abilities === true });
+      rules().setPilot(
+        craft,
+        values === false
+          ? null
+          : {
+              level,
+              passive: Is_Passive === true,
+              around: Around?.__entity || (Around ? scripts.at(Around) : { x: craft.x, y: craft.y, z: 0 }),
+              radius: within(Number.isFinite(Radius) ? Radius : 500, 100, 5000),
+              speed: within(Number.isFinite(Speed) ? Speed : 1, 0.2, 2),
+              keeps: Keeps_Abilities === true,
+              stay: Stay_Within > 0 ? within(Stay_Within, 200, 20000) : 0
+            }
+      );
     },
     // how many of the people in the game are not in the battle yet, because their pages are still loading
     Get_Loading_Players: () => loadingPlayers(scripts.game),

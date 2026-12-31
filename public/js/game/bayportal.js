@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three/build/three.module.js';
 import { CLOUD_GLSL, lighting } from '../model.js';
 
 // Add light without dimming the runway or writing a solid surface into depth.

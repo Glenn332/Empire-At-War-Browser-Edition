@@ -1,5 +1,6 @@
 import { db } from '../gamedata.js';
 import { flightPosition } from './spaceflight.js';
+import { canAimAt } from './closedtargets.js';
 
 // The two occupation constants, read again only when another game's constants are loaded.
 const _occupationOf = { constants: null, radius: 1.2, turning: 0.2 };
@@ -913,7 +914,7 @@ export function recheckForces(world) {
     if (!k || F.staggerEnd > world.time + 1e-6) continue;
     const T = posOf(F.target);
     if (!T || T.dead || F.target.dead) continue;
-    if (!F.target.isSquad && (!F.hp || !F.hp.alive)) {
+    if (!F.target.isSquad && (!F.hp || !canAimAt(F.hp))) {
       const a = F.ships[0],
         h = world.pickHardpoint ? world.pickHardpoint(F.target, a.x, a.y, a) : null;
       if (h) {

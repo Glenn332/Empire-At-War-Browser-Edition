@@ -32,7 +32,7 @@ export class ShotStore {
       if (this[name]) column.set(this[name]);
       this[name] = column;
     };
-    for (const name of ['x', 'y', 'z', 'vx', 'vy', 'vz', 'age', 'flown', 'speed', 'reach', 'life']) numbers(name);
+    for (const name of ['x', 'y', 'z', 'vx', 'vy', 'vz', 'age', 'flown', 'speed', 'reach', 'life', 'ahead']) numbers(name);
     for (const name of ['kind', 'dead', 'hidden', 'homingFlag']) {
       const column = new Uint8Array(capacity);
       if (this[name]) column.set(this[name]);
@@ -142,6 +142,7 @@ export class Shot {
     store.speed[row] = made.speed;
     store.reach[row] = made.reach;
     store.life[row] = made.life > 0 ? made.life : 0;
+    store.ahead[row] = made.ahead || 0;
     store.kind[row] = kind;
     store.dead[row] = 0;
     store.hidden[row] = 0;

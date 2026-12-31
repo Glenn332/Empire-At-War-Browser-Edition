@@ -24,6 +24,8 @@ export class ForceRules {
     this.seen = new Map(this.live.map(setting => [setting.name, gameSettingValue(setting)]));
     this.changed = new Map();
     this.closed = new Set();
+    // moved on the page of the player, where the battle runs without one
+    this.moved = {};
     this.roles = new Map();
     this.hero = { points: 0, drain: 0, regain: 0 };
     this.version = 0;
@@ -60,7 +62,8 @@ export class ForceRules {
 
   // The settings moved since the last look, by name.
   refresh() {
-    const moved = {};
+    const { moved } = this;
+    this.moved = {};
     for (const setting of this.live) {
       const value = gameSettingValue(setting);
       if (value === this.seen.get(setting.name)) continue;
@@ -68,6 +71,10 @@ export class ForceRules {
       moved[setting.name] = value;
     }
     return Object.assign(this.settings, moved) && moved;
+  }
+
+  move(values) {
+    Object.assign(this.moved, values);
   }
 
   // What the host of a multiplayer battle tells the others, whose pages run no scripts.

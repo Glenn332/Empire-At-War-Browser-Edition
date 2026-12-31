@@ -1,5 +1,7 @@
 // What computer pilots know of the battle around them (combatpilots.js): who flies near, who is behind them, which
 // missiles come at them and how many are after a person. Filled once a step, so hundreds of craft can ask cheaply.
+import { isInWeather } from './battleweather.js';
+
 const CELL = 800;
 const COLUMN = 4096; // more than a map has cells across
 const TAIL = { reach: 560, cone: Math.cos(0.26) };
@@ -20,7 +22,15 @@ export function ahead(craft, other) {
 }
 
 export const canFight = (craft, enemy) =>
-  !!enemy && !!enemy.isFighter && !enemy.dead && !enemy.hyper && !enemy.suspended && !enemy.cloaked && enemy.player.id >= 0 && enemy.player.team !== craft.player.team;
+  !!enemy &&
+  !!enemy.isFighter &&
+  !enemy.dead &&
+  !enemy.hyper &&
+  !enemy.suspended &&
+  !enemy.cloaked &&
+  enemy.player.id >= 0 &&
+  enemy.player.team !== craft.player.team &&
+  !isInWeather(craft, enemy);
 
 export class PilotSenses {
   constructor(world) {

@@ -99,6 +99,7 @@ export class RemotePilot extends CraftCommander {
     this.poseAt = 0;
     this.heardAt = 0;
     this.velocity = null;
+    this.follow = POSE.follow;
     this.target = null;
     this.focus = true;
     this.fireAtWill = true;
@@ -186,7 +187,7 @@ export class RemotePilot extends CraftCommander {
     if (!p) return;
     const V = this.velocity,
       ahead = V ? Math.min(POSE.lead, (this.clock - this.heardAt) / 1000) : 0,
-      k = Math.min(1, dt * POSE.follow);
+      k = Math.min(1, dt * this.follow);
     u.x += (p[0] + (V ? V[0] * ahead : 0) - u.x) * k;
     u.y += (p[1] + (V ? V[1] * ahead : 0) - u.y) * k;
     u.z = (u.z || 0) + (p[2] + (V ? V[2] * ahead : 0) - (u.z || 0)) * k;
@@ -344,6 +345,12 @@ export class PilotHost {
     }
   }
 
+  // How long ago the battle was as the pilot saw it when they fired, in seconds of the battle. Their bolt flies that much
+  // further in its first step, so that it meets what they aimed at where they saw it.
+  firedAgo() {
+    return 0;
+  }
+
   // A shot another player fired. The host only takes what that craft could fire itself: one of its own weapons'
   // projectiles, with that weapon's damage, range and damage type, from about where the craft is, and no faster than
   // its weapons recharge. Anything else is dropped, so a changed page can't fire other units' weapons or flood the host.
@@ -368,6 +375,8 @@ export class PilotHost {
     }
     const o = m.o && typeof m.o === 'object' ? m.o : {},
       opts = { range: Math.min(gun.range * 1.2, Number.isFinite(o.range) && o.range > 0 ? o.range : gun.range) };
+    const ahead = this.firedAgo(peer, m);
+    if (ahead > 0) opts.ahead = ahead;
     if (Number.isFinite(gun.damage)) opts.damage = Math.min(gun.damage, Number.isFinite(o.damage) && o.damage >= 0 ? o.damage : gun.damage);
     if (Number.isFinite(o.mult) && o.mult > 0) opts.mult = Math.min(1, o.mult);
     if (strong) {

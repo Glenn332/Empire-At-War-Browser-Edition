@@ -96,6 +96,7 @@ const USE_FLAGS = ['Is_Hurt', 'Is_Followed', 'Missile_Near', 'Craft_Only'];
 
 const isYes = text => /^\s*(yes|true|1)\s*$/i.test(text || '');
 const names = text => (text || '').split(/[\s,]+/).filter(Boolean);
+const isNumber = text => Number.isFinite(parseFloat(text));
 const within = (text, [, least, most]) => Math.min(most, Math.max(least, parseFloat(text)));
 
 // The numbers of a table a row has; a row can start from those of another.
@@ -103,7 +104,7 @@ function numbersOf(node, table, base = {}) {
   const values = { ...base };
   for (const [name, limits] of Object.entries(table)) {
     const text = node.attrs[name];
-    if (Number.isFinite(parseFloat(text))) values[name] = within(text, limits);
+    if (isNumber(text)) values[name] = within(text, limits);
     else values[name] ??= limits[0];
   }
   return values;
@@ -117,6 +118,15 @@ function flagsOf(node, list, base = {}) {
 
 const readLook = node => ({
   ...numbersOf(node, LOOK_VALUES),
+  // Model, Hull, Band and Beam (abilityshapes.js)
+  model: (node.attrs.Model || '').trim(),
+  shader: (node.attrs.Shader || '').trim().toLowerCase(),
+  texture: (node.attrs.Texture || '').trim(),
+  grows: isNumber(node.attrs.Size_To) ? within(node.attrs.Size_To, LOOK_VALUES.Size) : null,
+  facing: (node.attrs.Facing || 'Craft').trim(),
+  values: names(node.attrs.Values)
+    .slice(0, 4)
+    .map(text => (isNumber(text) ? parseFloat(text) : 0)),
   kind: (node.attrs.Kind || '').trim(),
   // where: a name of SPOTS in abilitylooks.js
   on: (node.attrs.On || 'User').trim(),

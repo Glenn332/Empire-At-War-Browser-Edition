@@ -81,7 +81,7 @@ const mapDirs = new Map();
 export const mapPath = name => (mapDirs.get(String(name).toUpperCase()) || MAP_FOLDER) + name;
 // The file of a map, from the folder of the game's own maps first, then the one for custom maps. Only the page that
 // listed the maps knows the folder beforehand: a battle thread or the page of a multiplayer battle looks in both.
-async function readMapFile(name, read = path => fetchBinary(path)) {
+async function readMapFile(name, read = path => fetchBinary(path, { keep: false })) {
   const file = await read(mapPath(name));
   return file || mapDirs.has(String(name).toUpperCase()) ? file : read(CUSTOM_MAP_FOLDER + name);
 }

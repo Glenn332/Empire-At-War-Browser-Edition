@@ -4,7 +4,19 @@ import { placeAddedBones } from './addedbones.js';
 import { revealApplies } from './fogreveal.js';
 import { absorb, recharge, sharesOf, strengthen } from './shieldsides.js';
 import { leaveWreck, stepWrecks, stopShot, wreckBlocks, wreckStrike } from './wrecks.js';
-import { groundInFront, isBehindGround } from './groundhits.js';
+import { groundInFront, isBehindGround, isOnGround } from './groundhits.js';
+import {
+  isBehindPortal,
+  isPartBehind,
+  isPartlyThrough,
+  leaveStep,
+  levelOut,
+  portalLeft,
+  portalOf,
+  portalRate,
+  strikeThrough
+} from './portalrules.js';
+import { takeAway } from './shipcourse.js';
 import { flyIn, flyStep } from './groundarrival.js';
 import { credit, noteHit } from './shiprecords.js';
 import { ScanAhead } from './scanjobs.js';
@@ -69,6 +81,8 @@ import { emitterPoints } from './emitterpoints.js';
 import { unitNameFor } from './unitnames.js';
 import { CombatMods, MOD, SPACE, bonusSourceDefs, bonusTypeFits, bonusOwnerFits } from './combatmods.js';
 import { powerOn } from './battlepowers.js';
+import { missileReach } from './battleweather.js';
+import { canAimAt } from './closedtargets.js';
 export const spacePop = t =>
   t.has('Space_Override_Population_Value') ? t.num('Space_Override_Population_Value', 0) : t.num('Population_Value', 0);
 
@@ -211,7 +225,8 @@ export function sizeClass(type) {
 
 // A unit still out in hyperspace: before its arrival streak shows it is not in the battle (it cannot be seen,
 // targeted or hit). Once it shows (HYPER.show) it fights while it finishes the jump.
-export const inJump = o => !!o.hyper && !o.hyper.shown;
+// Nor is one whose middle is still behind its portal, as that is where it is aimed at (portalrules.js).
+export const inJump = o => !!o.hyper && (!o.hyper.shown || isBehindPortal(o, o.x, o.y));
 // Units are more vulnerable right after they are brought in (GameConstants: "Units are more vulnerable right after
 // being unloaded"). The engine gives each reinforcement, and each member of a reinforced squadron, a timed DEFENSE
 // combat modifier named "Elevated_Vulnerability" of Space_Elevated_Vulnerability_Factor for
@@ -762,7 +777,7 @@ class Hardpoint {
     this.alive = true;
     this.mesh = def.str('Collision_Mesh').trim().toUpperCase();
     this.route = null;
-    this.targetable = def.bool('Is_Targetable', true);
+    this.canBeAimedAt = def.bool('Is_Targetable', true);
     this.destroyable = def.bool('Is_Destroyable', true);
     this.proj = db.type(def.str('Fire_Projectile_Type'));
     this.isWeapon = !!this.proj;
@@ -812,6 +827,11 @@ class Hardpoint {
     this.lookAt = undefined;
     this.repairers = null;
   }
+  // Never one behind the portal its ship comes through.
+  get targetable() {
+    return this.canBeAimedAt && !(this.unit.hyper && isPartBehind(this));
+  }
+
   worldPos(out) {
     const local = this.local;
     return placeOnUnit(this.unit, local.x, local.y, local.z, out);
@@ -876,6 +896,9 @@ const _uo = { x: 0, y: 0, z: 0 },
 
 let nextId = 1;
 let shotIds = 0;
+// The model whose matrices are up to date while its unit is fitted out (Unit.withModelHeld), and whether one is.
+let isFitting = false,
+  heldRoot = null;
 export function resetEntityIds() {
   nextId = 1;
 }
@@ -1236,13 +1259,15 @@ export class Unit {
     this.obj.userData.ship = true;
     this.selectScale = t.num('Select_Box_Scale', this.visualRadius * 2);
 
-    for (const name of t.list('HardPoints')) {
-      const def = db.hardpoint(name);
-      if (!def) continue;
-      const hp = new Hardpoint(this, def);
-      this.attachHardpoint(hp);
-      this.hardpoints.push(hp);
-    }
+    this.withModelHeld(() => {
+      for (const name of t.list('HardPoints')) {
+        const def = db.hardpoint(name);
+        if (!def) continue;
+        const hp = new Hardpoint(this, def);
+        this.attachHardpoint(hp);
+        this.hardpoints.push(hp);
+      }
+    });
     this.finishHardpoints();
     const destroyable = this.hardpoints.filter(h => h.destroyable);
     this.hpDriven = destroyable.length > 0;
@@ -1250,7 +1275,7 @@ export class Unit {
     // WEAPON fires the unit's own projectiles independently of armed hardpoints.
     const projectileTypes = t.list('Projectile_Types');
     if (db.type(projectileTypes[0]) && (t.behaviors().has('WEAPON') || !this.hardpoints.some(hardpoint => hardpoint.isWeapon))) {
-      const muzzles = this.model ? this.modelMuzzles() : [],
+      const muzzles = this.model ? this.withModelHeld(() => this.modelMuzzles()) : [],
         scatter = o => new Map(o.tuples('Targeting_Fire_Inaccuracy').map(([c, v]) => [c.toUpperCase(), parseFloat(v)])),
         own = scatter(t),
         swap = swapMode(t);
@@ -1291,7 +1316,7 @@ export class Unit {
     this.engageRange = this.type.num('Targeting_Max_Attack_Distance', 0) || this.maxRange;
     this.hasWeapons = !!this.weapon || this.hardpoints.some(h => h.isWeapon);
 
-    if (this.model) this.collectProxies();
+    if (this.model) this.withModelHeld(() => this.collectProxies());
 
     const inc = t.sub('Abilities').flatMap(a => a.all('Income_Stream_Ability'))[0];
     if (inc)
@@ -1670,9 +1695,24 @@ export class Unit {
     return !!s && s.active;
   }
 
+  // Runs `fit` while the model does not move: its matrices are brought up to date once, not for every bone asked about.
+  withModelHeld(fit) {
+    isFitting = true;
+    heldRoot = null;
+    try {
+      return fit();
+    } finally {
+      isFitting = false;
+      heldRoot = null;
+    }
+  }
+
   modelMatrix(node, out) {
     const root = this.model.root;
-    root.updateWorldMatrix(true, true);
+    if (root !== heldRoot) {
+      root.updateWorldMatrix(true, true);
+      if (isFitting) heldRoot = root;
+    }
     return out.copy(root.matrixWorld).invert().multiply(node.matrixWorld);
   }
 
@@ -2511,6 +2551,7 @@ export class World {
     this.pilotAbilities = null;
     // the land the battle is fought over (flightground.js), or null in space
     this.ground = map.ground || null;
+    if (this.ground?.traffic) this.ground.traffic.world = this;
     // the share of a craft's way a pilot aims ahead of it (combatpilots.js), where a mode says how good pilots are
     this.leadShare = null;
     // and how far one misjudges where a craft will be
@@ -3761,7 +3802,7 @@ export class World {
       bd = Infinity,
       bk = Infinity;
     for (const h of target.hardpoints) {
-      if (!h.alive || !h.destroyable) continue;
+      if (!canAimAt(h) || !h.destroyable) continue;
       const kind = h.kind.replace(/^HARD_POINT_/, '');
       if (set && set.noHardPoints && set.noHardPoints.has(kind)) continue;
       const i = order ? order.indexOf(kind) : -1,
@@ -3921,7 +3962,8 @@ export class World {
     const big = u.visualRadius,
       size = clamp(big * 1.1, 14, 600),
       ct = this.cloneType(u.type),
-      spin = ct.bool('Spin_Away_On_Death') && simRandom() <= ct.num('Spin_Away_On_Death_Chance', 0),
+      spins = ct.bool('Spin_Away_On_Death') && simRandom() <= ct.num('Spin_Away_On_Death_Chance', 0),
+      spin = spins && !(this.ground?.numbers.craftFall && isOnGround(this.ground, u)),
       boom = particleFile(u.type.list('Death_Explosions')[0]);
     if (this.viewerSees(u)) {
       if (spin) {
@@ -4026,7 +4068,7 @@ export class World {
     if (this.repairs && this.repairs.size) this.tickRepairs(dt);
     const units = this.units;
     this.interdictors.length = 0;
-    this.obstacles = units.filter(o => !o.dead && !o.hyper && inLookTree(o.type));
+    this.obstacles = units.filter(o => !o.dead && (!o.hyper || isPartlyThrough(o)) && inLookTree(o.type));
     const grid = this.obstacleGrid || (this.obstacleGrid = new Map());
     for (const l of grid.values()) l.length = 0;
     for (const o of this.obstacles) {
@@ -4216,7 +4258,7 @@ export class World {
       this.scan(u);
     }
     this.updateWeapons(u, dt);
-    if (u.weapon) this.updateTurret(u, dt);
+    if (u.weapon && !isBehindPortal(u, u.x, u.y)) this.updateTurret(u, dt);
   }
 
   updateHyper(u, dt) {
@@ -4227,7 +4269,12 @@ export class World {
     }
     // A mission can bring one ship in while the arriving fleet waits for Resume_Hyperspace_In.
     if (this.holdHyperspace && !h.resumes) return;
-    h.f += dt * LOGIC_FPS;
+    if (this.portals) levelOut(u, dt);
+    if (h.out) {
+      if (leaveStep(u, dt)) takeAway(this, u);
+      return;
+    }
+    h.f += dt * LOGIC_FPS * portalRate(u);
     if (h.f < 0) return;
     if (h.f >= HYPER.frames) {
       u.x = h.tx;
@@ -4240,7 +4287,7 @@ export class World {
     }
     const i = Math.floor(h.f),
       gone = HYPER.gone[i] + (HYPER.gone[i + 1] - HYPER.gone[i]) * (h.f - i),
-      left = HYPER.far - gone;
+      left = portalLeft(u, h.f, HYPER.far - gone);
     u.x = h.tx - Math.cos(h.h) * left;
     u.y = h.ty - Math.sin(h.h) * left;
     u.syncObj();
@@ -4285,7 +4332,10 @@ export class World {
       if (u.shieldDownTimer > 0) u.shieldDownTimer -= dt;
       const base = (this.shieldInterval ??= Math.max(0.05, db.constants.num('ShieldRechargeIntervalInSecs', 3)));
       const every = Math.max(0.05, base * u.mods.shieldInterval);
-      if (u.shieldTick + dt >= every) u.ionStormAt = this.ionFieldAt(u) ? this.time : -1;
+      if (u.shieldTick + dt >= every) {
+        if (this.ionFieldAt(u)) u.ionStormAt = this.time;
+        else if (!this.fields[0]?.h) u.ionStormAt = -1;
+      }
       u.shieldBarDown = u.shieldDownTimer > 0 || this.inIonStorm(u);
       if (u.isFighter && this.time - u.lastHitTime < (this.controlRules?.values.Shield_Pause || 0)) u.shieldTick = 0;
       if ((u.shieldTick += dt) >= every && u.ionUntil > this.time) u.shieldTick -= every;
@@ -4722,7 +4772,17 @@ export class World {
       ion = type.bool('Is_Ion_Storm');
     const r = type.num('Space_Obstacle_Radius', 0) * scale;
     if (!(asteroid || nebula || ion) || r <= 0) return;
-    this.fields.push({ x, y, r, asteroid, nebula, ion, radar: !type.has('Is_Visible_On_Radar') || type.bool('Is_Visible_On_Radar') });
+    const field = { x, y, r, asteroid, nebula, ion, radar: !type.has('Is_Visible_On_Radar') || type.bool('Is_Visible_On_Radar') };
+    this.fields.push(field);
+    return field;
+  }
+
+  // Whether a unit is in a field: in its circle at any height, or with a height `h` (spacefields.js) in the body drawn for it.
+  inField(f, u) {
+    const dx = u.x - f.x,
+      dy = u.y - f.y,
+      up = f.h ? ((u.z || 0) - f.z) / f.h : 0;
+    return dx * dx + dy * dy <= f.r * f.r * (1 - up * up);
   }
 
   jammed(u) {
@@ -4754,7 +4814,7 @@ export class World {
   }
 
   ionFieldAt(u) {
-    for (const f of this.fieldsNear(u.x, u.y)) if (f.ion && (u.x - f.x) ** 2 + (u.y - f.y) ** 2 <= f.r * f.r) return true;
+    for (const f of this.fieldsNear(u.x, u.y)) if (f.ion && this.inField(f, u)) return true;
     return false;
   }
 
@@ -4767,12 +4827,12 @@ export class World {
       neb = false,
       ion = false;
     for (const f of this.fieldsNear(u.x, u.y)) {
-      const dx = u.x - f.x,
-        dy = u.y - f.y;
-      if (dx * dx + dy * dy > f.r * f.r) continue;
+      if (!this.inField(f, u)) continue;
       if (f.asteroid) ast++;
       if (f.nebula) neb = true;
       if (f.ion) ion = true;
+      // a craft is through a storm with a height sooner than its shields recharge once, so the storm finds it here
+      if (f.ion && f.h) u.ionStormAt = this.time;
     }
     const c = db.constants,
       t = u.type;
@@ -5466,7 +5526,7 @@ export class World {
         u.setOrder({ kind: 'idle' });
       } else {
         const sys =
-          u.targetHp && u.targetHp.alive && u.targetHp.unit === t ? u.targetHp.worldPos((u.sysAt ||= { x: 0, y: 0, z: 0 })) : null;
+          u.targetHp && canAimAt(u.targetHp) && u.targetHp.unit === t ? u.targetHp.worldPos((u.sysAt ||= { x: 0, y: 0, z: 0 })) : null;
         const ext = t.hitRadius || 0,
           want = ord.reach
             ? ord.reach + (sys ? 0 : ext)
@@ -5656,7 +5716,7 @@ export class World {
   }
 
   attackFacing(u, t) {
-    const h = u.targetHp && u.targetHp.alive && u.targetHp.unit === t ? u.targetHp.worldPos(_ph) : t;
+    const h = u.targetHp && canAimAt(u.targetHp) && u.targetHp.unit === t ? u.targetHp.worldPos(_ph) : t;
     const want = Math.atan2(h.y - u.y, h.x - u.x);
     if (!(u.unitAI ??= u.type.behaviors().has('UNIT_AI'))) return want;
     return want + this.facingOffset(u, wrapAngle(want - u.heading));
@@ -5923,7 +5983,7 @@ export class World {
     if (u.hasTurretHardpoints) u.turnTurretHardpoints(dt);
     if (u.cloaked || u.holdFire) return;
     for (const hp of u.hardpoints) {
-      if (!hp.isWeapon || !hp.alive || !modeAllows(hp.modes, u.abilities)) continue;
+      if (!hp.isWeapon || !hp.alive || !modeAllows(hp.modes, u.abilities) || (u.hyper && isPartBehind(hp))) continue;
       if (hp.pulsesLeft > 0) {
         if (hp.pulseTimer > 0 && (hp.pulseTimer -= dt) > 0) continue;
       } else {
@@ -5982,7 +6042,7 @@ export class World {
   aimHardpoint(u, hp, t) {
     hp.target = t;
     const ord = u.order.kind === 'attack' && t.hpDriven && this.resolveTarget(u.order.target) === t;
-    hp.targetHp = u.targetHp && u.targetHp.unit === t && u.targetHp.alive ? u.targetHp : ord ? this.orderHp(u, t) : null;
+    hp.targetHp = u.targetHp && u.targetHp.unit === t && canAimAt(u.targetHp) ? u.targetHp : ord ? this.orderHp(u, t) : null;
     if (hp.targetHp) {
       // A chosen hardpoint is in reach while it lies within the weapon's range plus the target ship's radius, as in
       // the original game, so a weapon that reaches the hull also reaches a hardpoint deep inside it.
@@ -6221,7 +6281,7 @@ export class World {
 
   orderHp(u, t) {
     const h = u.orderHp;
-    if (h && h.alive && h.unit === t) return h;
+    if (h && h.unit === t && canAimAt(h)) return h;
     return (u.orderHp = this.pickHardpoint(t, u.x, u.y, u));
   }
 
@@ -6457,6 +6517,7 @@ export class World {
       aim,
       flown: 0,
       reach,
+      ahead: opts?.ahead || 0,
       fall: 0,
       team: shooter.player.team,
       path:
@@ -6476,7 +6537,7 @@ export class World {
       homing,
       sight,
       turn: flies?.turn || proj.num('Max_Rate_Of_Turn', 0) * LOGIC_FPS * DEG,
-      scan: proj.num('Projectile_Max_Scan_Range', 0),
+      scan: missileReach(this, proj.num('Projectile_Max_Scan_Range', 0)),
       width: proj.num('Projectile_Width', customRender ? 1 : 3) * drawnSize,
       length: proj.num('Projectile_Length', customRender ? 4 : 10) * drawnSize,
       fx: projectileEffects(proj),
@@ -6633,7 +6694,7 @@ export class World {
       late = proj ? (proj._aeDelay ??= proj.num('Max_Secs_For_AE_Delayed_Damage', 0)) : 0;
     let victims = 0;
     for (const o of this.units.slice()) {
-      if (o.dead || inJump(o) || !o.targetableUnit) continue;
+      if (o.dead || !o.targetableUnit || (o.hyper && (!o.hyper.shown || isBehindPortal(o, x, y)))) continue;
       if (immune) {
         if (String(o.player.factionName || '').toUpperCase() === immune) continue;
       } else if (o.player.id < 0 || (owner && o.player.team === owner.team)) continue;
@@ -6653,13 +6714,13 @@ export class World {
       else {
         let n = 0;
         for (const h of o.hardpoints) {
-          if (!h.destroyable || (o === exclude && h === hitHp)) continue;
+          if (!h.destroyable || (o === exclude && h === hitHp) || (o.hyper && isPartBehind(h))) continue;
           h.worldPos(_p);
           if ((x - _p.x) ** 2 + (y - _p.y) ** 2 + (z - _p.z) ** 2 < radius * radius) n++;
         }
         if (n > 0)
           for (const h of o.hardpoints) {
-            if (!h.destroyable || (o === exclude && h === hitHp)) continue;
+            if (!h.destroyable || (o === exclude && h === hitHp) || (o.hyper && isPartBehind(h))) continue;
             h.worldPos(_p);
             const d3 = Math.hypot(x - _p.x, y - _p.y, z - _p.z);
             if (!(d3 < radius) || !h.alive) continue;
@@ -6854,17 +6915,20 @@ export class World {
       }
       if (store.kind[row] === SHOT_PLAIN) {
         // a plain bolt flies straight from its row of numbers; the shot itself is only needed when it may hit or ends
-        const step = store.speed[row] * dt,
-          age = (store.age[row] += dt),
+        // (the first step of one that was fired a moment ago is longer: remoteLaunch in remotepilot.js)
+        const time = dt + store.ahead[row],
+          step = store.speed[row] * time,
+          age = (store.age[row] += time),
           x0 = store.x[row],
           y0 = store.y[row],
           z0 = store.z[row],
-          x1 = (store.x[row] = x0 + store.vx[row] * dt),
-          y1 = (store.y[row] = y0 + store.vy[row] * dt),
-          z1 = (store.z[row] = z0 + store.vz[row] * dt),
+          x1 = (store.x[row] = x0 + store.vx[row] * time),
+          y1 = (store.y[row] = y0 + store.vy[row] * time),
+          z1 = (store.z[row] = z0 + store.vz[row] * time),
           flown = (store.flown[row] += step),
           reach = store.reach[row],
           struck = this.shotStrike(store.team[row], x0, y0, z0, x1, y1, z1, step);
+        store.ahead[row] = 0;
         const stopped = this.ground || this.wrecks?.length ? this.stoppedAt(struck, x0, y0, z0, x1, y1, z1) : -1;
         if (struck < 0 && stopped < 0 && !(reach > 0 ? flown >= reach : store.life[row] > 0 && age >= store.life[row])) {
           this.shotRows[n] = row;
@@ -6946,9 +7010,10 @@ export class World {
             wz = p.vz;
           if (tt) {
             const tp =
-              p.targetHp && p.targetHp.alive && p.targetHp.unit === tt
+              p.sight?.seen ||
+              (p.targetHp && p.targetHp.alive && p.targetHp.unit === tt
                 ? p.targetHp.worldPos(_p)
-                : ((_p.x = tt.x), (_p.y = tt.y), (_p.z = rangedTargetHeight(tt)), _p);
+                : ((_p.x = tt.x), (_p.y = tt.y), (_p.z = rangedTargetHeight(tt)), _p));
             let gx = tp.x,
               gy = tp.y,
               gz = tp.z;
@@ -7068,7 +7133,7 @@ export class World {
             const ball = H.ball[index];
             tt = sweep(x0, y0, z0, x1, y1, z1, hitX[index], hitY[index], H.z[index], 0, ball, ball, ball);
           }
-          if (!(tt >= 0 && tt < ht)) continue;
+          if (!(tt >= 0 && tt < ht) || isBehindPortal(hitters[index], x0 + (x1 - x0) * tt, y0 + (y1 - y0) * tt)) continue;
           if (shape !== HIT_MESH) {
             const o = hitters[index];
             if (o.dead || o.player.team === team) continue;
@@ -7127,7 +7192,8 @@ export class World {
     const hx = x0 + (p.x - x0) * ht,
       hy = y0 + (p.y - y0) * ht,
       hz = z0 + (p.z - z0) * ht;
-    const hp = p.target === hit && p.targetHp ? p.targetHp : hitPart;
+    let hp = p.target === hit && p.targetHp ? p.targetHp : hitPart;
+    if (hp && hit.hyper && isPartBehind(hp)) hp = null;
     const armor = this.damage(hit, p.damage, {
       damageType: p.damageType,
       hp,
@@ -7324,7 +7390,11 @@ export class World {
     return c;
   }
 
-  meshStep(o, x0, y0, z0, x1, y1, z1, bare = false) {
+  meshStep(o, x0, y0, z0, x1, y1, z1, bare = false, isWhole = false) {
+    if (o.hyper && !isWhole && portalOf(o)) {
+      this.hitPart = null;
+      return strikeThrough(o, x0, y0, z0, x1, y1, z1, (...step) => this.meshStep(o, ...step, bare, true));
+    }
     const k = 1 / (o.scale || 1),
       a = -((o.heading || 0) + Math.PI / 2),
       c = Math.cos(a),
@@ -7907,9 +7977,9 @@ export class World {
         aim.y = T.y;
         aim.z = T.z;
       } else {
-        hp = ord.kind === 'attack' && ord.target === tgt && ord.hp && ord.hp.alive ? ord.hp : null;
+        hp = ord.kind === 'attack' && ord.target === tgt && ord.hp && canAimAt(ord.hp) ? ord.hp : null;
         if (!hp && tgt.hpDriven) {
-          if (s.pickOf !== tgt || !s.pickHp || !s.pickHp.alive) {
+          if (s.pickOf !== tgt || !s.pickHp || !canAimAt(s.pickHp)) {
             s.pickHp = this.pickHardpoint(tgt, lead.x, lead.y, lead);
             s.pickOf = tgt;
           }
@@ -8529,7 +8599,8 @@ export class World {
       const o = s && s.order;
       wantIfHit = o && o.kind === 'guard' && o.target ? Math.min(low, top * 0.5) : low;
     }
-    let lowRoom = 0; // how near the ground its pilot wants to fly, in a battle over land
+    let lowRoom = 0, // how near the ground its pilot wants to fly, in a battle over land
+      isOnWay = false; // and whether it follows a way of that land
     // Battlefront mode hooks: a detour around a hangar wins over the evade jink; the obstacle probe in the move
     // step still overrides both.
     const around = this.detour ? this.detour(u, gx, gy, gz !== gz ? gzDefault : gz) : null;
@@ -8547,17 +8618,20 @@ export class World {
         if (E.k) k = E.k;
         if (E.fire) fireAt = E.fire;
         lowRoom = E.low || 0;
+        isOnWay = !!E.isOnWay;
       }
     }
     st.fireAt = fireAt;
     let loops = !(mode === 'idle' && !tgt),
       leastZ = NaN;
     if (this.ground) {
-      const way = (this.groundFlight ||= new GroundFlight(this)).guide(u, gx, gy, gz !== gz ? gzDefault : gz, lowRoom);
+      const way = (this.groundFlight ||= new GroundFlight(this)).guide(u, gx, gy, gz !== gz ? gzDefault : gz, lowRoom, isOnWay, want, k);
       gx = way.x;
       gy = way.y;
       gz = way.z;
       leastZ = way.least;
+      want = way.speed;
+      k = way.turn;
       loops &&= way.canLoop && !st.leaving;
     }
     this.fighterMoves.request(u, gx, gy, gz, gzDefault, want, wantIfHit, k, loops, lead === u, leastZ);

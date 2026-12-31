@@ -156,7 +156,9 @@ export class PostFX {
   }
 
   begin() {
-    if (!this.active) return false;
+    const active = this.active;
+    if ('canvasFlat' in this.r) this.r.canvasFlat = active;
+    if (!active) return false;
     this.r.setRenderTarget(this.ensureTargets().scene);
     return true;
   }
@@ -164,6 +166,7 @@ export class PostFX {
   pass(material, target) {
     this.quad.material = material;
     this.r.setRenderTarget(target);
+    if (!this.r.autoClear) this.r.clear(true, false);
     this.r.render(this.quadScene, this.quadCam);
   }
 
@@ -199,7 +202,7 @@ export class PostFX {
     u.texel.value.set(1 / t.scene.width, 1 / t.scene.height);
     u.bloom.value = this.glows ? this.strength : 0;
     u.haze.value = this.heat ? HEAT_PUSH : 0;
-    u.smoothing.value = this.smoothsEdges ? 1 : 0;
+    u.smoothing.value = this.smoothsEdges && gfx.aa !== false ? 1 : 0;
     if (this.finish && t.mid) {
       this.pass(this.mCombine, t.mid);
       this.finish(t.mid);

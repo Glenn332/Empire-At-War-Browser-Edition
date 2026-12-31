@@ -2,6 +2,7 @@
 import { db } from '../gamedata.js';
 import { missileShareAtCraft } from './missilecluster.js';
 import { isMissileGun } from './sim.js';
+import { simRandom } from './simrandom.js';
 
 const DEGREES = Math.PI / 180;
 const STANDARD_MISSILE = 'Proj_Ship_Concussion_Missile';
@@ -50,7 +51,7 @@ function giveLauncher(craft, { Missile_Shot, Missile_Delay = 6, Missile_Damage }
   if (!proj || !isMissileGun({ proj })) return;
   const muzzles = craft.weapon?.muzzles.length ? craft.weapon.muzzles : [{ x: 0, y: 0, z: 0 }];
   craft.launcher = {
-    proj, pulses: 1, pulseDelay: 0.1, recharge: Missile_Delay, energy: 0, cooldown: Math.random() * Missile_Delay, pulsesLeft: 0, pulseTimer: 0,
+    proj, pulses: 1, pulseDelay: 0.1, recharge: Missile_Delay, energy: 0, cooldown: simRandom() * Missile_Delay, pulsesLeft: 0, pulseTimer: 0,
     range: proj.num('Projectile_Max_Flight_Distance', 1200), damageType: proj.str('Damage_Type'), damage: Missile_Damage || 0, inaccuracy: [new Map()], muzzles,
     muzzleIndex: 0, fixed: -1, forward: false, isSteady: true
   };

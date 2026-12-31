@@ -41,6 +41,8 @@ const { SpaceDirector } = await import('../public/js/game/spacefleet.js');
 const { CraftOffers } = await import('../public/js/game/craftoffers.js');
 const { flyCourse, onLastHardpoint } = await import('../public/js/game/shipcourse.js');
 const { mapFits } = await import('../public/js/game/mapsizes.js');
+const { CLOSED_FLAG, closedFlag } = await import('../public/js/game/closedtargets.js');
+const { setDefense } = await import('../public/js/game/shipdefense.js');
 
 const typeNamed = (name, scenery = '') => ({ name, bool: tag => tag === scenery, str: () => '', num: (tag, usual) => usual, list: () => [], sub: () => [], has: () => false, behaviors: () => new Set(), categories: () => new Set() });
 const types = new Map(['Dart', 'Cutter'].map(name => [name, typeNamed(name)]));
@@ -88,6 +90,9 @@ assert(rammer.scriptCourse.ram.target === roamer && roamer.scriptCourse.powerles
 assert(drifter.holdFire && drifter.scriptCourse.falling.depth === 100);
 assert.deepEqual([cutter.x, cutter.y, cutter.z, cutter.maxHealth, cutter.health, cutter.maxShield, cutter.maxSpeed, cutter.turnRate], [100, 50, 40, 900, 900, 300, 5, 1]);
 assert(Math.abs(cutter.heading - Math.PI) < 1e-9 && cutter.hyper && cutter.noAI && cutter.scriptOrders && cutter.noGarrison && cutter.targetableUnit === false);
+assert.equal(closedFlag(cutter), CLOSED_FLAG, 'a page that only draws the battle is told that nobody can target it');
+setDefense(cutter, { Targetable: true });
+assert(cutter.targetableUnit && !closedFlag(cutter), 'and the script can open it later');
 
 // a ship on a course goes straight there, reaches its height and stops
 assert.deepEqual([walker.leastHull, walker.harm.ships, walker.harm.craft, cutter.leastHull, cutter.harm], [0.2, 0.05, 0.4, 0, undefined]);

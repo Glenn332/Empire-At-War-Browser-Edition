@@ -20,9 +20,15 @@ const nameTest = entry => {
   return name => tests.length > 0 && tests.every(test => test.test(name));
 };
 
+const scriptName = text =>
+  (text || '')
+    .replace(/\\/g, '/')
+    .replace(/\.lua$/i, '')
+    .toUpperCase();
+
 const readScreen = node => ({
   mesh: (node.attrs.Mesh || '').toUpperCase(),
-  script: (node.attrs.Script || '').replace(/\\/g, '/').replace(/\.lua$/i, '').toUpperCase(),
+  script: scriptName(node.attrs.Script),
   width: Math.round(number(node, 'Width', 16, 1024, 256)),
   height: Math.round(number(node, 'Height', 16, 1024, 256)),
   // how often it is drawn again, a second
@@ -35,14 +41,44 @@ const readFlownAs = node => ({
   hero: node.attrs.Hero ? yes(node.attrs.Hero) : null
 });
 
+// The two ends of a movement, as "-12 12"; one number alone is what it goes to from nothing.
+function ends(text) {
+  const [from, to] = (text || '')
+    .trim()
+    .split(/[\s,]+/)
+    .map(parseFloat);
+  if (!Number.isFinite(from)) return null;
+  return Number.isFinite(to) ? [from, to] : [0, from];
+}
+const SOURCE_NAMES = ['Pitch', 'Yaw', 'Roll', 'Bank', 'Throttle', 'Boost', 'S_Foils'];
+const readPart = node => ({
+  bone: (node.attrs.Bone || '').toUpperCase(),
+  by: SOURCE_NAMES.find(name => name.toUpperCase() === (node.attrs.By || '').trim().toUpperCase()),
+  axis: /^[XYZ]$/i.test(node.attrs.Axis || '') ? node.attrs.Axis.toUpperCase() : 'Y',
+  turn: ends(node.attrs.Turn),
+  slide: ends(node.attrs.Slide),
+  speed: number(node, 'Speed', 0.5, 60, 12)
+});
+
+const readLight = node => ({ script: scriptName(node?.attrs.Script), rate: number(node, 'Rate', 1, 60, 30) });
+
 const readCockpit = node => ({
   name: node.attrs.Name,
   model: node.val('Model'),
+  lit: yes(node.val('Lit')),
+  light: readLight(node.child('Light')),
   units: new Set(words(node.val('Units'))),
   names: words(node.val('Name_Has')).map(nameTest),
   flownAs: node.all('Flown_As').map(readFlownAs),
   fallback: yes(node.val('Default')),
-  screens: node.all('Screen').map(readScreen).filter(screen => screen.mesh && screen.script)
+  screens: node
+    .all('Screen')
+    .map(readScreen)
+    .filter(screen => screen.mesh && screen.script),
+  parts: node
+    .all('Moving_Part')
+    .map(readPart)
+    .filter(part => part.bone && part.by && (part.turn || part.slide))
 });
 
 export function readCockpits(text) {

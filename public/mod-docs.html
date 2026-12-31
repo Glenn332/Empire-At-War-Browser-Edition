@@ -61,15 +61,20 @@
           <li><a href="#fonts">Use your own fonts</a></li>
           <li><a href="#languages">Your texts in other languages</a></li>
           <li><a href="#command-bars">A command bar per faction</a></li>
+          <li><a href="#main-menu">A main menu button of your own</a></li>
           <li><a href="#cockpits">Cockpits for craft</a></li>
           <li><a href="#flight-hud">A HUD of your own</a></li>
           <li><a href="#ground-hud">A HUD of your own on land</a></li>
           <li><a href="#flight-keys">Keys of your own</a></li>
+          <li><a href="#pilot-views">More cameras for pilots</a></li>
+          <li><a href="#setup-screen">A setup screen of your own</a></li>
           <li><a href="#deploy-screen">A deploy screen of your own</a></li>
           <li><a href="#score-screen">A scoreboard of your own</a></li>
           <li><a href="#effects-and-music">Effects and music of your own</a></li>
           <li><a href="#distant-battle">A battle in the distance and voices</a></li>
           <li><a href="#true-sizes">Ships at their true size</a></li>
+          <li><a href="#space-sky">The sky and the planet</a></li>
+          <li><a href="#space-fields">Nebulae and asteroid fields</a></li>
           <li><a href="#battles-over-land">Battles over land</a></li>
           <li><a href="#pilot-abilities">Abilities for pilots</a></li>
           <li><a href="#computer-pilots">Computer pilots</a></li>
@@ -332,6 +337,20 @@
           <p>Names that end in <code>_g</code> are for the galaxy map and names that end in <code>_t</code> for battles, so most buttons have two parts.</p>
         </section>
 
+        <section id="main-menu">
+          <h2>A main menu button of your own</h2>
+          <p>
+            Modes with <code>&lt;Direct_Control&gt;</code> are found under Skirmish Battles. With <code>&lt;Main_Menu&gt;</code> they get a
+            button on the main menu instead. All modes that give the same name are behind one button, with a game list of their own for
+            multiplayer:
+          </p>
+          <div data-snippet="main-menu"></div>
+          <p>
+            Each mode needs its script as usual. <code>&lt;Shared_Notes&gt;</code> lets the two keep one record of the player: what a deploy
+            screen or scoreboard saves in one mode, the other can load.
+          </p>
+        </section>
+
         <section id="cockpits">
           <h2>Cockpits for craft</h2>
           <p>
@@ -344,6 +363,12 @@
             one is a radar:
           </p>
           <div data-snippet="cockpit-screen"></div>
+          <p>
+            Only <code>&lt;Model&gt;</code> and one line that says which craft it is for are needed. <code>&lt;Lit&gt;</code> draws the
+            cockpit in the light of the battle, <code>&lt;Moving_Part&gt;</code> moves a stick or a lever while the pilot flies, and the
+            script of <code>&lt;Light&gt;</code> turns lamps on and off. A lamp is a mesh of the model, or a value in a shader of your own:
+          </p>
+          <div data-snippet="cockpit-light"></div>
           <p>
             These scripts run on the computer of each player and only draw. In multiplayer every player who has the mod gets the cockpits, and
             players without it fly with the view from behind.
@@ -401,18 +426,54 @@
             <code>Pad_Right</code>, <code>Pad_View</code> and <code>Pad_Menu</code>, and with LB held <code>Pad_LB_A</code> and so on.
             Without any <code>Pad_</code> code a controller keeps the buttons of Battlefront.
           </p>
+          <p>
+            With <code>Change_As</code> players can give the actions other keys in the keyboard settings. The four actions
+            <code>Own_1</code> to <code>Own_4</code> do nothing by themselves. Your battle script says what they do, for every player of a
+            multiplayer battle:
+          </p>
+          <div data-snippet="own-key"></div>
           <p>The actions:</p>
           <p data-actions><code>Throttle_Up</code>, <code>Throttle_Down</code>, <code>Fine_Throttle_Up</code>, <code>Fine_Throttle_Down</code>, 
             <code>Throttle_Step</code>, <code>Roll_Left</code>, <code>Roll_Right</code>, <code>Yaw_Left</code>, <code>Yaw_Right</code>, 
             <code>Level</code>, <code>Invert_Pitch</code>, <code>Boost</code>, <code>Drift</code>, <code>Fire</code>, 
             <code>Second_Weapon</code>, <code>Switch_Guns</code>, <code>Switch_Launcher</code>, <code>Countermeasures</code>, <code>Target_Ahead</code>, <code>Next_Enemy</code>, 
             <code>Nearest_Enemy</code>, <code>Target_Attacker</code>, <code>Next_Hardpoint</code>, <code>Focus</code>, 
-            <code>Look_Around</code>, <code>Look_Behind</code>, <code>Change_View</code>, <code>Hide_HUD</code>, <code>Show_Controls</code>, 
+            <code>Look_Around</code>, <code>Look_Behind</code>, <code>Change_View</code>, <code>Pick_View</code>, <code>Hide_HUD</code>, <code>Show_Controls</code>, 
             <code>Scoreboard</code>, <code>Wing_Switch</code>, <code>Wing_Attack</code>, <code>Wing_Cover</code>, <code>Wing_Form_Up</code>, 
             <code>Wing_Formation</code>, <code>Wing_Spacing</code>, <code>Ability_1</code>, <code>Ability_2</code>, 
             <code>Ability_3</code>, <code>Ability_4</code>, <code>S_Foils</code>, <code>Hero_Ability</code>, <code>Power_Engines</code>, 
             <code>Power_Weapons</code>, <code>Power_Shields</code>, <code>Power_Balance</code>, <code>Chat</code>, <code>Land</code>, 
-            <code>Change_Craft</code></p>
+            <code>Change_Craft</code>, <code>Own_1</code>, <code>Own_2</code>, <code>Own_3</code>, <code>Own_4</code></p>
+        </section>
+
+        <section id="pilot-views">
+          <h2>More cameras for pilots</h2>
+          <p>
+            Beside the view from behind and the cockpit, a mode with <code>&lt;Flight_Keys&gt;</code> can have cameras of its own: on the
+            craft, going round it, or standing still while it flies past. The pilot holds the key of <code>Pick_View</code> and presses the
+            key of a view. The key of <code>Change_View</code> goes back.
+          </p>
+          <div data-snippet="pilot-views"></div>
+          <p>
+            Only the picture changes. The craft flies and aims as before, and the crosshair goes away while a camera looks the other way.
+            Over land a camera stays above the ground.
+          </p>
+        </section>
+
+        <section id="setup-screen">
+          <h2>A setup screen of your own</h2>
+          <p>
+            A mode behind a <a href="#main-menu">main menu button of your own</a> can draw the screen where a battle is set up, with its
+            maps, players and settings. Name a script in your mode,
+            <code>&lt;Setup_Screen&gt;Setup_Screen/My_Setup&lt;/Setup_Screen&gt;</code>:
+          </p>
+          <div data-snippet="setup-screen"></div>
+          <p>
+            The game keeps what is chosen and starts the battle. The same script draws the screen alone and in multiplayer, where the host
+            decides and the others get ready. On the page <code>&lt;Tweaks_Page Pause_Menu="Yes"&gt;</code> of your mode, the button in the
+            pause menu opens it too, with <code>Is_Battle</code>: then a player can change their personal settings.
+          </p>
+          <p>If your script has an error, the screen of the game comes up in its place and the error is in the console.</p>
         </section>
 
         <section id="deploy-screen">
@@ -463,6 +524,19 @@
             change who hits what, and each player's computer draws its own. A part you leave out stays as it is in the game.
           </p>
           <p>
+            Over land, <code>&lt;Wing_Vapor /&gt;</code> lets craft trail vapor from their wing tips in hard turns, steep dives and a boost.
+          </p>
+          <p>
+            Engines can burn with the speed of a ship or craft. <code>&lt;Engine_Flames /&gt;</code> alone lights those of all of them, at
+            the places their models mark. Rows in it give a craft a colour, a length and engines of its own:
+          </p>
+          <div data-snippet="engine-flames"></div>
+          <p>
+            A side does not have to jump. With a row in <code>&lt;Portals&gt;</code> its ships come out of an opening in space, bow first,
+            and leave through one. Only what is through can fight or be hit, for every player alike:
+          </p>
+          <div data-snippet="portals"></div>
+          <p>
             The music is chosen by a script. It can play every music file of the game and of the mods that are on, and files in the
             <code>Data/Audio/Music</code> folder of your own mod:
           </p>
@@ -504,20 +578,137 @@
           </p>
         </section>
 
+        <section id="space-sky">
+          <h2>The sky and the planet</h2>
+          <p>
+            The skies of the maps are small pictures, made for a camera that looks down on the fleets. From a cockpit their nebulae are
+            blocks, and the planet is a ball that ships fly through. A space mode with <code>&lt;Direct_Control&gt;</code> can have both
+            drawn finer:
+          </p>
+          <div data-snippet="space-sky"></div>
+          <p>
+            <code>&lt;Space_Sky&gt;</code> keeps the colours and places of the nebula of each map, or of the sky that
+            <code>&lt;Skies&gt;</code> chose, and draws its threads, its dust and the stars anew. <code>Planet="Low"</code> puts the planet
+            of the map below the battle, so large that its edge is curved and lit by the sun. Each works without the other. Only the picture
+            changes: nothing in the battle is moved, and all players see the same sky.
+          </p>
+        </section>
+
+        <section id="space-fields">
+          <h2>Nebulae and asteroid fields</h2>
+          <p>
+            In the game a nebula, an ion storm or an asteroid field works at every height over its place on the map. A pilot can fly far
+            above one and still lose the shields. In a space mode with <code>&lt;Direct_Control&gt;</code> one row makes each work only
+            where it is drawn:
+          </p>
+          <div data-snippet="space-fields"></div>
+          <p>The script of your HUD hears which field the craft is in, and can tell the pilot what it does:</p>
+          <div data-snippet="space-fields-hud"></div>
+          <p>
+            Nebulae and ion storms are made to be seen from far above. From a cockpit they are flat skins with a hard edge.
+            <code>&lt;Solid_Cloud&gt;</code> draws them as clouds one can fly into, in the same place and in their own colours, or in yours.
+            Craft inside a field then stay solid, where the game draws them half see-through, and what is far in a cloud takes a little of
+            its colour. On a graphics card without WebGPU this is only so close to a cloud and inside it: from far off, a rock that reaches
+            out of its far side is coloured only on the part inside:
+          </p>
+          <div data-snippet="space-fields-clouds"></div>
+          <p>
+            <code>&lt;Rocks&gt;</code> does the same for asteroid fields: their small stones are flat cards that come and go in the game,
+            and some of their large rocks leap as their clip starts again.
+          </p>
+          <p>
+            What a field does stays with the game: a nebula stops abilities, an ion storm takes the shields, and asteroids hurt ships with
+            the behaviour
+            <code>ASTEROID_FIELD_DAMAGE</code>. In a multiplayer battle the host decides where the fields work. Computer pilots do not fly
+            around them.
+          </p>
+        </section>
+
         <section id="battles-over-land">
           <h2>Battles over land</h2>
           <p>
             A space mode with <code>&lt;Direct_Control&gt;</code> can be flown over the land maps of the game, with their hills,
-            water, trees and weather. Give your mode a setting for it, and name the value that asks for land with
-            <code>&lt;Battle_Ground File="My_Grounds" Setting="Place" Value="2" /&gt;</code>. The file lists the maps:
+            water, trees and weather. Give your mode a setting for it, and name the value that asks for land:
           </p>
+          <div data-snippet="battle-ground-mode"></div>
+          <p>The file lists the maps:</p>
           <div data-snippet="battle-ground"></div>
           <p>
             Craft crash into hills, trees and buildings, and shots stop there. Nobody jumps in: craft fly in over the edge and
             fly away. Your script finds places for buildings and puts them there, with guns and shields:
           </p>
           <div data-snippet="battle-ground-script"></div>
+          <p>
+            The file can say more about the look of the land and its weather. With <code>&lt;Weathers&gt;</code> the setting
+            <code>Weather</code> of the mode above decides about it. In bad weather pilots can see less far and missiles find their target
+            later:
+          </p>
+          <div data-snippet="battle-ground-weather"></div>
+          <p>
+            <code>&lt;Plants /&gt;</code> in <code>&lt;Ground_Look&gt;</code> is for pilots who fly between the trees: crowns get fuller,
+            and trees, bushes and grass move in the wind and bend as craft pass over them. It only changes what is drawn. Trees are as tall
+            and as solid as before.
+          </p>
+          <p><code>&lt;Land_Sky /&gt;</code> draws the sky of the map for eyes that look up at it. Its colours stay those of the map.</p>
+          <p>
+            <code>&lt;Sharper_Pictures /&gt;</code> paints the land with larger pictures than a land battle needs. It goes well with
+            <code>&lt;Ground_Detail /&gt;</code>, which keeps them sharp right in front of a craft.
+          </p>
+          <p>
+            <code>&lt;Foot_Shade /&gt;</code> next to it darkens the ground at the foot of trees, rocks and buildings, where little light
+            from the sky comes to it. A ground that is not drawn cannot show it. <code>&lt;Shore /&gt;</code> gives plain water a wet edge
+            and lines of foam that run in over the shallows.
+          </p>
+          <p>
+            <code>&lt;Cliffs /&gt;</code> gives steep rock buttresses, gullies and ledges in its light. Write another one in the
+            <code>&lt;Ground_Look&gt;</code> of a kind of land where the rock is different: no <code>Ledges</code> for lava, say, or thicker
+            ones for a canyon.
+          </p>
+          <p>
+            One <code>&lt;Ground_Look&gt;</code> for all maps is enough. A second one with <code>Lands</code> changes some of it for deserts
+            or snow, say, and one in a <code>&lt;Ground&gt;</code> for that map alone.
+          </p>
+          <p>
+            You can also make a land map just for such battles, with streets, caves, bridges and roofs to fly under. With
+            <code>Made="Yes"</code> it is taken as you made it, and nothing is moved or added. With <code>Country="Yes"</code> the land goes
+            on past its edge as round the maps of the game. Your maps can have times of day as well: a light for each in the map file,
+            chosen by a setting of your mode like the weather, lamps that are bright only at night, and traffic that flies along its
+            streets:
+          </p>
+          <div data-snippet="made-ground"></div>
+          <p>
+            The game has no shader that draws your <code>&lt;Lamps&gt;</code> or the <code>Wet</code> of a weather, so the models of your
+            map need one of your own. This one draws windows in the first group of lamps and signs in the second, on walls that are darker
+            in the rain. Compile it with <code>fxc /T fx_2_0 /Fo My_Lamps.fxo My_Lamps.fx</code> from the Windows SDK, put the
+            <code>.fxo</code> in <code>Data/Art/Shaders</code>, and give the material of your model the shader <code>My_Lamps.fx</code>:
+          </p>
+          <div data-snippet="lamp-shader"></div>
+          <p>Mark places on the map with types of your own, and your script finds them:</p>
+          <div data-snippet="made-ground-script"></div>
+          <p>
+            Computer pilots stay above what stands on the land. If they should also fly through a canyon, a tunnel or a street, draw the
+            line for them in a file of its own and name it with <code>&lt;Ground Map="..." Ways="My_Ways" /&gt;</code>:
+          </p>
+          <div data-snippet="ground-ways"></div>
+          <p>
+            They line up before they fly in, slow down for bends and leave a way that turns out to be blocked. Flying this low costs some
+            crashes, more of them in a narrow way. How often they use one is <code>&lt;Ways&gt;</code> in the levels of your computer
+            pilots.
+          </p>
           <p>In multiplayer everyone gets the same land and the same buildings. Players do not have to download anything.</p>
+          <h3>Clouds</h3>
+          <p>
+            <code>&lt;Clouds /&gt;</code> in the file of the maps puts clouds over the land that craft fly past and through. The row alone
+            is enough. Everything else is there to change them for a map or a weather. This file has fair clouds everywhere, fewer and
+            higher ones over one map, and a low torn cover when the setting <code>Weather</code> asks for rain:
+          </p>
+          <div data-snippet="battle-clouds"></div>
+          <p>
+            Clouds never take a mark off the screen. What a pilot cannot see behind one is hidden for the eye only. With
+            <code>Lock_Time</code>, <code>Missile_Cone</code> and <code>Missile_Looks</code> they also make it harder to lock on, and easier
+            to lose a missile in them. All players have the same clouds at the same time. A player who sets the shaders to the lowest
+            quality does not see them, but they count the same.
+          </p>
         </section>
 
         <section id="pilot-abilities">
@@ -528,6 +719,20 @@
             <code>&lt;Pilot_Abilities&gt;My_Abilities&lt;/Pilot_Abilities&gt;</code> in the XML of your mode, and describe what each does and who has it:
           </p>
           <div data-snippet="pilot-abilities"></div>
+          <p>
+            What a <code>&lt;Look&gt;</code> says is drawn only in a mode that has <code>&lt;Battle_Effects&gt;</code> too. If you want no
+            other effects, <code>&lt;Battle_Effects /&gt;</code> is enough. Without it the abilities work, and the console tells you that
+            their looks are missing.
+          </p>
+          <p>
+            A <code>&lt;Hero&gt;</code> row can name any squadron, not only a Hero. Its pilots use what you gave them with the key
+            <code>Hero_Ability</code>.
+          </p>
+          <p>
+            A <code>&lt;Look&gt;</code> of the kinds <code>Model</code>, <code>Hull</code>, <code>Band</code> and <code>Beam</code> draws a
+            model or a compiled shader of your mod, here <code>Data/Art/Shaders/My_Skin.fxo</code>. While that file is missing nothing is
+            drawn for it.
+          </p>
           <p>
             The abilities of the game itself do not change outside your mode. In a multiplayer battle the host decides what they do, and every player sees and
             hears them. Sounds can come from the game, your mod, or a file of <code>&lt;Made_Sounds&gt;</code> that describes them in numbers:

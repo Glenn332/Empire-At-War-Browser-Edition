@@ -98,6 +98,17 @@ sales.hit(1, late);
 world.time += 6;
 fell(late, { pilot: null });
 assert.equal(sales.account(1).earned, 120);
+sales.award(1, 15);
+sales.award(1, 80, 'kills'); // by a wingman
+step(6);
+assert.deepEqual(
+  [bob.score, cleo.score].map(({ points, kills, assists }) => [points, kills, assists]),
+  [
+    [215, 2, 1],
+    [0, 0, 0]
+  ],
+  'the page of who joined shows the kills too'
+);
 sales.account(1).earned = sales.account(2).earned = 250;
 
 // one Hero a side: while Bob flies it, nobody else on his side can have one

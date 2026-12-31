@@ -5,7 +5,7 @@ import { AnimState, animName, loadALA } from '../ala.js';
 import { db } from '../gamedata.js';
 import { gfx } from '../gfx.js';
 import { loadModel } from '../model.js';
-import { kindKey } from './groundprops.js';
+import { kindKey, takePose } from './groundprops.js';
 import { basisOf } from '../particlesim.js';
 import { DecalBatch, Decals } from './landdecals.js';
 import { Wildlife, isAmbient } from './landlife.js';
@@ -126,17 +126,27 @@ export class GroundLife {
 
   // What was put on the ground since may have a model of its own.
   async loadKinds() {
-    const fresh = new Map(this.burning().filter(thing => !this.coming.has(kindKey(thing.model, thing.state))).map(thing => [kindKey(thing.model, thing.state), thing]));
+    const keyOf = ({ model, state, look }) => kindKey(model, state, look),
+      fresh = new Map(
+        this.burning()
+          .filter(thing => !this.coming.has(keyOf(thing)))
+          .map(thing => [keyOf(thing), thing])
+      );
     for (const key of fresh.keys()) this.coming.add(key);
-    await Promise.all([...fresh].map(([key, { model, type, state }]) => this.loadKind(key, model, type, state || 0)));
+    await Promise.all([...fresh].map(([key, { model, type, state, look }]) => this.loadKind(key, model, type, state || 0, look)));
     return fresh.size > 0;
   }
 
-  async loadKind(key, name, type, state) {
+  // (a thing with a look of its own stands still)
+  async loadKind(key, name, type, state, look = null) {
     const model = await loadModel(name).catch(() => null),
-      idle = model && !state && type.behaviors?.().has('IDLE') ? await Promise.resolve(loadALA(animName(name, 'IDLE'))).catch(() => null) : null;
+      idle =
+        model && !state && !look && type.behaviors?.().has('IDLE')
+          ? await Promise.resolve(loadALA(animName(name, 'IDLE'))).catch(() => null)
+          : null;
     if (idle) this.idles.set(name, idle);
     if (!model) return;
+    takePose(model, look);
     model.root.updateMatrixWorld(true);
     const own = new RegExp(`_ALT${state}(?!\\d)`, 'i'),
       isHere = ({ name: effect, bone, hidden }) => {
@@ -160,13 +170,13 @@ export class GroundLife {
     this.moving = [];
     const coming = [];
     for (const thing of this.burning()) {
-      for (const effect of this.kinds.get(kindKey(thing.model, thing.state)) || []) {
+      for (const effect of this.kinds.get(kindKey(thing.model, thing.state, thing.look)) || []) {
         if (thing.unit && !effect.isDamage) continue;
         placed.fromArray(thing.matrix).multiply(effect.matrix);
         const [x, y, z] = placed.elements.slice(12, 15);
         this.smoking.push({ name: effect.name, x, y, z, scale: thing.scale, basis: basisOf(placed.elements), away: 0, effect: null });
       }
-      if (thing.unit || thing.state || !this.moves(thing.model)) continue;
+      if (thing.unit || thing.state || thing.look || !this.moves(thing.model)) continue;
       const mover = before.get(thing);
       before.delete(thing);
       if (mover) {

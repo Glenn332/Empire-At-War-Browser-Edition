@@ -2,6 +2,7 @@
 // they fly in from beyond the edge they arrive at and fly away again, in sight all the way. They have the state of a jump
 // meanwhile (unit.hyper), so all that leaves arriving craft alone does so here as well.
 import { takeAway } from './shipcourse.js';
+import { leastHeight, riseOver } from './shipground.js';
 import { keepPlace } from './wingarrival.js';
 
 const FRAMES = 150; // a state of a jump counts to this
@@ -18,6 +19,8 @@ const AWAY = { rate: 0.6, gains: 90, most: 620, climbs: 0.16, steepest: 0.32 };
 const VIEW = { black: 0.2, clears: 0.9 }; // seconds a pilot who comes in sees nothing, and then until all is clear
 
 const craftOf = entity => (entity.isSquad ? entity.fighters : [entity]).filter(unit => !unit.dead);
+
+const isShip = unit => !unit.isSquad && !unit.isFighter && unit.hitA > 0;
 
 // Whether a unit is in a real jump, which has its streaks, its flash and its sounds.
 export const isJumping = unit => !!unit.hyper && !unit.world?.ground;
@@ -54,11 +57,13 @@ export function flyIn(world, entity) {
     aheadX = Math.cos(heading),
     aheadY = Math.sin(heading),
     speed = Math.min(...crew.map(unit => Math.max(LEAST_PACE, (unit.maxSpeed || 150) * PACE))),
-    // (a height a script asked for is over that)
-    least = arrivalHeight(world.ground, lead.x, lead.y, heading) + Math.max(0, entity.flightHeight || 0),
     // (so that the foremost of them starts outside as well)
     outside = Math.max(OUTSIDE, (Math.max(...crew.map(unit => edgeBehind(world.ground, unit, aheadX, aheadY))) + MARGIN) / speed),
-    seconds = outside + INSIDE;
+    seconds = outside + INSIDE,
+    // (a height a script asked for is over that)
+    least =
+      (isShip(entity) ? shipHeight(world, lead, lead, speed, outside) : arrivalHeight(world.ground, lead.x, lead.y, heading)) +
+      Math.max(0, entity.flightHeight || 0);
   for (const unit of crew) {
     unit.hyper = { f: FRAMES - seconds * RATE, tx: unit.x + aheadX * speed * INSIDE, ty: unit.y + aheadY * speed * INSIDE, h: heading, shown: true, resumes: false, dark: 0, speed, least: least + (unit.z || 0) - leadHeight, length: seconds };
     unit.speed = speed;
@@ -66,9 +71,26 @@ export function flyIn(world, entity) {
     unit.pitch = unit.roll = 0;
     placeOnWay(unit);
   }
-  if (!entity.isSquad) return;
+  if (!entity.isSquad) {
+    lead.hyper.isMeasured = isShip(lead);
+    return;
+  }
   entity.hyper = seconds;
   entity.alone = true;
+}
+
+// The height of a ship clear of all on its way in to a place.
+const shipHeight = ({ ground }, ship, { x, y }, speed, outside) =>
+  leastHeight(ground, ship, { x, y, heading: ship.heading, back: speed * outside, ahead: speed * INSIDE });
+
+// The hull of a ship is known once its model has loaded, which may be when it is on its way already.
+function measureShip(world, unit) {
+  const { hyper } = unit,
+    inside = hyper.speed * INSIDE,
+    x = hyper.tx - Math.cos(hyper.h) * inside,
+    y = hyper.ty - Math.sin(hyper.h) * inside;
+  hyper.isMeasured = true;
+  unit.z = hyper.least = shipHeight(world, unit, { x, y }, hyper.speed, hyper.length - INSIDE) + Math.max(0, unit.flightHeight || 0);
 }
 
 function placeOnWay(unit) {
@@ -113,6 +135,7 @@ export function flyStep(world, unit, dt) {
     leaveStep(world, unit, hyper, dt);
     return;
   }
+  if (hyper.isMeasured === false && isShip(unit)) measureShip(world, unit);
   hyper.f += dt * RATE;
   placeOnWay(unit);
   unit.speed = hyper.speed;
@@ -133,10 +156,12 @@ function leaveStep(world, unit, hyper, dt) {
     x = unit.x + Math.cos(hyper.h) * flat,
     y = unit.y + Math.sin(hyper.h) * flat,
     climb = Math.sin(hyper.climb) * hyper.speed * dt,
-    short = world.ground.clearHeightAt(x, y) - (unit.z || 0);
+    rise = isShip(unit)
+      ? riseOver(world, unit, hyper.speed, dt, { gains: hyper.wait > 0 ? 0 : AWAY.gains })
+      : Math.min(world.ground.clearHeightAt(x, y) - (unit.z || 0), hyper.speed * 0.5 * dt);
   unit.x = x;
   unit.y = y;
-  unit.z = (unit.z || 0) + Math.max(climb, Math.min(short, hyper.speed * 0.5 * dt));
+  unit.z = (unit.z || 0) + Math.max(climb, rise);
   unit.pitch = hyper.climb;
   unit.roll = (unit.roll || 0) * Math.max(0, 1 - dt * 3);
   unit.speed = hyper.speed;

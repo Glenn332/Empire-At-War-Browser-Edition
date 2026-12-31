@@ -36,7 +36,7 @@ export class CraftSales {
     let account = this.accounts.get(peer);
     if (!account) {
       const { net } = this;
-      account = { earned: 0, asked: 0, told: '' };
+      account = { earned: 0, kills: 0, assists: 0, asked: 0, told: '' };
       account.buyer = new CraftBuyer(this.shooter, {
         player: () => net.playerOf(peer),
         points: () => account.earned,
@@ -66,13 +66,22 @@ export class CraftSales {
 
   // What a player has and what their side cannot buy now: [group, the time it is ready, or -1 while it is in the battle].
   tellAccount(peer, always) {
-    const { earned, asked, buyer, told } = this.account(peer),
+    const { earned, kills, assists, asked, buyer, told } = this.account(peer),
       { stock } = buyer;
     if (!stock) return;
     stock.settle(this.net.world.time);
     const closed = new Map([...stock.readyAt].filter(([, ready]) => ready > this.net.world.time));
     for (const { offer } of stock.limited) if (stock.full(offer)) closed.set(offer.group, -1);
-    const message = { k: 'ss-shop', e: earned, s: buyer.spent, n: asked, w: buyer.arriving ? 1 : 0, r: buyer.arriving?.id, c: [...closed] },
+    const message = {
+        k: 'ss-shop',
+        e: earned,
+        s: buyer.spent,
+        n: asked,
+        w: buyer.arriving ? 1 : 0,
+        r: buyer.arriving?.id,
+        c: [...closed],
+        d: [kills, assists]
+      },
       now = JSON.stringify(message);
     if (!always && now === told) return;
     this.accounts.get(peer).told = now;
@@ -118,8 +127,12 @@ export class CraftSales {
     this.accounts.get(peer)?.buyer.fired();
   }
 
-  award(peer, points) {
-    if (this.open) this.account(peer).earned += points;
+  // what: 'kills' or 'assists', where the points are for one
+  award(peer, points, what) {
+    if (!this.open) return;
+    const account = this.account(peer);
+    account.earned += points;
+    if (what) account[what]++;
   }
 
   hit(peer, victim) {
@@ -137,8 +150,9 @@ export class CraftSales {
       points = shooter.controlRules.pointsFor(victim);
     for (const peer of new Set([killer, ...helpers.keys()])) {
       if (peer === undefined || !net.peers.has(peer) || net.playerOf(peer).team === victim.player.team) continue;
-      if (peer === killer) this.account(peer).earned += points;
-      else if (net.world.time - helpers.get(peer) < shooter.control.Assist_Time) this.account(peer).earned += shooter.controlRules.assistPoints(points);
+      if (peer === killer) this.award(peer, points, 'kills');
+      else if (net.world.time - helpers.get(peer) < shooter.control.Assist_Time)
+        this.award(peer, shooter.controlRules.assistPoints(points), 'assists');
     }
   }
 }
@@ -198,8 +212,11 @@ export class CraftDesk {
     return true;
   }
 
-  takeAccount({ e, s, n, w, c, at, r }) {
-    this.shooter.score.points = Math.max(0, +e || 0);
+  takeAccount({ e, s, n, w, c, at, r, d }) {
+    const { score } = this.shooter;
+    score.points = Math.max(0, +e || 0);
+    // (the page counts its own losses itself)
+    [score.kills, score.assists] = [0, 1].map(i => Math.max(0, Math.floor(+d?.[i]) || 0));
     this.spent = Math.max(0, +s || 0);
     this.answered = n;
     this.coming = !!w;

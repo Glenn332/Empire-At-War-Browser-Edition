@@ -1,8 +1,11 @@
 // How craft without a person fly over the land of a battle (flightground.js): high enough for all that is near, up in time
 // for what lies ahead, and round what still stands in their way. Those that want to be low (pilotcover.js) may be, as long
 // as the way is open. Only used in a battle that has ground.
+import { GroundForesight } from './groundforesight.js';
+
 const LOOK_AHEAD = { least: 500, seconds: 3 }; // how far ahead it climbs for
 const LOOK_FOR_WALLS = { least: 200, seconds: 1.65 };
+const SHORTEST = 0.15; // seconds ahead that even the most careless pilot looks
 const LOOK_EVERY = 0.07; // seconds between two looks for walls
 const HOLD_TURN = 0.6; // seconds it goes on along a wall after it last saw it
 const FLAT = 0.7; // a surface that faces up more than this is flown over, any other round
@@ -21,6 +24,11 @@ class Course {
     this.wayX = 0;
     this.wayY = 0;
     this.climb = 0; // how steeply it goes on meanwhile
+    // of one with Foresight: whether it goes round something, which way, and whether it slows down for it
+    this.veers = false;
+    this.heading = 0;
+    this.pitch = 0;
+    this.isSlow = false;
   }
 }
 
@@ -28,13 +36,15 @@ export class GroundFlight {
   constructor(world) {
     this.world = world;
     this.normal = { x: 0, y: 0, z: 1 };
-    // the answer of guide: where to fly, the least height on the way there, and whether there is room for a loop
-    this.way = { x: 0, y: 0, z: 0, least: NaN, canLoop: true };
+    this.foresight = new GroundForesight(world);
+    // the answer of guide: where to fly, how fast, how hard it turns, the least height on the way there, and whether there is
+    // room for a loop
+    this.way = { x: 0, y: 0, z: 0, speed: 0, turn: 1, least: NaN, canLoop: true };
   }
 
   // Where a craft flies that wants to go to a place. room: how near the ground and what stands on it may be for one that
-  // wants to be low, 0 for all others
-  guide(craft, x, y, z, room = 0) {
+  // wants to be low, 0 for all others. isOnWay: it follows a way of the land (pilotways.js), which is free as it is
+  guide(craft, x, y, z, room = 0, isOnWay = false, speed = craft.speed, turn = 1) {
     const { ground } = this.world,
       { way } = this,
       here = ground.clearHeightAt(craft.x, craft.y),
@@ -42,7 +52,15 @@ export class GroundFlight {
     way.x = x;
     way.y = y;
     way.z = Math.min(z, ground.ceiling);
+    way.speed = speed;
+    way.turn = turn;
+    if (isOnWay) {
+      way.canLoop = false;
+      way.least = NaN;
+      return way;
+    }
     way.canLoop = height - here > (2 * craft.speed) / Math.max(0.2, this.world.flight(craft).lift || 0) + PULL_OUT;
+    if (craft.fstate.foresight > 0) return this.lookAhead(craft, way, room, here);
     const isAround = this.goRound(craft, way);
     if (room > 0 && !isAround && height < here + room && this.isWayOpen(craft, way, room)) {
       way.canLoop = false;
@@ -51,6 +69,20 @@ export class GroundFlight {
     }
     way.z = Math.max(way.z, here, this.heightToward(craft, way));
     way.least = Math.min(way.z, Math.max(here, height));
+    return way;
+  }
+
+  // The same for a craft whose pilot has Foresight.
+  lookAhead(craft, way, room, here) {
+    const height = craft.z || 0;
+    if (room > 0 && height < here + room) {
+      way.canLoop = false;
+      way.least = NaN;
+    } else {
+      way.z = Math.max(way.z, here, this.heightToward(craft, way));
+      way.least = Math.min(way.z, Math.max(here, height));
+    }
+    this.foresight.guide(craft, way, (craft.fstate.course ||= new Course()), room);
     return way;
   }
 
@@ -84,8 +116,11 @@ export class GroundFlight {
     return true;
   }
 
+  // (a pilot with eyes only for an enemy close ahead sees everything later: pilotcover.js)
   reachOf(craft) {
-    return Math.max(LOOK_FOR_WALLS.least, craft.speed * LOOK_FOR_WALLS.seconds);
+    const late = craft.fstate.seesLate || 0,
+      reach = Math.max(LOOK_FOR_WALLS.least, craft.speed * LOOK_FOR_WALLS.seconds);
+    return late ? Math.max(craft.speed * SHORTEST, reach - craft.speed * late) : reach;
   }
 
   lookForWalls(craft, way, course, now) {
@@ -147,10 +182,12 @@ export class GroundFlight {
   isWayOpen(craft, goal, room) {
     const speed = Math.max(WAY.leastSpeed, craft.speed || 0),
       pitch = craft.pitch || 0,
-      flat = Math.cos(pitch);
+      flat = Math.cos(pitch),
+      late = craft.fstate?.seesLate || 0,
+      farOf = seconds => speed * Math.max(SHORTEST, seconds - late);
     return (
-      this.isOpen(craft, goal, room, speed * WAY.goalSeconds) &&
-      this.isOpenAlong(craft, Math.cos(craft.heading) * flat, Math.sin(craft.heading) * flat, Math.sin(pitch), speed * WAY.noseSeconds, room)
+      this.isOpen(craft, goal, room, farOf(WAY.goalSeconds)) &&
+      this.isOpenAlong(craft, Math.cos(craft.heading) * flat, Math.sin(craft.heading) * flat, Math.sin(pitch), farOf(WAY.noseSeconds), room)
     );
   }
 
