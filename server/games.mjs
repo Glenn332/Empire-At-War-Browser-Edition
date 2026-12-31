@@ -24,6 +24,30 @@ export const CONQUEST_BATTLES = {
   planetary: { rts: true }
 };
 
+// What the owner of the server can choose for the room (settings).
+const BATTLE_SETTINGS = ['credits', 'popCap', 'fog', 'preBuilt', 'cheats'],
+  CAMPAIGN_SETTINGS = [
+    'credits',
+    'tech',
+    'maxTech',
+    'autoResolve',
+    'groundAutoResolve',
+    'randomEvents',
+    'landPopCap',
+    'spacePopCap',
+    'everyFaction',
+    'cheats'
+  ];
+export const roomSettings = game => (GAMES[game].type === 'campaign' ? CAMPAIGN_SETTINGS : BATTLE_SETTINGS);
+
+// What to tell the owner about names in settings that the game does not have. They are no reason to stop: a server that
+// updates itself has to go on with the file it has.
+export function unknownSettings({ game, settings }) {
+  const known = roomSettings(game),
+    unknown = Object.keys(settings).filter(name => !known.includes(name));
+  return unknown.length ? `Unknown in settings: ${unknown.join(', ')}. The game "${game}" has: ${known.join(', ')}` : null;
+}
+
 const DEFAULTS = {
   popCap: 0,
   fog: true,

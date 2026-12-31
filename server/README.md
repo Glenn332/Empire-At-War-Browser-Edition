@@ -45,7 +45,7 @@ the file count from the folder the file is in.
 | `adminAddress` | the IP address, or a list of them, admins may log in from. Any if left out |
 | `slots` | the seats: `"open"`, `"easy"`, `"medium"`, `"hard"`, or `{ "kind": "open", "team": 1, "faction": "Empire" }`. One open seat for each player of the map if left out |
 | `teamFactions` | the faction of each team |
-| `settings` | the options of the room, such as `credits`, `popCap`, `fog`, `cheats`, `tech`, `maxTech`, `autoResolve` |
+| `settings` | the options of the room, such as `credits`, `popCap`, `fog`, `cheats`, `tech`, `maxTech`, `autoResolve`. The log names those the game does not have |
 | `conquestBattles` | how a campaign fights its battles: `normal`, `battlefront-land`, `battlefront-space`, `battlefront` (both), `battlefront-planetary` or `planetary`. If left out a new campaign is `normal` and one that goes on stays as it is |
 | `modeOptions` | the options of the game modes. See below |
 | `minimumPlayers` | the game starts once this many are in and all of them have accepted (1) |

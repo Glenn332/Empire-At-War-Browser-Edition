@@ -7,7 +7,7 @@ import { installPageStandIns } from '../server/standins.mjs';
 installPageStandIns(globalThis);
 const { chosenOptions, optionName, optionsOf, rangeOf } = await import('../server/modeoptions.mjs'),
   { readConfig } = await import('../server/config.mjs'),
-  { CONQUEST_BATTLES } = await import('../server/games.mjs'),
+  { CONQUEST_BATTLES, roomSettings, unknownSettings } = await import('../server/games.mjs'),
   { readGameModes } = await import('../public/js/game/gamemodes.js'),
   { forceRows, landOverlordRow, PILOT_DEFAULTS, pilotRows } = await import('../public/js/game/battlefrontsettings.js');
 
@@ -58,6 +58,18 @@ assert.throws(() => settings('--modeOptions', '[]'), /list of options/);
 assert.equal(settings('--conquestBattles', 'planetary').conquestBattles, 'planetary');
 assert.throws(() => settings('--conquestBattles', 'space'), /Unknown conquestBattles "space". Use one of: normal, battlefront-land/);
 
+// A name that the game does not have is told, and no reason to stop.
+assert.equal(unknownSettings({ game: 'space', settings: { popCap: 37, fog: false } }), null);
+assert.match(
+  unknownSettings({ game: 'space', settings: { popcap: 37 } }),
+  /^Unknown in settings: popcap\. The game "space" has: credits, popCap,/
+);
+assert.match(
+  unknownSettings({ game: 'campaign', settings: { popCap: 37, tech: 1 } }),
+  /^Unknown in settings: popCap\. .*landPopCap, spacePopCap/
+);
+assert.deepEqual(settings('--settings', '{"popcap":37}').settings, { popcap: 37 });
+
 // Every option of the battle has a place its game reads it from.
 for (const { input } of optionsOf(battlefront)) assert(pilotRows[input] || forceRows[input] || input === landOverlordRow.input, input);
 
@@ -93,4 +105,11 @@ for (const [index, setting] of optionsOf(battlefront).entries()) {
   assert(text.includes(shownDefault(setting)), `the guide says of ${name}: ${shownDefault(setting)}`);
 }
 for (const name of Object.keys(CONQUEST_BATTLES)) assert(fold('options-conquest').includes(`<code>${name}</code>`), name);
+const namesIn = list => [...list.matchAll(/<dt><code>(\w+)<\/code>/g)].map(([, name]) => name);
+for (const [id, game] of [
+  ['options-skirmish', 'space'],
+  ['options-planetary', 'planetary'],
+  ['options-conquest', 'campaign']
+])
+  assert.deepEqual(namesIn(fold(id).split('<dl').at(-1)), roomSettings(game), `the room settings in the guide: ${id}`);
 console.log('server options: ok');

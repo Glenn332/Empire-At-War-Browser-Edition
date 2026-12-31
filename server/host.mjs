@@ -4,6 +4,7 @@ import path from 'node:path';
 import { BanList } from './bans.mjs';
 import { readConfig } from './config.mjs';
 import { SettingsError } from './settingserror.mjs';
+import { unknownSettings } from './games.mjs';
 import { GameClock } from './gameclock.mjs';
 import { addressOf, openDirectLinks } from './directlinks.mjs';
 import { startRuntime } from './runtime.mjs';
@@ -62,7 +63,9 @@ async function openRoom(net, code) {
 
 async function main() {
   const config = readConfig(process.argv.slice(2)),
-    end = code => setTimeout(() => process.exit(code), 500);
+    end = code => setTimeout(() => process.exit(code), 500),
+    warning = unknownSettings(config);
+  if (warning) log(warning);
   log(`Reading ${config.gameFolder}${config.mods.length ? ` with ${config.mods.length} mod(s)` : ''}`);
   await startRuntime({ gameFolder: config.gameFolder, mods: config.mods }, { storage: fileStorage(config.dataFolder) });
   if (config.lobby) localStorage.setItem('swr.lobby', config.lobby);
