@@ -9,7 +9,7 @@ import { loadParticles } from '../public/js/particles.js';
 import { loadLandTables } from '../public/js/game/landtables.js';
 import { parseAbilities } from '../public/js/game/abilities.js';
 import { LaserBatch } from '../public/js/game/laser.js';
-import { ShotModels, startShotIdle, shotEffectFrame } from '../public/js/game/shotmodels.js';
+import { ShotModels, atItsGun, startShotIdle, shotEffectFrame } from '../public/js/game/shotmodels.js';
 
 const gameDirectory = fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url));
 const archive = openGame(gameDirectory);
@@ -147,6 +147,18 @@ for (const name of particles) {
 for (const name of textures) {
   const texture = await loadDDS(name);
   if (!texture?.width || !texture.height) issues.push('Unreadable texture ' + name);
+}
+// the flash of a bolt is given off at the gun, not where the bolt is by the time it is first drawn
+{
+  const flying = { x: 90, y: 0, z: 0, sx: 50, sy: 0, sz: 0, vx: 2400, vy: 0, vz: 0, age: 1 / 30 },
+    placed = shot => {
+      const frame = {};
+      shotEffectFrame(frame, shot, { x: 0, y: 0, z: 0 }, null, 1);
+      return frame.x;
+    };
+  assert.equal(placed(atItsGun(flying)), 50);
+  assert.equal(placed(atItsGun({ ...flying, shownFrom: { x: 10, y: 0, z: 0 } })), 10, 'the gun as it is drawn');
+  assert.equal(placed(atItsGun({ ...flying, age: 0.5 })), 90, 'one first seen on its way');
 }
 const bomb = models.byFile.get('W_THERMAL_DETONATOR.ALO');
 const blinking = models.byFile.get('W_SMALLBOMB.ALO').frames;

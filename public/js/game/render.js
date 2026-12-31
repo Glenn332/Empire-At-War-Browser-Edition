@@ -20,7 +20,7 @@ import { fogOpacity } from './fogfade.js';
 import { dimSky } from './mapskies.js';
 import { Instances, mulInto } from './instances.js';
 import { fitShadowToView } from './shadowfit.js';
-import { ShotModels, shotEffectFrame, startShotIdle } from './shotmodels.js';
+import { ShotModels, atItsGun, shotEffectFrame, startShotIdle } from './shotmodels.js';
 import { LaserBatch } from './laser.js';
 import { TractorBeams } from './tractorbeam.js';
 import { SuperLaserBeams } from './superlaserbeam.js';
@@ -1763,9 +1763,11 @@ export class Renderer {
   }
 
   startShotFx(shot, look) {
-    const handles = [];
+    const handles = [],
+      leaving = atItsGun(shot);
     for (const proxy of look.proxies) {
-      const handle = this.fxParticles.spawn(proxy.name, frame => shotEffectFrame(frame, shot, proxy, look), { basis: proxy.basis });
+      let handle = null;
+      handle = this.fxParticles.spawn(proxy.name, frame => shotEffectFrame(frame, handle?.stepped ? shot : leaving, proxy, look), { basis: proxy.basis });
       if (handle) handles.push(handle);
     }
     if (handles.length) this.shotFx.push(shot);

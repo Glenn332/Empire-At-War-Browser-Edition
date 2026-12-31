@@ -638,6 +638,7 @@ class Handle {
     this.released = false;
     this.dead = false;
     this.gone = false;
+    this.stepped = false; // whether it has given off its first particles
     this.visible = true;
     this.f = { x: 0, y: 0, z: 0, rot: 0, roll: 0, scale: 1, vx: 0, vy: 0, bright: 1, dx: 0, dy: 0, dz: 0, lr: 0, ll: 0, lt: 0 };
   }
@@ -927,6 +928,8 @@ export class ParticleManager {
         },
         [frames.buffer, ...free]
       );
+      // (an effect gives off its first particles in the first step that takes time)
+      if (this.owedDt > 0) for (const h of list) h.stepped = true;
       this.owedDt = 0;
       this.fresh = false;
     }

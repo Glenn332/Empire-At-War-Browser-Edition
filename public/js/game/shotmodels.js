@@ -63,6 +63,16 @@ function animationFrame(look, shot) {
   return shot.loopIdle === false ? Math.min(count - 1, frame) : frame % count;
 }
 
+// A shot is first drawn a little way out of its gun, and what its effects give off at the start, such as the flash, stays
+// where it was given off. So they start with the shot at the gun. One that is first seen later on is taken where it is.
+const JUST_FIRED = 2.5 / 30;
+export function atItsGun(shot) {
+  if (!(shot.age <= JUST_FIRED)) return shot;
+  const { x, y, z } = shot.shownFrom || { x: shot.sx, y: shot.sy, z: shot.sz };
+  if (![x, y, z].every(Number.isFinite)) return shot;
+  return Object.create(shot, { x: { value: x }, y: { value: y }, z: { value: z } });
+}
+
 export function shotEffectFrame(frame, shot, proxy, look, scale = shot.def._shotModel.scale) {
   const inverseSpeed = 1 / (Math.hypot(shot.vx, shot.vy, shot.vz) || 1);
   const rotation = flightRotation(shot.vx * inverseSpeed, shot.vy * inverseSpeed, shot.vz * inverseSpeed);
