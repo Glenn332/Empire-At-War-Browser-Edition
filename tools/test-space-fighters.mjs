@@ -407,4 +407,28 @@ if (station) {
   assert.ok(Math.abs(shots[0].height - fighter.z) < 100, 'the sound starts at flight altitude');
 }
 
+{
+  // Two squadrons, each led by a craft on the tail of an enemy wingman: neither side may drive the other faster and faster.
+  const { w, empire, rebel } = battle(2);
+  const pair = [w.spawn(T('TIE_Interceptor_Squadron'), empire, 0, 0), w.spawn(T('A_Wing_Squadron'), rebel, 300, 0)];
+  w.dogfight = (u, squad, target, lead) => (u === lead ? { x: 0, y: 0, z: NaN, v: target.fighters[1].speed } : null);
+  for (let step = 0; step < 60; step++) {
+    for (const [i, squad] of pair.entries()) {
+      const [lead, wing] = squad.fighters;
+      squad.mode = 'combat';
+      squad.target = pair[1 - i];
+      squad.err = 1e4; // the wing is far behind its place
+      wing.x = lead.x - Math.cos(lead.heading) * 2000;
+      wing.y = lead.y - Math.sin(lead.heading) * 2000;
+      for (const f of [lead, wing]) {
+        w.updateFighter(f, DT);
+        f.speed = f.fstate.move.want;
+      }
+    }
+  }
+  const fastest = Math.max(...pair.map(squad => squad.fighters[0].maxSpeed));
+  for (const squad of pair)
+    for (const f of squad.fighters.slice(0, 2)) assert(f.speed <= 1.51 * fastest, `a chase stays within the craft's speeds: ${f.speed} for ${fastest}`);
+}
+
 console.log('space fighters: ok');

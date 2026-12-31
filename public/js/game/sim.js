@@ -8557,7 +8557,11 @@ export class World {
         ahead = Math.max(vm, u.speed) / Math.max(0.1, u.turnRate);
       gx = px + ch * ahead;
       gy = py + sh * ahead;
-    } else if (s && lead === u) s.travel = want;
+    } else if (s && lead === u) {
+      // Its wing flies up to half faster than this to keep up. A leader on the tail of an enemy takes over that craft's
+      // speed, so without the limit two squadrons on each other's tails drove one another to many times their speed.
+      s.travel = Math.min(want, top);
+    }
     const D = s ? s.direct : u.direct;
     if (D) {
       const pace = D.throttle > 0 ? top : D.throttle < 0 ? low : (top + low) / 2,
