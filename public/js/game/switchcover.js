@@ -2,7 +2,7 @@
 // either, so its canvas still holds an old view: the battle being left stays on screen, its last picture standing
 // still, until the other one has drawn itself anew.
 
-const LONGEST = 400; // ms after which it is shown in any case
+const LONGEST = 1000; // ms after which it is shown in any case
 
 export const COVER_CSS = `
 .orbit-frame.held { visibility: visible; pointer-events: none; }
@@ -16,6 +16,7 @@ export class SwitchCover {
     this.frame = frame;
     this.menus = menus;
     this.waitsFor = null;
+    this.finishing = null;
   }
 
   // Up to the space battle: its frame stays out of sight until it is drawn.
@@ -45,16 +46,22 @@ export class SwitchCover {
     if (this.waitsFor) this.isReady = isReady;
   }
 
-  // A battle has drawn a picture.
-  drawn(battle) {
-    if (battle !== this.waitsFor || (this.isReady && !this.isReady())) return;
-    this.end();
+  // A battle has drawn a picture. finished(): given when the picture is not finished yet (WebGPU, another
+  // thread), a promise kept once it is on the canvas; until then the canvas still holds the old view.
+  drawn(battle, finished = null) {
+    if (battle !== this.waitsFor || this.finishing || (this.isReady && !this.isReady())) return;
+    if (!finished) return this.end();
+    const picture = (this.finishing = {});
+    finished().then(() => {
+      if (this.finishing === picture) this.end();
+    });
   }
 
   end() {
     clearTimeout(this.timer);
     this.waitsFor = null;
     this.isReady = null;
+    this.finishing = null;
     this.frame.classList.remove('held', 'waiting');
     for (const menu of this.hidden || []) menu.style.visibility = '';
     this.hidden = null;
