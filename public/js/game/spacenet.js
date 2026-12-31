@@ -9,7 +9,7 @@ import { tellSettings } from './settingsview.js';
 import { db } from '../gamedata.js';
 import { siteOf, spawnedType } from './groundbuildings.js';
 import { cleanName } from '../net.js';
-import { Squad } from './sim.js';
+import { Squad, placeOnUnit, unitIn } from './sim.js';
 import { allowed as presentationEvent } from './spaceauthority.js';
 import { SpaceMirror } from './spacemirror.js';
 import { SpaceHost, footRow, CREW, SEND_EVERY } from './spacehost.js';
@@ -427,7 +427,7 @@ export class SpaceNet extends SpaceHost {
   launch(proj, shooter, target, th, x, y, z, damageType, inaccuracy, opts) {
     const s = this.game.spaceShooter;
     if (!s || shooter !== s.me || this.own === null) return false;
-    this.bolt(proj, x, y, z, target, opts);
+    this.bolt(proj, x, y, z, target, opts, shooter);
     const tid = target && !target.free ? this.hostId(target) : 0,
       hi = th && target && target.hardpoints ? target.hardpoints.indexOf(th) + 1 : 0;
     this.session.send(0, {
@@ -438,6 +438,8 @@ export class SpaceNet extends SpaceHost {
       s: tid ? undefined : [target.x, target.y, target.z || 0],
       h: hi,
       at: [x, y, z],
+      // the turret and barrel it left
+      g: opts?.turret ? [opts.turret.index, opts.turret.barrel] : undefined,
       d: damageType,
       // a gun that aims itself scatters by its own inaccuracy, the pilot's aim does not
       i: inaccuracy ? 1 : 0,
@@ -447,12 +449,14 @@ export class SpaceNet extends SpaceHost {
   }
 
   // A bolt for the player's own shot, drawn at once on this page; the host's copy of it is not drawn.
-  bolt(proj, x, y, z, target, opts) {
+  bolt(proj, x, y, z, target, opts, shooter) {
     const look = this.looks.get(proj.name);
     if (!look || !target) return;
-    let dx = target.x - x,
-      dy = target.y - y,
-      dz = (target.z || 0) - z;
+    // (from a turret it goes the way the barrel points)
+    const goal = opts?.turret?.point || target;
+    let dx = goal.x - x,
+      dy = goal.y - y,
+      dz = (goal.z || 0) - z;
     const d = Math.hypot(dx, dy, dz) || 1,
       v = look.speed || 1;
     dx /= d;
@@ -484,7 +488,8 @@ export class SpaceNet extends SpaceHost {
       look: null,
       local: true,
       life: range / v,
-      aim: target.free ? null : target
+      aim: target.free ? null : target,
+      leaves: opts?.turret ? { unit: shooter, at: unitIn(shooter, x - shooter.x, y - shooter.y, z - (shooter.z || 0), { x: 0, y: 0, z: 0 }) } : null
     });
   }
 
@@ -496,6 +501,13 @@ export class SpaceNet extends SpaceHost {
     const B = this.bolts;
     for (let i = B.length - 1; i >= 0; i--) {
       const b = B[i];
+      if (b.leaves) {
+        // first seen at the end of the barrel, with the craft where it is drawn now
+        const { unit, at } = b.leaves;
+        b.leaves = null;
+        if (!unit.dead) placeOnUnit(unit, at.x, at.y, at.z, b);
+        continue;
+      }
       b.x += b.vx * real;
       b.y += b.vy * real;
       b.z += b.vz * real;
@@ -569,7 +581,8 @@ export class SpaceNet extends SpaceHost {
         revision: this.battle.revision,
         id: this.hostId(m),
         t: Math.round(this.poseTime(now)),
-        p: [m.x, m.y, m.z || 0, m.heading, m.pitch || 0, m.roll || 0, m.speed || 0]
+        p: [m.x, m.y, m.z || 0, m.heading, m.pitch || 0, m.roll || 0, m.speed || 0],
+        a: m.isFighter ? s.selfAimed?.held() : undefined
       });
       const T = s.target && !s.target.dead ? this.hostId(s.target) || 0 : 0,
         key = T + ':' + (s.focus ? 1 : 0) + ':' + (s.fireAtWill ? 1 : 0);

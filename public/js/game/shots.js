@@ -91,6 +91,7 @@ export class Shot {
     this.sx = made.sx;
     this.sy = made.sy;
     this.sz = made.sz;
+    this.shownFrom = made.shownFrom || null; // where it is first seen, when that is told apart from where it starts
     this.aim = made.aim;
     this.point = made.point;
     this.fuse = made.fuse;

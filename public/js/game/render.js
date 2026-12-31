@@ -2008,20 +2008,12 @@ export class Renderer {
     let moved = null,
       one = null;
     for (const t of u.turrets) {
-      // A turret hardpoint the battle turns itself is drawn where the battle holds it, so shots leave its barrels.
-      const held = t.hp && t.hp.turretPivot && t.hp.turretPivot.stepped ? t.hp.turretPivot : null;
+      // A turret the battle turns itself is drawn where the battle holds it, so shots leave its barrels.
+      const held = t.hp ? t.hp.heldAim || (t.hp.turretPivot && t.hp.turretPivot.stepped ? t.hp.turretPivot : null) : u.turretAim?.held ? u.turretAim : null;
       if (held) {
         if (Math.abs(held.yaw - t.yaw) < 0.0005 && Math.abs(held.pitch - t.pitch) < 0.0005) continue;
         t.yaw = held.yaw;
         t.pitch = held.pitch;
-        this.poseTurret(t);
-        if (!one) one = t.inst;
-        else if (t.inst !== one) (moved ||= new Set([one])).add(t.inst);
-        continue;
-      }
-      if (!t.hp && u.turretAim?.held) {
-        if (Math.abs(u.turretAim.yaw - t.yaw) < 0.0005) continue;
-        t.yaw = u.turretAim.yaw;
         this.poseTurret(t);
         if (!one) one = t.inst;
         else if (t.inst !== one) (moved ||= new Set([one])).add(t.inst);

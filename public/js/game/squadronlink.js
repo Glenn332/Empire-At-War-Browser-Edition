@@ -99,7 +99,7 @@ export class SquadronLink {
       this.queue.unshift({ k: 'ss-aim', t: aimAt });
     }
     // (first, so the shots start where the craft is)
-    this.queue.unshift({ k: 'ss-pose', id: this.hostId(craft), t: Math.round(this.flown), p: [...poseOf(craft), craft.speed || 0] });
+    this.queue.unshift({ k: 'ss-pose', id: this.hostId(craft), t: Math.round(this.flown), p: [...poseOf(craft), craft.speed || 0], a: this.shooter.selfAimed?.held() });
   }
 
   flush() {

@@ -2607,10 +2607,12 @@ class Game {
     }
     for (const p of w.projectiles) {
       if (p.cx === undefined) {
-        p.px = p.x;
-        p.py = p.y;
-        p.pz = p.z;
-        p.pa = p.age;
+        // (a shot told to be seen leaving its gun is drawn from there on, others after their first step)
+        const from = p.shownFrom || p;
+        p.px = from.x;
+        p.py = from.y;
+        p.pz = from.z;
+        p.pa = p.shownFrom ? 0 : p.age;
       } else {
         p.px = p.cx;
         p.py = p.cy;

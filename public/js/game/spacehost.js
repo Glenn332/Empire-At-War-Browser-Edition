@@ -420,7 +420,7 @@ export class SpaceHost extends PilotHost {
     else if (m.k === 'ss-free') this.free(from);
     else if (m.k === 'ss-pose') {
       const R = this.remote.get(from);
-      if (R && R.me.id === m.id && Array.isArray(m.p) && m.p.length >= 7 && m.p.every(Number.isFinite)) R.hear(m.p, +m.t);
+      if (R && R.me.id === m.id && Array.isArray(m.p) && m.p.length >= 7 && m.p.every(Number.isFinite)) R.hear(m.p, +m.t, m.a);
     } else if (m.k === 'ss-aim') {
       const R = this.remote.get(from);
       if (!R) return;

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 const { SelfAimedGuns, gunKind, isIonCannon, launcherKind, nextKind, selfAimedHardpoints } = await import('../public/js/game/fighterguns.js');
 const { OrbitSelfAimedGuns, selfAimedGuns } = await import('../public/js/game/orbitguns.js');
-const { Quaternion, Vector3 } = await import('three');
+const { Group, Object3D, Quaternion, Vector3 } = await import('three');
 
 const DEG = Math.PI / 180,
   STEP = 1 / 30;
@@ -56,6 +56,17 @@ assert.equal(nextKind(kinds, null), 'Lasers');
 assert.equal(nextKind(kinds, 'Lasers'), 'Ion cannons');
 assert.equal(nextKind(kinds, 'Ion cannons'), null, 'and round to every kind again');
 
+// The turret stands on the craft's back, its barrel five units long.
+const root = new Group(),
+  bones = { Turret: new Object3D(), Muzzle: new Object3D() };
+bones.Turret.position.set(0, 0, 1);
+bones.Turret.rotation.z = -Math.PI / 2;
+bones.Turret.userData.rest = { p: bones.Turret.position.clone(), q: bones.Turret.quaternion.clone(), s: bones.Turret.scale.clone() };
+bones.Muzzle.position.set(5, 0, 0);
+root.add(bones.Turret);
+bones.Turret.add(bones.Muzzle);
+const words = tags => ({ str: name => tags[name] || '', num: (name, standard) => tags[name] ?? standard });
+turret.def = words({ Fire_Bone_A: 'Muzzle' });
 const unit = {
   x: 0,
   y: 0,
@@ -67,14 +78,15 @@ const unit = {
   mods: { weaponDelay: 1 },
   bonus: { fireRate: 1 },
   turretAim: { yaw: 0, rate: 90 * DEG, limit: Math.PI, held: false, ref: turret },
-  type: { str: () => 'Turret' },
-  model: { bone: () => ({}) },
-  localOf: () => ({ x: 0, y: 0, z: 1 })
+  type: words({ Turret_Bone_Name: 'Turret' }),
+  model: { root, bone: name => bones[name] },
+  hardpoints: [turret]
 };
 const shots = [];
 const world = {
   restricted: () => false,
   canBear: () => false,
+  boltMeets: (projectile, shooter, target) => ({ x: target.x, y: target.y, z: target.z }),
   launch: (projectile, shooter, target, part, x, y, z) => shots.push({ target, x, y, z })
 };
 const enemyAt = (x, y, extra) => ({ x, y, z: 0, dead: false, hitRadius: 5, type: { tag: 'SpaceUnit' }, ...extra });

@@ -5,6 +5,7 @@ import { spawnedType } from './groundbuildings.js';
 import { LEAVING_FLAG, takeDeparture } from './departure.js';
 import { CLOSED_FLAG, closeShip, takeHardpointState, worksIn } from './closedtargets.js';
 import { PLACED_FLAG } from './unitposes.js';
+import { takeHeldAim } from './craftturrets.js';
 import { refreshMods } from './abilities.js';
 import { takeJump } from './portalrules.js';
 import { applySideRows } from './shieldsides.js';
@@ -783,8 +784,11 @@ export class SpaceMirror {
       if (!hp) continue;
       if (!worksIn(H[o + 2]) && hp.alive) this.hardpointLost(u, hp);
       takeHardpointState(hp, H[o + 2]);
-      hp.target = H[o + 3] >= 0 ? this.byW.get(H[o + 3]) || null : null;
       if (hp.maxHealth) hp.health = H[o + 4] * hp.maxHealth;
+      // (the guns of a craft this page flies aim here)
+      if (u.isFighter && this.netOwn?.has(u)) continue;
+      hp.target = H[o + 3] >= 0 ? this.byW.get(H[o + 3]) || null : null;
+      takeHeldAim(u, hp, H[o + 2], H[o + 5], H[o + 6]);
       const pivot = hp.turretPivot;
       if (pivot) {
         pivot.yaw = H[o + 5];
@@ -928,6 +932,7 @@ export class SpaceMirror {
           g: f.g,
           b: f.b,
           missile: f.missile,
+          shownFrom: f.shownFrom || null,
           fuse: f.fuse,
           from: f.from || 0,
           age: 0,
