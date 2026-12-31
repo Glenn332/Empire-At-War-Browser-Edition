@@ -1,11 +1,11 @@
 import { db } from '../gamedata.js';
-import { loadModel } from '../model.js';
+import { loadModel, STEALTH } from '../model.js';
 
 // Decorative ships and the inspector use the undamaged hull and all of
 // the pieces normally supplied by the ship's live hardpoints.
 export function intact(model) {
   for (const [name, mesh] of model.meshByName || []) {
-    if (/BLAST|GIRDER|SHADOW|COLLISION|^SHIELD$/i.test(name)) mesh.visible = false;
+    if (/BLAST|GIRDER|SHADOW|COLLISION|^SHIELD$/i.test(name) || STEALTH.test(name)) mesh.visible = false;
   }
   return model;
 }
