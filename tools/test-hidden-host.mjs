@@ -74,5 +74,13 @@ const steps = hosted.steps;
 await wait(80);
 assert.equal(hosted.steps, steps, 'not after the battle');
 clock.stop();
+
+// a dedicated server steps its battles itself, so a second clock would run them at twice the speed
+globalThis.headlessHost = true;
+const served = { ...hosted, over: false, steps: 0 };
+assert.equal(keepHosting(served, 0.01, () => true), null, 'a server gets no clock');
+await wait(80);
+assert.equal(served.steps, 0, 'and its battle is not stepped twice');
+delete globalThis.headlessHost;
 console.log('hidden host ok');
 process.exit(0);

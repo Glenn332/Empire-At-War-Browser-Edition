@@ -26,8 +26,9 @@ function stepCopy({ mirror, spaceNet }, seconds) {
   mirror.frame(seconds);
 }
 
-// Returns what ends it.
+// Returns what ends it, or null on a dedicated server: its page is always hidden, and it steps its battles itself.
 export function keepHosting(game, seconds, isHidden = () => document.hidden) {
+  if (globalThis.headlessHost) return null;
   const clock = ticker(seconds * 1000, () => {
     if (game.over) clock.stop();
     else if (isHidden()) stepHidden(game);
