@@ -94,7 +94,7 @@ a.members[0].y = b.members[0].y = 0;
 a.members[0].x = 0;
 tick(0.5);
 assert.equal(G.foe, far, 'Fighting goes on while the leader keeps within reach of the leash');
-a.members[0].x = -f - 50;
+a.members[0].x = b.members[0].x = -f - 50;
 a.members[0].y = 0;
 tick(1);
 assert.equal(G.foe, null, 'The chase fails once the leader is Attack_Move_Response_Range from the leash');
@@ -137,8 +137,16 @@ for (const unit of world.units) if (unit.squad === far) unit.dead = true;
 const next = make(1, a.members[0].x + 100, 30);
 tick();
 assert.equal(G.foe, next, 'After a long fight the next foe in range is taken, the old leash no longer refusing it');
+const later = make(1, a.members[0].x + 90, 30);
+for (const unit of world.units) if (unit.squad === next) unit.dead = true;
+next.members = [];
+orders.length = 0;
+tick();
+assert.equal(G.foe, later, 'The next foe in range is taken in the step the last one is gone');
+assert.equal(orders.length, 0, 'and nobody is sent on with the march in between');
 console.log(
   JSON.stringify({
-    checks: 'acquire range, group attack, leash start and speed, leash failure and pop, refusal, all in range, target death, leash ends with the target, each squad asked with its own range and place, refused squads fight what is in their weapon range'
+    checks:
+      'acquire range, group attack, leash start and speed, leash failure and pop, refusal, all in range, target death, leash ends with the target, each squad asked with its own range and place, refused squads fight what is in their weapon range'
   })
 );

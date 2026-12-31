@@ -25,6 +25,7 @@ import { cachedPose, settlePose } from './posecache.js';
 import { equip, tickBase, shieldStops, ungarrison, hostOf, specialAttack, looks, canExit, addCapturable } from './landbase.js';
 import { landAbilities, useAbility, abilityBlocked, refreshMods, tickAbilities, blast, blastFactor } from './landabilities.js';
 import { tickClashes } from './landclash.js';
+import { angleBetween, turnedTowards } from './turning.js';
 import { BountyBook, bountyValue } from './bounty.js';
 import { losingSideBonus } from './losingbonus.js';
 import { simRandom } from './simrandom.js';
@@ -596,6 +597,11 @@ class LandUnit {
     this.loops = undefined;
     this.fixedHeading = undefined;
     this.scanAt = undefined;
+    // It lost its target and has not looked for the next one yet.
+    this.awaitsSearch = undefined;
+    // What it turns to for an ability, and whether an ability or a duel turns it itself for now.
+    this.turnsTo = undefined;
+    this.steered = undefined;
     this.antiAir = undefined;
     this.cone = undefined;
     this.unpowered = undefined;
@@ -920,6 +926,7 @@ export class LandSquad {
     this.scriptSelectable = undefined;
     this.selectable = undefined;
     this.advance = undefined;
+    this.sentTo = null;
     this.spot = undefined;
     this.aimAt = undefined;
     this.spread = undefined;
@@ -3962,6 +3969,12 @@ export class LandWorld {
     return G;
   }
 
+  // Sends squads that have just been ordered to attack on the way: those with a foe in reach begin with it at once instead
+  // of turning away first.
+  startMarch(squads) {
+    this.groupMarch(this.marchTogether(squads));
+  }
+
   marchGroup(q) {
     return q.march.g || this.marchTogether([q]);
   }
@@ -4051,15 +4064,12 @@ export class LandWorld {
     return true;
   }
 
+  // Ends the group's fight. Gives back the squads that were in it.
   marchPop(G, live) {
     G.foe = null;
-    for (const q of live)
-      if (q.foe || q.members.some(u => u.target)) {
-        q.foe = null;
-        q.spot = null;
-        for (const u of q.members) u.target = null;
-        this.order(q, q.march.x, q.march.y);
-      }
+    const free = live.filter(q => q.foe || q.members.some(u => u.target));
+    for (const q of free) this.releaseOwnFight(q);
+    return free;
   }
 
   chaseOver(G, live) {
@@ -4106,31 +4116,37 @@ export class LandWorld {
     squad.foe = null;
     squad.spot = null;
     for (const u of squad.members) u.target = null;
-    this.order(squad, squad.march.x, squad.march.y);
   }
 
+  // Squads whose fight is over look for the next foe first and only go on with the march when there is none, so they do
+  // not turn away for a moment and back.
   groupMarch(G) {
     if (G.at === this.time) return;
     G.at = this.time;
     const live = this.marchSquads(G);
     if (!live.length) return;
+    let free = [];
     if (G.foe) {
       // the target's death also ends the leash, so the next foe on the way is taken wherever the leash had got to
       if (!G.foe.members.length) {
         G.leash = null;
-        this.marchPop(G, live);
-      } else if (!live.some(q => q.foe === G.foe)) this.marchPop(G, live);
-      else if (this.time >= G.checkAt) {
+        free = this.marchPop(G, live);
+      } else if (!live.some(q => q.foe === G.foe)) free = this.marchPop(G, live);
+      else {
+        if (this.time < G.checkAt) return;
         G.checkAt = this.time + 1;
-        if (this.chaseOver(G, live) && !this.allInRange(live, G.foe)) this.marchPop(G, live);
+        if (!this.chaseOver(G, live) || this.allInRange(live, G.foe)) return;
+        free = this.marchPop(G, live);
       }
-      return;
     }
     for (const q of live) {
-      if (q.foe) {
-        if (!q.foe.members.length || !this.squadInReach(q, q.foe)) this.releaseOwnFight(q);
-        else if (this.marchTake(G, live, q.foe, q)) return;
+      if (q.foe && q.foe.members.length && this.squadInReach(q, q.foe)) {
+        if (this.marchTake(G, live, q.foe, q)) return;
         continue;
+      }
+      if (q.foe) {
+        this.releaseOwnFight(q);
+        free.push(q);
       }
       const f = this.marchNum(q, 'Attack_Move_Response_Range');
       if (f < 0) continue;
@@ -4141,6 +4157,7 @@ export class LandWorld {
       const near = this.nearestFoe(u, this.units, q.maxRange);
       if (near && near !== e) this.fightInReach(q, near.squad);
     }
+    for (const q of free) if (!q.foe) this.order(q, q.march.x, q.march.y);
   }
 
   stop(squad) {
@@ -5510,6 +5527,7 @@ export class LandWorld {
     squad.formSpeed = null;
     for (const u of squad.members) {
       u.target = null;
+      u.awaitsSearch = !u.back;
     }
     const box = this.teamOf(squad);
     if (box && !squad.ext && box.path.length) {
@@ -5570,6 +5588,19 @@ export class LandWorld {
     this.attack(q, from.squad);
   }
 
+  // Whether the squad is on its way to that place already, or near enough to it for the distance, and walks round
+  // something at the moment. Sent there again it would turn back to the straight way until it is led round once more.
+  goesRound(squad, foe, x, y) {
+    const sent = squad.sentTo,
+      moved = Math.max(40, Math.hypot(squad.x - x, squad.y - y) / 4);
+    squad.sentTo = { foe, x, y };
+    if (!sent || sent.foe !== foe || (sent.x - x) ** 2 + (sent.y - y) ** 2 > moved * moved) return false;
+    const walkers = squad.box && !squad.ext ? [squad.box] : squad.members;
+    if (!walkers.some(walker => walker.path.some(point => point.round))) return false;
+    squad.sentTo = sent;
+    return true;
+  }
+
   advance(squad) {
     const foe = squad.foe,
       m = squad.members;
@@ -5594,8 +5625,11 @@ export class LandWorld {
         dy = to.y - box.y,
         far = Math.hypot(dx, dy) || 1;
       if (far <= R + edge) return;
+      const x = to.x - (dx / far) * (R + edge * 0.5),
+        y = to.y - (dy / far) * (R + edge * 0.5);
+      if (this.goesRound(squad, foe, x, y)) return;
       squad.aimAt = { x: to.x, y: to.y, r: R + edge };
-      this.order(squad, to.x - (dx / far) * (R + edge * 0.5), to.y - (dy / far) * (R + edge * 0.5), Math.atan2(dy, dx));
+      this.order(squad, x, y, Math.atan2(dy, dx));
       squad.aimAt = null;
       return;
     }
@@ -5617,7 +5651,7 @@ export class LandWorld {
         if (Math.hypot(gx - a.x, gy - a.y) < 4) return;
       }
     }
-    this.order(squad, gx, gy);
+    if (!this.goesRound(squad, foe, gx, gy)) this.order(squad, gx, gy);
   }
 
   foesNear(x, y, reach) {
@@ -6866,13 +6900,15 @@ export class LandWorld {
     da = Math.atan2(Math.sin(da), Math.cos(da));
     const step = u.turn * dt,
       near = (v, to, by) => v + Math.max(-by, Math.min(by, to - v));
-    u.heading += Math.max(-step, Math.min(step, da));
+    if (!u.steered) u.heading += Math.max(-step, Math.min(step, da));
     A.roll = near(A.roll, Math.max(-1, Math.min(1, da / 0.5)) * A.bank, A.rollRate * dt);
     A.v = near(A.v, wantV, A.push * dt);
     const go = A.v * (u.mod ? u.mod.speed : 1) * this.combatFactor(u, MOD.SPEED) * this.wxOf(u).speed * (u.gravity ?? 1) * dt,
       was = A.alt;
-    u.x += Math.cos(u.heading) * go;
-    u.y += Math.sin(u.heading) * go;
+    if (!u.steered) {
+      u.x += Math.cos(u.heading) * go;
+      u.y += Math.sin(u.heading) * go;
+    }
     A.alt = near(A.alt, wantAlt, A.climb * dt);
     let rise = A.alt - was;
     if (u.steady) {
@@ -7487,7 +7523,9 @@ export class LandWorld {
           ? u.target
           : null;
       if (t && !foe) t = this.rethink(u, t, reach);
+      if (!t && u.target) u.awaitsSearch = true;
       if (!t && this.time >= (u.scanAt || 0)) {
+        u.awaitsSearch = false;
         u.scanAt = this.time + 0.2 + simRandom() * 0.15;
         if (foe) t = this.nearestFoe(u, foe.members, reach);
         if (!t && (!u.path.length || u.turret || foe)) t = this.nearestFoe(u, this.units, reach);
@@ -7496,20 +7534,25 @@ export class LandWorld {
     if (t && u.minRange > 0 && Math.hypot(t.x - u.x, t.y - u.y) < u.minRange) t = null;
     u.target = t;
     if (!t) {
-      const near = foe && !u.path.length ? foe.members.find(m => !m.dead) : null;
+      // A soldier who has lost his target stays as he is until he has looked for the next one, instead of turning back to
+      // his place for a moment. With nobody in reach teamWalk() turns him.
+      const inTeam = !!team && !!u.slot,
+        waits = !D && !!u.awaitsSearch;
+      if (inTeam && waits) return true;
+      const near = foe && !u.path.length && !inTeam ? foe.members.find(m => !m.dead) : null;
       if (near) {
         let rel = Math.atan2(near.y - u.y, near.x - u.x) - u.heading;
         rel = Math.atan2(Math.sin(rel), Math.cos(rel));
         if (u.turret && Math.abs(rel) <= u.turret.extent) {
           u.turret.wantPitch = 0;
           this.aimTurret(u, rel, dt);
-        } else if (!u.rooted && !u.setup && u.speed > 0) {
+        } else if (!u.rooted && !u.steered && !u.setup && u.speed > 0) {
           const step = (u.stopTurn || u.turn) * dt;
           u.heading += Math.abs(rel) <= step ? rel : Math.sign(rel) * step;
         }
         return false;
       }
-      if (u.turret) {
+      if (u.turret && !waits) {
         u.turret.wantPitch = u.setup ? u.turret.restUp || 0 : 0;
         this.aimTurret(u, 0, dt);
       }
@@ -7528,7 +7571,7 @@ export class LandWorld {
       }
       u.turret.wantPitch = Math.max(-u.turret.lift, Math.min(u.turret.lift, rise));
       aimed = this.aimTurret(u, Math.max(-u.turret.extent, Math.min(u.turret.extent, rel)), dt) && inArc;
-      if (!inArc && !u.path.length) {
+      if (!inArc && !u.path.length && !u.steered) {
         const step = u.turn * dt;
         u.heading += Math.abs(rel) <= step ? rel : Math.sign(rel) * step;
       }
@@ -7540,7 +7583,7 @@ export class LandWorld {
       u.path = [];
       let da = want - u.heading;
       da = Math.atan2(Math.sin(da), Math.cos(da));
-      const step = u.turn * dt;
+      const step = u.steered ? 0 : u.turn * dt;
       u.heading += Math.abs(da) <= step ? da : Math.sign(da) * step;
       const cone = (u.cone ??= (u.type.num('Turret_Rotate_Extent_Degrees', 360) || 360) * DEG);
       const stance = animSet(u.type, this.map);
@@ -7830,6 +7873,24 @@ export class LandWorld {
       const step = u.turn * dt;
       u.heading += Math.abs(rel) <= step ? rel : Math.sign(rel) * step;
     }
+  }
+
+  // Turns a standing unit to what it uses an ability on. False once it faces it or goes somewhere.
+  turnForAbility(u, dt) {
+    const { x, y } = u.turnsTo,
+      wanted = Math.atan2(y - u.y, x - u.x);
+    if (u.path.length || (u.squad.box && !u.squad.ext && u.squad.box.path.length) || Math.abs(angleBetween(u.heading, wanted)) < 1e-3) {
+      u.turnsTo = null;
+      return false;
+    }
+    u.heading = turnedTowards(u.heading, wanted, u, dt);
+    if (u.weapon) u.weapon.cooldown -= dt;
+    u.v = u.mv = 0;
+    u.z = u.scriptZ ?? heightAt(this.terrain, u.x, u.y) + u.lift + u.hoverZ;
+    u.holder.position.set(u.x, u.y, u.z);
+    u.holder.rotation.z = u.heading + Math.PI / 2;
+    this.show(u, dt);
+    return true;
   }
 
   ropeStep(u, dt) {
@@ -8176,6 +8237,9 @@ export class LandWorld {
       stall: 0,
       jig: T.num('MaxJiggleDistance', 0),
       started: null,
+      // whether the squad still turns on the spot before it sets off, and the direction of the next point of its way
+      pivots: false,
+      course: 0,
       hl: 0,
       hs: 0,
       // the facing a squad that has arrived still turns to
@@ -8383,6 +8447,7 @@ export class LandWorld {
         box.y = sy / live;
         box.lay = null;
         box.turnTo = null;
+        box.pivots = false;
       }
       if (box.lay === null || box.n !== live || box.k !== (q.spread || 1) || Math.cos(box.heading - box.lay) <= 0.99)
         this.layout(q, box, box.heading);
@@ -8390,12 +8455,14 @@ export class LandWorld {
       const p = box.path[0];
       if (!p) {
         box.speed = 0;
+        box.pivots = false;
         this.turnStandingTeam(box, dt);
         continue;
       }
       box.turnTo = null;
       if (box.started !== box.path) {
         box.started = box.path;
+        box.pivots = !(box.speed > 0);
         const most = db.constants.num('Max_Move_Frame_Delay', 6);
         for (const u of q.members)
           if (!u.dead && !u.inside && !(u.v > 0)) u.startAt = this.time + Math.floor(simRandom() * (most + 1)) / LOGIC_FPS;
@@ -8423,7 +8490,8 @@ export class LandWorld {
       const dx = p.x - box.x,
         dy = p.y - box.y,
         d = Math.hypot(dx, dy);
-      let da = Math.atan2(dy, dx) - box.heading;
+      box.course = Math.atan2(dy, dx);
+      let da = box.course - box.heading;
       da = Math.atan2(Math.sin(da), Math.cos(da));
       const off = Math.abs(da),
         aligned = d <= 1 || off <= box.turn * dt;
@@ -8447,6 +8515,7 @@ export class LandWorld {
       const frac = full > 0 ? cap / full : 0;
       if (!aligned && (frac <= box.minFrac || (!(box.speed > 0) && (off > box.close || frac < 0.05)))) cap = 0;
       box.speed = Math.max(0, box.speed + Math.max(-box.decel * dt, Math.min(box.accel * dt, cap - box.speed)));
+      if (aligned || box.speed > 0) box.pivots = false;
       const go = Math.min(d, box.speed * dt);
       if (d > 0 && go > 0) {
         const hx = aligned ? dx / d : Math.cos(box.heading),
@@ -8537,7 +8606,14 @@ export class LandWorld {
     let wantH,
       wantV,
       v = u.v || 0;
-    if (box.path.length) {
+    if (box.pivots && Math.abs(angleBetween(u.heading, box.course)) < Math.abs(angleBetween(box.heading, box.course))) {
+      // The squad still turns on the spot before it sets off. A soldier who faces its way already, from a fight, waits for
+      // it instead of following his place round.
+      wantH = box.course;
+      wantV = 0;
+      u.back = false;
+      u.wallAt = null;
+    } else if (box.path.length) {
       const ex = dx * c + dy * s,
         ey = -dx * s + dy * c,
         ts = Math.min(box.speed, own);
@@ -8564,8 +8640,9 @@ export class LandWorld {
         u.v = u.mv = 0;
         u.detour = null;
         if (u.path.length && u.path[0] === pt) u.path = [];
-        if (!u.target) {
-          let da = box.heading - u.heading;
+        if (!u.target && !u.steered) {
+          const foe = u.weapon && u.squad.foe?.members.find(m => !m.dead);
+          let da = (foe ? Math.atan2(foe.y - u.y, foe.x - u.x) : box.heading) - u.heading;
           da = Math.atan2(Math.sin(da), Math.cos(da));
           const step = u.turn * dt;
           u.heading += Math.abs(da) <= step ? da : Math.sign(da) * step;
@@ -10206,6 +10283,7 @@ export class LandWorld {
         u.x = f.x0 + (f.x1 - f.x0) * k;
         u.y = f.y0 + (f.y1 - f.y0) * k;
         u.z = heightAt(this.terrain, u.x, u.y) + Math.sin(Math.PI * k) * 45;
+        if (f.x1 !== f.x0 || f.y1 !== f.y0) u.heading = turnedTowards(u.heading, Math.atan2(f.y1 - f.y0, f.x1 - f.x0), u, dt);
         u.holder.position.set(u.x, u.y, u.z);
         u.holder.rotation.z = u.heading + Math.PI / 2;
         if (k >= 1) u.flight = null;
@@ -10241,6 +10319,7 @@ export class LandWorld {
         continue;
       }
       if (u.rooted || u.suspended) u.path = [];
+      if (u.turnsTo && this.turnForAbility(u, dt)) continue;
       if (u.guns && u.side >= 0 && !(u.cloaked && !u.squad.foe)) this.fireGuns(u, dt);
       if (u.turret && !u.weapon && u.guns) this.aimHead(u, dt);
       const fx0 = u.x,
