@@ -6,6 +6,7 @@ import { abilityLocked } from './blackmarket.js';
 import { powerSwitchedOff } from './battlepowers.js';
 import { swapped } from './weaponswap.js';
 import { MOD } from './combatmods.js';
+import { turnedTowards } from './turning.js';
 import { abilityText } from './abilitytext.js';
 
 const yes = s => /^(yes|true)$/i.test(String(s || '').trim());
@@ -63,6 +64,8 @@ const SELF = new Set([
   'SWAP_WEAPONS'
 ]);
 export const PICKS_UNIT = new Set(['PLACE_REMOTE_BOMB']);
+// abilities that turn their user themselves
+const STEERS = new Set(['FLAME_THROWER', 'BERSERKER', 'CABLE_ATTACK']);
 const TOGGLE = new Set(['SPREAD_OUT', 'DEPLOY', 'HUNT', 'ROCKET_ATTACK', 'SWAP_WEAPONS']);
 export const FORCE = new Set([
   'FORCE_TELEKINESIS',
@@ -489,6 +492,7 @@ export function useAbility(world, q, kind, tgt = null) {
   st.left = def.duration;
   sound(world, def.sfxOn, c);
   start(world, q, st, c, tgt);
+  if (tgt?.unit && !c.flies && !STEERS.has(kind)) c.turnsTo = tgt.unit;
   refreshMods(world, q);
   if (def.duration <= 0) finish(world, q, st);
   return null;
@@ -641,6 +645,8 @@ export function refreshMods(world, q) {
     : 1;
   if (wide !== (q.spread || 1) && q.members.length) {
     q.spread = wide;
+    // A squad on foot takes up its new places where it stands (tickTeams).
+    if (q.box && !q.ext) return;
     const m = q.members,
       cx = m.reduce((a, u) => a + u.x, 0) / m.length,
       cy = m.reduce((a, u) => a + u.y, 0) / m.length;
@@ -662,13 +668,14 @@ function burnFlameThrower(world, q, st, c, target, applies, sn, sv) {
   let elapsed = 0,
     posed = false;
   const burning = () => st.active && q.busy && !c.dead;
-  c.rooted = true;
+  c.rooted = c.steered = true;
   c.path = [];
   c.target = null;
   q.busy = true;
   world.onProxyFx?.(c, sv('Flame_Emitter_Model_Name'), burning);
   effect(world, dt => {
     if (!burning()) {
+      c.steered = false;
       if (st.active) finish(world, q, st);
       return true;
     }
@@ -680,7 +687,7 @@ function burnFlameThrower(world, q, st, c, target, applies, sn, sv) {
       aim.x = target.x;
       aim.y = target.y;
     }
-    c.heading = Math.atan2(aim.y - c.y, aim.x - c.x);
+    c.heading = turnedTowards(c.heading, Math.atan2(aim.y - c.y, aim.x - c.x), c, dt);
     const length = Math.max(1, dist(c, aim)),
       middleX = (c.x + aim.x) / 2,
       middleY = (c.y + aim.y) / 2,
@@ -709,10 +716,6 @@ function start(world, q, st, c, tgt) {
   const t = tgt && tgt.unit;
   const foe = u => !world.ally(u.side, side) && !u.cloaked;
   const applies = u => foe(u) && fits(u, def.cats, def.types, def.excluded);
-  const face = at => {
-    c.heading = Math.atan2(at.y - c.y, at.x - c.x);
-  };
-  if (t) face(t);
   switch (kind) {
     case 'STIM_PACK': {
       const cut = ab.num('Damage_Percent_When_Activated', 0);
@@ -868,7 +871,6 @@ function start(world, q, st, c, tgt) {
         u.path = [];
         u.target = null;
         u.flight = { x0: u.x, y0: u.y, x1: p.x, y1: p.y, t: 0, T: Math.max(0.6, Math.hypot(p.x - u.x, p.y - u.y) / (u.speed * 3)) };
-        u.heading = Math.atan2(p.y - u.y, p.x - u.x);
       }
       break;
     }
@@ -876,23 +878,31 @@ function start(world, q, st, c, tgt) {
     case 'CABLE_ATTACK': {
       const wind = (sn('Drop_Phase_Duration', 110) + sn('Pull_Phase_Duration', 140)) / FPS,
         held = sn('Paralyze_Phase_Duration', 300) / FPS;
-      let left = wind;
+      let left = wind,
+        angle = Math.atan2(c.y - t.y, c.x - t.x),
+        away = dist(c, t);
       world.stop(q);
       q.busy = true;
+      c.steered = true;
       effect(world, dt => {
         if (t.dead || c.dead || !q.busy) {
-          q.busy = false;
+          q.busy = c.steered = false;
           return true;
         }
         stun(world, t, 0.5);
         beam(world, c, t, dt * 2, 0xd8d8d8);
-        const a = world.time * 2.2;
-        c.x = t.x + Math.cos(a) * 45;
-        c.y = t.y + Math.sin(a) * 45;
-        c.heading = a + Math.PI / 2;
+        // it closes in from where it is and then flies round its target
+        const step = c.speed * dt;
+        angle += 2.2 * dt;
+        away += Math.max(-step, Math.min(step, 45 - away));
+        const x = t.x + Math.cos(angle) * away,
+          y = t.y + Math.sin(angle) * away;
+        c.heading = turnedTowards(c.heading, Math.atan2(y - c.y, x - c.x), c, dt);
+        c.x = x;
+        c.y = y;
         c.path = [];
         if ((left -= dt) > 0) return false;
-        q.busy = false;
+        q.busy = c.steered = false;
         stun(world, t, held);
         after(world, held * 0.25, () => {
           if (!t.dead) {
@@ -1213,8 +1223,12 @@ function start(world, q, st, c, tgt) {
       let left = def.duration,
         goal = t;
       c.path = [];
+      c.steered = true;
       effect(world, dt => {
-        if (c.dead || (left -= dt) <= 0) return true;
+        if (c.dead || (left -= dt) <= 0) {
+          c.steered = false;
+          return true;
+        }
         if (!goal || goal.dead) goal = near(world, c.x, c.y, def.range || 120, applies).sort((a, b) => dist(a, c) - dist(b, c))[0] || null;
         if (goal) {
           const d = dist(goal, c),
@@ -1222,7 +1236,7 @@ function start(world, q, st, c, tgt) {
             a = Math.atan2(goal.y - c.y, goal.x - c.x),
             nx = c.x + Math.cos(a) * go,
             ny = c.y + Math.sin(a) * go;
-          c.heading = a;
+          c.heading = turnedTowards(c.heading, a, c, dt);
           c.path = [];
           if (world.isOpen(nx, ny)) {
             c.x = nx;

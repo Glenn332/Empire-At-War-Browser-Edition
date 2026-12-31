@@ -615,8 +615,12 @@ export class LandScripts {
         const l = squads(us);
         if (attack && l.length > 1) {
           for (const [q, p] of w.places(l, x, y)) march(w, q, p.x, p.y, true);
-          w.marchTogether(l);
-        } else for (const q of l) march(w, q, x, y, !!attack);
+          w.startMarch(l);
+        } else
+          for (const q of l) {
+            march(w, q, x, y, !!attack);
+            if (attack) w.startMarch([q]);
+          }
       },
       attack: (us, t) => {
         // A target a script has just spawned is still loading; the original has it whole at once, so the attack

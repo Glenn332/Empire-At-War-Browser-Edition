@@ -2,6 +2,7 @@ import { db } from '../gamedata.js';
 import { fetchText } from '../vfs.js';
 import { parseXML } from '../xml.js';
 import { simRandom } from './simrandom.js';
+import { turnedTowards } from './turning.js';
 
 let defs = null;
 
@@ -98,13 +99,16 @@ function duel(world, d, a, b) {
     u.path = [];
     u.target = null;
   };
-  const face = () => {
-    a.heading = Math.atan2(b.y - a.y, b.x - a.x);
-    b.heading = Math.atan2(a.y - b.y, a.x - b.x);
+  // They face each other all the time, also when one steps back to make room.
+  a.steered = b.steered = true;
+  const face = dt => {
+    a.heading = turnedTowards(a.heading, Math.atan2(b.y - a.y, b.x - a.x), a, dt);
+    b.heading = turnedTowards(b.heading, Math.atan2(a.y - b.y, a.x - b.x), b, dt);
   };
   const end = () => {
     for (const u of [a, b]) {
       u.clash = null;
+      u.steered = false;
       u.squad.busy = false;
       if (!u.dead) {
         u.path = [];
@@ -144,19 +148,18 @@ function duel(world, d, a, b) {
           continue;
         }
         there = false;
-        u.heading = Math.atan2(dy, dx);
         u.x += (dx / dist) * step;
         u.y += (dy / dist) * step;
         world.setAnim(u, 'move');
       }
+      face(dt);
       if (there) {
-        face();
         C.state = 'duel';
         until = 0;
       }
       return false;
     }
-    face();
+    face(dt);
     if (loser && world.time >= hurtAt) {
       const base = (loser === a ? C.healthA : C.healthB) * d.part + d.amount;
       world.hurt(loser, Math.round(base * by.mult), loser === a ? b : a);

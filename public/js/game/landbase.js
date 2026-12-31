@@ -5,6 +5,7 @@ import { loadModel } from '../model.js';
 import { isUpgrade, landUnit, landHealth, landModelName } from './land.js';
 import { FORCE, blast } from './landabilities.js';
 import { simRandom } from './simrandom.js';
+import { angleBetween, turnedTowards } from './turning.js';
 import { categoryOf } from './projflight.js';
 import { AnimState } from '../ala.js';
 
@@ -195,7 +196,6 @@ function eat(world, u, t, S) {
     killAt = a.num('Target_Destruction_Frame', 0),
     kind = a.val('Damage_Type').trim() || 'Damage_Normal',
     bone = u.inst && u.inst.bone ? u.inst.bone(a.val('Owner_Attachment_Bone').trim()) : null;
-  if (!u.turret) u.heading = Math.atan2(v.y - u.y, v.x - u.x);
   const t0 = world.time,
     anim = world.cast(u, a.val('Attack_Animation').trim().toUpperCase() || 'ATTACK', 0, false, rate, Math.max(0, a.num('Attack_Animation_Subindex', 0)))
       ? u.anim
@@ -203,7 +203,8 @@ function eat(world, u, t, S) {
     end = anim ? u.cast : t0,
     fps = anim ? anim.anim.fps : LOGIC;
   u.special = { kind: 'eat', lock: true };
-  world.effects.push(() => {
+  world.effects.push(dt => {
+    if (!u.turret && !held && !u.dead) u.heading = turnedTowards(u.heading, Math.atan2(v.y - u.y, v.x - u.x), u, dt);
     const live = !u.dead && !!anim && u.anim === anim && world.time < end,
       frame = (world.time - t0) * fps * rate;
     if (live && !held && frame >= grabAt && !v.dead) {
@@ -252,11 +253,8 @@ function eat(world, u, t, S) {
   return true;
 }
 const turnBy = (u, want, dt) => {
-  let da = want - u.heading;
-  da = Math.atan2(Math.sin(da), Math.cos(da));
-  const step = (u.stopTurn || u.turn || 3) * dt;
-  u.heading += Math.abs(da) <= step ? da : Math.sign(da) * step;
-  return Math.abs(da) - Math.min(Math.abs(da), step);
+  u.heading = turnedTowards(u.heading, want, u, dt);
+  return Math.abs(angleBetween(u.heading, want));
 };
 
 function demolish(world, u, t, S, d) {
@@ -383,7 +381,7 @@ function tickQuakes(world, step) {
     const q = u.quake,
       every = Math.max(0.05, S.a.num('Damage_Interval_In_Secs', 0.4)),
       fx = S.a.val('Target_Particle_Effect').trim();
-    u.heading = Math.atan2(t.y - u.y, t.x - u.x);
+    u.turnsTo = t;
     if (!q.phase) {
       u.cast = 0;
       if (world.cast(u, 'FB_ATTACK')) q.phase = 'in';

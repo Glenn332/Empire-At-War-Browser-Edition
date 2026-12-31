@@ -81,7 +81,7 @@ export function executeLand(game, side, cmd) {
           else if (mode === 'guard') q.post = { x: p.x, y: p.y };
         }
       }
-      if (mode === 'attackmove' && !attack) w.marchTogether(sel);
+      if (mode === 'attackmove' && !attack) w.startMarch(sel);
       return why ? { why, soft: true, at } : { at };
     }
     case 'formmove': {
@@ -99,7 +99,7 @@ export function executeLand(game, side, cmd) {
         if (mode === 'attackmove') q.march = { x: num(x), y: num(y) };
         went.push(q);
       }
-      if (mode === 'attackmove') w.marchTogether(went);
+      if (mode === 'attackmove') w.startMarch(went);
       return {};
     }
     case 'stop':
