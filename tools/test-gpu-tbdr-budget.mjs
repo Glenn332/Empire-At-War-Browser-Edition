@@ -463,7 +463,7 @@ function makeRenderer(w = 1920, h = 1080) {
   const { r, created } = makeRenderer(1000, 600);
   const cam = new THREE.PerspectiveCamera(45, 1000 / 600, 1, 1000);
   const spriteMat = new THREE.ShaderMaterial({
-    uniforms: { map: { value: null } },
+    uniforms: { map: { value: null }, cloudRange: lighting.cloudRange },
     vertexShader:
       'attribute vec4 center; attribute vec4 tint; varying vec2 vUv; varying vec4 vTint; void main() { vUv = position.xy * 0.5 + 0.5; vTint = tint; }',
     fragmentShader: 'uniform sampler2D map; varying vec2 vUv; varying vec4 vTint; void main() { gl_FragColor = vec4(1.0); }',
