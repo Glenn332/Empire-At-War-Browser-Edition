@@ -25,10 +25,18 @@ function speedChange(start, end, acceleration, deceleration, alignment) {
   if (Math.abs(wrap(end.h - start.h)) < 1e-4) {
     return { ...point, x: start.x + (end.x - start.x) * fraction, y: start.y + (end.y - start.y) * fraction, h: start.h };
   }
-  // In a bend the point lies on the bend, so that both parts turn as sharply as the whole.
+  // In a bend the point lies on the bend, so that both parts turn as sharply as the whole. The bend is longer than the
+  // straight way: each part takes its share of that. Left to a short change of speed alone, the ship all but stopped in it.
+  // A bend planned at the lower speed is too sharp for the higher one: the ship slows down before it, not after.
+  const duration = end.t - start.t;
+  const isSlowBend = !speedingUp && end.speed > minimumSpeed && distance < duration * (start.speed + end.speed) / 2;
+  const part = speedingUp || isSlowBend ? changing / distance : fraction;
+  const speed = isSlowBend ? end.speed : point.speed;
+  const change = changing / ((start.speed + end.speed) / 2), held = (distance - changing) / speed;
+  const t = start.t + duration * (speedingUp || isSlowBend ? change : held) / (change + held);
   const on = bendCurve({ ...start, pace: { distance } }, end, 0);
-  return { ...point, x: start.x + along(on.startX, on.quadraticX, on.cubicX, fraction), y: start.y + along(on.startY, on.quadraticY, on.cubicY, fraction),
-    h: Math.atan2(slope(on.startY, on.quadraticY, on.cubicY, fraction), slope(on.startX, on.quadraticX, on.cubicX, fraction)) };
+  return { speed, t, x: start.x + along(on.startX, on.quadraticX, on.cubicX, part), y: start.y + along(on.startY, on.quadraticY, on.cubicY, part),
+    h: Math.atan2(slope(on.startY, on.quadraticY, on.cubicY, part), slope(on.startX, on.quadraticX, on.cubicX, part)) };
 }
 
 // Whether a leg that changes its speed all along a bend begins or ends it faster than the ship can turn.
@@ -83,25 +91,27 @@ function alongLeg(pace, time) {
   if (left < slowing) {
     speed = endSpeed + ((topSpeed - endSpeed) * left) / slowing;
     covered = distance - (left * (endSpeed + speed)) / 2;
-  } else if (time < gaining) {
+  } else if (gaining > 0 && time < gaining) {
     speed = startSpeed + ((topSpeed - startSpeed) * time) / gaining;
     covered = (time * (startSpeed + speed)) / 2;
   } else {
     speed = topSpeed;
-    covered = (gaining * (startSpeed + topSpeed)) / 2 + (time - gaining) * topSpeed;
+    covered = (gaining * (startSpeed + topSpeed)) / 2 + Math.max(0, time - gaining) * topSpeed;
   }
   return { fraction: distance > 0 ? Math.min(1, Math.max(0, covered / distance)) : 1, speed };
 }
 
 // Works out again when a ship reaches each point if it begins its route at another speed than planned, or if the legs up to
 // the changed one are no longer the planned ones. From the first leg flown as planned on, only the times shift. No leg is
-// flown faster than planned: bends to a facing are tight and slow. enteredAt is the planned speed at the start.
+// flown faster than planned: bends to a facing are tight and slow. enteredAt is the planned speed at the start. Null when
+// the ship cannot slow down in time for a bend.
 function retimed(points, changed, start, enteredAt, now, unit, idleSpeed) {
   const deceleration = unit.deceleration || unit.accel * 1.5;
   const result = [];
   let previous = start, time = now, asPlanned = false;
   for (let i = 0; i < points.length; i++) {
     const point = { ...points[i] };
+    if (!asPlanned && !point.turn && previous.speed > Math.max(points[i - 1]?.speed ?? enteredAt, i ? 0 : start.speed) + minimumSpeed && !canFly(previous, point, previous.speed, unit.turnRate)) return null;
     if (asPlanned) time += points[i].t - points[i - 1].t;
     else if (point.turn) {
       time += Math.abs(wrap(point.h - previous.h)) / unit.turnRate;
@@ -143,7 +153,8 @@ export function joinCourse(points, planned, enteredAt, unit, now, idleSpeed, any
         point = { ...point, h: direction + wrap(direction - from.h) };
       }
       const speed = Math.max(points[i - 1]?.speed ?? enteredAt, point.speed, i ? 0 : unit.speed);
-      if (canFly(from, point, speed, unit.turnRate)) return retimed([...moved, point, ...points.slice(i + 1)], i, start, enteredAt, now, unit, idleSpeed);
+      const course = canFly(from, point, speed, unit.turnRate) && retimed([...moved, point, ...points.slice(i + 1)], i, start, enteredAt, now, unit, idleSpeed);
+      if (course) return course;
       const cos = Math.cos(turned), sin = Math.sin(turned), x = planPoint.x - plannedFrom.x, y = planPoint.y - plannedFrom.y;
       from = { ...planPoint, x: from.x + x * cos - y * sin, y: from.y + x * sin + y * cos, h: planPoint.h + turned };
     }
@@ -172,6 +183,8 @@ export function resumeCourse(route, unit, now, idleSpeed) {
 function canFly(from, to, speed, turnRate) {
   const direction = Math.atan2(to.y - from.y, to.x - from.x);
   const leaving = wrap(direction - from.h), arriving = wrap(to.h - direction);
+  // A point behind the ship, or one it would have to come back to.
+  if (Math.max(Math.abs(leaving), Math.abs(arriving)) > Math.PI / 2) return false;
   const sharpest = Math.max(Math.abs(4 * leaving - 2 * arriving), Math.abs(4 * arriving - 2 * leaving));
   return sharpest * speed <= turnRate * 1.1 * Math.hypot(to.x - from.x, to.y - from.y);
 }
@@ -283,6 +296,24 @@ export function playFlight(flight, now, unit) {
   unit.heading = end.heading;
   unit.speed = frame === flight.finish ? end.speed : 0;
   return false;
+}
+
+// Keeps the pose a ship has on its course after this frame.
+export function noteCourse(flight, now, unit) {
+  const last = (flight.last ||= { frame: 0, x: 0, y: 0, heading: 0 });
+  last.frame = Math.round(now * framesPerSecond) - flight.start;
+  last.x = unit.x;
+  last.y = unit.y;
+  last.heading = unit.heading;
+}
+
+// The last pose on its course of a ship that something else (a jump, a pilot, a script) held or moved since, or null when it
+// is still on it.
+export function leftCourseAt(flight, now, unit) {
+  const last = flight?.last;
+  if (!last) return null;
+  const isOnTime = Math.round(now * framesPerSecond) - flight.start <= last.frame + 1;
+  return isOnTime && unit.x === last.x && unit.y === last.y && unit.heading === last.heading ? null : last;
 }
 
 // Where the ship will be when a route that begins some frames from now takes over: the pose of the frame before.

@@ -166,6 +166,7 @@ planner.answer({ id: unit.id, rid: 7, pts: [
   { x: 300, y: 0, t: turnTime + 12, h: 0, speed: 80 },
   { x: 800, y: 0, t: turnTime + 18.25, h: 0, speed: 80 }
 ] });
+assert.equal(planner.untilNext(unit, world.time), false, 'it takes the route up as it flies on');
 const turning = startFlight(unit, unit.route, world.time, planner.K);
 assert.equal(turning.keys[1].x, unit.x, 'a late reply turns at the live position');
 assert.equal(turning.keys[1].t, turnTime, 'keep the whole turn');
@@ -235,5 +236,6 @@ for (let frame = 1; frame <= 20; frame++) {
 }
 assert.equal(planner.batch.length, 1, 'a moving target cannot starve the first route request');
 planner.answer({ id: unit.id, rid: request.rid, pts: [{ x: 900, y: 0, speed: 80, h: 0, t: world.time + 18 }] });
+planner.untilNext(unit, world.time + 1);
 assert.equal(unit.route.gx, 900);
 console.log('Space avoidance passed');

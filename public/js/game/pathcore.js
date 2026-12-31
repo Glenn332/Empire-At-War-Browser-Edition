@@ -90,6 +90,29 @@ export function arrivalTangent(px, py, h, gx, gy, face, rs, left, out) {
   return out;
 }
 
+// The speed at which a ship can turn onto a place that is near and stop there: its full speed, or less when the place lies
+// inside its turning circles, or when there is no room to stop, for a facing with three turning radii more.
+export function fittedSpeed(unit, goalX, goalY, faced, fullSpeed) {
+  const turnRate = Math.max(0.05, unit.turnRate || 0.5), acceleration = Math.max(1, unit.accel || 20);
+  const distance = len(goalX - unit.x, goalY - unit.y), circles = faced ? 3 : 1;
+  const cos = Math.cos(unit.heading), sin = Math.sin(unit.heading);
+  let speed = fullSpeed;
+  for (;;) {
+    const current = speed, radius = current / turnRate;
+    if (!faced) {
+      // Where it is when it has that speed.
+      const gaining = unit.speed < current ? (current * current - unit.speed * unit.speed) / (2 * acceleration) : 0;
+      const x = goalX - unit.x - cos * gaining, y = goalY - unit.y - sin * gaining, left = len(x, y);
+      const inside = len(x + sin * radius, y - cos * radius) < radius || len(x - sin * radius, y + cos * radius) < radius;
+      if (inside || (cos * x + sin * y < -0.001 && left < 2 * radius)) speed = Math.min(current, current * Math.max(0.1, (0.9 * left) / (2 * radius)));
+    }
+    let stopping = current;
+    while (stopping >= current * 0.1 && distance < (stopping * stopping) / acceleration + (circles * stopping) / turnRate) stopping *= 0.9;
+    speed = Math.max(fullSpeed * 0.1, Math.min(speed, stopping));
+    if (current - speed <= 0.03) return Math.max(1, speed);
+  }
+}
+
 export function speedTime(s0, vt, dist, acc, dec) {
   if (s0 === vt) return dist / Math.max(1e-6, s0);
   const A = vt < s0 ? dec : acc,
@@ -987,11 +1010,18 @@ export class PathCore {
         const delay = angle > u.turnRate * FRAME && u.turnRate > 0 ? angle / u.turnRate : 0;
         if (!delay && !free) return null;
         const arrival = { x: gx, y: gy, t: this.world.time + delay + d / v, speed: this.K.idleSpeed || 0,
-          h: face ?? direction, adjusted: !!free };
-        if (!delay) return [arrival];
-        return [{ x: u.x, y: u.y, t: this.world.time + delay, h: direction, speed: 0, turn: true }, arrival];
+          h: direction, adjusted: !!free };
+        const course = delay ? [{ x: u.x, y: u.y, t: this.world.time + delay, h: direction, speed: 0, turn: true }, arrival] : [arrival];
+        // It comes in along the way there and turns to its facing at the place.
+        const rest = faced ? Math.abs(wrap(face - direction)) : 0;
+        if (rest > 1e-4 && u.turnRate > 0) {
+          arrival.speed = 0;
+          course.push({ x: gx, y: gy, t: arrival.t + rest / u.turnRate, h: face, speed: 0, turn: true, adjusted: !!free });
+        }
+        return course;
       }
       const K = this.K,
+        fitted = fittedSpeed(u, gx, gy, faced, v),
         inField = this.avoidedFields.some(
           f => (u.x - f.x) ** 2 + (u.y - f.y) ** 2 < f.r * f.r || (gx - f.x) ** 2 + (gy - f.y) ** 2 < f.r * f.r
         );
@@ -999,12 +1029,21 @@ export class PathCore {
         fwdMult = 1,
         maxExp = K.maxExp,
         soft = inField,
-        speed = v,
+        speed = fitted,
         cutoff = 0,
         wMult = 1,
         progress = 0;
       const until = performance.now() + this.searchMs;
+      // A near place can be quicker to reach at the speed that fits its bends, or faster on wider ones.
+      let best = null;
+      for (const wider of fitted < v ? [v, Math.sqrt(v * fitted)] : []) {
+        if (this.statesUsed >= this.expBudget) break;
+        const pts = this.search(u, q, gx, gy, { rotMult, fwdMult, maxExp: Math.min(maxExp, this.expBudget - this.statesUsed), soft, v: wider, cutoff, w: 1, until, face });
+        this.statesUsed += this.dbg.pushed || 0;
+        if (pts && !(best && this.arrivesBefore(u, q, best, pts, gx, gy))) best = pts;
+      }
       for (let k = 0; k < K.tries; k++) {
+        if (best && k > 0) return this.arriving(best, free);
         if (this.statesUsed >= this.expBudget) break;
         const pts = this.search(u, q, gx, gy, {
           rotMult,
@@ -1018,10 +1057,7 @@ export class PathCore {
           face: faced && k < 2 ? face : undefined
         });
         this.statesUsed += this.dbg.pushed || 0;
-        if (pts) {
-          if (free && pts.length) pts[pts.length - 1].adjusted = true;
-          return pts;
-        }
+        if (pts) return this.arriving(best && this.arrivesBefore(u, q, best, pts, gx, gy) ? best : pts, free);
         progress = Math.max(progress, this.dbg.farthestTravelled);
         if (performance.now() > until) break;
         maxExp = nextTryStates(K, k, maxExp);
@@ -1041,6 +1077,36 @@ export class PathCore {
       this.candFor = null;
       this.wl = null;
     }
+  }
+
+  arriving(points, moved) {
+    if (moved && points.length) points[points.length - 1].adjusted = true;
+    return points;
+  }
+
+  // Whether the first course is the better one: the one that keeps clear of other ships, else the one that ends at the goal
+  // and not beside it, else the one that arrives first.
+  arrivesBefore(u, q, points, others, gx, gy) {
+    const now = this.world.time,
+      end = points[points.length - 1],
+      otherEnd = others[others.length - 1],
+      beside = point => len(point.x - gx, point.y - gy) > 1,
+      meetsShips = course => {
+        let x = u.x,
+          y = u.y,
+          time = 0;
+        return course.some(point => {
+          const until = point.t - now,
+            meets = this.sweep(u, q, x, y, point.x, point.y, time, until);
+          x = point.x;
+          y = point.y;
+          time = until;
+          return meets;
+        });
+      },
+      meets = meetsShips(points);
+    if (meets !== meetsShips(others)) return !meets;
+    return beside(end) === beside(otherEnd) ? end.t <= otherEnd.t : !beside(end);
   }
 
   wasmScene(q) {

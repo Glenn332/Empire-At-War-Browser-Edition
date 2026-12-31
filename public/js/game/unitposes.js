@@ -157,11 +157,13 @@ export class UnitPoses {
         previousZ === currentZ &&
         previousHeading === currentHeading &&
         previousRoll === currentRoll &&
+        values[row + PREVIOUS_PITCH] === values[row + CURRENT_PITCH] &&
         currentX === unit.x &&
         currentY === unit.y &&
         currentZ === unit.z &&
         currentHeading === unit.heading &&
-        currentRoll === (unit.roll || 0)
+        currentRoll === (unit.roll || 0) &&
+        values[row + CURRENT_PITCH] === (unit.pitch || 0)
       ) {
         if (unit.wasShown) {
           unit.wasShown = false;

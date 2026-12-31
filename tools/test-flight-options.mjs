@@ -300,4 +300,16 @@ for (let step = 0; step < 4; step++) {
   poses.present([still], 0.5, []);
 }
 assert.equal(still.synced, 1);
+// ---- a craft that stands still and only lifts its nose is drawn doing so ----
+const lifting = { x: 1, y: 2, z: 30, heading: 0, roll: 0, pitch: 0, poseSlot: -1, syncObj() {}, obj: { position: { set() {} }, scale: { x: 1 }, matrix: { elements: new Array(16).fill(0) } } };
+poses.remember([lifting]);
+for (let step = 1; step <= 10; step++) {
+  lifting.pitch = step * 0.1;
+  poses.remember([lifting]);
+  const shown = [];
+  poses.present([lifting], 0.5, shown);
+  near(-lifting.obj.matrix.elements[6], Math.sin(step * 0.1 - 0.05), 1e-9, 'the nose halfway between two steps');
+  poses.settle(shown);
+  near(lifting.pitch, step * 0.1, 1e-9, 'its own pitch afterwards');
+}
 console.log('flight options ok');
