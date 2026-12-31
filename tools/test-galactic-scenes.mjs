@@ -5,6 +5,7 @@ import {
   layerable,
   placeGalacticEmitter,
   placeGalacticModel,
+  placeModelProxy,
   renderGalacticScenes
 } from '../public/js/game/galacticscenes.js';
 const root = new THREE.Group();
@@ -26,6 +27,20 @@ placeGalacticEmitter(emitter, root, forward);
 assert.deepEqual([emitter.x, emitter.y, emitter.z], forward.toArray());
 assert.ok(Math.abs(emitter.rot - Math.PI / 2) < 1e-10);
 assert.equal(emitter.scale, 1, 'The scaled attachment keeps the star field at its authored size');
+const planetBone = new THREE.Bone(),
+  laserBone = new THREE.Bone(),
+  laser = { bone: laserBone },
+  laserFrame = {};
+root.add(planetBone);
+planetBone.add(laserBone);
+laserBone.visible = false;
+const laserShown = () => placeModelProxy(laserFrame, { root }, laser, new THREE.Vector3());
+assert.equal(laserShown(), false, 'An effect on a hidden bone does not play (the Death Star planets superlaser)');
+laserBone.visible = true;
+assert.equal(laserShown(), true, 'It plays once a clip shows the bone');
+planetBone.visible = false;
+assert.equal(laserShown(), false, 'A hidden bone hides the effects on the bones below it');
+root.remove(planetBone);
 assert.equal(root.rotation.x, 0);
 assert.equal(root.rotation.y, 0);
 const main = { name: 'main', children: [{}] },

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { boneShown } from '../model.js';
 
 export function placeGalacticModel(root, planet) {
   root.position.set(...planet.pos);
@@ -16,6 +17,14 @@ export function placeGalacticEmitter(frame, root, position) {
   frame.rot = matrix ? Math.atan2(matrix[1], matrix[0]) : 0;
   frame.scale = 1;
   frame.vx = frame.vy = 0;
+}
+
+// An effect on a model's bone plays only while the bone is shown: the Death Star planets carry their superlaser on
+// bones that are hidden at rest and in the idle clip, and that only the attack clips show.
+export function placeModelProxy(frame, model, proxy, position) {
+  proxy.bone.getWorldPosition(position);
+  placeGalacticEmitter(frame, model.root, position);
+  return boneShown(proxy.bone, model.root);
 }
 
 // The midground scenes hold soft glows, chiefly the haze around each corrupted planet. Zoomed into a planet its sprites

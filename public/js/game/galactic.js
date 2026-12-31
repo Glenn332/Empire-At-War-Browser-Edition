@@ -133,7 +133,7 @@ import {
 } from './galacticfog.js';
 import { noteInterfaceAction, noteInterfaceClick, playerLeaving, rememberSelection, restoreMode, restoreSelection } from './galacticviews.js';
 import { routeStyle, routeSettings, routeAxes } from './galacticroutes.js';
-import { placeGalacticEmitter, placeGalacticModel, renderGalacticScenes } from './galacticscenes.js';
+import { placeGalacticEmitter, placeGalacticModel, placeModelProxy, renderGalacticScenes } from './galacticscenes.js';
 import { GalacticModelFade } from './galacticfade.js';
 import { strategicIndex, strategicMultiplier } from './galacticspeed.js';
 import { FleetLines } from './fleetlines.js';
@@ -972,9 +972,9 @@ export class GalacticGame {
     const at = b?.getWorldPosition(new THREE.Vector3()) || new THREE.Vector3(...p.pos);
     this.abilityParticles.burst(file, at.x, at.y, at.z, type?.num('Scale_Factor', 1) || 1, Infinity);
   }
-  // The particle effects a galaxy model carries on its proxy bones run for as long as the model is shown, as the
-  // engine starts them with the model: the galaxy art's p_galaxycore gives the swirl its own twinkling stars and the
-  // comet that now and then crosses it. Mods' models get theirs the same way.
+  // The particle effects a galaxy model carries on its proxy bones run for as long as their bone is shown: the galaxy
+  // art's p_galaxycore gives the swirl its own twinkling stars and the comet that now and then crosses it. Mods' models
+  // get theirs the same way.
   async startModelProxies(inst, scene) {
     const live = inst.proxies.filter(px => !px.hidden && px.bone);
     if (!live.length) return;
@@ -989,10 +989,7 @@ export class GalacticGame {
     const position = new THREE.Vector3();
     live.forEach((proxy, i) => {
       if (!files[i]) return;
-      manager.spawn(files[i], frame => {
-        proxy.bone.getWorldPosition(position);
-        placeGalacticEmitter(frame, inst.root, position);
-      });
+      manager.spawn(files[i], frame => placeModelProxy(frame, inst, proxy, position));
     });
   }
   async attachParticle(p, name, bone) {
