@@ -208,6 +208,7 @@ const REACH = 1600,
   AUDIO = { air: 300, airMin: 1800, muffle: 700, quiet: 0.55, occReach: 2500, hrtf: 1500, wetMax: 0.4, wetTick: 0.5, whiz: 35, whizGap: 120, stride: 15, stepReach: 150, stepMax: 6, fight: 900, verb: 1.6 },
   STEP_SFX = { grass: 'GRASS', snow: 'SNOW', ice: 'SNOW', water: 'WATER', concrete: 'CONCRETE', mud: 'MUD' },
   ENGAGE_SCAN = 0.4,
+  TURN_HOLD = 0.6, // seconds a computer soldier stays with a target it has just turned to
   FIGHT_HOLD = 12,
   FP_EYE = { back: 0.135, right: -0.06, up: 0.087, crouchLift: 0.12, headroom: 0.08 },
   AIM_PITCH = { chest: 0.35, arms: 0.65, raise: 0.45, min: -1, max: 1.1 },
@@ -2887,7 +2888,8 @@ export class Shooter {
     const score = (e, d) => {
       const hp = e.maxHealth > 0 ? e.health / e.maxHealth : 1;
       let s = d / R + hp * 0.35;
-      if (e === cur) s -= 0.3;
+      // one just turned to is kept unless another is far better: else a soldier hit from two sides turns to and fro
+      if (e === cur) s -= now - (st.pickedAt ?? -Infinity) < TURN_HOLD ? 1 : 0.3;
       if (e === st.attacker && now - (st.attackedAt || -99) < 4) s -= 0.6;
       if (e.structure) s += 0.4;
       if (anti) s += soldier(e) ? 0.25 : e.structure ? 0 : -0.8;
@@ -2915,7 +2917,10 @@ export class Shooter {
       }
     }
     if (!best) return false;
-    if (cur !== best) this.callOut(u, best);
+    if (cur !== best) {
+      this.callOut(u, best);
+      st.pickedAt = now;
+    }
     st.memory = this.tactics.observe(u, best, now);
     if (best !== cur || sq.foe !== best.squad || st.mode !== 'fight') this.engage(sq, u, best, st);
     st.until = now + FIGHT_HOLD;

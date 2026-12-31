@@ -1,5 +1,6 @@
 import { db } from '../gamedata.js';
 import { simRandom } from './simrandom.js';
+import { angleBetween, shortStep } from './turning.js';
 import { CELL } from './terrain.js';
 import { TERRAIN } from './landtables.js';
 
@@ -739,7 +740,9 @@ function ignored(W, s, o, m, flags, linked, mask) {
   return motionOf(o, s) === 0x10 && !linked(o);
 }
 
-function astar(nodes, edgesOf, from, to, second) {
+// what a radian of turning costs one that is sent round something, in units of way
+const TURN_BACK = 30;
+function astar(nodes, edgesOf, from, to, second, setOff = null) {
   const N = nodes.length,
     g = new Float64Array(N).fill(Infinity),
     shut = new Uint8Array(N),
@@ -790,7 +793,8 @@ function astar(nodes, edgesOf, from, to, second) {
       if (!second && e.flag) continue;
       const j = e.to;
       if (shut[j]) continue;
-      const g2 = g[i] + Math.hypot(nodes[j].x - nodes[i].x, nodes[j].y - nodes[i].y) * e.mult;
+      const g2 =
+        g[i] + Math.hypot(nodes[j].x - nodes[i].x, nodes[j].y - nodes[i].y) * e.mult + (i === from && setOff ? setOff(nodes[j]) : 0);
       if (g2 < g[j]) {
         if (++pushed > 3 * N) return null;
         g[j] = g2;
@@ -906,6 +910,17 @@ function goRound(W, c, s, m, near, flags, T, mode = 4) {
   return found;
 }
 
+// The first points of a way round that lie only a few steps off to the side are walked without turning to them, and so is
+// the whole way of one that makes room without turning.
+function stepAside(s) {
+  const stands = s.path[s.path.length - 1].steps;
+  let { x, y } = s;
+  for (const p of s.path) {
+    if (!p.round || !(stands || shortStep(p.x - x, p.y - y, s.h))) return;
+    p.steps = true;
+    ({ x, y } = p);
+  }
+}
 function roundFrom(W, c, s, m, near, flags, T, mode) {
   for (let i = s.path.length - 1; i >= 0; i--) if (s.path[i].round && i < s.path.length - 1) s.path.splice(i, 1);
   if (!s.path.length || !(s.max > 0)) return false;
@@ -1016,11 +1031,14 @@ function roundFrom(W, c, s, m, near, flags, T, mode) {
       to = nodes.length;
       nodes.push({ x: goal.x, y: goal.y, type: 6, o: null, dx: 0, dy: 0, edges: null, room: 0 });
     }
-    const nearest = (x, y) => {
+    // Turning counts as way: one that meets the next obstacle on its way round something goes on the way it went, unless the
+    // way back is a good deal shorter, instead of turning from one to the other.
+    const setOff = mode === 4 ? to => TURN_BACK * Math.abs(angleBetween(s.h, Math.atan2(to.y - s.y, to.x - s.x))) : null;
+    const nearest = (x, y, extraWay = null) => {
       let best = -1,
         bd = Infinity;
       for (let i = 0; i < nodes.length; i++) {
-        const d = (nodes[i].x - x) ** 2 + (nodes[i].y - y) ** 2;
+        const d = Math.hypot(nodes[i].x - x, nodes[i].y - y) + (extraWay ? extraWay(nodes[i]) : 0);
         if (d < bd) {
           bd = d;
           best = i;
@@ -1028,12 +1046,12 @@ function roundFrom(W, c, s, m, near, flags, T, mode) {
       }
       return best;
     };
-    if (from < 0) from = nearest(s.x, s.y);
+    if (from < 0) from = nearest(s.x, s.y, setOff);
     if (to < 0) to = nearest(goal.x, goal.y);
     if (from < 0 || to < 0 || from === to) continue;
     const edgesOf = linkNodes(W, s, nodes, boxes, exits);
     W.dynUsed += nodes.length;
-    const route = astar(nodes, edgesOf, from, to, false) || astar(nodes, edgesOf, from, to, true);
+    const route = astar(nodes, edgesOf, from, to, false, setOff) || astar(nodes, edgesOf, from, to, true, setOff);
     if (!route) continue;
     const pts = route.map(i => ({ x: nodes[i].x, y: nodes[i].y, round: true }));
     if (startIn && !exits) pts.unshift({ x: s.x, y: s.y, round: true });
@@ -1057,6 +1075,7 @@ function roundFrom(W, c, s, m, near, flags, T, mode) {
     pts.shift();
     if (!pts.length) continue;
     s.path.splice(0, goal.next, ...pts);
+    if (s.q || s.u?.foot) stepAside(s);
     return true;
   }
   return false;
@@ -1111,8 +1130,13 @@ function standAside(W, mover, b, bodies) {
     if (!W.isOpen(x, y, b.need) || !W.clear(b.x, b.y, x, y, b.need)) continue;
     if (bodies.some(o => o !== b && o !== mover && (o.x - x) ** 2 + (o.y - y) ** 2 < (radius(o) + radius(b)) ** 2)) continue;
     if (r < far && Math.abs(-Math.sin(mover.h) * (x - mover.x) + Math.cos(mover.h) * (y - mover.y)) < radius(mover) + radius(b)) continue;
-    if (b.q) W.order(b.q, x, y);
-    else b.u.path = [{ x, y }];
+    if (b.q) {
+      const box = b.q.box,
+        fights = b.q.members.some(m => m.target && !m.target.dead) || (!!b.q.foe && W.squadInReach(b.q, b.q.foe));
+      W.order(b.q, x, y);
+      // in a fight it makes room with its face to the foe
+      if (fights && box.path.length === 1 && !(box.speed > 0)) box.path[0] = { x: box.path[0].x, y: box.path[0].y, steps: true };
+    } else b.u.path = [{ x, y, steps: !!b.u.foot && shortStep(x - b.x, y - b.y, b.u.heading) }];
     return true;
   }
   return false;
@@ -1741,6 +1765,8 @@ export function tickCollisions(W) {
     } else if (c.kind === 'foot') {
       if (!tickOnFoot(c, look, T)) continue;
     } else if (c.kind === 'ss') {
+      // one that was given an order while it waited to be moved aside goes its own way
+      if (c.state !== SS.MOVING && (c.a.moving || c.b.moving)) continue;
       tickStopped(W, c, bodies);
       if (c.state === SS.DONE || c.state === SS.GONE) continue;
     } else {

@@ -1,6 +1,6 @@
 // No land unit turns faster than it can, or turns away for a moment and straight back. The headless land battle here runs
 // a set of abilities that turn their user to a target, a duel of two heroes, a jump, a tow cable, soldiers who take
-// cover, and an ordered fight of two armies, and looks at the heading of every unit in every step.
+// cover, squads that make room, answer a second foe, guard or attack-move, and an ordered fight of two armies, and looks at the heading of every unit in every step.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -334,6 +334,149 @@ await scene('jet pack', 'Boba_Fett', 0, null, 'JET_PACK', 60);
     await run(200);
   }
   noneTooFast('battle');
+}
+function holds(name, isRight, wrong) {
+  if (isRight) return report(`${name}: ok`);
+  checks.push(`${name}: ${wrong}`);
+  failed = true;
+}
+// A foe that stands still, does not fire back and is not killed.
+async function placeTarget(name, x, y, side = 1) {
+  const squad = await place(name, side, x, y);
+  for (const unit of squad.members) {
+    unit.weapon = unit.guns = null;
+    unit.speed = 0;
+    unit.health = unit.maxHealth = 1e6;
+  }
+  return squad;
+}
+const firingAt = (squad, foe) => squad.members.filter(unit => unit.target?.squad === foe).length;
+{
+  // a standing squad that goes a few steps aside or back does not turn for it
+  clear();
+  await run(10);
+  const troopers = await place('Imperial_Stormtrooper_Squad', 0, 0, 0, 0);
+  await run(60);
+  begin();
+  watch();
+  const { x, y } = troopers.box;
+  world.order(troopers, x - 9, y + 6, 0);
+  await run(40);
+  none('few steps', turnsAndBack(50 * DEGREE, 40));
+  holds('few steps are made', Math.hypot(troopers.box.x - x + 9, troopers.box.y - y - 6) < 2, 'the squad stays where it was');
+}
+{
+  // a squad that answers a second foe by itself first finishes the one it is firing at
+  clear();
+  await run(10);
+  const troopers = await place('Imperial_Stormtrooper_Squad', 0, 0, 0, 0),
+    first = await placeTarget('T2B_Tank', 90, 0);
+  world.attack(troopers, first);
+  await run(45);
+  const second = await placeTarget('T2B_Tank', -90, 0),
+    before = firingAt(troopers, first);
+  assert(before > 4, `the soldiers fight: ${before}`);
+  begin();
+  watch();
+  world.attack(troopers, second, true);
+  await run(20);
+  holds('answering', firingAt(troopers, first) >= before, `${before - firingAt(troopers, first)} soldiers leave their target for the next`);
+  none('answering', turnsAndBack(45 * DEGREE, 20));
+  world.attack(troopers, second);
+  holds('ordered at another foe', !firingAt(troopers, first), 'the soldiers stay with their target');
+  for (let i = 0; i < 150 && firingAt(troopers, second) < 5; i++) await run(1);
+  holds('the other foe is reached', firingAt(troopers, second) > 4, 'the soldiers do not follow the order');
+}
+{
+  // on an attack-move a squad whose foe has gone out of reach goes on firing at who is in reach, without setting off between
+  clear();
+  await run(10);
+  const troopers = await place('Imperial_Stormtrooper_Squad', 0, 0, 0, 0),
+    near = await placeTarget('T2B_Tank', -90, 0),
+    far = await placeTarget('T2B_Tank', 330, 0);
+  await run(1);
+  game.lock.collected.push([0, { c: 'move', u: [troopers.id], x: middle.x + 600, y: middle.y, mode: 'attackmove' }]);
+  for (let i = 0; i < 90 && firingAt(troopers, near) < 5; i++) await run(1);
+  assert(firingAt(troopers, near) > 4, `the soldiers fight on their attack-move: ${firingAt(troopers, near)}`);
+  troopers.foe = far;
+  begin();
+  watch();
+  let dropped = 0;
+  for (let i = 0; i < 40; i++) {
+    const aims = troopers.members.map(unit => unit.target);
+    await run(1);
+    dropped += troopers.members.filter((unit, at) => aims[at] && !unit.target).length;
+  }
+  holds('foe out of reach', !dropped, `soldiers drop a target in reach ${dropped} times`);
+}
+{
+  // one sent to guard a place far off does not go to and fro between that place and a foe beside it
+  clear();
+  await run(10);
+  const tanks = await place('T2B_Tank', 0, 0, 0, 0);
+  const foe = await placeTarget('AT_AT_Walker', 750, 30);
+  tanks.post = { x: middle.x + 700, y: middle.y };
+  world.order(tanks, tanks.post.x, tanks.post.y);
+  let changes = 0,
+    was = tanks.foe;
+  for (let i = 0; i < 60; i++) {
+    await run(1);
+    if (tanks.foe !== was) changes++;
+    was = tanks.foe;
+  }
+  assert(!foe.members[0].dead);
+  holds('guarding a far place', changes <= 1, `its foe changes ${changes} times in two seconds`);
+}
+{
+  // a unit that waited to be moved out of another and gets an order goes where it was ordered
+  clear();
+  await run(10);
+  const tanks = [await place('T2B_Tank', 0, 0, 0), await place('T2B_Tank', 0, 0, 0)];
+  const [a, b] = tanks.map(squad => squad.members[0]);
+  b.x = a.x + 2;
+  b.y = a.y;
+  for (const unit of [a, b]) unit.rooted = true;
+  await run(20);
+  for (const unit of [a, b]) unit.rooted = false;
+  const goal = { x: a.x + 400, y: a.y };
+  world.order(tanks[0], goal.x, goal.y);
+  let farthest = 0;
+  for (let i = 0; i < 45; i++) {
+    await run(1);
+    const end = a.path[a.path.length - 1];
+    farthest = Math.max(farthest, end ? Math.hypot(end.x - goal.x, end.y - goal.y) : Infinity);
+  }
+  holds('ordered out of another', farthest < 60, 'the order is lost on the way');
+}
+{
+  // a computer soldier of the Battlefront mode who is hit from two sides stays with the one he has just turned to
+  const { Shooter } = await import('../public/js/game/shooter.js');
+  const foes = [1, 2].map(id => ({ id, x: id === 1 ? 100 : -100, y: 0, side: 1, health: 10, maxHealth: 10, squad: { id } }));
+  const soldier = { x: 0, y: 0, z: 0, side: 0, range: 200, speed: 0, path: [], health: 10, maxHealth: 10 };
+  const squad = { members: [soldier] },
+    state = {};
+  const mind = {
+    world: { time: 10, foesNear: () => foes, enemy: () => true, targetEnemy: () => true },
+    meleeOf: () => null,
+    antiArmor: () => false,
+    harmless: () => false,
+    sees: () => true,
+    callOut() {},
+    tactics: { observe: () => null },
+    engage(q, unit, foe) {
+      unit.target = foe;
+    }
+  };
+  let changes = 0;
+  for (let hit = 0; hit < 4; hit++) {
+    const was = soldier.target;
+    state.attacker = foes[hit % 2];
+    state.attackedAt = mind.world.time;
+    Shooter.prototype.combat.call(mind, squad, soldier, state, mind.world.time);
+    if (was && soldier.target !== was) changes++;
+    mind.world.time += 0.15;
+  }
+  holds('hit from two sides', soldier.target && !changes, `he changes his target ${changes} times in half a second`);
 }
 assert(!failed, checks.join('\n'));
 report('land flips ok');
