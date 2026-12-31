@@ -223,7 +223,13 @@ class LandReplica {
       }
       else if (event[0] === 'launch') {
         const shot = this.shot(event[1]);
-        if (shot?.from) world.onShot?.(shot);
+        if (shot?.from) {
+          const { from, w: weapon } = shot,
+            muzzles = weapon.muzzles || [];
+          if (muzzles.length) weapon.turn = ((weapon.turn ?? -1) + 1) % muzzles.length;
+          world.recoilFrom(from, weapon, muzzles[weapon.turn]);
+          world.onShot?.(shot);
+        }
       } else if (event[0] === 'impact') {
         const shot = this.shot(event[1]);
         if (shot) world.onImpact?.(shot);

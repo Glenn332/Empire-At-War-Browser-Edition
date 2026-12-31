@@ -21,6 +21,7 @@ import { tacticalCost, padCost, tacticalRules, runsAutomatically, HEAL_DEFAULT_S
 import { LandPaths } from './landpath.js';
 import { POSE_MARGIN } from './landinstances.js';
 import { cachedPose, settlePose } from './posecache.js';
+import { Recoil, recoilMoves } from './recoil.js';
 
 import { equip, tickBase, shieldStops, ungarrison, hostOf, specialAttack, looks, canExit, addCapturable } from './landbase.js';
 import { landAbilities, useAbility, abilityBlocked, refreshMods, tickAbilities, blast, blastFactor } from './landabilities.js';
@@ -222,7 +223,7 @@ function variants(type, kind, map) {
   }
   return c && c.length ? c : null;
 }
-export const animReady = (type, kind) => !!variants(type, kind);
+export const animReady = (type, kind, map) => !!variants(type, kind, map);
 export const animClip = (type, kind) => {
   const v = variants(type, kind);
   return v ? v[0] : null;
@@ -675,6 +676,8 @@ class LandUnit {
     this.gait = undefined;
     this.once = undefined;
     this.onceEnd = undefined;
+    this.recoil = null;
+    this.recoils = 0;
     this.invulnUntil = undefined;
     this.scriptHidden = undefined;
     this.inside = undefined;
@@ -3354,6 +3357,7 @@ export class LandWorld {
       if (!tb) u.turn = 3;
       u.fixedHeading = !!tb;
       if (!u.weapon.muzzles) this.muzzlesOf(u, type, model);
+      animReady(type, 'ATTACK', this.map);
     }
     squad.members.push(u);
     this.registerUnit(u);
@@ -4859,18 +4863,19 @@ export class LandWorld {
             T.pitchSign = Math.sign(best.dz);
           }
           T.restUp = Math.abs(t.vec ? t.vec('Turret_Deployed_Rest_Angle', [0, 0, 0])[1] || 0 : 0) * DEG;
-          const mz = u.weapon.muzzles[0].bone,
-            rb = mz.parent && mz.parent !== T.bone ? mz.parent : null,
-            len = rb ? mz.position.length() : 0;
-          if (rb && len > 0.5)
-            T.kick = {
-              bone: rb,
-              dir: mz.position.clone().normalize().applyQuaternion(rb.quaternion),
-              len: len * BARREL_KICK.share,
+          for (const { bone: muzzle } of u.weapon.muzzles) {
+            const barrel = muzzle.parent && muzzle.parent !== T.bone ? muzzle.parent : null,
+              length = barrel ? muzzle.position.length() : 0;
+            if (!(length > 0.5) || T.kicks?.some(kick => kick.bone === barrel)) continue;
+            (T.kicks ||= []).push({
+              bone: barrel,
+              dir: muzzle.position.clone().normalize().applyQuaternion(barrel.quaternion),
+              len: length * BARREL_KICK.share,
               at: -99,
               base: new THREE.Vector3(),
               out: null
-            };
+            });
+          }
         }
         if (t.has('Turret_Targets_Ground_Vehicles') || t.has('Turret_Targets_Anything_Else')) {
           const rank = k => t.num('Turret_Targets_' + k, 9999);
@@ -5435,6 +5440,11 @@ export class LandWorld {
       if (this.time < u.cast && !u.dead && kind !== 'die' && !/DIE|CRUSHED/.test(kind)) return;
       u.cast = 0;
       u.animKind = '';
+    }
+    // A vehicle or a turret stands while it fires; its ATTACK clip belongs to each single shot (recoilFrom).
+    if (kind === 'attack' && !u.foot) {
+      if (u.structure) return;
+      kind = 'idle';
     }
     if (u.once) {
       if (kind === u.once && this.time < u.onceEnd) return;
@@ -6226,6 +6236,7 @@ export class LandWorld {
   }
 
   die(unit, how = '') {
+    this.endRecoil(unit);
     const kind =
       {
         CRUSHED: 'Damage_Crush',
@@ -6684,6 +6695,7 @@ export class LandWorld {
         f.visible = true;
         this.flashes.push({ mesh: f, until: this.time + 0.07 });
       }
+    if (!w.quiet) this.recoilFrom(u, w, M);
     if (!(speed > 0) && cat !== CAT.STATIC_BOMB) {
       if (u.foot && !u.pilot && w === u.weapon && (u.animKind === 'ATTACKIDLE' || u.once === 'attack')) this.oneShot(u, 'ATTACK', 'attack');
       return;
@@ -6753,8 +6765,29 @@ export class LandWorld {
     shot.hidden = this.shotHidden(shot);
     if (!w.quiet && (u.revealsFiring ??= landReveals(u.type))) this.firedOn(u, t);
     if (u.foot && !u.pilot && w === u.weapon && (u.animKind === 'ATTACKIDLE' || u.once === 'attack')) this.oneShot(u, 'ATTACK', 'attack');
-    if (u.turret?.kick && w === u.weapon) u.turret.kick.at = this.time;
     if (this.onShot) this.onShot(shot);
+  }
+
+  // The recoil of one shot: the unit's own ATTACK clip, and on a turret whose barrel that clip leaves alone a kick of
+  // the barrel that fired. Only what is drawn: where a shot starts and hits does not depend on it.
+  recoilFrom(u, w, muzzle = null) {
+    if (u.foot || u.dead || (w !== u.weapon && !u.weapons?.includes(w))) return;
+    const clips = variants(u.type, 'ATTACK', this.map),
+      clip = clips ? clips[u.recoils++ % clips.length] : u.anims.attack;
+    const kick = muzzle && u.turret?.kicks?.find(kick => kick.bone === muzzle.bone.parent);
+    if (kick && !recoilMoves(clip, kick.bone)) kick.at = this.time;
+    if (!clip || !u.inst || u.recoil?.slidingBack) return;
+    this.endRecoil(u);
+    u.recoil = new Recoil(u.inst, clip, u.type);
+    if (!u.recoil.bones.length) u.recoil = null;
+  }
+
+  endRecoil(u) {
+    if (!u.recoil) return;
+    if (u.turret) this.restTurret(u.turret);
+    u.recoil.lift();
+    u.recoil = null;
+    u.inst.syncFromBones();
   }
 
   fly(u, dt) {
@@ -7872,18 +7905,41 @@ export class LandWorld {
       this.poseCache &&
       !u.pilot &&
       !u.rigged &&
-      !(u.turret?.kick && this.time - u.turret.kick.at < BARREL_KICK.snap + BARREL_KICK.back) &&
+      !u.recoil &&
+      !u.turret?.kicks?.some(kick => this.time - kick.at < BARREL_KICK.snap + BARREL_KICK.back) &&
       cachedPose(u, dt, this)
     ) {
       if (u.looksOf !== false) looks(this, u, dt);
       return;
     }
+    settlePose(u.inst);
+    const recoil = u.recoil;
+    if (recoil) {
+      if (u.turret) this.restTurret(u.turret);
+      recoil.lift();
+      recoil.advance(dt);
+      if (recoil.done) this.endRecoil(u);
+    }
     if (u.anim) u.anim.step(dt);
     if (u.looksOf !== false) looks(this, u, dt);
+    if (u.recoil) {
+      u.recoil.lay();
+      if (!u.turret) u.inst.syncFromBones();
+    }
     if (u.turret) {
       this.turnTurret(u);
       u.inst.syncFromBones();
     }
+  }
+
+  // Takes the turret's own turn, tilt and barrel kick off its bones.
+  restTurret(T) {
+    for (const kick of T.kicks || []) if (kick.out && kick.bone.position.equals(kick.out)) kick.bone.position.copy(kick.base);
+    for (const [bone, key] of [
+      [T.barrel, 'pitch'],
+      [T.bone, 'yaw']
+    ])
+      if (bone && T[key + 'Out'] && bone.quaternion.equals(T[key + 'Out'])) bone.quaternion.copy(T[key + 'Base']);
   }
 
   turnTurret(u) {
@@ -7899,8 +7955,7 @@ export class LandWorld {
     };
     turn(T.bone, 'yaw', T.axis, T.yaw, T.selfPitch ? T.pitch * (T.pitchSign || 1) : 0);
     if (T.barrel !== T.bone) turn(T.barrel, 'pitch', T.pitchAxis, T.pitch * (T.pitchSign || 1));
-    const K = T.kick;
-    if (K) {
+    for (const K of T.kicks || []) {
       const b = K.bone;
       if (K.out && b.position.equals(K.out)) b.position.copy(K.base);
       K.base.copy(b.position);
