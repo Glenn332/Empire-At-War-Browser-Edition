@@ -31,6 +31,11 @@ const LATE_MS = 3000;
 function hasCourse(unit) {
   return unit.speed >= 2 || (unit.flightStop != null && unit.going && unit.route && unit.route.pts?.length !== 0);
 }
+// The answer "straight ahead" as the points of a route, for a ship that is not where it was asked from.
+function straightTo({ gx, gy, face, at, from }, idleSpeed) {
+  const x = gx - from.x, y = gy - from.y;
+  return [{ x: gx, y: gy, h: face ?? Math.atan2(y, x), speed: idleSpeed, t: (from.time ?? at) + Math.hypot(x, y) / Math.max(1, from.speed) }];
+}
 // The battle thread has the page start its route threads (SWR_SPAWN_ROUTE). A worker started inside a worker does not
 // start in the desktop app's WebView2, and it fails only later, with an error event rather than an exception, so the
 // battle would plan every route inside its own step.
@@ -314,8 +319,8 @@ export class Pathfinder extends PathCore {
       if (u.route) u.route.check = u.route.again = t;
       return;
     }
-    if ((m.time ?? a.at) > t + 1e-6) this.coming.set(u.id, { a, m, instead: u.route });
-    else this.takeRoute(a, m);
+    // It takes the route up when it next flies (see untilNext). In a jump or under a pilot that is later, from another place.
+    this.coming.set(u.id, { a, m, instead: u.route });
   }
 
   // True while the ship keeps flying as it does until its next route begins. When that moment is there it gets the route.
@@ -323,7 +328,7 @@ export class Pathfinder extends PathCore {
     const next = this.coming.get(u.id);
     if (!next) return false;
     const wanted = next.a.order === u.order && next.instead === u.route,
-      due = next.m.time <= t + 1e-6;
+      due = (next.m.time ?? next.a.at) <= t + 1e-6;
     if (wanted && !due) return true;
     this.coming.delete(u.id);
     if (wanted) this.takeRoute(next.a, next.m);
@@ -346,12 +351,13 @@ export class Pathfinder extends PathCore {
     const u = a.u,
       t = this.world.time;
     const failed = !!m.pts && !m.pts.length,
-      onTime = !m.pts || failed || atPlannedStart(a.from, u),
-      pts = onTime ? m.pts : joinCourse(m.pts, a.from, a.from.speed, u, t, this.K.idleSpeed || 0, a.face === undefined);
-    if ((failed || (m.pts && !pts)) && this.holdOld(u, t)) return;
+      onTime = failed || atPlannedStart(a.from, u),
+      course = m.pts || (onTime ? null : straightTo(a, this.K.idleSpeed || 0)),
+      pts = onTime ? course : joinCourse(course, a.from, a.from.speed, u, t, this.K.idleSpeed || 0, a.face === undefined);
+    if ((failed || (course && !pts)) && this.holdOld(u, t)) return;
     // It cannot go over to this route from where it is by now: next asks for another one.
-    if (m.pts && !pts) return;
-    if (!onTime) pts[0].turnStep = m.pts[0].turnStep;
+    if (course && !pts) return;
+    if (!onTime) pts[0].turnStep = course[0].turnStep;
     u.route = {
       gx: a.gx,
       gy: a.gy,
@@ -361,6 +367,7 @@ export class Pathfinder extends PathCore {
       pts,
       i: 0,
       plannedAt: onTime ? (m.time ?? a.at) : t,
+      enteredAt: a.from.speed,
       check: t + (failed ? RETRY : 1 + (u.id % 7) * 0.05),
       again: t + (failed ? RETRY : 0.5)
     };
@@ -599,7 +606,8 @@ export class Pathfinder extends PathCore {
               order: u.order,
               pts,
               i: 0,
-              plannedAt: t
+              plannedAt: t,
+              enteredAt: u.speed
             };
         }
         if (!held) {

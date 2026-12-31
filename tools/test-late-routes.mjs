@@ -137,7 +137,8 @@ async function interrupted(kind, late, course, distance, every) {
   ship.speed = 0;
   planner.searchMs = Infinity;
   let sharpest = 0,
-    backwards = 0;
+    backwards = 0,
+    rounds = 0;
   for (; clock.frame < 9000 && ship.order === order; clock.frame++) {
     world.time += FRAME;
     deliver();
@@ -145,10 +146,11 @@ async function interrupted(kind, late, course, distance, every) {
     const before = { x: ship.x, y: ship.y, heading: ship.heading },
       fighting = clock.frame % every > every * 0.7;
     world.flyShip(ship, FRAME, fighting ? null : order, 12, null, false, 0);
+    rounds += Math.abs(between(before.heading, ship.heading)) / (2 * Math.PI);
     sharpest = Math.max(sharpest, Math.abs(between(before.heading, ship.heading)) / (turnRate * FRAME));
     if ((ship.x - before.x) * Math.cos(before.heading) + (ship.y - before.y) * Math.sin(before.heading) < -1e-6) backwards++;
   }
-  return { sharpest, backwards, arrived: ship.order !== order, missed: Math.hypot(ship.x - order.x, ship.y - order.y) };
+  return { sharpest, backwards, rounds, arrived: ship.order !== order, missed: Math.hypot(ship.x - order.x, ship.y - order.y) };
 }
 
 for (const [name, kind] of Object.entries(SHIPS))
@@ -156,14 +158,15 @@ for (const [name, kind] of Object.entries(SHIPS))
     for (const every of [97, 160, 230])
       for (const distance of [250, 1200, 3000])
         for (let course = 0; course < 4; course++) {
-          const { sharpest, backwards, arrived, missed } = await interrupted(kind, late, course, distance, every),
+          const { sharpest, backwards, rounds, arrived, missed } = await interrupted(kind, late, course, distance, every),
             what = `${name}, held up every ${every} frames on ${distance} units, answers ${late} frames late, course ${course}`,
             stopping = kind.speed ** 2 / (2 * kind.accel * 1.5);
           assert.ok(sharpest < 1.5, `${what}: turned ${sharpest.toFixed(1)} times as fast as it can`);
           assert.equal(backwards, 0, `${what}: flew backwards`);
-          // A goal inside its turning circle can take a ship that is held up all the time many rounds.
-          if (distance > 250) assert.ok(arrived, `${what}: never arrived`);
-          if (arrived) assert.ok(missed < stopping + 2, `${what}: ended ${missed.toFixed(0)} units from its goal`);
+          assert.ok(arrived, `${what}: never arrived`);
+          // A goal inside its turning circle is not gone round: the ship slows down to the bend it needs.
+          assert.ok(rounds < 1.5, `${what}: turned round ${rounds.toFixed(1)} times`);
+          assert.ok(missed < stopping + 2, `${what}: ended ${missed.toFixed(0)} units from its goal`);
         }
 
 // A ship under way is sent to a place with a facing, near or far. Returns the sharpest turn in one frame, how often it flew
@@ -184,20 +187,99 @@ async function faced(kind, late, course, distance, face) {
     sharpest = Math.max(sharpest, Math.abs(between(before.heading, ship.heading)) / (kind.turnRate * FRAME));
     if ((ship.x - before.x) * Math.cos(before.heading) + (ship.y - before.y) * Math.sin(before.heading) < -1e-6) backwards++;
   }
-  return { sharpest, backwards, arrived: ship.order !== order, missed: Math.hypot(ship.x - order.x, ship.y - order.y) };
+  return { sharpest, backwards, seconds: clock.frame / 30, off: Math.abs(between(ship.heading, face)), arrived: ship.order !== order, missed: Math.hypot(ship.x - order.x, ship.y - order.y) };
 }
 
 for (const [name, kind] of Object.entries(SHIPS))
-  for (const late of [1, 12])
-    for (const distance of [500, 1500])
+  for (const late of [1, 12, 21])
+    for (const distance of [20, 80, 200, 500, 1500])
       for (let course = 0; course < 4; course++)
         for (const face of [-2.5, -1, 0.5, 2, 3]) {
-          const { sharpest, backwards, arrived, missed } = await faced(kind, late, course, distance, face),
+          const { sharpest, backwards, seconds, off, arrived, missed } = await faced(kind, late, course, distance, face),
             what = `${name}, sent ${distance} units on course ${course} to face ${face}, answers ${late} frames late`;
           assert.ok(sharpest < 1.6, `${what}: turned ${sharpest.toFixed(1)} times as fast as it can`);
           assert.equal(backwards, 0, `${what}: flew backwards`);
           assert.ok(arrived && missed < kind.speed ** 2 / (2 * kind.accel * 1.5) + 2, `${what}: ended ${missed.toFixed(0)} units from its place`);
+          assert.ok(off < 0.2, `${what}: ended ${off.toFixed(1)} radians from its facing`);
+          // At most a round and a half, and the way there and back at half its speed.
+          const most = 10 + (3 * Math.PI) / kind.turnRate + (4 * distance) / kind.speed;
+          assert.ok(seconds < most, `${what}: took ${seconds.toFixed(0)} s, ${most.toFixed(0)} s at most`);
         }
+
+// The same without a facing, straight ahead and close by: the ship can have passed the place when the answer comes.
+for (const [name, kind] of Object.entries(SHIPS))
+  for (const late of [1, 12, 21])
+    for (const distance of [20, 50, 80, 200, 500])
+      for (const course of [0, 0.01, 0.3, 1.5, 3]) {
+        const { sharpest, backwards, arrived } = await faced(kind, late, course, distance, undefined),
+          what = `${name}, sent ${distance} units on course ${course}, answers ${late} frames late`;
+        assert.ok(sharpest < 1.6, `${what}: turned ${sharpest.toFixed(1)} times as fast as it can`);
+        assert.equal(backwards, 0, `${what}: flew backwards`);
+        assert.ok(arrived, `${what}: never arrived`);
+      }
+
+// Something else takes a ship off its course for some seconds: it is held (a jump), flown elsewhere (a pilot) or turned by a
+// script. It goes on from where it is then, not from where it would have been, and does not turn back in one step.
+async function takenAway(kind, late, course, away) {
+  const { world, planner, clock, deliver, ship } = await shipUnderWay(kind, late, 0),
+    { speed, turnRate } = kind;
+  ship.order = { kind: away.fights ? 'attackmove' : 'move', x: 4000 * Math.cos(course), y: 4000 * Math.sin(course) };
+  planner.searchMs = Infinity;
+  let sharpest = 0,
+    fastest = 0;
+  for (; clock.frame < 900; clock.frame++) {
+    world.time += FRAME;
+    const isAway = clock.frame >= 200 && clock.frame < 200 + away.frames;
+    deliver();
+    planner.sync();
+    const { x, y, heading } = ship;
+    const isFighting = clock.frame < 200 + away.frames + (away.fights || 0);
+    if (!isAway) world.flyShip(ship, FRAME, ship.order.kind === 'idle' || (isFighting && clock.frame >= 200) ? null : ship.order, 5, null, false, 0);
+    else {
+      ship.x += away.move;
+      ship.heading += away.turn;
+      continue;
+    }
+    sharpest = Math.max(sharpest, Math.abs(between(heading, ship.heading)) / (turnRate * FRAME));
+    fastest = Math.max(fastest, Math.hypot(ship.x - x, ship.y - y) / (speed * FRAME));
+  }
+  return { sharpest, fastest };
+}
+
+for (const [name, kind] of Object.entries(SHIPS))
+  for (const late of [1, 12])
+    for (let course = 0; course < 6; course++)
+      for (const [what, away] of Object.entries({ held: { frames: 120, move: 0, turn: 0 }, flown: { frames: 90, move: 2, turn: 0.01 }, turned: { frames: 1, move: 0, turn: 2 }, 'flown, then held by a fight,': { frames: 90, move: 2, turn: 0.02, fights: 40 } })) {
+        const { sharpest, fastest } = await takenAway(kind, late, course, away);
+        assert.ok(sharpest < 1.6 && fastest < 1.6, `${name}, ${what} on course ${course}, answers ${late} frames late: turned ${sharpest.toFixed(1)} and flew ${fastest.toFixed(1)} times as fast as it can`);
+      }
+
+// A route that comes while its ship is in its jump, far behind the place it arrives at, is not fitted to where it is there.
+{
+  const { world, planner, clock, deliver, ship } = await shipUnderWay(SHIPS.cruiser, 3, 0);
+  ship.speed = 0;
+  ship.order = { kind: 'move', x: 1500, y: 800 };
+  planner.searchMs = Infinity;
+  let least = 0;
+  for (; clock.frame < 300; clock.frame++) {
+    world.time += FRAME;
+    if (clock.frame === 1) ship.hyper = {};
+    if (ship.hyper) ship.x = -5000;
+    if (clock.frame === 60) {
+      ship.hyper = null;
+      ship.x = 0;
+    }
+    deliver();
+    planner.sync();
+    if (!ship.hyper) world.flyShip(ship, FRAME, ship.order, 5, null, false, 0);
+    if (clock.frame > 60) least = Math.min(least, ship.x);
+    if (clock.frame > 60 && ship.route?.flight) {
+      const [first, second] = ship.route.flight.keys;
+      assert.ok(second.t - first.t < 5 + (3 * Math.hypot(second.x - first.x, second.y - first.y)) / 60, 'a leg takes no longer than its way');
+    }
+  }
+  assert.ok(least > -1 && ship.x > 100, 'it is on its way');
+}
 
 // The planner itself, in both of its versions: a ship turns towards the bend it arrives on before it flies there.
 const wasm = await WebAssembly.instantiate(readFileSync(new URL('../public/js/game/pathsearch.wasm', import.meta.url)), {
@@ -234,6 +316,13 @@ function fly(points, heading, speed, more = {}) {
   }
   return { turned, backwards, heading: ship.heading };
 }
+// A leg flown at an even speed can begin a rounding error after the frame that plays its start.
+for (let frame = 1; frame < 60; frame++) {
+  const begins = (frame / 30) * (1 + 4e-16),
+    pace = (startSpeed, distance, duration) => ({ startSpeed, topSpeed: startSpeed, endSpeed: startSpeed, gaining: 0, slowing: 0, duration, distance }),
+    points = [{ x: frame * 2, y: 0, h: 0, speed: 60, t: begins, pace: pace(60, frame * 2, begins) }, { x: frame * 2 + 60, y: 0, h: 0, speed: 60, t: begins + 1, pace: pace(60, 60, 1) }];
+  assert.ok(fly(points, 0, 60).turned < 1e-9, `the second leg begins with frame ${frame}`);
+}
 // It stops facing the way it came, not the way it faced when it set off.
 for (let end = 9; end < 9 + FRAME; end += 0.00005) {
   const { heading } = fly([{ x: 0, y: 0, h: 0, speed: 0, t: 5, turn: true }, { x: 100, y: 0, h: 0, speed: 60, t: end }], 2, 0);
@@ -244,6 +333,29 @@ assert.ok(!fly([{ x: 100, y: 0, h: 0, speed: 60, t: 1.67 }, { x: 101.5, y: 0, h:
 // A small change of speed in a bend does not leave the whole turn for the end of it.
 const slowing = fly([{ x: 38, y: 5, h: 0.26, speed: 57, t: 0.655 }, { x: 100, y: 21.5, h: 0.26, speed: 57, t: 1.8 }], 0, 60);
 assert.ok(slowing.turned < (0.4 / 30) * 1.6, `a slowing bend turned ${((slowing.turned / 0.4) * 30).toFixed(1)} times as fast as it can`);
+
+// A ship that can change its speed at once does so in a bend without stopping, and slows down before a bend planned slow.
+{
+  const quick = { cruise: 126, maxSpeed: 126, turnRate: 0.0785, accel: 112.5, deceleration: 225 },
+    slowest = (points, speed) => {
+      const ship = { x: 0, y: 0, heading: 0, speed, ...quick },
+        course = startFlight(ship, { pts: points }, 0, { idleSpeed: 0, rots: 8 });
+      let least = Infinity;
+      for (let frame = 1; frame < Math.floor(points[0].t * 30); frame++) {
+        playFlight(course, frame / 30, ship);
+        least = Math.min(least, ship.speed);
+      }
+      return least;
+    },
+    bend = { x: 147, y: 61, h: 0.785, t: 10 };
+  assert.ok(slowest([{ ...bend, speed: 16.34 }, { x: 260, y: 174, h: 0.785, speed: 16.34, t: 19.8 }], 12.6) > 10, 'a ship that speeds up in a bend goes on');
+  assert.ok(slowest([{ ...bend, speed: 12.6, t: 12.8 }, { x: 260, y: 174, h: 0.785, speed: 12.6, t: 25.5 }], 16.34) > 10, 'and so does one that slows down');
+  // it has flown half of the slow bend after half of its time
+  const ship = { x: 0, y: 0, heading: 0, speed: 60, ...quick },
+    course = startFlight(ship, { pts: [{ ...bend, speed: 16.34 }, { x: 260, y: 174, h: 0.785, speed: 16.34, t: 19.8 }] }, 0, { idleSpeed: 0, rots: 8 });
+  playFlight(course, 5, ship);
+  assert.ok(Math.abs(ship.speed - 16.34) < 1 && Math.abs(Math.hypot(ship.x, ship.y) - 80) < 12, `it slows down first: ${ship.speed.toFixed(1)}, ${Math.hypot(ship.x, ship.y).toFixed(0)}`);
+}
 
 // An answer later than planned for goes on from where the ship is by then, and a route it cannot take up any more is refused.
 const planned = { x: 0, y: 0, heading: 0 },

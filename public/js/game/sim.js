@@ -25,7 +25,7 @@ import { TacticalMarker } from './tacticalobjects.js';
 import { FighterMoves } from './fightermoves.js';
 import { GroundFlight } from './groundflight.js';
 import { FighterDecisions } from './fighterdecisions.js';
-import { startFlight, playFlight, predictFlight } from './spaceflight.js';
+import { startFlight, playFlight, predictFlight, noteCourse, leftCourseAt } from './spaceflight.js';
 import { wrapAngle as wrapAngleShared } from './fighterflight.js';
 import { hardpointModes, hardpointDelays, modeAllows, modeDelay, rechargeDelay } from './firemodes.js';
 import { ProjectileMods } from './projectilemods.js';
@@ -5624,6 +5624,7 @@ export class World {
     bankIntoTurn(unit, wrapAngle(unit.heading - heading), unit.turnRate, dt);
     unit.x = clamp(unit.x, this.min.x, this.max.x);
     unit.y = clamp(unit.y, this.min.y, this.max.y);
+    noteCourse(flight, this.time, unit);
     unit.syncObj();
     if (route.pts) {
       const elapsed = this.time - flight.start / 30;
@@ -5655,6 +5656,13 @@ export class World {
       const moving = ord.kind === 'move' || ord.kind === 'attackmove';
       const face = moving && goal === ord ? ord.face : undefined;
       if (moving || dist2(u, goal) > stopAt * stopAt) {
+        const left = u.route && !u.route.paused && leftCourseAt(u.route.flight, this.time, u);
+        if (left) {
+          // Something else held or moved it meanwhile: it goes on from where it is, not from where it would have been by now.
+          u.route.paused = true;
+          u.route.heldAt = { x: left.x, y: left.y, heading: left.heading };
+          this.paths.forget?.(u.id);
+        }
         const route = this.paths.next(u, goal, stopAt < 60 && moving, face, chaseDistance);
         if (route && route.pts?.length !== 0) return this.advanceRoute(u, route, moving, dt);
         hold ||= !route && !!this.paths.waiting?.(u);
@@ -5667,7 +5675,9 @@ export class World {
       // legs when the fight ends, without playing through the paused time.
       if (ord.kind === 'attackmove' && u.route?.order === ord && maxSpeed > 0) {
         u.route.paused = true;
-        u.route.heldAt ||= { x: u.x, y: u.y, heading: u.heading };
+        // (where its course left it, also when something else moved it since)
+        const { x, y, heading } = u.route.flight?.last || u;
+        u.route.heldAt ||= { x, y, heading };
       } else u.route = null;
       this.paths.forget?.(u.id);
     }
