@@ -28,7 +28,7 @@ function humanTypesOf(entry, players) {
 }
 
 // The setup of a campaign and the seats of its hot join, or the computer seat (clash) on a side that is already played.
-export function campaignMatch({ st, slots, entry, hotjoin, craftScale }) {
+export function campaignMatch({ st, slots, entry, hotjoin, craftScale, battlefront }) {
   const players = slots.filter(taken);
   // a computer slot on a side someone else already has would be dropped from the galaxy
   const sideOf = slot => String((slot.kind === 'human' && entry.menu) || slot.faction).toUpperCase(),
@@ -49,6 +49,7 @@ export function campaignMatch({ st, slots, entry, hotjoin, craftScale }) {
     singlePlayerCampaign: !!entry.variants,
     humanTypes: entry.variants ? humanTypesOf(entry, players) : null,
     ...(st.battleModes?.space || st.battleModes?.orbital ? { craftScale } : {}),
+    battlefront,
     ...(hotjoin ? { hotjoin: true } : {}),
     ...(st.cheats ? { cheats: true } : {}),
     seed: newSeed(),
@@ -102,16 +103,16 @@ export function battleSides(slots, hotjoin) {
   return { fighters, watchers, used };
 }
 
-function frontRules(st, land, craftScale) {
+function frontRules(st, land, craftScale, battlefront) {
   if (st.type === 'planetaryRTS')
     return { orbital: true, orbitalRTS: true, frontRules: st.rules, spaceMap: st.spaceMap, spaceWorker: false };
   if (planetaryType(st.type) && st.spaceMap)
-    return { shooter: true, orbital: true, spaceMap: st.spaceMap, controlRules: st.rules, craftScale };
+    return { shooter: true, orbital: true, spaceMap: st.spaceMap, controlRules: st.rules, craftScale, battlefront };
   if (!st.shooter) return {};
-  return { controlRules: st.rules, ...(land ? { shooter: true } : { spaceShooter: true, craftScale }) };
+  return { controlRules: st.rules, battlefront, ...(land ? { shooter: true } : { spaceShooter: true, craftScale }) };
 }
 
-export function battleMatch({ st, land, sides: { fighters, watchers, used }, hotjoin, craftScale, spaceWorker }) {
+export function battleMatch({ st, land, sides: { fighters, watchers, used }, hotjoin, craftScale, battlefront, spaceWorker }) {
   return {
     mode: land ? 'land' : 'space',
     type: st.type,
@@ -123,7 +124,7 @@ export function battleMatch({ st, land, sides: { fighters, watchers, used }, hot
     teamFactions: used.map(team => st.teamFactions[team]),
     seed: newSeed(),
     spaceWorker,
-    ...frontRules(st, land, craftScale),
+    ...frontRules(st, land, craftScale, battlefront),
     // the host keeps the game open: players take the open seats while the battle runs
     ...(hotjoin ? { hotjoin: true } : {}),
     // the host lets every player use the console cheats
@@ -182,7 +183,7 @@ export function savedSides(snap) {
 }
 
 // The setup that goes on with a saved game.
-export function savedMatch({ st, slots, snap, spaceWorker }) {
+export function savedMatch({ st, slots, snap, battlefront, spaceWorker }) {
   const base = snap.setup,
     galactic = snap.mode === 'galactic';
   // A saved slot left open is played by the computer, as a side nobody picks is; open and closed slots added to a
@@ -201,6 +202,7 @@ export function savedMatch({ st, slots, snap, spaceWorker }) {
     ...base,
     mode: snap.mode,
     type: st.type,
+    battlefront,
     cheats: st.cheats === true,
     players,
     seed: newSeed(),

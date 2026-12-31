@@ -12,12 +12,34 @@ import { validMatchSetup } from '../public/js/game/matchdata.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url)),
   GAME_FOLDER = process.env.EAW_GAME || path.resolve(ROOT, '../Star Wars Empire at War'),
-  GAMES = ['space', 'land', 'campaign', 'battlefront-space', 'battlefront-land', 'battlefront-planetary', 'planetary'],
+  // conquests whose battles are fought in another way
+  CONQUESTS = {
+    'campaign-battlefront': 'battlefront',
+    'campaign-battlefront-planetary': 'battlefront-planetary',
+    'campaign-planetary': 'planetary'
+  },
+  GAMES = [
+    'space',
+    'land',
+    'campaign',
+    'battlefront-space',
+    'battlefront-land',
+    'battlefront-planetary',
+    'planetary',
+    ...Object.keys(CONQUESTS)
+  ],
   AT_ONCE = 4,
   PLAYED = 4000,
   SETTLING = 3000,
   LONGEST = 100000,
   RETREAT_ALLOWED = 31,
+  MODE_OPTIONS = {
+    battlefront: {
+      ...{ landTickets: 330, spaceTickets: 2150, soldiers: 35, vehicles: 4, conquestTickets: 3, landOverlord: true },
+      ...{ skyFighters: 1, skyBombers: 2, skyFrigates: 0, skyCapitals: 0, fighters: 30, frigates: 3, capitals: 1 },
+      ...{ spaceOverlord: true, fighterSpeed: 150, fighterSize: 2, pilotSkill: 100 }
+    }
+  },
   PLAYER = 1,
   LATE_PLAYER = 2;
 
@@ -180,6 +202,34 @@ async function rule(desk, game, kind) {
   await until('let go of with the last admin', () => !game.paused && game.speed === 1);
 }
 
+// The options of the server's owner hold in the battle, and the pages of its players are told those they need.
+function checkOptions(game, { setup }) {
+  if (!setup.shooter && !setup.spaceShooter) return;
+  assert.deepEqual(setup.battlefront, { fighterSpeed: 1.5, pilotSkill: 1, spaceOverlord: true, landOverlord: true });
+  const { shooter } = game,
+    space = game.spaceShooter ? game : shooter?.link?.space,
+    // (some are lost in the first seconds)
+    isNear = (tickets, wanted) => assert.ok(tickets <= wanted && tickets > wanted * 0.8, `${tickets} of ${wanted} tickets`);
+  if (shooter) {
+    isNear(shooter.tickets[0], 330);
+    assert.deepEqual([shooter.rules.limit('Soldier', 0), shooter.rules.limit('Vehicle', 0)], [35, 4]);
+    assert.equal(shooter.ov.on, true);
+    if (!space && !setup.campaign) {
+      const [{ ships, squads }] = game.shooterNet.skyInfo.plan;
+      assert.deepEqual([ships.length, squads.length], [0, 3], 'a fighter and two bomber squadrons in the sky, and no ships');
+    }
+  }
+  if (space) {
+    const { world, spaceShooter } = space,
+      limits = ['Fighter', 'Frigate', 'Capital'].map(size => world.forceRules.limit(size, world.teams[0].id));
+    isNear(spaceShooter.director.sides.get(world.teams[0]).tickets, 2150);
+    assert.deepEqual(limits, [30, 3, 1]);
+    assert.equal(spaceShooter.director.speedK, 1.5);
+    assert.equal(spaceShooter.ov.on, true);
+    assert.equal(world.craftScale, 2);
+  }
+}
+
 function beatComputer({ world }) {
   // (a unit on land has a side, a ship in space a player)
   for (const unit of [...world.units])
@@ -205,13 +255,22 @@ async function keepsNewestSaves(listSaves) {
   assert.ok(later.length <= 2, 'never more than are kept');
 }
 
+// Land and space are fought over at once where a fleet brings troops to a planet that has some.
+async function boardTroops({ galaxy }, say, fleet) {
+  const { orders } = await import('../public/js/game/galacticnet.js'),
+    records = galaxy.planets[fleet.planet].garrison.filter(({ owner }) => owner === fleet.owner);
+  say({ k: 'cmd', cmd: orders.embark(galaxy, fleet.planet, { records, fleet }) });
+  await until('troops aboard', () => fleet.units.some(unit => unit.carries));
+}
+
 // A player sends a fleet to an enemy planet and chooses to fight: the server runs that battle beside its galaxy, and
 // the galaxy goes on with its result.
-async function playCampaignBattle(connection, game) {
+async function playCampaignBattle(connection, game, battles) {
   const { orders } = await import('../public/js/game/galacticnet.js'),
     { galaxy } = game,
     say = message => connection.tell('message', PLAYER, { k: 'g0', m: message }, 200),
     own = owner => owner === game.setup.players[0].faction,
+    isAt = (index, side) => galaxy.planets[index].garrison.some(({ owner }) => owner === side),
     offered = () => game.pendingBattle?.request;
   // (a planet with ships or a station over it, so there is something to fight in space)
   const moves = galaxy.fleets
@@ -219,18 +278,25 @@ async function playCampaignBattle(connection, game) {
     .flatMap(fleet =>
       galaxy.fleets
         .filter(other => !own(other.owner) && other.units.length && galaxy.planets[other.planet])
-        .map(other => orders.move(galaxy, fleet, other.planet))
+        .filter(
+          other =>
+            !battles?.includes('planetary') || (isAt(fleet.planet, fleet.owner) && isAt(other.planet, galaxy.planets[other.planet].owner))
+        )
+        .map(other => ({ fleet, order: orders.move(galaxy, fleet, other.planet) }))
     )
-    .filter(order => order.path?.length === 2);
+    .filter(({ order }) => order.path?.length === 2);
   assert.ok(moves.length, 'an enemy fleet is next to one of the player');
-  say({ k: 'cmd', cmd: moves[0] });
+  const [{ fleet, order }] = moves;
+  if (battles?.includes('planetary')) await boardTroops(game, say, fleet);
+  say({ k: 'cmd', cmd: order });
   await until('battle offered', offered);
   say({ k: 'cmd', cmd: { c: 'battle', id: offered().id, choice: 'fight' } });
   const battle = () => game.mpBattles.current?.frame?.contentWindow?.game,
     telling = setInterval(() => game.mpBattles.current && say({ k: game.mpBattles.current.tag, m: { k: 'loaded', e: 0 } }), 250);
-  await until('battle running', () => battle()?.lock?.tick > 60);
+  await until('battle running', () => battle()?.lock?.tick > 60 || battle()?.world?.time > 3);
   clearInterval(telling);
   const fight = battle();
+  if (battles) return fight;
   assert.equal(game.modeSuspended, true, 'the galaxy waits for the battle');
   // (refused for the first half minute of a battle, and a second order takes it back)
   await until('retreat allowed', () => fight.world.time > RETREAT_ALLOWED);
@@ -282,13 +348,16 @@ async function playGame(kind) {
     console.error('Took too long waiting for: ' + waitingFor);
     process.exit(1);
   }, LONGEST).unref();
+  const battles = CONQUESTS[kind];
+  if (battles) kind = 'campaign';
   const { readConfig } = await import('../server/config.mjs'),
     { startRuntime } = await import('../server/runtime.mjs'),
     { fileStorage } = await import('../server/storage.mjs'),
     dataFolder = mkdtempSync(path.join(tmpdir(), 'dedicated-server-')),
     config = readConfig([
       ...['--gameFolder', GAME_FOLDER, '--game', kind, '--emptyMinutes', '0', '--resultsSeconds', '4'],
-      ...['--autosaveMinutes', '0.02', '--autosaveKeep', '2', '--shutDownWhenEmpty', 'true']
+      ...['--autosaveMinutes', '0.02', '--autosaveKeep', '2', '--shutDownWhenEmpty', 'true'],
+      ...['--modeOptions', JSON.stringify(MODE_OPTIONS), ...(battles ? ['--conquestBattles', battles] : [])]
     ]);
   process.on('exit', () => rmSync(dataFolder, { recursive: true, force: true }));
   await startRuntime({ gameFolder: config.gameFolder, mods: [] }, { storage: fileStorage(dataFolder) });
@@ -301,6 +370,7 @@ async function playGame(kind) {
     console.error(error);
     process.exit(1);
   };
+  await (await import('../server/modeoptions.mjs')).applyModeOptions(config.modeOptions);
   const { openCatalog } = await import('../server/catalog.mjs'),
     { Room } = await import('../server/room.mjs'),
     { AdminDesk } = await import('../server/admins.mjs'),
@@ -345,6 +415,32 @@ async function playGame(kind) {
   if (kind.includes('planetary'))
     assert.ok(after.above > before.above + 2, `the battle above goes on too (${before.above} to ${after.above})`);
   assert.equal(connection.said('refuse'), 0);
+  checkOptions(
+    game,
+    connection.sent.findLast(message => message.k === 'start')
+  );
+  if (battles) {
+    const fight = await playCampaignBattle(connection, game, battles),
+      { battlefront } = game.setup;
+    assert.equal(battlefront.fighterSpeed, 1.5);
+    if (battles === 'battlefront') {
+      assert.ok(fight.spaceShooter, 'the battle is one of Battlefront');
+      assert.equal(fight.spaceShooter.director.speedK, 1.5);
+      assert.equal(fight.world.craftScale, 2);
+      assert.deepEqual(fight.setup.battlefront, battlefront);
+    } else if (battles === 'battlefront-planetary') {
+      assert.ok(fight.shooter && !fight.orbitalRTS, 'a battle on land and in space, played as a soldier or pilot');
+      assert.equal(fight.shooter.ov.on, true);
+      await until('the battle above', () => clocks(fight).above > 0);
+      assert.equal(fight.shooter.link.space.world.craftScale, 2);
+      assert.equal(fight.shooter.link.space.spaceShooter.director.speedK, 1.5);
+    } else {
+      assert.ok(fight.orbitalRTS && !fight.shooter, 'a battle on land and in space, played as a commander');
+      await until('the battle above', () => clocks(fight).above > 0);
+    }
+    console.log(`campaign with ${battles} battles`);
+    process.exit(0);
+  }
   await rule(desk, game, kind);
   const running = room.hot && kind !== 'campaign' ? await joinRunning(connection, room, hello) : game;
   if (kind === 'space' || kind === 'land') {
@@ -354,6 +450,25 @@ async function playGame(kind) {
     await until('back in the room', () => !room.match);
   }
   if (kind === 'campaign') {
+    const goOn = conquestBattles => {
+      const setup = { shooter: true },
+        galaxy = { battleModes: { land: true } };
+      room.setConquestBattles.call({ config: { conquestBattles }, state: { battleModes: { space: true } } }, setup, galaxy);
+      return [setup, galaxy.battleModes];
+    };
+    assert.deepEqual(
+      goOn(),
+      [{ shooter: true }, { land: true, space: false, orbital: false, rts: false }],
+      'a saved conquest keeps its battles'
+    );
+    assert.deepEqual(
+      goOn('battlefront-space'),
+      [
+        { spaceShooter: true, craftScale: 2 },
+        { land: false, space: true, orbital: false, rts: false }
+      ],
+      'or takes those of the server'
+    );
     await keepsNewestSaves(listSaves);
     await playCampaignBattle(connection, game);
   }

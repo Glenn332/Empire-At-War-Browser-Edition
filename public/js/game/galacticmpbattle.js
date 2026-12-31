@@ -292,6 +292,7 @@ export class MpBattles {
     const space = b.setup.campaign?.orbital?.space || null;
     if (game.setup.cheats === true) for (const s of [b.setup, space]) if (s) s.cheats = true;
     const spaceSetup = space || (b.mode !== 'land' ? b.setup : null);
+    if (game.setup.battlefront) for (const setup of [b.setup, space]) if (setup) setup.battlefront = game.setup.battlefront;
     if (spaceSetup?.spaceShooter && game.setup.craftScale) spaceSetup.craftScale = game.setup.craftScale;
     b.local = humans.some(f => key(f) === key(game.me));
     if (game.playable(humans)) {

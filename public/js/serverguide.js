@@ -5,6 +5,17 @@ import { offeredServer, serverSize } from './serveroffer.js';
 nameHeadings();
 followReader(document.querySelector('nav'));
 
+// A link to a game's options opens them, also when it is followed a second time.
+function openLinked() {
+  const fold = location.hash && document.getElementById(location.hash.slice(1))?.closest('details');
+  if (!fold) return;
+  fold.open = true;
+  fold.scrollIntoView();
+}
+addEventListener('hashchange', openLinked);
+document.addEventListener('click', ({ target }) => target.closest?.('a[href^="#"]')?.hash === location.hash && openLinked());
+openLinked();
+
 const server = await offeredServer(),
   download = document.getElementById('download');
 if (server) {

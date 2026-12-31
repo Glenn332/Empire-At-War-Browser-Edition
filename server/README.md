@@ -46,6 +46,8 @@ the file count from the folder the file is in.
 | `slots` | the seats: `"open"`, `"easy"`, `"medium"`, `"hard"`, or `{ "kind": "open", "team": 1, "faction": "Empire" }`. One open seat for each player of the map if left out |
 | `teamFactions` | the faction of each team |
 | `settings` | the options of the room, such as `credits`, `popCap`, `fog`, `cheats`, `tech`, `maxTech`, `autoResolve` |
+| `conquestBattles` | how a campaign fights its battles: `normal`, `battlefront-land`, `battlefront-space`, `battlefront` (both), `battlefront-planetary` or `planetary`. If left out a new campaign is `normal` and one that goes on stays as it is |
+| `modeOptions` | the options of the game modes. See below |
 | `minimumPlayers` | the game starts once this many are in and all of them have accepted (1) |
 | `hotJoin` | players may join a game that is running (true) |
 | `listed` | shown in the game list (true) |
@@ -97,6 +99,26 @@ with its number:
 - One server runs one set of mods. For another set start another server, with its own `dataFolder`.
 - Copy the mod folders over to a rented server, together with the game. Keep them at the version players have: the
   workshop updates theirs by itself, and not the copy.
+
+## Options of the game modes
+
+`modeOptions` has the options a hosting player finds under Options, Tweaks, by the name of their mode:
+
+```json
+{
+  "game": "battlefront-land",
+  "modeOptions": { "battlefront": { "landTickets": 300, "soldiers": 80, "vehicles": "unlimited", "landOverlord": true } }
+}
+```
+
+- The [guide](https://playeaw.com/dedicated-server#options-battlefront) lists those of Battlefront. They also hold for the
+  Battlefront battles of a campaign.
+- They are read from the modes and mod scripts of the game data (`Data/XML/Modes`, `Data/XML/ModScripts`), so those of a mod
+  work too. `Land_Tickets` is `landTickets` or `Land_Tickets`. Numbers are as the Tweaks show them, and words such as `off`
+  and `unlimited` work where the Tweaks show them.
+- A name or value that is not there stops the server, with a list of what is.
+- Options that belong to one player, such as those of the mouse and the camera, stay theirs.
+- On the command line: `--modeOptions '{"battlefront":{"soldiers":80}}'`.
 
 ## How it plays
 
@@ -189,6 +211,7 @@ players cannot join then, until their owner installs it.
 | `dedicated.mjs` | starts `host.mjs`, and starts it again when it ends |
 | `host.mjs`, `config.mjs`, `storage.mjs` | one run of the server, its settings, its files |
 | `room.mjs`, `games.mjs`, `catalog.mjs` | the room: seats, start, results; the kinds of game; the maps and campaigns there are |
+| `modeoptions.mjs` | the options of the game modes, put where a page keeps them |
 | `match.mjs`, `launch.mjs`, `frameboot.mjs` | one game, from its setup to its end |
 | `frames.mjs`, `realm.mjs` | the windows a game opens (a campaign and its battles, the two fronts of a planet), each with globals and modules of its own |
 | `runtime.mjs`, `standins.mjs`, `headlesshost.mjs` | what the game expects of a page, a screen and speakers |

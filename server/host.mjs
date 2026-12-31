@@ -80,6 +80,7 @@ async function main() {
     import('./room.mjs'),
     import('./admins.mjs')
   ]);
+  await (await import('./modeoptions.mjs')).applyModeOptions(config.modeOptions);
   if (!config.lobby) localStorage.setItem('swr.lobby', LOBBY);
   const net = new NetSession(),
     code = joinCode(config, newGameId),

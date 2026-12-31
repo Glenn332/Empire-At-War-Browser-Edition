@@ -2,7 +2,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { isIP } from 'node:net';
 import path from 'node:path';
-import { GAME_NAMES } from './games.mjs';
+import { CONQUEST_BATTLES, GAME_NAMES } from './games.mjs';
 import { SettingsError } from './settingserror.mjs';
 
 const DEFAULTS = {
@@ -26,7 +26,8 @@ const DEFAULTS = {
   emptyMinutes: 5,
   shutDownWhenEmpty: false,
   dataFolder: 'dedicated-data',
-  settings: {}
+  settings: {},
+  modeOptions: {}
 };
 const CHANNELS = ['stable', 'nightly'];
 const HIGHEST_PORT = 65535,
@@ -34,8 +35,27 @@ const HIGHEST_PORT = 65535,
 const NUMBERS = ['minimumPlayers', 'autosaveMinutes', 'autosaveKeep', 'resultsSeconds', 'emptyMinutes', 'port'];
 const SWITCHES = ['hotJoin', 'listed', 'directLinks', 'resume', 'shutDownWhenEmpty'];
 const LISTS = ['maps', 'mods', 'adminAddress'];
+const RECORDS = ['settings', 'modeOptions'];
 // (servers update by themselves: a setting that gets another name has to go on working under the old one)
-export const KNOWN = new Set([...Object.keys(DEFAULTS), 'gameFolder', 'lobby', 'code', 'version', 'slots', 'teamFactions', 'welcome']);
+export const KNOWN = new Set([
+  ...Object.keys(DEFAULTS),
+  'gameFolder',
+  'lobby',
+  'code',
+  'version',
+  'slots',
+  'teamFactions',
+  'welcome',
+  'conquestBattles'
+]);
+
+function readRecord(name, text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new SettingsError(`Give --${name} as JSON, such as '{"battlefront":{"landTickets":300}}'.`);
+  }
+}
 
 function fromCommandLine(words) {
   const given = {};
@@ -45,6 +65,7 @@ function fromCommandLine(words) {
     if (!words[index].startsWith('--') || value === undefined)
       throw new SettingsError(`Give every option as --name value (at "${words[index]}").`);
     if (LISTS.includes(name)) (given[name] ||= []).push(value);
+    else if (RECORDS.includes(name)) given[name] = readRecord(name, value);
     else given[name] = NUMBERS.includes(name) ? +value : SWITCHES.includes(name) ? value !== 'false' : value;
   }
   return given;
@@ -79,6 +100,12 @@ export function readConfig(words) {
   if (unknown.length) throw new SettingsError(`Unknown settings: ${unknown.join(', ')}`);
   if (!config.gameFolder) throw new SettingsError('Set gameFolder to the folder the game is installed in.');
   if (!GAME_NAMES.includes(config.game)) throw new SettingsError(`Unknown game "${config.game}". Use one of: ${GAME_NAMES.join(', ')}`);
+  const battles = Object.keys(CONQUEST_BATTLES);
+  if (config.conquestBattles !== undefined && !battles.includes(config.conquestBattles))
+    throw new SettingsError(`Unknown conquestBattles "${config.conquestBattles}". Use one of: ${battles.join(', ')}`);
+  for (const name of RECORDS)
+    if (!config[name] || typeof config[name] !== 'object' || Array.isArray(config[name]))
+      throw new SettingsError(`${name} has to be a list of options in { }.`);
   if (!CHANNELS.includes(config.channel)) throw new SettingsError(`Unknown channel "${config.channel}". Use stable or nightly.`);
   for (const name of NUMBERS)
     if (!Number.isFinite(config[name]) || config[name] < 0) throw new SettingsError(`${name} has to be a number.`);

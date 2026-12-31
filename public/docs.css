@@ -319,6 +319,46 @@ mark {
   background: var(--imp-3);
   box-shadow: 0 0 0 8px var(--imp-3);
 }
+details {
+  max-width: 100%;
+  border-top: 1px solid var(--line-hi);
+}
+details:last-of-type {
+  border-bottom: 1px solid var(--line-hi);
+}
+details[open] {
+  padding-bottom: 28px;
+}
+summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 4px;
+  list-style: none;
+  cursor: pointer;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+summary::before {
+  content: '';
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin: 0 4px;
+  border: solid var(--imp);
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+}
+details[open] > summary::before {
+  transform: rotate(45deg);
+}
+summary h3 {
+  margin: 0;
+}
+summary:hover h3 {
+  color: var(--alert);
+}
 .block {
   margin: 32px 0 0;
 }

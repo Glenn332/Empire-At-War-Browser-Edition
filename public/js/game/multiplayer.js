@@ -27,6 +27,7 @@ import { inApp } from '../platform.js';
 import { browserMath, helloRefusal } from './mathcheck.js';
 import { openServerConsole } from '../serverconsole.js';
 import { dataFingerprint } from './datafingerprint.js';
+import { hostBattlefront } from './battlefrontsettings.js';
 import { battleChecks, optionBoxes, offersRandomEvents, popCapRowsLayout, popCapSliders, popCapText, localCraftScale } from './campaignsettings.js';
 import { ownLine, ownText } from '../ownlabels.js';
 
@@ -1657,7 +1658,7 @@ async function openStaging(args) {
   };
   const startSaved = async () => {
     const snap = loaded;
-    const setup = savedMatch({ st, slots, snap, spaceWorker: !new URLSearchParams(location.search).has('nospaceworker') });
+    const setup = savedMatch({ st, slots, snap, battlefront: hostBattlefront(), spaceWorker: !new URLSearchParams(location.search).has('nospaceworker') });
     note.textContent = ownText('Sending the saved game to the players...');
     await shareDynamicMap(setup);
     const save = await packSave(snap);
@@ -2078,7 +2079,7 @@ async function openStaging(args) {
         note.textContent = ownText('Pick a campaign.');
         return;
       }
-      const { setup, seats, clash } = campaignMatch({ st, slots, entry, hotjoin: hotjoinOn(), craftScale: localCraftScale() });
+      const { setup, seats, clash } = campaignMatch({ st, slots, entry, hotjoin: hotjoinOn(), craftScale: localCraftScale(), battlefront: hostBattlefront() });
       if (clash) {
         note.textContent = ownText('{faction} already has a player. Give the computer player a side of its own.', { faction: fLabel(clash.faction) });
         return;
@@ -2112,6 +2113,7 @@ async function openStaging(args) {
       sides: { fighters, watchers, used },
       hotjoin: hotjoinOn(),
       craftScale: localCraftScale(),
+      battlefront: hostBattlefront(),
       spaceWorker: !new URLSearchParams(location.search).has('nospaceworker')
     });
     if (isDynamic(setup.mapFile)) {

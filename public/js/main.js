@@ -5,7 +5,7 @@ import { MapObjects } from './game/mapobjects.js';
 import { changeSkies } from './game/mapskies.js';
 import { addBattlePilots } from './game/battlepilots.js';
 import { typeCopiesOf } from './game/typecopies.js';
-import { ticketLimit } from './game/battlefronttickets.js';
+import { forceRows, landOverlordRow, pilotRows } from './game/battlefrontsettings.js';
 import { skySettings } from './game/skysettings.js';
 import { tacticalIntro } from './game/tacticalintro.js';
 import { cheatsAllowed, applyBattlePopulation } from './game/cheats.js';
@@ -3590,38 +3590,41 @@ async function boot() {
     box.onchange = () => setExtraFx(box.checked);
   }
   {
-    const box = $('optShooterOverlord');
+    const { input, key, flag } = landOverlordRow,
+      box = $(input);
     let on = false;
     try {
-      on = localStorage.getItem('swr-shooter-overlord') === '1';
+      on = localStorage.getItem(key) === '1';
     } catch {}
     box.checked = on;
-    window.shooterOverlord = on;
+    window[flag] = on;
     box.parentElement.title =
       ownText('With Battlefront mode on: scroll out of your soldier (or press L) to the tactical view, select and order your squads as in a normal battle, then scroll in on any of your soldiers or vehicles to take it over. Squads you order finish that order before the AI gives them new ones. In multiplayer every player commands the squads of their own slot. Takes effect from the next land battle; in multiplayer the host decides.');
     box.onchange = () => {
-      window.shooterOverlord = box.checked;
+      window[flag] = box.checked;
       try {
-        localStorage.setItem('swr-shooter-overlord', box.checked ? '1' : '0');
+        localStorage.setItem(key, box.checked ? '1' : '0');
       } catch {}
     };
   }
-  for (const [id, key, scale, kind, tip] of [
-    ['optSpaceSens', 'sens', 100, 'range', ownText('With Battlefront mode in space on: how far the craft turns for a mouse movement.')],
-    ['optSpaceCentre', 'ret', 10, 'range', ownText('With Battlefront mode in space on: how quickly the virtual stick drifts back to centre when you stop moving the mouse.')],
-    ['optSpaceCam', 'cam', 100, 'range', ownText('With Battlefront mode in space on: how far the chase camera sits behind a fighter.')],
-    ['optSpaceSticky', 'sticky', 100, 'range', ownText('With Battlefront mode in space on: how strongly the aim is drawn onto the lead point of your target once it is close. All the way left is off.')],
-    ['optSpaceSpeed', 'speed', 100, 'range', ownText('With Battlefront mode in space on: how fast every fighter flies, yours and the AI ones. 100% is the standard Battlefront pace; it changes at once, also mid-battle.')],
-    ['optSpaceSize', 'size', 100, 'range', ownText('With Battlefront mode in space on: how large fighters and bombers are drawn, hit and collide, compared with their data size. Helps with mods that build fighters to true scale beside their capital ships. Applies from the next battle.')],
-    ['optSpaceSkill', 'skill', 100, 'range', ownText('With Battlefront mode in space on: how many enemy pilots are veterans and aces. Rookies swing into turns slowly and weave lazily; aces turn crisply, weave hard and carry an Ace marker. Applies to fighters that launch after the change.')],
-    ['optSpaceInvert', 'invert', 1, 'check', ownText('With Battlefront mode in space on: pushing the mouse forward pitches the nose up.')],
-    ['optSpaceRoll', 'mouseRoll', 1, 'check', ownText('With Battlefront mode in space on: moving the mouse left and right rolls the fighter instead of turning it; A and D then turn.')],
-    ['optSpaceOverlord', 'overlord', 1, 'check', ownText('With Battlefront mode in space on: scroll far out of your craft (or press L) to pull back into the tactical view and order your fleet; zoom all the way in on one of your ships or fighters (or select it and press L) to take its controls. Applies from the next battle.')],
-    ['optSpaceAssist', 'assist', 1, 'check', ownText('With Battlefront mode in space on: shots near your target bend onto its lead point, the aim slows over enemies on a pad and sticky aim works.')]
+  for (const [id, tip] of [
+    ['optSpaceSens', ownText('With Battlefront mode in space on: how far the craft turns for a mouse movement.')],
+    ['optSpaceCentre', ownText('With Battlefront mode in space on: how quickly the virtual stick drifts back to centre when you stop moving the mouse.')],
+    ['optSpaceCam', ownText('With Battlefront mode in space on: how far the chase camera sits behind a fighter.')],
+    ['optSpaceSticky', ownText('With Battlefront mode in space on: how strongly the aim is drawn onto the lead point of your target once it is close. All the way left is off.')],
+    ['optSpaceSpeed', ownText('With Battlefront mode in space on: how fast every fighter flies, yours and the AI ones. 100% is the standard Battlefront pace; it changes at once, also mid-battle.')],
+    ['optSpaceSize', ownText('With Battlefront mode in space on: how large fighters and bombers are drawn, hit and collide, compared with their data size. Helps with mods that build fighters to true scale beside their capital ships. Applies from the next battle.')],
+    ['optSpaceSkill', ownText('With Battlefront mode in space on: how many enemy pilots are veterans and aces. Rookies swing into turns slowly and weave lazily; aces turn crisply, weave hard and carry an Ace marker. Applies to fighters that launch after the change.')],
+    ['optSpaceInvert', ownText('With Battlefront mode in space on: pushing the mouse forward pitches the nose up.')],
+    ['optSpaceRoll', ownText('With Battlefront mode in space on: moving the mouse left and right rolls the fighter instead of turning it; A and D then turn.')],
+    ['optSpaceOverlord', ownText('With Battlefront mode in space on: scroll far out of your craft (or press L) to pull back into the tactical view and order your fleet; zoom all the way in on one of your ships or fighters (or select it and press L) to take its controls. Applies from the next battle.')],
+    ['optSpaceAssist', ownText('With Battlefront mode in space on: shots near your target bend onto its lead point, the aim slows over enemies on a pad and sticky aim works.')]
   ]) {
-    const box = $(id);
+    const box = $(id),
+      { key, scale } = pilotRows[id],
+      isBox = !scale;
     if (!box) continue;
-    if (kind === 'check') box.checked = !!spaceCfg[key];
+    if (isBox) box.checked = !!spaceCfg[key];
     else {
       const kept = (spaceCfg[key] ?? (key === 'sticky' ? 0.25 : 1)) * scale;
       box.value = Math.round(kept);
@@ -3630,30 +3633,31 @@ async function boot() {
     }
     box.parentElement.title = tip;
     const save = () => {
-      if (kind !== 'check') box.dataset.kept = box.value;
-      spaceCfg[key] = kind === 'check' ? box.checked : +box.value / scale;
+      if (!isBox) box.dataset.kept = box.value;
+      spaceCfg[key] = isBox ? box.checked : +box.value / scale;
       saveSpaceCfg();
     };
     box.oninput = save;
     box.onchange = save;
   }
-  for (const [id, key, flag, def, min, max, scale, old, tip] of [
-    ['optSpaceCap', 'swr-space-cap', 'spaceShooterCap', 50, 10, 150, 1, {}, ownText('Active fighters and bombers per side in Battlefront skirmishes and Galactic Conquest, including Planetary battles. Reserve and carrier fighters wait for openings.')],
-    ['optSpaceShips', 'swr-space-ships', 'spaceShooterShips', 4, 0, 20, 1, {}, ownText('Battlefront skirmishes only. How many corvettes and frigates each side can field together. Galactic Conquest uses the fleet and faction population cap. All the way left is off.')],
-    ['optSpaceCapitals', 'swr-space-capitals', 'spaceShooterCapitals', 2, 0, 10, 1, {}, ownText('Battlefront skirmishes only. How many capital and super capital ships each side can field together. Galactic Conquest uses the fleet and faction population cap. All the way left is off.')],
-    ['optSpaceTickets', 'swr-space-tickets', 'spaceShooterTickets', 1200, 100, ticketLimit, 1, {}, ownText('With Battlefront mode in space on: each side starts with this many tickets. Every fighter or bomber sent in to replace a lost one costs one, a corvette 3, a frigate 6, a capital ship 12 and a super capital 25. A side out of tickets with no fighters or warships left loses; destroying a station still wins as usual.')],
-    ...skySettings.map(({ input, key, flag, initial, max, label }) => [
-      input, key, flag, initial, 0, max, 1, {},
-      label + ownText(' per side in the next Battlefront land skirmish. The host sets the limits. Capital ships take the first available map edges, followed by frigates and corvettes.')
+  for (const [id, tip, { key, flag, initial: def, min, max, scale }, old = {}] of [
+    ['optSpaceCap', ownText('Active fighters and bombers per side in Battlefront skirmishes and Galactic Conquest, including Planetary battles. Reserve and carrier fighters wait for openings.'), forceRows.optSpaceCap],
+    ['optSpaceShips', ownText('Battlefront skirmishes only. How many corvettes and frigates each side can field together. Galactic Conquest uses the fleet and faction population cap. All the way left is off.'), forceRows.optSpaceShips],
+    ['optSpaceCapitals', ownText('Battlefront skirmishes only. How many capital and super capital ships each side can field together. Galactic Conquest uses the fleet and faction population cap. All the way left is off.'), forceRows.optSpaceCapitals],
+    ['optSpaceTickets', ownText('With Battlefront mode in space on: each side starts with this many tickets. Every fighter or bomber sent in to replace a lost one costs one, a corvette 3, a frigate 6, a capital ship 12 and a super capital 25. A side out of tickets with no fighters or warships left loses; destroying a station still wins as usual.'), forceRows.optSpaceTickets],
+    ...skySettings.map(({ input, label }) => [
+      input,
+      label + ownText(' per side in the next Battlefront land skirmish. The host sets the limits. Capital ships take the first available map edges, followed by frigates and corvettes.'),
+      forceRows[input]
     ]),
-    ['optShooterVehicles', 'swr-shooter-vehicles', 'shooterVehicles', 6, 1, 31, 1, {}, ownText('Vehicles per side in land and Planetary Battlefront. In Galactic Conquest, extra vehicles wait in reserve for a free slot. Move fully right for Unlimited.')],
-    ['optShooterCap', 'swr-shooter-cap', 'shooterCap', 50, 10, 200, 1, {}, ownText('Maximum active soldiers per side in land and Planetary Battlefront. Galactic Conquest uses available infantry reserves. Vehicles and their seated crews use no soldier slots in Galactic Conquest.')],
-    ['optShooterTickets', 'swr-shooter-tickets', 'shooterTickets', 150, 50, ticketLimit, 1, { 0: 150, 1: 150 }, ownText('With Battlefront mode on: each side starts with this many reinforcement tickets. Every soldier lost costs one, every vehicle two, and a side holding more than half the points drains the others by one every 5 s. A side out of tickets loses.')],
-    ['optShooterConquest', 'swr-shooter-conquest', 'shooterConquest', 20, 10, 50, 10, {}, ownText('With Battlefront mode on, in conquest land battles: each infantry company a side sends is worth its soldier count times this many tickets. Vehicles are worth one each and do not respawn.')],
-    ['optShooterFocus', 'swr-shooter-focus', 'shooterFocus', 100, 0, 100, 100, { 0: 0, 1: 100 }, ownText('With Battlefront mode on: how much the edges of the view soften while you aim down the sights. All the way left is off.')],
-    ['optAutosave', 'swr-autosave-minutes', 'autosaveMinutes', 0, 0, 60, 1, {}, ownText('In galactic conquest: saves the game after this many minutes of unpaused play on the galaxy map, and the advisor says so. In multiplayer only the host saves, with its own setting, and every player sees the notice. All the way left is off.')],
-    ['optAutosaveKeep', 'swr-autosave-keep', 'autosaveKeep', 3, 1, 20, 1, {}, ownText('In galactic conquest: how many timed autosaves are kept. Once there are this many, the next one writes over the oldest.')],
-    ['optShooterBlur', 'swr-shooter-blur', 'shooterBlur', 0, 0, 100, 100, { 0: 0, 1: 100 }, ownText('With Battlefront mode on: how much fast camera turns smear the view. All the way left is off.')]
+    ['optShooterVehicles', ownText('Vehicles per side in land and Planetary Battlefront. In Galactic Conquest, extra vehicles wait in reserve for a free slot. Move fully right for Unlimited.'), forceRows.optShooterVehicles],
+    ['optShooterCap', ownText('Maximum active soldiers per side in land and Planetary Battlefront. Galactic Conquest uses available infantry reserves. Vehicles and their seated crews use no soldier slots in Galactic Conquest.'), forceRows.optShooterCap],
+    ['optShooterTickets', ownText('With Battlefront mode on: each side starts with this many reinforcement tickets. Every soldier lost costs one, every vehicle two, and a side holding more than half the points drains the others by one every 5 s. A side out of tickets loses.'), forceRows.optShooterTickets, { 0: 150, 1: 150 }],
+    ['optShooterConquest', ownText('With Battlefront mode on, in conquest land battles: each infantry company a side sends is worth its soldier count times this many tickets. Vehicles are worth one each and do not respawn.'), forceRows.optShooterConquest],
+    ['optShooterFocus', ownText('With Battlefront mode on: how much the edges of the view soften while you aim down the sights. All the way left is off.'), { key: 'swr-shooter-focus', flag: 'shooterFocus', initial: 100, min: 0, max: 100, scale: 100 }, { 0: 0, 1: 100 }],
+    ['optAutosave', ownText('In galactic conquest: saves the game after this many minutes of unpaused play on the galaxy map, and the advisor says so. In multiplayer only the host saves, with its own setting, and every player sees the notice. All the way left is off.'), { key: 'swr-autosave-minutes', flag: 'autosaveMinutes', initial: 0, min: 0, max: 60, scale: 1 }],
+    ['optAutosaveKeep', ownText('In galactic conquest: how many timed autosaves are kept. Once there are this many, the next one writes over the oldest.'), { key: 'swr-autosave-keep', flag: 'autosaveKeep', initial: 3, min: 1, max: 20, scale: 1 }],
+    ['optShooterBlur', ownText('With Battlefront mode on: how much fast camera turns smear the view. All the way left is off.'), { key: 'swr-shooter-blur', flag: 'shooterBlur', initial: 0, min: 0, max: 100, scale: 100 }, { 0: 0, 1: 100 }]
   ]) {
     const box = $(id);
     let v = def;

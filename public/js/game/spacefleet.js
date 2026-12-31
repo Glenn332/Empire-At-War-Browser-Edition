@@ -4,6 +4,7 @@ import { Hangar, unitTypeOf, Walker, crewOf, Launcher } from './hangar.js';
 import { autoCombatant } from './galacticautoresolve.js';
 import { reserveCombatants, skirmishWinner } from './battlefrontresolve.js';
 import { controlRulesOf } from './controlrules.js';
+import { decidedByHost } from './battlefrontsettings.js';
 import { fitCraft } from './craftfit.js';
 import { NO_RULES } from './forcerules.js';
 import { rosterOf } from './fleetroster.js';
@@ -663,7 +664,7 @@ export class SpaceDirector {
       this.payCarrier(u);
       if (!numbers?.Hull) this.armour(u);
       if (u.fstate) {
-        const k = clamp((this.s && this.s.cfg ? this.s.cfg.skill ?? 0.5 : 0.5), 0, 1),
+        const k = clamp(decidedByHost(this.game.setup, 'pilotSkill', this.s?.cfg?.skill ?? 0.5), 0, 1),
           ace = SKILL.ace[0] + (SKILL.ace[1] - SKILL.ace[0]) * k,
           vet = SKILL.vet[0] + (SKILL.vet[1] - SKILL.vet[0]) * k,
           h = Math.sin(u.id * 91.17 + 7.3) * 43758.5453,
@@ -718,8 +719,8 @@ export class SpaceDirector {
   // The Fighter speed setting (1 = our pace) scales every fighter's top and minimum speed, at once for those
   // already flying.
   speedSetting() {
-    const v = this.s && this.s.cfg ? this.s.cfg.speed : undefined;
-    return clamp(Number.isFinite(v) ? v : 1, 0.5, 2);
+    const own = this.s?.cfg?.speed;
+    return clamp(decidedByHost(this.game.setup, 'fighterSpeed', Number.isFinite(own) ? own : 1), 0.5, 2);
   }
 
   respeed(k) {

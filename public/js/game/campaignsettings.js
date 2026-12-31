@@ -3,6 +3,7 @@ import { unlockBelowTech } from './galacticproduction.js';
 import { expansion } from '../edition.js';
 import { embeddedOn } from '../embedded.js';
 import { ownText } from '../ownlabels.js';
+import { pilotSettings } from './battlefrontsettings.js';
 
 const key = s =>
   String(s || '')
@@ -86,11 +87,7 @@ export function setPopCaps(g, o) {
 // The space Battlefront Fighter size (Options, Tweaks) of this machine. The host sends theirs with a campaign or
 // battle setup so every player's craft are the size the host deals hits at.
 export function localCraftScale() {
-  try {
-    return clampCraftScale(JSON.parse(localStorage.getItem('swr-space-shooter-settings') || '{}').size);
-  } catch {
-    return 1;
-  }
+  return clampCraftScale(pilotSettings().size);
 }
 
 const clampCraftScale = value => Math.max(1, Math.min(4, +value || 1));
@@ -116,6 +113,13 @@ export function setBattlefront(setup, { land, space, craftScale }) {
       delete setup.craftScale;
     }
   }
+}
+
+// The way a conquest fights its battles, in its setup too. Returns the choice as the galaxy keeps it.
+export function chooseBattleModes(setup, { land, space, orbital, rts }, craftScale) {
+  const modes = { land: !!land, space: !!space, orbital: !!orbital, rts: !orbital && !!rts };
+  setBattlefront(setup, { land: !modes.rts && (modes.land || modes.orbital), space: !modes.rts && (modes.space || modes.orbital), craftScale });
+  return modes;
 }
 
 const battleChoices = [

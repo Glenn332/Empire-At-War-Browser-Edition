@@ -17,7 +17,7 @@ import { sabotageStructure } from './galacticsabotage.js';
 import { completePurchase } from './blackmarket.js';
 import { locateRecord } from './galacticsell.js';
 import { isRaidForce } from './raid.js';
-import { setPopCaps, setBattlefront } from './campaignsettings.js';
+import { chooseBattleModes, setPopCaps, setBattlefront } from './campaignsettings.js';
 import { galacticCheat } from './cheats.js';
 import { raiseTech } from './galacticproduction.js';
 import { placeStartingForce } from './galaxy.js';
@@ -441,13 +441,7 @@ export function runCommand(game, faction, cmd) {
       return {};
     case 'battleModes': {
       if (game.net && game.actingPid !== game.net.lock?.hostPlayer) return {};
-      const { land, space, orbital, rts } = cmd.modes || {};
-      g.battleModes = { land: !!land, space: !!space, orbital: !!orbital, rts: !orbital && !!rts };
-      setBattlefront(game.setup, {
-        land: !g.battleModes.rts && !!(land || orbital),
-        space: !g.battleModes.rts && !!(space || orbital),
-        craftScale: cmd.craftScale
-      });
+      g.battleModes = chooseBattleModes(game.setup, cmd.modes || {}, cmd.craftScale);
       return { ok: true };
     }
     case 'popcaps': {

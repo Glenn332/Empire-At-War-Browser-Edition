@@ -24,8 +24,14 @@ export const withAnswers = own =>
     set: (target, key, value) => ((own[key] = value), true)
   });
 
-// The settings of a page live in its checkboxes and sliders. A server has none, so every setting keeps its default.
+// The settings of a page live in its checkboxes and sliders. A server has the ones its owner can choose (modeoptions.mjs),
+// as `settingInputs` of the window, and every other setting keeps its default.
 const SETTING = /^(opt|gfx)/;
+
+function settingInput(window, id) {
+  const value = window.settingInputs?.[id];
+  return value === undefined ? null : { value: String(value), checked: value === true };
+}
 
 function memoryStorage() {
   const values = new Map();
@@ -56,7 +62,7 @@ export function installPageStandIns(
     // (always hidden: a hidden page steps its battles from a timer instead of from drawn frames)
     document: withAnswers({
       hidden: true,
-      getElementById: id => (SETTING.test(id) ? null : silent),
+      getElementById: id => (SETTING.test(id) ? settingInput(window, id) : silent),
       querySelectorAll: () => [],
       pointerLockElement: null,
       hasFocus: () => false
@@ -65,6 +71,7 @@ export function installPageStandIns(
     history: silent,
     requestAnimationFrame: () => 0,
     cancelAnimationFrame() {},
+    focus() {},
     devicePixelRatio: 1,
     innerWidth: 1280,
     innerHeight: 720,

@@ -8,7 +8,8 @@ const read = file => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'
   guide = read('public/dedicated-server.html'),
   found = (text, pattern) => [...text.matchAll(pattern)].map(match => match[1]);
 
-const rows = found(guide, /<dt><code>(\w+)<\/code><\/dt>/g);
+const lists = found(guide, /<dl class="entries settingRows">([\s\S]*?)<\/dl>/g),
+  rows = lists.flatMap(list => found(list, /<dt><code>(\w+)<\/code><\/dt>/g));
 assert.deepEqual([...rows].sort(), [...KNOWN].sort(), 'the settings of the guide');
 const manual = read('server/README.md');
 for (const name of KNOWN) assert(manual.includes('`' + name + '`'), `the README has ${name}`);

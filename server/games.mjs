@@ -14,6 +14,16 @@ const GAMES = {
 };
 export const GAME_NAMES = Object.keys(GAMES);
 
+// How the battles of a conquest are fought, by the name conquestBattles gives.
+export const CONQUEST_BATTLES = {
+  normal: {},
+  'battlefront-land': { land: true },
+  'battlefront-space': { space: true },
+  battlefront: { land: true, space: true },
+  'battlefront-planetary': { orbital: true },
+  planetary: { rts: true }
+};
+
 const DEFAULTS = {
   popCap: 0,
   fog: true,
@@ -26,7 +36,7 @@ const DEFAULTS = {
   everyFaction: true
 };
 
-function campaignStart(catalog, wanted) {
+function campaignStart(catalog, wanted, battles) {
   const entry = wanted ? findNamed(catalog.campaigns, wanted, campaign => campaign.name) : catalog.campaigns[0];
   if (!entry)
     throw new SettingsError(
@@ -39,7 +49,7 @@ function campaignStart(catalog, wanted) {
     tech: number('MP_Default_Start_Tech_Level', 1),
     maxTech: number('MP_Default_Max_Tech_Level', 5),
     autoResolve: number('MP_Default_Allow_Auto_Resolve', 2) === 0 ? 0 : 2,
-    battleModes: {}
+    battleModes: { ...CONQUEST_BATTLES[battles] }
   };
 }
 
@@ -61,7 +71,7 @@ export async function roomState(catalog, config, round) {
   if (!game) throw new SettingsError(`Unknown game "${config.game}". Use one of: ${GAME_NAMES.join(', ')}`);
   const maps = [config.maps ?? []].flat(),
     wanted = maps[round % maps.length],
-    start = game.type === 'campaign' ? campaignStart(catalog, wanted) : battleStart(catalog, game, wanted),
+    start = game.type === 'campaign' ? campaignStart(catalog, wanted, config.conquestBattles) : battleStart(catalog, game, wanted),
     rules = await catalog.rulesFor(game.type),
     teams = config.teamFactions ?? catalog.factions;
   return {

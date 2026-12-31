@@ -26,6 +26,7 @@ import { SpaceDirector, isDecor, spinTime } from './spacefleet.js';
 import { MENU_CSS, buildDeploy, refreshDeploy, drawMap, showEnd as endScreen } from './spacemenus.js';
 import { Walker, crewOf } from './hangar.js';
 import { SpaceOverlord } from './spaceoverlord.js';
+import { decidedByHost, PILOT_DEFAULTS, PILOT_KEY } from './battlefrontsettings.js';
 import { SeatBoard, seatsOf, seatable, SEAT_NAMES } from './spacegunner.js';
 import { SPREAD, loadCfg, updateSpread, scatterShot, pilotReticle } from './infantryaim.js';
 import { pressed, keysOf, keyName, held } from './keybinds.js';
@@ -170,9 +171,9 @@ const SECTIONS = ['Hangar', 'Hero', 'Fighter', 'Bomber', 'Transport', 'Corvette'
 // `reach`, else a point `far` ahead. The aim goes to the host at most `every` seconds apart when it changes.
 const GUN = { side: 0.8, up: 0.45, back: 0.25, slack: 1.2, cone: 0.02, reach: 9000, far: 4000, every: 0.05, fov: 60 };
 const SEAT_TURN = { fore: 0, port: Math.PI / 2, aft: Math.PI, starboard: -Math.PI / 2 };
-const CFG_KEY = 'swr-space-shooter-settings',
+const CFG_KEY = PILOT_KEY,
   HINT_KEY = 'swr-space-shooter-hints';
-const CFG = { sens: 1, invert: false, cam: 1, arcs: false, mouseRoll: false, assist: true, ret: 1, sticky: 0.25, skill: 0.5, speed: 1, size: 1, overlord: false, v: 3 };
+const CFG = { ...PILOT_DEFAULTS };
 try {
   const saved = JSON.parse(localStorage.getItem(CFG_KEY) || '{}');
   if (!(saved.v >= 2)) delete saved.sticky;
@@ -820,7 +821,7 @@ export class SpaceShooter extends CraftCommander {
   }
 
   makeOverlord() {
-    return new SpaceOverlord(this, (CFG.overlord || /[?&]overlord(&|$)/.test(location.search)) && !this.game.setup?.benchmark);
+    return new SpaceOverlord(this, (decidedByHost(this.game.setup, 'spaceOverlord', !!CFG.overlord) || /[?&]overlord(&|$)/.test(location.search)) && !this.game.setup?.benchmark);
   }
 
   // The modes of this battle that have a part of their own, such as cockpits.

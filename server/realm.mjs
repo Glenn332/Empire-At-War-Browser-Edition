@@ -72,8 +72,8 @@ export class Realm {
     // (before there is a document: the Lua machine looks for one and then expects a whole browser)
     vm.runInContext(`(function (window) {${sourceOf(FENGARI)}\n})`, this.window)(this.window);
     installPageStandIns(this.window, { address, parent, storage: parent.localStorage });
-    const { autosaveMinutes, autosaveKeep, resultsSeconds } = parent;
-    Object.assign(this.window, { autosaveMinutes, autosaveKeep, resultsSeconds });
+    const { autosaveMinutes, autosaveKeep, resultsSeconds, pageSettings } = parent;
+    Object.assign(this.window, { autosaveMinutes, autosaveKeep, resultsSeconds, pageSettings, ...pageSettings });
     this.installTimers();
     this.installThreads(threads);
     this.installChannels();

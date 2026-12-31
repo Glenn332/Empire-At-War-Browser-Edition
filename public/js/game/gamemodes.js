@@ -12,6 +12,7 @@ import { readMapObjects } from './mapobjects.js';
 import { readSkies } from './mapskies.js';
 import { readBattleGround, withKnownGrounds } from './groundfiles.js';
 import { ownText } from '../ownlabels.js';
+import { isJoined } from './battlefrontsettings.js';
 
 const STORE = 'swr-mode-settings';
 const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
@@ -363,12 +364,11 @@ export const mapRules = async () => combinedRules((await mapMods()).map(entry =>
 // Puts the mod scripts that run in a battle of this kind ("space" or "land") into its setup. They are no part of a save:
 // a loaded battle runs the scripts that are on now, with the settings of now. A replay keeps those it was recorded with.
 // In multiplayer the host's mods run, with the host's settings, on the host's machine alone (modshare.js).
-const joined = ({ net, shooterNet }) => (!!net && net.me !== 0) || shooterNet?.role === 'client';
 export async function addModScripts(setup, battle) {
   if (setup.replay) return;
   delete setup.modScripts;
   delete setup.battleRules;
-  if (setup.attract || joined(setup)) return;
+  if (setup.attract || isJoined(setup)) return;
   const running = (await modScripts()).filter(entry => entry.script && entry.battles.includes(battle) && switchedOn(entry)),
     rules = await battleRulesFor(battle);
   if (running.length) setup.modScripts = running.map(modeSetup);

@@ -4,6 +4,7 @@ import { inCategory } from './land.js';
 import { keysOf, keyName } from './keybinds.js';
 import { heightAt } from './terrain.js';
 import { controlRulesOf } from './controlrules.js';
+import { decidedByHost } from './battlefrontsettings.js';
 import { ownText } from '../ownlabels.js';
 // game and mod text goes into markup escaped, so a unit name can't carry HTML
 const html = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -39,7 +40,7 @@ export class Overlord {
   constructor(sh) {
     this.sh = sh;
     const g = sh.game;
-    if (g.setup.overlord === undefined) g.setup.overlord = !!globalThis.shooterOverlord || /[?&]overlord(&|$)/.test(location.search);
+    if (g.setup.overlord === undefined) g.setup.overlord = decidedByHost(g.setup, 'landOverlord', !!globalThis.shooterOverlord) || /[?&]overlord(&|$)/.test(location.search);
     this.on = !!g.setup.overlord && !g.setup.benchmark;
     this.pull = 0;
     this.pullAt = 0;

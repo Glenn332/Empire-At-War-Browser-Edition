@@ -18,7 +18,8 @@ const { CHAT_BURST, CHAT_RATE, cleanName, rateGate } = await import('../public/j
   { seatsFor } = await import('../public/js/game/hotjoin.js'),
   { decideGround } = await import('../public/js/game/battlegrounds.js'),
   { tellPiloting } = await import('../public/js/game/squadronpiloting.js'),
-  { localCraftScale } = await import('../public/js/game/campaignsettings.js'),
+  { chooseBattleModes, localCraftScale } = await import('../public/js/game/campaignsettings.js'),
+  { hostBattlefront } = await import('../public/js/game/battlefrontsettings.js'),
   { listingContent } = await import('../public/js/game/lobbycontent.js'),
   { packSave } = await import('../public/js/game/savegame.js');
 
@@ -260,7 +261,8 @@ export class Room {
       slots: this.slots,
       entry: this.campaign,
       hotjoin: this.state.hotjoin,
-      craftScale: localCraftScale()
+      craftScale: localCraftScale(),
+      battlefront: hostBattlefront()
     });
     if (clash) throw new Error(`${clash.faction} already has a player.`);
     return { setup, seats };
@@ -275,6 +277,7 @@ export class Room {
         sides,
         hotjoin: state.hotjoin,
         craftScale: localCraftScale(),
+        battlefront: hostBattlefront(),
         spaceWorker: true
       });
     await tellPiloting(setup);
@@ -283,9 +286,16 @@ export class Room {
     return { setup, seats: seatsFor(seated, setup.players, sides.used) };
   }
 
+  // A conquest goes on with the battles it was saved with, unless the settings of the server name others.
+  setConquestBattles(setup, galaxy) {
+    const modes = this.config.conquestBattles ? this.state.battleModes : galaxy.battleModes;
+    if (modes) galaxy.battleModes = chooseBattleModes(setup, modes, localCraftScale());
+  }
+
   async savedStart() {
     const snap = this.save,
-      setup = savedMatch({ st: this.state, slots: this.slots, snap, spaceWorker: true });
+      setup = savedMatch({ st: this.state, slots: this.slots, snap, battlefront: hostBattlefront(), spaceWorker: true });
+    if (snap.mode === 'galactic') this.setConquestBattles(setup, snap.galaxy);
     await tellPiloting(setup);
     // (seats a hot join could offer are those of a new game)
     delete setup.hotjoin;
