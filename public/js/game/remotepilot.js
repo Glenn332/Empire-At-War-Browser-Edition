@@ -2,6 +2,7 @@
 // the checks of what they send. The host of a Battlefront (spacenet.js) and the commanders of a strategy battle who
 // fly their own squadrons (squadronpilots.js) build on it. Nothing here needs a page: the battle thread loads it too.
 import { refreshMods } from './abilities.js';
+import { craftTurrets, holdTurrets, letTurretsGo } from './craftturrets.js';
 import { AlternateBudget } from './alternatefire.js';
 import { controlRulesOf } from './controlrules.js';
 import { CraftCommander, VOLLEY, isBomb, isHoming } from './craftcommander.js';
@@ -116,6 +117,8 @@ export class RemotePilot extends CraftCommander {
     this.sys = this.me.maxShield > 0 ? 3 : 2;
     this.pow = this.sys === 3 ? [2, 2, 2] : [2, 2];
     this.status = null;
+    this.turretModel = null;
+    this.turrets = null;
     this.wingOrders = new WingOrders(this);
     this.strongShots = new AlternateBudget();
   }
@@ -137,9 +140,10 @@ export class RemotePilot extends CraftCommander {
 
   // A pose from the player's page, stamped with that page's clock (ms): a late or reordered one is dropped, and the
   // velocity between poses is kept to carry the craft on until the next one.
-  hear(p, at) {
+  hear(p, at, turrets) {
     const now = this.clock;
     if (Number.isFinite(at) && this.pose && at <= this.poseAt) return;
+    if (turrets) holdTurrets(this.me, turrets);
     const requested = p;
     p = this.fence(p, now);
     if (p[0] !== requested[0] || p[1] !== requested[1] || p[2] !== requested[2])
@@ -270,10 +274,24 @@ export class RemotePilot extends CraftCommander {
       }
   }
 
+  // Where a shot of one of the craft's turrets starts: at the barrel's end as the battle has the craft and the turret.
+  turretMuzzle([index, barrel]) {
+    const unit = this.me,
+      hardpoint = unit.hardpoints?.[index];
+    if (!hardpoint || !Number.isInteger(barrel) || barrel < 0) return null;
+    if (this.turretModel !== unit.model || !this.turrets?.size) {
+      this.turretModel = unit.model;
+      this.turrets = craftTurrets(unit, unit.hardpoints.filter(gun => gun.heldAim || gun.onTurret));
+    }
+    const turret = this.turrets.get(hardpoint);
+    return turret ? turret.muzzle(turret.barrel(barrel), { x: 0, y: 0, z: 0 }) : null;
+  }
+
   letGo() {
     this.freeFleet();
     this.volleyOwed.length = 0;
     const u = this.me;
+    if (u?.isFighter) letTurretsGo(u);
     if (this.status && u) {
       const i = u.statuses.indexOf(this.status);
       if (i >= 0) u.statuses.splice(i, 1);
@@ -373,8 +391,11 @@ export class PilotHost {
       const reach = SHOT_REACH.size * (u.hitRadius || 0) + SHOT_REACH.speed * (u.maxSpeed || 0) + SHOT_REACH.base;
       if (Math.hypot(m.at[0] - P[0], m.at[1] - P[1], m.at[2] - P[2]) <= reach) P = m.at;
     }
+    const barrelEnd = Array.isArray(m.g) ? R.turretMuzzle(m.g) : null;
+    if (barrelEnd) P = [barrelEnd.x, barrelEnd.y, barrelEnd.z];
     const o = m.o && typeof m.o === 'object' ? m.o : {},
       opts = { range: Math.min(gun.range * 1.2, Number.isFinite(o.range) && o.range > 0 ? o.range : gun.range) };
+    if (barrelEnd) opts.shownFrom = barrelEnd;
     const ahead = this.firedAgo(peer, m);
     if (ahead > 0) opts.ahead = ahead;
     if (Number.isFinite(gun.damage)) opts.damage = Math.min(gun.damage, Number.isFinite(o.damage) && o.damage >= 0 ? o.damage : gun.damage);

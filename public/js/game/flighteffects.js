@@ -333,7 +333,8 @@ export class FlightEffects {
     const flash = this.effects.Gun_Flash,
       craft = shot.from;
     if (!flash || !craft || shot.missile || shot.age >= FLASH_LIGHT.time || craft !== this.flown) return;
-    const back = (shot.flown || 0) * inverse,
+    // (the age of a shot seen leaving its gun runs with where it is drawn)
+    const back = shot.shownFrom ? shot.age : (shot.flown || 0) * inverse,
       along = shot.age * (craft.speed || 0),
       level = Math.cos(craft.pitch || 0),
       x = shot.x - shot.vx * back + Math.cos(craft.heading) * level * along,

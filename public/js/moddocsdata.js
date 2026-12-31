@@ -2127,7 +2127,7 @@ export const RULE_GROUPS = [
       Shot_Delay: 'Seconds between two strong shots.',
       Shot_Charge: 'Seconds to charge one in full.',
       Shot_Least_Charge: 'The share of the damage it does when let go at once.',
-      Self_Aimed_Guns: '1: turrets, rear guns and all-round guns of a craft aim and fire by themselves, first at the target of the pilot. 0: the pilot fires them with the other guns.',
+      Self_Aimed_Guns: '1: turrets, rear guns and all-round guns of a craft aim and fire by themselves, first at the target of the pilot. A turret fires once its barrels point at the target, and only within the turn and lift of its data. 0: the pilot fires them with the other guns.',
       Ion_Fire_Rate: '1: ion guns on hardpoints keep the pulses, recharge and damage of their hardpoint. 0: they fire faster with weaker shots, as lasers do. Craft with a `Gun_Delay` of their own fire as that says.',
       Weapon_Choice: '1: pilots pick which kind of guns (Z) and launchers (N) fires. 0: all of them. In `<Flight_Keys>` these are `Switch_Guns` and `Switch_Launcher`.'
     }

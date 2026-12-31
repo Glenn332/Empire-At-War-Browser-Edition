@@ -816,6 +816,8 @@ class Hardpoint {
     this.local = { x: 0, y: 0, z: 0 };
     this.fireLocal = [];
     this.turretPivot = null;
+    // the yaw and pitch a player's craft holds this turret at (craftturrets.js)
+    this.heldAim = null;
     this.randomBetweenBones = def.bool('Randomize_Between_Fire_Bones', true);
     this.facing = 0;
     this.model = null;
@@ -1864,6 +1866,7 @@ export class Unit {
           hp.onTurret = true;
           this.turretAim ??= {
             yaw: 0,
+            pitch: 0,
             rate: (this.type.num('Turret_Rotate_Speed', 3) || 3) * LOGIC_FPS * DEG,
             limit: (Math.min(360, this.type.num('Turret_Rotate_Extent_Degrees', 360)) * DEG) / 2,
             // the player's turret in a fighter: it is drawn where it is held
@@ -6415,14 +6418,8 @@ export class World {
     return (u.type?.num('Targeting_Fire_Inaccuracy_Fixed_Radius', 0) || 0) * 2;
   }
 
-  launch(proj, shooter, target, targetHp, x, y, z, damageType, inaccuracy, opts = null) {
-    const sight = isMissileGun((proj.asGun ??= { proj })) ? sightOf(this.controlRules?.values, shooter, proj, target) : null,
-      flies = sight || torpedoAtShip(this.controlRules?.values, shooter, proj, target),
-      speed = (flies?.speed || boltSpeed(this.controlRules?.values, shooter, proj)) * (opts?.pace || 1);
-    if (!(speed > 0)) return;
-    if (!targetHp && target.hpDriven) targetHp = this.pickHardpoint(target, x, y, shooter);
-    const cat = categoryOf(proj),
-      tp = targetHp ? targetHp.worldPos(_p2) : { x: target.x, y: target.y, z: rangedTargetHeight(target) };
+  // Where a shot fired from there meets the target, for one that hits it at tp.
+  leadPoint(proj, shooter, target, tp, x, y, z, speed) {
     let lead = leadOf(_p3, x, y, z, target, tp.x, tp.y, tp.z, speed);
     // (pilots of a low level aim short of where a person will be)
     const share = lead && this.leadShare && shooter.isFighter && target.isFighter ? this.leadShare(shooter, target) : 1;
@@ -6438,6 +6435,28 @@ export class World {
       lead.y = tp.y;
       lead.z = tp.z;
     }
+    return lead;
+  }
+
+  // The same for a bolt fired by its own rules at a target, or at a hardpoint of it.
+  boltMeets(proj, shooter, target, targetHp, x, y, z, out) {
+    const at = targetHp ? targetHp.worldPos(_p2) : { x: target.x, y: target.y, z: rangedTargetHeight(target) },
+      point = this.leadPoint(proj, shooter, target, at, x, y, z, boltSpeed(this.controlRules?.values, shooter, proj));
+    out.x = point.x;
+    out.y = point.y;
+    out.z = point.z;
+    return out;
+  }
+
+  launch(proj, shooter, target, targetHp, x, y, z, damageType, inaccuracy, opts = null) {
+    const sight = isMissileGun((proj.asGun ??= { proj })) ? sightOf(this.controlRules?.values, shooter, proj, target) : null,
+      flies = sight || torpedoAtShip(this.controlRules?.values, shooter, proj, target),
+      speed = (flies?.speed || boltSpeed(this.controlRules?.values, shooter, proj)) * (opts?.pace || 1);
+    if (!(speed > 0)) return;
+    if (!targetHp && target.hpDriven) targetHp = this.pickHardpoint(target, x, y, shooter);
+    const cat = categoryOf(proj),
+      tp = targetHp ? targetHp.worldPos(_p2) : { x: target.x, y: target.y, z: rangedTargetHeight(target) };
+    const lead = this.leadPoint(proj, shooter, target, tp, x, y, z, speed);
     if (opts && opts.hp && !this.hpInCone(shooter, opts.hp, lead.x, lead.y, lead.z)) return false;
     const dist = Math.hypot(lead.x - x, lead.y - y, lead.z - z);
     const own = Array.isArray(inaccuracy),
@@ -6514,6 +6533,7 @@ export class World {
       sx: x,
       sy: y,
       sz: z,
+      shownFrom: opts?.shownFrom || null,
       aim,
       flown: 0,
       reach,
@@ -6564,7 +6584,8 @@ export class World {
     projectile.id = ++shotIds;
     const shot = this.addShot(projectile);
     shot.hidden = this.shotHidden(shot);
-    const { def, x, y, z } = projectile;
+    const { def } = projectile,
+      { x, y, z } = projectile.shownFrom || projectile;
     const effect = (def._made ??= particleFile(def.str('Projectile_Object_Creation_Particle')));
     if (effect && this.fx.made && !this.viewFogged(x, y)) this.fx.made(effect, x, y, z);
   }
