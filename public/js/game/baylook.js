@@ -1,8 +1,8 @@
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three/build/three.module.js';
 import { loadTexture, parseTexture } from '../dds.js';
 import { decodeDXT } from '../ddsdecode.js';
 import { fetchBinary } from '../vfs.js';
-import { lighting } from '../model.js';
+import { CLOUD_GLSL, lighting } from '../model.js';
 
 const LOOKS = {
   imperial: {
@@ -57,6 +57,8 @@ uniform float bayShade;
 uniform highp sampler2DShadow shadowMap;
 uniform mat4 shadowMatrix;
 uniform float shadowOn, shadowTexel;
+uniform vec3 fogTint;
+${CLOUD_GLSL}
 varying vec2 vUv;
 varying vec3 vWp;
 varying vec3 vN;
@@ -73,7 +75,7 @@ float bayLit() {
 }
 void main() {
   vec4 t = texture2D(map, vUv);
-  gl_FragColor = vec4(t.rgb * tint * bayLit(), 1.0);
+  gl_FragColor = vec4(mix(fogTint, t.rgb * tint * bayLit(), throughCloud(vWp)), 1.0);
 }`,
   SHADE = 0.4;
 
@@ -86,12 +88,23 @@ export function bayMaterial(map, tint = 1) {
       shadowMap: lighting.shadowMap,
       shadowMatrix: lighting.shadowMatrix,
       shadowOn: lighting.shadowOn,
-      shadowTexel: lighting.shadowTexel
+      shadowTexel: lighting.shadowTexel,
+      fogTint: lighting.fogTint,
+      cloudRange: lighting.cloudRange
     },
     vertexShader: BAY_VERT,
     fragmentShader: BAY_FRAG,
     side: THREE.DoubleSide
   });
+}
+
+// beams and pipes: no shadow falls on them, but the cloud a craft comes through hides them like the rest
+function unshadedMaterial(map, tint) {
+  const material = bayMaterial(map);
+  material.uniforms.tint.value.setRGB(0.85 * tint, 0.87 * tint, 0.9 * tint);
+  material.uniforms.bayShade.value = 1;
+  material.side = THREE.FrontSide;
+  return material;
 }
 
 const PPU = 112,
@@ -172,7 +185,7 @@ export function shadedTube(len, r, tex, tint = 1, seg = 12) {
     uv = geo.attributes.uv;
   for (let i = 0; i < uv.count; i++) uv.setY(i, (uv.getY(i) * len) / (r * 40));
   uv.needsUpdate = true;
-  return new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: gameTexture(tex), fog: false, color: new THREE.Color(0.85 * tint, 0.87 * tint, 0.9 * tint) }));
+  return new THREE.Mesh(geo, unshadedMaterial(gameTexture(tex), tint));
 }
 
 function paint(w, h, regions, imgs) {

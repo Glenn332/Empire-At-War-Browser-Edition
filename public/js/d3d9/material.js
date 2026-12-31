@@ -4,6 +4,7 @@
 // material's values), rather than our look-alike of the original shader of that name.
 import { fetchBinary, fetchBaseFile } from '../vfs.js';
 import { decodeShader, fourcc } from './shadercode.js';
+import { DEPTHS_GLSL } from '../game/grounddepths.js';
 import {
   ParameterShape,
   ParameterType,
@@ -38,6 +39,7 @@ const PER_DRAW_VECTORS = /^(EYE_POSITION|EYE_OBJ_POSITION|LIGHT_SCALE|DIR_LIGHT_
 const perDrawSemantic = semantic => MATRICES.has(semantic) || PER_DRAW_VECTORS.test(semantic);
 // (the per-draw values a pixel shader works out itself; it is handed the others by the vertex shader)
 const PIXEL_OWN = new Set(['EYE_POSITION', 'LIGHT_SCALE', 'VIEW', 'VIEWINVERSE']);
+const LAMP_GROUPS = 16; // of a land map (game/battletimes.js): MAP_LAMPS, four in each register
 const PALETTE = 'SKINMATRIXARRAY';
 const BONES = 24;
 
@@ -281,6 +283,20 @@ export function alphaBlendedEffect(compiled) {
   return blended;
 }
 
+// The effect drawn on particles: its vertex shader is handed quads laid out from the values of each particle
+// (PARTICLE_GLSL and PARTICLE_WGSL) instead of a mesh's vertices. Null for one that reads bones, which particles have not.
+const particleEffects = new WeakMap();
+export function particleEffect(compiled) {
+  if (compiled.vertex.palette) return null;
+  let drawn = particleEffects.get(compiled);
+  if (!drawn) {
+    drawn = { ...compiled, id: nextEffectId++, particles: true, extraPasses: [], glsl: null, wgsl: new Map(), wgslTranslation: null };
+    drawn.glsl = buildGlsl(drawn);
+    particleEffects.set(compiled, drawn);
+  }
+  return drawn;
+}
+
 // What one shader reads: its constant registers by where their values come from, its samplers, its bone palette, its
 // constant program (run on the CPU, or in the shader itself when it reads values of the object drawn).
 function stagePlan(effect, program, stage) {
@@ -444,6 +460,8 @@ function refreshFrame(lighting) {
   signature += lighting.fogRange.value.x * 3 + lighting.fogRange.value.y * 5 + lighting.fowSide.value + (lighting.mapColourScale ?? 0.5);
   const map = lighting.mapLights?.value;
   if (map) for (const light of map.lights) signature = signature * 31 + light.color[0] * 7 + light.color[1] * 13 + light.color[2] * 17 + light.direction[0] * 19 + light.direction[2] * 23;
+  const lamps = lighting.lamps?.value;
+  if (lamps) for (const bright of lamps) signature = signature * 31 + bright;
   if (signature === frameState.signature) return false;
   frameState.signature = signature;
   const direction = v => {
@@ -467,17 +485,20 @@ function refreshFrame(lighting) {
   sphMatrices(frameState.lights.slice(1), frameState.ambient, frameState.sphFill);
   frameState.fog = lighting.fogRange.value.y > 0 ? [lighting.fogRange.value.x, lighting.fogRange.value.y] : null;
   frameState.fowSide = lighting.fowSide.value;
+  frameState.lamps = lamps ? Array.from({ length: LAMP_GROUPS }, (_, group) => lamps[group] ?? 1) : null;
   return true;
 }
 
-// The cloud shadows drift every frame: their place, and the wind, is read apart from the lights (only effects that read it refresh
-// for it).
+// The cloud shadows drift and the wind swells every frame: they are read apart from the lights (only effects that read
+// them refresh for them).
 function refreshWeather(lighting) {
   const frameState = frameOf(lighting);
   const at = lighting.cloudAt?.value;
   const wind = lighting.wind?.value,
     speed = wind ? Math.hypot(wind.x, wind.y) : 0;
   frameState.wind = speed > 0 ? [wind.x / speed, wind.y / speed, 0, speed] : [0, 0, 0, 0];
+  frameState.weatherWind = lighting.weatherWind?.value || null;
+  frameState.wetness = lighting.wetness?.value ?? null;
   frameState.cloud = at && at.z > 0 && lighting.cloudMap?.value ? at : null;
 }
 
@@ -494,6 +515,12 @@ function frameValue(frameState, semantic, clock) {
     case 'SPH_LIGHT_ALL': return frameState.sphAll;
     case 'SPH_LIGHT_FILL': return frameState.sphFill;
     case 'TIME': return [clock];
+    case 'MAP_LAMPS': return frameState.lamps;
+    case 'MAP_WETNESS': return frameState.wetness === null ? null : [frameState.wetness];
+    case 'WIND_BEND_VECTOR': {
+      const wind = frameState.weatherWind;
+      return wind && [wind.x, wind.y, wind.blown, wind.strength];
+    }
     case 'FOG_VALS': {
       if (!frameState.fog) return [0, 1, 0, 0];
       const [start, end] = frameState.fog;
@@ -542,7 +569,9 @@ export function constantTables(compiled, params, teamColor, lighting, clock) {
     plan,
     table: tables[plan.stage],
     inputs: plan.constantProgram ? new Float32Array(Math.max(4, plan.constantProgram.inputComponents)) : null,
-    usesTime: [...plan.cpu, ...plan.constantProgramInputs].some(entry => /^(TIME|CLOUD_TEX_[UV])$/.test(entry.semantic))
+    usesTime: [...plan.cpu, ...plan.constantProgramInputs].some(entry =>
+      /^(TIME|CLOUD_TEX_[UV]|WIND_BEND_VECTOR|MAP_WETNESS)$/.test(entry.semantic)
+    )
   }));
   const fill = (entries, table) => {
     for (const { constant, parameter, semantic } of entries) {
@@ -859,6 +888,33 @@ function sampleWgsl(slot, coordinates, mode, extra, kind, stage) {
   }
 }
 
+// The light all round in a register of a vertex shader, further down (game/grounddepths.js): the softer lights go and the
+// shade there takes the place of the light all round, which is in the last place of each colour's matrix.
+// SPH_LIGHT_ALL has the sun in it as well, so there only the light all round changes.
+const DEEPER = {
+  SPH_LIGHT_FILL: (held, at, vec4, shade) =>
+    at % 4 === 3
+      ? `(${held} * (1.0 - sw_deep) + ${vec4}(0.0, 0.0, 0.0, ${shade}.${'rgb'[at >> 2]} * sw_deep))`
+      : `(${held} * (1.0 - sw_deep))`,
+  SPH_LIGHT_ALL: (held, at, vec4, shade, around) =>
+    at % 4 === 3 ? `(${held} + ${vec4}(0.0, 0.0, 0.0, (${shade}.${'rgb'[at >> 2]} - ${around}.${'rgb'[at >> 2]}) * sw_deep))` : held,
+  GLOBAL_AMBIENT: (held, at, vec4, shade) => `mix(${held}, ${vec4}(${shade}.rgb, 1.0), sw_deep)`
+};
+function deeperLight(plan, register, held, wgsl) {
+  const entry = plan.cpu.find(
+    ({ semantic, constant }) => DEEPER[semantic] && register >= constant.index && register < constant.index + constant.count
+  );
+  return entry
+    ? DEEPER[entry.semantic](
+        held,
+        register - entry.constant.index,
+        wgsl ? 'vec4f' : 'vec4',
+        wgsl ? 'P.deepShade' : 'deepShade',
+        wgsl ? 'P.ambient' : 'ambient'
+      )
+    : null;
+}
+
 // The register a shader reads, where it is not in its own constant array: a per-draw value, an output of its
 // in-shader constant program, or a row of the bone palette.
 function registerSource(plan, perDraw, programOutputs, wgsl) {
@@ -875,6 +931,7 @@ function translationOptions(plan, language, source, slotOf, varyingsRead) {
   return {
     language,
     constant: source,
+    changed: plan.stage === 'vertex' ? (n, held) => deeperLight(plan, n, held, wgsl) : null,
     constantArray: wgsl ? (plan.stage === 'vertex' ? 'B.vc' : 'B.pc') : plan.stage === 'vertex' ? 'sw_vc' : 'sw_pc',
     relativeConstant: plan.stage === 'vertex' ? 'sw_vcr' : 'sw_pcr',
     vertexInput: (usage, index) => (wgsl ? vertexInputWgsl : vertexInputGlsl)(usage, index, plan.texcoordScale || 1),
@@ -1049,10 +1106,11 @@ function finishPixel(compiled, wgsl) {
   const lines = [];
   const vec4 = wgsl ? 'vec4f' : 'vec4',
     U = wgsl ? 'D.' : '',
-    fogTint = wgsl ? 'P.fogTint' : 'fogTint',
     worldPos = wgsl ? 'v.worldPos' : 'sw_in_worldPos',
     fragCoord = wgsl ? 'v.pos.xy' : 'gl_FragCoord.xy';
   const output = compiled.pixel.fixed ? 'current' : compiled.pixel.program.major === 1 ? 'r0' : 'oC0';
+  // (the plane a ship is cut at as it comes through a portal: game/portalview.js)
+  lines.push(wgsl ? 'if (cutAway(D.tint, v.worldPos)) { discard; }' : 'if (cutAway(tint, sw_in_worldPos)) discard;');
   lines.push(`${wgsl ? 'var' : 'vec4'} sw_color = clamp(${output}, ${vec4}(0.0), ${vec4}(1.0));`);
   if (compiled.alphaTest && compiled.alphaTest !== 8) {
     const operators = ['', 'false', '<', '==', '<=', '>', '!=', '>=', 'true'];
@@ -1076,7 +1134,7 @@ function finishPixel(compiled, wgsl) {
   if (compiled.lit) lines.push(...sceneLightLines(wgsl));
   lines.push(
     `sw_color = ${vec4}(tinted(tinted(sw_color.rgb, ${tint}), ${instanceTint}), sw_color.a);`,
-    `sw_color = ${vec4}(mix(${fogTint}, sw_color.rgb, haze(${worldPos})), sw_color.a);`
+    `sw_color = ${vec4}(mix(hazeAt(${worldPos}), sw_color.rgb, haze(${worldPos})), sw_color.a);`
   );
   // (custom blends take the shader's colour as it is; alpha blends fade by their alpha, opaque ones by ours)
   const alpha = kind === 'custom' ? 'sw_color.a' : kind === 'alpha' ? `sw_color.a * ${fade}` : fade;
@@ -1133,7 +1191,8 @@ fn sw_cube(atlas: texture_2d<f32>, s: sampler, r: vec3f, level: f32) -> vec4f {
 `;
 
 const SHARED_GLSL = `
-vec4 objectTint(vec4 t) { return t.a < 0.0 ? vec4(t.rgb, t.a + 2.0) : vec4(1.0); }
+vec4 objectTint(vec4 t) { return t.a < 0.0 && t.a > -4.0 ? vec4(t.rgb, t.a + 2.0) : vec4(1.0); }
+bool cutAway(vec4 t, vec3 at) { return t.a < -4.0 && dot(at.xy, t.xy) < t.z; }
 vec4 sw_fow(vec4 seen) { return vec4(vec3(mix(0.3, 1.0, seen.r)), 1.0); }
 vec4 sw_target(vec4 c, vec3 turn) { float edge = turn.z > 0.5 ? c.w : 1.0; return vec4(turn.x > 0.5 ? edge - c.x : c.x, turn.y > 0.5 ? edge - c.y : c.y, c.zw); }
 `;
@@ -1142,6 +1201,7 @@ uniform vec4 tint, lightScale;
 uniform float opacity, glow, ghost, dissolve;
 uniform vec3 fogTint;
 uniform vec2 fogRange;
+${DEPTHS_GLSL}
 uniform highp sampler2DShadow shadowMap;
 uniform mat4 shadowMatrix;
 uniform float shadowOn, shadowTexel;
@@ -1191,7 +1251,7 @@ const relativeFunction = (name, array, count, wgsl, palette) => {
       : `  if (n >= ${palette.first} && n < ${palette.first + palette.count}) return sw_palette(n - ${palette.first});\n`
     : '';
   return wgsl
-    ? `fn ${name}(n: i32) -> vec4f {\n${paletteLine}  if (n < 0 || n >= ${MAX_REGISTERS}) { return vec4f(0.0); }\n  return ${array}[n];\n}\n`
+    ? `fn ${name}(n: i32) -> vec4f {\n${paletteLine}  if (n < 0 || n >= ${count}) { return vec4f(0.0); }\n  return ${array}[n];\n}\n`
     : `vec4 ${name}(int n) {\n${paletteLine}  if (n < 0 || n >= ${count}) return vec4(0.0);\n  return ${array}[n];\n}\n`;
 };
 
@@ -1224,6 +1284,91 @@ fn sw_palette(n: i32) -> vec4f {
 }
 `;
 
+// A particle as the quad the game hands its particle effects: at its centre (carried along by its system's frame when
+// it has a slot), facing the camera, turned by its spin or stretched along its motion on screen, with a colour and one
+// texture coordinate and no normal. The same layout as in the shader of particles.js, in world space for the effect to
+// project.
+const PARTICLE_GLSL = `
+attribute vec4 center, particleTint, cell, dir;
+attribute float slot;
+uniform highp sampler2D sw_frames;
+vec3 sw_particlePosition() {
+  float c = cos(cell.w), s = sin(cell.w);
+  vec2 corner = vec2(position.x * c - position.y * s, position.x * s + position.y * c) * center.w;
+  vec3 at = center.xyz;
+  if (slot >= 0.0) {
+    vec4 fa = texelFetch(sw_frames, ivec2(0, int(slot + 0.5)), 0), fb = texelFetch(sw_frames, ivec2(1, int(slot + 0.5)), 0);
+    float cr = cos(fa.w), sr = sin(fa.w), co = cos(fb.x), so = sin(fb.x), cq = cos(fb.y), sq = sin(fb.y);
+    float lx = at.x * co + at.z * so, rz = at.z * co - at.x * so;
+    float ly = at.y * cq + rz * sq, lz = rz * cq - at.y * sq;
+    at = vec3(fa.x + cr * lx - sr * ly, fa.y + sr * lx + cr * ly, fa.z + lz);
+  }
+  if (dir.w > 0.0) {
+    vec3 v = mat3(viewMatrix) * dir.xyz;
+    float sp = length(v.xy);
+    if (sp > 0.0) {
+      vec4 mv = viewMatrix * vec4(at, 1.0);
+      vec4 c0 = projectionMatrix * mv, c1 = projectionMatrix * vec4(mv.xyz + normalize(v) * 100.0, 1.0);
+      vec2 d = (c1.xy / c1.w - c0.xy / c0.w) / vec2(projectionMatrix[0][0], projectionMatrix[1][1]);
+      float dl = length(d);
+      if (dl > 0.0) {
+        vec2 u = d / dl, w = vec2(u.y, -u.x);
+        float a = 0.5 * (position.x + position.y), b = 0.5 * (position.y - position.x);
+        corner = (-a * w - b * (b > 0.0 ? 1.0 + dir.w * sp / max(sp, 1.0) : 1.0) * u) * center.w;
+      }
+    }
+  }
+  vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+  return at + right * corner.x + up * corner.y;
+}
+vec2 sw_particleUv() { return (cell.xy + vec2(position.x * 0.5 + 0.5, 0.5 - position.y * 0.5)) * cell.z; }
+`;
+// (in main, in front of the effect: they stand in for the mesh attributes of the same names)
+const PARTICLE_INPUTS_GLSL = `
+  vec3 position = sw_particlePosition(), normal = vec3(0.0), tangent = vec3(0.0), binormal = vec3(0.0);
+  vec2 uv = sw_particleUv();
+  vec4 color = particleTint;`;
+const PARTICLE_WGSL = `
+@group(1) @binding(${MAX_TEXTURES * 2 + 1}) var sw_frames: texture_2d<f32>;
+struct ParticleIn {
+  @location(0) corner: vec3f, @location(1) center: vec4f, @location(2) tint: vec4f, @location(3) cell: vec4f,
+  @location(4) slot: f32, @location(5) dir: vec4f,
+}
+struct VIn { position: vec3f, normal: vec3f, uv: vec2f, tangent: vec3f, binormal: vec3f, color: vec4f }
+fn sw_particle(p: ParticleIn) -> VIn {
+  let c = cos(p.cell.w); let s = sin(p.cell.w);
+  var corner = vec2f(p.corner.x * c - p.corner.y * s, p.corner.x * s + p.corner.y * c) * p.center.w;
+  var at = p.center.xyz;
+  if (p.slot >= 0.0) {
+    let row = clamp(i32(p.slot + 0.5), 0, i32(textureDimensions(sw_frames).y) - 1);
+    let fa = textureLoad(sw_frames, vec2i(0, row), 0); let fb = textureLoad(sw_frames, vec2i(1, row), 0);
+    let cr = cos(fa.w); let sr = sin(fa.w); let co = cos(fb.x); let so = sin(fb.x); let cq = cos(fb.y); let sq = sin(fb.y);
+    let lx = at.x * co + at.z * so; let rz = at.z * co - at.x * so;
+    let ly = at.y * cq + rz * sq; let lz = rz * cq - at.y * sq;
+    at = vec3f(fa.x + cr * lx - sr * ly, fa.y + sr * lx + cr * ly, fa.z + lz);
+  }
+  if (p.dir.w > 0.0) {
+    let v = (P.view * vec4f(p.dir.xyz, 0.0)).xyz;
+    let sp = length(v.xy);
+    if (sp > 0.0) {
+      let mv = P.view * vec4f(at, 1.0);
+      let c0 = P.proj * mv; let c1 = P.proj * vec4f(mv.xyz + normalize(v) * 100.0, 1.0);
+      let d = (c1.xy / c1.w - c0.xy / c0.w) / vec2f(P.proj[0][0], P.proj[1][1]);
+      let dl = length(d);
+      if (dl > 0.0) {
+        let u = d / dl; let w = vec2f(u.y, -u.x);
+        let a = 0.5 * (p.corner.x + p.corner.y); let b = 0.5 * (p.corner.y - p.corner.x);
+        let k = select(1.0, 1.0 + p.dir.w * sp / max(sp, 1.0), b > 0.0);
+        corner = (-a * w - b * k * u) * p.center.w;
+      }
+    }
+  }
+  let right = vec3f(P.view[0][0], P.view[1][0], P.view[2][0]); let up = vec3f(P.view[0][1], P.view[1][1], P.view[2][1]);
+  let uv = (p.cell.xy + vec2f(p.corner.x * 0.5 + 0.5, 0.5 - p.corner.y * 0.5)) * p.cell.z;
+  return VIn(at + right * corner.x + up * corner.y, vec3f(0.0), uv, vec3f(0.0), vec3f(0.0), p.tint);
+}
+`;
+
 function buildGlsl(compiled) {
   const both = translated(compiled, 'glsl');
   const vs = both.vertex,
@@ -1240,11 +1385,15 @@ function buildGlsl(compiled) {
     return name[0] === 'd' && compiled.vertex.program && compiled.vertex.program.major < 3 ? `sw_in_${name} = clamp(${register}, 0.0, 1.0);` : `sw_in_${name} = ${register};`;
   };
   const vertexShader = `
-attribute vec3 tangent;
+${
+  compiled.particles
+    ? PARTICLE_GLSL
+    : `attribute vec3 tangent;
 attribute vec3 binormal;
 #ifdef USE_VCOLOR
 attribute vec4 color;
-#endif
+#endif`
+}
 #ifdef SKINNED
 attribute vec4 skinIndex;
 attribute vec4 skinWeight;
@@ -1255,13 +1404,15 @@ attribute vec4 instanceTint;
 uniform vec4 sw_vc[${vertexCount}];
 uniform vec4 tint, lightScale;
 uniform vec3 sunDir, fillDir, fillDir2;
+uniform vec3 fogTint, ambient;
+${DEPTHS_GLSL}
 ${textures}
 ${varyingDeclarations(read, handed)}
 ${HELPERS.glsl}
 ${SHARED_GLSL}
 ${palette ? paletteGlsl(palette) : ''}
 ${vs.translation.relativeConstants ? relativeFunction('sw_vcr', 'sw_vc', vertexCount, false, palette) : ''}
-void main() {
+void main() {${compiled.particles ? PARTICLE_INPUTS_GLSL : ''}
   mat4 sw_world = modelMatrix;
   vec4 sw_instanceTint = vec4(0.0);
 #ifdef USE_INSTANCING
@@ -1281,6 +1432,7 @@ void main() {
   vec4 sw_normal = vec4(normal, 1.0), sw_blendIndex = vec4(0.0), sw_blendWeight = vec4(1.0, 0.0, 0.0, 0.0);
 #endif
   ${palette ? 'sw_worldBase = sw_world;' : ''}
+  float sw_deep = shadeShare((sw_world * vec4(position, 1.0)).xyz);
   vec4 sw_lightScale = objectTint(tint) * objectTint(sw_instanceTint) * lightScale;
   ${vs.perDraw.lines.join('\n  ')}
   ${vs.program ? vs.program.lines.join('\n  ') : ''}
@@ -1336,7 +1488,8 @@ fn sw_inverse(m: mat4x4f) -> mat4x4f {
 }
 `;
 const SUPPORT_WGSL = `
-fn objectTint(t: vec4f) -> vec4f { return select(vec4f(1.0), vec4f(t.rgb, t.a + 2.0), t.a < 0.0); }
+fn objectTint(t: vec4f) -> vec4f { return select(vec4f(1.0), vec4f(t.rgb, t.a + 2.0), t.a < 0.0 && t.a > -4.0); }
+fn cutAway(t: vec4f, at: vec3f) -> bool { return t.a < -4.0 && dot(at.xy, t.xy) < t.z; }
 fn sw_fow(seen: vec4f) -> vec4f { return vec4f(vec3f(mix(0.3, 1.0, seen.r)), 1.0); }
 fn sw_target(c: vec4f, turn: vec3f) -> vec4f { let edge = select(1.0, c.w, turn.z > 0.5); return vec4f(select(c.x, edge - c.x, turn.x > 0.5), select(c.y, edge - c.y, turn.y > 0.5), c.zw); }
 fn tinted(c: vec3f, t: vec4f) -> vec3f { return select(mix(c, t.rgb, t.a), c, t.a < 0.0); }
@@ -1378,6 +1531,8 @@ function buildWgsl(compiled, instanced, vertexColor) {
   const vs = compiled.wgslTranslation.vertex,
     ps = compiled.wgslTranslation.pixel;
   const palette = compiled.vertex.palette;
+  // The block's arrays hold just the registers the shaders read: the same counts as the material's sw_vc and sw_pc.
+  const { vertexCount, pixelCount } = compiled.glsl;
   const handed = handedOn(compiled).length;
   const read = D3D9_VARYINGS.filter(name => ps.varyingsRead.has(name));
   let location = 0;
@@ -1397,27 +1552,32 @@ function buildWgsl(compiled, instanced, vertexColor) {
   return `diagnostic(off, derivative_uniformity);
 ${PASS_WGSL}
 ${MODEL_DRAW_WGSL}
-struct Block { vc: array<vec4f, ${MAX_REGISTERS}>, pc: array<vec4f, ${MAX_REGISTERS}>, lightScale: vec4f, lightDir: array<vec4f, 3> }
+struct Block { vc: array<vec4f, ${vertexCount}>, pc: array<vec4f, ${pixelCount}>, lightScale: vec4f, lightDir: array<vec4f, 3> }
 @group(1) @binding(${MAX_TEXTURES * 2}) var<uniform> B: Block;
 ${textures}
 ${HELPERS.wgsl}
 ${INVERSE_WGSL}
 ${SUPPORT_WGSL}
 ${palette ? paletteWgsl(palette, instanced) : ''}
-${vs.translation.relativeConstants ? relativeFunction('sw_vcr', 'B.vc', MAX_REGISTERS, true, palette) : ''}
-${ps.translation.relativeConstants ? relativeFunction('sw_pcr', 'B.pc', MAX_REGISTERS, true, null) : ''}
-struct VIn {
+${vs.translation.relativeConstants ? relativeFunction('sw_vcr', 'B.vc', vertexCount, true, palette) : ''}
+${ps.translation.relativeConstants ? relativeFunction('sw_pcr', 'B.pc', pixelCount, true, null) : ''}
+${
+  compiled.particles
+    ? PARTICLE_WGSL
+    : `struct VIn {
   @location(0) position: vec3f, @location(1) normal: vec3f, @location(2) uv: vec2f,
   @location(3) tangent: vec3f, @location(4) binormal: vec3f,
   ${vertexColor ? '@location(5) color: vec4f,' : ''}
   ${palette ? '@location(6) skinIndex: vec4f, @location(7) skinWeight: vec4f,' : ''}
   @builtin(instance_index) ii: u32,
+}`
 }
 struct VOut {
   @builtin(position) pos: vec4f,
   ${outputs.join('\n  ')}
 }
-@vertex fn vs(i: VIn) -> VOut {
+@vertex fn vs(${compiled.particles ? 'p: ParticleIn' : 'i: VIn'}) -> VOut {
+  ${compiled.particles ? 'let i = sw_particle(p);' : ''}
   var o: VOut;
   var sw_world = D.model;
   var sw_instanceTint = vec4f(0.0);
@@ -1434,6 +1594,7 @@ struct VOut {
   let sw_blendIndex = ${palette ? 'i.skinIndex' : 'vec4f(0.0)'};
   let sw_blendWeight = ${palette ? 'i.skinWeight' : 'vec4f(1.0, 0.0, 0.0, 0.0)'};
   ${palette ? `sw_worldBase = sw_world;\n  sw_boneInstance = ${instanced ? 'i.ii' : '0u'};` : ''}
+  let sw_deep = shadeShare((sw_world * vec4f(i.position, 1.0)).xyz);
   let sw_lightScale = objectTint(D.tint) * objectTint(sw_instanceTint) * B.lightScale;
   ${vs.perDraw.lines.join('\n  ')}
   ${vs.program ? vs.program.lines.join('\n  ') : ''}
@@ -1463,7 +1624,9 @@ struct VOut {
 function wgslUniforms(compiled, vertexColor) {
   let entry = compiled.wgsl.get(vertexColor);
   if (!entry) {
-    entry = { plain: { value: buildWgsl(compiled, false, vertexColor) }, instanced: { value: buildWgsl(compiled, true, vertexColor) } };
+    const plain = { value: buildWgsl(compiled, false, vertexColor) };
+    // (particles have instances of their own: one way to draw them)
+    entry = { plain, instanced: compiled.particles ? plain : { value: buildWgsl(compiled, true, vertexColor) } };
     compiled.wgsl.set(vertexColor, entry);
   }
   return entry;

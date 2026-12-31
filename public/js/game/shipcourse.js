@@ -3,6 +3,7 @@
 // (shipsteering.js), into another ship (shipram.js), and out of the battle by hyperspace.
 import { cutPower, driftOn, fall, flyRam } from './shipram.js';
 import { flyAway } from './groundarrival.js';
+import { leaveByPortal, leavingPace, portalRowOf } from './portalrules.js';
 import { clearWay, isJumpClear, steer } from './shipsteering.js';
 import { simRandom } from './simrandom.js';
 
@@ -41,9 +42,9 @@ export function setCourse(ship, { x, y, z, speed, steers = false, bank = 0, duel
 // Sends a ship out of the battle. It is no loss for its side. findsWay: it turns to where it hits nothing first.
 // time: seconds until it leaps; wait: seconds before it begins to leave.
 export function jumpOut(ship, { findsWay = false, time = ship.isFighter ? CRAFT_SPOOL : SPOOL, wait = 0 } = {}) {
-  // (over the ground of a planet it flies away)
+  // (over the ground of a planet it flies away, also when it is still on its way in; in space its jump ends first)
   if (ship.world?.ground) {
-    if (!ship.hyper) flyAway(ship, wait);
+    if (!ship.hyper?.isLeaving) flyAway(ship, wait);
     return;
   }
   const course = (ship.scriptCourse ||= { x: ship.x, y: ship.y, z: ship.z, speed: ship.maxSpeed, leaving: -1 });
@@ -83,8 +84,13 @@ function leave(world, ship, course, dt) {
   course.leaving = isReady ? course.leaving + dt : Math.min(course.leaving + dt, spool * 0.8);
   if (course.leaving < spool) {
     // a ship that is still turning does not run ahead
-    ship.speed = course.speed * (isReady ? 1 + (SPOOL_PACE - 1) * (course.leaving / spool) : 0.6);
+    if (isReady && portalRowOf(ship)) ship.speed = leavingPace(ship, course.speed, course.leaving / spool);
+    else ship.speed = course.speed * (isReady ? 1 + (SPOOL_PACE - 1) * (course.leaving / spool) : 0.6);
     return true;
+  }
+  if (!course.gone && leaveByPortal(world, ship)) {
+    world.sounds?.playLeaving(ship);
+    return false;
   }
   if (!course.gone) {
     course.gone = ship.invulnerable = true;

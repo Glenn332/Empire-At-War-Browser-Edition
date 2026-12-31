@@ -1,7 +1,7 @@
 // Draws what the Lua script of a mod put on the screen: texts, bars and marks on the battlefield or the galaxy map. The script only says
 // what should be there and when it changes (HUD.Text, HUD.Bar, HUD.Marker in scriptdisplay.js), so a frame costs no Lua; the
 // page moves the battlefield marks with the camera.
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three/build/three.module.js';
 import { unitById } from './battleids.js';
 import { valueName } from './scriptdisplay.js';
 import { ownLine } from '../ownlabels.js';

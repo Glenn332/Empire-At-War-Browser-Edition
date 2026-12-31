@@ -130,9 +130,11 @@ const size = new THREE.Vector2(),
 
 export class GroundWater {
   // isDetailed(): whether this player wants it mirrored at full size every frame, craft too
-  constructor(ground, isDetailed = () => true) {
+  // foam: how much of it there is along the land, from 0
+  constructor(ground, isDetailed = () => true, foam = 0) {
     this.ground = ground;
     this.isDetailed = isDetailed;
+    this.foam = foam;
     this.root = new THREE.Group();
     this.root.name = 'BattleWater';
     this.time = { value: 0 };
@@ -172,7 +174,8 @@ export class GroundWater {
       own: loadTexture(textureFile(picture)),
       wave: new THREE.Vector4(ripple.tile > 0 ? ripple.tile : 150, ripple.turn, ripple.speed, ripple.heading),
       bend: map.bend * 0.02 * 200,
-      time: this.time
+      time: this.time,
+      foam: this.foam
     });
     this.materials = [bed, top];
     this.layPieces();

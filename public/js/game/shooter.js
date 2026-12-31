@@ -45,6 +45,7 @@ import { NO_RULES } from './forcerules.js';
 import { NO_SCREENS } from './controlscreens.js';
 import { modesWith } from './gamemodes.js';
 import { ownLine, ownText } from '../ownlabels.js';
+import { releaseCanvas } from '../canvasrelease.js';
 
 // a seeded random source (the same numbers for the same seed on every screen)
 function seededRandom(seed) {
@@ -4020,7 +4021,7 @@ export class Shooter {
     const u = this.lens.uniforms,
       sc = lighting.sunColor.value,
       top = Math.max(1e-3, sc.r, sc.g, sc.b),
-      orbitalLight = this.ownHandling()?.orbitalLight || 0,
+      orbitalLight = this.link?.entry?.spaceLight(this.ownHandling()?.orbitalLight) || 0,
       surface = 1 - orbitalLight,
       k = GRADE.sun * surface,
       real = this.realDt || 0.016;
@@ -7353,12 +7354,9 @@ export class Shooter {
         u.netTilt = (a.p || 0) + ((b.p || 0) - (a.p || 0)) * k;
       }
       const kind = k < 0.5 ? a.kind : b.kind;
-      if (kind && kind !== R.kind) {
+      if (kind) {
         R.kind = kind;
-        if (kind[0] === '~') {
-          const [K, during] = kind.slice(1).split('|');
-          if (K) w.oneShot(u, K, during || 'idle');
-        } else w.setAnim(u, kind);
+        R.shownKind = w.followAnim(u, kind, R.shownKind);
       }
     }
     u.holder.position.set(u.x, u.y, u.z);
@@ -11317,6 +11315,8 @@ export class Shooter {
     }
     this.scopeEl?.remove();
     this.ov?.dispose();
+    releaseCanvas(this.tagCv);
+    this.tagCv = null;
     if (this.game.audio && this.game.audio.spatial === this) this.game.audio.spatial = null;
     this.verbIn?.disconnect();
     this.verbNode?.disconnect();

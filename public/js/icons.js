@@ -1,5 +1,6 @@
 import { fetchBinary } from './vfs.js';
 import { decodeTGA as decodePixels, loadTextureCanvas, textureRGBA } from './dds.js';
+import { releaseCanvas } from './canvasrelease.js';
 
 const decodeTGA = buf => {
   const p = decodePixels(buf);
@@ -18,7 +19,9 @@ function pixelsUrl(w, h, fill) {
     cv.width = w;
     cv.height = h;
     cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(bytes.buffer, head), w, h), 0, 0);
-    return cv.toDataURL();
+    const url = cv.toDataURL();
+    releaseCanvas(cv);
+    return url;
   }
   d.setUint16(0, 0x4d42, true);
   d.setUint32(2, bytes.length, true);
@@ -236,14 +239,14 @@ export function atlasLayer(name, x, y, w, h, tint = null) {
 
 // The same for any picture the page holds (a texture outside the atlas), registered with registerPicture.
 const pictureData = new WeakMap();
-export function pictureLayer(canvas, x, y, w, h, tint = null) {
-  if (!canvas?.width || !canvas?.height) return null;
-  let data = pictureData.get(canvas);
+export function pictureLayer(source, x, y, w, h, tint = null) {
+  if (!source?.width || !source?.height) return null;
+  let data = source.data ? source : pictureData.get(source);
   if (!data) {
-    data = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height);
-    pictureData.set(canvas, data);
+    data = source.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, source.width, source.height);
+    pictureData.set(source, data);
   }
-  return sampleLayer(data, { x: 0, y: 0, w: canvas.width, h: canvas.height }, x, y, w, h, tint);
+  return sampleLayer(data, { x: 0, y: 0, w: data.width, h: data.height }, x, y, w, h, tint);
 }
 
 // Pictures that are not atlas pieces but can be redrawn the same way: a loose texture (canvas) or a button joined
@@ -252,7 +255,7 @@ export function registerPicture(url, source) {
   if (url && source) sources.set(url, source);
 }
 
-function sampleLayer(image, r, x, y, w, h, tint) {
+export function sampleLayer(image, r, x, y, w, h, tint) {
   if (!(w > 0) || !(h > 0)) return null;
   const x0 = Math.floor(x),
     y0 = Math.floor(y),
@@ -269,39 +272,62 @@ function sampleLayer(image, r, x, y, w, h, tint) {
     [tr, tg, tb, ta = 1] = tint || [1, 1, 1, 1],
     out = new ImageData(cw, ch),
     dst = out.data,
-    acc = [0, 0, 0, 0];
-  const sample = (tx, ty) => {
-    const fx = Math.floor(tx),
-      fy = Math.floor(ty),
-      ax = tx - fx,
-      ay = ty - fy;
-    for (let j = 0; j < 4; j++) {
-      const xx = (((fx + (j & 1)) % W) + W) % W,
-        yy = (((fy + (j >> 1)) % H) + H) % H,
-        f = (j & 1 ? ax : 1 - ax) * (j >> 1 ? ay : 1 - ay),
-        i = (yy * W + xx) * 4;
-      acc[0] += src[i] * f;
-      acc[1] += src[i + 1] * f;
-      acc[2] += src[i + 2] * f;
-      acc[3] += src[i + 3] * f;
-    }
-  };
-  for (let py = 0; py < ch; py++) {
-    const cy = y0 + py + 0.5;
-    if (cy < y || cy >= y + h) continue;
-    for (let px = 0; px < cw; px++) {
-      const cx = x0 + px + 0.5;
-      if (cx < x || cx >= x + w) continue;
-      acc[0] = acc[1] = acc[2] = acc[3] = 0;
-      for (let b = 0; b < ky; b++)
-        for (let a = 0; a < kx; a++)
-          sample(r.x + (cx - x + ((a + 0.5) / kx - 0.5)) * sx - 0.5, r.y + (cy - y + ((b + 0.5) / ky - 0.5)) * sy - 0.5);
-      const n = kx * ky,
-        o = (py * cw + px) * 4;
-      dst[o] = (acc[0] / n) * tr;
-      dst[o + 1] = (acc[1] / n) * tg;
-      dst[o + 2] = (acc[2] / n) * tb;
-      dst[o + 3] = (acc[3] / n) * ta;
+    n = kx * ky;
+  // Where each column's and each row's samples fall in the atlas, worked out once instead of for every pixel: the two
+  // texels either side (wrapped at the border) and the fraction between them.
+  const [cFrom, cTo] = covered(cw, x0, x, w),
+    [rFrom, rTo] = covered(ch, y0, y, h),
+    some = cFrom < cTo && rFrom < rTo,
+    cols = some && taps(cFrom, cTo, kx, x0, x, r.x, sx, W, 4),
+    rows = some && taps(rFrom, rTo, ky, y0, y, r.y, sy, H, W * 4);
+  for (let py = rFrom; some && py < rTo; py++) {
+    for (let px = cFrom; px < cTo; px++) {
+      let c0 = 0,
+        c1 = 0,
+        c2 = 0,
+        c3 = 0;
+      for (let b = 0; b < ky; b++) {
+        const t = (py - rFrom) * ky + b,
+          ay = rows.frac[t],
+          r0 = rows.at[2 * t],
+          r1 = rows.at[2 * t + 1];
+        for (let a = 0; a < kx; a++) {
+          const u = (px - cFrom) * kx + a,
+            ax = cols.frac[u],
+            q0 = cols.at[2 * u],
+            q1 = cols.at[2 * u + 1];
+          // the four texels around the sample, in the order and with the weights the bilinear filter gives them
+          let i = r0 + q0,
+            f = (1 - ax) * (1 - ay);
+          c0 += src[i] * f;
+          c1 += src[i + 1] * f;
+          c2 += src[i + 2] * f;
+          c3 += src[i + 3] * f;
+          i = r0 + q1;
+          f = ax * (1 - ay);
+          c0 += src[i] * f;
+          c1 += src[i + 1] * f;
+          c2 += src[i + 2] * f;
+          c3 += src[i + 3] * f;
+          i = r1 + q0;
+          f = (1 - ax) * ay;
+          c0 += src[i] * f;
+          c1 += src[i + 1] * f;
+          c2 += src[i + 2] * f;
+          c3 += src[i + 3] * f;
+          i = r1 + q1;
+          f = ax * ay;
+          c0 += src[i] * f;
+          c1 += src[i + 1] * f;
+          c2 += src[i + 2] * f;
+          c3 += src[i + 3] * f;
+        }
+      }
+      const o = (py * cw + px) * 4;
+      dst[o] = (c0 / n) * tr;
+      dst[o + 1] = (c1 / n) * tg;
+      dst[o + 2] = (c2 / n) * tb;
+      dst[o + 3] = (c3 / n) * ta;
     }
   }
   const canvas = document.createElement('canvas');
@@ -309,6 +335,77 @@ function sampleLayer(image, r, x, y, w, h, tint) {
   canvas.height = ch;
   canvas.getContext('2d').putImageData(out, 0, 0);
   return { canvas, x: x0, y: y0 };
+}
+
+// Along one axis, the output pixels from the first to (not including) the second returned number have their centre
+// inside the box q..q+size (the centres rise by one, so they are contiguous). None gives from >= to.
+function covered(count, p0, q, size) {
+  const inside = p => p0 + p + 0.5 >= q && p0 + p + 0.5 < q + size;
+  let from = 0;
+  while (from < count && !inside(from)) from++;
+  let to = from;
+  while (to < count && inside(to)) to++;
+  return [from, to];
+}
+
+// For each of those pixels' k samples: the offsets of the two texels it falls between (wrapped at `limit`, times
+// `stride`) and the fraction between them, at index (p - from) * k + s. Only called when both axes cover a pixel.
+function taps(from, to, k, p0, q, start, scale, limit, stride) {
+  const at = new Int32Array((to - from) * k * 2),
+    frac = new Float64Array((to - from) * k);
+  for (let p = from; p < to; p++) {
+    const c = p0 + p + 0.5;
+    for (let s = 0; s < k; s++) {
+      const t = start + (c - q + ((s + 0.5) / k - 0.5)) * scale - 0.5,
+        f = Math.floor(t),
+        u = (p - from) * k + s;
+      frac[u] = t - f;
+      at[2 * u] = (((f % limit) + limit) % limit) * stride;
+      at[2 * u + 1] = ((((f + 1) % limit) + limit) % limit) * stride;
+    }
+  }
+  return { at, frac };
+}
+
+// Writes an atlas piece into dst (RGBA), each colour times rgb (0-255), alpha kept. What lies outside the atlas stays
+// clear. It takes the pixels from memory: to read them back from a canvas, the page has to wait for the graphics card.
+function fillTintedPiece(dst, r, rgb) {
+  const src = pixels.data,
+    W = pixels.width,
+    H = pixels.height,
+    kr = Math.max(0, rgb[0]) / 255,
+    kg = Math.max(0, rgb[1]) / 255,
+    kb = Math.max(0, rgb[2]) / 255,
+    x0 = Math.max(0, -r.x),
+    x1 = Math.min(r.w, W - r.x),
+    y0 = Math.max(0, -r.y),
+    y1 = Math.min(r.h, H - r.y);
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0, i = ((r.y + y) * W + r.x + x) * 4, o = (y * r.w + x) * 4; x < x1; x++, i += 4, o += 4) {
+      dst[o] = src[i] * kr;
+      dst[o + 1] = src[i + 1] * kg;
+      dst[o + 2] = src[i + 2] * kb;
+      dst[o + 3] = src[i + 3];
+    }
+  }
+}
+
+// An atlas piece at its own size on a canvas, each colour times rgb (0-255), alpha kept.
+export function tintedPiece(r, rgb) {
+  if (!r || !pixels || !(r.w > 0) || !(r.h > 0)) return null;
+  const out = new ImageData(r.w, r.h);
+  fillTintedPiece(out.data, r, rgb);
+  const cv = document.createElement('canvas');
+  cv.width = r.w;
+  cv.height = r.h;
+  cv.getContext('2d').putImageData(out, 0, 0);
+  return cv;
+}
+
+// The same as the address of a picture (data:), for CSS and <img>.
+export function tintedPieceUrl(r, rgb) {
+  if (!r || !pixels || !(r.w > 0) || !(r.h > 0)) return '';
+  return pixelsUrl(r.w, r.h, (bytes, at) => fillTintedPiece(new Uint8ClampedArray(bytes.buffer, at, r.w * r.h * 4), r, rgb));
 }
 
 // Tints what a canvas holds the way the engine tints a texture: each pixel's colour times the tint (0-255 per channel),
@@ -369,17 +466,4 @@ export function atlasIcon(rect, w, h = w) {
     atlasIcons.set(key, cv);
   }
   return cv;
-}
-
-export function warmIcons(names) {
-  const todo = [...new Set(names)].filter(n => n && !urls.has(n.trim().toUpperCase()));
-  return new Promise(done => {
-    const step = () => {
-      const until = performance.now() + 6;
-      while (todo.length && performance.now() < until) iconUrl(todo.pop());
-      if (todo.length) setTimeout(step, 0);
-      else done();
-    };
-    step();
-  });
 }

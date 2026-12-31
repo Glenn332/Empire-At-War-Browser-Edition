@@ -1,8 +1,12 @@
 // What stands on the ground of a battle over land: trees, rocks, grass and buildings. All of one kind in one tile of the
 // map is drawn as one, as far as it is tall enough to be seen, and tall things far off in a simpler shape.
 import * as THREE from 'three';
+import { AnimState } from '../ala.js';
 import { loadModel } from '../model.js';
-import { bladesOf, grassMaterialOf, isFlowerPicture, turnedLeaves } from './groundplants.js';
+import { bladesOf, colorOf, grassMaterialOf, isFlowerPicture, pixelsOf, turnedLeaves } from './groundplants.js';
+import { brighterFor, fullerPlant, leafMaterial, ownLook, THINS } from './groundleaves.js';
+import { poseShare, tintNumbers } from './groundposes.js';
+import { grows, isTree as isTreeName } from './groundthings.js';
 
 const TILE = 1600;
 // how far off a kind is seen, by the height of its tallest: below the first number, as far as the second
@@ -22,6 +26,7 @@ const SIMPLER_FROM = 3400, // tall things with many triangles are drawn simpler 
 // and gap, and few dots would pass: trees came apart into flickering dashes. There less is cut.
 const THIN_FROM = 2500,
   THIN_CUT = 0.08;
+const PICTURE = 128; // dots to a side at which a plant's picture is looked at for gaps
 const HIDDEN = /COLLISION|SHADOW|STEALTH/i,
   TREE = /(?<!s)tree|palm|maple|(?<!s)pine|canopy/i;
 
@@ -97,7 +102,13 @@ function farLeaves(material) {
   return far;
 }
 
-export const kindKey = (model, state) => `${model}|${state || 0}`;
+// look: how a thing stands and its tint (groundposes.js), or null
+export const kindKey = (model, state, look = null) => `${model}|${state || 0}${look ? '|' + look.type : ''}`;
+
+// Puts a model that was just made into the pose of a look.
+export function takePose(model, look) {
+  if (look?.clip) new AnimState(model, look.clip).seek(poseShare(look));
+}
 
 const isShown = part => {
   for (let node = part; node; node = node.parent) if (node.visible === false || HIDDEN.test(node.name || '')) return false;
@@ -106,9 +117,11 @@ const isShown = part => {
 
 export class GroundProps {
   // moves(model): whether things of that model are drawn one by one elsewhere (groundlife.js)
-  constructor(ground, colors, moves = () => false) {
+  // plants: a <Plants> (groundleaves.js), or null for plants as they are in the game
+  constructor(ground, colors, moves = () => false, plants = null) {
     this.ground = ground;
     this.colors = colors;
+    this.plants = plants;
     this.moves = moves;
     this.root = new THREE.Group();
     this.root.name = 'BattleProps';
@@ -120,25 +133,41 @@ export class GroundProps {
   }
 
   async load() {
-    await Promise.all(this.ground.things.map(({ model, state }) => this.loadKind(model, state)));
+    await Promise.all(this.ground.things.map(({ model, state, look }) => this.loadKind(model, state, look)));
     this.follow();
     return this;
   }
 
-  async loadKind(name, state = 0) {
-    const key = kindKey(name, state);
+  // The parts a model is drawn with here: { geometry, material, matrix, ... }.
+  async partsOf(name) {
+    await this.loadKind(name);
+    return this.kinds.get(kindKey(name))?.parts || [];
+  }
+
+  async loadKind(name, state = 0, look = null) {
+    const key = kindKey(name, state, look);
     if (this.kinds.has(key)) return;
     this.kinds.set(key, null);
     const model = await loadModel(name, state ? { alt: state } : undefined).catch(() => null);
     if (!model) return;
+    takePose(model, look);
     const pictures = model.model.meshes.flatMap(mesh => mesh.subs).map(sub => sub.material),
-      kind = { parts: [], isTree: TREE.test(name), isFlower: false };
+      kind = { parts: [], leaves: [], isTree: TREE.test(name), isFlower: false };
     model.root.updateMatrixWorld(true);
     const meshes = [];
     model.root.traverse(part => {
       if (part.isMesh && !Array.isArray(part.material) && isShown(part)) meshes.push(part);
     });
     for (const mesh of meshes) kind.parts.push(await this.partOf(mesh, pictures));
+    if (this.plants && grows(name)) kind.leaves = await this.leavesFor(name, meshes, kind.parts);
+    for (const part of kind.parts) part.tint = tintNumbers(look);
+    if (look?.tint) {
+      shade.setRGB(...look.tint);
+      for (const { material } of kind.leaves) {
+        material.uniforms.diffuse.value.multiply(shade);
+        material.uniforms.emissive.value.multiply(shade);
+      }
+    }
     if (pictures.length && pictures.every(picture => /grass/i.test(picture?.shader || ''))) kind.isFlower = (await Promise.all(pictures.map(picture => isFlowerPicture(picture.params?.BaseTexture)))).some(Boolean);
     this.kinds.set(key, kind);
     // (one put there during the battle shows as soon as it is loaded)
@@ -154,9 +183,45 @@ export class GroundProps {
     const name = pictures.map(picture => picture?.params?.BaseTexture).find(Boolean),
       map = material.uniforms?.map?.value,
       blades = name && map ? bladesOf(geometry) : null;
-    if (blades) return { ...part, geometry: blades, material: await grassMaterialOf(name, map), isGrass: true, isPlant: true };
+    if (blades)
+      return { ...part, geometry: blades, material: await grassMaterialOf(name, map, !!this.plants), isGrass: true, isPlant: true };
     const leaves = turnedLeaves(geometry);
     return leaves ? { ...part, geometry: leaves, isPlant: true } : part;
+  }
+
+  // The parts of a plant drawn in place of its own, which only throw its shadow then: none for grass, and for plants with a
+  // shader of a mod.
+  async leavesFor(name, meshes, parts) {
+    const isTree = isTreeName(name),
+      drawn = meshes.filter(
+        ({ material, geometry }) => material.uniforms?.map?.value?.isTexture && !material.userData.additive && geometry.index
+      );
+    if (
+      !drawn.length ||
+      drawn.length < meshes.length ||
+      parts.some(part => part.isGrass) ||
+      !drawn.some(({ material }) => material.transparent)
+    )
+      return [];
+    const nameOf = ({ material }) => material.uniforms.map.value.name,
+      pictureOf = async mesh => {
+        const pixels = await pixelsOf(nameOf(mesh), PICTURE);
+        return pixels && { pixels, across: PICTURE };
+      },
+      plant = await fullerPlant(drawn, { isTree, fuller: this.plants.fuller, pictureOf });
+    return Promise.all(
+      plant.map(async ({ mesh, cut, own, geometry }) => {
+        const color = cut ? await colorOf(nameOf(mesh)) : null,
+          bright = brighterFor(color);
+        return {
+          geometry,
+          far: ownLeaves(geometry, own),
+          material: leafMaterial(mesh.material, { cut, bright, isTree }),
+          color: color?.map(value => value * bright) || null,
+          isTree
+        };
+      })
+    );
   }
 
   // After things were put on the ground or taken off it, or moved with it: the tiles that differ are made anew.
@@ -166,10 +231,11 @@ export class GroundProps {
     this.changes++;
     const wanted = new Map();
     for (const thing of this.ground.things) {
-      if (!thing.state && this.moves(thing.model)) continue;
-      const name = kindKey(thing.model, thing.state),
+      if (!thing.state && !thing.look && this.moves(thing.model)) continue;
+      const name = kindKey(thing.model, thing.state, thing.look),
         kind = this.kinds.get(name);
-      if (kind === undefined) this.loadKind(thing.model, thing.state).catch(error => console.warn('thing on the ground', error));
+      if (kind === undefined)
+        this.loadKind(thing.model, thing.state, thing.look).catch(error => console.warn('thing on the ground', error));
       if (!kind || (kind.isFlower && this.colors.isInSnow(thing.x, thing.y))) continue;
       const column = Math.floor(thing.x / TILE),
         row = Math.floor(thing.y / TILE),
@@ -202,7 +268,18 @@ export class GroundProps {
       scale = Math.max(...things.map(thing => thing.scale || 1)),
       tall = Math.max(0, ...kind.parts.map(part => part.tall * scale)),
       tile = { stamp, x: (column + 0.5) * TILE, y: (row + 0.5) * TILE, tall, reach: city && things.some(thing => thing.isFar) ? SKYLINE_SEEN : seenFrom(tall), drawn: [] };
+    for (const part of kind.leaves) this.addLeaves(tile, part, things);
     for (const part of kind.parts) {
+      if (kind.leaves.length) {
+        tile.drawn.push({
+          mesh: this.meshOf(part, part.geometry, things),
+          near: -Infinity,
+          reach: -Infinity,
+          material: part.material,
+          far: null
+        });
+        continue;
+      }
       const isSimpler = tall >= SIMPLER_ABOVE && !part.isPlant && part.geometry.attributes.position.count >= MANY_CORNERS * (kind.isTree ? 2 : 1),
         full = this.meshOf(part, part.geometry, things);
       if (kind.isTree && part.far === null) part.far = farLeaves(part.material) || false;
@@ -213,6 +290,27 @@ export class GroundProps {
       else tile.drawn.at(-1).reach = tile.reach;
     }
     return tile;
+  }
+
+  // The leaves or the wood of a fuller plant: with those added to it near by, with its own further off, and a tree of many far
+  // off with its largest alone.
+  addLeaves(tile, part, things) {
+    const own = new THREE.InstancedBufferAttribute(
+        Float32Array.from(things.flatMap(thing => ownLook(thing, this.colors.lookAt(thing.x, thing.y), part.color, part.isTree))),
+        4
+      ),
+      isLarge = part.isTree && part.far.index.count > MOST_LEAVES * 3,
+      steps = [
+        [part.geometry, -Infinity, THINS[1]],
+        [part.far, THINS[1], isLarge ? SIMPLER_FROM : tile.reach]
+      ];
+    if (isLarge) steps.push([(part.simple ??= this.simpler(part.far, largestPieces)), SIMPLER_FROM, tile.reach]);
+    for (const [geometry, near, reach] of steps) {
+      if (near >= tile.reach) continue;
+      const mesh = this.meshOf({ ...part, matrix: ONE_PLACE, own }, geometry, things);
+      mesh.userData.isPlant = true; // (its model's own parts throw the shadow)
+      tile.drawn.push({ mesh, near, reach: Math.min(reach, tile.reach), material: part.material, far: null });
+    }
   }
 
   simpler(geometry, indexOf) {
@@ -231,8 +329,13 @@ export class GroundProps {
     geometry.setIndex(source.index);
     geometry.boundingBox = source.boundingBox;
     if (part.isGrass) geometry.setAttribute('ground', new THREE.InstancedBufferAttribute(Float32Array.from(things.flatMap(thing => this.colors.lookAt(thing.x, thing.y))), 4));
-    // (the materials of models take a tint for each: none)
-    else geometry.setAttribute('instanceTint', new THREE.InstancedBufferAttribute(new Float32Array(things.length * 4), 4));
+    else if (part.own) geometry.setAttribute('own', part.own);
+    // (the materials of models take a tint for each)
+    else
+      geometry.setAttribute(
+        'instanceTint',
+        new THREE.InstancedBufferAttribute(Float32Array.from(things.flatMap(() => part.tint || [0, 0, 0, 0])), 4)
+      );
     const mesh = new THREE.InstancedMesh(geometry, part.material, things.length);
     things.forEach((thing, i) => mesh.setMatrixAt(i, place.fromArray(thing.matrix).multiply(part.matrix)));
     mesh.computeBoundingSphere();
@@ -265,7 +368,9 @@ export class GroundProps {
       mesh.geometry.dispose();
       mesh.dispose();
     }
-    for (const kind of this.kinds.values())
+    for (const kind of this.kinds.values()) {
+      for (const { geometry, far, simple, material } of kind?.leaves || [])
+        for (const made of [geometry, far, simple, material]) made?.dispose();
       for (const part of kind?.parts || []) {
         part.base.dispose();
         part.geometry.dispose();
@@ -273,7 +378,19 @@ export class GroundProps {
         if (part.far) part.far.dispose();
         if (part.isGrass) part.material.dispose();
       }
+    }
   }
 }
 
-const place = new THREE.Matrix4();
+// A plant with the first corners of its index only, which are its own.
+function ownLeaves(geometry, own) {
+  const far = new THREE.BufferGeometry();
+  for (const [name, attribute] of Object.entries(geometry.attributes)) far.setAttribute(name, attribute);
+  far.setIndex(new THREE.BufferAttribute(geometry.index.array.slice(0, own), 1));
+  far.boundingBox = geometry.boundingBox;
+  return far;
+}
+
+const shade = new THREE.Color(),
+  place = new THREE.Matrix4(),
+  ONE_PLACE = new THREE.Matrix4();

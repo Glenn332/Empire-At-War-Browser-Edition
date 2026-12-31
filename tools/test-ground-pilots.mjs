@@ -11,6 +11,7 @@ import { GroundFlight } from '../public/js/game/groundflight.js';
 import { PilotCover } from '../public/js/game/pilotcover.js';
 import { ShipRun } from '../public/js/game/pilotruns.js';
 import { readPilotLevels } from '../public/js/game/pilotlevels.js';
+import { seedSim } from '../public/js/game/simrandom.js';
 
 const STEP = 1 / 30,
   SIZE = 201, // corners of the map, 20 units apart
@@ -27,14 +28,39 @@ function landOf(heightAt) {
 const hills = landOf((x, y) => 260 * (Math.sin(x / 420) * Math.cos(y / 380) + 0.5 * Math.sin((x + y) / 210)));
 const plain = landOf(() => 0);
 // a flat land with something on it that craft cannot fly over, as FlightGround answers for those
-function withTower(x, y, wide, height) {
+const withTower = (x, y, wide, height) => withTowers([[x, y]], wide, height);
+function withTowers(places, wide, height) {
   const { hit } = FlightGround.prototype;
-  const ground = landOf(() => 0);
-  ground.near = () => true;
+  const ground = Object.create(plain);
+  // (by columns of the land, so that hundreds of them cost no more than one)
+  const COLUMN = 500,
+    columns = new Map();
+  for (const place of places) {
+    const [from, to] = [place[0] - wide, place[0] + wide].map(x => Math.floor(x / COLUMN));
+    for (let column = from; column <= to; column++) columns.set(column, [...(columns.get(column) || []), place]);
+  }
+  const between = (x0, x1) => {
+    const found = new Set();
+    for (let column = Math.floor(Math.min(x0, x1) / COLUMN); column <= Math.floor(Math.max(x0, x1) / COLUMN); column++)
+      for (const place of columns.get(column) || []) found.add(place);
+    return found;
+  };
+  ground.near = (x, y, z, room) =>
+    z - room < 1 ||
+    (z - room < height &&
+      [...between(x - room, x + room)].some(([atX, atY]) => Math.max(Math.abs(x - atX), Math.abs(y - atY)) < wide + room));
   ground.hit = (x0, y0, z0, x1, y1, z1, out) => {
-    const first = hit.call(ground, x0, y0, z0, x1, y1, z1, out),
-      share = boxHit([x - wide, y - wide, 0], [x + wide, y + wide, height], [x0, y0, z0], [x1, y1, z1], out && first < 0 ? out : null);
-    return first >= 0 && (share < 0 || first < share) ? first : share;
+    let first = hit.call(ground, x0, y0, z0, x1, y1, z1, out);
+    const normal = {};
+    for (const [x, y] of between(x0, x1)) {
+      if (Math.min(x0, x1) > x + wide || Math.max(x0, x1) < x - wide || Math.min(y0, y1) > y + wide || Math.max(y0, y1) < y - wide)
+        continue;
+      const share = boxHit([x - wide, y - wide, 0], [x + wide, y + wide, height], [x0, y0, z0], [x1, y1, z1], normal);
+      if (share < 0 || (first >= 0 && first <= share)) continue;
+      first = share;
+      if (out) Object.assign(out, normal);
+    }
+    return first;
   };
   return ground;
 }
@@ -61,9 +87,12 @@ function boxHit(least, most, from, to, out) {
 let number = 0;
 const levels = readPilotLevels(`<Computer_Pilots>
   <Level Name="Bold"><Reaction>0.2</Reaction><Judgement>1</Judgement><Turn>1</Turn><Ground_Room>28</Ground_Room><Cover>1</Cover></Level>
+  <Level Name="Blind" Like="Bold"><Chase_Blindness>1.3</Chase_Blindness></Level>
+  <Level Name="Seeing" Like="Bold"><Foresight>1</Foresight></Level>
   <Level Name="Plain"><Reaction>0.2</Reaction><Judgement>1</Judgement><Turn>1</Turn></Level>
 </Computer_Pilots>`);
 assert.equal(levels.get('PLAIN').Cover, 0);
+assert.equal(levels.get('PLAIN').Foresight, 0);
 function battle(ground, level = 'Bold') {
   const world = {
     time: 1, units: [], projectiles: [], obstacles: [], obstacleGrid: null, ahead: null, ground, groundFlight: null, controlRules: new ControlRules(),
@@ -90,16 +119,18 @@ function step(scene, goal) {
   for (const unit of world.units) {
     const order = unit.straight ? null : pilots.steer(unit, unit.maxSpeed),
       place = order || goal || { x: unit.x + Math.cos(unit.heading) * 500, y: unit.y + Math.sin(unit.heading) * 500, z: unit.z, v: unit.speed, k: 1 };
-    const way = flight && !unit.straight ? flight.guide(unit, place.x, place.y, place.z, order?.low || 0) : { ...place, least: NaN, canLoop: false };
+    const way = flight && !unit.straight ? flight.guide(unit, place.x, place.y, place.z, order?.low || 0, false, place.v ?? unit.maxSpeed, place.k ?? 1) : { ...place, speed: place.v ?? unit.maxSpeed, turn: place.k ?? 1, least: NaN, canLoop: false };
     assert([way.x, way.y, way.z].every(Number.isFinite));
-    moves.request(unit, way.x, way.y, way.z, way.z, place.v ?? unit.maxSpeed, NaN, place.k ?? 1, way.canLoop, true, way.least);
+    moves.request(unit, way.x, way.y, way.z, way.z, way.speed, NaN, way.turn, way.canLoop, true, way.least);
   }
   const before = world.units.map(({ x, y, z }) => [x, y, z]);
   moves.run(STEP);
   world.units.forEach((unit, index) => {
     if (!world.ground || unit.straight) return;
     scene.lowest = Math.min(scene.lowest, unit.z - world.ground.heightAt(unit.x, unit.y));
-    if (world.ground.hit(...before[index], unit.x, unit.y, unit.z) >= 0) scene.hits++;
+    if (world.ground.hit(...before[index], unit.x, unit.y, unit.z) < 0) return;
+    scene.hits++;
+    scene.crashed?.add(unit);
   });
 }
 
@@ -142,6 +173,26 @@ for (const [x, wide] of [[0, 60], [30, 160]]) {
   assert.equal(order.low, 0, 'and up again');
   hunter.pitch = -0.6;
   assert(scene.flight.guide(hunter, 500, 0, 35, 28).z >= 70, 'not with its nose at the ground');
+}
+
+// ---- close behind an enemy who flies round something ----
+{
+  const crashes = level => {
+    let count = 0;
+    for (let run = 0; run < 24; run++) {
+      const scene = battle(withTower(0, 0, 60, 1200), level),
+        side = run & 1 ? 1 : -1;
+      craft(scene, 1, -700, side * (70 + run), 60, 0, { straight: true, speed: 200, maxSpeed: 200 });
+      const hunter = craft(scene, 0, -1100, -side * (40 + run * 6), 60, 0);
+      for (let steps = 0; steps < 240 && !scene.hits; steps++) step(scene);
+      count += scene.hits > 0 ? 1 : 0;
+      assert(scene.world.time < 20 && hunter.fstate.mind);
+    }
+    return count;
+  };
+  const [bold, blind] = [crashes('Bold'), crashes('Blind')];
+  console.log(`crashes behind an enemy who flies close round a tower: ${bold} of 24, and ${blind} with eyes only for it`);
+  assert(bold <= 1 && blind >= 4 && blind < 24);
 }
 
 // ---- bombers and buildings ----
@@ -251,10 +302,39 @@ function fight(ground, level, pairs, steps) {
   const { scene, low, craftSeconds } = fight(hills, 'Bold', 20, 900);
   // (the pilots draw their own chances, so a single fight may have nobody who needs to)
   let hidden = low;
-  for (let more = 0; more < 5 && !hidden; more++) hidden = fight(hills, 'Bold', 20, 900).low;
+  for (let more = 0; more < 20 && !hidden; more++) hidden = fight(hills, 'Bold', 20, 900).low;
   assert(hidden > 0, 'some hide');
   console.log(`hits ${scene.hits} in ${craftSeconds} craft seconds, lowest ${scene.lowest.toFixed(0)}`);
   assert(scene.hits / craftSeconds < 0.004, 'hardly any craft flies into the hills in a fight');
+}
+// ---- a fight between towers ----
+{
+  const places = [];
+  for (let x = -3750; x <= 3750; x += 500) for (let y = -3750; y <= 3750; y += 500) places.push([x, y]);
+  const city = withTowers(places, 90, 900),
+    hits = level => {
+      const scene = battle(city, level);
+      // (between the rows, each behind an enemy)
+      for (let index = 0; index < 24; index++) {
+        const x = (index % 6) * 1000 - 2500,
+          y = Math.floor(index / 6) * 1500 - 2500;
+        craft(scene, 0, x, y, 260, 0);
+        craft(scene, 1, x + 450, y, 300, 0);
+      }
+      // (one that flew into a tower is out of the battle)
+      scene.crashed = new Set();
+      for (let count = 0; count < 900; count++) {
+        step(scene);
+        for (const unit of scene.crashed) unit.dead = true;
+        scene.world.units = scene.world.units.filter(unit => !unit.dead);
+      }
+      return scene.crashed.size;
+    },
+    // (the same chances each time, and three fights)
+    three = level => [1, 2, 3].reduce((sum, seed) => (seedSim(seed), sum + hits(level)), 0),
+    [bold, seeing] = [three('Bold'), three('Seeing')];
+  console.log(`between towers: ${bold} of 144 crash, and ${seeing} with foresight`);
+  assert(seeing <= bold / 3, 'one that looks ahead seldom flies into a tower');
 }
 if (process.argv[2] === 'bench')
   for (const ground of [null, hills]) {

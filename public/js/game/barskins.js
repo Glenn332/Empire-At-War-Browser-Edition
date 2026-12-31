@@ -5,6 +5,7 @@ import { fetchText } from '../vfs.js';
 import { loadTextureCanvas, canvasUrl, textureFound } from '../dds.js';
 import { iconCanvasRect } from '../icons.js';
 import { parseXML } from '../xml.js';
+import { releaseCanvas } from '../canvasrelease.js';
 
 export const textureKey = name =>
   String(name || '')
@@ -111,7 +112,13 @@ export const componentTextures = components =>
 
 async function pictureOf(file) {
   const canvas = await loadTextureCanvas(file).catch(() => null);
-  return canvas && { url: await canvasUrl(canvas), rect: { x: 0, y: 0, w: canvas.width, h: canvas.height } };
+  if (!canvas) return null;
+  const rect = { x: 0, y: 0, w: canvas.width, h: canvas.height };
+  try {
+    return { url: await canvasUrl(canvas), rect };
+  } finally {
+    releaseCanvas(canvas);
+  }
 }
 
 async function isThere(bar, file) {

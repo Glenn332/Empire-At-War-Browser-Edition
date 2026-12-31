@@ -1,4 +1,5 @@
 // When computer pilots spend their missiles and torpedoes, by the level they fly at (pilotlevels.js).
+import { lockTimes } from './battleclouds.js';
 import { distance } from './pilotsenses.js';
 import { isMissileGun } from './sim.js';
 import { simRandom } from './simrandom.js';
@@ -33,7 +34,8 @@ export class PilotMissiles {
       this.readyAt.set(craft, world.time + (bomber ? BOMBER_AGAIN : AGAIN));
       return true;
     }
-    craft.fstate.missileDelay = level.Missile_Pause * (bomber && atCraft ? level.Bomber_Missile_Pause : 1);
+    craft.fstate.missileDelay =
+      level.Missile_Pause * (bomber && atCraft ? level.Bomber_Missile_Pause : 1) * lockTimes(world, craft, target);
     return false;
   }
 

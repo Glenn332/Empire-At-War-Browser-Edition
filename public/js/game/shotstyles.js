@@ -309,7 +309,7 @@ export class ShotStyles {
       age = this.clock - flash.since,
       part = age / look.seconds;
     if (part >= 1) return false;
-    const fade = (1 - part) ** 2,
+    const fade = (1 - part) ** 2 * this.effects.shooter.liking.flashes,
       open = Math.sqrt(part);
     let { x, y, z } = flash;
     if (craft) {

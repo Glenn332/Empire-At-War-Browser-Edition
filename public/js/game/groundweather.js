@@ -7,22 +7,32 @@ import { lightningState, stepLightning } from './weatherlightning.js';
 import { weatherAt } from './groundtimes.js';
 
 const CLEAR = { name: 'clear', level: 0, lightning: 0, fog: 0 };
-const ahead = new THREE.Vector3();
+const ahead = new THREE.Vector3(),
+  right = new THREE.Vector3();
+// What falls fills a cube ahead of the eye, about as wide as it is far off. A view wider than this sees past its sides,
+// so there the same falls in a cube to the left and to the right of it too.
+const WIDE_VIEW = 1.8;
+const SIDES = [0, -1, 1];
 
 export class GroundWeather {
-  constructor({ environment, tables, particles, audio }) {
+  constructor({ environment, tables, particles, audio, flashes = () => 1 }) {
     const scenario = tables?.scenarios.get(String(environment?.weather || '').toUpperCase());
     this.phases = scenario?.phases.length ? scenario.phases : null;
     this.emitter = (this.phases && scenario.emitter) || '';
     this.sounds = tables?.weatherAudio;
     this.particles = particles;
     this.audio = audio;
+    this.flashes = flashes;
     this.now = CLEAR;
-    this.falling = null;
+    this.falling = new Map(); // by the side it falls on
+    this.isCube = false;
     this.lightning = lightningState();
     this.nextSound = null;
     this.loop = ''; // the sound event that goes on while it lasts
-    if (this.emitter) Promise.resolve(loadParticles(this.emitter)).catch(() => {});
+    if (this.emitter)
+      Promise.resolve(loadParticles(this.emitter))
+        .then(found => (this.isCube = !!found?.emitters.every(({ weather }) => weather)))
+        .catch(() => {});
   }
 
   step(seconds, time, camera) {
@@ -34,15 +44,32 @@ export class GroundWeather {
   }
 
   fall(camera) {
-    const { level } = this.now;
-    if (this.falling && (level <= 0.01 || this.falling.dead)) {
-      this.falling.stop();
-      this.falling = null;
+    const isFalling = !!this.emitter && this.now.level > 0.01,
+      isWide = this.isCube && camera.aspect > WIDE_VIEW;
+    for (const side of SIDES) {
+      const isWanted = isFalling && (!side || isWide),
+        fallen = this.falling.get(side);
+      if (fallen && (!isWanted || fallen.dead)) {
+        fallen.stop();
+        this.falling.delete(side);
+      }
+      if (!isWanted || this.falling.has(side)) continue;
+      const falling = this.particles.spawn(this.emitter, frame => this.place(frame, camera, side));
+      if (falling) this.falling.set(side, falling);
     }
-    if (!this.emitter || level <= 0.01 || this.falling) return;
-    this.falling = this.particles.spawn(this.emitter, frame => {
-      camera.getWorldDirection(ahead);
-      Object.assign(frame, { x: camera.position.x, y: camera.position.y, z: camera.position.z, dx: ahead.x, dy: ahead.y, dz: ahead.z, energy: Math.min(1, this.now.level) });
+  }
+
+  place(frame, camera, side) {
+    camera.getWorldDirection(ahead);
+    if (side) ahead.addScaledVector(right.setFromMatrixColumn(camera.matrixWorld, 0), side);
+    Object.assign(frame, {
+      x: camera.position.x,
+      y: camera.position.y,
+      z: camera.position.z,
+      dx: ahead.x,
+      dy: ahead.y,
+      dz: ahead.z,
+      energy: Math.min(1, this.now.level)
     });
   }
 
@@ -66,13 +93,14 @@ export class GroundWeather {
     const wasLit = !!this.lightning.light,
       light = stepLightning(this.lightning, this.now.lightning, seconds);
     if (light) {
+      const strength = light.strength * this.flashes();
       lighting.fillDir2.value.set(...light.dir);
-      lighting.fillColor2.value.setRGB(light.strength, light.strength, light.strength);
+      lighting.fillColor2.value.setRGB(strength, strength, strength);
     } else if (wasLit) lighting.fillColor2.value.setRGB(0, 0, 0);
   }
 
   dispose() {
-    this.falling?.stop();
+    for (const falling of this.falling.values()) falling.stop();
     lighting.fillColor2.value.setRGB(0, 0, 0);
   }
 }

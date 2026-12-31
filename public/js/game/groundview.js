@@ -7,23 +7,38 @@
 //   groundlife.js      what moves and burns, marks  grounddust.js      dust and spray under craft, shots and blasts
 //   groundshadows.js   shadows                      groundshield.js    the domes of shields
 //   groundfight.js     the fight on the ground      groundcamera.js    the camera kept out of hills
+//   trafficview.js     what flies along its lanes
+//   groundleaves.js    fuller trees and bushes      groundsway.js      wind and craft that bend plants
+//   groundpictures.js  the ground's pictures, larger   landsky.js      a sky for eyes low over the land
+//   groundair.js       haze and streaks in the air  groundfalls.js     craft that fall as they burn
+//   groundclouds.js    clouds that craft fly through   groundshore.js  wet ground and foam along the water
 import * as THREE from 'three';
+import { releaseCanvas } from '../canvasrelease.js';
 import { lighting, resetLighting } from '../model.js';
 import { clearSkyAtlas, renderSkyAtlas } from '../skyreflect.js';
+import { wetnessAt, windAt } from './battleweather.js';
+import { GroundAir } from './groundair.js';
 import { GroundCamera } from './groundcamera.js';
+import { GroundClouds } from './groundclouds.js';
 import { GroundDust } from './grounddust.js';
+import { LowDust } from './lowdust.js';
+import { GroundFalls } from './groundfalls.js';
 import { GroundFight } from './groundfight.js';
 import { GroundLife, GroundMarks } from './groundlife.js';
 import { GroundSky, setGroundLight } from './groundlight.js';
+import { finishValues } from './groundfinish.js';
+import { FootShade } from './groundfoot.js';
 import { GroundMesh } from './groundmesh.js';
 import { GroundColors } from './groundplants.js';
 import { GroundProps } from './groundprops.js';
 import { GroundBlots, GroundShadows } from './groundshadows.js';
 import { GroundShields } from './groundshield.js';
+import { GroundSway } from './groundsway.js';
 import { GroundWater } from './groundwater.js';
 import { GroundWeather } from './groundweather.js';
 import { loadLandTables } from './landtables.js';
 import { drawSky } from './terrain.js';
+import { TrafficView } from './trafficview.js';
 
 const SKY_TURNS = 5; // the sky that shiny things mirror is drawn so many times, a second apart, as its pictures arrive
 const HIT = { near: 5, size: 9, strength: 0.8 }; // a shot that ends this near to the ground
@@ -61,22 +76,32 @@ function pictureOf(ground) {
 
 export class GroundView {
   // renderer: of the battle (render.js); look: groundlook.js; pilot(): the craft the player flies, or null;
-  // isWaterDetailed(): the player's own setting
-  constructor(renderer, ground, { world, audio = null, look, pilot = () => null, isWaterDetailed = () => true }) {
-    Object.assign(this, { renderer, ground, world, audio, look, pilot });
+  // isWaterDetailed(): the player's own setting; flashes(): the share of the lightning they want
+  constructor(
+    renderer,
+    ground,
+    { world, audio = null, look, pilot = () => null, isBoosting = () => false, isWaterDetailed = () => true, flashes = () => 1 }
+  ) {
+    Object.assign(this, { renderer, ground, world, audio, look, pilot, isBoosting, flashes });
     this.root = new THREE.Group();
     this.root.name = 'BattleLand';
     this.colors = new GroundColors(ground);
     this.camera = new GroundCamera(ground);
-    this.sky = new GroundSky(renderer);
-    this.water = new GroundWater(ground, isWaterDetailed);
+    this.sky = new GroundSky(renderer, look.sky);
+    this.water = new GroundWater(ground, isWaterDetailed, look.shore?.foam);
     this.life = new GroundLife(ground, renderer.fxParticles);
-    this.props = new GroundProps(ground, this.colors, model => this.life.moves(model));
+    this.props = new GroundProps(ground, this.colors, model => this.life.moves(model), look.plants);
+    this.sway = look.plants ? new GroundSway(ground, look.plants) : null;
+    this.foot = look.footShade ? new FootShade(ground, look.footShade) : null;
     this.blots = new GroundBlots(ground);
     this.shields = new GroundShields(ground, look, dome => this.domeFell(dome));
     // made in load()
     this.mesh = null;
     this.dust = null;
+    this.falls = null;
+    this.air = null;
+    this.traffic = null;
+    this.clouds = null;
     this.marks = null;
     this.weather = null;
     this.shadows = null;
@@ -87,9 +112,12 @@ export class GroundView {
     this.mirrored.matrixWorldAutoUpdate = false;
     this.skyTurns = SKY_TURNS;
     this.skyWait = 0;
+    this.isCovered = false; // clouds of the weather hide the sun
+    this.hazeFrom = 0;
     this.isGone = false;
   }
 
+  // A battle can be left meanwhile: what is made after that is let go at once.
   async load() {
     const { ground, renderer, colors, life, props } = this,
       { environment } = ground.map;
@@ -97,23 +125,62 @@ export class GroundView {
     // (the setting of the battle can be another one of the map's)
     const setting = this.world.map?.environment || environment;
     setGroundLight(setting, this.look);
+    this.isCovered = !!setting?.cover;
+    this.hazeFrom = lighting.fogRange.value.x;
     const tables = await loadLandTables().catch(() => null);
-    [this.mesh] = await Promise.all([GroundMesh.load(ground), colors.load(), this.water.load(), this.sky.load({ ...ground.map, environment: setting }), life.load()]);
-    await props.load();
-    this.dust = new GroundDust(ground, colors, daylight());
+    [this.mesh] = await Promise.all([
+      GroundMesh.load(ground, this.look, pictures => this.finish(pictures)),
+      colors.load(),
+      this.water.load(),
+      this.sky.load({ ...ground.map, environment: setting }),
+      life.load()
+    ]);
+    if (this.isGone) return this.letGo();
+    if (ground.clouds) this.clouds = new GroundClouds(renderer, ground.clouds);
+    await Promise.all([props.load(), this.clouds?.load()]);
+    if (this.isGone) return this.letGo();
+    this.dust = new (this.look.lowDust ? LowDust : GroundDust)(ground, colors, daylight());
+    if (ground.numbers.craftFall) this.falls = new GroundFalls(ground, { sprites: renderer.sprites, dust: this.dust });
+    if (this.look.air)
+      this.air = new GroundAir(
+        ground,
+        this.look.air,
+        daylight().map(value => Math.min(1, 0.35 + 0.65 * value))
+      );
+    if (ground.traffic) this.traffic = await new TrafficView(ground.traffic, props).load();
+    if (this.isGone) return this.letGo();
     this.marks = new GroundMarks(ground, tables, this.root);
-    this.weather = new GroundWeather({ environment: setting, tables, particles: renderer.fxParticles, audio: this.audio });
-    this.shadows = new GroundShadows(ground, this.mesh, props);
+    this.weather = new GroundWeather({
+      environment: setting,
+      tables,
+      particles: renderer.fxParticles,
+      audio: this.audio,
+      flashes: this.flashes
+    });
+    const { isDrawn } = ground.numbers;
+    this.mesh.root.visible = isDrawn;
+    this.shadows = new GroundShadows(ground, isDrawn ? this.mesh : { pieces: [] }, props);
     this.picture = pictureOf(ground);
     still(this.mesh.root);
     still(props.root);
     this.root.add(this.mesh.root, props.root, this.water.root, life.root, this.blots.root, this.shields.root, this.dust.root);
+    if (this.air) this.root.add(this.air.root);
+    if (this.traffic) this.root.add(this.traffic.root);
     this.root.updateMatrixWorld(true);
     renderer.scene.add(this.root);
     props.show(renderer.camera.position);
     await this.showFight();
     await renderer.renderer.compileAsync?.(renderer.scene, renderer.camera)?.catch?.(() => {});
     return this;
+  }
+
+  // What a mod has laid over the ground, which is painted with `pictures`, or null. Only plain water wets its shore: lava and
+  // ice do not.
+  finish(pictures) {
+    const { foot, ground } = this,
+      { shore, cliffs } = this.look,
+      water = ground.map.terrain.water?.mode === 1 ? ground.water : null;
+    return foot || cliffs || (shore?.wet && water !== null) ? finishValues({ foot, shore, water, cliffs, pictures }) : null;
   }
 
   // ---- each frame ----
@@ -126,19 +193,25 @@ export class GroundView {
 
   // While the battle's sprites and bolts are gathered.
   step(seconds) {
-    const { renderer, world, look } = this,
+    const { renderer, world } = this,
       eye = renderer.camera.position;
     if (this.mesh.followLevels()) {
       this.water.followLevels();
+      releaseCanvas(this.picture);
       this.picture = pictureOf(this.ground);
     }
     this.props.follow();
+    this.foot?.follow();
     this.props.show(eye);
     this.mesh.step(seconds);
     this.water.step(seconds);
     this.sky.step(seconds);
     this.weather.step(seconds, world.time, renderer.camera);
-    lighting.fogRange.value.x = look.haze[0] * (1 - this.weather.now.fog);
+    lighting.fogRange.value.x = this.hazeFrom * (1 - this.weather.now.fog);
+    const { wind, seed } = this.ground.weather || {};
+    lighting.weatherWind.value = wind ? windAt(wind, seed, world.time) : null;
+    lighting.wetness.value = wetnessAt(this.ground.weather || {}, world.time);
+    this.sway?.step(world.units, seconds, world.time, eye);
     this.life.step(seconds, eye);
     this.marks.step(world.time);
     this.shields.step(seconds);
@@ -147,7 +220,11 @@ export class GroundView {
     this.dust.followCraft(world.units, this.pilot(), seconds, eye);
     if (this.ground.fight !== this.fightAsked) this.showFight().catch(error => console.warn('fight below', error));
     this.fight?.step(seconds, world.time, eye);
+    this.traffic?.step(seconds, eye);
+    this.falls?.step(seconds, eye);
     this.dust.step(seconds, eye);
+    this.air?.step(this.pilot(), this.isBoosting(), eye);
+    this.clouds?.step(world.time, (this.weather.lightning.light?.strength || 0) * this.flashes(), this.mesh);
     this.shadows.followMovers(renderer.shadowsOn ? this.movers() : []);
   }
 
@@ -159,6 +236,7 @@ export class GroundView {
   // Before the picture itself is drawn: what is mirrored.
   drawMirrors(drawer) {
     this.drawSkyAtlas(drawer);
+    this.clouds?.draw(drawer);
     const { renderer, water } = this;
     water.reflect(drawer, renderer.camera, renderer.skyFar || 0, this.world.units, (eye, craft) => this.drawMirrored(drawer, eye, craft));
   }
@@ -243,9 +321,11 @@ export class GroundView {
     if (under?.share > 0.03 && wind) sounds.push({ id: 'ground-wind', event: wind.event, x, y, volume: wind.volume * under.share });
   }
 
-  // Whether a hill stands before the sun. way: toward it, of length 1
+  // Whether a hill or a closed sky is before the sun. way: toward it, of length 1
   blocksSun({ x, y, z }, way) {
-    return this.ground.hit(x, y, z, x + way.x * SUN_BLOCKED_TO, y + way.y * SUN_BLOCKED_TO, z + way.z * SUN_BLOCKED_TO) >= 0;
+    return (
+      this.isCovered || this.ground.hit(x, y, z, x + way.x * SUN_BLOCKED_TO, y + way.y * SUN_BLOCKED_TO, z + way.z * SUN_BLOCKED_TO) >= 0
+    );
   }
 
   dispose() {
@@ -253,7 +333,31 @@ export class GroundView {
     this.endFight();
     this.root.removeFromParent();
     clearSkyAtlas();
-    for (const part of [this.life, this.weather, this.marks, this.dust, this.shields, this.blots, this.shadows, this.props, this.water, this.mesh, this.sky]) part?.dispose();
+    this.letGo();
     resetLighting();
+  }
+
+  letGo() {
+    for (const part of [
+      this.life,
+      this.weather,
+      this.marks,
+      this.dust,
+      this.air,
+      this.clouds,
+      this.traffic,
+      this.shields,
+      this.blots,
+      this.foot,
+      this.shadows,
+      this.props,
+      this.water,
+      this.mesh,
+      this.sky
+    ])
+      part?.dispose();
+    releaseCanvas(this.picture);
+    this.picture = null;
+    return this;
   }
 }

@@ -94,7 +94,7 @@ export class NextBattle {
   }
 
   get net() {
-    return this.shooter.net || null;
+    return this.shooter.net?.party || null;
   }
 
   get isShared() {

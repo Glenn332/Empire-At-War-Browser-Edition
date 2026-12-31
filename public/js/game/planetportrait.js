@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { buildModel } from '../model.js';
+import { buildModel, setPlanetTextureCap, PLANET_TEXTURE_CAP } from '../model.js';
+import { wholeTexture } from '../dds.js';
 
 export function portraitBounds(inst) {
   const box = new THREE.Box3(),
@@ -16,19 +17,27 @@ export function portraitBounds(inst) {
   return box.applyMatrix4(inst.root.matrixWorld);
 }
 
-export async function preparePlanetPortrait(source, { info = false } = {}) {
-  const inst = buildModel(source.model, { alt: 1 });
+// A portrait is drawn once, so its textures have to be there first. It draws the galaxy map's own; `whole` is for a
+// picture that needs more than their capped size, and gets whole ones that no one else holds.
+export async function preparePlanetPortrait(source, { info = false, whole = false, renderer = null } = {}) {
+  const cap = setPlanetTextureCap(PLANET_TEXTURE_CAP);
+  let inst;
+  try {
+    inst = buildModel(source.model, { alt: 1 });
+  } finally {
+    setPlanetTextureCap(cap);
+  }
   inst.root.position.copy(source.root.position);
   inst.root.scale.copy(source.root.scale);
   inst.root.quaternion.copy(source.root.quaternion);
   if (info) inst.root.rotateZ(2.6179938316345215);
   inst.syncFromBones();
   const materials = new Set(),
+    textures = new Set(),
     pending = [];
   inst.root.traverse(o => {
     if (!o.isMesh) return;
     materials.add(o.material);
-    for (const u of Object.values(o.material.uniforms || {})) if (u.value?.isTexture) pending.push(u.value.userData.ready);
     pending.push(o.material.userData.ready);
   });
   let opacity = 1,
@@ -45,11 +54,21 @@ export async function preparePlanetPortrait(source, { info = false } = {}) {
     }
   });
   await Promise.all(pending);
+  for (const m of materials) for (const u of Object.values(m.uniforms || {})) if (u.value?.isTexture) textures.add(u.value);
+  await Promise.all([...textures].map(t => t.userData.ready));
+  const own = new Map();
+  if (whole) await Promise.all([...textures].map(async t => own.set(t, await wholeTexture(t))));
+  // sending a texture whose pictures already went makes it read its file again
+  const shared = [...textures].filter(t => !own.get(t));
+  for (const t of shared) renderer?.initTexture?.(t);
+  await Promise.all(shared.map(t => Promise.resolve(t.userData.pictures).catch(() => null)));
   const copies = new Map();
   for (const material of materials) {
-    const copy = material.clone();
+    // (without its uniforms: cloning them would read every texture's file again, for copies replaced below)
+    const copy = Object.create(material, { uniforms: { value: {} } }).clone();
     copy.userData = { ...material.userData };
     copy.uniforms = { ...material.uniforms };
+    for (const [name, u] of Object.entries(copy.uniforms)) if (own.get(u.value)) copy.uniforms[name] = { value: own.get(u.value) };
     copy.side = material.side === THREE.FrontSide ? THREE.BackSide : material.side === THREE.BackSide ? THREE.FrontSide : material.side;
     if (copy.fragmentShader) copy.fragmentShader = copy.fragmentShader.replace(/\bgl_FrontFacing\b/g, '(!gl_FrontFacing)');
     if (copy.uniforms.opacity) copy.uniforms.opacity = { value: info ? 1 : opacity };
@@ -67,6 +86,7 @@ export async function preparePlanetPortrait(source, { info = false } = {}) {
     inst,
     dispose: () => {
       for (const m of copies.values()) m.dispose();
+      for (const t of own.values()) t?.dispose();
     }
   };
 }

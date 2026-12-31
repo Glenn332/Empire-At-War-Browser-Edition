@@ -3,6 +3,7 @@
 // that take light away. Part of flighteffects.js, so it is there in modes with <Battle_Effects>.
 import * as THREE from 'three';
 import { PLACE } from './abilitymarks.js';
+import { AbilityShapes, MOST_POINTS } from './abilityshapes.js';
 import { BoltBatch, SpriteBatch, glowTex } from './render.js';
 
 const FULL = Math.PI * 2;
@@ -13,6 +14,7 @@ const MOST_DARK = 1500;
 const MOST_LINES = 5000;
 const FLICKER = 15; // times a second static and sparks change
 const TRAIL_STEP = 0.04;
+const BAND_PARTS = MOST_POINTS - 4; // a long band has its points further apart, so that it is drawn to its end
 const RED = [1, 0.12, 0.08];
 const SPARK = [1, 0.7, 0.3];
 const PALE = [0.9, 0.96, 1];
@@ -36,6 +38,19 @@ function wayFor(one, other = 0) {
 const along = (point, way, far) => ({ x: point.x + way.x * far, y: point.y + way.y * far, z: point.z + way.z * far });
 const between = (one, other, share) => ({ x: mix(one.x, other.x, share), y: mix(one.y, other.y, share), z: mix(one.z, other.z, share) });
 
+const unitWay = (from, to) => {
+  const [x, y, z] = [to.x - from.x, to.y - from.y, to.z - from.z],
+    far = Math.hypot(x, y, z) || 1;
+  return { x: x / far, y: y / far, z: z / far };
+};
+
+// Half the length, width and height of a hull, in sizes of the craft.
+function halfOf({ model, scale }, size) {
+  const { min, max } = model?.box || {};
+  if (!min) return [1, 0.8, 0.35];
+  return [max.y - min.y, max.x - min.x, max.z - min.z].map(long => Math.max(0.1, (long * (scale || 1)) / 2 / size));
+}
+
 // A craft as it is drawn: its middle, its size, the way it faces, and at(x ahead, y to its left, z up).
 export function bodyOf(unit) {
   const view = unit.view || unit,
@@ -52,7 +67,8 @@ export function bodyOf(unit) {
       ahead = x * cp - up * sp;
     return { x: middle.x + ch * ahead - sh * side, y: middle.y + sh * ahead + ch * side, z: middle.z + x * sp + up * cp };
   };
-  return { ...middle, size: clamp(unit.visualRadius || unit.hitRadius || 8, 5, unit.isFighter ? 40 : 1500), forward: { x: ch * cp, y: sh * cp, z: sp }, at };
+  const size = clamp(unit.visualRadius || unit.hitRadius || 8, 5, unit.isFighter ? 40 : 1500);
+  return { ...middle, size, half: halfOf(unit, size), forward: { x: ch * cp, y: sh * cp, z: sp }, at };
 }
 
 function gunsOf(unit, size) {
@@ -131,10 +147,12 @@ export class AbilityLooks {
     this.dark.mesh.renderOrder = 4;
     this.lines = new BoltBatch(MOST_LINES, softLine());
     this.batches = [this.dark, this.lines];
+    this.shapes = new AbilityShapes(this.renderer);
     for (const { mesh } of this.batches) this.renderer.scene.add(mesh);
   }
 
   dispose() {
+    this.shapes.dispose();
     for (const { mesh } of this.batches) {
       this.renderer.scene.remove(mesh);
       mesh.geometry.dispose();
@@ -147,12 +165,14 @@ export class AbilityLooks {
     const { pilotAbilities } = world;
     this.now = Math.max(world.time, Math.min(world.time + 0.1, this.now + seconds));
     for (const batch of this.batches) batch.begin();
+    this.shapes.begin();
     this.follow(pilotAbilities);
     for (const [id, show] of this.shows) {
       if (show.endedAt && this.now - show.endedAt > AFTER) this.shows.delete(id);
       else this.drawShow(show, world);
     }
     for (const batch of this.batches) batch.end();
+    this.shapes.end();
   }
 
   follow(abilities) {
@@ -249,6 +269,29 @@ export class AbilityLooks {
     }
   }
 
+  // The ways a model at a spot faces, this far each: with the craft, stretched over its hull, to the eye, or level.
+  axesOf(spot, facing, far) {
+    if (facing === 'EYE') {
+      const ahead = unitWay(spot, this.effects.eye),
+        left = unitWay({ x: 0, y: 0, z: 0 }, Math.abs(ahead.z) > 0.99 ? { x: 0, y: 1, z: 0 } : { x: -ahead.y, y: ahead.x, z: 0 }),
+        up = { x: ahead.y * left.z - ahead.z * left.y, y: ahead.z * left.x - ahead.x * left.z, z: ahead.x * left.y - ahead.y * left.x };
+      return [ahead, left, up].map(way => along({ x: 0, y: 0, z: 0 }, way, far));
+    }
+    if (!spot.at || facing === 'LEVEL')
+      return [
+        { x: far, y: 0, z: 0 },
+        { x: 0, y: far, z: 0 },
+        { x: 0, y: 0, z: far }
+      ];
+    const [long, wide, high] = facing === 'HULL' ? spot.half : [1, 1, 1],
+      middle = spot.at(0, 0, 0);
+    return [spot.at(far * long, 0, 0), spot.at(0, far * wide, 0), spot.at(0, 0, far * high)].map(end => ({
+      x: end.x - middle.x,
+      y: end.y - middle.y,
+      z: end.z - middle.z
+    }));
+  }
+
   // A crooked line from one point to another.
   crooked(one, other, width, tint, strength, seed, bends = 4, stray = 0.18) {
     const long = Math.hypot(other.x - one.x, other.y - one.y, other.z - one.z) * stray;
@@ -267,7 +310,7 @@ export class AbilityLooks {
 }
 
 // What goes on by itself for a while when the ability is over.
-const LASTS_ON = new Set(['TRAIL', 'FLARES']);
+const LASTS_ON = new Set(['TRAIL', 'FLARES', 'BAND']);
 
 // A craft that hides is not given away, unless a look is for everyone or for its enemies.
 function mayBeSeen({ seenBy }, user, { own, isPilot }) {
@@ -288,9 +331,98 @@ function stepOf({ Every, Seconds }, age) {
 const fadeIn = age => clamp(age / 0.25);
 const left = ({ until }, now) => until - now;
 
+// How far a look with a shader of its own is, from 0 to 1 within its Seconds; below 0 in the time between two of them.
+const shareOf = ({ row, age, isOver }) => (row.Every && !isOver ? stepOf(row, age) : clamp(age / row.Seconds));
+
+// What the shader of a look reads: its colours and how strong it is, then its age in seconds, how far it is, a steady number of
+// its own, and 1 when the ability is over.
+function valuesOf(look, now) {
+  const { row, age, isOver, show, mark } = look,
+    step = shareOf(look);
+  return {
+    Look_Color: [...row.color, row.Strength * (isOver ? 1 - step : 1)],
+    Look_Second_Color: [...(row.second || row.color), 1],
+    Look_Time: [age, step, chance(show.seed), isOver ? 1 : 0],
+    Look_Left: [Math.max(0, left(mark, now))],
+    Look_Values: [0, 1, 2, 3].map(index => row.values[index] || 0)
+  };
+}
+const keyOf = ({ show, skill, row }, index = 0) => `${show.mark.id} ${skill.looks.indexOf(row)} ${index}`;
+
 // ---- the looks by name ----
 
-const LOOKS = {
+export const LOOKS = {
+  // A model of the mod, as large as the craft for each unit of its own size.
+  MODEL(look) {
+    const { row, spots } = look,
+      step = shareOf(look);
+    if (!row.model || step < 0) return;
+    const size = row.grows === null ? row.Size : mix(row.Size, row.grows, step),
+      values = valuesOf(look, this.now);
+    for (const [index, spot] of spots.entries())
+      this.shapes.model(keyOf(look, index), row.model, spot, this.axesOf(spot, row.facing.toUpperCase(), spot.size * size), values);
+  },
+
+  // The craft's own hull once more, drawn by a shader of the mod.
+  HULL(look) {
+    const { row, mark } = look,
+      on = row.on.toUpperCase(),
+      units = on === 'TARGET' ? mark.targets.slice(0, 1) : on === 'TARGETS' ? mark.targets : [mark.user];
+    if (!row.shader || shareOf(look) < 0) return;
+    for (const [index, unit] of units.entries()) {
+      const body = bodyOf(unit);
+      if (isThere(unit) && !(unit === this.effects.flown && unit.flownInside) && this.away(body) < FAR)
+        this.shapes.hull(keyOf(look, index), unit, body, row, valuesOf(look, this.now));
+    }
+  },
+
+  // A ribbon that stays behind it for Seconds.
+  BAND(look) {
+    const { row, isOver, spots, show } = look;
+    if (!row.shader) return;
+    const every = Math.max(TRAIL_STEP, row.Seconds / BAND_PARTS);
+    const bands = show.keep(row, () => spots.map(spot => ({ points: [], size: spot.size }))),
+      values = valuesOf(look, this.now);
+    for (const [index, { points, size }] of bands.entries()) {
+      const spot = spots[index],
+        last = points.at(-1),
+        newest =
+          !isOver && spot
+            ? {
+                x: spot.x,
+                y: spot.y,
+                z: spot.z,
+                time: this.now,
+                along: last ? last.along + Math.hypot(spot.x - last.x, spot.y - last.y, spot.z - last.z) : 0
+              }
+            : null;
+      if (newest && !(last && this.now - last.time <= every)) points.push(newest);
+      while (points.length && this.now - points[0].time > row.Seconds) points.shift();
+      const all = newest && points.length && points.at(-1) !== newest ? [...points, newest] : points;
+      for (const point of all) {
+        point.age = clamp((this.now - point.time) / row.Seconds);
+        point.wide = size * mix(row.Size, row.grows ?? row.Size, point.age);
+      }
+      this.shapes.ribbon(keyOf(look, index), all, row, { ...values, Look_Color: [...row.color, row.Strength] }, this.effects.eye);
+    }
+  },
+
+  // A ribbon from the user to its target.
+  BEAM(look) {
+    const { row, mark } = look,
+      [target] = mark.targets;
+    if (!row.shader || !target || target.dead || shareOf(look) < 0) return;
+    const from = bodyOf(mark.user),
+      nose = from.at(from.size, 0, 0),
+      to = bodyOf(target),
+      points = Array.from({ length: 17 }, (_, index) => ({
+        ...between(nose, to, index / 16),
+        age: index / 16,
+        wide: mix(from.size * row.Size, to.size * (row.grows ?? row.Size), index / 16)
+      }));
+    this.shapes.ribbon(keyOf(look), points, row, valuesOf(look, this.now), this.effects.eye);
+  },
+
   // A light that beats. With Every it is there for Seconds each time.
   GLOW({ row, mark, age, isOver, spots, show }) {
     const step = row.Every || isOver ? stepOf(row, age) : 0;
@@ -533,7 +665,7 @@ const LOOKS = {
       this.circle(spot, radius, UP, row.Width, row.color, row.Strength * share);
       this.circle(spot, radius * 0.985, UP, row.Width * 3.5, row.second || row.color, 0.6 * row.Strength * share);
       for (let count = 1; count < row.Count; count++) this.circle(spot, radius * (1 - count * 0.055), UP, row.Width * 6, row.second || row.color, 0.12 * row.Strength * share * (1 - count / row.Count));
-      if (age < 0.16) this.glow(spot, 90 * row.Size * (1 - age / 0.16), PALE, 0.85);
+      if (age < 0.16) this.glow(spot, 90 * row.Size * (1 - age / 0.16), PALE, 0.85 * this.effects.shooter.liking.flashes);
     }
   },
 

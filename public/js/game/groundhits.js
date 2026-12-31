@@ -134,6 +134,27 @@ function pushOut(ground, met, take) {
   }
 }
 
+// Whether a craft is on the ground or on something that stands there, or is about to be: one that dies so breaks up on the
+// spot and has no way left to fall.
+const TOUCH = 3;
+export function isOnGround(ground, craft) {
+  const { x, y, z = 0, l1x = x, l1y = y, l1z = z } = craft,
+    reach = turnHull(craft, craft) + TOUCH,
+    alongX = x - l1x,
+    alongY = y - l1y,
+    alongZ = z - l1z,
+    step = Math.hypot(alongX, alongY, alongZ),
+    ahead = step > 0 ? 1 + reach / step : 0,
+    meets = (toX, toY, toZ) => ground.hit(x, y, z, x + toX, y + toY, z + toZ) >= 0;
+  if (!ground.near(x, y, z, reach + step)) return false;
+  if (z <= ground.surfaceAt(x, y)) return true;
+  return (
+    meets(0, 0, -reach) ||
+    meets(alongX * ahead, alongY * ahead, alongZ * ahead) ||
+    turned.some(point => meets(point.x * 1.2, point.y * 1.2, point.z * 1.2))
+  );
+}
+
 // How fast a craft goes on that met something so squarely.
 export const speedAfter = (speed, into, top) => (into < BRUSH ? speed * (0.98 - into * 0.14) : Math.max(LEAST_SPEED, Math.min(speed, top * (0.45 - into * 0.24))));
 

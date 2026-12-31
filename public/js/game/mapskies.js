@@ -2,6 +2,7 @@
 // are mostly dark. Each map always has the same one, so all players of a multiplayer battle see it without asking the
 // host. Only the picture changes, the lights stay those of the map. No mode shipped with the game has it.
 import { db } from '../gamedata.js';
+import { numberIn, words } from './effectrows.js';
 import { isForThisGame } from './standinsounds.js';
 
 const BRIGHTEST = 4;
@@ -16,18 +17,32 @@ export function readSkies(node) {
   return rows.length ? rows : null;
 }
 
-const rowFor = (rows, name) => {
+// How the sky of a space battle is drawn (<Space_Sky>, spacesky.js): how many stars, how strong the finer nebula, and words in
+// the names of sky models that are kept.
+const MOST = 3;
+export function readSpaceSky(node) {
+  if (!node) return null;
+  const amount = given => numberIn(given, 1, 0, MOST);
+  return {
+    stars: amount(node.attrs.Stars),
+    depth: amount(node.attrs.Depth),
+    keep: words(node.attrs.Keep)
+  };
+}
+
+// A number that is the same for all players of a map.
+export function skyNumber(map) {
   let number = 0;
-  for (const letter of name) number = (Math.imul(number, 31) + letter.charCodeAt(0)) >>> 0;
-  return rows[number % rows.length];
-};
+  for (const letter of String(map.file || map.planet || '')) number = (Math.imul(number, 31) + letter.charCodeAt(0)) >>> 0;
+  return number;
+}
 
 // Puts one of the skies in the place of the first of each environment. A map that has one of them already keeps its own.
 export function changeSkies(map, rows) {
   const here = rows.filter(row => isForThisGame(row) && db.type(row.type)?.has('Space_Model_Name')),
     names = new Set(here.map(row => row.type.toUpperCase()));
   if (!here.length || map.ground) return;
-  const { type, brightness } = rowFor(here, String(map.file || map.planet || '')),
+  const { type, brightness } = here[skyNumber(map) % here.length],
     sky = db.type(type);
   const changed = environment => {
     const { skydomes } = environment;

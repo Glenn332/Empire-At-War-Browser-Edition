@@ -1,7 +1,8 @@
-// What the deploy screen of a mod keeps between battles on this computer (Deploy_Screen.Save and Load): short texts and
-// numbers by name, for each script its own.
+// What the deploy screen and the scoreboard of a mod keep between battles on this computer (Save and Load): short texts
+// and numbers by name. Each script has notes of its own, unless its mode names a book they share (<Shared_Notes>).
 const STORE = 'swr-page-notes';
 const MOST = 60;
+const MOST_SHARED = 600;
 const LONGEST = 200;
 
 function readAll() {
@@ -12,6 +13,9 @@ function readAll() {
     return {};
   }
 }
+
+// Whose notes a script of this mode writes: the book of its mode, or its own.
+export const bookOf = (mode, script) => (mode?.sharedNotes ? '@' + mode.sharedNotes : script);
 
 const nameOf = name => String(name ?? '').slice(0, LONGEST);
 
@@ -27,7 +31,7 @@ export function saveNote(script, name, value) {
     notes = new Map(Object.entries((Object.hasOwn(all, script) && all[script]) || {})),
     kept = typeof value === 'number' && Number.isFinite(value) ? value : String(value ?? '').slice(0, LONGEST);
   if (value === undefined || value === null) notes.delete(nameOf(name));
-  else if (notes.size >= MOST && !notes.has(nameOf(name))) return false;
+  else if (notes.size >= (script.startsWith('@') ? MOST_SHARED : MOST) && !notes.has(nameOf(name))) return false;
   else notes.set(nameOf(name), kept);
   try {
     localStorage.setItem(STORE, JSON.stringify({ ...all, [script]: Object.fromEntries(notes) }));

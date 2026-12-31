@@ -49,6 +49,15 @@ export class FighterMoves {
     this.unpack(store, [unit]);
   }
 
+  // One fighter as it is now, on its way to a place, in a row of its own (groundforesight.js). What it asked for stays.
+  packOne(unit, { x, y, z, speed, turn }, row) {
+    const asked = unit.fstate.move && { ...unit.fstate.move };
+    this.request(unit, x, y, z, z, speed, NaN, turn, false, false);
+    this.fighters.pop();
+    this.packFighters({ fighters: row }, [unit]);
+    if (asked) Object.assign(unit.fstate.move, asked);
+  }
+
   // Moves every fighter that asked this step and returns them, in the order they asked.
   run(dt) {
     const list = this.fighters;

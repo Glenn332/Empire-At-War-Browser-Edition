@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three/build/three.module.js';
 
 const vertical = new THREE.Vector3(0, 0, 1);
 const modelTurn = new THREE.Quaternion().setFromAxisAngle(vertical, Math.PI / 2);

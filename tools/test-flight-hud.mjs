@@ -91,4 +91,15 @@ example.draw(recorder().context, 800, 600);
 assert.deepEqual(warnings, []);
 assert(example.runs && !example.replaces('Warnings') && example.replaces('Radar'));
 assert(panels.calls.some(([name, text]) => name === 'fillText' && text === 'Wave 3'));
+
+// ---- the names of what a ship is made of ----
+const { FlightSight } = await import('../public/js/game/flightview.js');
+const sight = Object.assign(Object.create(FlightSight.prototype), { shooter: { sub: 0 }, screenOf: () => ({}) }),
+  partOf = kind => ({ kind, alive: true, destroyable: true, targetable: true, health: 1, maxHealth: 2, worldPos() {} });
+assert.deepEqual(
+  sight
+    .hardpoints({ hardpoints: ['HARD_POINT_WEAPON_LASER', 'HARD_POINT_SHIELD_GENERATOR', undefined].map(partOf) })
+    .map(part => part.Name),
+  ['Laser', 'Shield generator', 'Hardpoint']
+);
 console.log('flight hud ok');

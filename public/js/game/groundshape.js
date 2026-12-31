@@ -20,9 +20,9 @@ const SHORE = {
 const DRY = 40; // how far from a shore the ground of a drowned island or a filled pond counts as
 const LEAST = 1e-4;
 
-export const clamp = (value, least, most) => (value < least ? least : value > most ? most : value);
+export const clamp = (value, least = 0, most = 1) => (value < least ? least : value > most ? most : value);
 export const eased = share => share * share * (3 - 2 * share);
-export const easedBetween = (from, to, value) => eased(clamp((value - from) / (to - from), 0, 1));
+export const easedBetween = (from, to, value) => eased(clamp((value - from) / (to - from)));
 
 function chance(x, y) {
   let mixed = Math.imul(x, 374761393) ^ Math.imul(y, 668265263);

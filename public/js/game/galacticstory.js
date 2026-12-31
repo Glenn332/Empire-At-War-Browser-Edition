@@ -93,6 +93,125 @@ const moduleKey = s => {
     else if (part && part !== '.') out.push(part);
   return out[0] === 'DATA' && out[1] === 'SCRIPTS' ? out.slice(2).join('/') : out.join('/');
 };
+const reverseString = s => {
+  let out = '';
+  for (let i = s.length - 1; i >= 0; i--) out += s[i];
+  return out;
+};
+const lowerBound = (sorted, prefix) => {
+  let lo = 0,
+    hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (sorted[mid] < prefix) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+};
+const compareStrings = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const sameFiles = (a, b) => {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+};
+const buildScriptIndex = files => {
+  const index = new Map(),
+    prefetchModules = new Map(),
+    moduleAliases = new Map();
+  for (const path of files.slice().sort((a, b) => Number(!/\\LIBRARY\\/i.test(a)) - Number(!/\\LIBRARY\\/i.test(b)))) {
+    const parts = key(path)
+      .replace(/^.*?\/SCRIPTS\//, '')
+      .replace(/\.LUA$/, '')
+      .split('/');
+    for (let i = 0; i < parts.length; i++) {
+      const n = parts.slice(i).join('/');
+      if (!index.has(n)) index.set(n, path);
+      const aliases = moduleAliases.get(n) || [];
+      aliases.push(parts.join('/'));
+      moduleAliases.set(n, aliases);
+    }
+    if (parts.at(-1) === 'INIT')
+      for (let i = 0; i < parts.length - 1; i++) {
+        const alias = parts.slice(i, -1).join('/'),
+          modules = prefetchModules.get(alias) || [];
+        modules.push(parts.join('/'));
+        prefetchModules.set(alias, modules);
+      }
+  }
+  const aliasEntries = [...moduleAliases.entries()].sort((a, b) => compareStrings(a[0], b[0]));
+  const moduleAliasKeys = aliasEntries.map(e => e[0]);
+  const moduleAliasValues = aliasEntries.map(e => e[1]);
+  const suffixEntries = [...index.keys()].map(name => [reverseString(name), name]).sort((a, b) => compareStrings(a[0], b[0]));
+  const indexSuffixKeys = suffixEntries.map(e => e[0]);
+  const indexSuffixNames = suffixEntries.map(e => e[1]);
+  return {
+    files: files.slice(),
+    index,
+    prefetchModules,
+    moduleAliases,
+    moduleAliasKeys,
+    moduleAliasValues,
+    indexSuffixKeys,
+    indexSuffixNames,
+    prefetchCache: new Map()
+  };
+};
+const scriptIndexCache = new WeakMap();
+const getScriptIndex = (cacheKey, files) => {
+  if (cacheKey) {
+    const cached = scriptIndexCache.get(cacheKey);
+    if (cached && sameFiles(cached.files, files)) return cached;
+  }
+  const built = buildScriptIndex(files);
+  if (cacheKey) scriptIndexCache.set(cacheKey, built);
+  return built;
+};
+const extractPrefetchDeps = src => {
+  const requires = new Set(),
+    modContent = new Set(),
+    quoted = new Set(),
+    quotedPrefixes = new Set(),
+    assigned = new Set();
+  for (const m of src.matchAll(/require\s*\(?\s*["']([^"']+)["']/g)) requires.add(m[1]);
+  for (const m of src.matchAll(/ModContentLoader\.get\s*\(\s*["']([^"']+)["']/g)) modContent.add('/' + moduleKey(m[1]));
+  for (const m of src.matchAll(/["']([^"'\r\n]+)["']/g)) {
+    const name = moduleKey(m[1]);
+    quoted.add(name);
+    if (/[/_]$/.test(name)) quotedPrefixes.add(name);
+  }
+  for (const m of src.matchAll(/\b([A-Za-z_][A-Za-z0-9_]*)\s*=/g)) assigned.add(moduleKey(m[1]));
+  return {
+    requires: [...requires],
+    modContent: [...modContent],
+    quoted: [...quoted],
+    quotedPrefixes: [...quotedPrefixes],
+    assigned: [...assigned]
+  };
+};
+const resolvePrefetchTargets = (scriptIndex, deps) => {
+  const targets = new Set();
+  for (const name of deps.requires) targets.add(name);
+  const { indexSuffixKeys, indexSuffixNames, moduleAliases, prefetchModules, moduleAliasKeys, moduleAliasValues } = scriptIndex;
+  for (const suffix of deps.modContent) {
+    const rev = reverseString(suffix);
+    for (let i = lowerBound(indexSuffixKeys, rev); i < indexSuffixKeys.length; i++) {
+      if (!indexSuffixKeys[i].startsWith(rev)) break;
+      targets.add(indexSuffixNames[i]);
+    }
+  }
+  for (const name of deps.quoted) {
+    for (const candidate of moduleAliases.get(name) || []) targets.add(candidate);
+    for (const candidate of prefetchModules.get(name) || []) targets.add(candidate);
+  }
+  for (const prefix of deps.quotedPrefixes) {
+    for (let i = lowerBound(moduleAliasKeys, prefix); i < moduleAliasKeys.length; i++) {
+      if (!moduleAliasKeys[i].startsWith(prefix)) break;
+      for (const candidate of moduleAliasValues[i]) targets.add(candidate);
+    }
+  }
+  for (const name of deps.assigned) for (const candidate of moduleAliases.get(name) || []) targets.add(candidate);
+  return [...targets];
+};
 const yes = s => /^(true|yes|1)$/i.test(String(s));
 // Objects newest first, as the engine walks its object list from the back: script spawns latest first, then the
 // campaign starting forces from the last one in the file to the first. Objects with no birth stamp keep their
@@ -245,9 +364,12 @@ export class GalacticStoryHost extends StoryPlots {
     super();
     this.game = game;
     this.galacticRandom = new GalacticRandom(game.setup?.seed);
-    this.index = new Map();
-    this.prefetchModules = new Map();
-    this.moduleAliases = new Map();
+    const scriptIndex = getScriptIndex(game?.data || files, files);
+    this.scriptIndex = scriptIndex;
+    this.index = scriptIndex.index;
+    this.prefetchModules = scriptIndex.prefetchModules;
+    this.moduleAliases = scriptIndex.moduleAliases;
+    this.prefetchCache = scriptIndex.prefetchCache;
     this.sources = new Map();
     this.pending = new Map();
     this.sourceQueue = [];
@@ -308,26 +430,6 @@ export class GalacticStoryHost extends StoryPlots {
         return null;
       }
     };
-    for (const path of files.slice().sort((a, b) => Number(!/\\LIBRARY\\/i.test(a)) - Number(!/\\LIBRARY\\/i.test(b)))) {
-      const parts = key(path)
-        .replace(/^.*?\/SCRIPTS\//, '')
-        .replace(/\.LUA$/, '')
-        .split('/');
-      for (let i = 0; i < parts.length; i++) {
-        const n = parts.slice(i).join('/');
-        if (!this.index.has(n)) this.index.set(n, path);
-        const aliases = this.moduleAliases.get(n) || [];
-        aliases.push(parts.join('/'));
-        this.moduleAliases.set(n, aliases);
-      }
-      if (parts.at(-1) === 'INIT')
-        for (let i = 0; i < parts.length - 1; i++) {
-          const alias = parts.slice(i, -1).join('/'),
-            modules = this.prefetchModules.get(alias) || [];
-          modules.push(parts.join('/'));
-          this.prefetchModules.set(alias, modules);
-        }
-    }
     this.vm = new LuaVM(fengari, { source: n => this.source(n) });
     this.vm.traceHost = () => ({ inst: this.current, t: this.game.galaxy ? this.game.galaxy.time : NaN, mode: 'G' });
     this.vm.pairsLua50();
@@ -741,22 +843,13 @@ export class GalacticStoryHost extends StoryPlots {
             this.errors.set('Lua source: ' + path, 'Indexed Lua source was not readable');
           this.sources.set(n, src);
           this.pending.delete(n);
-          if (this.disposed) return;
-          for (const m of (src || '').matchAll(/require\s*\(?\s*["']([^"']+)["']/g)) this.source(m[1]);
-          for (const m of (src || '').matchAll(/ModContentLoader\.get\s*\(\s*["']([^"']+)["']/g)) {
-            const suffix = '/' + moduleKey(m[1]);
-            for (const name of this.index.keys()) if (name.endsWith(suffix)) this.source(name);
+          if (this.disposed || !src) return;
+          let cached = this.prefetchCache.get(n);
+          if (!cached || cached.src !== src) {
+            cached = { src, targets: resolvePrefetchTargets(this.scriptIndex, extractPrefetchDeps(src)) };
+            this.prefetchCache.set(n, cached);
           }
-          for (const m of (src || '').matchAll(/["']([^"'\r\n]+)["']/g)) {
-            const name = moduleKey(m[1]);
-            for (const candidate of this.moduleAliases.get(name) || []) this.source(candidate);
-            for (const candidate of this.prefetchModules.get(name) || []) this.source(candidate);
-            if (/[/_]$/.test(name))
-              for (const [alias, candidates] of this.moduleAliases)
-                if (alias.startsWith(name)) for (const candidate of candidates) this.source(candidate);
-          }
-          for (const m of (src || '').matchAll(/\b([A-Za-z_][A-Za-z0-9_]*)\s*=/g))
-            for (const candidate of this.moduleAliases.get(moduleKey(m[1])) || []) this.source(candidate);
+          for (const target of cached.targets) this.source(target);
         });
       this.pending.set(n, p);
     }

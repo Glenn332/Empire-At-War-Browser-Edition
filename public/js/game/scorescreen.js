@@ -2,9 +2,11 @@
 // the battle, and while a player holds the key for it (the action Scoreboard of <Flight_Keys>). The script draws and asks;
 // who did what (scoretally.js), the maps on offer, the votes and the next battle (nextbattle.js) stay with the game. The
 // game's own screen takes over if the script has an error.
+import { releaseCanvas } from '../canvasrelease.js';
 import { cleanName } from '../net.js';
 import { NextBattle } from './nextbattle.js';
 import { absent, PageCanvas } from './pagecanvas.js';
+import { bookOf, loadNote, saveNote } from './pagenotes.js';
 import { loadPageScripts } from './pagescripts.js';
 import { rowsFrom, ScoreTally } from './scoretally.js';
 import { moduleName } from './scriptfiles.js';
@@ -26,6 +28,7 @@ export class ScoreScreen extends PageCanvas {
   constructor(shooter, mode, script, fengari, sources) {
     super(script);
     this.shooter = shooter;
+    this.book = bookOf(mode, script);
     this.tally = this.isHost ? new ScoreTally(shooter) : null;
     this.sentRows = [];
     this.toldAt = -Infinity;
@@ -45,7 +48,7 @@ export class ScoreScreen extends PageCanvas {
   }
 
   get isHost() {
-    return this.shooter.game.setup?.shooterNet?.role !== 'client';
+    return !this.shooter.game.netClient;
   }
 
   // After the battle.
@@ -112,7 +115,7 @@ export class ScoreScreen extends PageCanvas {
   dispose() {
     this.hide();
     this.next.dispose();
-    this.canvas.remove();
+    releaseCanvas(this.canvas);
     window.removeEventListener('keydown', this.onKeyDown, true);
     window.removeEventListener('keyup', this.onKeyUp, true);
     window.removeEventListener('blur', this.onBlur);
@@ -204,6 +207,8 @@ export class ScoreScreen extends PageCanvas {
       Launch: () => this.isOpen && next.launch(),
       Play_Again: () => this.isOpen && next.playAgain(),
       Leave: () => this.leave(),
+      Save: (name, value) => saveNote(this.book, name, value),
+      Load: name => loadNote(this.book, name),
       __missing: absent
     };
   }

@@ -102,6 +102,18 @@ assert(target.x > 50 && second.x === 330);
 startFall(target, { from: second, depth: 500, floor: -Infinity });
 assert(fly(crash, 90, () => target.dead));
 assert(target.gone && target.z < -500 && target.pitch < -0.2);
+// one that comes from above brings its nose down little by little
+const diver = ship(-600, 0, { z: 120, hitA: 40, hitB: 15 }),
+  prey = ship(0, 0, { hitA: 200, hitB: 80 }),
+  dive = battle([diver, prey]);
+startRam(dive, diver, prey, { speed: 80, push: 20 });
+let nose = 0,
+  tip = 0;
+fly(dive, 3, () => {
+  tip = Math.max(tip, Math.abs(diver.pitch - nose));
+  nose = diver.pitch;
+});
+assert(nose < -0.15 && tip < 0.004, `its nose is at ${nose} and moved ${tip} at most in a step`);
 // over a ship it breaks up, and a ram whose target is gone fails
 const above = ship(0, 0, { z: 900 }),
   below = ship(0, 0, { hitA: 300, hitB: 300 });

@@ -2465,9 +2465,9 @@ export class LandWorld {
     model.root.traverse(node => {
       const material = node.isMesh && node.material;
       if (!material || !material.uniforms || !material.uniforms.colorization || !material.defines || !material.defines.COLORIZE) return;
+      // (its side's colour is its own; the map's lights, fog and shadows stay the ones everything is drawn with)
       const copy = material.clone();
-      for (const key in material.uniforms)
-        if (material.uniforms[key].value && material.uniforms[key].value.isTexture) copy.uniforms[key].value = material.uniforms[key].value;
+      copy.uniforms = { ...material.uniforms, colorization: { value: material.uniforms.colorization.value.clone() } };
       node.material = copy;
       point.paint.push(copy);
     });
@@ -2665,30 +2665,89 @@ export class LandWorld {
     if (g.all) return;
     const at = g.at,
       now = this.time;
-    for (const [x, y, r] of this.eyes) {
-      const n = Math.ceil(r / C),
-        cx = Math.floor(x / C) - x0,
-        cy = Math.floor(y / C) - y0,
-        r2 = (r / C + 0.5) ** 2,
-        i0 = Math.max(-n, -cx),
+    const markDisk = (cx, cy, n, r2) => {
+      if (!Number.isFinite(r2)) {
+        if (r2 > 0) at.fill(now);
+        return;
+      }
+      const i0 = Math.max(-n, -cx),
         i1 = Math.min(n, w - 1 - cx),
         j0 = Math.max(-n, -cy),
         j1 = Math.min(n, h - 1 - cy);
+      if (i0 > i1 || j0 > j1) return;
       for (let j = j0; j <= j1; j++) {
-        const row = (cy + j) * w + cx;
-        for (let i = i0; i <= i1; i++) if (i * i + j * j <= r2) at[row + i] = now;
+        const rem = r2 - j * j;
+        if (rem < 0) continue;
+        let hw = Math.floor(Math.sqrt(rem));
+        while (hw * hw > rem) hw--;
+        while ((hw + 1) * (hw + 1) <= rem) hw++;
+        const lo = Math.max(i0, -hw),
+          hi = Math.min(i1, hw);
+        if (lo <= hi) {
+          const row = (cy + j) * w + cx;
+          for (let i = lo; i <= hi; i++) at[row + i] = now;
+        }
       }
+    };
+    // Units that stand in the same cell see from its middle, so only the one that sees furthest is worked out.
+    const eyeMax = (g.eyeMax ||= new Map()),
+      eyeIdx = (g.eyeIdx ||= []),
+      eyeR = (g.eyeR ||= []);
+    eyeMax.clear();
+    let eyeCount = 0;
+    for (const [x, y, r] of this.eyes) {
+      const cx = Math.floor(x / C) - x0,
+        cy = Math.floor(y / C) - y0,
+        n = Math.ceil(r / C);
+      if (cx + n < 0 || cx - n >= w || cy + n < 0 || cy - n >= h) continue;
+      if (cx < 0 || cx >= w || cy < 0 || cy >= h) {
+        markDisk(cx, cy, n, (r / C + 0.5) ** 2);
+        continue;
+      }
+      const key = cy * w + cx,
+        idx = eyeMax.get(key);
+      if (idx === undefined) {
+        eyeMax.set(key, eyeCount);
+        eyeIdx[eyeCount] = key;
+        eyeR[eyeCount] = r;
+        eyeCount++;
+      } else if (r > eyeR[idx]) eyeR[idx] = r;
     }
+    for (let e = 0; e < eyeCount; e++) {
+      const key = eyeIdx[e],
+        r = eyeR[e];
+      markDisk(key % w, (key / w) | 0, Math.ceil(r / C), (r / C + 0.5) ** 2);
+    }
+    const spotMax = (g.spotMax ||= new Map()),
+      spotIdx = (g.spotIdx ||= []),
+      spotN = (g.spotN ||= []);
+    spotMax.clear();
+    let spotCount = 0;
     for (const u of this.units)
       if (!u.dead && u.spotted)
         for (const s of u.spotted)
-          if (s.until > now && this.ally(s.side, this.viewSide))
-            for (let j = -s.n; j <= s.n; j++)
-              for (let i = -s.n; i <= s.n; i++) {
-                const cx = s.cx + i - x0,
-                  cy = s.cy + j - y0;
-                if (i * i + j * j <= s.n * s.n && cx >= 0 && cy >= 0 && cx < w && cy < h) at[cy * w + cx] = now;
-              }
+          if (s.until > now && this.ally(s.side, this.viewSide)) {
+            const cx = s.cx - x0,
+              cy = s.cy - y0;
+            if (cx + s.n < 0 || cx - s.n >= w || cy + s.n < 0 || cy - s.n >= h) continue;
+            if (cx < 0 || cx >= w || cy < 0 || cy >= h) {
+              markDisk(cx, cy, s.n, s.n * s.n);
+              continue;
+            }
+            const key = cy * w + cx,
+              idx = spotMax.get(key);
+            if (idx === undefined) {
+              spotMax.set(key, spotCount);
+              spotIdx[spotCount] = key;
+              spotN[spotCount] = s.n;
+              spotCount++;
+            } else if (s.n > spotN[idx]) spotN[idx] = s.n;
+          }
+    for (let e = 0; e < spotCount; e++) {
+      const key = spotIdx[e],
+        n = spotN[e];
+      markDisk(key % w, (key / w) | 0, n, n * n);
+    }
   }
 
   viewFogged(x, y) {
@@ -7872,25 +7931,52 @@ export class LandWorld {
     u.anim.speed = this.animRate(u, 'MOVE') * Math.max(0.1, Math.min(1, (u.v || 0) / u.speed));
   }
 
-  walkEnd(u) {
-    const ends = WALK_ENDS.map(K => variants(u.type, K, this.map)).filter(Boolean);
-    if (!ends.length) return;
-    const a = u.anim,
-      starting = u.once === 'move';
-    let k = 0,
-      at = 0;
-    if (!starting && a && u.animKind === 'move' && a.anim.duration > 0) {
-      const part = a.anim.duration / ends.length,
-        t = ((u.animT0 || 0) + (this.time - (u.animAt ?? this.time)) * (a.speed || 1)) % a.anim.duration;
-      k = Math.min(ends.length - 1, Math.floor(t / part));
-      at = t - k * part;
-    } else if (!starting) return;
-    const clip = ends[k][0];
-    u.anim = new AnimState(u.inst, clip, { loop: false, time: Math.min(at, clip.duration * 0.99), speed: this.animRate(u, 'MOVE_ENDONE') });
-    u.once = 'idle';
-    u.onceEnd = this.time + (clip.duration - u.anim.time) / u.anim.speed;
-    u.animKind = '~';
-    u.fromStart = false;
+  startWalk(unit) {
+    if (this.oneShot(unit, 'MOVESTART', 'move')) unit.fromStart = true;
+  }
+
+  // The step a walker comes to a halt with: the one that carries on from where its legs are. A walker that follows
+  // another machine's battle is told which one it is.
+  walkEnd(unit, toldKind = null) {
+    const kinds = WALK_ENDS.filter(kind => variants(unit.type, kind, this.map));
+    if (!kinds.length || (toldKind && !kinds.includes(toldKind))) return;
+    const walk = unit.anim,
+      starting = unit.once === 'move';
+    let step = 0,
+      offset = 0;
+    if (!starting && walk && unit.animKind === 'move' && walk.anim.duration > 0) {
+      const stepTime = walk.anim.duration / kinds.length,
+        walked = ((unit.animT0 || 0) + (this.time - (unit.animAt ?? this.time)) * (walk.speed || 1)) % walk.anim.duration;
+      step = Math.min(kinds.length - 1, Math.floor(walked / stepTime));
+      offset = walked - step * stepTime;
+    } else if (!starting && !toldKind) return;
+    const kind = toldKind || kinds[step],
+      clip = variants(unit.type, kind, this.map)[0];
+    unit.anim = new AnimState(unit.inst, clip, { loop: false, time: Math.min(offset, clip.duration * 0.99), speed: this.animRate(unit, kind) });
+    unit.once = 'idle';
+    unit.onceKind = kind;
+    unit.onceEnd = this.time + (clip.duration - unit.anim.time) / unit.anim.speed;
+    unit.animKind = '~';
+    unit.fromStart = false;
+  }
+
+  // Plays what a unit does on the machine that steers it: '~CLIP|during' is a clip played once, anything else a kind of
+  // setAnim. Gives back what is shown now: null while a clip played once still has to end, so that it is asked again.
+  followAnim(unit, kind, shown) {
+    let playing = kind;
+    if (kind && kind !== shown) {
+      if (kind[0] === '~') {
+        const [clipKind, during] = kind.slice(1).split('|');
+        if (clipKind === 'MOVESTART') this.startWalk(unit);
+        else if (WALK_ENDS.includes(clipKind)) this.walkEnd(unit, clipKind);
+        else if (clipKind) this.oneShot(unit, clipKind, during || 'idle');
+      } else {
+        this.setAnim(unit, kind);
+        if (unit.animKind?.startsWith('~')) playing = null;
+      }
+    }
+    this.moveRate(unit);
+    return playing;
   }
 
   locoOf(u) {
@@ -10252,7 +10338,7 @@ export class LandWorld {
           pivot = !aligned && !(mv > 0) && (off > L.close || frac <= L.minFrac || frac < 0.05);
         if (pivot || (!aligned && mv > 0 && frac <= L.minFrac)) goal = 0;
         u.mv = Math.max(0, Math.min(cap, mv + Math.max(-L.dec * dt, Math.min(L.acc * dt, goal - mv))));
-        if (!pivot && !u.walking && u.walkTrans && this.oneShot(u, 'MOVESTART', 'move')) u.fromStart = true;
+        if (!pivot && !u.walking && u.walkTrans) this.startWalk(u);
         u.walking = !pivot;
         u.slow = pace < 0.75;
         if (!pivot && u.mv > 0) {

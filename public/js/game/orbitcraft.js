@@ -1,10 +1,12 @@
 import { preloadModels } from '../model.js';
 import { ENTRY, smooth } from './orbitentry.js';
+import { showAtOnce } from './fogfade.js';
 import { db, ObjType } from '../gamedata.js';
 import { heightAt } from './terrain.js';
 import { AIR } from './shooter.js';
 import { SpaceFlight } from './orbitflight.js';
 import { FIGHTER } from './spaceshooter.js';
+import { CraftEngines } from './craftengines.js';
 
 // Orbital Battlefront: a fighter flown in the space battle (the Space Battlefront, see orbitlink.js) can dive down
 // to the land battle and climb back up, the same craft all the way.
@@ -64,6 +66,7 @@ function flightState(pilot, craft) {
     camDist: pilot.cam.dist || 1,
     fov: pilot.cam.fov,
     shake: pilot.cam.shake,
+    shaking: pilot.liking?.shake ?? 1,
     pull: pilot.pull,
     throttle: pilot.throttle,
     pitch: craft.pitch,
@@ -194,6 +197,15 @@ export class OrbitCraft {
       this.link.entry.stop(this);
       this.watchLand(dt);
     }
+    this.lightEngines();
+  }
+
+  // the craft from space over the battlefield, their engines lit as up there
+  lightEngines() {
+    const { game } = this.link.shooter;
+    if (!game.fx || !game.camera) return;
+    this.engines ||= new CraftEngines(game.fx);
+    this.engines.frame(game.world.units, game.camera.position);
   }
 
   // ---- down ----
@@ -219,6 +231,7 @@ export class OrbitCraft {
       this.prepared = craft.type;
       entry.prepareSurface();
       preloadModels([craft.type.str('Space_Model_Name')]).catch(() => {});
+      this.engines?.prepare(craft.model);
     }
     // into the planet's air on the way down (and out of it again climbing back up)
     const descent = clamp(-pilot.vel.z / Math.max(1, craft.maxSpeed), 0, 1);
@@ -287,6 +300,7 @@ export class OrbitCraft {
       this.fighterCloud(v, 1);
       this.link.entry.stop(this);
       this.link.goSurface();
+      this.link.cover?.holdUntil(() => !this.engines || this.engines.isBurning(v));
       for (const key of fly.held) shooter.keys.add(key);
       this.cue(descentLabel, descentProgress(DIVE.depth));
       shooter.panel.style.display = 'none';
@@ -343,6 +357,7 @@ export class OrbitCraft {
     controls.pitch = shooter.pitch = fly?.pitch ?? -0.4;
     controls.v = v.handling?.v ?? v.speed * AIR.cruise;
     v.handling?.pose(v);
+    this.engines?.light(v);
     return v;
   }
 
@@ -419,8 +434,9 @@ export class OrbitCraft {
   // ---- up ----
 
   fighterCloud(craft, density, cloudHeight = craft.z) {
-    const shooter = this.link.shooter;
-    this.link.entry.rise(density, () => {
+    const { shooter, entry } = this.link;
+    if (density > 0 && !entry.flightLights) entry.takeSpaceLights(this.battle?.theta || 0);
+    entry.rise(density, () => {
       const eye = shooter.game.camera?.position;
       return eye && !craft.dead ? Math.hypot(eye.x - craft.x, eye.y - craft.y, eye.z - craft.z) * DIVE.clear : 0;
     }, cloudHeight, craft.handling?.unitScale);
@@ -504,9 +520,15 @@ export class OrbitCraft {
   // the player off the battlefield and at the controls of `q` in the space battle
   toSpace(ss, q) {
     this.link.goSpace(true);
+    // (its first picture is from before the planet's air is laid round the craft)
+    let pictures = 0;
+    this.link.cover?.holdUntil(() => ++pictures > 1);
+    this.link.entry.comeUp();
     // (the battle area's edge timer from the dive down is over: the craft comes back well inside it)
     ss.oobAt = 0;
     if (ss.warnings) ss.warnings.edge = false;
+    const { world } = this.link.space;
+    showAtOnce(q.isSquad ? q.fighters[0] : q, world.viewer, world.time);
     ss.take(q);
   }
 
@@ -593,6 +615,7 @@ export class OrbitCraft {
 
   dispose() {
     this.link.entry?.stop(this);
+    this.engines?.dispose();
     for (const el of this.cues.values()) el.remove();
     this.cues.clear();
   }

@@ -3,13 +3,31 @@
 // the same programs for WebGPU, found by the name of the material: change both together.
 import * as THREE from 'three';
 import { lighting } from '../model.js';
+import { DEPTHS_GLSL } from './grounddepths.js';
+import { FOAM_GLSL } from './groundshore.js';
+import { SWAY_GLSL, swayValues } from './groundsway.js';
 
 const lights = names => Object.fromEntries(names.map(name => [name, lighting[name]]));
-const DAYLIGHT = ['sunDir', 'sunColor', 'fillDir', 'fillColor', 'fillDir2', 'fillColor2', 'ambient', 'fogTint', 'fogRange'],
+const DAYLIGHT = [
+    'sunDir',
+    'sunColor',
+    'fillDir',
+    'fillColor',
+    'fillDir2',
+    'fillColor2',
+    'ambient',
+    'fogTint',
+    'fogRange',
+    'depths',
+    'deepHaze',
+    'deepShade'
+  ],
   SHADOW = ['shadowMap', 'shadowMatrix', 'shadowOn', 'shadowTexel', 'shadowTint'];
 
+const HAZE_VALUES = ['fogTint', 'fogRange', 'depths', 'deepHaze', 'deepShade'];
 const HAZE = `
   uniform vec3 fogTint; uniform vec2 fogRange;
+  ${DEPTHS_GLSL}
   float clearTo(vec3 place) { return fogRange.y > 0.0 ? clamp((fogRange.y - distance(cameraPosition, place)) / max(1.0, fogRange.y - fogRange.x), 0.0, 1.0) : 1.0; }`;
 
 // ---- water ----
@@ -37,9 +55,10 @@ const WATER_BED = `
     gl_FragColor = vec4(mix(vec3(1.0), bed, covered()), 1.0);
   }`;
 // what its surface adds: what it mirrors, its own colour and the glitter of the sun
-const WATER_TOP = `
+// (hasFoam: with the foam of a <Shore>)
+const waterTop = hasFoam => `
   uniform sampler2D bump, glass, own; uniform vec3 sheen, body, sunDir, sunColor; uniform vec4 wave; uniform float time, bend;
-  ${WATER_COMMON}
+  ${WATER_COMMON}${hasFoam ? FOAM_GLSL : ''}
   vec2 slide(vec4 ripple, float aside) {
     vec2 across = vec2(vPlace.x * cos(ripple.y) + vPlace.y * sin(ripple.y), vPlace.y * cos(ripple.y)) / ripple.x;
     return across + ripple.z * time * vec2(cos(ripple.w + aside), sin(ripple.w + aside));
@@ -56,21 +75,21 @@ const WATER_TOP = `
     // (no glitter where a hill stands before the sun: what is mirrored there is dark)
     vec3 glitter = sunColor * (pow(glint, 900.0) * 2.2 + pow(glint, 120.0) * 0.16) * smoothstep(0.12, 0.45, dot(seen, vec3(0.333)));
     vec3 depths = body * texture2D(own, slide(vec4(wave.x * 6.0, wave.yzw), 0.0)).rgb * deepness() * (1.0 - share);
-    gl_FragColor = vec4((seen * sheen * share + depths + glitter) * covered(), 1.0);
+    gl_FragColor = vec4((seen * sheen * share + depths + glitter) * covered()${hasFoam ? ' + foamAt(vDepth, waves) * (sunColor * max(sunDir.z, 0.0) * 0.5 + fogTint * 0.3) * clearTo(vPlace)' : ''}, 1.0);
   }`;
 
-export function waterMaterials({ mirror, glass, shore, tint, sheen, body, bump, own, wave, bend, time }) {
+export function waterMaterials({ mirror, glass, shore, tint, sheen, body, bump, own, wave, bend, time, foam = 0 }) {
   const make = (name, fragmentShader, uniforms, blendSrc, blendDst) =>
     new THREE.ShaderMaterial({
       name, vertexShader: WATER_VERTEX, fragmentShader,
-      uniforms: { mirror: { value: mirror }, shore: { value: shore }, ...lights(['fogTint', 'fogRange']), ...uniforms },
+      uniforms: { mirror: { value: mirror }, shore: { value: shore }, ...lights(HAZE_VALUES), ...uniforms },
       transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc, blendDst
     });
   return {
     bed: make('groundWaterBed', WATER_BED, { tint: { value: tint } }, THREE.ZeroFactor, THREE.SrcColorFactor),
     top: make(
-      'groundWaterTop', WATER_TOP,
-      { ...lights(['sunDir', 'sunColor']), bump: { value: bump }, glass: { value: glass }, own: { value: own }, sheen: { value: sheen }, body: { value: body }, wave: { value: wave }, bend: { value: bend }, time },
+      foam ? 'groundFoamingWaterTop' : 'groundWaterTop', waterTop(foam > 0),
+      { ...lights(['sunDir', 'sunColor']), bump: { value: bump }, glass: { value: glass }, own: { value: own }, sheen: { value: sheen }, body: { value: body }, wave: { value: wave }, bend: { value: bend }, time, ...(foam && { foam: { value: foam } }) },
       THREE.OneFactor, THREE.OneFactor
     )
   };
@@ -80,8 +99,8 @@ export function waterMaterials({ mirror, glass, shore, tint, sheen, body, bump, 
 
 // position: the middle of a blade's foot; leaf: how far beside it and over it a corner is, and how the blade is turned
 // from the eye; ground (for each plant): the colour of the ground under it and how light it lies there
-const GRASS_VERTEX = `
-  attribute vec3 leaf; attribute vec4 ground;
+const grassVertex = isSwaying => `
+  attribute vec3 leaf; attribute vec4 ground;${isSwaying ? SWAY_GLSL : ''}
   varying vec2 vUv; varying vec3 vPlace; varying float vUp; varying vec4 vGround;
   void main() {
     vec3 foot = (instanceMatrix * vec4(position, 1.0)).xyz, toEye = cameraPosition - foot;
@@ -91,7 +110,7 @@ const GRASS_VERTEX = `
     // (seen from above it leans away, so that there is still something of it to see)
     vec3 up = normalize(vec3(-way * above * 1.2, 1.0 - 0.4 * above));
     vPlace = foot + (vec3(-way.y, way.x, 0.0) * leaf.x + up * leaf.y) * size;
-    vUp = clamp(leaf.y / 10.0, 0.0, 1.0); vUv = uv; vGround = ground;
+    vUp = clamp(leaf.y / 10.0, 0.0, 1.0); vUv = uv; vGround = ground;${isSwaying ? '\n    vPlace += swayed(foot.xy, leaf.y * size, fract(foot.x * 0.37 + foot.y * 0.23), 2.2, 1.0);' : ''}
     gl_Position = projectionMatrix * viewMatrix * vec4(vPlace, 1.0);
   }`;
 const GRASS_FRAGMENT = `
@@ -114,15 +133,18 @@ const GRASS_FRAGMENT = `
     // (it goes over into the colour of the ground at its foot and far off, and is no brighter on snow)
     vec3 own = picture.rgb * bright * min(dot(vGround.rgb, vec3(0.299, 0.587, 0.114)), 0.62);
     float ownShare = (0.3 + 0.55 * vUp) * (1.0 - 0.6 * smoothstep(700.0, 3200.0, distance(cameraPosition, vPlace)));
-    vec3 light = ambient + fillColor * max(fillDir.z, 0.0) + fillColor2 * max(fillDir2.z, 0.0) + sunColor * max(sunDir.z, 0.0);
+    float deepShare = shadeShare(vPlace);
+    vec3 light = mix(ambient, deepShade.rgb, deepShare) + (fillColor * max(fillDir.z, 0.0) + fillColor2 * max(fillDir2.z, 0.0)) * (1.0 - deepShare) + sunColor * max(sunDir.z, 0.0);
     vec3 color = mix(vGround.rgb, own, ownShare) * (0.78 + 0.34 * vUp) * light * mix(max(shadowTint, vec3(0.0)), vec3(1.0), sunlit(vPlace)) * vGround.a;
-    gl_FragColor = vec4(mix(fogTint, color, clearTo(vPlace)), alpha);
+    gl_FragColor = vec4(mix(hazeAt(vPlace), color, clearTo(vPlace)), alpha);
   }`;
 
-export function grassMaterial(map, bright) {
+export function grassMaterial(map, bright, isSwaying = false) {
   return new THREE.ShaderMaterial({
-    name: 'groundGrass', vertexShader: GRASS_VERTEX, fragmentShader: GRASS_FRAGMENT,
-    uniforms: { map: { value: map }, bright: { value: bright }, ...lights([...DAYLIGHT, ...SHADOW]) },
+    name: isSwaying ? 'groundSwayingGrass' : 'groundGrass',
+    vertexShader: grassVertex(isSwaying),
+    fragmentShader: GRASS_FRAGMENT,
+    uniforms: { map: { value: map }, bright: { value: bright }, ...(isSwaying && swayValues), ...lights([...DAYLIGHT, ...SHADOW]) },
     side: THREE.DoubleSide, transparent: true, depthWrite: true
   });
 }
@@ -136,10 +158,14 @@ const PUFF_VERTEX = `
   varying vec2 vUv; varying vec4 vTint; varying vec3 vPlace;
   void main() {
     float c = cos(look.x), s = sin(look.x);
-    vUv = (look.yz + position.xy * 0.48 + 0.5) / vec2(4.0, 2.0); vTint = tint; vPlace = center.xyz;
+    vUv = (look.yz + position.xy * 0.48 + 0.5) / vec2(4.0, 3.0); vTint = tint; vPlace = center.xyz;
     vec2 corner = mat2(c, s, -s, c) * position.xy * center.w;
-    vec4 seen = viewMatrix * vec4(center.xyz + vec3(corner * look.w, 0.0), 1.0);
-    seen.xy += corner * (1.0 - look.w);
+    vec4 seen = viewMatrix * vec4(center.xyz + vec3(corner * max(look.w, 0.0), 0.0), 1.0);
+    if (look.w < 0.0) {
+      vec2 up = (viewMatrix * vec4(0.0, 0.0, 1.0, 0.0)).xy; float l = length(up);
+      up = l > 0.05 ? mat2(c, s, -s, c) * up / l : vec2(-s, c);
+      seen.xy += (vec2(up.y, -up.x) * position.x - up * position.y * look.w * max(l, 0.4)) * center.w;
+    } else seen.xy += corner * (1.0 - look.w);
     gl_Position = projectionMatrix * seen;
   }`;
 const PUFF_FRAGMENT = `
@@ -148,14 +174,48 @@ const PUFF_FRAGMENT = `
   ${HAZE}
   void main() {
     vec4 picture = texture2D(map, vUv);
-    gl_FragColor = vec4(mix(fogTint, vTint.rgb * picture.rgb, clearTo(vPlace)), vTint.a * picture.a);
+    gl_FragColor = vec4(mix(hazeAt(vPlace), vTint.rgb * picture.rgb, clearTo(vPlace)), vTint.a * picture.a);
   }`;
 
 export function puffMaterial(map) {
   return new THREE.ShaderMaterial({
     name: 'groundPuff', vertexShader: PUFF_VERTEX, fragmentShader: PUFF_FRAGMENT,
-    uniforms: { map: { value: map }, ...lights(['fogTint', 'fogRange']) },
+    uniforms: { map: { value: map }, ...lights(HAZE_VALUES) },
     transparent: true, depthWrite: false
+  });
+}
+
+// ---- haze and streaks in the air ----
+
+// center: place and size; tint: colour and how thick; way: along which it is drawn out, and how many times as long as wide
+const AIR_VERTEX = `
+  attribute vec4 center, tint, way;
+  varying vec2 vAt; varying vec4 vTint; varying vec3 vPlace;
+  void main() {
+    vAt = position.xy; vTint = tint; vPlace = center.xyz;
+    vec3 seen = normalize(center.xyz - cameraPosition), across = cross(way.xyz, seen);
+    across = normalize(dot(across, across) > 1e-6 ? across : vec3(0.0, 0.0, 1.0));
+    vec3 along = normalize(cross(seen, across));
+    float drawn = 1.0 + (way.w - 1.0) * abs(dot(along, way.xyz));
+    gl_Position = projectionMatrix * viewMatrix * vec4(center.xyz + (along * position.x * drawn + across * position.y) * center.w, 1.0);
+  }`;
+const AIR_FRAGMENT = `
+  varying vec2 vAt; varying vec4 vTint; varying vec3 vPlace;
+  ${HAZE}
+  void main() {
+    float soft = clamp(1.0 - dot(vAt, vAt), 0.0, 1.0), rag = 0.8 + 0.2 * sin(vAt.x * 5.0 + vPlace.x) * sin(vAt.y * 4.0 + vPlace.y);
+    gl_FragColor = vec4(mix(hazeAt(vPlace), vTint.rgb, clearTo(vPlace)), vTint.a * soft * soft * rag);
+  }`;
+
+export function airMaterial() {
+  return new THREE.ShaderMaterial({
+    name: 'groundAir',
+    vertexShader: AIR_VERTEX,
+    fragmentShader: AIR_FRAGMENT,
+    uniforms: lights(HAZE_VALUES),
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide
   });
 }
 
@@ -222,7 +282,7 @@ export function domeMaterial({ map, bend, tint }) {
     uniforms: {
       map: { value: map }, bend: { value: bend }, tint: { value: tint }, look: { value: new THREE.Vector4(0, 1, 0, 0) },
       ...Object.fromEntries(BLOW_NAMES.map(name => [name, { value: new THREE.Vector4(0, 0, 1, 1) }])),
-      ...lights(['fogTint', 'fogRange'])
+      ...lights(HAZE_VALUES)
     },
     side: THREE.DoubleSide, transparent: true, depthWrite: false,
     blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor

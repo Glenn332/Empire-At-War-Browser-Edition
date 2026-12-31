@@ -6,6 +6,7 @@ import { movieDefinitions } from './galacticmovies.js';
 import { CreditsRoll } from './creditsroll.js';
 import { movieSubtitles } from './subtitles.js';
 import { fontFamily } from '../fonts.js';
+import { releaseCanvas } from '../canvasrelease.js';
 const yes = value => /^(yes|true|1)$/i.test(value || '');
 export class TacticalMovies {
   constructor(game, scripts, { createCrawl = name => TacticalCrawl.create(name) } = {}) {
@@ -218,6 +219,6 @@ export class TacticalMovies {
     this.skipKey = null;
     this.stop();
     this.player.dispose();
-    this.canvas.remove();
+    releaseCanvas(this.canvas);
   }
 }

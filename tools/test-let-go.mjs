@@ -8,6 +8,7 @@ import { CraftBuyer } from '../public/js/game/craftoffers.js';
 import { CraftDesk } from '../public/js/game/craftsales.js';
 import { sceneOf } from '../public/js/game/controlscreens.js';
 import { FlightScenes } from '../public/js/game/flightscene.js';
+import { besidePilot, flyIn, flyStep } from '../public/js/game/groundarrival.js';
 import { burnOf, isLeaving } from '../public/js/game/jumpinghull.js';
 import { releaseAt, releaseFrom } from '../public/js/game/releaseshot.js';
 import { shotOf } from '../public/js/game/sceneshots.js';
@@ -62,6 +63,60 @@ assert.deepEqual([group(null, null), group({}, null), group(null, { isRemote: tr
 const pair = group(null, null, {});
 fleet.Jump_Out(handle(pair), { Time: 3, Apart: 0.12 });
 assert.deepEqual(pair.fighters.map(one => one.scriptCourse && [one.scriptCourse.spool, one.scriptCourse.wait]), [[3, 0], [3, 0.12], null], 'one a person flies stays');
+const inJump = group(null, null);
+inJump.fighters[0].hyper = { shown: true };
+fleet.Jump_Out(handle(inJump), { Time: 2 });
+assert(
+  inJump.fighters.every(one => one.scriptCourse?.spool === 2),
+  'one still in its jump leaves after it'
+);
+const landing = group(null, null);
+for (const one of landing.fighters) {
+  one.world = { ground: {} };
+  one.hyper = { f: 20, shown: true, speed: 90 };
+}
+fleet.Jump_Out(handle(landing));
+const [ways] = landing.fighters.map(one => one.hyper);
+assert(
+  landing.fighters.every(one => one.hyper.isLeaving),
+  'over the ground it turns its way in into the way out'
+);
+fleet.Jump_Out(handle(landing));
+assert(landing.fighters[0].hyper === ways, 'once is enough');
+
+// ---- wingmen sent home while they arrive over land with the craft a person flies ----
+for (const person of [{}, { isRemote: true, peer: 3 }]) {
+  const squadron = group(person, null, null),
+    [mine, ...others] = squadron.fighters,
+    land = battle(squadron.fighters.slice()),
+    drawn = new SpaceRecorder(land);
+  land.ground = { halfX: 1500, halfY: 1500, clearHeightAt: () => 40, hit: () => -1 };
+  for (const one of squadron.fighters) Object.assign(one, { squad: squadron, world: land });
+  flyIn(land, squadron);
+  besidePilot(squadron);
+  const step = () => {
+    const from = mine.x;
+    for (const one of land.units.filter(unit => !unit.dead)) {
+      if (one.hyper) flyStep(land, one, STEP);
+      else one.x += one.speed * STEP;
+    }
+    assert(mine.x > from, 'it flies on all the while');
+  };
+  for (let time = 0; time < 1; time += STEP) step();
+  assert(mine.hyper && others.every(one => one.hyper), 'all are on their way in');
+  fleet.Jump_Out(handle(squadron));
+  assert(others.every(one => one.hyper.isLeaving) && !mine.hyper.isLeaving);
+  const height = mine.z;
+  for (let time = 0; time < 40; time += STEP) step();
+  assert(
+    others.every(one => one.dead),
+    'the others are gone'
+  );
+  assert(!mine.dead && !mine.hyper && !squadron.dead && mine.z === height, 'the one a person flies arrives and stays');
+  assert.deepEqual(squadron.fighters, [mine]);
+  drawn.write();
+  assert.equal(drawn.units[1] & (LEAVING_FLAG | GONE_FLAG), 0, 'other pages keep it as well');
+}
 const coming = group(null, null);
 coming.fighters[0].hyper = { shown: true };
 coming.fighters[1].hyper = { shown: false };

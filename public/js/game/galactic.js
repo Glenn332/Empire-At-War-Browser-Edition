@@ -30,7 +30,16 @@ import { showSplash, hideSplash } from '../splash.js';
 import * as THREE from 'three';
 import { BenchOverlay } from '../benchoverlay.js';
 import { db, switchLanguage, categoryMask } from '../gamedata.js';
-import { loadModel, planetLighting, lighting, updateBillboards, planetClock, programSources, setPlanetTextureCap } from '../model.js';
+import {
+  loadModel,
+  planetLighting,
+  lighting,
+  updateBillboards,
+  planetClock,
+  programSources,
+  setPlanetTextureCap,
+  PLANET_TEXTURE_CAP
+} from '../model.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
 import { loadTexture, capTexture } from '../dds.js';
 import { RouteBatches } from './routebatch.js';
@@ -58,7 +67,7 @@ import { orderMove, stepFleets, LOGIC_FPS, baseSpeed, blocks, bribeQuote, pullIn
 import { canBribe } from './galacticbribe.js';
 import { reachableFleetPlanets, transferFleetUnits, dropOverviewUnits, aiPathfinder } from './fleetmanagement.js';
 import { humanReach } from './humanroute.js';
-import { iconCanvasRect, iconAtlas, drawIcon, atlasLayer, tintCanvas } from '../icons.js';
+import { iconCanvasRect, iconAtlas, drawIcon, atlasLayer, tintedPiece } from '../icons.js';
 import { loadHudAssets } from './hud.js';
 import { GalacticBar, loadGalacticHudAssets } from './galactichud.js';
 import { PlanetOverview, loadOverviewAssets } from './planetoverview.js';
@@ -91,7 +100,7 @@ import { PlanetInfo } from './planetinfo.js';
 import { ScriptUI } from './scriptui.js';
 import { openPauseShell } from './pauseshell.js';
 import { GalacticStoryHost } from './galacticstory.js';
-import { modePage } from './modshare.js';
+import { modePage } from './modepage.js';
 import { storyMoviesDone } from './storyrewards.js';
 import { constructStory } from './galacticbattleevents.js';
 import { GalacticScreenText } from './galacticscreentext.js';
@@ -138,6 +147,7 @@ import { pressed, held, edgePan, mouseBind, scrollRate, galacticZoomStep, fastSc
 import { DoubleClick } from './doubleclick.js';
 import { planetMaxStarbase, planetMaxGroundSlots } from './planetstats.js';
 import { releaseRenderer } from '../rendererrelease.js';
+import { releaseCanvas } from '../canvasrelease.js';
 import { plainGlobalValues, takeBattleGlobalValues } from './globalvalues.js';
 import { campaignPowers, campaignFog, campaignReinforcementsOff, replayGalaxyRewards, takeBattlePowers } from './battlepowers.js';
 import { shipOwner } from './galacticowner.js';
@@ -155,7 +165,6 @@ const SILENT = new Proxy(function () {}, {
   apply: () => undefined
 });
 const DEG = Math.PI / 180;
-const PLANET_TEXTURE_CAP = 1024;
 const ROUTE_LIFT = 2;
 const STORY_SAVE_WAIT_SECONDS = 5;
 const STORY_SAVE_RETRY_SECONDS = 0.25;
@@ -239,6 +248,33 @@ const GOOD_NEWS = [0, 193, 91],
 
 const PLANET_UPLOAD_WAIT_MS = 20000;
 
+const TINT_CACHE_LIMIT = 512;
+let tintAtlas = null;
+const tintCache = new Map();
+
+function cachedTint(name, col) {
+  const atlas = iconAtlas();
+  if (!atlas) return null;
+  if (atlas !== tintAtlas) {
+    tintCache.clear();
+    tintAtlas = atlas;
+  }
+  const key = name + '|' + col.join(',');
+  if (tintCache.has(key)) {
+    const hit = tintCache.get(key);
+    tintCache.delete(key);
+    tintCache.set(key, hit);
+    return hit;
+  }
+  const cv = tintedPiece(
+    iconCanvasRect(name),
+    col.map(v => v * 255)
+  );
+  if (tintCache.size >= TINT_CACHE_LIMIT) tintCache.delete(tintCache.keys().next().value);
+  tintCache.set(key, cv);
+  return cv;
+}
+
 export class GalacticGame {
   constructor(setup, { audio, progress }) {
     this.setup = setup;
@@ -254,6 +290,7 @@ export class GalacticGame {
     this.scriptClickSilent = false;
     this.fastForward = false;
     this.over = false;
+    this.disposed = false;
     this.galactic = true;
     this.speed = strategicMultiplier(strategicIndex());
     this.uiPauseReasons = new Set();
@@ -303,6 +340,7 @@ export class GalacticGame {
   }
 
   dispose() {
+    this.disposed = true;
     this.modeSuspended = true;
     this.over = true;
     this.countdownBox?.remove();
@@ -311,7 +349,29 @@ export class GalacticGame {
     this.unsubscribeLanguage?.();
     this.speechStoryDone?.();
     for (const off of this.offGalaxyEvents || []) off();
-    for (const part of [this.story, this.ai, this.storyDialog, this.galacticLog, this.locationUI, this.movies, this.storyMovie, this.scriptUI, this.screenText, this.modeDisplay, this.modeScreens]) {
+    for (const part of [
+      this.story,
+      this.ai,
+      this.storyDialog,
+      this.galacticLog,
+      this.locationUI,
+      this.movies,
+      this.storyMovie,
+      this.scriptUI,
+      this.screenText,
+      this.modeDisplay,
+      this.modeScreens,
+      this.overview,
+      this.baseLayout,
+      this.marketPanel,
+      this.corruptionPanel,
+      this.slicePanel,
+      this.hackPanel,
+      this.sabotagePanel,
+      this.planetInfo,
+      this.pendingBattle,
+      this.radar
+    ]) {
       try {
         part?.dispose?.();
       } catch (e) {
@@ -321,12 +381,20 @@ export class GalacticGame {
     this.ui?.destroy?.();
     if (this.menus) while (this.menus.stack.length) this.menus.stack.pop().close();
     this.disposeParticles();
+    releaseCanvas(this.names);
+    this.names = null;
+    if (this.labelRasterCache) {
+      for (const cv of this.labelRasterCache.values()) releaseCanvas(cv);
+      this.labelRasterCache.clear();
+    }
     const R = this.renderer;
     if (R?.isWebGLRenderer) {
       releaseRenderer(R);
       R.dispose();
       R.forceContextLoss();
     } else R?.dispose?.();
+    releaseCanvas(R?.domElement);
+    this.renderer = null;
     if (window.game === this) window.game = null;
   }
 
@@ -898,7 +966,7 @@ export class GalacticGame {
     if (!file) return;
     const [, definition] = await Promise.all([this.planetViews[p.index]?.destroyedLoad, loadParticles(file)]);
     if (!definition || this.over) return;
-    this.abilityParticles ||= new ParticleManager(this.scene, this.camera);
+    this.abilityParticles ||= new ParticleManager(this.scene);
     const root = this.planetViews[p.index]?.inst,
       b = root?.boneByName.get(String(bone || '').toUpperCase());
     const at = b?.getWorldPosition(new THREE.Vector3()) || new THREE.Vector3(...p.pos);
@@ -915,7 +983,7 @@ export class GalacticGame {
     const managers = (this.attachedParticles ||= new Map());
     let manager = managers.get(scene);
     if (!manager) {
-      manager = new ParticleManager(scene, this.camera);
+      manager = new ParticleManager(scene);
       managers.set(scene, manager);
     }
     const position = new THREE.Vector3();
@@ -941,7 +1009,7 @@ export class GalacticGame {
     const managers = (this.attachedParticles ||= new Map());
     let manager = managers.get(scene);
     if (!manager) {
-      manager = new ParticleManager(scene, this.camera);
+      manager = new ParticleManager(scene);
       managers.set(scene, manager);
     }
     const end = (this.galaxy.time || 0) + type.num('Particle_Lifetime_Frames', 0) / LOGIC_FPS,
@@ -1769,22 +1837,7 @@ export class GalacticGame {
   }
 
   tinted(name, col) {
-    const key = name + '|' + col.join(',');
-    const tints = this.tints || (this.tints = new Map());
-    if (tints.has(key)) return tints.get(key);
-    const r = iconCanvasRect(name),
-      atlas = iconAtlas();
-    let cv = null;
-    if (r && atlas) {
-      cv = document.createElement('canvas');
-      cv.width = r.w;
-      cv.height = r.h;
-      const x = cv.getContext('2d');
-      x.drawImage(atlas, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
-      tintCanvas(x, r.w, r.h, col.map(v => v * 255));
-    }
-    tints.set(key, cv);
-    return cv;
+    return cachedTint(name, col);
   }
 
   fleetPoint(planet, slot, scale = this.overlayScale()) {
@@ -4216,7 +4269,12 @@ export class GalacticGame {
     if (this.marketPanel?.open) return false;
     if (!this.marketPanel) {
       this.marketLoading ||= loadMarketAssets().then(data => (data ? new MarketPanel(this, data) : null));
-      this.marketPanel = await this.marketLoading;
+      const panel = await this.marketLoading;
+      if (this.disposed) {
+        panel?.dispose?.();
+        return false;
+      }
+      this.marketPanel = panel;
     }
     return !!this.marketPanel && this.marketPanel.show(request);
   }
@@ -4225,7 +4283,12 @@ export class GalacticGame {
     if (this.corruptionPanel?.open) return false;
     if (!this.corruptionPanel) {
       this.corruptionLoading ||= loadCorruptionAssets().then(data => (data ? new CorruptionPanel(this, data) : null));
-      this.corruptionPanel = await this.corruptionLoading;
+      const panel = await this.corruptionLoading;
+      if (this.disposed) {
+        panel?.dispose?.();
+        return false;
+      }
+      this.corruptionPanel = panel;
     }
     return !!this.corruptionPanel && this.corruptionPanel.show(request);
   }
@@ -4243,7 +4306,12 @@ export class GalacticGame {
     if (this.slicePanel?.open) return false;
     if (!this.slicePanel) {
       this.sliceLoading ||= loadSliceAssets().then(data => (data ? new SlicePanel(this, data) : null));
-      this.slicePanel = await this.sliceLoading;
+      const panel = await this.sliceLoading;
+      if (this.disposed) {
+        panel?.dispose?.();
+        return false;
+      }
+      this.slicePanel = panel;
     }
     return !!this.slicePanel && this.slicePanel.show(request);
   }
@@ -4257,7 +4325,12 @@ export class GalacticGame {
     if (this.hackPanel?.open) return false;
     if (!this.hackPanel) {
       this.hackLoading ||= loadHackAssets().then(data => (data ? new HackPanel(this, data) : null));
-      this.hackPanel = await this.hackLoading;
+      const panel = await this.hackLoading;
+      if (this.disposed) {
+        panel?.dispose?.();
+        return false;
+      }
+      this.hackPanel = panel;
     }
     return !!this.hackPanel && this.hackPanel.show(request);
   }
@@ -4270,7 +4343,12 @@ export class GalacticGame {
     if (this.sabotagePanel?.open) return false;
     if (!this.sabotagePanel) {
       this.sabotageLoading ||= loadSabotageAssets().then(data => (data ? new SabotagePanel(this, data) : null));
-      this.sabotagePanel = await this.sabotageLoading;
+      const panel = await this.sabotageLoading;
+      if (this.disposed) {
+        panel?.dispose?.();
+        return false;
+      }
+      this.sabotagePanel = panel;
     }
     return !!this.sabotagePanel && this.sabotagePanel.show(request);
   }
@@ -4294,7 +4372,12 @@ export class GalacticGame {
       return false;
     if (!this.baseLayout) {
       this.baseLayoutLoading ||= loadBaseLayoutAssets().then(data => (data ? new BaseLayout(this, data) : null));
-      this.baseLayout = await this.baseLayoutLoading;
+      const panel = await this.baseLayoutLoading;
+      if (this.disposed) {
+        panel?.dispose?.();
+        return false;
+      }
+      this.baseLayout = panel;
     }
     return (
       !!this.baseLayout && this.view.planet === i && this.view.zoom === 1 && !this.battle && this.baseLayout.show(this.galaxy.planets[i])
@@ -4974,6 +5057,7 @@ export class GalacticGame {
     this.updateSceneMatrices();
     this.scene.matrixWorldAutoUpdate = false;
     try {
+      if ('antialias' in this.renderer) this.renderer.antialias = gfx.aa !== false;
       renderGalacticScenes(this.renderer, this.camera, this.scene, this.backgroundScene, this.midgroundScene, this.midforegroundScene);
     } finally {
       this.scene.matrixWorldAutoUpdate = true;

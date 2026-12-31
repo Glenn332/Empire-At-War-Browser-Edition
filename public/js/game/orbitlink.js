@@ -9,6 +9,7 @@
 // the two battles (see orbitcraft.js), each side moves its squadrons between them (see orbitair.js), and a drop
 // ship ride starts in the space battle (see orbitride.js).
 
+import { COVER_CSS, SwitchCover } from './switchcover.js';
 import { OrbitCraft, landTypeOf } from './orbitcraft.js';
 import { db } from '../gamedata.js';
 import { OrbitAir } from './orbitair.js';
@@ -44,7 +45,7 @@ const CSS = `
 .orbit-frame { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; z-index: 60; visibility: hidden; }
 .orbit-frame.shown { visibility: visible; }
 .orbit-frame.watched { visibility: visible; pointer-events: none; }
-`;
+${COVER_CSS}`;
 
 // a game's sound off (its own volume kept to come back to) or back on
 export const quiet = (audio, off) => {
@@ -158,6 +159,7 @@ export class OrbitLink {
     } : null);
     const frame = document.createElement('iframe');
     frame.className = 'orbit-frame';
+    this.cover = new SwitchCover(frame, () => [this.space?.spaceShooter?.deploy]);
     frame.src = this.spaceSetup ? `${location.pathname}?orbital-space` : `${location.pathname}?${q.toString().replace(/=(&|$)/g, '$1')}`;
     if (this.retry) frame.src += '&webgl&nowarm';
     else if (this.spaceSetup && q.has('webgl')) frame.src += '&webgl';
@@ -293,6 +295,7 @@ export class OrbitLink {
     this.space.spaceShooter.updatePointerLock();
     this.frameEl.contentWindow.orbitalHidden = false;
     this.frameEl.classList.add('shown');
+    this.cover?.toSpace();
     this.muteSpace(false);
     this.frameEl.focus();
     this.frameEl.contentWindow.focus();
@@ -311,6 +314,8 @@ export class OrbitLink {
     this.watching = on;
     this.frameEl.contentWindow.orbitalHidden = !on;
     this.frameEl.classList.toggle('watched', on);
+    if (on) this.cover?.toSpace();
+    else this.cover?.toLand();
     this.muteSpace(!on);
     window.focus();
   }
@@ -327,6 +332,7 @@ export class OrbitLink {
     this.frameEl.blur();
     win.orbitalHidden = true;
     this.frameEl.classList.remove('shown');
+    this.cover?.toLand();
     this.muteSpace(true);
     this.shooter.hud.style.visibility = '';
     window.focus();
@@ -399,6 +405,7 @@ export class OrbitLink {
       this.space.spaceShooter.orbitLink = null;
     }
     if (!this.game.setup.campaign) this.game.setup.orbitalNet?.session.close();
+    this.cover?.end();
     this.frameEl?.remove();
     this.frameEl = null;
     this.space = null;

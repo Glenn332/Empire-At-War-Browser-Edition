@@ -9,6 +9,7 @@ import { embeddedOn } from '../embedded.js';
 import { watchGrounds } from './battlegrounds.js';
 import { controlModes, frontModes, modeSetup, offeredModes } from './gamemodes.js';
 import { limitsMaps, loadMapSizes, mapFits } from './mapsizes.js';
+import { openSetupScreen } from './setupscreen.js';
 import { DYNAMIC_SIZES, isDynamic, dynamicSize, resizeDynamic, liveMaps, seedBar, dockSeedBar } from './dynamicmap.js';
 import { ownLine, ownText } from '../ownlabels.js';
 
@@ -35,16 +36,18 @@ export const listingNote = (ok, why) =>
       ? ownText('The game could not be put on the game list ({why}). Players can still join with the invite link or the join code.', { why: ownLine(why).replace(/\.$/, '') })
       : ownText('The game could not be put on the game list. Players can still join with the invite link or the join code.');
 
-const loadSetup = () => {
+// (the modes behind a button of the main menu keep a setup of their own, by the name of the button)
+const setupKey = menu => (menu ? `${SETUP_KEY} ${menu}` : SETUP_KEY);
+const loadSetup = menu => {
   try {
-    return JSON.parse(localStorage.getItem(SETUP_KEY) || 'null');
+    return JSON.parse(localStorage.getItem(setupKey(menu)) || 'null');
   } catch {
     return null;
   }
 };
-const saveSetup = setup => {
+const saveSetup = (setup, menu) => {
   try {
-    localStorage.setItem(SETUP_KEY, JSON.stringify(setup));
+    localStorage.setItem(setupKey(menu), JSON.stringify(setup));
   } catch {}
 };
 
@@ -113,13 +116,19 @@ export async function openLobby({
   init,
   start,
   audio,
-  cancel = null
+  cancel = null,
+  // the button of the main menu whose modes are offered, and which of them comes first
+  menu = '',
+  first = null,
+  // starts the battle with what the screen would offer, and shows the screen only if that is not possible
+  atOnce = false
 }) {
   const dialogId = 'IDD_SKIRMISH_STAGING_DIALOG';
   const layout = battlefrontLayout((await loadDialogs())?.dialogs.get(dialogId), skirmishLists);
   const dlg = await openDialog(dialogId, { modal: false, ...layout });
   if (!dlg) return false;
-  const saved = loadSetup() || {};
+  if (atOnce) dlg.veil.style.display = 'none';
+  const saved = (!atOnce && loadSetup(menu)) || {};
   const dynamic = maps.filter(isDynamic),
     official = { space: maps.filter(m => !isDynamic(m)), land: landMaps };
   const listFor = (custom, mode) =>
@@ -259,6 +268,9 @@ export async function openLobby({
     if (note) note.textContent = ownText('Battles with more than two teams are played on a Dynamic Map.');
     return true;
   };
+  // the maps on the lists now, and what chooses one of them
+  let offered = [],
+    pick = null;
   // the land maps the chosen mode fights over in space as it is set now, or null
   let groundMaps = null,
     stopWatching = () => {};
@@ -293,7 +305,8 @@ export async function openLobby({
       dlg.setImage('IDC_IMAGE', '');
     }
     const lists = split ? skirmishLists : [{ id: 'IDC_STAGING_MAP_LIST', variant: st.variant }];
-    fillMapLists(dlg, lists, rows, st.variant + ':' + st.mapFile, row => {
+    offered = rows;
+    pick = row => {
       const changedMode = st.mode !== row.mode;
       choose(row);
       if (changedMode) refresh();
@@ -303,18 +316,24 @@ export async function openLobby({
       }
       if (note && !isDynamic(row.file)) note.textContent = '';
       freshPreview();
-    });
+    };
+    fillMapLists(dlg, lists, rows, st.variant + ':' + st.mapFile, pick);
     shown = null;
     freshPreview();
   };
-  const kinds = [{ key: 'space', label: T('TEXT_GAME_TYPE_TEAM_SPACE', 'Space') }];
-  if (landMaps.length || customMaps.land.length) kinds.push({ key: 'land', label: T('TEXT_GAME_TYPE_TEAM_LAND', 'Land') });
+  const kinds = menu ? [] : [{ key: 'space', label: T('TEXT_GAME_TYPE_TEAM_SPACE', 'Space') }];
+  if (!menu && (landMaps.length || customMaps.land.length)) kinds.push({ key: 'land', label: T('TEXT_GAME_TYPE_TEAM_LAND', 'Land') });
   // every mode fought as one of the units has a row, and so has every mode on two fronts
-  const controlled = await controlModes().catch(() => []);
+  const controlled = await controlModes(menu).catch(() => []);
   if (controlled.some(limitsMaps)) await loadMapSizes([...official.space, ...customMaps.space]);
   for (const mode of controlled) kinds.push({ key: 'battlefront', label: ownText(mode.name), rules: mode.id });
+  if (menu && controlled.length) {
+    if (st.kind !== 'battlefront') st.variant = 'orbital';
+    st.kind = 'battlefront';
+    st.control = first || st.control;
+  }
   if (!controlled.length && st.kind === 'battlefront') st.kind = st.variant = st.mode;
-  const paired = officialPairs.size || customPairs.size ? await frontModes().catch(() => []) : [];
+  const paired = !menu && (officialPairs.size || customPairs.size) ? await frontModes().catch(() => []) : [];
   for (const mode of paired) kinds.push({ key: 'orbitalRTS', label: ownText(mode.name), rules: mode.id });
   if (!paired.length && st.kind === 'orbitalRTS') st.kind = st.variant = st.mode;
   st.rules = (paired.find(mode => mode.id === st.rules) || paired[0])?.id;
@@ -478,19 +497,21 @@ export async function openLobby({
       control: st.control,
       teamFactions: st.teamFactions,
       slots: slots.map(({ kind, team, color, auto }) => ({ kind, team, color, auto }))
-    });
+    }, menu);
   dlg.on('IDC_SELECT_OPTIONS', async () => {
     if (await advancedOptions(st)) remember();
   });
-  dlg.on('IDC_CANCEL_BUTTON', () => {
+  const leave = () => {
     remember();
     if (cancel) {
       stopWatching();
       dlg.close();
       cancel();
     } else leaveTo('./');
-  });
-  dlg.on('IDC_SKIRMISH_START_GAME_BUTTON', async () => {
+  };
+  dlg.on('IDC_CANCEL_BUTTON', leave);
+  let begun = false;
+  const begin = async () => {
     const spectate = slots.some(s => s.kind === 'you' && s.team === SPECTATOR_TEAM);
     const players = slots
       .filter(playing)
@@ -514,7 +535,8 @@ export async function openLobby({
       return;
     }
     for (const p of players) p.team = used.indexOf(p.team);
-    remember();
+    begun = true;
+    if (!atOnce) remember();
     const modes = await chosenModes(st);
     stopWatching();
     dlg.close();
@@ -533,7 +555,40 @@ export async function openLobby({
       players,
       ...(spectate ? { spectate: true } : {})
     });
-  });
+  };
+  dlg.on('IDC_SKIRMISH_START_GAME_BUTTON', begin);
+  if (atOnce) {
+    await begin();
+    if (!begun) dlg.veil.style.display = '';
+    atOnce = false;
+  }
+  // a mode with a setup screen of its own draws it over this one
+  if (menu && !begun)
+    await openSetupScreen(st.control, {
+      dialog: dlg,
+      isHost: true,
+      isShared: false,
+      isReady: () => false,
+      problem: () => note.textContent,
+      maps: () => offered,
+      map: () => st.mapFile,
+      chooseMap: row => {
+        pick(row);
+        fillMaps();
+      },
+      factions: factions.map(name => ({ name, label: fLabel(name) })),
+      seats: () => slots.map(({ kind, team }) => ({ kind, team, faction: st.teamFactions[team], isYou: kind === 'you', canChange: true })),
+      changeSeat: (index, what, value) => {
+        const slot = slots[index];
+        if (what === 'kind' && slot.kind !== 'you' && value !== 'you' && KINDS.includes(value)) slot.kind = value;
+        else if (what === 'team' && value < (st.mode === 'space' ? MAX_TEAMS : 2) && (value >= 0 || slot.kind === 'you')) slot.team = value;
+        else if (what === 'faction' && slot.team >= 0) st.teamFactions[slot.team] = value;
+        refresh();
+      },
+      changed: () => {},
+      start: begin,
+      leave
+    });
   return true;
 }
 

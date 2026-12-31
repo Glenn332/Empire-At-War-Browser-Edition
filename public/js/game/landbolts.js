@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { loadTexture } from '../dds.js';
+import { throughCloud } from '../model.js';
 
 const LEVELS = 4,
   SEGS = 1 << LEVELS,
@@ -124,7 +125,7 @@ export class Bolts {
       const r = d.from[0] + (d.to[0] - d.from[0]) * k,
         g = d.from[1] + (d.to[1] - d.from[1]) * k,
         b = d.from[2] + (d.to[2] - d.from[2]) * k,
-        a = d.from[3] + (d.to[3] - d.from[3]) * k;
+        a = (d.from[3] + (d.to[3] - d.from[3]) * k) * throughCloud(_c.distanceTo(_p.set(P[0], P[1], P[2])));
       tex = tex || d.texture;
       for (let i = 0; i < SEGS; i++) {
         _p.set(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]);

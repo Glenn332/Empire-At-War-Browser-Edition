@@ -141,7 +141,8 @@ assert.equal(spread(greenOf(decodeDXT(layerChain(null, FLAT)[0], LARGEST, LARGES
 
 // A texture or bump map whose file is missing is white, one that cannot be read is plain, and no bump map is flat.
 const layers = [{ texture: 'missing', bump: 'missing_b' }, { texture: 'missing' }, { texture: 'unreadable', bump: 'unreadable_b' }],
-  { map, bump } = (await groundMaterial({ layers }, [0, 1, 2], null, 1)).uniforms,
+  drawn = await groundMaterial({ layers }, [0, 1, 2], null, 1),
+  { map, bump } = drawn.uniforms,
   colourOf = ({ value }, layer) => {
     const { data, width } = value.mipmaps[0],
       blocks = data.length / layers.length;
@@ -158,4 +159,11 @@ near(colourOf(bump, 2), FLAT_BUMP, 'unreadable bump map');
 assert.equal(effectPictures({ texture: 'ground' }).normalTexture, 'Generic_Flat_B.tga');
 assert.equal(effectPictures({ texture: 'ground', bump: 'ground_b' }).normalTexture, 'ground_b');
 
+{
+  // the ground of a land battle has nothing of the one a mode can ask for to fly over (<Ground_Detail>)
+  const flown = await groundMaterial({ layers }, [0, 1, 2], null, 1, { close: 0.5, contrast: 1.4 });
+  assert(!drawn.uniforms.detailed && !drawn.fragmentShader.includes('detailed'));
+  assert.deepEqual(flown.uniforms.detailed.value.toArray(), [0.5, 1.4]);
+  assert.equal(flown.fragmentShader.match(/vec3 layer\(/g).length, 1);
+}
 console.log('ground texture formats: ok');

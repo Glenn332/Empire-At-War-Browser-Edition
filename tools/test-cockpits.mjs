@@ -2,6 +2,8 @@
 // their scripts draw. A script can only draw, leaves the random numbers of the battle alone and is stopped by an error.
 import assert from 'node:assert/strict';
 import { cockpitFor, loadCockpits, readCockpits } from '../public/js/game/cockpitfiles.js';
+import * as THREE from 'three';
+import { CockpitParts } from '../public/js/game/cockpitparts.js';
 import { CockpitPen } from '../public/js/game/cockpitpen.js';
 import { CockpitScreens } from '../public/js/game/cockpitscreens.js';
 import { readGameModes } from '../public/js/game/gamemodes.js';
@@ -31,6 +33,60 @@ assert.equal(chosen('Someone', 'Empire', true), 'Hero');
 assert.equal(chosen('Someone', 'Empire'), 'Usual');
 assert.equal(readCockpits('<Other />'), null);
 assert.equal(cockpitFor(readCockpits('<Cockpits><Cockpit Name="A"><Model>A.alo</Model></Cockpit></Cockpits>'), type('X')), null, 'none without a default');
+
+// ---- parts that move ----
+const [{ parts: rules }] = readCockpits(`<Cockpits><Cockpit Name="A"><Model>A.alo</Model>
+  <Moving_Part Bone="Stick" By="pitch" Turn="-10 10" Speed="60" /><Moving_Part Bone="Stick" By="Roll" Axis="X" Turn="-20, 20" Speed="60" />
+  <Moving_Part Bone="Lever" By="Throttle" Axis="x" Slide="0.5" Speed="60" /><Moving_Part Bone="Ball" By="Bank" Axis="X" Turn="-180 180" Speed="60" />
+  <Moving_Part Bone="None" By="Wind" Turn="5" /><Moving_Part Bone="Still" By="Yaw" /></Cockpit></Cockpits>`).list;
+assert.deepEqual(
+  rules.map(({ bone, by, axis, turn, slide }) => [bone, by, axis, turn, slide]),
+  [
+    ['STICK', 'Pitch', 'Y', [-10, 10], null],
+    ['STICK', 'Roll', 'X', [-20, 20], null],
+    ['LEVER', 'Throttle', 'X', null, [0, 0.5]],
+    ['BALL', 'Bank', 'X', [-180, 180], null]
+  ]
+);
+const at = (x, y, z) => [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z],
+  bones = [
+    { name: 'Root', parent: -1, matrix: at(0, 0, 0) },
+    { name: 'Desk', parent: 0, matrix: at(1, 0, 0) },
+    { name: 'Stick', parent: 1, matrix: at(0, 0, -2) },
+    { name: 'Lever', parent: 0, matrix: at(0, 3, 0) },
+    { name: 'Ball', parent: 0, matrix: at(0, 0, 0) }
+  ],
+  parts = new CockpitParts(rules, bones),
+  flown = { ctl: { pitch: 0, roll: 0, yaw: 0 }, throttle: 0, me: { roll: 0 } },
+  point = (bone, ...of) =>
+    new THREE.Vector3(...of)
+      .applyMatrix4(parts.of(bone).group.matrix)
+      .toArray()
+      .map(value => +value.toFixed(3));
+assert.equal(parts.of(1), undefined, 'a bone nothing moves');
+parts.move(flown, 0);
+assert.deepEqual(
+  [point(2, 0, 0, 0), point(3, 0, 0, 0)],
+  [
+    [1, 0, -2],
+    [0, 3, 0]
+  ],
+  'at rest a part is where its bones are'
+);
+Object.assign(flown, { ctl: { pitch: 1, roll: 0, yaw: 0 }, throttle: 1 });
+for (let i = 0; i < 60; i++) parts.move(flown, 0.1);
+assert.deepEqual(
+  [point(2, 0, 0, 1), point(3, 0, 0, 0)],
+  [
+    [+(1 + Math.sin(Math.PI / 18)).toFixed(3), 0, +(Math.cos(Math.PI / 18) - 2).toFixed(3)],
+    [0.5, 3, 0]
+  ]
+);
+flown.me.roll = Math.PI * 0.99;
+for (let i = 0; i < 60; i++) parts.move(flown, 0.1);
+flown.me.roll = -Math.PI * 0.99;
+parts.move(flown, 0.005);
+assert.ok(point(4, 0, 0, 1)[2] < -0.99, 'a level ball does not spin round when the craft passes upside down');
 
 // ---- a mode without them reads no file ----
 globalThis.fetch = () => assert.fail('nothing is read');

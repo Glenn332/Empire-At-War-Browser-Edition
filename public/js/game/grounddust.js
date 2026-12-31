@@ -3,12 +3,12 @@
 // never in front. Only drawn: the battle knows nothing of it.
 import * as THREE from 'three';
 import { puffMaterial } from './groundmaterials.js';
-import { clamp, noise } from './groundshape.js';
+import { clamp, easedBetween, noise } from './groundshape.js';
 
 const MOST = 1500;
 // a craft kicks it up from `high` over the ground down, all of it at `low`, from the speed `slow` on and all of it at
 // `fast`; one puff for every `gap` units of its way, less often further off, and none past `far` from the eye
-const KICK = { high: 62, low: 22, slow: 55, fast: 190, gap: 5.5, far: 3200 };
+export const KICK = { high: 62, low: 22, slow: 55, fast: 190, gap: 5.5, far: 3200 };
 // each kind of ground: how long a puff hangs, how large it grows, how thick, how high it is thrown and how fast aside,
 // how far it pales toward the light's own colour in the air, and how many bits come with it
 export const KINDS = {
@@ -43,8 +43,8 @@ export function groundKind(layer, color) {
 
 const CELL = 128,
   COLUMNS = 4,
-  ROWS = 2;
-const PICTURE = { smoke: 0, shard: 4, drop: 5 }; // (four of smoke)
+  ROWS = 3;
+export const PICTURE = { smoke: 0, shard: 4, drop: 5, splash: 6, mist: 8 }; // (four of smoke, two of each of the last)
 
 // How thick and how light a picture is at a place, -1 to 1 each way.
 function smokeAt(seed, x, y) {
@@ -52,10 +52,45 @@ function smokeAt(seed, x, y) {
     wisps = noise(x * 2.1 + seed * 17, y * 2.1) * 0.55 + noise(x * 4.7, y * 4.7 + seed * 31) * 0.3 + noise(x * 10 + seed, y * 10) * 0.15;
   return { thick: clamp((1 - away - 0.12) * 1.5 + wisps * 0.5, 0, 1) * clamp((1 - away) * 5, 0, 1), light: 0.86 + 0.1 * y + 0.12 * wisps };
 }
+const cloud = (x, y, seed) =>
+  noise(x + seed * 17, y) * 0.53 + noise(x * 2.03, y * 2.03 + seed * 31) * 0.31 + noise(x * 4.1 + seed, y * 4.1) * 0.16;
+// Water thrown up from the foot of the picture: threads that fan out and break into drops toward their tips.
+function splashAt(seed, x, y) {
+  const up = (y + 1) / 2,
+    fan = Math.atan2(x, y + 2.6) * 3.1,
+    far = Math.hypot(x, y + 2.6) / 3.6,
+    thread = cloud(fan * 9 + 30, far * 1.7 + 4, seed),
+    drops = noise(fan * 44 + 60, far * 40 + seed) * noise(fan * 17 + 20 + seed, far * 12),
+    reach = 0.45 + 0.5 * cloud(fan * 3 + 12, 2, seed + 2),
+    inside =
+      easedBetween(1, 0.2, Math.abs(fan) / 1.05) *
+      easedBetween(0, 0.3, up + 0.25 * (thread - 0.5)) *
+      easedBetween(1.05, 0.55, up / (reach + 0.1)),
+    sheet = easedBetween(0.42, 0.75, thread) * easedBetween(0.95, 0.2, up),
+    fleck = easedBetween(0.3, 0.55, drops) * easedBetween(0.05, 0.4, up);
+  return { thick: inside * Math.max(sheet * 0.85, fleck) * insideEdge(x, y), light: 0.75 + 0.2 * thread + 0.15 * fleck };
+}
+// Its mist: torn wisps with light between them.
+function mistAt(seed, x, y) {
+  const wisp = cloud(x * 2.6 + 30, y * 2.6 + 30, seed + 7),
+    fine = cloud(x * 11 + 50, y * 11 + 50, seed + 3),
+    away = 1 - Math.hypot(x, y);
+  return {
+    thick:
+      easedBetween(0.3, 0.75, wisp) *
+      (0.35 + 0.65 * easedBetween(0.3, 0.7, fine)) *
+      easedBetween(0, 0.75, away - 0.35 * cloud(x * 3 + 40, y * 3, seed + 2)) *
+      easedBetween(0, 0.25, away),
+    light: 0.75 + 0.3 * wisp
+  };
+}
+const insideEdge = (x, y) => easedBetween(1, 0.9, Math.max(Math.abs(x), Math.abs(y)));
 const PAINTERS = [
   ...[0, 1, 2, 3].map(seed => (x, y) => smokeAt(seed, x, y)),
   (x, y) => ({ thick: Math.abs(x) * 1.7 + Math.abs(y - 0.25 * x) < 0.8 ? 1 : 0, light: 0.8 + 0.2 * y }),
-  (x, y) => ({ thick: clamp((1 - Math.hypot(x, y)) * 2, 0, 1), light: 1 })
+  (x, y) => ({ thick: clamp((1 - Math.hypot(x, y)) * 2, 0, 1), light: 1 }),
+  ...[6, 7].map(seed => (x, y) => splashAt(seed, x, y)),
+  ...[8, 9].map(seed => (x, y) => mistAt(seed, x, y))
 ];
 
 function paintSheet() {
@@ -97,11 +132,26 @@ class PuffBatch {
     this.mesh.renderOrder = 4;
   }
 
-  add(x, y, z, size, [red, green, blue], light, thick, picture, turn, isFlat, away) {
+  // stands: 0 for one turned to the eye, 1 for one that lies flat, and less than 0 for one that stands upright, so many times
+  // as tall as it is wide
+  add(x, y, z, size, [red, green, blue], light, thick, picture, turn, stands, away) {
     if (this.count >= this.most) return;
     const row = this.rows[this.count++];
     row.away = away;
-    row.values.set([x, y, z, size, red * light, green * light, blue * light, thick, turn, picture % COLUMNS, (picture / COLUMNS) | 0, isFlat ? 1 : 0]);
+    row.values.set([
+      x,
+      y,
+      z,
+      size,
+      red * light,
+      green * light,
+      blue * light,
+      thick,
+      turn,
+      picture % COLUMNS,
+      (picture / COLUMNS) | 0,
+      stands
+    ]);
   }
 
   finish() {
@@ -251,12 +301,17 @@ export class GroundDust {
     }
   }
 
-  trail(unit, { speed, strength, seconds, away, isPilot }) {
+  // How many puffs a craft throws up on the way it flew.
+  puffsOwed(unit, { speed, strength, seconds, away, isPilot }) {
     const gap = KICK.gap * (isPilot ? 0.6 : 1 + away / 420),
-      owed = (this.owed.get(unit) ?? Math.random()) + (speed * seconds * (0.35 + 0.65 * strength)) / gap,
-      count = Math.min(8, Math.floor(owed));
+      owed = (this.owed.get(unit) ?? Math.random()) + (speed * seconds * (0.35 + 0.65 * strength)) / gap;
     this.owed.set(unit, owed - Math.floor(owed));
-    const cos = Math.cos(unit.heading),
+    return Math.min(8, Math.floor(owed));
+  }
+
+  trail(unit, { speed, strength, seconds, away, isPilot }) {
+    const count = this.puffsOwed(unit, { speed, strength, seconds, away, isPilot }),
+      cos = Math.cos(unit.heading),
       sin = Math.sin(unit.heading),
       half = clamp((unit.visualRadius || 10) * 0.7, 5, 13);
     for (let i = 0; i < count; i++) {
@@ -316,14 +371,48 @@ export class GroundDust {
       away = Math.hypot(x - eye.x, y - eye.y, z - eye.z),
       color = isBit && ground.kind === 'lava' ? EMBER : ground.color;
     if (isFoam) {
-      this.batch.add(x, y, z, puff.size + puff.grow * past, color, 1, Math.min(1, puff.thick * (1 - past) * Math.min(1, past * 12)), puff.picture, puff.spin, true, away);
+      this.batch.add(
+        x,
+        y,
+        z,
+        puff.size + puff.grow * past,
+        color,
+        1,
+        Math.min(1, puff.thick * (1 - past) * Math.min(1, past * 12)),
+        puff.picture,
+        puff.spin,
+        1,
+        away
+      );
       return;
     }
-    const size = isBit ? puff.size : puff.size + puff.grow * (1 - (1 - past) ** 3),
+    const size = isBit ? this.sizeOfBit(puff, away) : puff.size + puff.grow * (1 - (1 - past) ** 3),
       // (none of it right before the eye)
       near = clamp((away - size * 0.6 - 3) / 14, 0, 1),
-      thick = puff.thick * near * (isBit ? 1 - past * past : Math.min(1, past * 14) * (1 - past) ** 1.3);
-    if (thick >= 0.008) this.batch.add(x, y, z + (isBit ? 0 : size * 0.35), size, color, puff.light, Math.min(1, thick), puff.picture, puff.spin + puff.turning * puff.age, false, away);
+      thick = puff.thick * near * this.shareSeen(puff, size, eye) * (isBit ? 1 - past * past : Math.min(1, past * 14) * (1 - past) ** 1.3);
+    if (thick >= 0.008)
+      this.batch.add(
+        x,
+        y,
+        z + (isBit ? 0 : size * (puff.tall ? puff.tall * 0.8 : 0.35)),
+        size,
+        color,
+        puff.light,
+        Math.min(1, thick),
+        puff.picture,
+        puff.spin + puff.turning * puff.age,
+        -(puff.tall || 0),
+        away
+      );
+  }
+
+  // (both for LowDust in lowdust.js)
+  shareSeen() {
+    return 1;
+  }
+
+  sizeOfBit({ size }) {
+    return size;
   }
 
   dispose() {

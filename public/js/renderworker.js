@@ -278,6 +278,7 @@ function makeTarget(id, d) {
     x.isRenderTargetTexture = true;
     t.textures[i] = x;
   });
+  if (d.depthOnly) t.depthOnly = true;
   if (d.depthTexture) t.depthTexture = things.get(d.depthTexture) || null;
   things.set(id, t);
 }

@@ -6,6 +6,7 @@ import { isUpgrade } from './land.js';
 import { loadTextureCanvas, canvasUrl } from '../dds.js';
 import { battleLosses } from './summary.js';
 import { ownLine, ownText } from '../ownlabels.js';
+import { releaseCanvas } from '../canvasrelease.js';
 
 const LOG_MAX = 300;
 const HISTORY_STEP = 5;
@@ -76,7 +77,14 @@ export function paintCrest(node, faction) {
     crests.set(
       key,
       loadTextureCanvas(name)
-        .then(cv => (cv ? canvasUrl(cv) : null))
+        .then(async cv => {
+          if (!cv) return null;
+          try {
+            return await canvasUrl(cv);
+          } finally {
+            releaseCanvas(cv);
+          }
+        })
         .catch(() => null)
     );
   crests.get(key).then(url => {

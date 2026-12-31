@@ -31,7 +31,8 @@ export const FLIGHT_PARTS = [
   'Map'
 ];
 // stick: 1 answers evenly, more turns harder from a small push, 0 leaves it to the mouse sensitivity
-export const NO_LIKING = { stick: 0, hits: 1 };
+// shake, flashes: the share that is left of what shakes the view and of bright flashes
+export const NO_LIKING = { stick: 0, hits: 1, shake: 1, flashes: 1 };
 
 export class FlightHud extends ScriptHud {
   static async create(shooter, mode) {
@@ -46,12 +47,18 @@ export class FlightHud extends ScriptHud {
     this.map = new FlightMap(shooter);
   }
 
-  // What a pilot likes, for settings of the mod's own: how the stick of a controller answers and how loud hits are.
+  // What a pilot likes, for settings of the mod's own: how the stick of a controller answers, how loud hits are, and how
+  // much of the shaking and the flashes there is.
   handling() {
     const set = (name, most) => value => {
       this.shooter.liking[name] = Number.isFinite(value) ? Math.min(most, Math.max(0, value)) : NO_LIKING[name];
     };
-    return { Set_Stick_Response: set('stick', 4), Set_Hit_Volume: set('hits', 4) };
+    return {
+      Set_Stick_Response: set('stick', 4),
+      Set_Hit_Volume: set('hits', 4),
+      Set_Shake: set('shake', 1),
+      Set_Flashes: set('flashes', 1)
+    };
   }
 
   // Ships with a captain and people on foot have the game's HUD.

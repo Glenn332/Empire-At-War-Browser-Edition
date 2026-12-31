@@ -1,20 +1,23 @@
 import * as THREE from 'three';
 import { db } from '../gamedata.js';
 import { loadTexture } from '../dds.js';
-import { lighting } from '../model.js';
+import { CLOUD_GLSL, lighting } from '../model.js';
 import { heightAt, CELL } from './terrain.js';
 
 const MAX = 2400;
 const STRIPS = ['w_tank_track_01.tga', 'w_footprint00.tga', 'w_r2d2_tracks.tga', 'Trk_Dirt.tga', 'Trk_Grass.tga'];
 
 const VERT = `
+  ${CLOUD_GLSL}
   attribute vec4 uvRect; attribute vec3 look;
   varying vec2 vUv; varying vec3 vLook; varying vec3 vT, vB, vN; varying float vFlip;
   void main() {
     vUv = uvRect.xy + uv * uvRect.zw; vLook = look; vFlip = sign(uvRect.w);
     mat3 m = mat3(instanceMatrix);
     vT = normalize(m[0]); vB = normalize(m[1]); vN = normalize(cross(m[0], m[1]));
-    gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(position, 1.0);
+    vec4 place = modelMatrix * instanceMatrix * vec4(position, 1.0);
+    vLook.x *= throughCloud(place.xyz);
+    gl_Position = projectionMatrix * viewMatrix * place;
   }`;
 const FRAG = `
   uniform sampler2D sheet, strip0, strip1, strip2, strip3, strip4; uniform vec3 sunDir;
@@ -89,7 +92,7 @@ export class DecalBatch {
     this.look = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 3), 3);
     geo.setAttribute('uvRect', this.uvRect);
     geo.setAttribute('look', this.look);
-    const uniforms = { sheet: { value: loadTexture('D_MASTER_DECAL.dds', { repeat: false }) }, sunDir: lighting.sunDir };
+    const uniforms = { sheet: { value: loadTexture('D_MASTER_DECAL.dds', { repeat: false }) }, sunDir: lighting.sunDir, cloudRange: lighting.cloudRange };
     if (colored) {
       for (const name of ['ambient', 'sunColor', 'fillDir', 'fillColor', 'fillDir2', 'fillColor2']) uniforms[name] = lighting[name];
     } else {

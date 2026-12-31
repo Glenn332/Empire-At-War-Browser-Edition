@@ -6,6 +6,7 @@ import { loadTextureCanvas } from '../dds.js';
 import { loadMapLayoutHeader } from '../ted.js';
 import { atlasLayer, iconCanvasRect, iconUrl } from '../icons.js';
 import { NativePanel, loadNativePanelAssets, tintShell, animateScan } from './nativepanel.js';
+import { releaseCanvas } from '../canvasrelease.js';
 import { drawMesh } from './hud.js';
 import { crc32 } from './enginehash.js';
 import { intelligence, stepVisibility, VIS } from './galacticfog.js';
@@ -542,5 +543,17 @@ export class BaseLayout extends NativePanel {
     this.ghost?.remove();
     this.ghost = null;
     this.dragging = null;
+  }
+
+  dispose() {
+    this.cancelDrag();
+    releaseCanvas(this.map);
+    this.map = null;
+    releaseCanvas(this.overlayCanvas);
+    this.overlayCanvas = null;
+    releaseCanvas(this.scanCanvas);
+    this.scanCanvas = null;
+    this.blocker?.remove?.();
+    super.dispose();
   }
 }

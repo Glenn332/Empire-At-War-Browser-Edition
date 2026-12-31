@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three/build/three.module.js';
 import { CapitalDeck } from './capitaldeck.js';
 import { controlRulesOf } from './controlrules.js';
 import { NO_SCREENS } from './controlscreens.js';

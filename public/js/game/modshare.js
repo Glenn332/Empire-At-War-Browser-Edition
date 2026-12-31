@@ -2,8 +2,6 @@
 // the mod and the scripts cannot make two machines disagree. Each player is sent the HUD, screens and lines meant for
 // them, and what they click goes back to the host, which takes it only for a screen that player was shown.
 import { rateGate } from '../net.js';
-import { showModeHud, viewerOf } from './modehud.js';
-import { showModeScreen } from './modescreens.js';
 import { acceptedInput, cleanElement, cleanScreen, packScreen, inputsOf } from './modescreendata.js';
 
 const SEND_EVERY_MS = 100;
@@ -11,7 +9,7 @@ const CLICK_BURST = 20,
   CLICKS_PER_SECOND = 10;
 const TEXT_LIMIT = 2000;
 const MOST_ENTRIES = 5000;
-const meant = (player, reader) => player === undefined || player === reader;
+export const meant = (player, reader) => player === undefined || player === reader;
 const listOf = value => (Array.isArray(value) ? value.slice(0, MOST_ENTRIES) : []);
 
 export class ModShare {
@@ -134,8 +132,9 @@ export class ModShare {
       if (shown) this.hud.set(String(key), shown);
     }
     for (const key of listOf(hudGone)) this.hud.delete(key);
-    if (listOf(hud).length || listOf(hudGone).length) showModeHud(this.game, [...this.hud.values()]);
-    for (const [mode, id, data] of listOf(screens).filter(Array.isArray)) showModeScreen(this.game, String(mode), String(id), data ? cleanScreen(data) : null);
+    if (listOf(hud).length || listOf(hudGone).length) this.game.showModeHud([...this.hud.values()]);
+    for (const [mode, id, data] of listOf(screens).filter(Array.isArray))
+      this.game.showModeScreen(String(mode), String(id), data ? cleanScreen(data) : null);
   }
 
   // True when the message was one of these.
@@ -161,27 +160,3 @@ export class ModShare {
 }
 
 export const shareOf = game => (game.modShare ||= new ModShare(game));
-
-// What every kind of game does with what its scripts show: this page takes its part, the other players theirs. The game
-// brings runModeInput(mode, number, values, player, person) and showModeLine(text, good).
-const personAt = game => (game.galactic ? game.localPid : undefined);
-export const modePage = {
-  modeHud(elements) {
-    showModeHud(this, elements);
-    shareOf(this).showHud(elements);
-  },
-  modeScreen(mode, id, data, player, person) {
-    if (meant(player, viewerOf(this)) && meant(person, personAt(this))) showModeScreen(this, mode, id, data);
-    shareOf(this).showScreen(mode, id, data, player, person);
-  },
-  modeMessage(text, player, good) {
-    if (meant(player, viewerOf(this))) this.showModeLine(text, good);
-    shareOf(this).say(text, player, good);
-  },
-  // The player used an element of a script's screen.
-  modeInput(mode, number, values) {
-    const share = shareOf(this);
-    if (share.guest) share.link.send(0, { k: 'modClick', mode, n: number, values });
-    else this.runModeInput(mode, number, values, viewerOf(this), personAt(this));
-  }
-};

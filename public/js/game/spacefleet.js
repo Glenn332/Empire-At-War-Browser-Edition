@@ -8,6 +8,7 @@ import { decidedByHost } from './battlefrontsettings.js';
 import { fitCraft } from './craftfit.js';
 import { NO_RULES } from './forcerules.js';
 import { rosterOf } from './fleetroster.js';
+import { simRandom } from './simrandom.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const PACE = { speed: 0.6, turn: 0.55, lift: 0.6, roll: 0.5, pilot: 0.72 };
@@ -360,7 +361,12 @@ export class SpaceDirector {
   // Craft that come in at a height fly at it until they have an enemy.
   liftTo(craft, height) {
     if (craft.isSquad) craft.flightHeight = height;
-    for (const fighter of craft.isSquad ? craft.fighters : [craft]) fighter.z = height;
+    for (const fighter of craft.isSquad ? craft.fighters : [craft]) {
+      const { hyper } = fighter;
+      // (those on their way in over land come clear of the ground, and the height is over that)
+      if (hyper?.least !== undefined) fighter.z = hyper.least += Math.max(0, height);
+      else fighter.z = height;
+    }
   }
 
   // A place for a craft to come out of hyperspace.
@@ -368,7 +374,7 @@ export class SpaceDirector {
     const place = this.arrivals.get(team);
     if (!place) return this.sides?.has(team) ? this.entry(this.sides.get(team)) : null;
     const { min, max } = this.w,
-      aside = (Math.random() - 0.5) * place.spread;
+      aside = (simRandom() - 0.5) * place.spread;
     return { x: clamp(place.x - Math.sin(place.h) * aside, min.x + 200, max.x - 200), y: clamp(place.y + Math.cos(place.h) * aside, min.y + 200, max.y - 200), h: place.h, z: place.z };
   }
 
@@ -467,10 +473,9 @@ export class SpaceDirector {
     } else if (!this.conquest) this.openHangar(S);
   }
 
-  waves(real) {
+  waves(dt) {
     if (!this.hangars) return;
-    const w = this.w,
-      dt = real * (this.game.speed || 1);
+    const w = this.w;
     for (const team of [...this.hangars.keys()]) {
       const H = this.hangarOf(team);
       if (!H) continue;
@@ -529,14 +534,25 @@ export class SpaceDirector {
         this.launchAI(H, c);
         continue;
       }
+      c.px = c.x;
+      c.py = c.y;
       c.x += (dx / d) * step;
       c.y += (dy / d) * step;
       c.face = Math.atan2(dy, dx);
-      c.walker.set(c.x, c.y, 0, c.face);
-      c.walker.play('MOVE');
-      c.walker.step(dt, 1.25);
-      if (!c.walker.want) c.walker.show(true);
     }
+  }
+
+  // Draws the crews between two steps of the battle. share: how much of the next step has passed
+  showCrew(dt, share) {
+    if (!this.hangars) return;
+    for (const { crew } of this.hangars.values())
+      for (const c of crew) {
+        if (c.px === undefined) continue;
+        c.walker.set(c.px + (c.x - c.px) * share, c.py + (c.y - c.py) * share, 0, c.face);
+        c.walker.play('MOVE');
+        c.walker.step(dt, 1.25);
+        if (!c.walker.want) c.walker.show(true);
+      }
   }
 
   launchAI(H, c) {
@@ -597,7 +613,7 @@ export class SpaceDirector {
     return H || null;
   }
 
-  step(real) {
+  step(dt) {
     const w = this.w;
     // a multiplayer client mirrors the host's battle: its director only sets the craft to the mode's pace, so the
     // craft this page flies handles as it does on the host
@@ -629,7 +645,7 @@ export class SpaceDirector {
       this.fillAt = w.time;
       for (const side of this.sides.values()) w.conquestFleet.fill(side.team, this.game.campaignBook.anchors[side.team.id]);
     }
-    if (!this.conquest) this.waves(real);
+    if (!this.conquest) this.waves(dt);
     if (!this.conquest && w.time - this.fillAt >= FILL.every) {
       this.fillAt = w.time;
       this.fill();
@@ -885,7 +901,7 @@ export class SpaceDirector {
       if (src) {
         let bay = null;
         const bays = src.hardpoints.filter(h => h.kind === 'HARD_POINT_FIGHTER_BAY' && h.alive);
-        bay = bays[Math.floor(Math.random() * bays.length)];
+        bay = bays[Math.floor(simRandom() * bays.length)];
         const p = bay.worldPos({}),
           h = src.heading || 0;
         q = w.spawn(type, src.player.team === player.team ? player : src.player, p.x, p.y, h);
@@ -995,7 +1011,7 @@ export class SpaceDirector {
   chooseShip(S, kind, types) {
     const choices = types.map(type => ({ Type: type, Kind: kind, Cost: type.num('Build_Cost_Credits', 1000) })),
       chosen = this.game.scripts?.modes?.chooseUnit(S.players[0], choices) ?? -1;
-    return types[chosen] || types[Math.floor(Math.random() * types.length)];
+    return types[chosen] || types[Math.floor(simRandom() * types.length)];
   }
 
   // Every ship of these classes the side's station family can build at any level (heroes excluded).
@@ -1131,7 +1147,7 @@ export class SpaceDirector {
       tx = en ? ex / en : cx,
       ty = en ? ey / en : cy,
       h = Math.atan2(ty - oy, tx - ox),
-      j = (Math.random() - 0.5) * 900;
+      j = (simRandom() - 0.5) * 900;
     return {
       x: clamp(ox - Math.cos(h) * 900 - Math.sin(h) * j, w.min.x + 200, w.max.x - 200),
       y: clamp(oy - Math.sin(h) * 900 + Math.cos(h) * j, w.min.y + 200, w.max.y - 200),

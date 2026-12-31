@@ -13,7 +13,7 @@ import { db, selectionBoxColors } from '../gamedata.js';
 import { switchTarget } from './switchsides.js';
 import { BattleEditor, editsBattle } from './battleeditor.js';
 import { applyMapAI, loadMap, startEnvironment } from '../ted.js';
-import { loadModel, lighting, setPlanetEnvironment, setWind, depthMaterial, programSources, planetClock } from '../model.js';
+import { loadModel, lighting, throughCloud, setPlanetEnvironment, setWind, depthMaterial, programSources, planetClock } from '../model.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
 import { loadALO } from '../alo.js';
 import { iconUrl, iconCanvasRect, iconAtlas, atlasIcon } from '../icons.js';
@@ -191,9 +191,11 @@ import { drawGroupBadge } from './controlgroups.js';
 import { beaconType } from './beacons.js';
 import { SpectatorView } from './spectator.js';
 import { releaseRenderer } from '../rendererrelease.js';
+import { releaseCanvas } from '../canvasrelease.js';
 import { TacticalMovies } from './tacticalmovies.js';
 import { escapeStoryCutscene, stepCutsceneSkip } from './cutsceneskip.js';
-import { modePage, shareOf } from './modshare.js';
+import { modePage } from './modepage.js';
+import { shareOf } from './modshare.js';
 import { ownLine, ownText } from '../ownlabels.js';
 
 const LAND_TICK = 1 / 30;
@@ -483,6 +485,17 @@ export class LandGame {
     this.reportView = null;
     this.victoryNotice?.remove();
     this.bench?.dispose?.();
+    releaseCanvas(this.bars);
+    this.bars = null;
+    if (this.cast?.target) {
+      this.cast.target.depthTexture?.dispose?.();
+      this.cast.target.dispose?.();
+      this.cast = null;
+    }
+    if (this.extraFx) {
+      this.extraFx.resize(1, 1);
+      this.extraFx = null;
+    }
     const R = this.renderer;
     if (R?.isMirror) R.dispose?.();
     else if (R) {
@@ -490,7 +503,13 @@ export class LandGame {
       R.dispose();
       R.forceContextLoss();
     }
-    this.gpu?.dispose();
+    releaseCanvas(R?.domElement);
+    this.renderer = null;
+    if (this.gpu) {
+      this.gpu.dispose();
+      releaseCanvas(this.gpu.domElement);
+      this.gpu = null;
+    }
     this.endTrack();
     this.track?.destroy();
     this.chase?.destroy();
@@ -1399,7 +1418,7 @@ export class LandGame {
       if (!this.audio.play(type.str('SFXEvent_Build_Complete')))
         this.audio.play(db.faction(this.factions[side]).str('Reinforcements_Ready_SFXEvent'));
     };
-    const fx = (this.fx = new ParticleManager(scene, this.camera));
+    const fx = (this.fx = new ParticleManager(scene));
     // heat haze is drawn into a picture of its own, which bends the finished one (post.js)
     fx.heatScene = new THREE.Scene();
     this.shotLooks = new Shots(scene, fx);
@@ -1567,10 +1586,16 @@ export class LandGame {
     if (!this.noBatch)
       this.world.prepare = holder => {
         holder.userData.ready = false;
-        const job = Promise.resolve(this.renderer.compileAsync(holder, this.camera, shaderScene(this.scene)))
+        const R = this.gpuOn ? this.gpu : this.renderer;
+        // Under WebGPU, skip synchronous texture uploads in compile() so sendTextures() keeps its 2-per-frame budget.
+        const job = Promise.resolve(
+          R === this.gpu
+            ? R.compileAsync(holder, this.camera, null, { upload: false })
+            : R.compileAsync(holder, this.camera, shaderScene(this.scene))
+        )
           .catch(() => {})
           .then(() => {
-            const props = this.renderer.properties,
+            const props = R === this.gpu ? null : this.renderer.properties,
               texs = new Set();
             holder.traverse(o => {
               for (const m of [].concat(o.material || [])) {
@@ -1582,7 +1607,7 @@ export class LandGame {
                   }
               }
             });
-            const todo = [...texs].filter(t => t.version > 0 && props.get(t).__version !== t.version);
+            const todo = [...texs].filter(t => t.version > 0 && (!props || props.get(t).__version !== t.version));
             if (!todo.length) {
               holder.userData.ready = true;
               return;
@@ -1685,7 +1710,14 @@ export class LandGame {
     }
     if (!setup.attract) hideSplash();
     $('loading').classList.add('hidden');
-    await endLoadScreen({ direct: setup.benchmark || setup.restore || setup.direct || setup.net || setup.shooterNet, unlock: () => this.audio.unlock?.() });
+    if (
+      (await endLoadScreen({
+        direct: setup.benchmark || setup.restore || setup.direct || setup.net || setup.shooterNet,
+        unlock: () => this.audio.unlock?.()
+      })) === false ||
+      this.ended
+    )
+      return;
     // (past the loading screen: the battle is under way)
     this.begun = true;
     this.bench?.restart();
@@ -2493,11 +2525,24 @@ export class LandGame {
   }
 
   fit() {
-    this.renderer.setPixelRatio((this.ratioWas = pixelRatio()));
-    this.renderer.setSize(innerWidth, innerHeight);
-    if (this.gpu) {
+    this.ratioWas = pixelRatio();
+    if (this.gpuOn && this.gpu) {
+      // Keep the WebGL canvas CSS-sized for pointer/camera events, without a full-size GPU backing buffer.
+      this.renderer.setPixelRatio(1);
+      this.renderer.setSize(1, 1, false);
+      if (this.renderer.domElement.style) {
+        this.renderer.domElement.style.width = innerWidth + 'px';
+        this.renderer.domElement.style.height = innerHeight + 'px';
+      }
       this.gpu.setPixelRatio(this.ratioWas);
       this.gpu.setSize(innerWidth, innerHeight);
+    } else {
+      this.renderer.setPixelRatio(this.ratioWas);
+      this.renderer.setSize(innerWidth, innerHeight);
+      if (this.gpu) {
+        this.gpu.setPixelRatio(this.ratioWas);
+        this.gpu.setSize(innerWidth, innerHeight);
+      }
     }
     this.camera.aspect = innerWidth / innerHeight;
     this.camera.updateProjectionMatrix();
@@ -4286,20 +4331,41 @@ export class LandGame {
     refreshModEffects();
     const skip = this.orbitalRTS?.inSpace || (R.isMirror && R.behind());
     R.autoClear = false;
+    if ('antialias' in R) R.antialias = gfx.aa !== false;
     const draw = eye => {
       for (const d of this.sky.children) d.position.setFromMatrixPosition(eye.matrixWorld);
-      drawSky(R, this.sky, eye);
+      const hold = 'holdResolve' in R,
+        held = hold && R.holdResolve;
+      const drop = 'discardDepth' in R,
+        dropped = drop && R.discardDepth;
+      if (hold) R.holdResolve = true;
+      if (drop) R.discardDepth = true;
+      try {
+        drawSky(R, this.sky, eye);
+      } finally {
+        if (hold) R.holdResolve = held;
+        if (drop) R.discardDepth = dropped;
+      }
       R.clearDepth();
-      R.render(this.scene, eye);
+      if (drop) R.discardDepth = true;
+      try {
+        R.render(this.scene, eye);
+      } finally {
+        if (drop) R.discardDepth = dropped;
+      }
     };
     if (!skip) this.orbitalRTS?.flight?.pose(false);
     cam.updateMatrixWorld();
     this.sendTextures();
-    const B = this.noBatch ? null : (this.batches ||= new LandInstances(this.scene, this.renderer, this.camera));
+    const B = this.noBatch ? null : (this.batches ||= new LandInstances(this.scene, R, this.camera));
     if (B) {
+      B.renderer = R;
       B.poseNow ||= u => w.pose(u, 0);
       B.noGL = R === this.gpu;
       B.noMerge = this.noMerge;
+      // (on foot the camera can stand under a single-sided roof)
+      B.allSides = !!this.shooter;
+      B.bothSides(false);
     }
     if (w.look && w.look.see) {
       cam.matrixWorldInverse.copy(cam.matrixWorld).invert();
@@ -4317,16 +4383,17 @@ export class LandGame {
     }
     if (!skip) {
       if (!this.shooter) this.extraBolts(cam);
-      this.castShadows();
-      if (this.water) this.water.userData.mirror(R, cam, eye => this.mirrorCards(() => draw(eye)));
+      const didCast = this.castShadows();
+      if (this.water) this.water.userData.mirror(R, cam, eye => this.mirrorCards(() => draw(eye)), didCast);
       // (up in an Orbital Battlefront's space battle the player sees the space game's frame: nothing drawn here)
       if (!this.shooter?.link?.spaceShown) {
         const own = this.shooter ? this.shooter.postFor(R) : this.extraPost(R),
-          fx = photoMode.isOn ? photoMode.effectsFor(own, R, innerWidth, innerHeight) : own,
-          off = fx ? fx.begin() : false;
+          fx = photoMode.isOn ? photoMode.effectsFor(own, R, innerWidth, innerHeight) : own;
+        if (!fx && 'canvasFlat' in R) R.canvasFlat = false;
+        const off = fx ? fx.begin() : false;
         R.clear();
         const entry = this.shooter?.link?.entry;
-        const orbitalLight = entry?.flightLights && this.shooter.ownHandling()?.orbitalLight;
+        const orbitalLight = entry?.spaceLight(this.shooter.ownHandling()?.orbitalLight);
         if (orbitalLight) {
           entry.lightFlight(lighting, orbitalLight);
           try {
@@ -4341,6 +4408,7 @@ export class LandGame {
       if (R === this.gpu) R.endFrame();
       if (this.sameFrame) this.sameFrame(cam);
     }
+    if (!skip) this.shooter?.link?.cover?.drawn('land');
     if (photoMode.isOn) photoMode.restore();
     if (B) {
       this.scene.matrixWorldAutoUpdate = true;
@@ -4496,7 +4564,7 @@ export class LandGame {
     };
     const drawn = this.renderer.isMirror ? () => this.waitForWarmup(this.renderer.idle(), 'render worker') : () => null;
     this.warming = true;
-    if (!this.noBatch) (this.batches ||= new LandInstances(this.scene, this.renderer, this.camera)).warm = true;
+    if (!this.noBatch) (this.batches ||= new LandInstances(this.scene, this.gpuOn ? this.gpu : this.renderer, this.camera)).warm = true;
     this.warmGround();
     const effects = this.warmEffects((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2).catch(e => {
         console.warn('warm effects', e);
@@ -4691,12 +4759,23 @@ export class LandGame {
     gammaOn(gpu.domElement);
     gpu.setPixelRatio(this.renderer.getPixelRatio());
     gpu.setSize(innerWidth, innerHeight);
+    // Shrink the unused WebGL canvas backing store while keeping its CSS box for event listeners.
+    this.renderer.setPixelRatio(1);
+    this.renderer.setSize(1, 1, false);
+    if (this.renderer.domElement.style) {
+      this.renderer.domElement.style.width = innerWidth + 'px';
+      this.renderer.domElement.style.height = innerHeight + 'px';
+    }
   }
 
   async gpuCompare() {
     if (!this.gpu) return null;
-    const was = { paused: this.paused, on: this.gpuOn, raf: window.requestAnimationFrame },
-      gl = this.renderer.getContext();
+    const was = { paused: this.paused, on: this.gpuOn, raf: window.requestAnimationFrame };
+    if (was.on) {
+      this.renderer.setPixelRatio(this.ratioWas || pixelRatio());
+      this.renderer.setSize(innerWidth, innerHeight, false);
+    }
+    const gl = this.renderer.getContext();
     this.paused = true;
     const W = gl.drawingBufferWidth,
       H = gl.drawingBufferHeight;
@@ -4729,11 +4808,27 @@ export class LandGame {
           if (this.cast) this.cast.frame = 0;
           this.castShadows();
           G.autoClear = false;
+          G.canvasFlat = false;
+          G.antialias = gfx.aa !== false;
           const drawG = eye => {
             for (const d of this.sky.children) d.position.setFromMatrixPosition(eye.matrixWorld);
-            drawSky(G, this.sky, eye);
+            const held = G.holdResolve,
+              dropped = G.discardDepth;
+            G.holdResolve = true;
+            G.discardDepth = true;
+            try {
+              drawSky(G, this.sky, eye);
+            } finally {
+              G.holdResolve = held;
+              G.discardDepth = dropped;
+            }
             G.clearDepth();
-            G.render(this.scene, eye);
+            G.discardDepth = true;
+            try {
+              G.render(this.scene, eye);
+            } finally {
+              G.discardDepth = dropped;
+            }
           };
           if (this.water) this.water.userData.mirror(G, cam, eye => this.mirrorCards(() => drawG(eye)));
           G.clear();
@@ -4758,6 +4853,10 @@ export class LandGame {
       this.paused = was.paused;
       this.gpuOn = was.on;
       this.sameFrame = null;
+      if (was.on) {
+        this.renderer.setPixelRatio(1);
+        this.renderer.setSize(1, 1, false);
+      }
     }
     const diff = (p, q) => {
       if (p.width !== q.width || p.height !== q.height) return { size: [p.width, p.height, q.width, q.height] };
@@ -4894,12 +4993,13 @@ export class LandGame {
     if (!this.castOn) {
       lighting.shadowOn.value = 0;
       lighting.shadowMap.value = this.noShadow;
-      return;
+      return false;
     }
     let S = this.cast;
     if (!S) {
       const size = shadowSize(),
         target = new THREE.WebGLRenderTarget(size, size, { depthBuffer: true });
+      target.depthOnly = true;
       target.depthTexture = new THREE.DepthTexture(size, size);
       target.depthTexture.type = THREE.UnsignedIntType;
       target.depthTexture.compareFunction = THREE.LessEqualCompare;
@@ -4913,7 +5013,9 @@ export class LandGame {
       };
     }
     const box = this.shooter && !photoMode.isOn ? this.shooter.shadowBox(S.size) : null;
+    let didCast = false;
     if (S.frame++ % 2 === 0 || box?.every) {
+      didCast = !box?.every;
       const look = this.tacticalCinematics?.on ? this.tacticalCinematics.evaluate('target') : null,
         eye = this.camera.position;
       const v = look ? { x: look.x, y: look.y, dist: Math.hypot(eye.x - look.x, eye.y - look.y, eye.z - (look.z || 0)) } : photoMode.isOn ? photoMode.shadowView() : this.view;
@@ -4937,6 +5039,7 @@ export class LandGame {
       cam.updateProjectionMatrix();
       cam.updateMatrixWorld();
       if (!box) fitShadowToView(this.camera, cam, cx, cy, z0, half);
+      this.batches?.bothSides(true);
       const hidden = [],
         L = cam.layers,
         swapped = (this.depthSwaps ||= []);
@@ -4954,7 +5057,18 @@ export class LandGame {
         if (st[kind]) return;
         st[kind] = 'making';
         o.material = d;
-        const job = this.renderer.compileAsync(o, cam, shaderScene(this.scene));
+        let job;
+        if (R === this.gpu) {
+          const prevTarget = R.getRenderTarget();
+          R.setRenderTarget(S.target);
+          try {
+            job = R.compileAsync(o, cam, shaderScene(this.scene));
+          } finally {
+            R.setRenderTarget(prevTarget);
+          }
+        } else {
+          job = R.compileAsync(o, cam, shaderScene(this.scene));
+        }
         o.material = m;
         Promise.resolve(job).then(
           () => {
@@ -4995,6 +5109,7 @@ export class LandGame {
         R.setRenderTarget(was);
       } finally {
         this.shooter?.shadowPass(false);
+        this.batches?.bothSides(false);
         for (let i = 0; i < swapped.length; i += 2) swapped[i].material = swapped[i + 1];
         swapped.length = 0;
       }
@@ -5004,6 +5119,7 @@ export class LandGame {
     lighting.shadowMap.value = S.target.depthTexture;
     lighting.shadowTexel.value = 1 / S.size;
     lighting.shadowOn.value = 1;
+    return didCast;
   }
 
   canRetreat() {
@@ -5501,9 +5617,11 @@ export class LandGame {
       this.cardCount = props.length;
     }
     for (const m of this.cardMats) m.side = THREE.DoubleSide;
+    this.batches?.bothSides(true);
     try {
       drawIt();
     } finally {
+      this.batches?.bothSides(false);
       for (const m of this.cardMats) m.side = THREE.FrontSide;
     }
   }
@@ -5664,6 +5782,7 @@ export class LandGame {
         this.shadows.setMatrixAt(n++, this.shadowM.compose(this.shadowP, this.shadowQ.setFromAxisAngle(Z, u.heading), this.shadowS));
       }
       this.shadows.count = lighting.shadowOn.value > 0.5 ? 0 : n;
+      this.shadows.material.opacity = throughCloud(this.camera.position.z);
       this.shadows.instanceMatrix.needsUpdate = true;
     }
     this.beams ||= [];

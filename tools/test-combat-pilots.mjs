@@ -13,12 +13,41 @@ assert.equal(readPilotLevels('<Computer_Pilots />'), null);
 const levels = readPilotLevels(`<Computer_Pilots>
   <Level Name="Calm"><Reaction>3</Reaction><Jink_Time>0</Jink_Time><Turn>99</Turn><Missile_Dodge>0</Missile_Dodge></Level>
   <Level Name="Sharp"><Reaction>0.2</Reaction><Judgement>1</Judgement><Missile_Dodge>1</Missile_Dodge><Help_Reaction>0</Help_Reaction><Drag>0</Drag><Telegraph>0</Telegraph></Level>
+  <Level Name="Winding" Like="Sharp"><Corkscrew>120</Corkscrew><Break_Curve>1</Break_Curve><Person_Hit_Speed>0.5</Person_Hit_Speed><Person_Craft_Speed>0.8</Person_Craft_Speed></Level>
+  <Level Name="Sharing" Like="Sharp"><Most_On_Craft>2</Most_On_Craft></Level>
+  <Level Name="Steady" Like="Sharp"><Finish_Target>4</Finish_Target></Level>
+  <Level Name="Helpful" Like="Sharp"><Help_Any_Friend>1</Help_Any_Friend></Level>
   <Level Name="Sharper" Like="Sharp"><Reaction>0.1</Reaction></Level>
 </Computer_Pilots>`);
-assert.deepEqual([...levels.keys()], ['CALM', 'SHARP', 'SHARPER']);
+assert.deepEqual([...levels.keys()], ['CALM', 'SHARP', 'WINDING', 'SHARING', 'STEADY', 'HELPFUL', 'SHARPER']);
 assert.equal(levels.get('CALM').Turn, PILOT_VALUES.Turn[2], 'never past the most');
 assert.equal(levels.get('CALM').Judgement, PILOT_VALUES.Judgement[0]);
 assert.deepEqual([levels.get('SHARPER').Reaction, levels.get('SHARPER').Missile_Dodge], [0.1, 1]);
+
+// a word, nothing, less than the least and more than the most, for every value
+{
+  const all = value =>
+      Object.keys(PILOT_VALUES)
+        .map(name => `<${name}>${value}</${name}>`)
+        .join(''),
+    wrong = readPilotLevels(`<Computer_Pilots>
+      <Level><Turn>1</Turn></Level>
+      <Level Name="Word" Like="Nobody">${all('much')}</Level>
+      <Level Name="Empty">${all('')}</Level>
+      <Level Name="Less">${all(-1e99)}</Level>
+      <Level Name="More">${all(1e99)}</Level>
+      <Level Name="Twice"><Turn>1</Turn></Level>
+      <Level Name="twice"><Turn>0.5</Turn></Level>
+    </Computer_Pilots>`);
+  assert.deepEqual([...wrong.keys()], ['WORD', 'EMPTY', 'LESS', 'MORE', 'TWICE'], 'a level without a name is left out');
+  for (const [name, [standard, least, most]] of Object.entries(PILOT_VALUES))
+    assert.deepEqual(
+      ['WORD', 'EMPTY', 'LESS', 'MORE'].map(level => wrong.get(level)[name]),
+      [standard, standard, least, most],
+      name
+    );
+  assert.equal(wrong.get('TWICE').Turn, 0.5, 'the last of two counts');
+}
 
 // ---- a small battle ----
 const STEP = 1 / 30,
@@ -59,6 +88,89 @@ function run(scene, seconds, each) {
     }
     if (each?.() === false) return;
   }
+}
+
+// many meet one enemy with others farther off: a level can limit how many go after it
+{
+  const most = {};
+  for (const level of ['Sharp', 'Sharing']) {
+    const scene = battle(level);
+    for (let count = 0; count < 12; count++) craft(scene, 0, 0, count * 40, 0);
+    const first = craft(scene, 1, 600, 200, 0, { straight: true });
+    for (let count = 0; count < 8; count++) craft(scene, 1, 850, count * 60, 0, { straight: true });
+    most[level] = 0;
+    run(scene, 3, () => {
+      most[level] = Math.max(most[level], ...scene.world.units.map(unit => scene.pilots.senses.huntersOf(unit)));
+    });
+    assert(!first.dead);
+  }
+  assert(most.Sharp > 3 && most.Sharing <= 2, `${most.Sharp} without a limit, ${most.Sharing} with one`);
+}
+
+// a friend in trouble makes it leave the enemy before its guns, at once or when it has had its time with that one
+{
+  const turnsAfter = level => {
+    const scene = battle(level),
+      helper = craft(scene, 0, 0, 0, 0),
+      own = craft(scene, 1, 500, 0, 0, { straight: true }),
+      other = craft(scene, 1, 0, 700, 0, { straight: true }),
+      mind = scene.pilots.pilotOf(helper);
+    run(scene, 0.5);
+    assert.equal(mind.target, own, level);
+    let after = null;
+    Object.assign(mind, { call: other, callUntil: 99 });
+    run(scene, 8, () => {
+      if (after === null && mind.target === other) after = scene.world.time - 1;
+    });
+    return after;
+  };
+  const [soon, late] = [turnsAfter('Sharp'), turnsAfter('Steady')];
+  assert(soon < 1 && late > 3.5 && late < 5.5, `${soon} and ${late}`);
+}
+
+// a pilot with nobody to fight goes to a friend that is hunted out of its own reach
+{
+  const goes = level => {
+    const scene = battle(level),
+      idle = craft(scene, 0, 0, 0, 0),
+      friend = craft(scene, 0, 2100, 0, 0, { still: true }),
+      hunter = craft(scene, 1, 1700, 0, 0, { still: true });
+    squadron(idle);
+    squadron(friend);
+    scene.pilots.pilotOf(hunter).take(friend);
+    run(scene, 1);
+    return idle.fstate.mind.target === hunter;
+  };
+  assert.deepEqual([goes('Sharp'), goes('Helpful')], [false, true]);
+}
+
+// an escort goes after what comes near the craft it stays with, and comes back to that; one without a post goes anywhere
+{
+  const chases = (choice, away) => {
+    const scene = battle(),
+      bomber = { x: 0, y: 0, z: 0, dead: false },
+      escort = craft(scene, 0, 0, 200, 0),
+      enemy = craft(scene, 1, 950, 200, 0, { straight: true, speed: away });
+    squadron(escort);
+    if (choice)
+      scene.world.controlRules.setPilot(escort.squad, {
+        level: 'SHARP',
+        passive: false,
+        around: bomber,
+        radius: 500,
+        speed: 1,
+        stay: 1200
+      });
+    let farthest = 0;
+    run(scene, 25, () => {
+      farthest = Math.max(farthest, escort.x);
+    });
+    return { farthest, ends: Math.hypot(escort.x, escort.y), took: escort.fstate.mind.targetAt > 0, enemy };
+  };
+  const free = chases(false, 190),
+    tied = chases(true, 190);
+  assert(tied.took, 'it does go after it');
+  assert(free.farthest > 3000 && tied.farthest < 1900 && tied.ends < 1500, `${free.farthest}, ${tied.farthest}, ends ${tied.ends} off`);
 }
 
 // a bomber sent at a ship holds its course, faster while it is far, whoever follows it
@@ -124,6 +236,59 @@ function run(scene, seconds, each) {
     run(scene, 0.1);
     assert.equal(target.fstate.mind.evasion.plan === 'missile', dodges, level);
   }
+}
+// some wind round their course meanwhile
+{
+  const aside = level => {
+    const scene = battle(level),
+      target = craft(scene, 0, 0, 0, 0);
+    scene.world.projectiles.push({ homing: true, target, x: 400, y: 0, z: 0 });
+    let least = 1e9,
+      most = -1e9;
+    run(scene, 1.5, () => {
+      const { evasion } = target.fstate.mind;
+      if (evasion.plan !== 'missile' || !evasion.flying) return;
+      const off = scene.pilots.order.z - evasion.height;
+      least = Math.min(least, off);
+      most = Math.max(most, off);
+    });
+    return most - least;
+  };
+  assert(aside('Sharp') < 1);
+  assert(aside('Winding') > 80);
+}
+// and go on turning after a pass
+{
+  const turned = level => {
+    const scene = battle(level),
+      hunter = craft(scene, 0, 0, 0, 0);
+    craft(scene, 1, 900, 0, Math.PI, { straight: true });
+    let first = null,
+      last = null;
+    run(scene, 5, () => {
+      const { mind } = hunter.fstate;
+      if (!(mind.away > 0)) return first === null;
+      first ??= mind.awayHeading;
+      last = mind.awayHeading;
+    });
+    return Math.abs(near(last - first));
+  };
+  assert.equal(turned('Sharp'), 0);
+  assert(turned('Winding') > 0.2);
+}
+// against a person: slower just after a hit, and never much faster than that person's craft
+{
+  const scene = battle('Winding'),
+    pilot = craft(scene, 0, 0, 0, 0, { maxSpeed: 300 }),
+    person = craft(scene, 1, 5000, 0, 0, { straight: true, maxSpeed: 200 });
+  scene.pilots.isPerson = unit => unit === person;
+  const speed = hitAgo => {
+    const mind = { craft: pilot, level: levels.get('WINDING'), top: 300, now: 10, hitAt: 10 - hitAgo, behind: null };
+    Object.assign(scene.pilots.order, { x: 0, y: 0, z: 0, v: 300, k: 1 });
+    return scene.pilots.bounded(mind, person).v;
+  };
+  assert.equal(speed(5), 160);
+  assert.equal(speed(0.5), 150);
 }
 // it turns on whoever is behind its wingman
 {

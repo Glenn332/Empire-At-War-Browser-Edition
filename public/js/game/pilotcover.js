@@ -1,10 +1,11 @@
 // How computer pilots use the land under a battle (groundflight.js): they follow an enemy down among the hills and trees,
 // and with somebody behind them they stay down there and turn in behind what hides them. A better pilot thinks of it more
 // often (Cover) and flies closer to what is round it (Ground_Room).
-import { canFight, distance } from './pilotsenses.js';
+import { ahead, canFight, distance } from './pilotsenses.js';
 import { simRandom } from './simrandom.js';
 
 const HIDES = { from: 1300, corner: 400, time: 9, rest: 5 }; // from pursuers this near; round a corner only from farther ones
+const EYES_ON = { within: 900, ahead: 0.8 }; // an enemy so near and in front of it is all it looks at
 const LOOK_EVERY = 0.4;
 const LEG = 1.05; // seconds of flight to the first turn, and from there on
 const LEAST_SPEED = 120;
@@ -35,6 +36,19 @@ export class PilotCover {
   // Sets how low the craft may go for its order, and turns that toward cover.
   guide(pilot, order) {
     order.low = this.wantsLow(pilot, order) ? pilot.level.Ground_Room : 0;
+    const { fstate } = pilot.craft,
+      late = pilot.level.Chase_Blindness && order.low && this.hasEyesOn(pilot) ? pilot.level.Chase_Blindness : 0;
+    if ((fstate.seesLate || 0) !== late) fstate.seesLate = late;
+  }
+
+  hasEyesOn({ craft, target, evasion, away }) {
+    return (
+      !evasion.flying &&
+      !(away > 0) &&
+      canFight(craft, target) &&
+      distance(craft, target) < EYES_ON.within &&
+      ahead(craft, target) > EYES_ON.ahead
+    );
   }
 
   wantsLow(pilot, order) {

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import * as THREE from '../public/vendor/three/build/three.module.js';
 import { AlternateBudget, AlternateFire } from '../public/js/game/alternatefire.js';
 import { ControlRules, RULES } from '../public/js/game/controlrules.js';
-import { FlightKeys, readFlightKeys } from '../public/js/game/flightkeys.js';
+import { FlightKeys, changeableLayouts, changeFlightKeys, readFlightKeys } from '../public/js/game/flightkeys.js';
 import { GunHeat } from '../public/js/game/gunheat.js';
 import { RepairShips } from '../public/js/game/repairships.js';
 import { UnitPoses } from '../public/js/game/unitposes.js';
@@ -167,6 +167,130 @@ buttons({ 0: true });
 buttons({ 4: false });
 buttons({ 0: false });
 assert.deepEqual(calls, ['+Level', '-Level'], 'a button ends what it began, though LB went first');
+
+// ---- keys whose work the script of the battle does ----
+{
+  const { OwnKeys, hearKey, hearPeerKey } = await import('../public/js/game/ownkeys.js');
+  const told = [],
+    layout = readFlightKeys(
+      parseXML(
+        '<R><Flight_Keys><Group Name="All"><Key Code="KeyH Pad_LB_B" Action="Own_1" Hold="0.6" Text="Back" /><Key Code="KeyJ" Action="Own_2" /><Key Code="KeyL" Action="Own_3" Hold="99" /></Group></Flight_Keys></R>'
+      )
+        .child('R')
+        .child('Flight_Keys')
+    ),
+    pilot = {
+      flightKeys: layout,
+      keys: new Set(),
+      world: {},
+      game: { human: 'me', scripts: { modes: { flightKey: (...what) => told.push(what) } } }
+    },
+    own = new OwnKeys(pilot),
+    down = name => (pilot.keys.add(name), own.press(name));
+  assert.deepEqual([layout.of('KeyH'), layout.of('Pad_LB_B'), layout.holds.get('Own_3')], ['Own_1', 'Own_1', 5]);
+  down('Own_2');
+  own.step(1);
+  assert.deepEqual(told, [['me', 'Own_2', 0]], 'at once, and once');
+  pilot.keys.clear();
+  own.step(0.1);
+  down('Own_1');
+  own.step(0.3);
+  assert.deepEqual([own.state(), told.length], [{ Action: 'Own_1', Share: 0.5 }, 1]);
+  pilot.keys.clear();
+  own.step(0.4);
+  assert.deepEqual([own.state(), told.length], [undefined, 1], 'let go too early');
+  down('Own_1');
+  for (let count = 0; count < 9; count++) own.step(0.2);
+  assert.deepEqual(told.slice(1), [['me', 'Own_1', 0]]);
+  pilot.world.tellKey = name => told.push(name);
+  down('Own_2');
+  assert.equal(told.at(-1), 'Own_2', 'a page that joined tells the host');
+  hearKey(pilot.game, 'you', 'Own_1', 7);
+  hearKey(pilot.game, 'you', 'Fire', 7);
+  assert.deepEqual(told.slice(3), [['you', 'Own_1', 7]], 'who hears of no other key');
+  const joined = { me: { dead: false } },
+    game = { ...pilot.game, world: { time: 10 } },
+    hear = () => hearPeerKey(game, joined, 'you', 'Own_1', 7);
+  hear();
+  hear();
+  assert.equal(told.length, 5, 'not twice in one moment');
+  game.world.time = 11;
+  joined.me.dead = true;
+  hear();
+  hearPeerKey(game, undefined, 'you', 'Own_1', 7);
+  assert.equal(told.length, 5, 'only from a player who flies');
+  joined.me.dead = false;
+  hear();
+  assert.equal(told.length, 6);
+}
+
+// ---- keys a player may change ----
+const saved = new Map();
+globalThis.localStorage = {
+  getItem: key => saved.get(key) ?? null,
+  setItem: (key, value) => void saved.set(key, value),
+  removeItem: key => void saved.delete(key)
+};
+const layoutXml = name =>
+    `<R><Flight_Keys ${name}><Group Name="All"><Key Label="Mouse" Text="Aim" /><Key Code="KeyW KeyS" Action="Throttle_Up Throttle_Down" /><Key Code="ShiftLeft ShiftRight" Action="Boost" Label="Shift" /><Key Action="Second_Weapon" Label="Right click" /><Key Code="Pad_A" Action="Boost" /></Group></Flight_Keys></R>`,
+  read = name => ({ flightKeys: readFlightKeys(parseXML(layoutXml(name)).child('R').child('Flight_Keys')) }),
+  modes = [read('Change_As="Mine"'), read('Change_As="Mine"'), read('')],
+  [first, second, fixed] = modes.map(mode => mode.flightKeys);
+assert.deepEqual(
+  changeableLayouts(modes).map(layout => layout.changeAs),
+  ['Mine'],
+  'one page for each name, none for a layout without one'
+);
+const more = {
+  flightKeys: readFlightKeys(
+    parseXML('<R><Flight_Keys Change_As="Mine"><Group Name="All"><Key Code="KeyY" Action="Chat" /></Group></Flight_Keys></R>')
+      .child('R')
+      .child('Flight_Keys')
+  )
+};
+assert.deepEqual(
+  changeableLayouts([...modes, more])[0].actions.map(({ action, keys }) => action + ':' + keys),
+  ['Throttle_Up:KeyW', 'Throttle_Down:KeyS', 'Boost:ShiftLeft,ShiftRight', 'Second_Weapon:', 'Chat:KeyY'],
+  'with what any of its modes has'
+);
+assert.deepEqual(
+  first.changeable().map(({ action }) => action),
+  ['Throttle_Up', 'Throttle_Down', 'Boost', 'Second_Weapon']
+);
+const before = first.rows.map(row => row.key);
+changeFlightKeys(modes, 'Mine', { Throttle_Up: ['KeyW'], Boost: ['KeyB'], Second_Weapon: ['KeyV'] });
+for (const layout of [first, second, read('Change_As="Mine"').flightKeys]) {
+  assert.deepEqual(
+    [layout.of('KeyB'), layout.of('ShiftLeft'), layout.of('KeyV'), layout.of('KeyW'), layout.of('Pad_A')],
+    ['ShiftLeft', undefined, 'Second_Weapon', 'KeyW', 'ShiftLeft']
+  );
+  assert.deepEqual(
+    layout.rows.slice(1).map(row => row.key),
+    [before[1], 'B', 'V', 'A'],
+    'the list of controls says the new keys'
+  );
+}
+assert.deepEqual([fixed.of('KeyB'), fixed.of('ShiftLeft')], [undefined, 'ShiftLeft'], 'a layout without a name stays');
+assert.deepEqual(
+  JSON.parse(saved.get('swr-flight-keys')),
+  { Mine: { Boost: ['KeyB'], Second_Weapon: ['KeyV'] } },
+  'only what differs is kept'
+);
+changeFlightKeys(modes, 'Mine', { Boost: [] });
+assert.equal(first.of('ShiftLeft'), undefined, 'an action can be left without a key');
+changeFlightKeys(modes, 'Mine', {});
+assert.deepEqual(
+  [first.of('ShiftLeft'), first.rows.map(row => row.key), saved.size],
+  ['ShiftLeft', before, 0],
+  'and back as the mode has it'
+);
+saved.set('swr-flight-keys', '{"Mine":{"Boost":[5,"Pad_B","KeyJ"],"Dance":["KeyD"],"Throttle_Up":7}}');
+const odd = read('Change_As="Mine"').flightKeys;
+assert.deepEqual(
+  [odd.of('KeyJ'), odd.of('Pad_B'), odd.of('KeyD'), odd.of('KeyW')],
+  ['ShiftLeft', undefined, undefined, 'KeyW'],
+  'what makes no sense in the store is left out'
+);
 
 // ---- a ship that never moves is drawn where it is, also for a player who joins later ----
 const poses = new UnitPoses(),
