@@ -1625,6 +1625,7 @@ export class PathCore {
         if (L > 1) add(n, 0, nx + ch * L, ny + sh * L, nh, L / v, v, 1);
         const phi = wrap(Math.atan2(gy - ny, gx - nx) - nh);
         if (faced)
+          // Only a leg that has turned towards the arrival bend is followed by the run onto it.
           for (let side = 0; side < 2; side++) {
             arrivalTangent(nx, ny, nh, gx, gy, face, rs, side === 0, TT);
             const y = Math.atan2(TT[1] - ny, TT[0] - nx),
@@ -1632,9 +1633,10 @@ export class PathCore {
             if (dif <= th && dif >= 0.01) {
               const dq = len(TT[0] - nx, TT[1] - ny),
                 dd = dq > step ? step : dq;
+              // Too short for the turn onto it, or no such leg from inside the bend.
+              if (4 * dif * v > 1.1 * om * dd) continue;
               add(n, 11 + side, nx + Math.cos(y) * dd, ny + Math.sin(y) * dd, y, dd / v, v, alignK);
             }
-            this.faceJump(add, n, 15 + side, nx, ny, nh, ns, slow, acc, dec, alignK, gx, gy, face, rs, TT);
           }
         else if (Math.abs(phi) <= th && nop !== 1) {
           // Leave the turning circle on the tangent to the goal. A point inside

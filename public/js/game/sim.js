@@ -1150,6 +1150,7 @@ export class Unit {
     this.pitch = undefined;
     this.pitched = undefined;
     this.flip = undefined;
+    this.isPlaced = undefined;
     this.launchZ = undefined;
     this.slot = undefined;
     this.member = undefined;
@@ -2909,7 +2910,8 @@ export class World {
         d = Math.hypot(dx, dy),
         step = Math.min(s.speed * dt, Math.max(0, d - prey.hitRadius * 0.5));
       if (d > 0) {
-        u.heading = Math.atan2(dy, dx);
+        const turn = wrapAngle(Math.atan2(dy, dx) - u.heading), most = u.turnRate * dt;
+        u.heading = wrapAngle(u.heading + (most > 0 ? clamp(turn, -most, most) : turn));
         u.x += (dx / d) * step;
         u.y += (dy / d) * step;
       }
@@ -5665,7 +5667,7 @@ export class World {
       // legs when the fight ends, without playing through the paused time.
       if (ord.kind === 'attackmove' && u.route?.order === ord && maxSpeed > 0) {
         u.route.paused = true;
-        u.route.heldAt ||= { x: u.x, y: u.y };
+        u.route.heldAt ||= { x: u.x, y: u.y, heading: u.heading };
       } else u.route = null;
       this.paths.forget?.(u.id);
     }

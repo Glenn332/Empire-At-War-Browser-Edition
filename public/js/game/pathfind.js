@@ -1,7 +1,7 @@
 import { diag } from '../diag.js';
 import { db } from '../gamedata.js';
 import { PathCore, MOVING, STILL, SCELL, loadPathWasm, searchBudget } from './pathcore.js';
-import { continueFrom, poseAhead, regainSpeed, resumeCourse } from './spaceflight.js';
+import { atPlannedStart, joinCourse, poseAhead, resumeCourse } from './spaceflight.js';
 import { unitHash } from './desyncreport.js';
 
 const LAYER_BITS = { CORVETTE: 1, FRIGATE: 2, CAPITAL: 4, SUPERCAPITAL: 8 };
@@ -130,6 +130,8 @@ export class Pathfinder extends PathCore {
     this.due = new Map();
     this.arrived = new Map();
     this.sent = new Map();
+    // Every answer comes this many frames after the question.
+    this.lead = BATCH_DELAY + 1;
     await this.wasmReady;
     if (!this.worker) {
       this.expBudget = searchBudget(this.K);
@@ -344,11 +346,12 @@ export class Pathfinder extends PathCore {
     const u = a.u,
       t = this.world.time;
     const failed = !!m.pts && !m.pts.length,
-      planned = { ...a.from, time: m.time ?? a.at },
-      late = m.pts && !failed ? continueFrom(m.pts, planned, u) : m.pts;
-    if ((failed || (m.pts && !late)) && this.holdOld(u, t)) return;
-    let pts = late || m.pts;
-    if (pts?.length) pts = regainSpeed(pts, planned, u, this.K.idleSpeed || 0);
+      onTime = !m.pts || failed || atPlannedStart(a.from, u),
+      pts = onTime ? m.pts : joinCourse(m.pts, a.from, a.from.speed, u, t, this.K.idleSpeed || 0, a.face === undefined);
+    if ((failed || (m.pts && !pts)) && this.holdOld(u, t)) return;
+    // It cannot go over to this route from where it is by now: next asks for another one.
+    if (m.pts && !pts) return;
+    if (!onTime) pts[0].turnStep = m.pts[0].turnStep;
     u.route = {
       gx: a.gx,
       gy: a.gy,
@@ -357,7 +360,7 @@ export class Pathfinder extends PathCore {
       order: a.order,
       pts,
       i: 0,
-      plannedAt: m.time ?? a.at,
+      plannedAt: onTime ? (m.time ?? a.at) : t,
       check: t + (failed ? RETRY : 1 + (u.id % 7) * 0.05),
       again: t + (failed ? RETRY : 0.5)
     };
