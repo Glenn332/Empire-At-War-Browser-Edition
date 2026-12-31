@@ -1706,6 +1706,19 @@ export function dropPrebuilt() {
 const HEADLESS = new THREE.MeshBasicMaterial();
 const seeThrough = shader => shader === 'meshshield.fx' || (shader !== 'planet.fx' && (ADDITIVE.test(shader) || ALPHA.test(shader)));
 
+// The detail level a mesh is made for, from the digit after _LOD in its name (more is finer); null for a mesh without one.
+export function detailLevelOf(meshName) {
+  const level = /_LOD(\d?)/i.exec(meshName);
+  return level ? Number(level[1]) : null;
+}
+
+// A model is shown at one level as a whole, as in the original game: every mesh of that level, whatever it is called, and
+// the meshes without a level. We always show the finest one there is; null when no mesh has a level.
+export function highestDetailLevel(meshes) {
+  const levels = meshes.map(mesh => detailLevelOf(mesh.name)).filter(level => level !== null);
+  return levels.length ? Math.max(...levels) : null;
+}
+
 export function buildModel(model, { teamColor = null, showHidden = false, alt = 0, alts = false, fresh = false, headless = false } = {}) {
   if (!fresh && !headless && !showHidden && !alt && !alts) {
     const list = prebuilt.get(model),
@@ -1734,13 +1747,7 @@ export function buildModel(model, { teamColor = null, showHidden = false, alt = 
   inst.root.updateMatrixWorld(true);
   shareRestPose(model, inst.bones, sharedRest);
 
-  const chainOf = name => (/_LOD\d$/i.test(name) ? name.replace(/_LOD\d?/gi, '').toUpperCase() : null);
-  const tris = mesh => mesh.subs.reduce((n, sub) => n + (sub.geometry.indexCount ?? sub.geometry.indices?.length ?? 0), 0);
-  const lodBest = new Map();
-  for (const mesh of model.meshes) {
-    const chain = chainOf(mesh.name);
-    if (chain !== null && (!lodBest.has(chain) || tris(mesh) > tris(lodBest.get(chain)))) lodBest.set(chain, mesh);
-  }
+  const drawnLevel = highestDetailLevel(model.meshes);
   const tmpBox = new THREE.Box3();
   const selfShadow = model.meshes.some(mesh => mesh.subs.some(sub => /shadowvolume/i.test(sub.material?.shader || '')));
   const hasAlt = new Set(
@@ -1756,8 +1763,8 @@ export function buildModel(model, { teamColor = null, showHidden = false, alt = 
       : []
   );
   for (const mesh of model.meshes) {
-    const chain = chainOf(mesh.name);
-    if (chain !== null && lodBest.get(chain) !== mesh) continue;
+    const level = detailLevelOf(mesh.name);
+    if (level !== null && level !== drawnLevel) continue;
     const altOf = /_ALT(\d+)/i.exec(mesh.name);
     if (altOf && Array.isArray(alts) && !alts.includes(+altOf[1])) continue;
     if (alt) {
@@ -1816,7 +1823,10 @@ export function buildModel(model, { teamColor = null, showHidden = false, alt = 
     let key = mesh.name.toUpperCase();
     for (let n = 2; inst.meshByName.has(key); n++) key = mesh.name.toUpperCase() + '#' + n;
     inst.meshByName.set(key, group);
-    if (chain !== null && !inst.meshByName.has(chain)) inst.meshByName.set(chain, group);
+    if (level !== null) {
+      const nameWithoutLevel = mesh.name.replace(/_LOD\d?/gi, '').toUpperCase();
+      if (!inst.meshByName.has(nameWithoutLevel)) inst.meshByName.set(nameWithoutLevel, group);
+    }
     if (any) parent.add(group);
   }
   for (const px of model.proxies) {
