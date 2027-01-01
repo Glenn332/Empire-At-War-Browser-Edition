@@ -109,6 +109,7 @@ export function flightState(shooter, book) {
     Throttle: shooter.throttle,
     Boost: shooter.boost,
     Is_Boosting: !!shooter.boosting,
+    Can_Boost: !!shooter.canBoost,
     Cruise: shooter.cruising,
     Cruise_Speed: shooter.cruiseSpeed,
     Is_Drifting: !!shooter.drifting,

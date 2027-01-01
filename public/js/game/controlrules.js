@@ -102,6 +102,10 @@ export const RULES = {
   Boost_Speed: [1.75, 1, 3],
   Boost_Drain: [0.34, 0, 10],
   Boost_Refill: [0.13, 0, 10],
+  // the share of that which comes back at full throttle
+  Boost_Refill_Throttle: [1, 0, 1],
+  // how full an emptied boost has to be to work again, with the key let go (0: it starts at 15 %, the key may be held)
+  Boost_Restart: [0, 0, 1],
   // crossing a battle faster than craft fight (craftcruise.js): the cruising speed against the top speed (1: none), the
   // most any craft cruises at in units a second (0: any), and the seconds it takes to get there and back
   Cruise_Speed: [1, 1, 3],

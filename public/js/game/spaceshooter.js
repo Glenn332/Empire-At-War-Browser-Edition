@@ -553,6 +553,7 @@ export class SpaceShooter extends ShooterBattle {
     this.stick = { x: 0, y: 0 };
     this.throttle = 0.6;
     this.boost = 1;
+    this.isBoostSpent = false; // emptied, and not full enough yet to work again
     this.boosting = false;
     this.cruise = new Cruise();
     this.energy = 1;
@@ -1332,7 +1333,7 @@ export class SpaceShooter extends ShooterBattle {
         return;
       }
       if (code === 'ShiftLeft' || code === 'ShiftRight') {
-        if (this.boost > 0.15) this.sound('Unit_Turbo_Boost');
+        if (this.canBoost) this.sound('Unit_Turbo_Boost');
       }
       return;
     }
@@ -2292,6 +2293,7 @@ export class SpaceShooter extends ShooterBattle {
     this.tv = 0;
     this.step = this.sv > 1 ? 4 : 1;
     this.boost = 1;
+    this.isBoostSpent = false;
     this.cruise = new Cruise();
     this.energy = 1;
     this.cm = 0;
@@ -3320,6 +3322,22 @@ export class SpaceShooter extends ShooterBattle {
     this.boost = clamp(this.boost + share, 0, 1);
   }
 
+  // Whether there is enough left to begin a boost. Where a mode says how full an emptied one has to be, any other will do.
+  get canBoost() {
+    return this.control.Boost_Restart > 0 ? this.boost > 0.02 && !this.isBoostSpent : this.boost > 0.15;
+  }
+
+  // One step of what is left of the boost, in which `used` a second goes or, without that, some comes back. A craft that
+  // holds more has it for longer, and needs as much longer to fill.
+  stepBoost(u, dt, used) {
+    const { Boost_Refill, Boost_Refill_Throttle, Boost_Restart } = this.control,
+      refill = Boost_Refill * (0.5 + 0.5 * this.kE) * (this.throttle > FULL ? Boost_Refill_Throttle : 1),
+      holds = u.numbers?.Boost_Size || 1;
+    this.boost = used >= 0 ? Math.max(0, this.boost - (used / holds) * dt) : Math.min(1, this.boost + (refill / holds) * dt);
+    if (this.boost <= 0.02) this.isBoostSpent = Boost_Restart > 0;
+    else if (!this.ctl.boost && this.boost >= Boost_Restart) this.isBoostSpent = false;
+  }
+
   // The pace the mode's script gave the craft (Control.Set_Pace), on a page that only draws the battle: where it runs the
   // craft has it already.
   keepPace(u) {
@@ -3861,7 +3879,7 @@ export class SpaceShooter extends ShooterBattle {
     if (fighter) {
       P.rt = P.held[BTN.RT];
       if (down(BTN.LT)) this.mouse.rDown = true;
-      if (down(BTN.A) && this.boost > 0.15) this.sound('Unit_Turbo_Boost');
+      if (down(BTN.A) && this.canBoost) this.sound('Unit_Turbo_Boost');
       const choosing = view && this.control.Weapon_Choice;
       if (down(BTN.X)) {
         if (choosing) {
@@ -4164,7 +4182,7 @@ export class SpaceShooter extends ShooterBattle {
     }
     if (this.drifting && (!c.drift || this.boost <= 0.01)) {
       this.drifting = false;
-      if (c.boost && this.boost > 0.05) this.boosting = true;
+      if (c.boost && this.boost > 0.05 && !this.isBoostSpent) this.boosting = true;
     }
     const sweet = BEST_TURN - 0.5 * Math.abs(this.throttle - 0.45);
     const m = sweet * (this.drifting ? DRIFT.turn : this.boosting ? BOOST.turn : 1) * (u.ionUntil > w.time ? 0.35 : 1);
@@ -4203,17 +4221,17 @@ export class SpaceShooter extends ShooterBattle {
           : u.minSpeed > 0
             ? Math.min(u.minSpeed * u.mods.speed, top * 0.6)
             : top * 0.12;
-    if (c.boost && this.boost > 0.02 && !this.boosting && this.boost > 0.15) this.boosting = true;
+    if (c.boost && this.canBoost) this.boosting = true;
     if (!c.boost || this.boost <= 0.02) this.boosting = false;
     let want = lo + (top - lo) * this.throttle;
     if (this.drifting) {
       this.boosting = false;
       want = u.speed;
-      this.boost = Math.max(0, this.boost - DRIFT.drain * dt);
+      this.stepBoost(u, dt, DRIFT.drain);
     } else if (this.boosting) {
       want = top * this.control.Boost_Speed;
-      this.boost = Math.max(0, this.boost - this.control.Boost_Drain * dt);
-    } else this.boost = Math.min(1, this.boost + this.control.Boost_Refill * dt * (0.5 + 0.5 * this.kE));
+      this.stepBoost(u, dt, this.control.Boost_Drain);
+    } else this.stepBoost(u, dt);
     const cruising = this.cruise.step(this.controlRules, u, {
       top,
       time: w.time,

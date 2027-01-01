@@ -1421,6 +1421,7 @@ export const OBJECTS = [
         ['Time', 'A clock in seconds, for things that move.'],
         ['Name', 'The name of the craft.'],
         ['Speed, Top_Speed, Throttle, Boost, Is_Boosting', 'Its speed, its speed at full throttle, and from 0 to 1 the throttle and what is left of the boost.'],
+        ['Can_Boost', 'Whether enough of the boost is left to begin one.'],
         ['Cruise, Cruise_Speed', 'How far it is into a cruise, from 0 to 1, and the fastest it can cruise, 0 when it cannot.'],
         ['Is_Drifting, Is_Inside, Is_Ionized', 'Whether it slides with its engines cut, whether the pilot looks from the cockpit, and whether ion shots hold it.'],
         ['Camera', 'The `Name` of the view of `<Pilot_Views>` the pilot looks from, or nil in the usual ones.'],
@@ -2079,6 +2080,7 @@ export const OBJECTS = [
           'Pickup',
           'The seconds from its slowest to its full speed, from 0.2 to 60. In a boost it needs little more than half of them, and to slow down half as many again. A computer pilot gains speed by it and brakes as before. Without it a craft goes by what its game gives it.'
         ],
+        ['Boost_Size', 'How much boost it holds, 1 for the usual, from 0.05 to 20. Twice as much lasts twice as long and takes twice as long to come back. It counts for people, as the boosts of computer pilots use none.'],
         ['Cruise', 'How many times that speed it cruises at, up to 3, in place of the rule `Cruise_Speed`. 1: it does not cruise. Counts only while that rule is above 1.'],
         ['Gun_Damage, Gun_Delay, Gun_Range', 'What one bolt does to another craft, whatever its armor, the seconds between two shots, and how far they go. Against ships the armor of the game counts.'],
         ['Linked', 'How many bolts leave together, up to 4.'],
@@ -2522,6 +2524,9 @@ export const RULE_GROUPS = [
       Boost_Speed: 'Speed while boosting, times the normal speed.',
       Boost_Drain: 'The share of the boost used each second.',
       Boost_Refill: 'The share that comes back each second.',
+      Boost_Refill_Throttle: 'The part of it that comes back at full throttle. 1: all of it. Below 1 it pays to fly slower for a while.',
+      Boost_Restart:
+        'How full an emptied boost has to be before it works again, from 0 to 1. The pilot has to let go of the key, and a boost that was not emptied starts at any time. 0: a boost starts when 15 % are there, also with the key held.',
       Cruise_Speed:
         'How many times its top speed a craft reaches when it flies fairly straight at full throttle for a while, to cross a large battle. 1: craft do not cruise. A type can have its own with `Cruise` in `Control.Set_Craft`. Firing, a hit, a hard turn, ion fire and less throttle end it.',
       Cruise_Fastest: 'The most any craft cruises at, in units a second. 0: no limit.',
@@ -3330,9 +3335,12 @@ end`
     title: 'Data/Scripts/Modes/My_Mode.lua',
     code: `function On_Battle_Start()
 	-- a light craft is at full speed soon, a heavy one takes its time
-	Control.Set_Craft("TIE_Interceptor_Squadron", { Speed = 235, Pickup = 1.9 })
+	Control.Set_Craft("TIE_Interceptor_Squadron", { Speed = 235, Pickup = 1.9, Boost_Size = 0.9 })
 	Control.Set_Craft("Rebel_X-Wing_Squadron", { Speed = 180, Pickup = 2.6 })
-	Control.Set_Craft("TIE_Bomber_Squadron", { Speed = 159, Pickup = 3.8 })
+	Control.Set_Craft("TIE_Bomber_Squadron", { Speed = 159, Pickup = 3.8, Boost_Size = 0.75 })
+	-- and who never lets up waits three times as long for the next boost
+	Control.Set_Rule("Boost_Refill_Throttle", 0.33)
+	Control.Set_Rule("Boost_Restart", 0.25)
 end`
   },
   'kept-runs': {

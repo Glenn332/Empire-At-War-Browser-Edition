@@ -59,6 +59,9 @@ function makeShooter({ x = 0, y = 0, z = 0, heading = 0, roll = 0, view = null, 
   assert.equal(state.Z, 88, 'Z is the craft z coordinate');
   assert.equal(state.Heading, 1.25, 'Heading is the craft heading in radians');
   assert.equal(state.Roll, -0.3, 'Roll is still exposed');
+  assert.equal(state.Can_Boost, false);
+  shooter.canBoost = true;
+  assert.equal(flightState(shooter).Can_Boost, true, 'whether a boost can begin');
 
   const withView = makeShooter({ x: 10, y: 20, z: 30, heading: 0.1, view: { heading: 2.5, roll: 0.4 } });
   const viewState = flightState(withView);
