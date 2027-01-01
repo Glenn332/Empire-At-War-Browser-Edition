@@ -20,5 +20,8 @@ export function connectPadView(connected) {
 
 export const padView = view;
 
+// A screen that has the controller to itself, which padinput.js then gives the buttons (setupscreen.js), or null.
+export const padScreen = { shown: null };
+
 // The controller, or null without one or while another page is in front.
 export const gamePad = () => (isConnected ? view : null);

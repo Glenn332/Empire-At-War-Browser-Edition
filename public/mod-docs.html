@@ -476,6 +476,15 @@
             decides and the others get ready. On the page <code>&lt;Tweaks_Page Pause_Menu="Yes"&gt;</code> of your mode, the button in the
             pause menu opens it too, with <code>Is_Battle</code>: then a player can change their personal settings.
           </p>
+          <p>
+            With a controller the left stick moves the pointer on this screen, A presses with it and Menu is Escape, and your
+            <code>On_Key</code>
+            gets the same buttons too. If your script does all with the buttons itself, write
+            <code>&lt;Setup_Screen Reads_Controller="Yes"&gt;</code>. Then each press only reaches <code>On_Key</code>, and the right stick
+            <code>On_Wheel</code>. The controller no longer moves the pointer there, so the script must get to every row and button by
+            itself, and do something with <code>Pad_Menu</code>. B still leaves the screen when you did not use it. Without an
+            <code>On_Key</code> in the script this changes nothing.
+          </p>
           <p>If your script has an error, the screen of the game comes up in its place and the error is in the console.</p>
         </section>
 
