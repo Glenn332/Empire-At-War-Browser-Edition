@@ -78,7 +78,7 @@ const VERT = { rate: 14 * DEG, roll: 1.25, ease: 2.2, range: 1000 };
 // eases into the new speed over `close` seconds; boost kicks in harder.
 const FTHRUST = { accel: 0.35, most: 0.7, ramp: 0.35, close: 0.3, brake: 1.6, boost: 2.2, boostRamp: 0.15 };
 const WEIGHT = { settle: 4.74, ramp: 0.8, brake: 1.6, close: 0.45, floor: 0.2 };
-const ASSIST = 2.6 * DEG;
+const ASSIST = 2.6 * DEG; // as the rule Aim_Help has it, for craft that fly without rules
 const STICKY = { cone: 7 * DEG, pad: 1.4, rate: 30 * DEG, floor: 0.35, reach: 1.6 };
 const SIX = { reach: 750, cone: 0.92 };
 const FLYBY = { reach: 160, speed: 110, again: 3, gap: 0.35 };
@@ -4526,6 +4526,44 @@ export class SpaceShooter extends ShooterBattle {
     else if (g.sfx) audio.playPilotShot(g.sfx, muzzle);
   }
 
+  // The place a bolt is helped to, or null: where the marked target will be, or without one near the nose, if the mode
+  // wants it, the enemy craft nearest the middle of the sight. The player can switch it off, and a controller gets more.
+  helpedAim(u, g, from) {
+    const { Aim_Help, Aim_Help_Reach, Aim_Help_Unmarked } = this.control,
+      T = this.target,
+      isMarked = T && !T.dead && T.player.team !== u.player.team && !(T.cloaked && !T.revealed);
+    if (!CFG.assist || !(isMarked || Aim_Help_Unmarked > 0)) return null;
+    const more = this.pad.active ? PADC.assist : 1,
+      least = Math.cos(Aim_Help * DEG * more),
+      reach = Aim_Help_Reach || g.range * 1.1,
+      placeFor = T => {
+        const L = intercept(from.x, from.y, from.z, T, g.speed, _v2, T === this.tTrack.u ? this.tVel : null),
+          lx = L.x - u.x,
+          ly = L.y - u.y,
+          lz = L.z - u.z,
+          ld = Math.hypot(lx, ly, lz) || 1;
+        return ld < reach && (lx * _f.x + ly * _f.y + lz * _f.z) / ld > least ? spotAt(L.x, L.y, L.z) : null;
+      },
+      spot = isMarked ? placeFor(T) : null;
+    if (spot || !(Aim_Help_Unmarked > 0)) return spot;
+    const near = this.nearestToSight(u, Math.cos(Aim_Help_Unmarked * DEG * more), reach);
+    return near && placeFor(near);
+  }
+
+  // The enemy craft nearest the middle of the sight, no farther off it than this cosine; null when there is none.
+  nearestToSight(u, least, reach) {
+    let nearest = null;
+    for (const o of this.enemies()) {
+      const dx = o.x - u.x,
+        dy = o.y - u.y,
+        dz = (o.z || 0) - u.z,
+        far = Math.hypot(dx, dy, dz) || 1,
+        cos = (dx * _f.x + dy * _f.y + dz * _f.z) / far;
+      if (o.isFighter && far < reach && cos > least) [nearest, least] = [o, cos];
+    }
+    return nearest;
+  }
+
   // One bolt of a gun, at what the pilot aims at. shot: its damage and factor, and for a strong shot its size.
   fireGun(G, g, shot) {
     const u = this.me,
@@ -4533,17 +4571,7 @@ export class SpaceShooter extends ShooterBattle {
     const P = this.muzzleOf(u, g, _v),
       D = this.aimDistance(g);
     _f.copy(X).applyQuaternion(this.q);
-    let spot = null;
-    const T = this.target;
-    if (CFG.assist && T && !T.dead && T.player.team !== u.player.team) {
-      const L = intercept(P.x, P.y, P.z, T, g.speed, _v2, T === this.tTrack.u ? this.tVel : null),
-        lx = L.x - u.x,
-        ly = L.y - u.y,
-        lz = L.z - u.z,
-        ld = Math.hypot(lx, ly, lz) || 1;
-      if (ld < g.range * 1.1 && (lx * _f.x + ly * _f.y + lz * _f.z) / ld > Math.cos(this.pad.active ? ASSIST * PADC.assist : ASSIST)) spot = spotAt(L.x, L.y, L.z);
-    }
-    spot ||= spotAt(u.x + _f.x * D, u.y + _f.y * D, u.z + _f.z * D);
+    const spot = this.helpedAim(u, g, P) || spotAt(u.x + _f.x * D, u.y + _f.y * D, u.z + _f.z * D);
     const ok = w.launch(g.proj, u, spot, null, P.x, P.y, P.z, g.damageType, 0, { range: g.range, ...shot });
     if (ok === false) return false;
     this.stats.shots++;

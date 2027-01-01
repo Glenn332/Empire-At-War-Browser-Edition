@@ -2521,6 +2521,11 @@ export const RULE_GROUPS = [
       Shield_Pause: 'Seconds without a hit until the shields of a fighter or bomber fill again.',
       Assist_Points: 'The points of an assist. At 0 it is half of the points of the kill.',
       Hit_Sounds: '0: pilots hear nothing when their shots hit or destroy something.',
+      Aim_Help:
+        'How many degrees off the nose of the craft the place to aim at may be for the bolts of a pilot to go there by themselves. It is where the marked target will be when they arrive. 0: never. With a controller it is 1.7 times as much. Each player can switch this help off.',
+      Aim_Help_Reach: 'Up to what distance it helps, in units. 0: as far as the gun reaches.',
+      Aim_Help_Unmarked:
+        'How many degrees off the nose an enemy craft may be that nobody marked, for the help to count for it as well: for the one nearest the middle, when the marked target is not near the nose. The place to aim at still has to be within `Aim_Help`. 0: only the marked target counts.',
       Boost_Speed: 'Speed while boosting, times the normal speed.',
       Boost_Drain: 'The share of the boost used each second.',
       Boost_Refill: 'The share that comes back each second.',
@@ -3341,6 +3346,15 @@ end`
 	-- and who never lets up waits three times as long for the next boost
 	Control.Set_Rule("Boost_Refill_Throttle", 0.33)
 	Control.Set_Rule("Boost_Restart", 0.25)
+end`
+  },
+  'aim-help': {
+    title: 'Data/Scripts/Modes/My_Mode.lua',
+    code: `function On_Battle_Start()
+	-- in a crowded battle pilots fire at whoever crosses their sights
+	Control.Set_Rule("Aim_Help", 4.3)
+	Control.Set_Rule("Aim_Help_Unmarked", 5)
+	Control.Set_Rule("Aim_Help_Reach", 2200)
 end`
   },
   'kept-runs': {

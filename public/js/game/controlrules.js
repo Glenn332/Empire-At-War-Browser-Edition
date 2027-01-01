@@ -99,6 +99,12 @@ export const RULES = {
   Missile_Reload: [1, 0, 20],
   // 0: a pilot hears no sound when the own shots hit or destroy something
   Hit_Sounds: [1, 0, 1],
+  // help with the aim of people, who can switch it off: how many degrees off the nose the place to aim at may be for the
+  // bolts to go there (0: none), up to what distance (0: as far as the gun reaches), and how many degrees off it an enemy
+  // craft nobody marked may be to count as well (0: only the marked target does)
+  Aim_Help: [2.6, 0, 15],
+  Aim_Help_Reach: [0, 0, 20000],
+  Aim_Help_Unmarked: [0, 0, 15],
   Boost_Speed: [1.75, 1, 3],
   Boost_Drain: [0.34, 0, 10],
   Boost_Refill: [0.13, 0, 10],
