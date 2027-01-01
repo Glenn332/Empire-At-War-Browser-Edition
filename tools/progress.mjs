@@ -128,7 +128,7 @@ const GROUPS = [
       [
         'Turret aiming: turn and elevation with travel limits',
         D,
-        'only defence satellites and a few Underworld hardpoints are turrets in the data; capital-ship gun mounts are fixed, and many mods give their ships turret hardpoints: those turn Turret_Rotate_Extent_Degrees to each side of their mount, whichever way up it is, fire only once they point within Fire_Cone_Width of the target, and their shots leave the barrels of the attached model; a bolt and its flash are first drawn at the barrel they left, also at a low frame rate'
+        'only defence satellites and a few Underworld hardpoints are turrets in the data; capital-ship gun mounts are fixed, and many mods give their ships turret hardpoints: those turn Turret_Rotate_Extent_Degrees to each side of their mount, whichever way up it is, fire only once they point within Fire_Cone_Width of the target, and their shots leave the barrels of the attached model; a bolt and its flash are first drawn in the same frame, at the barrel they left, also at a low frame rate'
       ],
       ['Idle, deploy and build animations', D],
       [

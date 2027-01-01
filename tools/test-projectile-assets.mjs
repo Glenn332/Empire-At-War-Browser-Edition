@@ -9,7 +9,7 @@ import { loadParticles } from '../public/js/particles.js';
 import { loadLandTables } from '../public/js/game/landtables.js';
 import { parseAbilities } from '../public/js/game/abilities.js';
 import { LaserBatch } from '../public/js/game/laser.js';
-import { ShotModels, atItsGun, startShotIdle, shotEffectFrame } from '../public/js/game/shotmodels.js';
+import { MOST_FRAMES_WAITED, ShotModels, atItsGun, startShotIdle, shotEffectFrame, waitsForFlash } from '../public/js/game/shotmodels.js';
 
 const gameDirectory = fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url));
 const archive = openGame(gameDirectory);
@@ -161,6 +161,19 @@ for (const name of textures) {
   assert.equal(placed(atItsGun({ ...flying, age: 0.4 })), 50, 'at a low frame rate too');
   assert.equal(placed(atItsGun({ ...flying, age: 0.6 })), 90, 'one first seen on its way');
   assert.equal(placed(atItsGun({ ...flying, seenLate: true })), 90, 'one that comes out of the fog');
+}
+// a bolt is first drawn together with its flash, and does not wait for ever for one that does not come
+{
+  let isShown = false;
+  const particles = { isShown: () => isShown },
+    shot = { fxs: [{}], framesWaited: 0 };
+  assert.equal(waitsForFlash(shot, particles), true);
+  isShown = true;
+  assert.equal(waitsForFlash(shot, particles), false, 'the flash is there');
+  isShown = false;
+  while (shot.framesWaited < MOST_FRAMES_WAITED) assert.equal(waitsForFlash(shot, particles), true);
+  assert.equal(waitsForFlash(shot, particles), false, 'not for ever');
+  assert.equal(waitsForFlash({ fxs: [], framesWaited: 0 }, particles), false, 'nor for none');
 }
 const bomb = models.byFile.get('W_THERMAL_DETONATOR.ALO');
 const blinking = models.byFile.get('W_SMALLBOMB.ALO').frames;

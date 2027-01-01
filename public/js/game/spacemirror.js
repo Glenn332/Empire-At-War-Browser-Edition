@@ -943,6 +943,8 @@ export class SpaceMirror {
           style: null,
           track: null,
           look: null,
+          leaving: null,
+          framesWaited: 0,
           seenLate: false
         });
     }

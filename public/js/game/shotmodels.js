@@ -80,6 +80,15 @@ export function atItsGun(shot) {
   return gun ? Object.create(shot, { x: { value: gun.x }, y: { value: gun.y }, z: { value: gun.z } }) : shot;
 }
 
+// Whether a shot that has not been drawn yet still waits for its flash, so both are seen in the same frame: the flash is
+// worked out in a thread of its own and comes a frame later. It never waits for more than a few frames.
+export const MOST_FRAMES_WAITED = 3;
+export function waitsForFlash(shot, particles) {
+  if (shot.framesWaited >= MOST_FRAMES_WAITED || shot.fxs.every(effect => particles.isShown(effect))) return false;
+  shot.framesWaited++;
+  return true;
+}
+
 export function shotEffectFrame(frame, shot, proxy, look, scale = shot.def._shotModel.scale) {
   const inverseSpeed = 1 / (Math.hypot(shot.vx, shot.vy, shot.vz) || 1);
   const rotation = flightRotation(shot.vx * inverseSpeed, shot.vy * inverseSpeed, shot.vz * inverseSpeed);

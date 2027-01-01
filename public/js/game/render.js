@@ -20,7 +20,7 @@ import { fogOpacity } from './fogfade.js';
 import { dimSky } from './mapskies.js';
 import { Instances, mulInto } from './instances.js';
 import { fitShadowToView } from './shadowfit.js';
-import { ShotModels, atItsGun, shotEffectFrame, startShotIdle } from './shotmodels.js';
+import { ShotModels, atItsGun, shotEffectFrame, startShotIdle, waitsForFlash } from './shotmodels.js';
 import { LaserBatch } from './laser.js';
 import { TractorBeams } from './tractorbeam.js';
 import { SuperLaserBeams } from './superlaserbeam.js';
@@ -1762,9 +1762,8 @@ export class Renderer {
     };
   }
 
-  startShotFx(shot, look) {
-    const handles = [],
-      leaving = atItsGun(shot);
+  startShotFx(shot, look, leaving = atItsGun(shot)) {
+    const handles = [];
     for (const proxy of look.proxies) {
       let handle = null;
       handle = this.fxParticles.spawn(proxy.name, frame => shotEffectFrame(frame, handle?.stepped ? shot : leaving, proxy, look), { basis: proxy.basis });
@@ -2260,6 +2259,7 @@ export class Renderer {
         p.fxSeen = stamp;
         if (p.hidden) {
           p.seenLate = true;
+          p.leaving = null;
           continue;
         }
         const P = p.def;
@@ -2310,11 +2310,14 @@ export class Renderer {
         }
         const hidden = !!effects && p.missile && effects.missile(p, sp, look);
         if (look) {
-          const drawn = p.fxs === null ? atItsGun(p) : p;
           if (p.fxs === null) {
+            p.leaving = atItsGun(p);
             startShotIdle(p, p.def, look);
-            p.fxs = look.proxies.length ? this.startShotFx(p, look) : NO_FX;
+            p.fxs = look.proxies.length ? this.startShotFx(p, look, p.leaving) : NO_FX;
           }
+          if (p.leaving !== null && p.leaving !== p && waitsForFlash(p, this.fxParticles)) continue;
+          const drawn = p.leaving || p;
+          p.leaving = null;
           const parts = this.shotModels.partsAt(look, p);
           if (parts.length && !hidden) this.shotModels.add(parts, p.def._shotModel.scale, drawn.x, drawn.y, drawn.z, p.vx * inv, p.vy * inv, p.vz * inv);
         } else if (p.missile && p.def.num('Projectile_Custom_Render', 0) > 0) {
@@ -2337,8 +2340,9 @@ export class Renderer {
           const k = used.get(c.hi) || 0;
           if (k >= cap) continue;
           used.set(c.hi, k + 1);
-          const p = c.p,
-            t = effects?.styles ? effects.tintOf(p) : boltTint(p.def, p.r, p.g, p.b);
+          const p = c.p;
+          if (p.leaving) continue;
+          const t = effects?.styles ? effects.tintOf(p) : boltTint(p.def, p.r, p.g, p.b);
           lit.add(p.x, p.y, p.z, c.reach, t[0], t[1], t[2], SPACE_BOLT.power / Math.sqrt(zk), 1, c.prio);
           if (++n >= lit.slots) break;
         }
