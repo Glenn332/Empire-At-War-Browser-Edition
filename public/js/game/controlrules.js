@@ -385,6 +385,9 @@ export const NO_CONTROL = new ControlRules();
 
 export const controlRulesOf = world => world?.controlRules || NO_CONTROL;
 
+// Whether a mode gave people another help with the aim than the usual one.
+export const changesAimHelp = values => ['Aim_Help', 'Aim_Help_Reach', 'Aim_Help_Unmarked'].some(name => values[name] !== DEFAULTS[name]);
+
 // The units people play right now, as [unit or squadron, its owner's player index]; on land the vehicle they drive.
 function played({ land, game }) {
   if (land) {

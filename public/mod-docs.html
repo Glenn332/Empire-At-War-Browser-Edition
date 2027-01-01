@@ -805,7 +805,7 @@
           <p>
             The seconds are the same whatever speed a craft has. Somebody at the controls and a computer pilot both go by them.
             <code>Boost_Size</code> is how much boost a craft holds. The rules that begin with <code>Boost_</code> say how fast it goes and
-            comes back.
+            comes back. A drift uses the same store, so a craft that holds more can drift longer as well.
           </p>
         </section>
 
@@ -817,8 +817,9 @@
           </p>
           <div data-snippet="aim-help"></div>
           <p>
-            A target that is cloaked gets no such help, and a player who switched it off has none either. In a mode for good shots, set
-            <code>Aim_Help</code> to 0.
+            With any of these three rules changed, a marked target that cloaks gets no help any more; without them it keeps it. Craft that
+            are cloaked or hidden by the weather never count unmarked. A player who switched the help off has none in any mode. In a mode
+            for good shots, set <code>Aim_Help</code> to 0.
           </p>
         </section>
 
@@ -835,6 +836,10 @@
             <code>Cruise_</code>. The game writes nothing on the screen about it. A HUD of yours finds <code>Cruise</code> and
             <code>Cruise_Speed</code> in <code>Flight.Get_State()</code>, and a battle script asks <code>Control.Get_Cruise</code>. A craft
             with a long <code>Pickup</code> follows the seconds of <code>Cruise_Build</code> a little later.
+          </p>
+          <p>
+            A craft that a pilot flies down from a battle in space to the one on the ground does not cruise there. Its pickup, the help with
+            the aim and the size of its boost are the usual ones there, and the boost comes back at the same rate at any throttle.
           </p>
         </section>
 

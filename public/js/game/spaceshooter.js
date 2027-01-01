@@ -34,6 +34,7 @@ import { releaseFrom } from './releaseshot.js';
 import { modesWith } from './gamemodes.js';
 import { battlefrontResolveAllowed, refusalText } from './battlefrontresolve.js';
 import { GunHeat } from './gunheat.js';
+import { changesAimHelp } from './controlrules.js';
 import { Cruise, cruiseShareOf, cruiseSpeedOf, tellCruise } from './craftcruise.js';
 import { cruisingOf } from './pilotcruise.js';
 import { enginesOf } from './craftpickup.js';
@@ -4528,10 +4529,11 @@ export class SpaceShooter extends ShooterBattle {
 
   // The place a bolt is helped to, or null: where the marked target will be, or without one near the nose, if the mode
   // wants it, the enemy craft nearest the middle of the sight. The player can switch it off, and a controller gets more.
+  // Where a mode changes this help, a marked target that is cloaked gets none.
   helpedAim(u, g, from) {
     const { Aim_Help, Aim_Help_Reach, Aim_Help_Unmarked } = this.control,
       T = this.target,
-      isMarked = T && !T.dead && T.player.team !== u.player.team && !(T.cloaked && !T.revealed);
+      isMarked = T && !T.dead && T.player.team !== u.player.team && !(T.cloaked && !T.revealed && changesAimHelp(this.control));
     if (!CFG.assist || !(isMarked || Aim_Help_Unmarked > 0)) return null;
     const more = this.pad.active ? PADC.assist : 1,
       least = Math.cos(Aim_Help * DEG * more),

@@ -78,6 +78,7 @@ assert.deepEqual(
   const one = scene();
   one.enemy(1);
   assert.equal(one.shoot(), 0, 'nobody marked it');
+  assert.equal(marked(2, {}, 800, { cloaked: true }).shoot(), 2, 'a marked target keeps it when it cloaks');
   const pad = marked(4.4);
   assert.equal(pad.shoot(), 0);
   pad.pilot.pad.active = true;
@@ -95,8 +96,10 @@ assert.deepEqual(
   [2, 0, 0]
 );
 assert.equal(marked(2, { Aim_Help_Reach: 2200 }, 2100).shoot(), 2);
-assert.equal(marked(2, {}, 800, { cloaked: true }).shoot(), 0, 'not one that hides');
-assert.equal(marked(2, {}, 800, { cloaked: true, revealed: true }).shoot(), 2);
+for (const rules of [{ Aim_Help: 4.3 }, { Aim_Help_Reach: 2200 }, { Aim_Help_Unmarked: 5 }]) {
+  assert.equal(marked(2, rules, 800, { cloaked: true }).shoot(), 0, 'not one that hides');
+  assert.equal(marked(2, rules, 800, { cloaked: true, revealed: true }).shoot(), 2);
+}
 assert.equal(marked(2, {}, 800, { player: { id: 0, team: 1 } }).shoot(), 0, 'nor a friend');
 
 // ---- an enemy nobody marked ----
@@ -115,6 +118,12 @@ assert.equal(marked(2, {}, 800, { player: { id: 0, team: 1 } }).shoot(), 0, 'nor
   assert.equal(one.shoot(), 3.8, 'the marked one goes first');
   one.pilot.target = one.enemy(30);
   assert.equal(one.shoot(), 1.5, 'unless it is somewhere else');
+  const fog = scene(rules);
+  fog.unit.world = { ground: { weather: { sight: 600 } } };
+  fog.enemy(1, 700);
+  assert.equal(fog.shoot(), 0, 'not one that the weather hides');
+  fog.enemy(2, 500);
+  assert.equal(fog.shoot(), 2);
   const far = scene(rules);
   far.enemy(3.2);
   assert.equal(far.shoot(), 0, 'as far off as the rule says');
