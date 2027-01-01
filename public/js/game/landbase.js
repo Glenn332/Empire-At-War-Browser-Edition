@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { revealApplies } from './fogreveal.js';
-import { db } from '../gamedata.js';
+import { categoryMask, db } from '../gamedata.js';
 import { loadModel } from '../model.js';
 import { isUpgrade, landUnit, landHealth, landModelName } from './land.js';
 import { FORCE, blast } from './landabilities.js';
@@ -664,7 +664,6 @@ export function equip(u) {
   u.noReinforce = t.num('Reinforcement_Prevention_Radius', 0);
   u.noBomb = t.num('Bombing_Run_Prevention_Radius', 0);
   hostOf(u, t);
-  if (!/CanContainGarrison/i.test(t.str('Property_Flags'))) u.slots = 0;
   u.relevant = t.str('Victory_Relevant') ? t.bool('Victory_Relevant') : true;
 }
 
@@ -1249,21 +1248,55 @@ function tickBombard(world) {
   }
 }
 
+const hasLandBehavior = (type, pattern) => pattern.test(type.str('LandBehavior') + ' ' + type.str('Behavior'));
+const HOLDS_GARRISON = /\bGARRISON_(STRUCTURE|VEHICLE|HOVER)/i,
+  JOINS_GARRISON = /\bGARRISON_UNIT\b/i,
+  WALKS_IN_TEAM = /\bLAND_TEAM_INFANTRY_LOCOMOTOR\b/i;
+
+// What makes a building or vehicle hold troops is its garrison behavior; the CanContainGarrison property only tells
+// the computer player's scripts where to look.
 export function hostOf(u, t = u.type) {
-  u.slots = t.num('Num_Garrison_Slots', 0);
+  u.slots = hasLandBehavior(t, HOLDS_GARRISON) ? t.num('Num_Garrison_Slots', 0) : 0;
   u.ports = t.num('Num_Garrison_Guns', 0);
   u.holds = [];
-  u.accepts = new Set(t.list('Garrison_Category').map(c => c.toUpperCase()));
 }
-const kindOf = u => u.type.list('Garrison_Category').map(c => c.toUpperCase());
-const sizeOf = u => Math.max(1, u.type.num('Garrison_Value', 1));
-const suits = (host, u) => u !== host && !u.flies && !u.slots && kindOf(u).some(k => host.accepts.has(k));
-const squadSize = (host, q) => Math.max(1, ...q.members.filter(u => suits(host, u)).map(sizeOf));
+
+// Infantry goes in as a team, and the data gives the garrison settings to the team (Rebel_Trooper_Team), often not to
+// the soldiers in it (Rebel_Trooper). A vehicle or a soldier without a team goes by its own type.
+const garrisonTeam = squad => {
+  const team = db.type(squad.type.str('Create_Team_Type'));
+  if (team) return team;
+  return squad.type.has('ContainerArrangement') ? squad.type : null;
+};
+const garrisonMask = type => type.list('Garrison_Category').reduce((mask, name) => mask | categoryMask(name), 0n);
+
+// A side that names no category takes, or goes into, anything.
+function garrisonCategoriesMeet(holderType, boarderType) {
+  const held = garrisonMask(holderType),
+    offered = garrisonMask(boarderType);
+  return held === 0n || offered === 0n || (held & offered) !== 0n;
+}
+
+function suits(host, unit, squad) {
+  if (unit === host) return false;
+  const team = garrisonTeam(squad),
+    boarder = team || unit.type;
+  // A soldier taken out of its team (on foot in Battlefront) has a team walk but no team to carry GARRISON_UNIT.
+  const joins = hasLandBehavior(boarder, JOINS_GARRISON) || (!team && hasLandBehavior(boarder, WALKS_IN_TEAM));
+  return joins && garrisonCategoriesMeet(host.type, boarder);
+}
+
+const garrisonValue = type => Math.max(1, type.num('Garrison_Value', 1));
+function squadSize(host, squad) {
+  const team = garrisonTeam(squad);
+  if (team) return garrisonValue(team);
+  return Math.max(1, ...squad.members.filter(unit => suits(host, unit, squad)).map(unit => garrisonValue(unit.type)));
+}
 export const usedOf = host => host.holds.reduce((n, q) => n + (q.members.some(u => u.inside === host) ? squadSize(host, q) : 0), 0);
 
 export function canGarrison(world, squad, host) {
   if (!host || host.dead || !host.slots || !world.ally(host.side, squad.side)) return false;
-  const fit = squad.members.filter(u => suits(host, u));
+  const fit = squad.members.filter(u => suits(host, u, squad));
   return fit.length > 0 && squadSize(host, squad) <= host.slots - usedOf(host);
 }
 
@@ -1271,7 +1304,7 @@ export function garrison(world, squad, host) {
   if (!host || host.dead || !host.slots) return 'Nothing to go into';
   if (world.noGarrison?.(squad)) return 'Busy';
   if (!world.ally(host.side, squad.side)) return 'Not yours';
-  const fit = squad.members.filter(u => suits(host, u));
+  const fit = squad.members.filter(u => suits(host, u, squad));
   if (!fit.length) return 'They do not fit inside';
   if (squadSize(host, squad) > host.slots - usedOf(host)) return 'It is full';
   let first = null;
@@ -1454,7 +1487,7 @@ export function putInside(world, q, host) {
   let any = false;
   let ports = host.ports - host.holds.reduce((a, s) => a + s.members.filter(u => u.gunner && u.inside === host).length, 0);
   for (const u of q.members) {
-    if (u.inside || !suits(host, u)) continue;
+    if (u.inside || !suits(host, u, q)) continue;
     any = true;
     u.inside = host;
     u.path = [];

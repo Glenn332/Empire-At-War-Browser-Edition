@@ -37,11 +37,11 @@ function fixture() {
   function spawn(foot, properties = {}) {
     const unit = {
       x: 250, y: 250, z: 0, heading: 0, side: 0, health: 100, maxHealth: 100,
-      type: { str: () => '', list: () => ['INFANTRY'], num: () => 1 },
+      type: { str: name => (name === 'LandBehavior' ? 'GARRISON_UNIT' : ''), list: () => ['INFANTRY'], num: () => 1, has: () => false },
       foot, speed: 80, kind: foot ? 'INFANTRY' : 'VEHICLE', hitRadius: 12, path: [],
       range: 200, baseRange: 200, holder: { visible: true }, ...properties
     };
-    const squad = unit.squad = { members: [unit], side: unit.side, abilities: [] };
+    const squad = unit.squad = { type: unit.type, members: [unit], side: unit.side, abilities: [] };
     world.units.push(unit);
     world.squads.push(squad);
     if (!foot) {
@@ -156,7 +156,7 @@ function fixture() {
 
 {
   const { world, shooter, spawn, orders } = fixture();
-  const transport = spawn(false, { slots: 1, holds: [], accepts: new Set(['INFANTRY']), ports: 0 });
+  const transport = spawn(false, { slots: 1, holds: [], ports: 0 });
   shooter.carriers.set(transport.type, true);
   const passenger = spawn(true);
   const extra = spawn(true);
@@ -336,7 +336,7 @@ async function scenario(count) {
 
 {
   const { shooter, world, spawn, orders } = fixture();
-  const carrier = spawn(false, { slots: 1, holds: [], accepts: new Set(['INFANTRY']), ports: 0 });
+  const carrier = spawn(false, { slots: 1, holds: [], ports: 0 });
   shooter.carriers.set(carrier.type, true);
   const rider = spawn(true);
   world.points.push({ side: 1, x: 850, y: 250 });

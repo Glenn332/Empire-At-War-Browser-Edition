@@ -586,7 +586,6 @@ class LandUnit {
     this.slots = undefined;
     this.ports = undefined;
     this.holds = undefined;
-    this.accepts = undefined;
     this.relevant = undefined;
     this.footprint = undefined;
     this.looksOf = undefined;
