@@ -123,6 +123,17 @@ assert.equal(sea.clearHeightAt(out.x, out.y), high, 'still over them while they 
 sea.follow(31);
 assert(sea.clearHeightAt(out.x, out.y) < high - 15, 'and lower again after it');
 assert(paths && sea.paths === paths);
+
+// nor do they keep clear of water that a script took away, where their heights were asked for before it
+const drained = seaOf({}),
+  depth = drained.heightAt(out.x, out.y),
+  ownHighest = () => drained.highestUnder(out.x, out.y, 0, 100, 40);
+assert(drained.clearHeightAt(out.x, out.y) >= drained.numbers.clearance && ownHighest() === 0);
+drained.movingWater().setLevel(-200, 0, 0);
+drained.follow(1);
+near(drained.clearHeightAt(out.x, out.y), depth + drained.numbers.clearance, 1, 'over the ground that lies dry now');
+near(ownHighest(), depth, 1, 'ships too');
+assert.equal(drained.movingWater(), drained.waves, 'made once');
 sea.waves.setHeights(1, 0, 3);
 
 // only to look at

@@ -353,7 +353,11 @@ export class FlightGround {
 
   // What moves the water, made when a script first does.
   movingWater() {
-    return this.water === null ? null : (this.waves ||= new Waves(this, null));
+    if (this.water === null || this.waves) return this.waves;
+    this.waves = new Waves(this, null);
+    // (the water as it stood may be in what was measured)
+    this.paths = null;
+    return this.waves;
   }
 
   // The ground, or the water over it.
