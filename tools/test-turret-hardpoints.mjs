@@ -117,5 +117,26 @@ for (const hardpoint of cruiser.hardpoints) {
   moved++;
 }
 assert(moved > 0, 'the cruiser has batteries with fire bones of their own');
+// A page whose model of a turret arrives after the battle said how the turret stands draws it that way.
+{
+  const bones = Object.fromEntries(['Turret', 'Barrel', 'Muzzle'].map(name => [name, new THREE.Object3D()])),
+    root = new THREE.Object3D(),
+    shipRoot = new THREE.Object3D(),
+    mount = new THREE.Object3D(),
+    values = { Turret_Bone_Name: 'Turret', Barrel_Bone_Name: 'Barrel' },
+    def = { str: key => values[key] || '', num: (key, usual) => usual, list: () => [] },
+    hardpoint = { def, turret: 0, toldAim: null, model: { root, bone: name => bones[name] } },
+    unit = Object.assign(Object.create(S.Unit.prototype), { model: { root: shipRoot }, type: { num: () => 1 } });
+  Object.defineProperty(unit, 'scale', { value: 1 });
+  shipRoot.add(mount);
+  root.add(bones.Turret);
+  bones.Turret.add(bones.Barrel);
+  bones.Barrel.add(bones.Muzzle);
+  unit.findTurretPivot(hardpoint, mount, [bones.Muzzle]);
+  assert.deepEqual([hardpoint.turretPivot.yaw, hardpoint.turretPivot.pitch], [0, 0], 'at rest at first');
+  hardpoint.toldAim = { yaw: 1.2, pitch: 0.3 };
+  unit.findTurretPivot(hardpoint, mount, [bones.Muzzle]);
+  assert.deepEqual([hardpoint.turretPivot.yaw, hardpoint.turretPivot.pitch], [1.2, 0.3], 'as the battle holds it');
+}
 console.log('turret hardpoints: ok');
 process.exit(0);

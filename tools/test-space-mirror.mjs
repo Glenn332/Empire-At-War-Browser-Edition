@@ -28,6 +28,7 @@ const { seedSim } = await import('../public/js/game/simrandom.js');
 const { SpaceRecorder } = await import('../public/js/game/spacerecord.js');
 const { keeper, hookBattle, stepRecord } = await import('../public/js/game/spacebattlehooks.js');
 const { SpaceMirror } = await import('../public/js/game/spacemirror.js');
+const { gunOf } = await import('../public/js/game/shotmodels.js');
 const { execute } = await import('../public/js/game/commands.js');
 const { placeSpecialWeapons } = await import('../public/js/game/superweapon.js');
 
@@ -551,6 +552,16 @@ const at = {
     for (const unit of cooling) unit.abilities[0].cooldown = 8;
   }
 };
+// A shot is drawn from the gun it left, so the page has to know where that was.
+let shotsCompared = 0;
+function compareShotGuns() {
+  for (const shot of truth.projectiles) {
+    if (shot.age > 1.5 * TICK) continue;
+    const seen = gunOf(mirror.shots.get(shot.id));
+    assert.deepEqual([seen?.x, seen?.y, seen?.z], [shot.sx, shot.sy, shot.sz], 'the gun of a new shot on the page');
+    shotsCompared++;
+  }
+}
 for (let i = 1; i <= steps; i++) {
   at[i]?.();
   if (verbose && i % 150 === 0) {
@@ -562,6 +573,7 @@ for (let i = 1; i <= steps; i++) {
   truth.updateEnd();
   const { message } = stepRecord(truth, rec, spawns, events);
   mirror.apply(structuredClone(message));
+  compareShotGuns();
   compareEvents();
   compare();
 }
@@ -581,6 +593,7 @@ const missed = want.filter(k => !covered.has(k));
 assert.deepEqual(missed, [], 'the battle never reached: ' + missed.join(', '));
 assert.equal(mirror.stats.failed, 0, 'every battle event plays on the page');
 assert(hardpointsDamaged > 0 && hardpointsLost > 0, 'the battle damaged and destroyed hardpoints');
+assert(shotsCompared > 100, 'shots were fired');
 assert(abilitiesBusy > 0, 'an ability was running or cooling down while the worlds were compared');
 console.log(
   `space mirror parity ok (${hardpointsCompared} hardpoint checks, ${hardpointsDamaged} damaged, ${hardpointsLost} lost, ${turretsTurned} turned turrets; ${abilitiesCompared} ability checks, ${abilitiesBusy} running or cooling down)`

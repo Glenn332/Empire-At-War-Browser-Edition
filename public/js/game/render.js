@@ -2210,7 +2210,9 @@ export class Renderer {
     const laser = (p, inv) => {
       if (effects?.shot(p, inv)) return;
       const L = LaserBatch.lookOf(effects ? effects.lookOf(p) : p.def);
-      (L.kite ? kites : pills).add(p.x, p.y, p.z, p.vx * inv, p.vy * inv, p.vz * inv, p.length, p.width, L);
+      const drawn = p.fxs === null && !p.def._shotModel ? atItsGun(p) : p;
+      if (drawn !== p) p.fxs = NO_FX;
+      (L.kite ? kites : pills).add(drawn.x, drawn.y, drawn.z, p.vx * inv, p.vy * inv, p.vz * inv, p.length, p.width, L);
     };
     const lit = world && extraFxOn() ? (this.boltFeed ||= new BoltFeed()) : null,
       hulls = (this.hullList ||= []),
@@ -2256,7 +2258,10 @@ export class Renderer {
       const stamp = ++this.shotStamp;
       for (const p of world.projectiles) {
         p.fxSeen = stamp;
-        if (p.hidden) continue;
+        if (p.hidden) {
+          p.seenLate = true;
+          continue;
+        }
         const P = p.def;
         if (lit && hulls.length && _frustum.containsPoint(_boltAt.set(p.x, p.y, p.z))) {
           const reach = (p.missile ? SPACE_BOLT.missile : SPACE_BOLT.radius) * zk;
@@ -2296,6 +2301,7 @@ export class Renderer {
         if (!(P._cr ??= P.num('Projectile_Custom_Render', 0)) && !(P._sm ??= P.str('Space_Model_Name'))) continue;
         const inv = p.speed > 0 ? 1 / p.speed : 0;
         const look = this.shotModels.lookOf(p.def);
+        if (!look && P._shotModel) p.seenLate = true; // (its model is still loading)
         effects?.gunFlash(p, inv, sp, lit);
         if (look && effects?.isThin(p, look)) {
           p.fxs = NO_FX;
@@ -2304,12 +2310,13 @@ export class Renderer {
         }
         const hidden = !!effects && p.missile && effects.missile(p, sp, look);
         if (look) {
+          const drawn = p.fxs === null ? atItsGun(p) : p;
           if (p.fxs === null) {
             startShotIdle(p, p.def, look);
             p.fxs = look.proxies.length ? this.startShotFx(p, look) : NO_FX;
           }
           const parts = this.shotModels.partsAt(look, p);
-          if (parts.length && !hidden) this.shotModels.add(parts, p.def._shotModel.scale, p.x, p.y, p.z, p.vx * inv, p.vy * inv, p.vz * inv);
+          if (parts.length && !hidden) this.shotModels.add(parts, p.def._shotModel.scale, drawn.x, drawn.y, drawn.z, p.vx * inv, p.vy * inv, p.vz * inv);
         } else if (p.missile && p.def.num('Projectile_Custom_Render', 0) > 0) {
           laser(p, inv);
         } else if (p.missile) {

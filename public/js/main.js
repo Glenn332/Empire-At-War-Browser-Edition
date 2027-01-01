@@ -42,6 +42,7 @@ import { loadALA, animName } from './ala.js';
 import { loadIcons, iconUrl } from './icons.js';
 import { Audio } from './audio.js';
 import { Renderer, loadBlobMaterials } from './game/render.js';
+import { gunOf } from './game/shotmodels.js';
 import { loadTacticalCamera, loadTacticalCameraData } from './game/tacticalcameradata.js';
 import { World, Player, Team, modelsForType, buildListFor, isUpgradeType, resetEntityIds, isBuildPadType, isSquadronType, placeMapShip } from './game/sim.js';
 import { UnitPoses } from './game/unitposes.js';
@@ -2607,12 +2608,13 @@ class Game {
     }
     for (const p of w.projectiles) {
       if (p.cx === undefined) {
-        // (a shot told to be seen leaving its gun is drawn from there on, others after their first step)
-        const from = p.shownFrom || p;
+        // (a shot is drawn from its gun on, though it has flown its first step by now)
+        const gun = gunOf(p),
+          from = gun || p;
         p.px = from.x;
         p.py = from.y;
         p.pz = from.z;
-        p.pa = p.shownFrom ? 0 : p.age;
+        p.pa = gun ? 0 : p.age;
       } else {
         p.px = p.cx;
         p.py = p.cy;

@@ -819,6 +819,8 @@ class Hardpoint {
     this.local = { x: 0, y: 0, z: 0 };
     this.fireLocal = [];
     this.turretPivot = null;
+    // how the battle last told a page that only draws it that this turret stands (spacemirror.js)
+    this.toldAim = null;
     // the yaw and pitch a player's craft holds this turret at (craftturrets.js)
     this.heldAim = null;
     this.randomBetweenBones = def.bool('Randomize_Between_Fire_Bones', true);
@@ -1793,6 +1795,8 @@ export class Unit {
       pitch: 0
     };
     this.hasTurretHardpoints = true;
+    // (the battle tells it only when it changes, which can be before the model is here)
+    if (hp.toldAim) Object.assign(hp.turretPivot, hp.toldAim);
   }
 
   // Turret hardpoints turn toward their target, and their barrels lift to it, at Turret_Rotate_Speed and within their

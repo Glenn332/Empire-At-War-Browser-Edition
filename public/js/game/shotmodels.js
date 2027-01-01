@@ -63,14 +63,21 @@ function animationFrame(look, shot) {
   return shot.loopIdle === false ? Math.min(count - 1, frame) : frame % count;
 }
 
-// A shot is first drawn a little way out of its gun, and what its effects give off at the start, such as the flash, stays
-// where it was given off. So they start with the shot at the gun. One that is first seen later on is taken where it is.
+// Where a shot that was fired a moment ago left its gun, or null for one that has been on its way for longer. By the
+// time the picture hears of a shot it has flown its first step, which for a heavy bolt is a good part of a ship.
 const JUST_FIRED = 2.5 / 30;
+export function gunOf(shot, longest = JUST_FIRED) {
+  if (!(shot.age <= longest)) return null;
+  const gun = shot.shownFrom || { x: shot.sx, y: shot.sy, z: shot.sz };
+  return Number.isFinite(gun.x) && Number.isFinite(gun.y) && Number.isFinite(gun.z) ? gun : null;
+}
+
+// The shot as it is first drawn: at its gun, with the flash and whatever else its effects give off at the start. At a
+// low frame rate it can have flown several steps by then. One that was out of sight until now is taken where it is.
+const LATEST_FIRST_LOOK = 0.5;
 export function atItsGun(shot) {
-  if (!(shot.age <= JUST_FIRED)) return shot;
-  const { x, y, z } = shot.shownFrom || { x: shot.sx, y: shot.sy, z: shot.sz };
-  if (![x, y, z].every(Number.isFinite)) return shot;
-  return Object.create(shot, { x: { value: x }, y: { value: y }, z: { value: z } });
+  const gun = shot.seenLate ? null : gunOf(shot, LATEST_FIRST_LOOK);
+  return gun ? Object.create(shot, { x: { value: gun.x }, y: { value: gun.y }, z: { value: gun.z } }) : shot;
 }
 
 export function shotEffectFrame(frame, shot, proxy, look, scale = shot.def._shotModel.scale) {

@@ -158,7 +158,9 @@ for (const name of textures) {
     };
   assert.equal(placed(atItsGun(flying)), 50);
   assert.equal(placed(atItsGun({ ...flying, shownFrom: { x: 10, y: 0, z: 0 } })), 10, 'the gun as it is drawn');
-  assert.equal(placed(atItsGun({ ...flying, age: 0.5 })), 90, 'one first seen on its way');
+  assert.equal(placed(atItsGun({ ...flying, age: 0.4 })), 50, 'at a low frame rate too');
+  assert.equal(placed(atItsGun({ ...flying, age: 0.6 })), 90, 'one first seen on its way');
+  assert.equal(placed(atItsGun({ ...flying, seenLate: true })), 90, 'one that comes out of the fog');
 }
 const bomb = models.byFile.get('W_THERMAL_DETONATOR.ALO');
 const blinking = models.byFile.get('W_SMALLBOMB.ALO').frames;
