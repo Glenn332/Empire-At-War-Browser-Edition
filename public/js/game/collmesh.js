@@ -100,7 +100,7 @@ function meshSet(model, store, keep) {
     }
     if (tri.length > first) ranges.push({ end: tri.length, bone: mesh.bone });
   }
-  const out = tri.length ? build(tri) : null;
+  const out = tri.length ? solidOfTriangles(tri) : null;
   if (out) out.ranges = ranges;
   store.set(model, out);
   return out;
@@ -181,7 +181,7 @@ export function collisionBoxOf(model) {
     ];
     const tri = [];
     for (const [a, b2, c, d] of faces) tri.push([...P[a], ...P[b2], ...P[c]], [...P[a], ...P[c], ...P[d]]);
-    out = build(tri);
+    out = solidOfTriangles(tri);
     out.ranges = [{ end: tri.length, bone: mesh.bone }];
   }
   boxCache.set(model, out);
@@ -220,7 +220,7 @@ function sortByRank(order, lo, hi, rank, keys) {
   for (let i = 0; i < n; i++) order[lo + i] = part[sorted[i] % PLACES];
 }
 
-function build(list) {
+export function solidOfTriangles(list) {
   const n = list.length,
     T = new Float32Array(n * 9),
     order = new Int32Array(n),

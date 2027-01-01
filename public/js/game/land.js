@@ -6471,7 +6471,7 @@ export class LandWorld {
     for (const unit of this.units) {
       if (unit.dead) continue;
       this.meshOf(unit);
-      largest = Math.max(largest, unit.hitRadius, unit.collR || 0);
+      largest = Math.max(largest, unit.hitRadius, unit.collR || 0, (unit.structure && this.shooter?.shapeOf(unit)?.radius) || 0);
     }
     this.hitMax = largest;
   }
@@ -7209,11 +7209,27 @@ export class LandWorld {
         // unit whose collision mesh is already known the reach test below can be asked first, before whose side
         // it is on.
         if (o.dead) continue;
-        if (o.coll !== undefined && o.collModel === (o.inst && o.inst.model)) {
+        if (!(this.shooter && o.structure) && o.coll !== undefined && o.collModel === (o.inst && o.inst.model)) {
           const near = Math.max(o.coll ? o.collR : o.hitRadius, o.collBall || 0) + step;
           if ((o.x - s.x) ** 2 + (o.y - s.y) ** 2 > near * near) continue;
         }
         if (!this.shotMeets(o, s) && !(this.shooter && this.shooter.blocks(o, s))) continue;
+        // in land Battlefront a building or turret is as solid as it is drawn, whichever part of it a shot meets
+        const shape = this.shooter && o.structure ? this.shooter.shapeOf(o) : null;
+        if (shape) {
+          const near = shape.radius + step;
+          if ((o.x - s.x) ** 2 + (o.y - s.y) ** 2 > near * near) continue;
+          if (contact) contact.bone = -1;
+          const at = shape.strike(this.time, x0, y0, z0, s.x, s.y, s.z, contact);
+          if (at >= 0 && at < ht) {
+            ht = at;
+            hit = o;
+            if (contact) hitBone = contact.bone;
+          }
+          // (the computer aims at the middle of a building, which can be a gap between its parts: its shots at a
+          // building also hit the collision mesh)
+          if (at >= 0 || o !== s.target) continue;
+        }
         const C = this.meshOf(o),
           r = C ? o.collR : o.hitRadius,
           h = Math.max(r, o.aimZ * 0.6),
@@ -7257,7 +7273,7 @@ export class LandWorld {
       }
       let rock = false;
       if (this.shooter && !s.ground) {
-        const rt = this.shooter.rockCut(s, x0, y0, z0, s.x, s.y, s.z);
+        const rt = this.shooter.rockCut(s, x0, y0, z0, s.x, s.y, s.z, true);
         if (rt >= 0 && (!hit || rt < ht)) {
           hit = null;
           ht = rt;

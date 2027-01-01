@@ -1716,7 +1716,10 @@ export function dropPrebuilt() {
   prebuilt.clear();
 }
 
-const HEADLESS = new THREE.MeshBasicMaterial();
+const HEADLESS = new THREE.MeshBasicMaterial(),
+  HEADLESS_SEE_THROUGH = new THREE.MeshBasicMaterial({ transparent: true });
+// mesh -> { bones, boneMap }, for the meshes whose corners are moved by bones of their own
+export const skinOfMesh = new WeakMap();
 const seeThrough = shader => shader === 'meshshield.fx' || (shader !== 'planet.fx' && (ADDITIVE.test(shader) || ALPHA.test(shader)));
 
 // The detail level a mesh is made for, from the digit after _LOD in its name (more is finer); null for a mesh without one.
@@ -1799,7 +1802,8 @@ export function buildModel(model, { teamColor = null, showHidden = false, alt = 
       if (SKIP.test(sub.material.shader)) continue;
       const geo = makeGeometry(model, sub.geometry);
       if (headless) {
-        const obj = new PartMesh(geo, HEADLESS);
+        const obj = new PartMesh(geo, seeThrough(sub.material.shader) ? HEADLESS_SEE_THROUGH : HEADLESS);
+        if (skinnedMesh && sub.geometry.boneMap) skinOfMesh.set(obj, { bones: inst.bones, boneMap: sub.geometry.boneMap });
         group.add(obj);
         any = true;
         if (!mesh.hidden && !seeThrough(sub.material.shader)) {
@@ -1813,6 +1817,7 @@ export function buildModel(model, { teamColor = null, showHidden = false, alt = 
       if (obj.material.defines.SKINNED && sub.geometry.boneMap) {
         const skin = { mesh: obj, boneMap: sub.geometry.boneMap, mats: null };
         inst.skins.push(skin);
+        skinOfMesh.set(obj, { bones: inst.bones, boneMap: sub.geometry.boneMap });
         obj.onBeforeRender = () => {
           obj.material.uniforms.boneMatrices.value = skin.mats || IDENTITY_BONES;
           obj.material.uniformsNeedUpdate = true;
