@@ -16,6 +16,7 @@ import {
   bombardTargetWhy
 } from './landbase.js';
 import { CELL } from './terrain.js';
+import { TERRAIN } from './landtables.js';
 import { Radar } from './radar.js';
 import { BeaconView } from './beacons.js';
 import { DoubleClick } from './doubleclick.js';
@@ -27,6 +28,16 @@ const $ = id => document.getElementById(id);
 const up = n => String(n).toUpperCase();
 // orders a click on the minimap carries out when armed from the command bar (the ground's own ARMED_ORDERS)
 const MINIMAP_ORDERS = new Set(['guard', 'attack', 'move', 'attackmove']);
+
+// The colours of the minimap's ground by what it is, the first that fits, as in the original game.
+const RADAR_GROUND = [
+  [TERRAIN.STEEP, 'steep'],
+  [TERRAIN.OBSTACLE, 'obstacle'],
+  [TERRAIN.INFANTRYONLY, 'infantryonly'],
+  [TERRAIN.IMPASSABLE, 'impassable'],
+  [TERRAIN.REBELWALL | TERRAIN.EMPIREWALL, 'wall']
+];
+const radarGroundName = kind => RADAR_GROUND.find(([flags]) => kind & flags)?.[1] || 'clear';
 
 // The battlefield spot under a point of the minimap: the minimap shows the playable area, north up.
 export function minimapPoint(rect, clientX, clientY, lo, hi) {
@@ -743,29 +754,15 @@ export class LandUI {
     const g = cv.getContext('2d'),
       img = g.createImageData(n, n),
       d = img.data;
-    const R = w.tables && w.tables.radar,
-      planet = db.type(this.game.map.planet);
-    const set = (R && (R.sets.get((planet ? planet.str('Terrain') : '').toUpperCase()) || R.sets.get('DEFAULT'))) || {};
-    const of = k =>
-      (k & 256
-        ? set.impassable
-        : k & 2
-          ? set.steep
-          : k & 32
-            ? set.water
-            : k & 128
-              ? set.infantryonly
-              : k & 4
-                ? set.obstacle
-                : k & 24
-                  ? set.wall
-                  : set.clear) || [150, 150, 150];
+    const sets = w.tables?.radar?.sets,
+      colors = sets?.get(this.game.map.terrainType.toUpperCase()) || sets?.get('DEFAULT') || {};
+    const colorAt = cell => colors[w.wet[cell] ? 'water' : radarGroundName(w.kind[cell])] || [150, 150, 150];
     for (let y = 0; y < n; y++)
       for (let x = 0; x < n; x++) {
         const i = (n - 1 - y) * n + x,
           o = (y * n + x) * 4,
           L = t.layers[t.layerIndex[i]];
-        const c = L && L.texture ? of(w.kind[i]) : [0, 0, 0];
+        const c = L && L.texture ? colorAt(i) : [0, 0, 0];
         d[o] = c[0];
         d[o + 1] = c[1];
         d[o + 2] = c[2];

@@ -14,7 +14,7 @@ import { getALA, animName, AnimState } from '../ala.js';
 import { loadTexture, whiteTexture, loadTextureCanvas } from '../dds.js';
 import { fetchText, fetchBinary } from '../vfs.js';
 import { parseXML } from '../xml.js';
-import { gfx, pixelRatio, shadowSize, shadowReach, gammaOn } from '../gfx.js';
+import { gfx, pixelRatio, shadowSize, shadowReach, gammaOn, SHADOW_BIAS } from '../gfx.js';
 import { cinematicOpacity } from './tacticalcameradata.js';
 import { fogOpacity } from './fogfade.js';
 import { dimSky } from './mapskies.js';
@@ -1161,6 +1161,7 @@ export class Renderer {
       lighting.shadowTexel.value = 1 / size;
     }
     lighting.shadowOn.value = 1;
+    lighting.shadowBias.value = SHADOW_BIAS;
     const cam = sh.camera;
     if (this.groundView) this.groundView.shadows.aim(sh, this.camera);
     else this.aimShadows(world, cam);
@@ -1251,12 +1252,12 @@ export class Renderer {
     this.post.setBloom(env.bloom);
     const [sun, f1, f2] = env.lights;
     const n = v => new THREE.Vector3(...v).normalize();
-    lighting.sunDir.value.copy(n(sun.nativeDir || sun.dir));
+    lighting.sunDir.value.copy(n(sun.dir));
     lighting.sunColor.value.setRGB(...sun.color.map(c => c * 2));
     lighting.sunSpecular.value.setRGB(...(sun.specular || [1, 1, 1]).map(c => c * 2 * (sun.intensity ?? 0.5)));
-    lighting.fillDir.value.copy(n(f1.nativeDir || f1.dir));
+    lighting.fillDir.value.copy(n(f1.dir));
     lighting.fillColor.value.setRGB(...f1.color.map(c => c * 2));
-    lighting.fillDir2.value.copy(n(f2.nativeDir || f2.dir));
+    lighting.fillDir2.value.copy(n(f2.dir));
     lighting.fillColor2.value.setRGB(...f2.color.map(c => c * 2));
     lighting.fillWrap.value = 1;
     lighting.ambient.value.setRGB(...env.ambient.map(c => c * 2));

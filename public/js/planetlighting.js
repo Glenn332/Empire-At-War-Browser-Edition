@@ -1,6 +1,6 @@
 export function planetEnvironment(env) {
   const [sun = {}, fill = {}, fill2 = {}] = env.lights || [],
-    direction = light => light.nativeDir || light.dir || [0, 0, 1];
+    direction = light => light.dir || [0, 0, 1];
   return {
     sunDir: direction(sun),
     sunColor: sun.color || [0.5, 0.5, 0.5],

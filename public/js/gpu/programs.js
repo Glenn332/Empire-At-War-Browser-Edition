@@ -13,7 +13,7 @@ struct Pass {
   sunColor: vec3f, fowSide: f32,
   fillDir: vec3f, height: f32,
   fillColor: vec3f, soft: f32,
-  ambient: vec3f, _b: f32,
+  ambient: vec3f, shadowBias: f32,
   fogTint: vec3f, _c: f32,
   fogRange: vec2f, cloudRange: vec2f,
   fillDir2: vec3f, fillWrap: f32,
@@ -91,6 +91,7 @@ const LIGHTING_KEYS = [
   'shadowMatrix',
   'shadowOn',
   'shadowTexel',
+  'shadowBias',
   'shadowTint',
   'fogTint',
   'fogRange',
@@ -316,7 +317,7 @@ fn sunlit(wp: vec3f, n: vec3f) -> f32 {
   if (P.shadowOn < 0.5) { return 1.0; }
   let p = (P.shadowMatrix * vec4f(wp + n * 3.0, 1.0)).xyz;
   if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) { return 1.0; }
-  let d = p.z - 0.0012;
+  let d = p.z - P.shadowBias;
   ${
     on('ALPHA')
       ? 'let s = textureSampleCompareLevel(shadowMap, shadowS, p.xy, d);'
@@ -747,7 +748,7 @@ fn sunlit(wp: vec3f) -> f32 {
   if (P.shadowOn < 0.5) { return 1.0; }
   let p = (P.shadowMatrix * vec4f(wp + vec3f(0.0, 0.0, 1.5), 1.0)).xyz;
   if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) { return 1.0; }
-  let d = p.z - 0.0015; let o = P.shadowTexel * 1.3;
+  let d = p.z - P.shadowBias; let o = P.shadowTexel * 1.3;
   var s = textureSampleCompareLevel(shadowMap, shadowS, p.xy, d);
   s += textureSampleCompareLevel(shadowMap, shadowS, p.xy + vec2f(-o, -o), d) + textureSampleCompareLevel(shadowMap, shadowS, p.xy + vec2f(o, -o), d) + textureSampleCompareLevel(shadowMap, shadowS, p.xy + vec2f(-o, o), d) + textureSampleCompareLevel(shadowMap, shadowS, p.xy + vec2f(o, o), d);
   let e = min(p.xy, 1.0 - p.xy);

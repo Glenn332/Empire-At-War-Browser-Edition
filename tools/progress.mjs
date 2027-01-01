@@ -1269,7 +1269,7 @@ const GROUPS = [
       [
         'Shadows and decals on terrain',
         D,
-        'the baked shadow of each map, a decal layer laid on the slope, and under every unit a soft blob shadow - or, with Shadows ticked in the graphics options, real shadows cast by units, buildings and scenery onto the ground and each other (a depth picture from the sun over the ground in view, every other frame)'
+        'the baked shadow of each map, a decal layer laid on the slope, and under every unit a soft blob shadow - or, with Shadows ticked in the graphics options, real shadows cast by units, buildings and scenery onto the ground and each other (a depth picture from the sun over the ground in view, every other frame). The sun and the two fill lights come from where their angles in the map file say, as in the original game. Map props cast a shadow only when their model has a shadow volume, as in the original game, so grass and bushes cast none, and low things such as crates keep theirs at every Shadow Distance'
       ],
       [
         'Tracks, footprints, scorch marks',
@@ -1359,7 +1359,7 @@ const GROUPS = [
       [
         'Land command bar and build menus',
         D,
-        'the game bar itself: selection slots with health (laid out in ability panels and scrolled as in space, see the space selection slots), build menus of buildings and pads, queue, research column, reinforcement window, hero portraits, ability buttons, sell; attack, attack-move, guard and waypoints; the radar shows the ground as the game does - each kind of ground in the colour RadarMap.xml gives it for that kind of planet, under the fog of war in its colour'
+        'the game bar itself: selection slots with health (laid out in ability panels and scrolled as in space, see the space selection slots), build menus of buildings and pads, queue, research column, reinforcement window, hero portraits, ability buttons, sell; attack, attack-move, guard and waypoints; the radar shows the ground as the game does - each kind of ground in the colour RadarMap.xml gives it for that kind of planet, under the fog of war in its colour. The ground of the minimap has the RadarMap.xml colours of the terrain type of the map, not of its planet, with the kinds of ground in the original order'
       ],
       ['Land maps (.ted terrain chunks)', D],
       [

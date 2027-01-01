@@ -1,3 +1,4 @@
+import { hasShadowVolume } from '../alo.js';
 import { stepScriptedShips } from './shipcontrol.js';
 import { battleEra, spaceLoadout } from './battleera.js';
 import { placeAddedBones } from './addedbones.js';
@@ -511,7 +512,7 @@ const shadowModels = new WeakMap();
 const castsShadow = m => {
   if (!m) return false;
   let v = shadowModels.get(m);
-  if (v === undefined) shadowModels.set(m, (v = !!m.meshes?.some(x => x.subs?.some(s => /shadowvolume/i.test(s.material?.shader || '')))));
+  if (v === undefined) shadowModels.set(m, (v = hasShadowVolume(m)));
   return v;
 };
 // A point given in a unit's own frame (forward, left, up) placed in the world where the drawn model has it: leaned

@@ -1,8 +1,8 @@
 import { diag } from './diag.js';
 import * as THREE from '../vendor/three/build/three.module.js';
-import { forgetOldModels, loadALO } from './alo.js';
+import { forgetOldModels, hasShadowVolume, loadALO } from './alo.js';
 import { loadTexture, whiteTexture, blackTexture, capCopy, capClone } from './dds.js';
-import { gfx } from './gfx.js';
+import { gfx, SHADOW_BIAS } from './gfx.js';
 import { planetVertex, planetFragment } from './planetshader.js';
 import { effectInfo, effectLOD, selectEffectTechnique } from './fxo.js';
 import { fetchBinary } from './vfs.js';
@@ -32,6 +32,7 @@ export const lighting = {
   shadowMatrix: { value: new THREE.Matrix4() },
   shadowOn: { value: 0 },
   shadowTexel: { value: 1 / 2048 },
+  shadowBias: { value: SHADOW_BIAS },
   shadowTint: { value: new THREE.Color(-1, -1, -1) },
   fogTint: { value: new THREE.Color(0.8, 0.8, 0.8) },
   fogRange: { value: new THREE.Vector2(0, 0) },
@@ -299,14 +300,14 @@ float fillTerm(vec3 n, vec3 d) {
 #ifndef UNLIT
 uniform highp sampler2DShadow shadowMap;
 uniform mat4 shadowMatrix;
-uniform float shadowOn, shadowTexel;
+uniform float shadowOn, shadowTexel, shadowBias;
 uniform vec3 shadowTint;
 ${SHOT_LIGHT_GLSL}
 float sunlit(vec3 wp, vec3 n) {
   if (shadowOn < 0.5) return 1.0;
   vec3 p = (shadowMatrix * vec4(wp + n * 3.0, 1.0)).xyz;
   if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) return 1.0;
-  float d = p.z - 0.0012, o = shadowTexel * 1.4;
+  float d = p.z - shadowBias, o = shadowTexel * 1.4;
   float s = texture(shadowMap, vec3(p.xy, d)) * 2.0;
   s += texture(shadowMap, vec3(p.xy + vec2(-o, -o), d));
   s += texture(shadowMap, vec3(p.xy + vec2(o, -o), d));
@@ -1123,6 +1124,7 @@ function applyModEffect(m, compiled, params, format, teamColor, planet = false) 
     shadowMatrix: lighting.shadowMatrix,
     shadowOn: lighting.shadowOn,
     shadowTexel: lighting.shadowTexel,
+    shadowBias: lighting.shadowBias,
     shadowTint: lighting.shadowTint,
     ...(ours.boneMatrices ? { boneMatrices: ours.boneMatrices } : {}),
     ...(ours.boneTex ? { boneTex: ours.boneTex } : {}),
@@ -1765,7 +1767,7 @@ export function buildModel(model, { teamColor = null, showHidden = false, alt = 
 
   const drawnLevel = highestDetailLevel(model.meshes);
   const tmpBox = new THREE.Box3();
-  const selfShadow = model.meshes.some(mesh => mesh.subs.some(sub => /shadowvolume/i.test(sub.material?.shader || '')));
+  const selfShadow = hasShadowVolume(model);
   const hasAlt = new Set(
     alt
       ? model.meshes

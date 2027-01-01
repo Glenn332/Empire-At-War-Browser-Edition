@@ -210,8 +210,9 @@ function utf16(r, start, size) {
   return s;
 }
 
-function lightDir(zAngle, tilt) {
-  return [Math.cos(tilt) * Math.cos(zAngle), Math.cos(tilt) * Math.sin(zAngle), Math.sin(tilt)];
+// The way to a light of a map, from its two angles, as in the original game.
+export function lightDir(zAngle, tilt) {
+  return [Math.cos(tilt) * Math.sin(zAngle), -Math.cos(tilt) * Math.cos(zAngle), Math.sin(tilt)];
 }
 
 function parseEnvironment(r, c) {
@@ -246,8 +247,7 @@ function parseEnvironment(r, c) {
       color: color.map(x => x * intensity),
       dir: lightDir(yaw, pitch),
       intensity,
-      specular: i === 0 ? v3(3) || [1, 1, 1] : [1, 1, 1],
-      nativeDir: [Math.sin(yaw) * Math.cos(pitch), -Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch)]
+      specular: i === 0 ? v3(3) || [1, 1, 1] : [1, 1, 1]
     });
   }
   for (const s of strings) if (db.type(s)?.has('Space_Model_Name')) env.skydomes.push(db.type(s));

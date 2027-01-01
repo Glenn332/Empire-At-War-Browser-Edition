@@ -1213,7 +1213,7 @@ uniform vec2 fogRange;
 ${DEPTHS_GLSL}
 uniform highp sampler2DShadow shadowMap;
 uniform mat4 shadowMatrix;
-uniform float shadowOn, shadowTexel;
+uniform float shadowOn, shadowTexel, shadowBias;
 uniform vec3 shadowTint;
 uniform vec3 sunDir, sunColor, ambient;
 uniform vec4 boltAt[16], boltTint[16];
@@ -1227,7 +1227,7 @@ float sunlit(vec3 wp, vec3 n) {
   if (shadowOn < 0.5) return 1.0;
   vec3 p = (shadowMatrix * vec4(wp + n * 3.0, 1.0)).xyz;
   if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) return 1.0;
-  float d = p.z - 0.0012, o = shadowTexel * 1.4;
+  float d = p.z - shadowBias, o = shadowTexel * 1.4;
   float s = texture(shadowMap, vec3(p.xy, d)) * 2.0;
   s += texture(shadowMap, vec3(p.xy + vec2(-o, -o), d));
   s += texture(shadowMap, vec3(p.xy + vec2(o, -o), d));
@@ -1511,7 +1511,7 @@ fn sunlit(wp: vec3f, n: vec3f) -> f32 {
   if (P.shadowOn < 0.5) { return 1.0; }
   let p = (P.shadowMatrix * vec4f(wp + n * 3.0, 1.0)).xyz;
   if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) { return 1.0; }
-  let d = p.z - 0.0012; let o = P.shadowTexel * 1.4;
+  let d = p.z - P.shadowBias; let o = P.shadowTexel * 1.4;
   var s = textureSampleCompareLevel(shadowMap, shadowS, p.xy, d) * 2.0;
   s += textureSampleCompareLevel(shadowMap, shadowS, p.xy + vec2f(-o, -o), d);
   s += textureSampleCompareLevel(shadowMap, shadowS, p.xy + vec2f(o, -o), d);

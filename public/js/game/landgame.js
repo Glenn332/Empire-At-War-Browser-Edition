@@ -16,7 +16,7 @@ import { BattleEditor, editsBattle } from './battleeditor.js';
 import { applyMapAI, loadMap, startEnvironment } from '../ted.js';
 import { loadModel, lighting, throughCloud, setPlanetEnvironment, setWind, depthMaterial, programSources, planetClock } from '../model.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
-import { loadALO } from '../alo.js';
+import { hasShadowVolume, loadALO } from '../alo.js';
 import { iconUrl, iconCanvasRect, iconAtlas, atlasIcon } from '../icons.js';
 import { renderSkyAtlas, clearSkyAtlas } from '../skyreflect.js';
 import { refreshModEffects } from '../d3d9/material.js';
@@ -93,7 +93,7 @@ import { TacticalStoryHost } from './tacticalstory.js';
 import { stepTacticalSpeech, releaseTacticalSpeech } from './tacticalspeech.js';
 import { fetchText } from '../vfs.js';
 import { gfx, pixelRatio, shadowSize, shadowReach, gammaOn, frameCap, menuFrameCap, FrameGate } from '../gfx.js';
-import { fitShadowToView } from './shadowfit.js';
+import { fitShadowToView, shadowBiasFor } from './shadowfit.js';
 import { tickGarrisons, adoptGarrisons, applyMapGarrison } from './landgarrison.js';
 import { PostFX } from './post.js';
 import { photoMode } from './photoslot.js';
@@ -1763,7 +1763,7 @@ export class LandGame {
         placeRotation(grp, o.rot);
         grp.scale.setScalar(o.type.num('Scale_Factor', 1) * (o.scale || 1));
         this.scene.add(grp);
-        grp.userData.casts = true;
+        this.castPropShadow(grp, inst);
         {
           const ghost = inst.meshByName.get('STEALTH');
           if (ghost) ghost.visible = false;
@@ -1793,6 +1793,12 @@ export class LandGame {
       }
     }
     return entry;
+  }
+
+  // Grass, bushes and the like have no shadow volume: they cast no shadow, drawn by themselves or in a batch.
+  castPropShadow(group, { model }) {
+    group.userData.casts = hasShadowVolume(model);
+    if (!group.userData.casts) group.traverse(({ geometry }) => geometry && (geometry.userData.castsNothing = true));
   }
 
   // The script object of a map prop. A prop with a hint gets one as the map is placed; any other gets one when a
@@ -5101,7 +5107,9 @@ export class LandGame {
       cam.updateProjectionMatrix();
       cam.updateMatrixWorld();
       if (!box) fitShadowToView(this.camera, cam, cx, cy, z0, half);
+      lighting.shadowBias.value = shadowBiasFor(cam, S.size);
       this.batches?.bothSides(true);
+      this.batches?.onlyCasters(true);
       const hidden = [],
         L = cam.layers,
         swapped = (this.depthSwaps ||= []);
@@ -5172,6 +5180,7 @@ export class LandGame {
       } finally {
         this.shooter?.shadowPass(false);
         this.batches?.bothSides(false);
+        this.batches?.onlyCasters(false);
         for (let i = 0; i < swapped.length; i += 2) swapped[i].material = swapped[i + 1];
         swapped.length = 0;
       }

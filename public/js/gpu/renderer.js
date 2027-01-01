@@ -1283,6 +1283,7 @@ export class GPURenderer {
     v3(64, L.fillColor.value);
     f[o + 67] = this.softNow ? 1 : 0;
     v3(68, L.ambient.value);
+    f[o + 71] = L.shadowBias.value;
     v3(72, L.fogTint.value);
     f[o + 76] = L.fogRange.value.x;
     f[o + 77] = L.fogRange.value.y;
