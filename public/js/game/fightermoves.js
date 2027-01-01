@@ -1,8 +1,11 @@
 // Collects the fighters that asked to move this step, packs them and the obstacles they steer around, moves
 // them all (on the job threads when the battle has them) and writes the results back. The packing and the
 // kernel are the same with and without job threads, so a battle plays out the same either way.
+import { craftLimits } from './craftlimits.js';
 import { F, O, MoveScene, moveFighter, flyRow } from './fighterflight.js';
 import { MOVE_CAP, MOVE_HEAD, readMoveHead, sharedMoveScene } from './scanjobs.js';
+
+const limits = { minX: 0, minY: 0, maxX: 0, maxY: 0 };
 
 const grown = (array, Type, size) => (array && array.length >= size ? array : new Type(Math.max(size, array ? array.length * 2 : 1024)));
 
@@ -40,10 +43,7 @@ export class FighterMoves {
     this.fighters.pop();
     this.packFighters(store, [unit]);
     const scene = new MoveScene(store.fighters, store.obstacles, store.keys, store.starts, store.items, () => null);
-    scene.minX = w.min.x;
-    scene.minY = w.min.y;
-    scene.maxX = w.max.x;
-    scene.maxY = w.max.y;
+    craftLimits(w, scene);
     scene.dt = dt;
     flyRow(scene, 0, x, y, z, want);
     this.unpack(store, [unit]);
@@ -74,11 +74,7 @@ export class FighterMoves {
     if (!this.packObstacles(store, fits)) return this.runLocal(list, dt);
     this.packFighters(store, list);
     const h = store.head;
-    h[MOVE_HEAD.MIN_X] = w.min.x;
-    h[MOVE_HEAD.MIN_Y] = w.min.y;
-    h[MOVE_HEAD.MAX_X] = w.max.x;
-    h[MOVE_HEAD.MAX_Y] = w.max.y;
-    h[MOVE_HEAD.DT] = dt;
+    this.packLimits(h, dt);
     const meshes = ahead ? ahead.meshList : [];
     const scene = fits ? sharedMoveScene(store, meshes) : new MoveScene(store.fighters, store.obstacles, store.keys, store.starts, store.items, ref => meshes[ref] || null);
     if (fits) ahead.runMoves(count, scene);
@@ -90,6 +86,15 @@ export class FighterMoves {
     return list;
   }
 
+  packLimits(head, dt) {
+    const { minX, minY, maxX, maxY } = craftLimits(this.world, limits);
+    head[MOVE_HEAD.MIN_X] = minX;
+    head[MOVE_HEAD.MIN_Y] = minY;
+    head[MOVE_HEAD.MAX_X] = maxX;
+    head[MOVE_HEAD.MAX_Y] = maxY;
+    head[MOVE_HEAD.DT] = dt;
+  }
+
   runLocal(list, dt) {
     const store = this.localStore(list.length);
     this.packObstacles(store, false);
@@ -97,11 +102,7 @@ export class FighterMoves {
     const w = this.world,
       h = store.head,
       meshes = w.ahead ? w.ahead.meshList : [];
-    h[MOVE_HEAD.MIN_X] = w.min.x;
-    h[MOVE_HEAD.MIN_Y] = w.min.y;
-    h[MOVE_HEAD.MAX_X] = w.max.x;
-    h[MOVE_HEAD.MAX_Y] = w.max.y;
-    h[MOVE_HEAD.DT] = dt;
+    this.packLimits(h, dt);
     const scene = new MoveScene(store.fighters, store.obstacles, store.keys, store.starts, store.items, ref => meshes[ref] || null);
     readMoveHead(scene, store);
     for (let i = 0; i < list.length; i++) moveFighter(scene, i);

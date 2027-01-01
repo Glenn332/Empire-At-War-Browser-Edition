@@ -34,6 +34,7 @@ import { releaseFrom } from './releaseshot.js';
 import { modesWith } from './gamemodes.js';
 import { battlefrontResolveAllowed, refusalText } from './battlefrontresolve.js';
 import { GunHeat } from './gunheat.js';
+import { craftLimits, isNearLimits } from './craftlimits.js';
 import { fly, takeRearms, WEAPONS } from './craftorders.js';
 import { recordRow } from './pilotrecords.js';
 import { AlternateFire, isIonGun } from './alternatefire.js';
@@ -4218,10 +4219,11 @@ export class SpaceShooter extends ShooterBattle {
     const onGround = w.ground && this.meetsGround(u, nx, ny, nz, top);
     if (u.dead || !this.me) return;
     if (onGround) ({ x: nx, y: ny, z: nz } = onGround);
-    u.x = clamp(nx, w.min.x, w.max.x);
-    u.y = clamp(ny, w.min.y, w.max.y);
+    const limits = craftLimits(w);
+    u.x = clamp(nx, limits.minX, limits.maxX);
+    u.y = clamp(ny, limits.minY, limits.maxY);
     u.z = clamp(nz, w.ground ? -Infinity : -highest, highest);
-    const isNearEdge = u.x - w.min.x < EDGE || w.max.x - u.x < EDGE || u.y - w.min.y < EDGE || w.max.y - u.y < EDGE || (w.ground ? u.z : Math.abs(u.z)) > highest - 200;
+    const isNearEdge = isNearLimits(u, limits, EDGE) || (w.ground ? u.z : Math.abs(u.z)) > highest - 200;
     if (!isNearEdge) this.insideCraft = u;
     this.warnings.edge = isNearEdge && !this.isComingIn(u);
     this.toEuler(u, this.q);
@@ -4378,6 +4380,12 @@ export class SpaceShooter extends ShooterBattle {
       this.lockT = Math.max(0, this.lockT - dt / LOCK.keep);
       if (this.lockT < LOCK.time * 0.7) this.locked = false;
     }
+  }
+
+  // Something broke the lock: it has to be built up again.
+  breakLock() {
+    this.lockT = 0;
+    this.locked = false;
   }
 
   aimDistance(g) {
@@ -4673,8 +4681,9 @@ export class SpaceShooter extends ShooterBattle {
     u.z = clamp(u.z + _f.z * this.sv * dt, lo, hi);
     u.speed = Math.abs(this.sv);
     u.going = u.speed > 1;
-    const nx = clamp(u.x + _f.x * this.sv * dt, w.min.x, w.max.x),
-      ny = clamp(u.y + _f.y * this.sv * dt, w.min.y, w.max.y);
+    const limits = craftLimits(w),
+      nx = clamp(u.x + _f.x * this.sv * dt, limits.minX, limits.maxX),
+      ny = clamp(u.y + _f.y * this.sv * dt, limits.minY, limits.maxY);
     const block = this.blocked(u, nx, ny);
     if (block) {
       this.sv *= 0.2;
@@ -4692,7 +4701,7 @@ export class SpaceShooter extends ShooterBattle {
       for (const [hp, owed] of this.volleyOwed) if (hp.alive) hp.cooldown += owed;
       this.volleyOwed.length = 0;
     }
-    this.warnings.edge = u.x - w.min.x < EDGE || w.max.x - u.x < EDGE || u.y - w.min.y < EDGE || w.max.y - u.y < EDGE;
+    this.warnings.edge = isNearLimits(u, limits, EDGE);
     const T = this.target;
     if (T && !T.dead) {
       u.target = T;

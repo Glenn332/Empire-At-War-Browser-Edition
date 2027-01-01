@@ -85,6 +85,7 @@ export function underWeather(environment, { sun, sky, haze }) {
     ...environment,
     hazeShare: haze,
     ...(environment.lights && {
+      clearLights: environment.lights,
       lights: environment.lights.map((light, index) => (index ? soft(light, environment.lights[0]) : dimmed(light, sun)))
     }),
     ...(sky && { cover: sky.map(value => value * day), fog: { ...environment.fog, color: sky.map(value => value * day) } })

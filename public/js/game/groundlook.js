@@ -82,7 +82,7 @@ export function readGroundLook(node) {
   look.waterWeather = readWaterWeather(node.child('Water_Weather'));
   const craftLight = node.child('Craft_Light');
   if (craftLight)
-    look.craftLight = { shade: Math.min(1, number(craftLight, 'Shade', 1)), least: Math.min(1, number(craftLight, 'Least', 0.3)) };
+    look.craftLight = { shade: Math.min(1, number(craftLight, 'Shade', 0.5)), least: Math.min(1, number(craftLight, 'Least', 0.3)) };
   const shield = node.child('Shield');
   if (shield) {
     look.shieldUnit = file(shield, 'Unit');

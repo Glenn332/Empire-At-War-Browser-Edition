@@ -198,6 +198,7 @@ export class ShooterBattle extends CraftCommander {
     this.seating.step();
     this.records.step(seconds);
     this.gatesStep(seconds);
+    this.controlRules.courses.step(craft => this.game.scripts?.modes?.courseFlown(craft));
   }
 
   gatesStep(seconds) {

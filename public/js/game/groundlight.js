@@ -25,6 +25,27 @@ export function daylightAround(environment, dimmest) {
   return environment.ambient.map((value, i) => Math.max(value, dimmest * (0.4 + (0.2 * value) / own + (0.4 * sky[i]) / palest)));
 }
 
+// Full sun makes no hull lighter than this lets it (hullLight in model.js), so clouds that take some of it would not show.
+const PLAIN_TO = 0.7,
+  hullLight = light => (light > PLAIN_TO ? PLAIN_TO + 0.35 * (1 - Math.exp((PLAIN_TO - light) * 2)) : light),
+  lightFor = hull => (hull > PLAIN_TO ? PLAIN_TO - Math.log(1 - (hull - PLAIN_TO) / 0.35) / 2 : hull);
+
+// The share of its light a craft in the open gets, so that the clouds of a weather take as much from its hull as from the
+// ground (battleweather.js).
+export function cloudedShare(environment, look) {
+  if (!environment?.clearLights) return 1;
+  const onGround = ([sun, ...others]) =>
+      Math.max(
+        ...daylightAround(environment, look.dimmest).map(
+          (value, i) =>
+            value + sun.color[i] * look.sun * Math.max(0, wayOf(sun).z) + others.reduce((sum, { color }) => sum + color[i] * 0.8, 0)
+        )
+      ),
+    now = Math.max(0.01, onGround(environment.lights)),
+    clear = Math.max(now, onGround(environment.clearLights));
+  return Math.min(1, lightFor((hullLight(clear) * now) / clear) / now);
+}
+
 export function setGroundLight(environment, look) {
   lighting.fogTint.value.setRGB(...hazeColor(environment));
   lighting.fogRange.value.set(...(environment?.haze || look.haze).map(far => far * (environment?.hazeShare ?? 1)));

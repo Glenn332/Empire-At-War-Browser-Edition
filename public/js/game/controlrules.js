@@ -7,6 +7,9 @@ import { db } from '../gamedata.js';
 import { CraftNumbers, ownNumbersOf } from './craftnumbers.js';
 import { CraftOrders, keepRearm } from './craftorders.js';
 import { putCraft } from './craftplace.js';
+import { sourceOf } from './battleevents.js';
+import { MOST_COURSE_POINTS, PilotCourses } from './pilotcourse.js';
+import { PilotRefuge } from './pilotrefuge.js';
 
 // Every rule as [what holds when no script sets it, least, most]. Times are seconds, shares are of 1.
 export const RULES = {
@@ -100,6 +103,8 @@ export const RULES = {
   Countermeasure_Delay: [16, 0, 600],
   Volley_Delay: [22, 2, 600],
   Leave_Area_Time: [10, 1, 600],
+  // how far past the edge of the battle craft can fly (craftlimits.js)
+  Past_Edge: [0, 0, 20000],
   // how far above and below the middle of the battle pilots can fly
   Flight_Height: [3200, 500, 20000],
   // seconds without damage after a bought craft arrives, or until it fires
@@ -203,6 +208,10 @@ export class ControlRules {
     this.craft = new CraftNumbers();
     // what single craft may and may not do
     this.orders = new CraftOrders(() => this.version++);
+    // where computer pilots hide, and what they keep out of; only where the battle runs
+    this.refuge = new PilotRefuge();
+    // the courses they fly; the same
+    this.courses = new PilotCourses();
     // craft that are nobody on the scoreboard
     this.unlisted = new WeakSet();
     // what the computer pilots of a player are called on the scoreboard (scoretally.js); only where the battle runs
@@ -371,6 +380,31 @@ function craftOf({ land }, value, call) {
 function unitsOf(scripts, value, call) {
   const list = value && typeof value === 'object' && !value.__entity ? Object.values(value) : [value];
   return list.map(unit => craftOf(scripts, unit, call));
+}
+
+// Whom a call for computer pilots is about: "All", the player of a side, or craft and squadrons.
+const pilotsOf = (scripts, value, call) =>
+  value === 'All' ? value : value?.__player ? { player: value.__player } : new Set(unitsOf(scripts, value, call));
+
+const secondsFrom = ({ world }, name, seconds) =>
+  seconds === undefined || seconds === null ? Infinity : world.time + Math.max(0, numberFor(name, seconds));
+
+function courseFrom(scripts, points, { Laps = 1, Radius = 150, Speed = 1, Fight = false }) {
+  const list = Object.values(points),
+    speedOf = value => within(numberFor('Speed', value), 0.2, 1.5),
+    roomOf = value => within(numberFor('Radius', value), 10, 5000);
+  if (list.length < 2 || list.length > MOST_COURSE_POINTS) throw new Error(`Control.Set_Course needs 2 to ${MOST_COURSE_POINTS} points`);
+  return {
+    laps: Math.max(0, Math.round(numberFor('Laps', Laps))),
+    speed: speedOf(Speed),
+    fights: Fight === true,
+    told: new WeakSet(),
+    points: list.map(point => {
+      const place = scripts.at(point?.Position ?? point);
+      if (!place) throw new Error('Control.Set_Course needs positions');
+      return { x: place.x, y: place.y, z: place.z || 0, room: roomOf(point.Radius ?? Radius), speed: speedOf(point.Speed ?? 1) };
+    })
+  };
 }
 
 const leadIdOf = entity => (entity.isSquad ? entity.fighters[0]?.id : entity.id);
@@ -545,6 +579,43 @@ export function controlObject(scripts) {
               stay: Stay_Within > 0 ? within(Stay_Within, 200, 20000) : 0
             }
       );
+    },
+    // computer pilots get behind something, seen from a unit, a position, "Sun" or { Facing, Height }; false: out again
+    Take_Cover: (pilots, from, seconds) => {
+      const { refuge } = rules();
+      if (pilots === false) return refuge.endCover();
+      refuge.takeCover(
+        pilotsOf(scripts, pilots, 'Control.Take_Cover'),
+        sourceOf(scripts, from, 'Control.Take_Cover'),
+        secondsFrom(scripts, 'Seconds', seconds)
+      );
+    },
+    // a region they keep out of, round a position or a unit it goes along with; without a place it is open again
+    Avoid: (name, where, radius, options) => {
+      const { refuge } = rules(),
+        { Pilots = 'All', Seconds } = options || {};
+      if (where === undefined || where === null || where === false) return refuge.avoid(String(name), null);
+      const place = scripts.of(where) || scripts.at(where);
+      if (!place) throw new Error('Control.Avoid needs a unit or a position');
+      refuge.avoid(String(name), {
+        who: pilotsOf(scripts, Pilots, 'Control.Avoid'),
+        place: place.isSquad ? place.fighters[0] : place,
+        radius: within(numberFor('Radius', radius), 50, 100000),
+        until: secondsFrom(scripts, 'Seconds', Seconds)
+      });
+    },
+    // computer pilots fly past these points in turn; points: positions, or { Position, Radius, Speed }; false: they are free again
+    Set_Course: (pilots, points, options) => {
+      const craft = unitsOf(scripts, pilots, 'Control.Set_Course').flatMap(entity => (entity.isSquad ? entity.fighters : [entity])),
+        { courses } = rules();
+      if (!craft.every(({ isFighter }) => isFighter)) throw new Error('Control.Set_Course is for fighters and bombers');
+      if (points === false || points === undefined || points === null) return courses.set(craft, null);
+      courses.set(craft, courseFrom(scripts, points, options || {}));
+    },
+    // { Point, Lap, Distance }: the point a craft comes to next, or nil without a course
+    Get_Course: unit => {
+      const entity = craftOf(scripts, unit, 'Control.Get_Course');
+      return rules().courses.stateOf(entity.isSquad ? entity.fighters[0] : entity);
     },
     // how many of the people in the game are not in the battle yet, because their pages are still loading
     Get_Loading_Players: () => loadingPlayers(scripts.game),

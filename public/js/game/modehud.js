@@ -3,6 +3,8 @@
 // page moves the battlefield marks with the camera.
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { unitById } from './battleids.js';
+import { BattleScene } from './battlescene.js';
+import { SCENE_KINDS } from './scenedata.js';
 import { valueName } from './scriptdisplay.js';
 import { ownLine } from '../ownlabels.js';
 
@@ -28,6 +30,7 @@ class ModeDisplay {
     // what a HUD of the mod reads (flighthud.js, groundhud.js): values by name, and the marks on the battlefield
     this.values = new Map();
     this.markers = [];
+    this.scene = null; // what scripts change in the picture itself
     this.root = document.createElement('div');
     this.root.className = 'mode-hud';
     document.getElementById('hud').appendChild(this.root);
@@ -45,8 +48,12 @@ class ModeDisplay {
     this.markers = [];
     const wanted = new Set(),
       viewer = viewerOf(this.game);
+    const parts = elements.filter(({ kind, player }) => SCENE_KINDS.includes(kind) && (player === undefined || player === viewer));
+    if (parts.length) this.scene ||= new BattleScene(this.game);
+    this.scene?.show(parts);
     for (const element of elements) {
       if (element.player !== undefined && element.player !== viewer) continue;
+      if (SCENE_KINDS.includes(element.kind)) continue;
       if (element.kind === 'value') this.values.set(valueName(element.id), element.value ?? element.text);
       if (element.kind === 'value') continue;
       if (element.kind === 'marker') this.markers.push(element);
@@ -132,6 +139,7 @@ class ModeDisplay {
   }
 
   frame() {
+    this.scene?.frame();
     this.makeRoom();
     const camera = this.game.camera || this.game.renderer?.camera;
     if (!camera) return;
@@ -148,6 +156,7 @@ class ModeDisplay {
   }
 
   dispose() {
+    this.scene?.dispose();
     this.sizes.disconnect();
     this.root.remove();
     this.shown.clear();

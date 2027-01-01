@@ -1,6 +1,7 @@
 // Computer pilots that look where they are going over land (Foresight of their level, pilotlevels.js). Such a pilot flies the
 // next seconds in its head, as its craft really turns and climbs. If the way it wants is clear it flies on. If not, it takes
 // the smallest detour that is: round, between, under or over what stands there.
+import { craftLimits } from './craftlimits.js';
 import { F, MoveScene, flyRow } from './fighterflight.js';
 import { FighterMoves } from './fightermoves.js';
 import { clamp } from './groundshape.js';
@@ -120,10 +121,9 @@ export class GroundForesight {
 
   // From here on it is this craft that flies.
   packs(craft, way) {
-    const { min, max } = this.world,
-      { scene } = this;
+    const { scene } = this;
     this.moves.packOne(craft, way, this.start);
-    Object.assign(scene, { minX: min.x, minY: min.y, maxX: max.x, maxY: max.y });
+    craftLimits(this.world, scene);
     this.hull = (craft.hitRadius || 0) * HULL.times + HULL.more;
   }
 

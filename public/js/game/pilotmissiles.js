@@ -39,6 +39,11 @@ export class PilotMissiles {
     return false;
   }
 
+  // Its lock was broken: it takes as long to lock on again as a person.
+  lostLock(craft, seconds) {
+    this.readyAt.set(craft, Math.max(this.readyAt.get(craft) ?? 0, this.pilots.world.time + seconds));
+  }
+
   // Whether enough missiles are after a craft already.
   isChased(craft, target, level) {
     const person = this.pilots.isPerson(target),

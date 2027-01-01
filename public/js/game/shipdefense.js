@@ -2,7 +2,7 @@
 // bomber strikes that do a set share of the work whatever they fly. A mode's script asks for it with
 // Fleet.Set_Defense, Fleet.Set_Strike and Fleet.Strengthen_Hardpoint; without that every hit is as always.
 import { asNumber } from './scriptdisplay.js';
-import { closeShip, openHardpoints } from './closedtargets.js';
+import { closeShip, openHardpoints, unprotectPart } from './closedtargets.js';
 
 const MISSILE = /MISSILE|TORP|ROCKET|BOMB/i;
 const MOST_TIMES = 100;
@@ -23,6 +23,16 @@ const usualDefense = () => ({
 });
 
 const hardpointsOf = (ship, numbers) => listOf(numbers).map(number => ship.hardpoints[Math.trunc(number) - 1]).filter(Boolean);
+
+// open: a list of numbers, or of { Number, Health }; false protects them all again
+function unprotect(ship, open) {
+  const given = new Map(listOf(open).map(one => [Math.trunc(asNumber(one?.Number ?? one)) - 1, one?.Health]));
+  ship.hardpoints.forEach((part, index) => {
+    const health = given.get(index);
+    unprotectPart(part, given.has(index));
+    if (health !== undefined && part.alive) part.health = part.maxHealth = Math.max(1, asNumber(health));
+  });
+}
 
 function setGuns(ship, given) {
   if (given.Damage_To_Craft === undefined && given.Damage_To_Ships === undefined && given.Craft_Range === undefined) return;
@@ -50,6 +60,7 @@ export function setDefense(ship, given) {
   if (given.Own_Hull !== undefined) ship.hpDies = given.Own_Hull !== true;
   if (given.Strike_Share !== undefined) defense.strikeShare = portion(given.Strike_Share, 0);
   if (given.Person_Hit !== undefined) defense.personHit = between(asNumber(given.Person_Hit), 0, 1);
+  if (given.Open_Hardpoints !== undefined) unprotect(ship, given.Open_Hardpoints);
   if (given.Strike_Hardpoints !== undefined) defense.goals = hardpointsOf(ship, given.Strike_Hardpoints).filter(part => part.destroyable);
   if (given.Targetable !== undefined) closeShip(ship, given.Targetable === false);
   if (given.Targets !== undefined) openHardpoints(ship, given.Targets === true ? null : hardpointsOf(ship, given.Targets));

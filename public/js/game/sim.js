@@ -3657,7 +3657,12 @@ export class World {
       if (target.isActive('DEFEND')) useAbility(this, target, 'DEFEND', false);
     } else if (shields && target.maxShield > 0 && target.shieldDownTimer > 0) {
       const inc = Math.trunc(LOGIC_FPS * db.constants.num('Depleted_Shield_Damage_Increment', 0.25)) / LOGIC_FPS;
-      if (inc > 0) target.shieldDownTimer = Math.min(db.constants.num('Depleted_Shield_Disable_Time', 5), target.shieldDownTimer + inc);
+      // (a script can keep a shield down for longer than that)
+      if (inc > 0)
+        target.shieldDownTimer = Math.max(
+          target.shieldDownTimer,
+          Math.min(db.constants.num('Depleted_Shield_Disable_Time', 5), target.shieldDownTimer + inc)
+        );
     } else if (shields && target.shield > 0 && target.maxShield > 0) {
       const k = db.damageMod(damageType, target.shieldArmor),
         d = amount * k,

@@ -2,6 +2,7 @@
 // round what stands in their way, follow an enemy down and hide from one behind them. With "bench" it also times them.
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
+import { isExposed } from '../public/js/game/battleevents.js';
 import { CombatPilots } from '../public/js/game/combatpilots.js';
 import { ControlRules } from '../public/js/game/controlrules.js';
 import { Crews } from '../public/js/game/crews.js';
@@ -132,6 +133,30 @@ function step(scene, goal) {
     scene.hits++;
     scene.crashed?.add(unit);
   });
+}
+
+// ---- a course of the mode's script through streets whose corners stand in its line ----
+{
+  const blocks = [];
+  for (let x = -4; x <= 4; x++) for (let y = -4; y <= 4; y++) blocks.push([x * 400, y * 400]);
+  const scene = battle(withTowers(blocks, 70, 500), 'Seeing'),
+    points = [
+      [-1000, -1000],
+      [1000, -1000],
+      [1000, 1400],
+      [-1000, 1400]
+    ].map(([x, y]) => ({ x, y, z: 140, room: 110, speed: 1 })),
+    { courses } = scene.world.controlRules,
+    done = [];
+  courses.set(
+    Array.from({ length: 8 }, (_, i) => craft(scene, i & 1, -1100 - i * 70, -1000, 180, 0)),
+    { points, laps: 2, speed: 1, fights: false, told: new WeakSet() }
+  );
+  for (let time = 0; time < 130 && done.length < 8; time += STEP) {
+    step(scene);
+    courses.step(unit => done.push(unit));
+  }
+  assert.deepEqual([done.length, scene.hits], [8, 0], 'with Foresight all of them come round without touching a wall');
 }
 
 // ---- over hills ----
@@ -335,6 +360,26 @@ function fight(ground, level, pairs, steps) {
     [bold, seeing] = [three('Bold'), three('Seeing')];
   console.log(`between towers: ${bold} of 144 crash, and ${seeing} with foresight`);
   assert(seeing <= bold / 3, 'one that looks ahead seldom flies into a tower');
+}
+// told to take cover from a low sun they fly behind the hills, and hit none
+{
+  const sun = { Facing: 0, Height: 8 },
+    hiddenShare = isTold => {
+      seedSim(4);
+      const scene = battle(hills);
+      for (let index = 0; index < 12; index++) craft(scene, 0, (index % 4) * 900 - 1500, Math.floor(index / 4) * 900 - 900, 420, index);
+      if (isTold) scene.world.controlRules.refuge.takeCover('All', sun, Infinity);
+      let hidden = 0;
+      for (let count = 0; count < 900; count++) {
+        step(scene);
+        if (count >= 450) hidden += scene.world.units.filter(unit => !isExposed(scene.world, unit, sun)).length;
+      }
+      return { hidden: hidden / 450 / 12, hits: scene.hits };
+    },
+    [free, told] = [hiddenShare(false), hiddenShare(true)];
+  console.log(`in cover: ${Math.round(free.hidden * 100)}% of the time, ${Math.round(told.hidden * 100)}% when told to`);
+  assert(told.hidden > 0.6 && told.hidden > free.hidden + 0.3);
+  assert.equal(told.hits, 0);
 }
 if (process.argv[2] === 'bench')
   for (const ground of [null, hills]) {

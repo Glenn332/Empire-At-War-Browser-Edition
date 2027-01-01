@@ -6,6 +6,7 @@ import { craftTurrets, holdTurrets, letTurretsGo } from './craftturrets.js';
 import { AlternateBudget } from './alternatefire.js';
 import { controlRulesOf } from './controlrules.js';
 import { CraftCommander, VOLLEY, isBomb, isHoming } from './craftcommander.js';
+import { craftLimits } from './craftlimits.js';
 import { mayFire, takeRearms } from './craftorders.js';
 import { shotDamage } from './sim.js';
 import { goRound, leavingOf } from './wingarrival.js';
@@ -185,9 +186,10 @@ export class RemotePilot extends CraftCommander {
       out = p.slice(0, 7);
     for (let i = 0; i < 3; i++) out[i] = last[i] + d[i] * k;
     if (w.min && w.max) {
-      const e = POSE_REACH.edge;
-      out[0] = Math.max(w.min.x - e, Math.min(w.max.x + e, out[0]));
-      out[1] = Math.max(w.min.y - e, Math.min(w.max.y + e, out[1]));
+      const e = POSE_REACH.edge,
+        { minX, minY, maxX, maxY } = craftLimits(w);
+      out[0] = Math.max(minX - e, Math.min(maxX + e, out[0]));
+      out[1] = Math.max(minY - e, Math.min(maxY + e, out[1]));
     }
     out[6] = Math.max(-top * POSE_REACH.speed, Math.min(top * POSE_REACH.speed, out[6]));
     return out;

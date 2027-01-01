@@ -71,6 +71,23 @@ assert.deepEqual([guests[1].screens.get('Ask').title, guests[2].screens.get('Ask
 shareOf(host).join(1);
 assert.equal(sent, 3);
 
+// a text that is too long for another page: the one who writes the script hears of it, once
+{
+  const { warn } = console,
+    said = [];
+  console.warn = text => said.push(text);
+  const long = new ScriptDisplay({ at: where => where, playerId: () => undefined, absent: () => undefined, user: () => undefined }),
+    own = { mode: { id: 'SCRIPT-Y' }, ...ScriptDisplay.fields() },
+    { HUD: hud } = long.objects(own);
+  hud.Set_Value('land', 'a'.repeat(4000));
+  assert.equal(said.length, 0);
+  hud.Set_Value('land', 'a'.repeat(4001));
+  hud.Set_Value('land', 'b'.repeat(4001));
+  console.warn = warn;
+  assert.deepEqual(said, ['HUD: the text of land has 4001 letters. Players who joined get the first 4000.']);
+  assert.equal([...own.hud.values()][0].text.length, 4001, 'this page has all of it');
+}
+
 // then only what changes, to those it concerns
 HUD.Text('own', 'Rebels again', 0.5, 0.2, { Player: players.REBEL });
 await flush();

@@ -986,6 +986,11 @@ export class Renderer {
     } else h.color.w = 0;
   }
 
+  // Whether a cloud or a fade still shows on it. Once both are gone its place lights it again.
+  isHazy({ haze, fogFading }) {
+    return !!haze && haze.color.w !== MARK && (haze.color.w !== 0 || haze.v > 0 || !!fogFading);
+  }
+
   updateHaze(u, dt, modelOpacity = 1) {
     // Inside a <Solid_Cloud> the cloud itself is what hides a craft. See-through as well, it would be lost to its pilot.
     const isHazed = !!u.inNebula && !this.fieldClouds?.isOver(u);
@@ -2402,7 +2407,7 @@ export class Renderer {
         }
         if (u.obj.visible !== seen) u.obj.visible = seen;
         if (!seen) continue;
-        if (u.inNebula || opacity < 1 || (u.haze && u.haze.color.w !== MARK)) this.updateHaze(u, dt, opacity);
+        if (u.inNebula || opacity < 1 || this.isHazy(u)) this.updateHaze(u, dt, opacity);
         else if (craftShade && u.isFighter && !u.hyper) this.shadeCraft(u);
         else if (u.haze?.color.w === MARK) u.haze.color.w = 0;
         if (u.modeProxies)

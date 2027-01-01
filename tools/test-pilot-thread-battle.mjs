@@ -385,6 +385,15 @@ assert(
   'and they fly as usual'
 );
 
+// shields that go out for a while, and locks that break
+const { breakLocks, setShield } = await import('../public/js/game/battleevents.js'),
+  shielded = battle.units.filter(unit => !unit.dead && !unit.hyper && unit.maxShield > 0),
+  darkAt = battle.time;
+for (const unit of shielded) setShield(unit, 1, 8);
+await until(() => battle.time > darkAt + 6, 'they are out');
+for (const unit of shielded) if (!unit.dead) assert(unit.shieldBarDown && unit.shield < 1, `${unit.name}: ${unit.shield}`);
+await until(() => shielded.some(unit => !unit.dead && !unit.shieldBarDown && unit.shield > 1), 'they fill again');
+
 // a craft that is put somewhere else: the page flies on from there
 const { putCraft } = await import('../public/js/game/craftplace.js');
 await until(() => alive(guest.squad) && alive(starter.squad), 'both fly');
@@ -420,6 +429,8 @@ Seating.prototype.step = function () {
   seatStep.call(this);
 };
 await until(() => seating, 'the battle has it');
+breakLocks(seating.shooter.game, [battle.units[0]], {});
+assert(guest.heard.has('ss-unlock') && starter.heard.has('ss-unlock'), 'the pages break the locks');
 const { onEvent } = battle;
 battle.onEvent = (kind, data) => {
   onEvent.call(battle, kind, data);

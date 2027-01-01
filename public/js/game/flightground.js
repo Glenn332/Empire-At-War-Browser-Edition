@@ -509,6 +509,15 @@ export class FlightGround {
   // building or a dome, or -1. outNormal gets the way the surface faces. forShots: buildings that are units of the battle
   // are left to the battle, which knows whose shots hit them.
   hit(x0, y0, z0, x1, y1, z1, outNormal = null, forShots = false) {
+    const first = this.hitSolid(x0, y0, z0, x1, y1, z1, outNormal, forShots),
+      share = this.domes.length ? this.hitDome(x0, y0, z0, x1, y1, z1, outNormal && met) : -1;
+    if (share < 0 || (first >= 0 && first <= share)) return first;
+    if (outNormal) copyTo(outNormal, met);
+    return share;
+  }
+
+  // The same without the domes, which light goes through.
+  hitSolid(x0, y0, z0, x1, y1, z1, outNormal = null, forShots = false) {
     let first = this.hitGround(x0, y0, z0, x1, y1, z1, outNormal);
     const take = share => {
       if (share < 0 || (first >= 0 && first <= share)) return;
@@ -517,7 +526,6 @@ export class FlightGround {
     };
     take(this.standing.hit(x0, y0, z0, x1, y1, z1, outNormal && met, forShots));
     if (this.traffic) take(this.traffic.hit(x0, y0, z0, x1, y1, z1, outNormal && met));
-    if (this.domes.length) take(this.hitDome(x0, y0, z0, x1, y1, z1, outNormal && met));
     return first;
   }
 

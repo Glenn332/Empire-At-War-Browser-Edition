@@ -91,11 +91,12 @@ export function readClouds(node, warn = text => console.warn(text)) {
       .filter(Number.isFinite)
       .map(height => clamp(height, LOWEST, HIGHEST - FLATTEST)),
     foot = heights.length ? [Math.min(...heights), Math.max(...heights)] : own.foot,
-    color = colorOf(attrs.Color, 4);
+    color = colorOf(attrs.Color, 4),
+    cover = number('Cover', 0, 1, own.cover);
   if (asked && !known) warn(`Clouds: there is no kind ${attrs.Kind}`);
   return {
     kind,
-    cover: number('Cover', 0, 1, own.cover),
+    cover,
     foot,
     top: Math.max(number('Top', LOWEST, HIGHEST, own.top + foot[1] - own.foot[1]), foot[1] + FLATTEST),
     color: color || own.color,
@@ -103,15 +104,19 @@ export function readClouds(node, warn = text => console.warn(text)) {
     softness: number('Softness', 0.1, 10, 1),
     shadow: number('Shadow', 0, 1, own.shadow),
     speed: number('Speed', 0, 2000, own.speed),
-    high: number('High', 0, 1, own.high),
+    high: number('High', 0, 1, cover === 0 ? 0 : own.high),
     lockTime: number('Lock_Time', 1, 20, NO_RULE.lockTime),
     missileCone: number('Missile_Cone', 0.05, 1, NO_RULE.missileCone),
     missileLooks: number('Missile_Looks', 0, 10, NO_RULE.missileLooks)
   };
 }
 
-// The row that counts for a battle: the weather's own, none where a weather closes the sky, or else the map's.
-export const cloudsUnder = (weather, clouds) => weather?.clouds || (weather?.sky ? null : clouds) || null;
+// The row that counts for a battle: the weather's own, none where a weather closes the sky, or else the map's. A row that
+// asks for none at all is no row, but takes the place of the map's.
+export function cloudsUnder(weather, clouds) {
+  const row = weather?.clouds || (weather?.sky ? null : clouds) || null;
+  return row?.cover === 0 && !row.high ? null : row;
+}
 
 // The way the air goes in a battle with this seed, as an angle.
 export const chanceWay = seed => share(seed * GOLDEN) * Math.PI * 2;

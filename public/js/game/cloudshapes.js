@@ -182,6 +182,7 @@ class CloudMap {
   }
 
   fill(cover) {
+    if (!cover) return;
     const { roll, between } = this.chance;
     this.groups(Math.round(6 + 62 * cover)).forEach(([x, y], order) => {
       const wide = between(700, 2300),

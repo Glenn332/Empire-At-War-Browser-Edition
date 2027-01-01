@@ -8,6 +8,7 @@ const NEAR = 2600, // how far from the view craft are probed (units)
   MAPPED = 900, // how far from it the shadow map is sure to reach
   ASKED = 3, // other near craft probed each frame: one ray each
   PACE = 5, // how fast the light follows (per second)
+  SHADE = 0.5, // how much of the shade they take
   LEAST = 0.3, // least sky light any craft gets, so it stays readable
   FAR = 14000; // how far off a hill or tower still hides the sun (units)
 
@@ -20,10 +21,6 @@ export const UP = [
   [0, -0.6, 0.8]
 ].map(([x, y, z]) => new THREE.Vector3(x, y, z));
 
-// What storm clouds leave of the sun and of the sky: under rain a hull is grey, in snow and sand the air stays bright.
-const CLOUDED = { rain: [0.5, 0.8] },
-  PALE = [0.75, 0.95];
-
 // Alpha tag that tells the model shaders this tint is a craft's place light ([sun, sky, highlight, MARK]).
 export const MARK = -3;
 
@@ -32,12 +29,12 @@ const smooth = (from, to, value) => {
   return share * share * (3 - 2 * share);
 };
 
-// Whether the ground, a tree or a building stands between (x, y, z) and the open sky along `direction`.
+// Whether the ground, a tree or a building stands between (x, y, z) and the open sky along `direction`. A shield does not.
 export function shut(ground, x, y, z, direction) {
   if (!ground) return false;
   if (direction.z <= 0) return true;
   const reach = Math.min(FAR, Math.max(0, ground.ceiling - z) / direction.z);
-  return reach > 0 && ground.hit(x, y, z, x + direction.x * reach, y + direction.y * reach, z + direction.z * reach) >= 0;
+  return reach > 0 && ground.hitSolid(x, y, z, x + direction.x * reach, y + direction.y * reach, z + direction.z * reach) >= 0;
 }
 
 // How much sky reaches the ground at (x, y) in the map's FootShade texture (groundfoot.js), 0 to 1; 1 without one.
@@ -50,7 +47,7 @@ export function underFoot(foot, x, y) {
 }
 
 // What share of the sun, of the sky and of the highlight gets to a place `height` over the ground at (x, y).
-export function lightAt(x, y, height, open, rayed, storm, mapped, foot = null, to = [], least = LEAST) {
+export function lightAt(x, y, height, open, rayed, mapped, foot = null, to = [], least = LEAST) {
   const depth = foot ? Math.min(1, Math.max(0, foot.strength ?? 1)) : 0,
     sun = lighting.sunDir.value,
     low = Math.max(sun.z, 0.3),
@@ -61,17 +58,10 @@ export function lightAt(x, y, height, open, rayed, storm, mapped, foot = null, t
       (Math.max(0.02, underFoot(foot, x + (sun.x / low) * 60, y + (sun.y / low) * 60)) ** ((1.4 * Math.max(0, 1 - height / 320)) / low) -
         1) *
         depth;
+  // (the shadow map holds trunks and towers, not every crown: some sun still filters through)
+  to[0] = mapped ? 0.22 + 0.78 * through : rayed * through;
   to[1] = sky;
-  if (storm) {
-    const [sunShare, airShare] = CLOUDED[storm] || PALE;
-    to[0] = sunShare * sky;
-    to[1] = Math.max(least, airShare * sky);
-    to[2] = 0.18 * sky;
-  } else {
-    // (the shadow map holds trunks and towers, not every crown: some sun still filters through)
-    to[0] = mapped ? 0.22 + 0.78 * through : rayed * through;
-    to[2] = to[0] * (0.25 + 0.75 * sky);
-  }
+  to[2] = to[0] * (0.25 + 0.75 * sky);
   return to;
 }
 
@@ -80,7 +70,8 @@ export class CraftShade {
   constructor() {
     this.known = new WeakMap();
     this.turn = 0;
-    this.light = { shade: 1, least: LEAST }; // <Craft_Light> of the <Ground_Look>
+    this.light = { shade: SHADE, least: LEAST };
+    this.cloudedShare = 1; // <Craft_Light> of the <Ground_Look>
   }
 
   begin(world, dt, eye, groundView = null) {
@@ -91,10 +82,8 @@ export class CraftShade {
     this.eye = eye;
     this.foot = groundView?.foot || null;
     this.pilot = groundView?.pilot?.() || null;
-    const weather = groundView?.weather?.now;
-    this.storm = groundView?.isCovered && weather?.level > 0.2 ? (weather.name || 'rain').toLowerCase() : '';
-    const [sunShare, airShare] = this.storm ? CLOUDED[this.storm] || PALE : [1, 1];
-    this.afar = this.tinted((this.open ||= new THREE.Vector4()), sunShare, airShare, this.storm ? 0.18 : 1);
+    this.cloudedShare = groundView?.cloudedShare ?? 1; // under the clouds of a weather
+    this.afar = this.tinted((this.open ||= new THREE.Vector4()), 1, 1, 1);
     const near = (this.near ||= []);
     near.length = 0;
     for (const unit of world.units)
@@ -106,7 +95,7 @@ export class CraftShade {
 
   // The light of a place, as strong as the mod wants it.
   tinted(tint, ...light) {
-    return tint.set(...light.map(value => value * this.light.shade + (1 - this.light.shade)), MARK);
+    return tint.set(...light.map(value => (value * this.light.shade + (1 - this.light.shade)) * this.cloudedShare), MARK);
   }
 
   // Whether `unit` was just seen for the first time (true once, so render.js hooks its materials).
@@ -148,7 +137,6 @@ export class CraftShade {
         height,
         open,
         state.rayed,
-        this.storm,
         lighting.shadowOn.value > 0.5 && distance2 < MAPPED * MAPPED,
         this.foot,
         (this.to ||= []),

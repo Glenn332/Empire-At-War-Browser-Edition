@@ -155,7 +155,9 @@ export class SpaceNet extends SpaceHost {
       W.done(!!m.ok);
     }
     else if (m.k === 'ss-rearm' && Number.isFinite(m.n)) this.rearmOwn(m.id, m.n);
-    else if (m.k === 'ss-seat') this.seatIn = m.id;
+    else if (m.k === 'ss-unlock' && Array.isArray(m.on) && Array.isArray(m.by)) {
+      if (s?.me && (m.on.includes(this.hostId(s.target)) || m.by.includes(this.hostId(s.me)))) s.breakLock();
+    } else if (m.k === 'ss-seat') this.seatIn = m.id;
     else if (m.k === 'ss-put' && Array.isArray(m.p) && m.p.length === 7 && m.p.every(Number.isFinite)) this.putOwn(m.id, m.p);
     else if (m.k === 'ss-record' && s) s.sentRecord = recordFrom(m.r);
     else if (m.k === 'ss-boost' && Number.isFinite(m.n)) s?.addBoost(m.n);

@@ -7,6 +7,7 @@
 //
 // The elements a table holds are its list part, so rows and lists nest.
 import { LuaRef } from '../lua.js';
+import { SCENE_KINDS, cleanScene } from './scenedata.js';
 
 const FRAMES = ['pane', 'rail', 'note', 'menu', 'window', 'bar', 'order'];
 const HOLDERS = ['row', 'chips', 'grid', 'list', 'card', 'links', 'swatches', 'crumbs', 'heading', 'entry', 'footer', 'line', 'columns', 'column', 'table'];
@@ -236,7 +237,7 @@ const TEXTS = ['style', 'text', 'label', 'note', 'tip', 'placeholder', 'icon', '
 const FLAGS = ['on', 'selected', 'disabled', 'dashed', 'numeric', 'hints', 'live'];
 const CALLS = ['click', 'rightClick', 'change', 'typing', 'commit', 'reset', 'place', 'drop', 'move', 'turn', 'area'];
 const HUD_KINDS = ['text', 'bar', 'marker', 'unitbar', 'value'];
-const TEXT_LIMIT = 4000;
+export const TEXT_LIMIT = 4000;
 const NEST_LIMIT = 20;
 const textOf = value => (typeof value === 'string' ? value.slice(0, TEXT_LIMIT) : undefined);
 const callOf = value => (Number.isSafeInteger(value) ? value : undefined);
@@ -360,8 +361,9 @@ export function cleanScreen(data) {
   };
 }
 
-// A HUD element, or null for something that is none.
+// A HUD element or a part of the scene, or null for something that is neither.
 export function cleanElement(element) {
+  if (SCENE_KINDS.includes(element?.kind)) return cleanScene(element);
   if (!HUD_KINDS.includes(element?.kind) || ![element.x, element.y].every(Number.isFinite)) return null;
   const number = name => (Number.isFinite(element[name]) ? { [name]: element[name] } : {});
   return {

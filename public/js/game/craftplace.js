@@ -1,6 +1,8 @@
 // Puts a craft, squadron or ship somewhere else in a battle at once (the Lua call Control.Put), whoever flies it. The
 // others of a squadron keep their places beside its leader. Who flies one is told by its pilot: the shooter of this page
 // (spaceshooter.js) or the stand-in for the page of a player who joined (remotepilot.js).
+import { craftLimits } from './craftlimits.js';
+
 const MOST_SPEED = 4; // times its top speed
 const MOST_PITCH = Math.PI / 2;
 
@@ -14,12 +16,13 @@ export function putCraft(world, entity, { x, y, z = 0, heading, pitch = 0, speed
   const facing = heading ?? lead.heading,
     turn = facing - lead.heading,
     [cos, sin] = [Math.cos(turn), Math.sin(turn)],
+    { minX, minY, maxX, maxY } = craftLimits(world),
     from = { x: lead.x, y: lead.y, z: lead.z || 0 };
   for (const unit of crew) {
     const dx = unit.x - from.x,
       dy = unit.y - from.y;
-    unit.x = clamp(x + dx * cos - dy * sin, world.min.x, world.max.x);
-    unit.y = clamp(y + dx * sin + dy * cos, world.min.y, world.max.y);
+    unit.x = clamp(x + dx * cos - dy * sin, minX, maxX);
+    unit.y = clamp(y + dx * sin + dy * cos, minY, maxY);
     unit.z = z + (unit.z || 0) - from.z;
     unit.heading = Math.atan2(Math.sin(facing), Math.cos(facing));
     unit.pitch = clamp(pitch, -MOST_PITCH, MOST_PITCH);
@@ -35,6 +38,7 @@ export function putCraft(world, entity, { x, y, z = 0, heading, pitch = 0, speed
     if (unit.fstate) unit.fstate.loop = unit.fstate.avoid = undefined;
     unit.syncObj();
     world.gates?.forget(unit);
+    world.controlRules?.courses.forget(unit);
     unit.pilot?.wasPut(unit);
   }
   if (entity.isSquad) Object.assign(entity, { x: lead.x, y: lead.y, heading: lead.heading, homeOf: null });

@@ -26,7 +26,7 @@ import { LowDust } from './lowdust.js';
 import { GroundFalls } from './groundfalls.js';
 import { GroundFight } from './groundfight.js';
 import { GroundLife, GroundMarks } from './groundlife.js';
-import { GroundSky, setGroundLight } from './groundlight.js';
+import { GroundSky, cloudedShare, setGroundLight } from './groundlight.js';
 import { finishValues } from './groundfinish.js';
 import { FootShade } from './groundfoot.js';
 import { GroundMesh } from './groundmesh.js';
@@ -116,6 +116,7 @@ export class GroundView {
     this.skyTurns = SKY_TURNS;
     this.skyWait = 0;
     this.isCovered = false; // clouds of the weather hide the sun
+    this.cloudedShare = 1; // of its light a craft gets under them
     this.hazeFrom = 0;
     this.isGone = false;
   }
@@ -129,6 +130,7 @@ export class GroundView {
     const setting = this.world.map?.environment || environment;
     setGroundLight(setting, this.look);
     this.isCovered = !!setting?.cover;
+    this.cloudedShare = cloudedShare(setting, this.look);
     this.hazeFrom = lighting.fogRange.value.x;
     const tables = await loadLandTables().catch(() => null);
     [this.mesh] = await Promise.all([

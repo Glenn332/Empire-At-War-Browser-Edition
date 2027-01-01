@@ -80,6 +80,12 @@ export const PILOT_VALUES = {
   Cover: [0, 0, 1],
   Ways: [0.5, 0, 1], // the chance that it takes a way of the land (groundways.js) when one helps
   Foresight: [0, 0, 4], // it looks this many seconds ahead along the way it really flies, and for a way round (groundforesight.js)
+  // on a course of the mode's script (pilotcourse.js): how far it goes to the inside of the bends, how much of its turning it
+  // plans them with (more than 1 is too fast for them), and how far off it can be at a point, as a share of the room there: with more than 1 it
+  // misses some, and comes round again
+  Course_Line: [0.6, 0, 1],
+  Course_Pace: [0.8, 0.2, 1.4],
+  Course_Error: [0, 0, 3],
   Chase_Blindness: [0, 0, 1.5] // so many seconds later it sees what is in its way there while it is close behind an enemy
 };
 

@@ -1,10 +1,11 @@
 // What the Lua script of a mod can put on the screen, in a battle and on the galaxy map: the objects HUD and Screen. A
 // script only describes what should be there. The page draws the description (modehud.js, modescreens.js), so a frame
 // costs no Lua.
-import { ScreenBook } from './modescreendata.js';
+import { ScreenBook, TEXT_LIMIT } from './modescreendata.js';
 
 const SCREEN_DEPTH = 20;
 const HUD_LIMIT = 200;
+const HUD_KINDS = ['text', 'bar', 'marker', 'unitbar', 'value'];
 const MOST_PARTS = 40;
 const FOR_PLAYER = '\n';
 export const asNumber = (value, fallback = 0) => (Number.isFinite(+value) ? +value : fallback);
@@ -28,6 +29,7 @@ export class ScriptDisplay {
     this.person = person;
     this.hudChanged = false;
     this.screensChanged = new Map();
+    this.toldLong = new Set(); // elements whose text was too long for players who joined
   }
 
   // What each script that shows something needs.
@@ -81,11 +83,10 @@ export class ScriptDisplay {
         this.put(inst, { kind: 'value', id: own, text: number ? '' : String(value), x: 0, y: 0, ...(number ? { value: rounded(value) } : {}), ...more });
       },
       Remove: id => {
-        for (const kind of ['text', 'bar', 'marker', 'unitbar', 'value']) this.drop(inst, kind + ':' + id);
+        for (const kind of HUD_KINDS) this.drop(inst, kind + ':' + id);
       },
       Clear: () => {
-        if (inst.hud.size) this.hudChanged = true;
-        inst.hud.clear();
+        for (const [key, { kind }] of inst.hud) if (HUD_KINDS.includes(kind)) this.drop(inst, key);
       },
       ...more,
       __missing: this.absent('HUD')
@@ -144,6 +145,14 @@ export class ScriptDisplay {
     if (before && Object.keys(element).every(field => before[field] === element[field]) && Object.keys(before).length === Object.keys(element).length) return;
     inst.hud.set(key, element);
     this.hudChanged = true;
+    if (element.text?.length > TEXT_LIMIT) this.tellLong(key, element);
+  }
+
+  // Once for each: this page shows all of it, but that of another player only the beginning.
+  tellLong(key, { id, text }) {
+    if (this.toldLong.has(key)) return;
+    this.toldLong.add(key);
+    console.warn(`HUD: the text of ${valueName(id)} has ${text.length} letters. Players who joined get the first ${TEXT_LIMIT}.`);
   }
 
   // Puts back the HUD of a save.

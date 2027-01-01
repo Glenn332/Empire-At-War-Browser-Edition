@@ -2,6 +2,7 @@
 // (setup.modScripts), beside the unit and story scripts. To this file both are modes. A mode is one more script of the battle's ScriptHost: the same virtual machine and functions, saved the same way.
 // In a multiplayer battle it runs on the host's machine alone, never cut short by a time budget. What it puts on the
 // screen is only a description, which each player's page draws (modehud.js, modshare.js).
+import { eventFunctions } from './battleevents.js';
 import { gatesObject } from './battlegates.js';
 import { controlObject } from './controlrules.js';
 import { controlHudFunctions, deployObject } from './controlscreens.js';
@@ -13,6 +14,7 @@ import { frontName, frontsObject } from './frontscript.js';
 import { gameModes, modScripts, settingsOf } from './gamemodes.js';
 import { playerValue } from './settingsview.js';
 import { ordersObject } from './scriptorders.js';
+import { sceneObject } from './scenedata.js';
 import { asNumber, ScriptDisplay } from './scriptdisplay.js';
 import { pilotObject } from './pilotscript.js';
 import { shipsObject } from './shipsscript.js';
@@ -184,6 +186,12 @@ export class ModeHost {
     if (!passes.length) return;
     for (const { name, unit, time, forward } of passes)
       this.tell('On_Gate_Passed', name, this.scripts.wrap(unit.squad || unit), personOf(unit), time, forward);
+    this.flush();
+  }
+
+  // A craft came to the end of its course (pilotcourse.js).
+  courseFlown(craft) {
+    this.tell('On_Course_Flown', this.scripts.wrap(craft.squad || craft));
     this.flush();
   }
 
@@ -410,11 +418,13 @@ export class ModeHost {
         else game.modeMessage?.(line, reader, tone);
       },
       End_Battle: player => this.endBattle(playerOf(player)),
+      ...eventFunctions(scripts),
       __missing: scripts.absent('Battle')
     };
     return {
       Battle,
       Ships: shipsObject(scripts),
+      Scene: sceneObject(scripts, this.display, inst),
       ...this.display.objects(inst, inst.mode.control ? controlHudFunctions(scripts) : {}),
       ...(inst.mode.fronts ? { Fronts: frontsObject(scripts) } : {}),
       ...(inst.mode.control
