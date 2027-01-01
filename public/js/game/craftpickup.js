@@ -17,10 +17,10 @@ export function enginesOf({ numbers, speed }, { range, wanted, isBoosting }) {
 }
 
 // The thrust a craft without a person gains speed with, evenly, and sooner when it wants more than its full speed, as in a
-// boost; 0 without the number. It keeps its own brakes, for its pilot counts on them before a bend or a wall. A cruise may
-// build up faster (pilotcruise.js).
-export function pickupOf({ numbers, fstate, maxSpeed, minSpeed }, wanted) {
-  if (!numbers?.Pickup) return 0;
+// boost; 0 without the number, and below its slowest speed, as when it comes out of a hangar or has crashed. It keeps its own
+// brakes, for its pilot counts on them before a bend or a wall. A cruise may build up faster (pilotcruise.js).
+export function pickupOf({ numbers, fstate, maxSpeed, minSpeed, speed }, wanted) {
+  if (!numbers?.Pickup || speed < minSpeed) return 0;
   const even = (maxSpeed - minSpeed) / numbers.Pickup;
   return Math.max(wanted > maxSpeed ? even * BOOST : even, fstate.cruise?.gain || 0);
 }

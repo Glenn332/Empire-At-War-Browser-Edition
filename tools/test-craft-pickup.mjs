@@ -121,6 +121,18 @@ for (const Pickup of [1, 2, 4, 12]) {
   });
   near(usual.at(-1), 150 - 400 * 4 * TICK, 0.01, 'by the brakes of its game');
   assert.deepEqual(slow, usual);
+
+  // out of a hangar it comes to its slowest speed as soon as one without the number, and is clear of its station
+  const station = { id: 8, x: 0, y: 0, z: 0, cull: [0, 0, 0, 330, 330, 330], lookBox: [-330, -330, -330, 330, 330, 330] },
+    cells = [-1, 0].flatMap(x => [-1, 0].map(y => [x * 65536 + y, [station]]));
+  Object.assign(world, { obstacles: [station], obstacleGrid: new Map(cells) });
+  const [free, late] = [null, { Pickup: 4 }].map(numbers => {
+    Object.assign(unit, { numbers, x: 0, y: 0, z: 0, heading: 0, pitch: 0, speed: 0, minSpeed: TOP * 0.65, fstate: {} });
+    let time = 0;
+    for (; unit.x < 330 && time < 20; time += TICK) fly(TOP, TICK);
+    return time;
+  });
+  assert(late < free + 0.6, `out of it after ${late} s, for ${free} s`);
 }
 
 // ---- what a script may give, and a player who joined ----
