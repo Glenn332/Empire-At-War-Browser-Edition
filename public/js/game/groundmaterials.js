@@ -254,7 +254,7 @@ const AIR_VERTEX = `
   void main() {
     vAt = position.xy; vTint = tint; vPlace = center.xyz;
     vec3 seen = normalize(center.xyz - cameraPosition), across = cross(way.xyz, seen);
-    across = normalize(dot(across, across) > 1e-6 ? across : vec3(0.0, 0.0, 1.0));
+    across = normalize(dot(across, across) > 1e-6 ? across : abs(seen.z) > 0.5 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0));
     vec3 along = normalize(cross(seen, across));
     float drawn = 1.0 + (way.w - 1.0) * abs(dot(along, way.xyz));
     vec3 corner = along * position.x * drawn + across * position.y;

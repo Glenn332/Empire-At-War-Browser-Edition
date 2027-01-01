@@ -378,7 +378,8 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vAt: vec2f, @location(
   o.vAt = i.position.xy; o.vTint = i.tint; o.vPlace = i.center.xyz;
   let seen = normalize(i.center.xyz - P.cameraPosition);
   var across = cross(i.way.xyz, seen);
-  across = normalize(select(vec3f(0.0, 0.0, 1.0), across, dot(across, across) > 1e-6));
+  let aside = select(vec3f(0.0, 0.0, 1.0), vec3f(1.0, 0.0, 0.0), abs(seen.z) > 0.5);
+  across = normalize(select(aside, across, dot(across, across) > 1e-6));
   let along = normalize(cross(seen, across));
   let drawn = 1.0 + (i.way.w - 1.0) * abs(dot(along, i.way.xyz));
   let corner = along * i.position.x * drawn + across * i.position.y;

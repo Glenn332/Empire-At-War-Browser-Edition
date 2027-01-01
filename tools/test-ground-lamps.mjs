@@ -1,6 +1,7 @@
 // The <Lamp> rows of a battle over land (groundlamps.js): which count, how bright each is at a time of day, what they throw on
 // the ground and on plants, and that the shaders add it to the daylight and leave it out of the shadows.
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
 import { lighting } from '../public/js/model.js';
 import { environmentOf, readLights } from '../public/js/game/battletimes.js';
 import { FINISH_GLSL, FINISH_WGSL, finishValues } from '../public/js/game/groundfinish.js';
@@ -196,6 +197,35 @@ const glow = families.find(({ name }) => name === 'groundGlow');
 assert(glow?.match(night.root.material), 'the glow has its twin for WebGPU');
 assert(glow.code(night.root.material, false).includes('soft * soft * soft * smoothstep(0.0, 0.6, v.vOver) * leftAt(v.vPlace)'));
 assert(night.root.material.fragmentShader.includes('soft * soft * soft * smoothstep(0.0, 0.6, vOver) * leftAt(vPlace)'));
+// a sheet faces the eye from every side, also where the way it is drawn out along is the one the eye looks along
+const Vec = THREE.Vector3,
+  facesOf = source => {
+    const steps = source
+      .slice(source.search(/(?:vec3|let) seen = /), source.search(/(?:float|let) drawn = /))
+      .replace(/\b[iP]\./g, '')
+      .replace(/normalize\(([\w.]+) - ([\w.]+)\)/, 'normalize(minus($1, $2))')
+      .replace(/\b(?:vec3|let|var) (?=\w+ = )/g, 'var ');
+    return new Function('center', 'cameraPosition', 'way', `with (this) { ${steps} return [across, along]; }`);
+  },
+  MATH = {
+    minus: (one, other) => one.clone().sub(other),
+    normalize: value => value.clone().divideScalar(value.length()),
+    cross: (one, other) => one.clone().cross(other),
+    dot: (one, other) => one.dot(other),
+    select: (no, yes, is) => (is ? yes : no),
+    abs: Math.abs,
+    vec3: (...parts) => new Vec(...parts),
+    vec3f: (...parts) => new Vec(...parts)
+  };
+for (const [name, source] of Object.entries({ GLSL: night.root.material.vertexShader, WGSL: glow.code(night.root.material, false) }))
+  for (const way of [new Vec(0, 0, 8), new Vec(1, 0, 0), new Vec(0, 1, 0)])
+    for (const side of [1, -1]) {
+      const seen = way.clone().normalize().multiplyScalar(side),
+        found = facesOf(source).call(MATH, { xyz: seen.clone().multiplyScalar(90) }, new Vec(), { xyz: way });
+      for (const edge of [...found, found[0].clone().cross(found[1])]) near(edge.length(), 1, 1e-9, `${name}: seen along ${way.toArray()}`);
+      found.forEach(edge => near(edge.dot(seen), 0, 1e-9, `${name}: it faces the eye`));
+    }
+
 // the glow knows how the ground under it lies, so that it can fade toward it
 const overOf = x => lampsOf(MUSHROOM, [thing('Mushroom', x, 0)]).glows[0].over;
 overOf(0).forEach((value, i) => near(value, [0, 0, 8, 1][i], 1e-9, 'over flat ground'));
