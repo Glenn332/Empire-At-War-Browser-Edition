@@ -51,6 +51,7 @@ import { planetCreditValue, planetMaxStarbase, planetMaxGroundSlots, planetRevea
 import { generatedPlotSave, restoreGeneratedPlot } from './randomstory.js';
 import { changeGalacticOwner, shipOwner } from './galacticowner.js';
 import { GalaxyScripts } from './galaxyscripts.js';
+import { carriedOptions } from './campaignsettings.js';
 import { typeFacts } from './typescripts.js';
 
 const SIDE_LIVE = new Set([
@@ -2974,10 +2975,7 @@ export class GalacticStoryHost extends StoryPlots {
           campaign: p[0],
           faction: faction?.name,
           difficulty: ['easy', 'medium', 'hard'][+p[2]] || 'medium',
-          options: {
-            groundAutoResolve: !!game.galaxy?.groundAutoResolve,
-            ...(game.galaxy?.randomEvents !== undefined ? { randomEvents: !!game.galaxy.randomEvents } : {})
-          },
+          options: carriedOptions(game.galaxy),
           ...(p[3] != null && p[3] !== '' && +p[3] >= 0 && +p[3] < 6 ? { startingTechLevel: +p[3] } : {})
         };
         break;

@@ -821,6 +821,7 @@ export class GalacticGame {
       players,
       humanTypes,
       singlePlayerCampaign: true,
+      options: { ...rest.options, ...request.options },
       difficulty: request.difficulty || rest.difficulty,
       ...(request.startingTechLevel !== undefined ? { startingTechLevel: request.startingTechLevel } : {}),
       seed: (Math.imul((rest.seed >>> 0) ^ 0x27d4eb2d, 33) + 0x165667b1) >>> 0
