@@ -12,7 +12,8 @@ import { loadTextureCanvas } from '../dds.js';
 import { buildCost, buildTime, isUpgradeType, isSquadronType, isCompanyType, companySpaceUnits, spacePop, reinforcePop, hiddenInJump, directState } from './sim.js';
 import { ids } from './commands.js';
 import { CommandBar } from './hud.js';
-import { pressed, held, groupKey, withKey, bothButtonsRotate, keysOf, keyName, edgePan, mouseBind, scrollScale, fastScrollFactor } from './keybinds.js';
+import { RightButtonScroll } from './rightscroll.js';
+import { pressed, held, groupKey, withKey, bothButtonsRotate, rightButtonScroll, keysOf, keyName, edgePan, mouseBind, scrollScale, fastScrollFactor } from './keybinds.js';
 import { ControlGroups, drawGroupBadge } from './controlgroups.js';
 
 const ORDER_KEYS = [
@@ -224,6 +225,7 @@ export class UI {
     this.midTwice = new DoubleClick();
     this.lastAlert = -100;
     this.placing = null;
+    this.rightScroll = new RightButtonScroll();
     this.reinSig = null;
     this.lateFleetHud = null;
     this.bar = game.hudAssets ? new CommandBar(game, this, game.hudAssets) : null;
@@ -337,6 +339,12 @@ export class UI {
     rig.yaw += turn;
   }
 
+  // Moves the camera the way the mouse goes, for the middle drag and the right drag.
+  panCamera(mouseX, mouseY) {
+    const scale = (this.r.rig.dist / this.r.height) * 1.1;
+    this.r.rig.pan(mouseX * scale, -mouseY * scale);
+  }
+
   mouseDown(e) {
     if (this.game.controlsLocked) return;
     this.game.audio.unlock();
@@ -360,6 +368,7 @@ export class UI {
       this.drag = null;
       this.pendingCommand = null;
       this.endMoveDrag();
+      this.rightScroll.stop();
       this.turnDrag = { x: m.x };
       return;
     }
@@ -402,6 +411,11 @@ export class UI {
         return;
       }
       this.pendingCommand = { x: m.x, y: m.y, ctrl: e.ctrlKey, shift: e.shiftKey || e.altKey, fast: this.rightTwice.hit(m.x, m.y) };
+      // With the option on, a right drag scrolls and so cannot lay out a line or a heading too.
+      if (rightButtonScroll() && !orbit && !this.game.scrollLocked) {
+        this.rightScroll.press(m.x, m.y, this.r.width, this.r.height);
+        return;
+      }
       const movers = this.mine().filter(s => !s.dead && (s.isSquad || s.isMobile)),
         g = this.r.pickGround(m.x, m.y),
         h = this.pick(m.x, m.y);
@@ -445,11 +459,15 @@ export class UI {
       return;
     }
     if (this.panDrag) {
-      const k = (this.r.rig.dist / this.r.height) * 1.1;
-      // the middle drag moves the camera the way the mouse goes
-      this.r.rig.pan((e.clientX - this.panDrag.x) * k, -(e.clientY - this.panDrag.y) * k);
+      this.panCamera(e.clientX - this.panDrag.x, e.clientY - this.panDrag.y);
       this.panDrag.x = e.clientX;
       this.panDrag.y = e.clientY;
+    }
+    if (!(e.buttons & 2)) this.rightScroll.stop();
+    const scrolled = this.rightScroll.move(e.clientX, e.clientY);
+    if (scrolled) {
+      this.pendingCommand = null;
+      this.panCamera(scrolled.x, scrolled.y);
     }
     if (
       this.ctrlTurn &&
@@ -487,6 +505,7 @@ export class UI {
       return;
     }
     if (e.button === 1) this.panDrag = null;
+    if (e.button === 2) this.rightScroll.stop();
     if (e.button === this.ctrlTurn?.button) this.ctrlTurn = null;
     if (this.turnDrag?.tilt ? e.button === this.turnDrag.button : (e.button === 0 || e.button === 2) && this.turnDrag) {
       this.turnDrag = null;
@@ -1866,7 +1885,7 @@ export class UI {
     }
     (this.arcView ||= new ArcView(this.r.scene)).update(this.direct ? this.world.directArcs(this.direct, (this.arcs ||= [])) : NO_ARCS);
     const f = this.following;
-    if (f && (f.dead || (f.isSquad && !f.fighters.length) || px || py || this.panDrag)) this.following = null;
+    if (f && (f.dead || (f.isSquad && !f.fighters.length) || px || py || this.panDrag || this.rightScroll.on)) this.following = null;
     if (this.track?.on && this.following !== f) this.endTrack();
     else if (f && this.following) {
       const c = this.track?.on ? this.track.focus(f) : f;
@@ -1910,7 +1929,7 @@ export class UI {
       pointers.set(
         tacticalPointer({
           turning: !!this.turnDrag,
-          scrolling: !!this.panDrag,
+          scrolling: !!this.panDrag || this.rightScroll.on,
           direct: this.direct ? (this.world.directBears(this.direct, this.direct.direct?.target) ? 'in' : 'out') : null,
           box: this.drag?.box,
           armed: this.armed,

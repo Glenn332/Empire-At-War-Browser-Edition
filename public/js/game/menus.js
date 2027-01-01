@@ -43,6 +43,8 @@ import {
   actionName,
   bothButtonsRotate,
   setBothButtonsRotate,
+  rightButtonScroll,
+  setRightButtonScroll,
   edgePan,
   scrollSpeed,
   setScrollSpeed,
@@ -1964,7 +1966,7 @@ export class Menus {
       } catch {}
     };
     const strategic = !!g.galactic,
-      was = { speed: g.speed, tactical: tacticalIndex(), auto: $('optAutofire').checked, simplified, autoResolve, delayed, both: bothButtonsRotate(), edge: edgePan(), scroll: scrollSpeed(), zoom: galacticZoomSpeed() };
+      was = { speed: g.speed, tactical: tacticalIndex(), auto: $('optAutofire').checked, simplified, autoResolve, delayed, both: bothButtonsRotate(), rightScroll: rightButtonScroll(), edge: edgePan(), scroll: scrollSpeed(), zoom: galacticZoomSpeed() };
     const setDelayed = on => {
       delayed = on;
       g.delayTooltips = on;
@@ -2007,6 +2009,7 @@ export class Menus {
       dlg.check('IDC_ABILITIES_DEFAULT_TO_AUTOFIRE', $('optAutofire').checked, on => setInput('optAutofire', on));
       dlg.check('IDC_SIMPLIFIED_FACTION_COLORS', simplified, setSimplified);
       dlg.check('IDC_DELAY_TOOLTIPS', delayed, setDelayed);
+      dlg.check('IDC_RIGHT_BUTTON_SCROLL', rightButtonScroll(), setRightButtonScroll);
       dlg.check('IDC_BOTH_MOUSE_BUTTONS_ROTATE', bothButtonsRotate(), setBothButtonsRotate);
       dlg.check('IDC_EDGE_PAN', edgePan(), setEdgePan);
       dlg.slider('IDC_SCROLL_SPEED_SLIDER', scrollSpeed(), setScrollSpeed);
@@ -2019,7 +2022,6 @@ export class Menus {
       'IDC_ALTERNATE_MOUSE_CONTROLS',
       'IDC_ABSOLUTE_SCROLLING',
       ...(g.galactic ? [] : ['IDC_AUTORESOLVE']),
-      'IDC_RIGHT_BUTTON_SCROLL',
       'IDC_GALACTIC_GAME_SPEED_TEXT'
     ])
       dlg.enable(id, false);
@@ -2048,6 +2050,7 @@ export class Menus {
       setSimplified(was.simplified);
       setDelayed(was.delayed);
       setBothButtonsRotate(was.both);
+      setRightButtonScroll(was.rightScroll);
       setEdgePan(was.edge);
       setScrollSpeed(was.scroll);
       setGalacticZoomSpeed(was.zoom);
@@ -2068,6 +2071,7 @@ export class Menus {
       setSimplified(false);
       setDelayed(false);
       setBothButtonsRotate(false);
+      setRightButtonScroll(false);
       setEdgePan(false);
       setScrollSpeed(0.5);
       setGalacticZoomSpeed(0.5);

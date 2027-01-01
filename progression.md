@@ -6,8 +6,8 @@ How much of *Star Wars: Empire at War — Forces of Corruption* the browser vers
 
 | | Coverage | Done | Partial | Missing | Features |
 |---|---|---|---|---|---|
-| **Space skirmish** | **93.7%** | 181 | 26 | 0 | 207 |
-| **Whole game** | **91.2%** | 342 | 66 | 3 | 411 |
+| **Space skirmish** | **93.8%** | 182 | 26 | 0 | 208 |
+| **Whole game** | **91.3%** | 343 | 66 | 3 | 412 |
 
 **How to read this.** Each cell is one feature or system from a hand-kept inventory (`tools/progress.mjs`), not a
 measurement of code. A feature is *done* when it works in play, *partial* when it works but is simplified or rests on
@@ -24,7 +24,7 @@ Regenerate with `node tools/progress.mjs`.
 | Space simulation | space skirmish | 100.0% | 35 | 0 | 0 |
 | Abilities | space skirmish | 98.2% | 27 | 1 | 0 |
 | Skirmish AI | space skirmish | 95.0% | 18 | 2 | 0 |
-| Interface | space skirmish | 94.4% | 40 | 5 | 0 |
+| Interface | space skirmish | 94.6% | 41 | 5 | 0 |
 | Audio | space skirmish | 95.8% | 11 | 1 | 0 |
 | Platform | space skirmish | 82.5% | 13 | 7 | 0 |
 | What a mod can change | rest of the game | 71.9% | 8 | 7 | 1 |
@@ -181,7 +181,7 @@ Regenerate with `node tools/progress.mjs`.
 - 🟡 Goal system (goals weighed by the perceptual equations) — *the decision layer is our own, the same one the land battle uses (landgoals.js core, spacegoals.js, spacebrain.js), as in the original game: evaluations per frame are capped at 20 over the number of computer players (the faction players a skirmish makes count too, so the first cycle ends at about 3 s as in the original), categories go by budget share with ties in the reverse of the category list, every category is visited, a category with no new proposals keeps its goals unless they are no longer allowed or removable at no desire, the ordered phase runs while the start allocation lasts and stops at the lowest dropped goal, GoalSetExtensionSize as given, one plan drawn per proposal by its success ratio, and the plan's cost set aside when its goal starts and given back when it ends; build pads are targets from the start (they stay visible under fog) and a structure under construction counts as built. Against the logs of the original (Kuat, idle human): decisions every few seconds from the start, first refinery at 32 s (original 22 to 66), first defence satellite at 132 s (original 86 to 153), the planet weapon plan restarting about 7 s after each burn, station levels near the original's, the idle human left alone. Each activation works as in the original game: every running goal's plan lets go of its units, categories go in budget order, a kept goal takes its units again and a new goal may take units nobody has taken back yet in this pass, so a plan outbid this way loses its units and ends; proposals see every unit and the activation check only the units open to it; every proposal of a category is drawn, a failed one recording its failure for Activation_Tracking_Duration; plans start removable, and a land Reinforce block clears that while it runs. The budget time checks pass in every tactical battle. A category with an empty budget still starts goals that buy nothing, as in the original game, so the computer player scouts before it has seen an enemy. Open: our computer player scouts in half the games and late (about 248 s) where the original sends 3 to 26 scouts, our opening is the same every game where the original's varies, and the station reaches levels three and five somewhat late (L5 575 to 596 s against 546) - the original keeps long stretches without pad rushes, and the rule behind that is not known*
 - 🟡 Space AI: checked against logs of the original (a logging mod, re/ailog) — *four ten-minute runs of the original (Empire AI on Kuat, easy and medium) against ours over six seeds with a headless run of the same logging mod: the decision rhythm, opening, refinery and satellite times, pad rushes, station levels, burn and planet weapon plans and the idle human now match within the spread of the original runs, except scouting (see the goal system). Still to compare against new runs of the original: the Rebel and Underworld AI, other maps, the mod, allied AI, and a game where the human fights (the original cannot start a skirmish from the command line, so these need a person at its menus)*
 
-### Interface — 94.4%
+### Interface — 94.6%
 
 - ✅ Command bar from the original layout
 - ✅ Radar
@@ -214,6 +214,7 @@ Regenerate with `node tools/progress.mjs`.
 - ✅ Help and holocron
 - ✅ Losing side credit bonus (Multiplayer_Losing_Team_Bonus_Credit_Percentage) — *as in the original game, every frame of a skirmish, in space and on land: only when the playable players form exactly three alliances, the middle side gets 0.08 of its gap to the richest and then the lowest side its gap, counting only income stream credits; in space a side is paid only while its star base stands. A lone player takes all; in a team each gets one less its share of the side's income. In a 1v1 nothing is paid, as the logs of the original show. Stations now earn their own income bonus too (the supply dock of a Kuat station: 5 credits a second with it, 3 without), as in the original game*
 - ✅ Skirmish opening: the factions default forces, no station garrison — *Space_Skirmish_AI_Default_Forces for every side, and a station launches nothing in a skirmish - seen in the original*
+- ✅ Mouse options (Both mouse buttons rotate, Right mouse button scrolling) — *both from the Game options and off by default. Right mouse button scrolling works in space and land battles: a right drag moves the camera the way the mouse goes once it has gone 2% of the screen width or height, and a shorter press is still an order, as in the original game. While it is on a right drag lays out no line and sets no heading. The galaxy map always scrolls with the right button. Ours: the pace is that of the middle drag. Not done: Alternate Mouse Controls and Absolute Push Scroll stay greyed out*
 - ✅ Battle summary screen
 - ✅ Dialog renderer (GUIDialogs.rc + GUIDialogs.xml)
 - ✅ Loading screen — *Space and land battles use the dialog progress bars. Multiplayer shows the slowest connection sharing each player and catches up when a dialog opens late. A dialog without a solo bar uses its first player bar.*

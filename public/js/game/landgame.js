@@ -186,7 +186,8 @@ import { openDialog } from './dialogs.js';
 
 import { showLoadScreen, endLoadScreen, showLoadWait } from './loadscreen.js';
 import { showSplash, hideSplash } from '../splash.js';
-import { pressed, held, groupKey, bothButtonsRotate, keysOf, keyName, edgePan, mouseBind, scrollScale, fastScrollFactor } from './keybinds.js';
+import { RightButtonScroll } from './rightscroll.js';
+import { pressed, held, groupKey, bothButtonsRotate, rightButtonScroll, keysOf, keyName, edgePan, mouseBind, scrollScale, fastScrollFactor } from './keybinds.js';
 import { drawGroupBadge } from './controlgroups.js';
 import { beaconType } from './beacons.js';
 import { SpectatorView } from './spectator.js';
@@ -2811,7 +2812,7 @@ export class LandGame {
       marks = (this.moveMarks ||= []);
     let A = null;
     const squads =
-      dn && dn[2] === 2 && !ui.placing && !ui.armed && globalThis.lineMove !== false ? ui.movers().filter(q => q.members.length) : [];
+      dn && dn[2] === 2 && !ui.placing && !ui.armed && !rightButtonScroll() && globalThis.lineMove !== false ? ui.movers().filter(q => q.members.length) : [];
     const on = squads.length > 1 && Math.hypot(m.x - dn[0], m.y - dn[1]) > 5;
     if (on) {
       const a = this.groundAt(dn[0], dn[1]),
@@ -3311,6 +3312,13 @@ export class LandGame {
         this.tiltDrag = this.ctrlTurn;
         this.down = null;
       }
+      if (!(e.buttons & 2)) this.rightScroll.stop();
+      const scrolled = this.rightScroll.move(e.clientX, e.clientY);
+      if (scrolled) {
+        this.down = null;
+        this.following = null;
+        this.touchView(-scrolled.x, -scrolled.y, 0);
+      }
       const tilting = this.turnDrag === 'tilt' && e.buttons & this.tiltDrag[2];
       // a plain middle drag moves the camera the way the mouse goes
       if (this.midPan && e.buttons & 4 && !tilting && (e.movementX || e.movementY)) {
@@ -3327,6 +3335,7 @@ export class LandGame {
     };
     const rightTwice = new DoubleClick();
     const midTwice = new DoubleClick();
+    const rightScroll = (this.rightScroll = new RightButtonScroll());
     // A right click on the minimap (or a click there with a move order armed) sends the selection to that spot of the map,
     // the way a right click on the ground does.
     this.mapOrder = (x, y, mode = '', twice = false) => {
@@ -3451,10 +3460,13 @@ export class LandGame {
       }
       if (bothButtonsRotate() && (e.buttons & 3) === 3 && !ui.placing) {
         this.turnDrag = true;
+        rightScroll.stop();
         this.down = null;
         return;
       }
       this.down = [e.clientX, e.clientY, e.button];
+      if (e.button === 2 && rightButtonScroll() && !orbit && !ui.placing && !ui.armed && !ui.aiming && !this.scrollLocked)
+        rightScroll.press(e.clientX, e.clientY, innerWidth, innerHeight);
     });
     addEventListener('mouseup', e => {
       if (this.setupDrag) {
@@ -3462,6 +3474,7 @@ export class LandGame {
         return;
       }
       if (e.button === 1) this.midPan = false;
+      if (e.button === 2) rightScroll.stop();
       if (this.controlsLocked) {
         this.down = null;
         return;
@@ -5834,7 +5847,7 @@ export class LandGame {
         tacticalPointer({
           land: true,
           turning: !!this.turnDrag,
-          scrolling: !!this.midPan,
+          scrolling: !!this.midPan || !!this.rightScroll?.on,
           direct: this.direct ? (this.direct.members.some(m => w.directBears(m, this.direct.direct?.target)) ? 'in' : 'out') : null,
           box: dn && dn[2] === 0 && !ui.placing && !ui.armed && Math.hypot(m.x - dn[0], m.y - dn[1]) > 5,
           armed: ui.armed,

@@ -327,6 +327,24 @@ export function setBothButtonsRotate(on) {
   } catch {}
 }
 
+let rightScroll = null;
+export function rightButtonScroll() {
+  if (rightScroll === null) {
+    try {
+      rightScroll = localStorage.getItem('swr-right-scroll') === '1';
+    } catch {
+      rightScroll = false;
+    }
+  }
+  return rightScroll;
+}
+export function setRightButtonScroll(on) {
+  rightScroll = !!on;
+  try {
+    localStorage.setItem('swr-right-scroll', on ? '1' : '0');
+  } catch {}
+}
+
 let edgeScroll = null;
 export function edgePan() {
   if (edgeScroll === null) {
@@ -404,6 +422,7 @@ export const onEdgePan = f => edgeWatchers.add(f);
 if (typeof addEventListener === 'function')
   addEventListener('storage', e => {
     if (e.key === 'swr-scroll-speed') scrollSlider = null;
+    if (e.key === 'swr-right-scroll') rightScroll = null;
     if (e.key === 'swr-galactic-zoom-speed') zoomSlider = null;
     if (e.key !== 'swr-edge-pan') return;
     edgeScroll = null;
