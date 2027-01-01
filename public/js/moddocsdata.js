@@ -726,7 +726,7 @@ export const TAGS = [
   {
     name: 'Lamp',
     intro:
-      'Lamps, glowing plants and fires that light the ground about them, the grass and low plants on it, and the air. Each `<Lamp>` is a row in a `<Ground_Look>` for lamps of one kind, and they stand still. A map can have hundreds: together they cost about as much as one. Their light does not reach walls, trees or craft, and it goes through what stands in its way. Plants take their light as they are put on the land, so they keep it when a script changes the daylight or a lamp is lost. In the shade plants take a little less of it than the ground. A ground that is not drawn (`Drawn="No"` on a `Made` map) has only the glow in the air, and so has a lamp on the land past the edge of the map.',
+      'Lamps, glowing plants and fires that light the ground about them, the grass and low plants on it, and the air. Each `<Lamp>` is a row in a `<Ground_Look>` for lamps of one kind, and they stand still. A map can have hundreds: together they cost about as much as one. Their light does not reach walls, trees or craft, and it goes through what stands in its way. Plants take their light as they are put on the land, so they keep it when a script changes the daylight or a lamp is lost. In the shade plants take less of this light than the ground does, about half with the usual shadows. A ground that is not drawn (`Drawn="No"` on a `Made` map) has only the glow in the air, and so has a lamp on the land past the edge of the map.',
     rows: [
       [
         'Types="My_Mushroom My_Lantern"',
