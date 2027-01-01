@@ -304,15 +304,17 @@ function discount(type, context, price) {
   if (!context.length) return 1;
   const categories = type.categories(),
     groups = new Map(),
-    name = ruleName(type);
+    name = ruleName(type),
+    // a type without any category is not one of All either
+    ofCategory = category => (category === 'ALL' ? categories.size > 0 : categories.has(category));
   let cap = 0.999999;
   for (const a of context) {
     if (a.price !== price) continue;
     const explicit = a.types.includes(name);
     const category =
-      a.categories.some(c => c === 'ALL' || categories.has(c)) &&
+      a.categories.some(ofCategory) &&
       !a.excludedTypes.includes(name) &&
-      !a.excludedCategories.some(c => c === 'ALL' || categories.has(c));
+      !a.excludedCategories.some(ofCategory);
     if (!explicit && !category) continue;
     if (a.wide) cap = Math.min(cap, 0.99);
     // the best of a stacking category counts, and that is a penalty when the category holds nothing else
