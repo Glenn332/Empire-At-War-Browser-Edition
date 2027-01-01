@@ -364,7 +364,12 @@ export async function loadNativeFont(face, height, stretch = 1, bold = false, ch
         const metrics = await page(0);
         // a face the game data names but nobody has (a mod's font that isn't installed) falls back to Arial, as Windows
         // substitutes it, so the text still goes through the game's glyph path instead of the page's own text
-        if (!metrics) return !own && !/^arial$/i.test(face) ? loadNativeFont('Arial', height, stretch, bold, charset) : null;
+        if (!metrics) {
+          const arial = !own && !/^arial$/i.test(face) ? await loadNativeFont('Arial', height, stretch, bold, charset) : null;
+          // ready under this face's own name too: text that asks for it again would otherwise load it without end
+          if (arial) readyFonts.set(key, arial);
+          return arial;
+        }
         const font = {
           height: metrics.height,
           ascent: metrics.ascent,
