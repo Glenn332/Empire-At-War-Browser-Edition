@@ -68,6 +68,9 @@ export const lighting = {
   // how wet the land is in the weather of a battle over it, 0 to 1, for effects that ask for it (MAP_WETNESS), or null
   wetness: { value: null }
 };
+// WebGL would send these numbers with every change of material. Nothing reads them before a map has layers, and setHazeLayers
+// turns it on then. (kept out of copies of the uniforms, or those would never send theirs)
+Object.defineProperty(lighting.hazeLayers, 'needsUpdate', { value: false, writable: true });
 export const boltLights = {
   boltAt: { value: Array.from({ length: 16 }, () => new THREE.Vector4()) },
   boltTint: { value: Array.from({ length: 16 }, () => new THREE.Vector4()) },

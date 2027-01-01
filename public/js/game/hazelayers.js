@@ -57,6 +57,8 @@ export function readHazeLayers(node, warn = text => console.warn(text)) {
 export function setHazeLayers(lighting, layers, { sun = null, lowest = 0 } = {}) {
   const numbers = lighting.hazeLayers.value.fill(0);
   if (!layers?.length) return;
+  // (from now on for good: what was sent stays in each shader until something else is)
+  lighting.hazeLayers.needsUpdate = true;
   const [x, y] = sun?.dir || [0, 0],
     far = Math.hypot(x, y) || 1;
   numbers.set([x / far, y / far, FIRST + layers.length * PARTS, 0, ...(sun?.color || [0, 0, 0]).map(value => Math.min(1, value) * SUNNY)]);

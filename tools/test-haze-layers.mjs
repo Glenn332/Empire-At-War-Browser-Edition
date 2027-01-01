@@ -1,6 +1,8 @@
 // Layers of haze by height (<Layer> in an <Air>, hazelayers.js): which rows count, and what the shaders make of them. Their own
 // code, GLSL and WGSL, is run here and compared with the haze added up step by step along the way from the eye.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { ShaderMaterial } from 'three';
 import { lighting, resetLighting } from '../public/js/model.js';
 import { parseXML } from '../public/js/xml.js';
 import { environmentOf, readLights } from '../public/js/game/battletimes.js';
@@ -54,6 +56,29 @@ assert.deepEqual([heightsOf(underWeather(dusk, rows[0])), heightsOf(underWeather
 
 // ---- what the shaders get ----
 const numbers = lighting.hazeLayers.value;
+
+// WebGL sends nothing until a map has layers, and zeros once it has them no more
+const material = new ShaderMaterial({ uniforms: { hazeLayers: lighting.hazeLayers } }),
+  // (three.js's own code, which it does not export)
+  [, sending] = readFileSync(new URL('../public/vendor/three/build/three.module.js', import.meta.url), 'utf8').match(
+    /static upload\( gl, seq, values, textures \) (\{[\s\S]+?\n\t\})/
+  ),
+  upload = new Function('gl', 'seq', 'values', 'textures', sending),
+  sentBy = ({ uniforms }) => {
+    let sent = null;
+    upload(null, [{ id: 'hazeLayers', setValue: (gl, value) => (sent = [...value]) }], uniforms, null);
+    return sent;
+  },
+  copy = material.clone();
+setHazeLayers(lighting, []);
+assert.equal(sentBy(material), null);
+setHazeLayers(lighting, [low]);
+assert.deepEqual(sentBy(material), [...numbers]);
+assert.equal(sentBy(material)[2], 5);
+assert.deepEqual(sentBy(copy), [...numbers], 'a copy made before that too');
+setHazeLayers(lighting, []);
+assert(sentBy(material)?.every(value => value === 0));
+
 setGroundLight(
   { lights: [0, 1, 2].map(() => ({ dir: [3, 4, 5], color: [0.8, 0.6, 0.4] })), ambient: [0.2, 0.2, 0.2] },
   { ...look, hazeLayers: [low] },
