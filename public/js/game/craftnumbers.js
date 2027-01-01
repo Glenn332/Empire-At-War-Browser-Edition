@@ -10,6 +10,7 @@ export const CRAFT_NUMBERS = {
   Shield_Refill: [0, 100000], // points a second
   Speed: [10, 2000], // at full throttle
   Turning: [1, 720], // a second
+  Cruise: [1, 3], // how many times that speed it cruises at, with the rule Cruise_Speed; 1: it does not
   // what one shot does to another craft, whatever armor it has, and the time between two shots of all its guns together
   Gun_Damage: [0.01, 100000],
   Gun_Delay: [0.03, 60],

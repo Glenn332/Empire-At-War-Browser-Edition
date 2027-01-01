@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import * as THREE from '../public/vendor/three/build/three.module.js';
 import { useAbility } from '../public/js/game/abilities.js';
 import { controlObject, ControlRules } from '../public/js/game/controlrules.js';
+import { Cruise } from '../public/js/game/craftcruise.js';
 import { mayFire, takeRearms, WEAPONS } from '../public/js/game/craftorders.js';
 import { RemotePilot } from '../public/js/game/remotepilot.js';
 import { Seating } from '../public/js/game/seating.js';
@@ -52,7 +53,8 @@ function shooterFor(unit) {
     energy: 0.5,
     energyWait: 0,
     pow: [2, 2, 2],
-    boosting: true
+    boosting: true,
+    cruise: new Cruise()
   });
 }
 

@@ -78,6 +78,7 @@
           <li><a href="#battles-over-land">Battles over land</a></li>
           <li><a href="#pilot-abilities">Abilities for pilots</a></li>
           <li><a href="#computer-pilots">Computer pilots</a></li>
+          <li><a href="#cruising">Crossing a large battle</a></li>
           <li><a href="#moving-scenes">Moving scenes</a></li>
           <li><a href="#kept-runs">Runs to fly against</a></li>
           <li><a href="#examples">Downloads</a></li>
@@ -791,6 +792,20 @@
           <p>
             For fights that end sooner, look at the rules <code>Least_Hull_Hit</code>, <code>Crash_Speed</code> and
             <code>Crash_Fatal</code>.
+          </p>
+        </section>
+
+        <section id="cruising">
+          <h2>Crossing a large battle</h2>
+          <p>
+            On a large map, craft can cruise: a pilot who holds full throttle and flies fairly straight slowly gains speed beyond the top
+            speed. A shot, a hit or a hard turn ends it, so fights stay as fast as they were. It is off until your script says how fast:
+          </p>
+          <div data-snippet="cruising"></div>
+          <p>
+            The other numbers are under <a href="#rules">Rules of direct control</a>, each with a name that begins with
+            <code>Cruise_</code>. The game writes nothing on the screen about it. A HUD of yours finds <code>Cruise</code> and
+            <code>Cruise_Speed</code> in <code>Flight.Get_State()</code>, and a battle script asks <code>Control.Get_Cruise</code>.
           </p>
         </section>
 

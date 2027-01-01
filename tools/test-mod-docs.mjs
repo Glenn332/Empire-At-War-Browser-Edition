@@ -375,6 +375,14 @@ modes.call(control, 'On_Casualty', player, 'Soldier');
 modes.call(control, 'On_Update', 1);
 assert.equal(world.controlRules.get('Respawn_Delay'), 10);
 assert.equal(world.controlRules.allows('Vehicle'), false);
+const { db } = await import('../public/js/gamedata.js');
+db.type = name => ({ name });
+run('cruising', docs.SNIPPETS.cruising.code);
+delete db.type;
+assert.deepEqual(
+  [world.controlRules.get('Cruise_Speed'), world.controlRules.craft.ofType({ name: 'TIE_Bomber_Squadron' })],
+  [2, { Cruise: 1 }]
+);
 // the part of the file shown is a part of the real one
 const real = readFileSync(here('../public/mods/battlefront/Data/Scripts/Modes/Battlefront_Control.lua'), 'utf8');
 for (const [, name, was] of docs.SNIPPETS['change-control'].code.matchAll(/(\w+) = [\d.]+,?\s+-- was ([\d.]+)/g)) assert(new RegExp(`${name} = ${was}\\b`).test(real), name);

@@ -36,8 +36,8 @@ export function takeRearms(unit) {
 
 const paceOf = value => Math.min(MOST_PACE, Math.max(LEAST_PACE, value));
 const paceFrom = row =>
-  Array.isArray(row) && row.length === 3 && row.every(Number.isFinite)
-    ? { speed: paceOf(row[0]), turn: paceOf(row[1]), until: row[2] }
+  Array.isArray(row) && row.length >= 3 && row.every(Number.isFinite)
+    ? { speed: paceOf(row[0]), turn: paceOf(row[1]), until: row[2], cruises: row[3] !== 0 }
     : undefined;
 
 // (Ships turn by their own rate alone, whatever a status says.)
@@ -104,6 +104,11 @@ export class CraftOrders {
     this.give(entity, ({ off = [] }) => ({ off: WEAPONS.filter(name => (name in values ? values[name] === false : off.includes(name))) }));
   }
 
+  mayCruise(id, time) {
+    const { pace } = this.of(id);
+    return !pace || pace.cruises || (pace.until > 0 && pace.until <= time);
+  }
+
   // Nothing harms it until that time of the battle.
   shelter(entity, until) {
     this.give(entity, () => ({ safe: until }));
@@ -120,13 +125,14 @@ export class CraftOrders {
     this.give(entity, () => ({ water: water || undefined }));
   }
 
-  // values: { Speed, Turning } as shares and Seconds, without which it lasts; false to end it
+  // values: { Speed, Turning } as shares, Cruise and Seconds, without which it lasts; false to end it
   setPace(world, entity, values) {
-    const { Speed = 1, Turning = 1, Seconds } = values || {},
+    const { Speed = 1, Turning = 1, Cruise, Seconds } = values || {},
       pace = values && {
         speed: paceOf(Speed),
         turn: paceOf(Turning),
-        until: Seconds === undefined ? 0 : world.time + Math.max(0, Seconds)
+        until: Seconds === undefined ? 0 : world.time + Math.max(0, Seconds),
+        cruises: Cruise !== false
       };
     this.give(entity, () => ({ pace: pace || undefined }));
     for (const unit of craftIn(entity)) fly(world, unit, pace);
@@ -135,7 +141,12 @@ export class CraftOrders {
   paceOf(id, time) {
     const { pace } = this.of(id);
     if (!pace || (pace.until && pace.until <= time)) return undefined;
-    return { Speed: pace.speed, Turning: pace.turn, Seconds: pace.until ? pace.until - time : undefined };
+    return {
+      Speed: pace.speed,
+      Turning: pace.turn,
+      Seconds: pace.until ? pace.until - time : undefined,
+      ...(!pace.cruises && { Cruise: false })
+    };
   }
 
   // Forgets the craft that are lost and what has run out.
@@ -157,7 +168,7 @@ export class CraftOrders {
       {
         H: held ? 1 : 0,
         W: off,
-        ...(pace && { P: [pace.speed, pace.turn, pace.until] }),
+        ...(pace && { P: [pace.speed, pace.turn, pace.until, ...(pace.cruises ? [] : [0])] }),
         ...(safe && { S: safe }),
         ...(water && { T: contactValues(water) })
       }

@@ -630,7 +630,8 @@ export class SpaceNet extends SpaceHost {
         id: this.hostId(m),
         t: Math.round(this.poseTime(now)),
         p: [m.x, m.y, m.z || 0, m.heading, m.pitch || 0, m.roll || 0, m.speed || 0],
-        a: m.isFighter ? s.selfAimed?.held() : undefined
+        a: m.isFighter ? s.selfAimed?.held() : undefined,
+        c: s.cruising || undefined
       });
       const T = s.target && !s.target.dead ? this.hostId(s.target) || 0 : 0,
         key = T + ':' + (s.focus ? 1 : 0) + ':' + (s.fireAtWill ? 1 : 0);
