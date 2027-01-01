@@ -12,6 +12,7 @@ import { lineThrough } from '../public/js/game/pilotcourse.js';
 const STEP = 1 / 30,
   levels = readPilotLevels(`<Computer_Pilots><Level Name="Plain"></Level>
     <Level Name="Good"><Course_Line>1</Course_Line><Course_Pace>1</Course_Pace></Level>
+    <Level Name="Careful"><Course_Line>1</Course_Line><Course_Pace>0.2</Course_Pace></Level>
     <Level Name="Poor"><Course_Line>0</Course_Line><Course_Pace>1.4</Course_Pace><Course_Error>1.5</Course_Error></Level></Computer_Pilots>`),
   SIDES = [
     { id: 0, team: 'A' },
@@ -141,8 +142,9 @@ const timeOf = level => {
   assert.equal(missed.length, 11, 'every point in every lap');
   return scene.done[0][1];
 };
-const [good, plain, poor] = ['Good', 'Plain', 'Poor'].map(timeOf);
-console.log('three laps in seconds', good.toFixed(1), plain.toFixed(1), poor.toFixed(1));
+const [good, careful, plain, poor] = ['Good', 'Careful', 'Plain', 'Poor'].map(timeOf);
+console.log('three laps in seconds', good.toFixed(1), careful.toFixed(1), plain.toFixed(1), poor.toFixed(1));
+assert(good < careful - 1, 'one that brakes more for bends is slower');
 assert(good < plain && plain < poor, 'a better pilot is faster');
 
 // ---- a point it cannot reach at once ----

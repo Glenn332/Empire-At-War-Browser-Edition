@@ -14,14 +14,20 @@ lighting.sunDir.value.set(0.5, 0, 0.8).normalize();
 lighting.shadowOn.value = 1;
 
 // ---- hull light clamping ----
-const level = peak => (peak > 0.7 ? 0.7 + 0.35 * (1 - Math.exp((0.7 - peak) * 2)) : peak);
-for (let peak = 0, previous = -1; peak < 4; peak += 0.01) {
-  const out = level(peak);
-  assert(out > previous, 'hull light stays strictly increasing');
-  assert(out <= 1.05, `hull light stays capped below 1.05 (got ${out})`);
-  assert(out <= peak + 1e-9, 'hull light never brightens beyond input');
-  if (peak <= 0.7) assert.equal(out, peak, 'darker light under 0.7 is untouched');
-  previous = out;
+// (what the shaders of both renderers say, worked out here for a grey light)
+for (const file of ['model.js', 'gpu/programs.js']) {
+  const [, sum] = /hullLight\(.*?return (.*?); }/.exec(readFileSync(new URL('../public/js/' + file, import.meta.url), 'utf8')),
+    worked = new Function('c', 'own', 'p', 'exp', 'select', `return ${sum}`),
+    level = (peak, own = 1) => worked(peak, own, Math.max(peak, 0.001), Math.exp, (no, yes, when) => (when ? yes : no));
+  for (let peak = 0, previous = -1; peak < 4; peak += 0.01) {
+    const out = level(peak);
+    assert(out > previous, `${file}: hull light stays strictly increasing`);
+    assert(out <= 1.05, `${file}: hull light stays capped below 1.05 (got ${out})`);
+    assert(out <= peak + 1e-9, `${file}: hull light never brightens beyond input`);
+    if (peak <= 0.7) assert.equal(out, peak, `${file}: darker light under 0.7 is untouched`);
+    assert.equal(level(peak, 0), peak, `${file}: and all light on what is no craft`);
+    previous = out;
+  }
 }
 
 // ---- open sky, streets, roofs and weather ----

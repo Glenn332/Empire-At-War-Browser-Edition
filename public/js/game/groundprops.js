@@ -699,6 +699,7 @@ export class GroundProps {
         part.geometry.dispose();
         if (part.simple) part.simple.dispose();
         if (part.far) part.far.dispose();
+        if (part.cut) part.cut.dispose();
         if (part.isGrass) part.material.dispose();
       }
     }

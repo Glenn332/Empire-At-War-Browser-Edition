@@ -5,6 +5,10 @@ import { Box3, PerspectiveCamera, Vector2, Vector3, Vector4 } from 'three';
 import { Mirror, mirroredPart } from '../public/js/game/groundwater.js';
 import { drawnBy, turnedBy, weatherOnWater } from '../public/js/game/waterweather.js';
 
+// (the same numbers in every run)
+let seed = 1;
+Math.random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+
 const LEVEL = 40,
   [WIDE, HIGH] = [1720, 720],
   between = (low, high) => low + Math.random() * (high - low),

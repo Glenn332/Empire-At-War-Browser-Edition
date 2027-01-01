@@ -133,7 +133,7 @@ shooter.target = craftAt(400, 0);
 shooter.locked = false;
 shooter.lockT = 0;
 pilot.y = 0;
-fly(0.1);
+shooter.lockStep(pilot, 1 / 30);
 assert(shooter.isTargetCovered, 'a new target is looked at once');
 shooter.gun2 = [missile];
 controlRules.set('Missile_Cone', 10);

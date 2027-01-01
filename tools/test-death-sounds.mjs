@@ -6,6 +6,7 @@ import { collisionOf } from '../public/js/game/collmesh.js';
 import { DeathSounds } from '../public/js/game/deathsounds.js';
 import { FlightGround } from '../public/js/game/flightground.js';
 import { readGameModes } from '../public/js/game/gamemodes.js';
+import { Renderer } from '../public/js/game/render.js';
 
 for (const name of ['Splash', 'Thud', 'Clang', 'Crack', 'Crunch', 'Leaves', 'Hiss', 'Boom', 'Tin', 'Coral', 'Brick'])
   db.sfx.set(name.toUpperCase(), new ObjType('SFXEvent', name));
@@ -55,6 +56,16 @@ assert.deepEqual(heard, [
 ]);
 assert.deepEqual(lost({ ...craftIn(space, 'CORVETTE', 500, 0, 0), isFighter: false }), [], 'a ship only by a row that names it');
 assert.deepEqual(lost({ ...craftIn(space, 'DROID_1', 500, 0, 0), isFighter: false }), ['Tin']);
+
+// what draws the loss of a craft tells them, also of one without a model
+{
+  const told = [],
+    kindAt = () => 'water',
+    craft = { type: new ObjType('SpaceUnit', 'WING'), obj: { visible: true }, isFighter: false, x: 0, y: 0, z: 0 },
+    renderer = { deathSounds: { lost: (...what) => told.push(what) }, groundView: { kindAt }, clones: [] };
+  Renderer.prototype.deathClone.call(renderer, craft, '', false, 1, 2, 3);
+  assert.deepEqual(told, [[craft, { x: 1, y: 2, z: 3 }, kindAt]]);
+}
 
 // ---- over land ----
 const SIZE = 201,

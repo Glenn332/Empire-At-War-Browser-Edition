@@ -3,6 +3,10 @@
 // marked `gpuBlock` is drawn from bundles that are kept, with what its things have now.
 import assert from 'node:assert/strict';
 
+// (the same numbers in every run)
+let seed = 1;
+Math.random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+
 let log = [],
   sent = 0;
 const pipes = [];

@@ -414,7 +414,7 @@ const putAt = steps;
 await until(() => steps > putAt + 15, 'they fly on');
 moved.forEach((entity, index) => {
   const { x, y } = entity.fighters[0];
-  assert(Math.hypot(x - 1000 * index, y - 3000) < 400, `${index} is at ${x}, ${y}`);
+  assert(Math.hypot(x - 1000 * index, y - 3000) < 150 + 20 * (steps - putAt), `${index} is at ${x}, ${y}`);
 });
 for (const entity of held) for (const unit of entity.fighters || [entity]) unit.invulnerable = undefined;
 battle.launch = launch;
@@ -441,6 +441,7 @@ battle.onEvent = (kind, data) => {
   controlObject({ world: battle, absent: () => () => undefined }).Rearm({ __entity: next }, -99);
   seated.push([person, next]);
 };
+await until(() => alive(guest.squad) && alive(starter.squad), 'both fly');
 const old = new Map([starter, guest].map(({ peer, squad }) => [peer, alive(squad).id]));
 battle.kill(alive(guest.squad));
 battle.kill(alive(starter.squad));

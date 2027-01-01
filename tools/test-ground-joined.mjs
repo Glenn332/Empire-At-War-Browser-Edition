@@ -4,6 +4,10 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { CellsInView, Joined } from '../public/js/game/groundjoined.js';
 
+// (the same numbers in every run)
+let seed = 1;
+Math.random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+
 const TILE = 1600,
   WATER = 20,
   between = (low, high) => low + Math.random() * (high - low),
