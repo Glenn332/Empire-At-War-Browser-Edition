@@ -10,7 +10,7 @@ import {
   logRows,
   logLegend,
   advisorHints,
-  setAdvisorHints,
+  chooseAdvisorHints,
   techTreeDialog,
   updateHistory
 } from './galacticlogdata.js';
@@ -196,9 +196,7 @@ export class GalacticLog {
     const player = this.game.galaxy.players.find(p => p.faction === this.game.me),
       flags = advisorHints(player);
     d.check('IDC_HINTS_CHECK', Object.values(flags).some(Boolean), on => {
-      setAdvisorHints(player, on);
-      // the host writes the saved games, so it has to know what this player chose
-      if (this.game.net && !this.game.net.host) this.game.order({ c: 'advisorHints', on });
+      chooseAdvisorHints(this.game, on);
     });
     const work = [this.picture(d, 'IDC_DROID_PICTURE_', db.faction(this.game.me)?.str('Helper_Icon_Name'))];
     for (const [i, item] of logLegend().entries()) {

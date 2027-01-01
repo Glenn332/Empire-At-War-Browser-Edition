@@ -15,6 +15,7 @@ import { restoreCaptured } from './shipcontrol.js';
 import { keptField, setRank } from './shiprecords.js';
 import { unitNameField } from './unitnames.js';
 import { ownText } from '../ownlabels.js';
+import { saveAdvisorState } from './advisorhints.js';
 
 export const SAVE_VERSION = 2;
 export const MODES = ['space', 'land', 'galactic'];
@@ -28,8 +29,14 @@ export async function snapshotNow(game, name = '') {
   if (game.galactic && game.net?.lock?.campaignStream?.requestSave)
     return game.net.lock.campaignStream.requestSave(name);
   if (game.tacticalCinematics?.on) game.tacticalCinematics.endMode();
-  if (game.mirror) return withMultiplayer(game, withContent(await game.mirror.save(name)));
+  if (game.mirror) return withMultiplayer(game, withContent(withBattleHints(game, await game.mirror.save(name))));
   return snapshot(game, name);
+}
+
+// the battle thread that wrote the save does not know what the player chose in the droid log
+function withBattleHints(game, save) {
+  saveAdvisorState(game.setup.campaign?.galaxy?.players, save?.campaign?.setup?.campaign?.galaxy?.players, game.human?.factionName);
+  return save;
 }
 
 function withContent(save) {

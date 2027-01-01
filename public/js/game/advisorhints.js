@@ -11,6 +11,42 @@ export function setAdvisorHints(player, on) {
   flags.Galactic = flags.Space = flags.Land = on;
 }
 
+// The hints box of the droid log on the galaxy map, or of a battle fought over it
+export function chooseAdvisorHints(game, on) {
+  const player = game.galaxy.players.find(other => other.faction === game.me);
+  if (!player) return;
+  setAdvisorHints(player, on);
+  // the host writes the saved games, so it has to know what this player chose
+  if (game.net && !game.net.host) game.order({ c: 'advisorHints', on });
+}
+
+// One box covers the galaxy map and its battles. A battle in a frame uses the setting of the galaxy it lies over;
+// a battle with the page to itself uses the galaxy it was started with, which goes back to the map afterwards.
+// Null in a skirmish, which belongs to no galaxy.
+export function battleAdvisorHints(game, view = typeof window === 'undefined' ? null : window) {
+  const faction = game.human?.factionName;
+  const kept = [];
+  for (let current = game; current; ) {
+    if (current.galactic) {
+      const player = current.galaxy.players.find(other => other.faction === current.me);
+      return player ? { flags: advisorHints(player), choose: on => chooseAdvisorHints(current, on) } : null;
+    }
+    for (const galaxy of [current.setup?.campaign?.galaxy, current.tacticalCampaign?.galaxy]) {
+      const player = galaxy?.players?.find(other => other.faction === faction);
+      if (player) kept.push(player);
+    }
+    if (!view || view.parent === view) break;
+    view = view.parent;
+    try {
+      current = view.game;
+    } catch {
+      // the game is shown inside a page of another site
+      break;
+    }
+  }
+  return kept.length ? { flags: advisorHints(kept[0]), choose: on => kept.forEach(player => setAdvisorHints(player, on)) } : null;
+}
+
 const MODES = ['Galactic', 'Space', 'Land'];
 
 // Which hint comes next, when it is due and whether hints are on belong to each player's own screen. The host's
@@ -37,9 +73,10 @@ export function keepAdvisorState(players, incoming, previous) {
   };
 }
 
-// A guest's saved game is written by the host and gets the guest's own hint state back.
+// A guest's saved game is written by the host, and a battle's outcome and saved game by its own thread: they get the
+// hint state of the player's screen back.
 export function saveAdvisorState(players, savedPlayers, faction) {
-  const player = players.find(other => other.faction === faction);
+  const player = players?.find(other => other.faction === faction);
   const saved = savedPlayers?.find(other => other.faction === faction);
   if (!player || !saved) return;
   saved.advisorHints = { ...advisorHints(player) };

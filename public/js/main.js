@@ -74,6 +74,7 @@ import { BenchOverlay } from './benchoverlay.js';
 import { texturesReady, eachTextureReady, loadTexture, textureBytes, dxtSupported, releaseKeptPictures } from './dds.js';
 import { loadParticles } from './particles.js';
 import { Advisor } from './game/advisor.js';
+import { saveAdvisorState } from './game/advisorhints.js';
 import { FrontEnd } from './game/frontend.js';
 import { playStartupMovies } from './game/startupmovies.js';
 import { wreckPieces, wreckScripts } from './game/scriptobjects.js';
@@ -2131,6 +2132,7 @@ class Game {
       mpBattleParent().mpBattles.returned(result);
       return;
     }
+    saveAdvisorState(cb.galaxy?.players, galaxy?.players, this.human?.factionName);
     stageStart({
       mode: 'galactic',
       players: [],
