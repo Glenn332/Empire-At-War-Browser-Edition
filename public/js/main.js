@@ -75,6 +75,7 @@ import { loadParticles } from './particles.js';
 import { Advisor } from './game/advisor.js';
 import { FrontEnd } from './game/frontend.js';
 import { playStartupMovies } from './game/startupmovies.js';
+import { wreckPieces, wreckScripts } from './game/scriptobjects.js';
 import { InstantBattle, placeInstantBattle, shipsOf, pickName, leftOutOfInstant } from './game/instantbattle.js';
 import { openInstantBattle } from './game/instantmenu.js';
 import { emptyBattleSetup, openModeSetup } from './game/modesetup.js';
@@ -473,6 +474,9 @@ class Game {
     for (const o of map.objects) modelsForType(startAreas.typeFor(o) || o.type, factions, names, seen, isPad(o.type) ? null : later);
     if (this.setup.attract)
       for (const t of await scriptTypes(map.objects.map(o => o.type.str('Lua_Script').trim()))) modelsForType(t, null, names, seen, null);
+    // a wreck's script runs the moment a ship dies, so what it creates cannot wait for the art that streams in later
+    this.wreckPieces = wreckPieces(await scriptTypes([...new Set([...seen].flatMap(wreckScripts))]));
+    for (const t of this.wreckPieces) modelsForType(t, null, names, seen, null);
     const tacticalWeapons = [...seen].filter(isTacticalSuperweapon),
       superweaponAssets = new Set();
     if (tacticalWeapons.length)
@@ -623,6 +627,7 @@ class Game {
         .then(h => {
           this.scripts = h;
           world.scripts = h;
+          h?.readAhead(this.wreckPieces);
           if (h && new URLSearchParams(location.search).has('noplans')) h.plansOff = true;
           if (h && !this.setup.net) h.budgetMs = 4;
         })

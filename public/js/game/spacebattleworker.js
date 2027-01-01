@@ -18,6 +18,7 @@ import { preloadModels, modelSettled } from '../model.js';
 import { restoreEntityTypes, buildsAside } from './artpreload.js';
 import { keepPositionsOnly } from '../alo.js';
 import { scriptTypes } from './storyart.js';
+import { wreckPieces, wreckScripts } from './scriptobjects.js';
 import { loadALA, animName } from '../ala.js';
 import { findFiles } from '../vfs.js';
 import { applyBattlePopulation } from './cheats.js';
@@ -392,10 +393,18 @@ async function minds(w, m, map, events, thing, refs) {
       });
   if (scripts && fixed) {
     const named = new Set(),
+      wrecks = new Set(),
       known = new Set();
-    for (const e of [...w.units, ...(w.squads || [])]) if (e.type) named.add(e.type.str('Lua_Script').trim());
-    const more = new Set();
-    for (const t of await scriptTypes([...named]).catch(() => [])) modelsForType(t, null, more, known, buildsAside(t, m.net));
+    for (const e of [...w.units, ...(w.squads || [])])
+      if (e.type) {
+        named.add(e.type.str('Lua_Script').trim());
+        for (const name of wreckScripts(e.type)) wrecks.add(name);
+      }
+    const more = new Set(),
+      made = await scriptTypes([...named]).catch(() => []),
+      pieces = wreckPieces(await scriptTypes([...wrecks]).catch(() => []));
+    scripts.readAhead(pieces);
+    for (const t of new Set([...made, ...pieces])) modelsForType(t, null, more, known, buildsAside(t, m.net));
     await preloadModels([...more].filter(Boolean)).catch(() => null);
   }
   const artFor = artLoader(w, fixed, !!m.net);

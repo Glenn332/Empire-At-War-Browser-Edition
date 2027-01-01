@@ -991,10 +991,32 @@ export class GalacticGame {
       if (files[i]) (this.modelProxyEffects ||= []).push(new ModelProxyEffect(manager, files[i], inst, proxy));
     });
   }
-  async attachParticle(p, name, bone) {
+  // Gives the effect as an object at once, { ended, end() }; one without Particle_Lifetime_Frames stays until it is ended.
+  attachParticle(p, name, bone) {
     const type = db.type(String(name || '')),
       file = type?.str('Galactic_Model_Name');
-    if (!file || this.over || !(await loadParticles(file))) return;
+    if (!file || this.over) return null;
+    const shown = (this.attachedEffects ||= new Map()),
+      id = (this.lastAttachedEffect = (this.lastAttachedEffect || 0) + 1);
+    const effect = {
+      type,
+      planet: p.index,
+      bone,
+      ended: false,
+      handle: null,
+      end() {
+        this.ended = true;
+        this.handle?.stop();
+        shown.delete(id);
+      }
+    };
+    shown.set(id, effect);
+    this.playAttached(effect, file, p, bone).catch(error => console.warn('Attached effect', name, error));
+    return effect;
+  }
+  async playAttached(effect, file, p, bone) {
+    const { type } = effect;
+    if (!(await loadParticles(file)) || this.over || effect.ended) return;
     const scene = type.bool('In_Background')
       ? this.backgroundScene
       : type.bool('In_Midground')
@@ -1008,11 +1030,11 @@ export class GalacticGame {
       manager = new ParticleManager(scene);
       managers.set(scene, manager);
     }
-    const end = (this.galaxy.time || 0) + type.num('Particle_Lifetime_Frames', 0) / LOGIC_FPS,
+    const frames = type.num('Particle_Lifetime_Frames', 0),
+      end = frames > 0 ? (this.galaxy.time || 0) + frames / LOGIC_FPS : Infinity,
       at = new THREE.Vector3();
-    let handle = null;
-    handle = manager.spawn(file, frame => {
-      if ((this.galaxy.time || 0) >= end && handle?.emitting) handle.stop();
+    effect.handle = manager.spawn(file, frame => {
+      if (!effect.ended && (this.galaxy.time || 0) >= end) effect.end();
       const root = this.planetViews[p.index]?.inst?.root,
         b = bone && this.planetViews[p.index]?.inst?.boneByName.get(String(bone).toUpperCase());
       if (b) b.getWorldPosition(at);
@@ -5032,6 +5054,7 @@ export class GalacticGame {
       const pv = this.planetViews[i];
       if (!pv?.inst) continue;
       let state = !intelligence(this.galaxy, this.galaxy.planets[i])?.discovered ? 2 : this.view.zoom > 0 || this.view.dir > 0 ? 1 : 0;
+      pv.inst.root.visible = !this.galaxy.planets[i].modelHidden;
       if (state && !pv.inst.alts?.[state]?.length) state = 0;
       if (pv.alt !== state) {
         pv.alt = state;

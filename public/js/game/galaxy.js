@@ -495,6 +495,7 @@ export function snapshotGalaxy(g, { projection = false } = {}) {
       owner: p.owner,
       revealed: !!p.revealed,
       restricted: !!p.restricted,
+      ...(p.modelHidden ? { modelHidden: true } : {}),
       ...(p.storyRevealed !== undefined ? { storyRevealed: !!p.storyRevealed } : {}),
       marketRestricted: !!p.marketRestricted,
       invasionEnabled: p.invasionEnabled !== false,
@@ -704,6 +705,7 @@ export function applyGalaxy(g, s) {
     });
     p.revealed = !!sp.revealed;
     p.restricted = !!sp.restricted;
+    p.modelHidden = !!sp.modelHidden;
     if (sp.storyRevealed !== undefined) p.storyRevealed = !!sp.storyRevealed;
     else delete p.storyRevealed;
     p.marketRestricted = !!sp.marketRestricted;

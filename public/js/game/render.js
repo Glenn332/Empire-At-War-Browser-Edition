@@ -1918,6 +1918,44 @@ export class Renderer {
     );
   }
 
+  // The effect of a script's object: it plays until endScriptEffect, on the unit it hangs on (`host`) or where it stands.
+  scriptEffect(id, file, at, scale, host = null, bone = '') {
+    const fx = this.fxParticles,
+      playing = (this.scriptEffects ||= new Map()),
+      local = host ? attachmentLocal(host, bone ? [bone] : null) : null,
+      effect = { handle: null };
+    playing.set(id, effect);
+    const start = () => {
+      if (playing.get(id) !== effect || fx.systems.length >= 450) return;
+      const state = fx.state(file);
+      if (state === 'loading') setTimeout(start, ABILITY_FX_RETRY_MS);
+      if (state === 'missing') this.scriptEffectModel(effect, file, host || at, scale);
+      if (state !== 'ready') return;
+      effect.handle = fx.spawn(file, frame => {
+        placeAttached(frame, host || at, local);
+        frame.scale = scale;
+      });
+    };
+    start();
+  }
+  // An effect type can have a model with meshes in place of a particle file.
+  async scriptEffectModel(effect, file, at, scale) {
+    const model = await loadModel(file).catch(() => null);
+    if (!model || effect.ended) return;
+    effect.model = model.root;
+    effect.model.position.set(at.x, at.y, at.z || 0);
+    effect.model.scale.setScalar(scale);
+    this.scene.add(effect.model);
+  }
+  endScriptEffect(id) {
+    const effect = this.scriptEffects?.get(id);
+    if (!effect) return;
+    effect.ended = true;
+    effect.handle?.stop();
+    if (effect.model) this.scene.remove(effect.model);
+    this.scriptEffects.delete(id);
+  }
+
   abilityFx(u, abilityIndex, file, boneNames = null, requestedAt = performance.now()) {
     const fx = this.fxParticles,
       ability = u && !u.dead && u.abilities ? u.abilities[abilityIndex] : null;

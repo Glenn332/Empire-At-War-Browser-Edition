@@ -85,12 +85,27 @@ export function storyView(game, pid) {
     const value = story.values.get(name);
     if (typeof value === 'string' || Number.isFinite(value)) values.push([name, value]);
   }
-  return { goals, holds, choices, values, waiting: story?.choices?.values().next().value?.owner };
+  // the effects scripts have hung on planets, so a player who joins later gets those that are still there as well
+  const effects = [...(game.attachedEffects || [])].map(([id, { type, planet, bone }]) => [id, planet, type.name, bone ?? null]);
+  return { goals, holds, choices, values, effects, waiting: story?.choices?.values().next().value?.owner };
+}
+
+function showAttachedEffects(game, effects) {
+  const shown = (game.hostEffects ||= new Map()),
+    wanted = new Set(effects.map(([id]) => id));
+  for (const [id, effect] of shown)
+    if (!wanted.has(id)) {
+      effect?.end();
+      shown.delete(id);
+    }
+  for (const [id, planet, type, bone] of effects)
+    if (!shown.has(id)) shown.set(id, game.attachParticle?.(game.galaxy.planets[planet], type, bone));
 }
 
 export function applyStoryView(game, view, lookup) {
   const story = game.story;
   if (!story) return;
+  showAttachedEffects(game, view.effects || []);
   const read = new Set(story.storyGoals.filter(goal => goal.read).map(goal => goal.id));
   story.storyGoals = structuredClone(view.goals);
   for (const goal of story.storyGoals) if (read.has(goal.id)) goal.read = true;

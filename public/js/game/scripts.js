@@ -18,6 +18,7 @@ import { tacticalPower } from './galacticforces.js';
 import { SpecialWeapon } from './superweapon.js';
 import { ModeHost } from './modehost.js';
 import { SIDES, sideShare } from './shieldsides.js';
+import { isEffectType, wreckScripts } from './scriptobjects.js';
 
 const settable = (o, k) => {
   for (let p = o; p; p = Object.getPrototypeOf(p)) {
@@ -38,6 +39,7 @@ const scriptMarkers = w => {
   const out = [];
   for (const list of w.mapObjects?.values() || []) for (const o of list) if (o?.mapMarker && !o.dead) out.push(o);
   for (const o of w.upgradeObjects || []) if (!o.dead) out.push(o);
+  for (const o of w.scriptObjects || []) if (!o.dead) out.push(o);
   for (const o of shipPassengers(w)) out.push(o);
   return out;
 };
@@ -290,6 +292,13 @@ export class ScriptHost {
     }
     this.fetch(key, file);
     return undefined;
+  }
+  // Reads the scripts of types a battle will need at once.
+  readAhead(types = []) {
+    for (const type of types) {
+      const name = type.str('Lua_Script').trim();
+      if (name) this.source(name.toUpperCase());
+    }
   }
   // Reads a script and every module it requires, so it can start without waiting for a file.
   async readWithModules(key) {
@@ -1260,8 +1269,12 @@ export class ScriptHost {
         if (w.audio.playAt && owner && !self.localizedSFX) w.audio.playAt(owner, String(name || ''), e.x, e.y, lead(e) || e);
         else w.audio.play(String(name || ''), e.x, e.y);
       },
-      Attach_Particle_Effect: name => {
-        const t = db.type(String(name || '')),
+      // Gives the script the effect as an object, so it can be taken away again.
+      Attach_Particle_Effect: (kind, bone) => {
+        const t = kind?.__type || db.type(String(kind || '')),
+          host = lead(e);
+        if (t && host && w.scriptEffect) return self.wrap(w.scriptEffect(t, host.player, host, host, typeof bone === 'string' ? bone : ''));
+        const name = t?.name ?? kind,
           file = t ? t.str('Space_Model_Name') || t.str('Land_Model_Name') : String(name || '');
         const fx = self.game.renderer && self.game.renderer.fxParticles;
         if (fx && file)
@@ -1311,6 +1324,10 @@ export class ScriptHost {
       },
       Despawn: () => {
         if (e.passenger) return e.despawn(w);
+        if (e.scriptOnly) {
+          e.dead = true;
+          return;
+        }
         for (const u of e.isSquad ? e.fighters.slice() : [e]) w.removeUnit(u);
         if (!e.isSquad) w.handOverStation?.(e);
         if (e.isSquad) {
@@ -1852,6 +1869,10 @@ export class ScriptHost {
         if (this.game.grantUpgrade) this.game.grantUpgrade(t, p);
         else w.applyUpgrade?.(p, t);
         vm.push(undefined, L);
+        return 1;
+      }
+      if (w.scriptEffect && isEffectType(t)) {
+        vm.push(this.wrap(w.scriptEffect(t, p, at)), L);
         return 1;
       }
       if (this.game.spawnNow) {
@@ -2524,9 +2545,11 @@ export class ScriptHost {
       if (e.scripted || e.dead || (this.land && e.forming)) continue;
       e.scripted = true;
       // The flight of a standalone fighter already runs its script and owns its movement orders.
-      if (!this.land && e.isFighter && e.squad?.type === e.type) continue;
       const type = e.scriptType || e.type,
         name = type.str('Lua_Script');
+      // the scripts of the wrecks it can leave are read now, so they start with the wreck
+      if (!this.land) for (const wreck of wreckScripts(type)) this.source(wreck.toUpperCase());
+      if (!this.land && e.isFighter && e.squad?.type === e.type) continue;
       if (!name || this.inert.has(type)) continue;
       e.ownScript = this.add({ e, name, key: name.toUpperCase(), state: 'new', next: 0, prox: [], events: [], values: new Map(), exit: false });
     }

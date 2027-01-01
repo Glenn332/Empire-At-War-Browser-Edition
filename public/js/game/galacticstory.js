@@ -1610,8 +1610,24 @@ export class GalacticStoryHost extends StoryPlots {
             if (D.on) this.dbg('changes', owner.__faction, nameOf(p) + ' given to ' + owner.__faction + (old ? ' (was ' + old + ')' : ''));
           }
         },
+        // takes the planet's model off the map; its name and its lanes stay, as in the original game
+        Hide: hidden => {
+          p.modelHidden = hidden !== false;
+        },
         Attach_Particle_Effect: (type, bone) => {
-          this.game.attachParticle?.(p, type?.__name ?? type, typeof bone === 'string' ? bone : null);
+          const effect = this.game.attachParticle?.(p, type?.__name ?? type, typeof bone === 'string' ? bone : null);
+          return (
+            effect && {
+              __wrap: true,
+              __name: 'GameObject',
+              Is_Valid: () => !effect.ended,
+              Despawn: () => effect.end(),
+              Get_Type: () => this.type(effect.type),
+              Get_Owner: () => wrapper.Get_Owner(),
+              Get_Position: () => wrapper.Get_Position(),
+              __missing: this.absent('Effect')
+            }
+          );
         },
         __missing: this.absent('Planet')
       };
@@ -3085,9 +3101,10 @@ export class GalacticStoryHost extends StoryPlots {
       const definitions = vm.call(inst.env, 'Base_Definitions');
       if (!definitions.ok && !definitions.missing) throw new Error(definitions.error);
       if (inst.objectWrapper) vm.set(inst.env, 'Object', inst.objectWrapper);
+      // as in the original game the script hears of the start before its own loop runs for the first time
       for (const [name, args] of inst.initialCallbacks || []) {
-        const fn = vm.ref(inst.env, name);
-        if (fn) inst.events.push({ fn, params: args, release: true });
+        const heard = vm.call(inst.env, name, ...args);
+        if (!heard.ok && !heard.missing) throw new Error(heard.error);
       }
       inst.thread = vm.thread(inst.env, 'main');
       inst.rate = Math.max(1 / 30, +vm.read(inst.env, 'ServiceRate') || 0.2);

@@ -109,7 +109,7 @@ const GROUPS = [
       ],
       ['Fog of war: grid tiles, regrow, reinforcement overlay', D, "the original has no 'explored' shade; fog grows back after 6 s"],
       ['Selection rings with stencil masking', D, 'rings of neighbouring units join into one outline, as the material defines; a ring material with its own effect draws with that effect and its moving textures, in the colour of the faction or of the player in multiplayer'],
-      ['Wrecks with break-up animations', D],
+      ['Wrecks with break-up animations', D, 'a wreck whose type names a script runs it, and the effects scripts make keep their size and lifetime and end when a script removes them, on the galaxy map too'],
       [
         'Engine glows',
         D,

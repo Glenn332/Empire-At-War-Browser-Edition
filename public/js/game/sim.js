@@ -3,6 +3,7 @@ import { battleEra, spaceLoadout } from './battleera.js';
 import { placeAddedBones } from './addedbones.js';
 import { revealApplies } from './fogreveal.js';
 import { absorb, recharge, sharesOf, strengthen } from './shieldsides.js';
+import { addEffect, addScriptedWreck, isEffectType, stepScriptObjects } from './scriptobjects.js';
 import { leaveWreck, stepWrecks, stopShot, wreckBlocks, wreckStrike } from './wrecks.js';
 import { groundInFront, isBehindGround, isOnGround } from './groundhits.js';
 import {
@@ -3531,6 +3532,11 @@ export class World {
     }
   }
 
+  // An effect type a script places, or hangs on a unit (host), by a bone of it if one is named.
+  scriptEffect(type, player, at, host = null, bone = '') {
+    return addEffect(this, type, player, at, nextId++, host, bone);
+  }
+
   // A finished upgrade is a game object owned by the buyer. Mods hang a Lua_Script on it
   // (Get_Type, Get_Owner, Despawn) to spawn units or grant effects, so it has to exist for scripts.
   upgradeObject(p, type, at = null) {
@@ -4022,6 +4028,7 @@ export class World {
       spin ? boom : '',
       size
     );
+    if (this.scripts) addScriptedWreck(this, u, ct, nextId++, spin);
     if (u.player && u.player.id >= 0 && !u.underConstruction) {
       u.player.stats.lost++;
       if (u.player.human && !u.isFighter && this.time - (this.lastLossVoice ?? -99) > 8) {
@@ -4224,6 +4231,7 @@ export class World {
       this.losingTeamBonus(0.5);
     }
     if (this.wrecks?.length) stepWrecks(this);
+    if (this.scriptObjects?.length) stepScriptObjects(this);
     this.ground?.site?.step(dt);
     this.updateProjectiles(dt);
     times.shots += performance.now() - at;
