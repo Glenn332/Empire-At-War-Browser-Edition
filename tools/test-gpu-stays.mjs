@@ -491,41 +491,90 @@ for (let i = 0; i < 4; i++) {
   for (let k = 0; k < 4; k++) assert.notEqual(seenNow(), null);
 }
 assert(grown > 0, 'and before a frame has begun');
-// what only adds its light is drawn as one too, after all that is solid and as far off as the block is
+// what is see-through, and what does not write or test depth, is never part of one: it keeps its place among all that is drawn
 {
-  const glow = Object.assign(new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.FrontSide }), {
-      name: 'solid',
-      uniforms: { v: { value: 0 } },
-      blending: THREE.CustomBlending,
-      blendSrc: THREE.OneFactor,
-      blendDst: THREE.OneFactor
+  const like = extra => Object.assign(new THREE.ShaderMaterial(), { name: 'solid', uniforms: { v: { value: 0 } } }, extra),
+    adds = { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor },
+    glow = like({ transparent: true, depthWrite: false, ...adds }),
+    blended = like({ transparent: true, depthWrite: false }),
+    pieces = [-10, -30, -50].map(z => {
+      const o = tinted(2, 1);
+      for (let i = 0; i < 2; i++) o.setMatrixAt(i, new THREE.Matrix4().setPosition(0, 0, z));
+      o.computeBoundingSphere();
+      return o;
     }),
-    lamps = [3, 4].map(many => tinted(many, 1));
-  for (const lamp of lamps) lamp.material = glow;
-  block.gpuBlock.ball = new THREE.Sphere(new THREE.Vector3(), 1000);
-  block.gpuBlock.layout++;
-  block.gpuBlock.version++;
-  const draw = () => {
-    plays.length = 0;
-    r.clear();
-    r.render(scene, camera);
-    r.endFrame();
-  };
-  for (let i = 0; i < 3; i++) draw();
-  assert.equal(plays.length, 2, 'the solid ones and the glowing ones');
-  assert.deepEqual(
-    plays[1].bundles.flatMap(q => q.many),
-    [3, 4],
-    'the glowing ones last'
-  );
-  glow.blendDst = THREE.OneMinusSrcAlphaFactor;
-  block.gpuBlock.layout++;
-  draw();
-  assert.equal(plays.length, 0, 'what lies over another has an order of its own: the group is a plain one');
-  for (const lamp of lamps) (lamp.material = looks[0]), block.remove(lamp), things.splice(things.indexOf(lamp), 1);
-  block.gpuBlock.layout++;
-  block.gpuBlock.version++;
+    // what is drawn, in its order, and whether the block was drawn as one
+    draw = isBundled => {
+      r.bundles = isBundled;
+      plays.length = 0;
+      r.clear();
+      r.render(scene, camera);
+      r.endFrame();
+      r.bundles = true;
+      return [r.lists.transparent.map(({ object }) => object), r.lists.opaque.map(({ object }) => object), plays.length];
+    },
+    cases = {
+      'one that adds': [glow, glow, glow],
+      'one alpha blended': [blended, blended, blended],
+      'one that writes depth': Array(3).fill(like({ transparent: true })),
+      'glow, blended, glow': [glow, blended, glow],
+      'a solid one that writes no depth': Array(3).fill(like({ depthWrite: false })),
+      'a solid one that does not test it': Array(3).fill(like({ depthTest: false }))
+    };
+  camera.position.set(0, 0, 0);
+  camera.updateMatrixWorld();
+  for (const ball of [new THREE.Sphere(new THREE.Vector3(), 1000), undefined])
+    for (const [name, materials] of Object.entries(cases)) {
+      const what = `${name}${ball ? '' : ' (without a ball)'}`;
+      materials.forEach((material, i) => (pieces[i].material = material));
+      block.gpuBlock.ball = ball;
+      block.gpuBlock.layout++;
+      block.gpuBlock.version++;
+      for (let i = 0; i < 3; i++) draw(true);
+      const [clear, solid, played] = draw(true),
+        plain = draw(false);
+      assert.equal(played, 0, `${what}: not in a block`);
+      assert.deepEqual(
+        clear.map(({ id }) => id),
+        plain[0].map(({ id }) => id),
+        `${what}: in the order as without bundles`
+      );
+      assert.deepEqual(
+        solid.map(({ id }) => id),
+        plain[1].map(({ id }) => id),
+        `${what}: the solid ones too`
+      );
+      if (materials[0].transparent) assert.deepEqual(clear, [...pieces].reverse(), `${what}: the farthest first`);
+      else for (const piece of pieces) assert(solid.includes(piece), `${what}: drawn for itself`);
+    }
+  for (const piece of pieces) (piece.material = looks[0]), block.remove(piece), things.splice(things.indexOf(piece), 1);
   delete block.gpuBlock.ball;
+  block.gpuBlock.layout++;
+  block.gpuBlock.version++;
+}
+// a material that is hidden, which no version tells, takes its things out in the next frame and brings them back when it is shown
+{
+  for (let i = 0; i < 3; i++) seenNow();
+  const all = () => {
+      plays.length = 0;
+      r.clear();
+      r.render(scene, camera);
+      r.endFrame();
+      return plays[0].bundles.flatMap(({ many }) => many);
+    },
+    countsOf = hidden =>
+      r
+        .blockReady(block)[0]
+        .kids.filter(o => o.visible && o.count && o.material !== hidden)
+        .map(o => o.count);
+  assert.deepEqual(all(), countsOf(null));
+  for (const hidden of [looks[1], null, looks[2], null]) {
+    for (const look of looks) look.visible = look !== hidden;
+    assert.deepEqual(all(), countsOf(hidden), hidden ? 'what is hidden is not drawn' : 'what is shown again is there');
+    made = r.bundlesMade;
+    assert.deepEqual(all(), countsOf(hidden));
+    assert.equal(r.bundlesMade, made, 'nothing is recorded while nothing changes');
+  }
 }
 // one with bones, whose place on the card is another in every frame, makes the group a plain one (kept, its pieces were torn apart from the next frame on)
 const limb = tinted(1, 1);

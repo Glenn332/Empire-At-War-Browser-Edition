@@ -245,8 +245,6 @@ const keptIn = (o, ctx) => {
   if (all) for (let i = 0; i < all.length; i++) if (all[i].ctx === ctx) return all[i];
   return null;
 };
-const addsLight = m =>
-  m.depthWrite === false && m.blending === THREE.CustomBlending && m.blendSrc === THREE.OneFactor && m.blendDst === THREE.OneFactor;
 // Whether any of `o` is in view. (Thousands of things stand where their own lists say: their ball need not be moved first.)
 const inView = o => {
   const ball = o.boundingSphere,
@@ -1177,7 +1175,8 @@ export class GPURenderer {
   // after material, from bundles made once, and only when the version changes is each asked how many of it there are now.
   // (`ball`: the sphere round all of it, if none of it is to be drawn where that is out of view.)
   // This gives them by their order, or null while not all their places are on the card (or if one of them cannot be drawn so):
-  // until then it is a group as any. (Of what is see-through only what adds its light: in which order that is done is all one.)
+  // until then it is a group as any. (Only solid things that write and test depth: what is see-through has an order of its own
+  // with everything else of the scene.)
   blockReady(group) {
     const S = this.stay,
       kids = group.children,
@@ -1194,7 +1193,9 @@ export class GPURenderer {
         o.outsideOnly ||
         !o.instanceMatrix.gpuStays ||
         !tint?.gpuStays ||
-        (material.transparent && !addsLight(material)) ||
+        material.transparent ||
+        !material.depthWrite ||
+        !material.depthTest ||
         this.stateOf(material).fam?.storage !== true ||
         // (bones have another place on the card in every frame: what is kept would point at whatever lies there next)
         this.stateOf(material).fam.bones?.(material) ||
@@ -1208,10 +1209,9 @@ export class GPURenderer {
           S.coming.set(a, 1);
           ok = false;
         }
-      const key = o.renderOrder + (material.transparent ? '+' : ''),
-        b = looks.get(key);
+      const b = looks.get(o.renderOrder);
       if (b) b.kids.push(o);
-      else looks.set(key, { group, material: null, first: null, kids: [o], runs: [] });
+      else looks.set(o.renderOrder, { group, material: null, first: null, kids: [o], runs: [] });
     }
     if (!ok) return null;
     const orderOf = ({ material }) => material.userData.sid ?? material.id;
@@ -1232,17 +1232,19 @@ export class GPURenderer {
   markOf(material, ctx) {
     ctx.marks ||= new WeakMap();
     let mark = ctx.marks.get(material);
-    if (!mark) ctx.marks.set(material, (mark = { material, frame: -1, gen: 0, state: null, g1: null, turn: 0 }));
+    if (!mark) ctx.marks.set(material, (mark = { material, frame: -1, gen: 0, state: null, g1: null, turn: 0, visible: true }));
     return mark;
   }
 
   freshen(mark, ctx) {
     mark.frame = this.frameNo;
     const state = this.stateOf(mark.material),
+      { visible } = mark.material,
       L = this.lookOf(mark.material, ctx);
-    if (state === mark.state && (!L || (L.g1 === mark.g1 && L.turn === mark.turn))) return;
+    if (state === mark.state && visible === mark.visible && (!L || (L.g1 === mark.g1 && L.turn === mark.turn))) return;
     mark.gen++;
     mark.state = state;
+    mark.visible = visible;
     if (L) (mark.g1 = L.g1), (mark.turn = L.turn);
   }
 
@@ -1260,7 +1262,7 @@ export class GPURenderer {
     if (!st) {
       st = { version: NaN, done: false, on, runs: [], parts: [], touched: 0, calls: 0, triangles: 0, bundles: [] };
       for (const { material, from, to } of block.runs)
-        st.runs.push({ mark: this.markOf(material, ctx), gen: -1, state: null, g1: null, turn: 0, from, to });
+        st.runs.push({ mark: this.markOf(material, ctx), gen: -1, state: null, g1: null, turn: 0, visible: true, from, to });
       for (let i = 0; i < kids.length; i += BLOCK_PART) st.parts.push({ recs: [], stale: true, bundle: null });
       ctx.blocks.set(block, st);
     }
@@ -1278,7 +1280,8 @@ export class GPURenderer {
       run.state = mark.state;
       run.g1 = mark.g1;
       run.turn = mark.turn;
-      if (isOther) st.done = false;
+      if (isOther || run.visible !== mark.visible) st.done = false;
+      run.visible = mark.visible;
       for (let i = run.from; i < run.to; i++) {
         const p = st.parts[Math.floor(i / BLOCK_PART)],
           k = i % BLOCK_PART,
@@ -1669,10 +1672,7 @@ export class GPURenderer {
       if (ball && object.children[0]?.frustumCulled && !_frustum.intersectsSphere(ball)) return;
       const looks = this.blockReady(object);
       if (looks) {
-        // (as far off as the middle of all of it)
-        if (ball) _v4.set(ball.center.x, ball.center.y, ball.center.z, 1).applyMatrix4(_proj);
-        for (const b of looks)
-          this.push(b.first, b.first.geometry, b.material, object.renderOrder, b.material.transparent && ball ? _v4.z : 0, null, b);
+        for (const b of looks) this.push(b.first, b.first.geometry, b.material, object.renderOrder, 0, null, b);
         return;
       }
     }

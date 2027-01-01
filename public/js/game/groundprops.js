@@ -145,15 +145,6 @@ const isShown = part => {
   return true;
 };
 
-// Whether a see-through material only adds its light, so that it is all one in which order those are drawn (gpu/renderer.js blockReady
-// takes the same ones).
-const addsLight = material =>
-  material.depthWrite === false &&
-  material.side !== THREE.DoubleSide &&
-  material.blending === THREE.CustomBlending &&
-  material.blendSrc === THREE.OneFactor &&
-  material.blendDst === THREE.OneFactor;
-
 // Marks an instanced mesh's per-instance lists as staying on the card once sent (gpu/renderer.js).
 function stays(mesh) {
   for (const attribute of [mesh.instanceMatrix, ...Object.values(mesh.geometry.attributes)])
@@ -581,8 +572,8 @@ export class GroundProps {
     mesh.matrixAutoUpdate = false;
     mesh.visible = false;
     mesh.userData.isPlant = part.isPlant;
-    const { transparent } = part.material;
-    if (!part.isPlant && (!transparent || (addsLight(part.material) && !this.joined)) && geometry.attributes.instanceTint) {
+    const { transparent, depthWrite, depthTest } = part.material;
+    if (!part.isPlant && !transparent && depthWrite && depthTest && geometry.attributes.instanceTint) {
       cell.block.add(mesh);
       // (so that its shaders are made while the battle loads)
       this.joined?.drawOf(mesh);

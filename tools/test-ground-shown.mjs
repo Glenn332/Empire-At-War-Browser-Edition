@@ -233,4 +233,31 @@ props.dispose();
   casts.dispose();
   again.dispose();
 }
+
+// ---- what goes into the block of a tile: solid things that write and test depth, and nothing else ----
+{
+  const adds = {
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneFactor
+  };
+  for (const [what, look, isIn] of [
+    ['a solid one', {}, true],
+    ['one that adds its light', adds, false],
+    ['one alpha blended', { transparent: true, depthWrite: false }, false],
+    ['a see-through one that writes depth', { transparent: true }, false],
+    ['a solid one that writes no depth', { depthWrite: false }, false],
+    ['a solid one that does not test it', { depthTest: false }, false]
+  ]) {
+    const [part] = makeKind('one').parts,
+      cell = { block: new THREE.Group(), loose: new Set() };
+    Object.assign(part.material, look);
+    const mesh = props.meshOf(part, part.geometry, things.slice(0, 2), cell);
+    assert.equal(mesh.parent === cell.block, isIn, `${what} is ${isIn ? 'in' : 'outside'} the block`);
+    assert.equal(cell.loose.has(mesh), !isIn, what);
+  }
+}
+
 console.log('ground shown ok');
