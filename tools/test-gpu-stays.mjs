@@ -130,6 +130,7 @@ families.unshift(
       ]
     })
   }),
+  family('limbs', { storage: true, modelView: false, bones: () => true, boneSource: m => m.userData.bones }),
   family('other', {})
 );
 
@@ -522,6 +523,26 @@ assert(grown > 0, 'and before a frame has begun');
   block.gpuBlock.version++;
   delete block.gpuBlock.ball;
 }
+// one with bones, whose place on the card is another in every frame, makes the group a plain one (kept, its pieces were torn apart from the next frame on)
+const limb = tinted(1, 1);
+limb.material = Object.assign(new THREE.ShaderMaterial(), { name: 'limbs', defines: {} });
+limb.material.userData.bones = new Float32Array(16 * 24).map(Math.random);
+for (let i = 0; i < 6; i++) {
+  limb.material.userData.bones[i] = i;
+  // (others come first, so that the bones' place moves)
+  add(50 + i * 300, false).renderOrder = -1;
+  drawn.clear();
+  r.clear();
+  r.render(scene, camera);
+  r.endFrame();
+  assert(drawn.has(limb), 'a thing with bones is prepared in every frame');
+  const u = new Uint32Array(r.pslots.buffer.mem.buffer).subarray(drawn.get(limb) * 64, drawn.get(limb) * 64 + 64),
+    card = new Float32Array(r.arenaObj.buffer.mem.buffer);
+  assert.deepEqual(card.subarray(u[62] * 4, u[62] * 4 + 384), limb.material.userData.bones, 'its bones as they are now');
+}
+block.remove(limb);
+for (let i = 0; i < 3; i++) seenNow();
+assert.notEqual(seenNow(), null, 'without it they are kept again');
 // what is not fit for it makes the group a plain one
 add(1, false);
 block.add(things.at(-1));
