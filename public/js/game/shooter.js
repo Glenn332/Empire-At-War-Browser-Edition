@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { SPREAD, RETICLE, CFG_KEY, loadCfg, updateSpread, scatterShot } from './infantryaim.js';
 import { lockMouse } from '../rawmouse.js';
 import { gamePad } from '../padview.js';
+import { BUTTON, isPadMoved, padKey, padText } from '../padlayouts.js';
 import { db, spawnList } from '../gamedata.js';
 import { heightAt } from './terrain.js';
 import { buildsFor, costOf, inCategory, isUpgrade, missingFor, isHeroCompany, animReady, animClip, turretWalker, airborne } from './land.js';
@@ -272,21 +273,21 @@ function usePalette(safe) {
 }
 const SOLDIER_ROLES = new Set(['trooper', 'rocket', 'scout', 'heavy']);
 // The controller's buttons for the actions the screen names.
-const PAD_NAMES = {
-  SHOOTER_ENTER: 'X',
-  SHOOTER_SPRINT: 'L3',
-  SHOOTER_CROUCH: 'B',
-  SHOOTER_JUMP: 'A',
-  SHOOTER_DODGE: 'RB',
-  SHOOTER_GRENADE: 'LB',
-  SHOOTER_SCORES: 'View',
-  SHOOTER_SETTINGS: 'Menu',
-  SHOOTER_MAP: 'D-pad down',
-  DIRECT_VIEW: 'Y',
-  SHOOTER_ABILITY_1: 'D-pad up',
-  SHOOTER_ABILITY_2: 'D-pad left',
-  SHOOTER_ABILITY_3: 'D-pad right',
-  SHOOTER_OVERLORD: 'View + A'
+const PAD_BUTTONS = {
+  SHOOTER_ENTER: [BUTTON.X],
+  SHOOTER_SPRINT: [BUTTON.L3],
+  SHOOTER_CROUCH: [BUTTON.B],
+  SHOOTER_JUMP: [BUTTON.A],
+  SHOOTER_DODGE: [BUTTON.RB],
+  SHOOTER_GRENADE: [BUTTON.LB],
+  SHOOTER_SCORES: [BUTTON.VIEW],
+  SHOOTER_SETTINGS: [BUTTON.MENU],
+  SHOOTER_MAP: [BUTTON.DOWN],
+  DIRECT_VIEW: [BUTTON.Y],
+  SHOOTER_ABILITY_1: [BUTTON.UP],
+  SHOOTER_ABILITY_2: [BUTTON.LEFT],
+  SHOOTER_ABILITY_3: [BUTTON.RIGHT],
+  SHOOTER_OVERLORD: [BUTTON.VIEW, BUTTON.A]
 };
 const PAD = { dead: 0.16, look: 2.8, adsLook: 0.5, assist: 0.45, cone: 0.07, trigger: 0.4 };
 
@@ -3784,6 +3785,12 @@ export class Shooter {
     return this.state === 'alive' || this.waves?.inRoom() ? 'own' : 'deploy';
   }
 
+  // Which of the player's button layouts the controller has while Battlefront reads it itself.
+  padLayoutId() {
+    if (this.link?.inSpace && !this.link.maps.open) return this.link.space?.spaceShooter?.padLayoutId();
+    return 'land';
+  }
+
   // The tactical view's own buttons over those of a battle from above; true for one it took.
   padCommand(button, hasModifier) {
     if (this.link?.inSpace && !this.link.maps.open) return !!this.link.space?.spaceShooter?.padCommand(button, hasModifier);
@@ -3938,22 +3945,24 @@ export class Shooter {
   showControls(closeAfter) {
     this.hintEl?.close?.();
     const K = id => keyName(keysOf(id)[0] || null),
+      pad = text => padText('land', text),
+      abilities = [BUTTON.UP, BUTTON.LEFT, BUTTON.RIGHT],
       E = document.createElement('div');
     E.className = 'sh-hints';
     const rows = [
       [ownText('Move'), `${K('SCROLL_UP')} ${K('SCROLL_LEFT')} ${K('SCROLL_DOWN')} ${K('SCROLL_RIGHT')}`, ownText('Left stick')],
-      [ownText('Look, fire, aim'), ownText('Mouse, left and right button'), ownText('Right stick, RT, LT')],
-      [ownText('Sprint, crouch, jump'), `${K('SHOOTER_SPRINT')}, ${K('SHOOTER_CROUCH')}, ${K('SHOOTER_JUMP')}`, 'L3, B, A'],
-      [ownText('Dodge'), K('SHOOTER_DODGE'), 'RB'],
+      [ownText('Look, fire, aim'), ownText('Mouse, left and right button'), pad('Right stick, RT, LT')],
+      [ownText('Sprint, crouch, jump'), `${K('SHOOTER_SPRINT')}, ${K('SHOOTER_CROUCH')}, ${K('SHOOTER_JUMP')}`, pad('L3, B, A')],
+      [ownText('Dodge'), K('SHOOTER_DODGE'), pad('RB')],
       [ownText('Scope in / out'), ownText('Wheel up / down while aiming'), ''],
-      [ownText('Thermal detonator'), ownText('hold {key}', { key: K('SHOOTER_GRENADE') }), ownText('hold LB')],
+      [ownText('Thermal detonator'), ownText('hold {key}', { key: K('SHOOTER_GRENADE') }), pad('hold LB')],
       [ownText('Reload / cell swap'), K('SHOOTER_RELOAD'), ownText('automatic when empty or overheated')],
-      [ownText('Enter or leave'), K('SHOOTER_ENTER'), 'X'],
-      [ownText('Abilities'), `${K('SHOOTER_ABILITY_1')} ${K('SHOOTER_ABILITY_2')} ${K('SHOOTER_ABILITY_3')}`, ownText('D-pad')],
-      [ownText('View, map, scores'), `${K('DIRECT_VIEW')}, ${K('SHOOTER_MAP')}, ${K('SHOOTER_SCORES')}`, ownText('Y, D-pad down, View')],
-      [ownText('Settings'), K('SHOOTER_SETTINGS'), ownText('Menu (hold: game menu)')],
+      [ownText('Enter or leave'), K('SHOOTER_ENTER'), pad('X')],
+      [ownText('Abilities'), `${K('SHOOTER_ABILITY_1')} ${K('SHOOTER_ABILITY_2')} ${K('SHOOTER_ABILITY_3')}`, isPadMoved('land', abilities) ? abilities.map(button => padKey('land', button)).join(', ') : ownText('D-pad')],
+      [ownText('View, map, scores'), `${K('DIRECT_VIEW')}, ${K('SHOOTER_MAP')}, ${K('SHOOTER_SCORES')}`, pad('Y, D-pad down, View')],
+      [ownText('Settings'), K('SHOOTER_SETTINGS'), pad('Menu (hold: game menu)')],
       [ownText('Show controls'), K('SHOOTER_CONTROLS'), '-'],
-      ...(this.ov?.on ? [[ownText('Tactical view'), ownText('{key}, scroll out', { key: K('SHOOTER_OVERLORD') }), ownText('View + A; there R3 takes a unit')]] : [])
+      ...(this.ov?.on ? [[ownText('Tactical view'), ownText('{key}, scroll out', { key: K('SHOOTER_OVERLORD') }), `${pad('View + A')}; ${ownText('there {key} takes a unit', { key: padKey('battle', BUTTON.R3) })}`]] : [])
     ];
     E.innerHTML = `<div class="sh-hints-t">${ownText('Controls')}</div><table></table><div class="sh-hints-k">${ownText('Click or press any key to close')}</div>`;
     const t = E.querySelector('table');
@@ -5253,7 +5262,7 @@ export class Shooter {
 
   // The key of an action, or its button while the player uses a controller.
   keyText(id) {
-    if (this.padActive && PAD_NAMES[id]) return PAD_NAMES[id];
+    if (this.padActive && PAD_BUTTONS[id]) return PAD_BUTTONS[id].map(button => padKey('land', button)).join(' + ');
     return keyName(keysOf(id)[0] || null);
   }
 

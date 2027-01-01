@@ -1,11 +1,13 @@
 // Controllers in the whole game. In menus, on the galaxy map and in battles seen from above, the left stick moves the
 // pointer and the buttons are the mouse buttons and the keys of the commands. Battlefront reads the controller itself
-// through padview.js. The controller drawn on the screen for touch goes the same way.
+// through padview.js. The controller drawn on the screen for touch goes the same way. All of it knows only the usual
+// buttons: the player's own layout is applied where the controller is read (see padlayouts.js).
 import trap, { drivePointer, drivenEvent } from './pointertrap.js';
 import touch from './touch.js';
 import { inputState, setInputMethod, sharePointerPlace, shareWantedMode, watchInputMethod } from './inputmethod.js';
 import { padSetting } from './padsettings.js';
 import { connectPadView, padView as view } from './padview.js';
+import { BUTTON, BUTTON_COUNT, givePadButton, isPadButtonAwaited, padLayout } from './padlayouts.js';
 import { keysOf, scrollScale } from './game/keybinds.js';
 import { fastForwardToggle } from './game/galacticspeed.js';
 import { isFlightDevice } from './flightstick.js';
@@ -13,8 +15,6 @@ import { photoMode } from './game/photomode.js';
 import { startVirtualPad } from './virtualpad.js';
 import { closePadKeyboard, openPadKeyboard, padKeyboardOpen } from './padkeyboard.js';
 
-export const BUTTON = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, VIEW: 8, MENU: 9, L3: 10, R3: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
-const BUTTON_COUNT = 16;
 const TRIGGER = 0.35; // how far a trigger goes before it counts as pressed
 const AWAKE = 0.3; // how far a stick goes before the controller counts as in use
 const POINTER_SPEED = 1.15; // screen heights a second at a full push
@@ -84,6 +84,7 @@ const state = {
   pointsInDeploy: false,
   pad: null,
   steppedAt: -1,
+  layout: padLayout(null),
   mode: 'pointer'
 };
 
@@ -155,6 +156,12 @@ function modeNow(game) {
   const shooter = game.shooter || game.spaceShooter;
   if (shooter) return shooter.padMode?.() || 'map';
   return 'map';
+}
+
+// The player's own buttons for what the controller does now.
+function layoutNow(game, mode) {
+  if (mode === 'map') return padLayout(game.orbitBy ? 'galaxy' : 'battle');
+  return padLayout(mode === 'own' ? (game.shooter || game.spaceShooter)?.padLayoutId?.() : null);
 }
 
 // ---- keys ----
@@ -362,7 +369,8 @@ function wheelStep(push, real, every, held, onMap) {
 
 // ---- the modes ----
 
-const triggerPull = pad => (pad.buttons[BUTTON.LT]?.value || 0) - (pad.buttons[BUTTON.RT]?.value || 0);
+const pullOf = (pad, button) => pad.buttons[state.layout[button]]?.value || 0;
+const triggerPull = pad => pullOf(pad, BUTTON.LT) - pullOf(pad, BUTTON.RT);
 
 function menuStep(pad, axes, real, held, isDown, isUp) {
   movePointer(axes[0], axes[1], real, held);
@@ -515,6 +523,18 @@ function readAxes(pad) {
 
 const isPressed = (pad, button) => !!pad.buttons[button] && (pad.buttons[button].pressed || pad.buttons[button].value > TRIGGER);
 
+// A button that is down while the layout changes does nothing in the new one until it is let go.
+function changeLayout(layout, pad) {
+  const before = state.layout;
+  if (layout === before) return;
+  state.layout = layout;
+  for (let button = 0; button < BUTTON_COUNT; button++) {
+    if (layout[button] === before[button]) continue;
+    state.held[button] = isPressed(pad, layout[button]);
+    if (state.held[button]) state.taken.add(button);
+  }
+}
+
 function letGo() {
   const { held } = state;
   releaseMouse(held);
@@ -575,20 +595,29 @@ function step(now) {
     return;
   }
   usePad(pad);
+  changeLayout(layoutNow(game, mode), pad);
   const axes = readAxes(pad),
     was = state.held.slice(),
     { held } = state;
   for (let button = 0; button < BUTTON_COUNT; button++) {
-    held[button] = isPressed(pad, button);
+    held[button] = isPressed(pad, state.layout[button]);
     if (!held[button]) state.taken.delete(button);
   }
   // (in menus and on the map a button taken over from the last screen is left alone until it is let go)
   const isDown = button => held[button] && !was[button],
     isUp = button => !held[button] && was[button];
   sharePointer();
+  if (isPadButtonAwaited()) {
+    const pressed = held.findIndex((_, button) => isDown(button));
+    if (pressed >= 0) givePadButton(state.layout[pressed]);
+    else movePointer(axes[0], axes[1], real, held);
+    return;
+  }
   // both sticks pressed in: into photo mode and out of it
-  if (mode !== 'menu' && held[BUTTON.L3] && held[BUTTON.R3] && (isDown(BUTTON.L3) || isDown(BUTTON.R3)) && photoMode.toggle()) {
-    state.taken.add(BUTTON.L3).add(BUTTON.R3);
+  const leftStick = state.layout.indexOf(BUTTON.L3),
+    rightStick = state.layout.indexOf(BUTTON.R3);
+  if (mode !== 'menu' && held[leftStick] && held[rightStick] && (isDown(leftStick) || isDown(rightStick)) && photoMode.toggle()) {
+    state.taken.add(leftStick).add(rightStick);
     return;
   }
   if (isPhoto(mode)) photoMode.pad(axes, held, button => pad.buttons[button]?.value || 0, isDown, real);
@@ -613,7 +642,7 @@ function fillView(pad, axes) {
     const isTaken = state.taken.has(button) || isElsewhere,
       isTap = button === BUTTON.MENU && performance.now() < state.menuTapUntil;
     view.buttons[button].pressed = isTap || (!isTaken && state.held[button]);
-    view.buttons[button].value = isTap ? 1 : isTaken ? 0 : pad.buttons[button]?.value || 0;
+    view.buttons[button].value = isTap ? 1 : isTaken ? 0 : pullOf(pad, button);
   }
 }
 

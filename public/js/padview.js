@@ -1,4 +1,4 @@
-// The controller as Battlefront reads it, filled every frame by padinput.js: the player's own dead zone applied, and
+// The controller as Battlefront reads it, filled every frame by padinput.js: the player's own dead zone and layout applied, and
 // without the buttons the pointer took. It touches nothing of the page, so the modes can be run without one.
 const BUTTON_COUNT = 16;
 

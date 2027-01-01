@@ -8,6 +8,7 @@ import { BayFlight } from './bayflight.js';
 import { CapitalBays } from './capitalbay.js';
 import { lockMouse } from '../rawmouse.js';
 import { gamePad } from '../padview.js';
+import { BUTTON as BTN, padKey, padLayoutChanges, padText } from '../padlayouts.js';
 import { FlightStick } from '../flightstick.js';
 import { FLIGHT_ACTIONS } from './flightkeys.js';
 import { db } from '../gamedata.js';
@@ -95,9 +96,9 @@ const WSLOT = [
   [-3, 11, 3]
 ];
 const PADC = { dead: 0.14, trigger: 0.35, slow: 0.55, cone: 5 * DEG, reach: 1600, look: 2.6, lift: 1.7, assist: 1.7, tap: 350, step: 0.6, rearm: 0.3 };
-const BTN = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, VIEW: 8, MENU: 9, LS: 10, RS: 11, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
 const FIRE_TEXT = 'Fire guns',
   SWITCH_TEXT = 'Switch guns / launcher';
+const OVERLORD_TEXT = 'Tactical view (overlord mode); there R3 takes the selected ship';
 const PAD_HELP = {
   fighter: [
     ['Right stick', 'Pitch and yaw (slows near enemies)'],
@@ -113,7 +114,7 @@ const PAD_HELP = {
     ['L3', 'Wingmen: cover me / attack my target'],
     ['D-pad', 'Power: engines, weapons, shields; down balances; tap twice for all'],
     ['View + D-pad', 'Abilities 1 - 4'],
-    ['View + A', 'Tactical view (overlord mode); there R3 takes the selected ship'],
+    ['View + A', OVERLORD_TEXT],
     ['View', 'Show or hide these controls'],
     ['Menu', 'Change ship (hold: game menu)']
   ],
@@ -133,7 +134,7 @@ const PAD_HELP = {
     ['D-pad', 'Power: engines, weapons, shields; down balances; tap twice for all'],
     ['View + D-pad', 'Abilities 1 - 4'],
     ['View + LB', 'Target your attacker'],
-    ['View + A', 'Tactical view (overlord mode); there R3 takes the selected ship'],
+    ['View + A', OVERLORD_TEXT],
     ['View', 'Show or hide these controls'],
     ['Menu', 'Change ship (hold: game menu)']
   ]
@@ -2637,7 +2638,7 @@ export class SpaceShooter extends ShooterBattle {
     this.r.cameraOverride = dt => this.footCamera(dt);
     this.setNear(Math.max(0.3, P * 0.2));
     this.lockPointer();
-    if (!H.ship) this.say(ownText('Walk to any fighter or bomber and press {key}', { key: this.pad.active ? 'A' : 'E' }), COL.hud, 3);
+    if (!H.ship) this.say(ownText('Walk to any fighter or bomber and press {key}', { key: this.useKey() }), COL.hud, 3);
   }
 
   endFoot() {
@@ -2686,7 +2687,7 @@ export class SpaceShooter extends ShooterBattle {
       fw = -pad.ly;
       st = pad.lx;
     }
-    const run = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || (pad.active && pad.held[BTN.LS]),
+    const run = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || (pad.active && pad.held[BTN.L3]),
       len = Math.hypot(fw, st),
       moving = !paused && len > 0.05;
     F.moving = moving;
@@ -3623,10 +3624,18 @@ export class SpaceShooter extends ShooterBattle {
     return this.state === 'deploy' || this.state === 'over' ? 'deploy' : 'own';
   }
 
+  // Which of the player's button layouts the controller has while Battlefront reads it itself. A mode with buttons of
+  // its own for the craft keeps those.
+  padLayoutId() {
+    if (this.state === 'foot') return 'foot';
+    if (this.layout?.hasPad) return null;
+    return this.kind === 'ship' ? 'ship' : 'fighter';
+  }
+
   // The tactical view's own buttons over those of a battle from above; true for one it took.
   padCommand(button, hasModifier) {
     if (this.state !== 'command') return false;
-    if (button === BTN.RS && !hasModifier) this.ov.padTake();
+    if (button === BTN.R3 && !hasModifier) this.ov.padTake();
     else if (button === BTN.MENU && hasModifier) this.ov.toDeploy();
     else return false;
     return true;
@@ -3679,6 +3688,10 @@ export class SpaceShooter extends ShooterBattle {
       if (this.help) this.renderHelp();
       this.resume.classList.add('hidden');
       this.launchBtn.textContent = ownText('Launch (A)');
+    }
+    if (P.namesOf !== padLayoutChanges()) {
+      P.namesOf = padLayoutChanges();
+      if (this.help) this.renderHelp();
     }
     const menu = !!(g.menus && g.menus.open);
     if (!menu) {
@@ -3780,8 +3793,8 @@ export class SpaceShooter extends ShooterBattle {
       if (down(BTN.LB)) P.lbAt = performance.now();
       P.focus = !!P.held[BTN.LB] && performance.now() - (P.lbAt || 0) > TARGETING.hold;
       if (up(BTN.LB) && performance.now() - (P.lbAt || 0) <= TARGETING.hold) this.targetAttacker();
-      if (down(BTN.RS)) this.cycleSub(1);
-      if (down(BTN.LS)) this.toggleWing();
+      if (down(BTN.R3)) this.cycleSub(1);
+      if (down(BTN.L3)) this.toggleWing();
       return;
     }
     P.rt = false;
@@ -3807,8 +3820,8 @@ export class SpaceShooter extends ShooterBattle {
         this.fleetOrder('free');
       } else this.fleetOrder('attack');
     }
-    if (down(BTN.LS)) this.fleetOrder('follow');
-    if (down(BTN.RS)) this.press('KeyC');
+    if (down(BTN.L3)) this.fleetOrder('follow');
+    if (down(BTN.R3)) this.press('KeyC');
     if (view) P.step = true;
     else if (Math.abs(P.ly) < PADC.rearm) P.step = false;
     else if (!P.step && Math.abs(P.ly) > PADC.step) {
@@ -3870,7 +3883,9 @@ export class SpaceShooter extends ShooterBattle {
       const whole = ownText(text);
       return whole === text ? text.split(' / ').map(part => ownText(part)).join(' / ') : whole;
     };
-    return this.knownRows().map(([key, text, group]) => [ownText(key), said(text), group && ownText(group)]);
+    if (!this.pad.active || this.layout) return this.knownRows().map(([key, text, group]) => [ownText(key), said(text), group && ownText(group)]);
+    const id = this.padLayoutId();
+    return this.knownRows().map(([key, text, group]) => [padText(id, key), padText(text === OVERLORD_TEXT ? 'battle' : id, text, said(text)), group && ownText(group)]);
   }
 
   knownRows() {
@@ -3893,7 +3908,7 @@ export class SpaceShooter extends ShooterBattle {
     const { Weapon_Choice, Self_Aimed_Guns } = this.control;
     return rows
       .filter(([, text]) => Weapon_Choice || text !== SWITCH_TEXT)
-      .map(row => (row[1] === SWITCH_TEXT && this.cockpit && this.pad.active ? [ownText('View + X'), ownText('Switch guns')] : row[1] === FIRE_TEXT && Self_Aimed_Guns ? [row[0], 'Fire guns (turrets and rear guns fire by themselves)'] : row));
+      .map(row => (row[1] === SWITCH_TEXT && this.cockpit && this.pad.active ? ['View + X', 'Switch guns'] : row[1] === FIRE_TEXT && Self_Aimed_Guns ? [row[0], 'Fire guns (turrets and rear guns fire by themselves)'] : row));
   }
 
   secondWeaponText(text) {
@@ -5473,14 +5488,14 @@ export class SpaceShooter extends ShooterBattle {
     else if (L?.H.ship) text = ownText('Lifting off');
     else if (!L && this.bayFlight.carrier) {
       if (this.landPad(u)) {
-        key = this.pad.active ? 'A' : 'E';
+        key = this.useKey();
         text = ownText('Land on a pad');
       } else if (this.capitalPad(u)) text = ownText('Slow down to land');
     } else if (!L) {
       const Hg = this.director.hangarOf(this.game.human.team);
       if (Hg && Hg.inside(u.x, u.y, u.z, Hg.F * 2)) {
         if (this.landPad(u)) {
-          key = this.pad.active ? 'A' : 'E';
+          key = this.useKey();
           text = ownText('Land on a pad');
         } else text = u.speed > u.maxSpeed * DOCK.speed ? ownText('Slow down to land') : ownText('No free pad');
       }
@@ -5492,8 +5507,13 @@ export class SpaceShooter extends ShooterBattle {
     g.restore();
   }
 
+  // The key or button that boards, lands and uses what is in front.
+  useKey() {
+    return this.pad.active ? padKey(this.padLayoutId(), BTN.A) : 'E';
+  }
+
   footKeys() {
-    return this.pad.active ? ownText('L3 to run  ·  Menu for the ship list') : ownText('Shift to run  ·  Enter for the ship list');
+    return this.pad.active ? padText('foot', 'L3 to run  ·  Menu for the ship list') : ownText('Shift to run  ·  Enter for the ship list');
   }
 
   drawFoot(g, W, H) {
@@ -5506,12 +5526,12 @@ export class SpaceShooter extends ShooterBattle {
     g.restore();
     const boarding = F.boarding;
     const prompt = boarding?.prompt(F);
-    if (prompt) keyTip(g, this.pad.active ? 'A' : 'E', prompt, W / 2, H * 0.66, { size: 13 });
+    if (prompt) keyTip(g, this.useKey(), prompt, W / 2, H * 0.66, { size: 13 });
     if (boarding?.inside) this.drawBoarding(g, W, H, F, boarding);
     else if (!prompt && F.near >= 0) {
       const sl = F.H.slots[F.near],
         t = sl.type;
-      keyTip(g, this.pad.active ? 'A' : 'E', t ? ownText('Board {name}', { name: db.t(t.str('Text_ID')) || t.name }) : ownText('Board craft'), W / 2, H * 0.64, { size: 13 });
+      keyTip(g, this.useKey(), t ? ownText('Board {name}', { name: db.t(t.str('Text_ID')) || t.name }) : ownText('Board craft'), W / 2, H * 0.64, { size: 13 });
     } else if (F.H.ship) {
       if (!prompt)
         label(g, `${ownText('Return to your fighter')}  ·  ${this.footKeys()}`, W / 2, H - 34, { size: 10, align: 'center' });
@@ -5599,8 +5619,8 @@ export class SpaceShooter extends ShooterBattle {
     g.fillStyle = COL.text;
     g.fill();
     g.restore();
-    const grenadeKey = this.pad.active ? 'LB' : keyName(keysOf('SHOOTER_GRENADE')[0]);
-    const viewKey = this.pad.active ? 'Y' : keyName(keysOf('DIRECT_VIEW')[0]);
+    const grenadeKey = this.pad.active ? padKey('foot', BTN.LB) : keyName(keysOf('SHOOTER_GRENADE')[0]);
+    const viewKey = this.pad.active ? padKey('foot', BTN.Y) : keyName(keysOf('DIRECT_VIEW')[0]);
     label(
       g,
       `${grenadeKey}  ${foot.preparing ? ownText('Release to throw') : ownText('Detonators')}  ×${boarding.ammunition}    ${viewKey}  View`,
@@ -6623,7 +6643,7 @@ export class SpaceShooter extends ShooterBattle {
 // The controls card in a mode with cockpits: the key that otherwise changes the camera distance goes in and out.
 function cockpitRows(rows, pad) {
   const others = rows.filter(([key]) => key !== 'B / wheel');
-  return [...others, [pad ? ownText('View + Y') : keyName(keysOf('DIRECT_VIEW')[0]), ownText('Cockpit or view from behind')], ...(pad ? [] : [[ownText('Wheel'), ownText('Camera distance')]])];
+  return [...others, [pad ? 'View + Y' : keyName(keysOf('DIRECT_VIEW')[0]), ownText('Cockpit or view from behind')], ...(pad ? [] : [[ownText('Wheel'), ownText('Camera distance')]])];
 }
 
 function esc(s) {

@@ -23,7 +23,7 @@ import { readReplayFile, startReplay, REPLAY_EXT } from './replay.js';
 import { enterFullscreen, exitFullscreen, fullscreen, fullscreenCapture, setFullscreenCapture } from '../pointertrap.js';
 import { rawMouseInput, setRawMouseInput } from '../rawmouse.js';
 import { padSetting, setPadSetting } from '../padsettings.js';
-import { PAD_COLUMNS, PAD_ROWS } from '../padbuttons.js';
+import { BUTTON_COUNT, PAD_LAYOUTS, assignPadButton, buttonName, listenForPadButton, padKey, padLayout, padText, resetPadLayout } from '../padlayouts.js';
 import { FLIGHT_AXES, assignControl, controlName, flightDeviceNames, flightLayout, invertAxis, listenForControl, resetFlightLayout } from '../flightstick.js';
 import { FLIGHT_ACTIONS } from './flightkeys.js';
 import { hardwareMouse, setHardwareMouse } from '../softcursor.js';
@@ -114,7 +114,7 @@ const TWEAK_PAGES = [
           { id: 'IDC_TWEAK_PAD_POINTER', pad: 'pointerSpeed', label: 'Pointer speed', min: 40, max: 250, step: 10, show: percent },
           { id: 'IDC_TWEAK_PAD_DEAD', pad: 'deadZone', label: 'Stick dead zone', min: 5, max: 40, step: 1, show: percent },
           { id: 'IDC_TWEAK_PAD_RUMBLE', pad: 'vibration', label: 'Vibration' },
-          { id: 'IDC_TWEAK_PAD_BUTTONS', label: 'Show the buttons', opens: 'padButtons' }
+          { id: 'IDC_TWEAK_PAD_BUTTONS', label: 'Change the buttons', opens: 'padButtons' }
         ]
       },
       {
@@ -1281,17 +1281,24 @@ export class Menus {
     });
   }
 
+  // What every button of the controller does in each part of the game. A click on a button gives that row another one.
   async padButtons() {
     const width = 765,
-      columns = [26, 190, 376, 556],
-      rows = [PAD_COLUMNS, ...PAD_ROWS],
-      extra = [];
-    rows.forEach((row, index) => {
-      row.forEach((_, column) => {
-        const next = columns[column + 1] ?? width - 20;
-        extra.push({ kind: 'LTEXT', id: `IDC_PAD_${index}_${column}`, x: columns[column], y: 52 + index * 20 + (index ? 5 : 0), w: next - columns[column] - 6, h: 20 });
-      });
-    });
+      perColumn = BUTTON_COUNT / 2,
+      tabWidth = 117,
+      tabs = PAD_LAYOUTS.map((layout, index) => ({ layout, id: 'IDC_PAD_TAB_' + index, x: 26 + index * (tabWidth + 2) })),
+      places = Array.from({ length: BUTTON_COUNT }, (_, index) => ({ id: 'IDC_PAD_ROW_' + index, x: index < perColumn ? 26 : 392, y: 104 + (index % perColumn) * 36 }));
+    const extra = [
+      ...tabs.map(({ id, x }) => ({ kind: 'PUSHBUTTON', id, x, y: 50, w: tabWidth, h: 23 })),
+      { kind: 'CTEXT', id: 'IDC_PAD_STICKS', x: 26, y: 81, w: 713, h: 20 },
+      ...places.flatMap(({ id, x, y }) => [
+        { kind: 'LTEXT', id: id + '_LABEL', x, y, w: 222, h: 17 },
+        { kind: 'LTEXT', id: id + '_SECOND', x: x + 10, y: y + 16, w: 212, h: 17 },
+        { kind: 'PUSHBUTTON', id, x: x + 226, y: y + 4, w: 121, h: 23 }
+      ]),
+      { kind: 'PUSHBUTTON', id: 'IDC_PAD_RESET', x: 26, y: 407, w: 170, h: 24 },
+      { kind: 'PUSHBUTTON', id: 'IDC_PAD_RESET_ALL', x: 569, y: 407, w: 170, h: 24 }
+    ];
     const dialog = await this.push('IDD_IN_GAME_OPTIONS_DIALOG', {
       size: { w: width, h: 458 },
       extra,
@@ -1301,10 +1308,95 @@ export class Menus {
       }
     });
     if (!dialog) return;
-    dialog.setText('IDC_STATIC_IN_GAME_OPTIONS', () => ownText('Controller'));
-    rows.forEach((row, index) => row.forEach((text, column) => dialog.setText(`IDC_PAD_${index}_${column}`, () => ownText(text))));
+    dialog.setText('IDC_STATIC_IN_GAME_OPTIONS', () => ownText('Controller Buttons'));
     for (const option of ['AUDIO', 'VIDEO', 'NETWORK', 'KEYBOARD', 'GAMEPLAY']) dialog.show('IDC_IN_GAME_OPTIONS_' + option, false);
+    let { layout } = tabs[0];
+    const show = () => {
+      for (const tab of tabs) {
+        const isOpen = tab.layout === layout;
+        dialog.ctl(tab.id).setAttribute('aria-pressed', String(isOpen));
+        dialog.setText(tab.id, () => ownText(tab.layout.name), isOpen ? '#19160c' : null);
+      }
+      dialog.setText('IDC_PAD_STICKS', () => padText(layout.id, layout.sticks));
+      places.forEach(({ id }, index) => {
+        const [usual, does, second] = layout.rows[index] || [];
+        for (const part of ['', '_LABEL', '_SECOND']) dialog.show(id + part, !!does);
+        if (!does) return;
+        dialog.setText(id + '_LABEL', () => padText(layout.id, does));
+        dialog.setText(id + '_SECOND', () => (second ? padText(layout.id, second) : ''), '#8fa3b5');
+        dialog.setText(id, () => padKey(layout.id, usual), padLayout(layout.id)[usual] === usual ? null : '#ffd76a');
+      });
+    };
+    for (const tab of tabs)
+      dialog.on(tab.id, () => {
+        layout = tab.layout;
+        show();
+      });
+    places.forEach(({ id }, index) =>
+      dialog.on(id, async () => {
+        const [usual, does] = layout.rows[index],
+          pressed = await this.pickPadButton(padText(layout.id, does));
+        if (pressed === undefined) return;
+        assignPadButton(layout.id, usual, pressed);
+        show();
+      })
+    );
+    dialog.setText('IDC_PAD_RESET', () => ownText('Reset This Page'));
+    dialog.on('IDC_PAD_RESET', () => {
+      resetPadLayout(layout.id);
+      show();
+    });
+    dialog.setText('IDC_PAD_RESET_ALL', () => ownText('Reset All Buttons'));
+    dialog.on('IDC_PAD_RESET_ALL', () => {
+      resetPadLayout();
+      show();
+    });
     dialog.on('IDC_OK_IN_GAME', () => this.pop());
+    show();
+  }
+
+  // The button the player presses on the controller or clicks here, or undefined when nothing changes.
+  async pickPadButton(title) {
+    const width = 560,
+      perRow = 4,
+      idOf = button => 'IDC_PAD_PICK_' + button,
+      buttons = Array.from({ length: BUTTON_COUNT }, (_, button) => button);
+    const dialog = await this.push('IDD_IN_GAME_OPTIONS_DIALOG', {
+      size: { w: width, h: 262 },
+      extra: [
+        { kind: 'CTEXT', id: 'IDC_PAD_PICK_HINT', x: 24, y: 50, w: width - 48, h: 36 },
+        ...buttons.map(button => ({ kind: 'PUSHBUTTON', id: idOf(button), x: 24 + (button % perRow) * 129, y: 92 + Math.floor(button / perRow) * 28, w: 125, h: 23 }))
+      ],
+      adjust: control => {
+        if (control.id === 'IDC_OK_IN_GAME') return { ...control, x: (width - control.w) / 2, y: 214 };
+        if (control.id === 'IDC_STATIC_IN_GAME_OPTIONS') return { ...control, kind: 'CTEXT', x: 24, w: width - 48 };
+      }
+    });
+    if (!dialog) return undefined;
+    return new Promise(resolve => {
+      let stop = null;
+      const finish = button => {
+        resolve(button);
+        stop();
+        if (this.stack[this.stack.length - 1] === dialog) this.pop();
+      };
+      dialog.setText('IDC_STATIC_IN_GAME_OPTIONS', title);
+      dialog.setText('IDC_PAD_PICK_HINT', () => ownText('Press a button on the controller, or click one here.'));
+      for (const option of ['AUDIO', 'VIDEO', 'NETWORK', 'KEYBOARD', 'GAMEPLAY']) dialog.show('IDC_IN_GAME_OPTIONS_' + option, false);
+      for (const button of buttons) {
+        dialog.setText(idOf(button), () => buttonName(button));
+        dialog.on(idOf(button), () => finish(button));
+      }
+      dialog.setText('IDC_OK_IN_GAME', T('TEXT_BUTTON_CANCEL', 'Cancel'));
+      dialog.on('IDC_OK_IN_GAME', () => finish(undefined));
+      stop = listenForPadButton(finish);
+      const { close } = dialog;
+      dialog.close = (...details) => {
+        stop();
+        resolve(undefined);
+        return close.apply(dialog, details);
+      };
+    });
   }
 
   // Which axis or button of the player's flight stick, throttle and pedals does what. A click on a row waits for the
