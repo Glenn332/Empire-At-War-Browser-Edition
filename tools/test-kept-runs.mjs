@@ -1,6 +1,8 @@
 // Runs that a script records, keeps and shows (the Lua object Runs): the page of whoever flew one writes it down, keeps it on
 // that computer and flies it again later, smoothly and at the same pace. Nothing of it is sent.
 import assert from 'node:assert/strict';
+import * as THREE from '../public/vendor/three/build/three.module.js';
+import { SceneEffect } from '../public/js/game/battlescene.js';
 import { db } from '../public/js/gamedata.js';
 import { cutRun, loadRun, packPath, placeAt, placeOf, runsObject, saveRun, unpackPath } from '../public/js/game/keptruns.js';
 import { cleanElement } from '../public/js/game/modescreendata.js';
@@ -138,6 +140,19 @@ const [{ craft: none }, { craft: shown }] = pages.map(({ view }) => view.runs.ge
 assert.equal(none, undefined, 'the host has no such run');
 assert.deepEqual([shown.element.file, shown.element.opacity, shown.pose(30).scale], ['XWing.alo', 0.25, 2]);
 near(shown.pose(31).x, flown(7).x, 2, 'as it was flown, at the same pace');
+// (its model is groups, which have no material, with meshes of one material or several)
+{
+  const seen = [0, 1, 2].map(() => ({ uniforms: { dissolve: { value: 0 } } })),
+    parts = [new THREE.Mesh(undefined, seen[0]), new THREE.Mesh(undefined, [seen[1], seen[2]]), new THREE.Mesh()],
+    { load } = SceneEffect.prototype;
+  SceneEffect.prototype.load = async function () {
+    this.root = new THREE.Group().add(new THREE.Group().add(...parts));
+  };
+  await shown.load();
+  SceneEffect.prototype.load = load;
+  for (const { uniforms } of seen) assert.equal(uniforms.dissolve.value, 0.75, 'every part of it can be seen through');
+  shown.root = null;
+}
 Runs.Hide('run 2');
 fly(26.4);
 assert.equal(pages[1].view.runs.size, 0);

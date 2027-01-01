@@ -18,7 +18,7 @@ class RunCraft extends SceneEffect {
     await super.load();
     const thin = 1 - this.element.opacity;
     this.root?.traverse(({ material }) => {
-      for (const { uniforms } of [material].flat()) if (uniforms?.dissolve) uniforms.dissolve.value = thin;
+      for (const one of [material].flat()) if (one?.uniforms?.dissolve) one.uniforms.dissolve.value = thin;
     });
   }
 
