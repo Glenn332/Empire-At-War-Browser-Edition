@@ -120,24 +120,29 @@ export function linkedTacticalSetup(game, request) {
   // on the ground at Bespin).
   const heroType = db.type(request.hero || ''),
     heroShip = space && heroType ? companySpaceForm(heroType) : null,
-    holds = name =>
-      db
-        .type(name || '')
-        ?.list('Company_Units')
-        .some(n => key(n) === key(request.hero));
+    brings = (unit, hero) =>
+      [unit.type, unit.company].some(
+        name =>
+          name &&
+          (key(name) === hero ||
+            db
+              .type(name)
+              ?.list('Company_Units')
+              .some(n => key(n) === hero))
+      );
   if (
     request.sandbox &&
     request.hero &&
-    !attacker.units.some(
-      u =>
-        key(u.type) === key(request.hero) ||
-        key(u.company) === key(request.hero) ||
-        (heroShip && key(u.type) === key(heroShip.name)) ||
-        holds(u.type) ||
-        holds(u.company)
-    )
+    !attacker.units.some(u => brings(u, key(request.hero)) || (heroShip && key(u.type) === key(heroShip.name)))
   )
     attacker.units.push({ gid: 'hero', type: request.hero, markerId: -1, pathfinder: false });
+  // A land mission's script looks for its hero on the first frame, and only the first company is on the ground by then.
+  // FoC's Saleucami and Hypori leave parameter 6 empty and name the hero in the STORY_DEPLOY that starts the mission.
+  if (!space)
+    for (const hero of [request.hero, request.arrived].flatMap(nameList)) {
+      const unit = attacker.units.find(u => brings(u, hero));
+      if (unit) unit.missionHero = true;
+    }
   const defending = owners[1];
   if (request.sandbox && humanSide(defending)) {
     if (space) {
