@@ -80,6 +80,7 @@ import { loadLandTables } from './landtables.js';
 import { loadClashes } from './landclash.js';
 import { cinematicOpacity } from './tacticalcameradata.js';
 import { fogOpacity } from './fogfade.js';
+import { hidesInFog, knownFromStart } from './fogreveal.js';
 import { LandCinematic } from './landcine.js';
 import { Wildlife, isAmbient } from './landlife.js';
 import { Bolts } from './landbolts.js';
@@ -4220,7 +4221,10 @@ export class LandGame {
       if (fogged) {
         if (this.setupPhase) {
           for (const unit of w.units)
-            unit.seen = w.ally(unit.side, this.me) || (!unit.cloaked && setupVisible(this, this.me, unit.x, unit.y));
+            unit.seen =
+              w.ally(unit.side, this.me) ||
+              (!unit.cloaked && (!hidesInFog(unit.type) || setupVisible(this, this.me, unit.x, unit.y))) ||
+              knownFromStart(unit.type);
         } else w.updateSight(this.me);
         for (const u of w.units) u.holder.visible = u.seen && !u.inside && !u.scriptHidden && !u.netHidden;
         for (const p of this.props || []) p.grp.visible = !p.scriptHidden;

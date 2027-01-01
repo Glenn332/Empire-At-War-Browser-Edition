@@ -1264,7 +1264,7 @@ const GROUPS = [
       [
         'Line of sight with terrain',
         D,
-        'fog of war by reveal range, cut by the weather, and a hill between hides what is behind it; the dimmed ground is drawn by range alone'
+        'fog of war by reveal range, cut by the weather, and a hill between hides what is behind it; the dimmed ground is drawn by range alone. As in the original game the fog hides only types with HIDE_WHEN_FOGGED: walls, shield generators and mission targets are in view from the start, and buildings with Initial_State_Visible_Under_FOW (capturable bunkers) are known before they are seen'
       ],
       [
         'Shadows and decals on terrain',

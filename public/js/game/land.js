@@ -1,6 +1,6 @@
 import { landModelName } from './landmodels.js';
 import * as THREE from 'three';
-import { revealApplies } from './fogreveal.js';
+import { revealApplies, hidesInFog, knownFromStart } from './fogreveal.js';
 import { topUpLandCredits, battlePopulationLifted, UNLIMITED_POPULATION } from './cheats.js';
 import { unitTeamColor } from './teamcolor.js';
 import { db } from '../gamedata.js';
@@ -1644,7 +1644,7 @@ export class LandWorld {
   sightOf(side, e) {
     const T = this.team[side];
     if (T === undefined || e.side < 0 || this.team[e.side] === T) return true;
-    if (!(e.type._fogs ??= /\b(HIDE_WHEN_FOGGED|TEAM)\b/i.test(e.type.str('LandBehavior') + ' ' + e.type.str('Behavior')))) return true;
+    if (!hidesInFog(e.type)) return true;
     if (!e.cloaked && this.reveals?.length && this.reveals.some(reveal => reveal.playerOnly === side && this.revealLive(reveal)))
       return true;
     if (this.sightDirty) this.teamSight();
@@ -2627,7 +2627,7 @@ export class LandWorld {
         u.seen = true;
         continue;
       }
-      let seen = all;
+      let seen = all || !hidesInFog(u.type);
       if (!seen && !u.cloaked && u.spotted) {
         const C = this.fowCell,
           cx = Math.floor(u.x / C),
@@ -2657,7 +2657,7 @@ export class LandWorld {
         } else if (e && this.time - e.at < (this.fowRegrow ??= db.constants.num('LandFOWRegrowTime', 6)) && e.cell === cell) seen = true;
       }
       if (seen && u.structure) u.everSeen = true;
-      u.seen = !!((seen && !u.cloaked) || (u.structure && u.everSeen));
+      u.seen = !!((seen && !u.cloaked) || (u.structure && u.everSeen) || knownFromStart(u.type));
     }
     this.viewSide = side;
     this.markViewCells();
