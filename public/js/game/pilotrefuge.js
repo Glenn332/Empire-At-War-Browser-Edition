@@ -5,6 +5,7 @@
 import { isExposed, wayFrom } from './battleevents.js';
 
 const LOOKS_EVERY = 1.5; // seconds between two looks for a place in cover
+const FIRST_LOOKS = { craft: 20, seconds: 0.7 }; // and in which the first looks after a call are spread, by the number of the craft
 const MOST_REGIONS = 64;
 const MOST_CALLS = 32;
 const LEAST_COVER = 60; // units from the middle of what gives cover to its side
@@ -47,7 +48,7 @@ const isMeant = (who, craft) =>
 export class PilotRefuge {
   constructor() {
     this.calls = []; // to take cover: { who, from, until }
-    this.regions = new Map(); // by name: { who, place, radius, until }
+    this.regions = new Map(); // by name: { who, where, radius, until }
     this.places = new WeakMap(); // where a craft hides: { call, place, lookAt }
   }
 
@@ -80,10 +81,17 @@ export class PilotRefuge {
   hide(pilots, { craft, top }, call) {
     const { world, order } = pilots;
     let kept = this.places.get(craft);
-    if (kept?.call !== call || world.time >= kept.lookAt) {
+    if (kept?.call !== call) {
+      // (until its first look it goes on as before, to the place of an earlier call that still holds too)
+      const place = this.calls.includes(kept?.call) ? kept.place : null,
+        wait = ((craft.id % FIRST_LOOKS.craft) / FIRST_LOOKS.craft) * FIRST_LOOKS.seconds;
+      kept = { call, place, lookAt: world.time + wait };
+      this.places.set(craft, kept);
+    }
+    if (world.time >= kept.lookAt) {
       kept = {
         call,
-        place: placeInCover(world, craft, call.from, kept?.call === call ? kept.place : null, () => this.takenBy(world, craft, call)),
+        place: placeInCover(world, craft, call.from, kept.place, () => this.takenBy(world, craft, call)),
         lookAt: world.time + LOOKS_EVERY
       };
       this.places.set(craft, kept);
@@ -119,8 +127,10 @@ export class PilotRefuge {
   keepOut(pilots, { craft, top }, wanted) {
     const { world, order } = pilots;
     let out = wanted;
-    for (const [name, { who, place, radius, until }] of this.regions) {
-      if (world.time >= until || place.dead) {
+    for (const [name, { who, where, radius, until }] of this.regions) {
+      // (round a squadron it goes along with the first of its craft that is left)
+      const place = where.isSquad ? where.fighters.find(({ dead }) => !dead) : where;
+      if (world.time >= until || !place || place.dead) {
         this.regions.delete(name);
         continue;
       }

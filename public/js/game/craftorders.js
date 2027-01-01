@@ -40,7 +40,6 @@ const paceFrom = row =>
     ? { speed: paceOf(row[0]), turn: paceOf(row[1]), until: row[2] }
     : undefined;
 
-// Lets a craft fly at this pace from now on; without one at its own again.
 // (Ships turn by their own rate alone, whatever a status says.)
 function turnShip(unit, share) {
   if (unit.isFighter || share === (unit.turnShare ?? 1)) return;
@@ -48,6 +47,7 @@ function turnShip(unit, share) {
   unit.turnShare = share;
 }
 
+// Lets a craft fly at this pace from now on; without one at its own again.
 export function fly(world, unit, pace) {
   unit.statuses = unit.statuses.filter(({ kind }) => kind !== PACE);
   const left = pace?.until ? pace.until - world.time : Infinity;

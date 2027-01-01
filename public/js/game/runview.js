@@ -1,6 +1,6 @@
 // Writes down the runs of the craft this computer's pilot flies, keeps those a script wants to keep, and flies them again as
 // see-through craft (keptruns.js). Each page does it for itself from what the scripts said and the time of the battle.
-import { battleIdOf, unitById } from './battleids.js';
+import { unitById } from './battleids.js';
 import { SceneEffect } from './battlescene.js';
 import { cutRun, EACH, loadRun, LONGEST, placeAt, placeOf, saveRun } from './keptruns.js';
 import { modelFileOf } from './scenedata.js';

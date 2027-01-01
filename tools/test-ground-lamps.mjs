@@ -51,19 +51,27 @@ const heightOf = x => (x < 1000 ? 0 : x < 2000 ? 100 : 100 + (x - 2000) * 0.5),
 // a small pool of light on a wide map is round and falls off evenly
 const wide = lampsOf(MUSHROOM, [thing('Mushroom', -5500, -5500), thing('MUSHROOM', -3000.3, 17.7), thing('Mushroom', 900, 5500)]);
 assert(wide.dot * 6 <= 38, `six dots in the reach of the smallest: ${wide.dot}`);
-const around = (lamps, x, y, far) => Array.from({ length: 16 }, (_, i) => sum(lamps.lightAt(x + far * Math.cos((i * Math.PI) / 8), y + far * Math.sin((i * Math.PI) / 8))));
+const around = (lamps, x, y, far) =>
+  Array.from({ length: 16 }, (_, i) => sum(lamps.lightAt(x + far * Math.cos((i * Math.PI) / 8), y + far * Math.sin((i * Math.PI) / 8))));
 const middle = sum(wide.lightAt(-3000.3, 17.7));
 assert(middle > 1 && middle < 1.8, `bright in its middle: ${middle}`);
 const half = around(wide, -3000.3, 17.7, 19);
 assert(Math.max(...half) - Math.min(...half) < 0.35 * middle && Math.min(...half) > 0.1 * middle, `the same all round: ${half}`);
-assert(around(wide, -3000.3, 17.7, 48).every(value => value === 0), 'and nothing past its reach');
+assert(
+  around(wide, -3000.3, 17.7, 48).every(value => value === 0),
+  'and nothing past its reach'
+);
 assert(around(wide, -5500, -5500, 48).every(value => value === 0));
 const edge = wide.size - 1;
 for (let i = 0; i <= edge; i++)
-  for (const at of [i, edge * wide.size + i, i * wide.size, i * wide.size + edge]) assert.equal(wide.dots[at * 4 + 1], 0, 'its border is dark, as it goes on for ever');
+  for (const at of [i, edge * wide.size + i, i * wide.size, i * wide.size + edge])
+    assert.equal(wide.dots[at * 4 + 1], 0, 'its border is dark, as it goes on for ever');
 
 // many close together add up softly, and keep their colour
-const field = lampsOf(MUSHROOM, Array.from({ length: 60 }, (_, i) => thing('Mushroom', (i % 8) * 6, Math.floor(i / 8) * 6))),
+const field = lampsOf(
+    MUSHROOM,
+    Array.from({ length: 60 }, (_, i) => thing('Mushroom', (i % 8) * 6, Math.floor(i / 8) * 6))
+  ),
   crowd = field.lightAt(21, 21);
 assert(sum(crowd) > middle && sum(crowd) < 2 * middle, `a field of them is not white: ${sum(crowd)} beside ${middle}`);
 near(crowd[0] / crowd[1], 0.3 / 0.8, 0.03, 'its colour');
@@ -78,15 +86,33 @@ const slope = lampsOf(`${LANTERN}<Place>2100, 0, 158</Place></Lamp>`, []);
 near(sum(slope.lightAt(2160, 0)) / sum(slope.lightAt(2040, 0)), 1, 0.35, 'up and down a slope');
 const pole = lampsOf(`${LANTERN}<Place>0, 0, 150</Place></Lamp>`, []);
 assert(sum(pole.lightAt(0, 0)) < 0.25 * sum(lampsOf(`${LANTERN}<Place>0, 0, 5</Place></Lamp>`, []).lightAt(0, 0)), 'weaker from high up');
-assert.equal(sum(lampsOf('<Lamp Color="1 1 1" Reach="99" Bright="0"><Place>0, 0</Place></Lamp>', []).lightAt(0, 0)), 0, 'none from one that only glows');
+assert.equal(
+  sum(lampsOf('<Lamp Color="1 1 1" Reach="99" Bright="0"><Place>0, 0</Place></Lamp>', []).lightAt(0, 0)),
+  0,
+  'none from one that only glows'
+);
 
 // ---- the time of day ----
 const lights = readLights(rowsOf('<Light Time="Day" Lamps="Plants:0.1" /><Light Time="Night" />'), ['Signs', 'Plants']),
-  at = time => environmentOf({ environments: [{ name: 'Day' }, { name: 'Night' }] }, lights.find(light => light.time === time)),
+  at = time =>
+    environmentOf(
+      { environments: [{ name: 'Day' }, { name: 'Night' }] },
+      lights.find(light => light.time === time)
+    ),
   [day, night] = ['Day', 'Night'].map(time => lampsOf(MUSHROOM, [thing('Mushroom', 0, 0)], at(time)));
 near(sum(day.lightAt(0, 0)) / sum(night.lightAt(0, 0)), 0.1, 0.02, 'a tenth of it by day');
 near(day.glows[0].thick, 0.05, 1e-9, 'its glow too');
-assert(sum(lampsOf(MUSHROOM, [1, 2, 3, 4, 5].map(i => thing('Mushroom', i * 5, 0)), at('Day')).lightAt(15, 0)) < 0.2 * middle, 'a crowd by day is weak as well');
+assert(
+  sum(
+    lampsOf(
+      MUSHROOM,
+      [1, 2, 3, 4, 5].map(i => thing('Mushroom', i * 5, 0)),
+      at('Day')
+    ).lightAt(15, 0)
+  ) <
+    0.2 * middle,
+  'a crowd by day is weak as well'
+);
 
 // ---- while the battle goes on ----
 const things = [thing('Mushroom', 0, 0), thing('Mushroom', 30, 0), thing('My_Rock', 300, 0)],
@@ -108,6 +134,7 @@ lamps.follow(9000);
 assert.deepEqual(lamps.dots, fresh, 'and as before once it is back');
 things[1].state = 1;
 assert.equal(lampsOf(MUSHROOM, things).lamps.length, 1, 'a wreck gives no light');
+assert.equal(lampsOf(MUSHROOM + MUSHROOM.replace('38', '90'), things).lamps[0].row.reach, 38, 'the first row that names a type counts');
 
 // the air: near ones as bright as they are, none right before the eye or far off
 const seenFrom = z => (night.step({ x: 0, y: 0, z }), night.count && night.attributes[1].array[3]);
@@ -131,7 +158,10 @@ const grass = colors.lookOfGrass(0, 0),
   onGround = night.lightAt(0, 0);
 [0, 1, 2].forEach(i => near(0.5 * grass[i] * grass[3], 0.4 * (0.5 + onGround[i]), 1e-6, 'grass is as light as the ground under it'));
 lighting.ambient.value.setRGB(0, 0, 0);
-assert(night.onPlant(0, 0).every(value => value <= 6), 'and never without end in the dark');
+assert(
+  night.onPlant(0, 0).every(value => value <= 6),
+  'and never without end in the dark'
+);
 
 // ---- the shaders ----
 const values = finishValues({ lamps: night });
@@ -144,7 +174,11 @@ near((night.dots[pixel * 4 + 1] / 255) ** 2 * MOST_LIGHT, onGround[1], 1e-9, 'th
 // (run with plain numbers for each colour: ground of 0.3 under sky, sun and lamp, in a shadow that leaves 0.4)
 const runs = ({ read: before, applied }) => {
   const lines = [...before.split('\n').filter(line => /soft \+=/.test(line)), applied.match(/if \((?:T\.)?lampAt[\s\S]*?\n {4}\}/)[0]];
-  const code = pieces => pieces.replace(/\b[TP]\./g, '').replace(/vec3f?\(([\d.]+)\)/g, '$1').replace(/\b(?:vec3|let) (?=\w+ =)/g, 'var ');
+  const code = pieces =>
+    pieces
+      .replace(/\b[TP]\./g, '')
+      .replace(/vec3f?\(([\d.]+)\)/g, '$1')
+      .replace(/\b(?:vec3|let) (?=\w+ =)/g, 'var ');
   return new Function(
     'lampsHere',
     `var lampAt = { w: 1 }, soft = 0.2, sunColor = 0.9, n = 0, sunDir = 0, dot = () => 0.5, max = Math.max, shade = 0.4, albedo = 0.3, c;

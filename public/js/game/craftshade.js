@@ -70,8 +70,8 @@ export class CraftShade {
   constructor() {
     this.known = new WeakMap();
     this.turn = 0;
-    this.light = { shade: SHADE, least: LEAST };
-    this.cloudedShare = 1; // <Craft_Light> of the <Ground_Look>
+    this.light = { shade: SHADE, least: LEAST }; // <Craft_Light> of the <Ground_Look>
+    this.cloudedShare = 1;
   }
 
   begin(world, dt, eye, groundView = null) {

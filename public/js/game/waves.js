@@ -282,6 +282,6 @@ ${starts(
 )}
   ${isWgsl ? 'var all = vec3f(0.0); var most = 0.001;' : 'vec3 all = vec3(0.0); float most = 0.001;'}
 ${slopes.join('\n')}
-  return ${v3}(all.xy, all.z / most) * ${deepShare};
+  return ${v3}(all.xy, all.z / most) * ${deepShare} * ${edge};
 }`;
 }

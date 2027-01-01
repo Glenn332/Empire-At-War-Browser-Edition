@@ -100,6 +100,26 @@ const sun = { Facing: 180 };
   assert.equal(scene.pilots.steer(one, 200), null);
 }
 
+// the first looks of a big battle come a few at a time, and a call that comes again keeps craft where they hide
+{
+  const scene = battle();
+  hull(scene, 1500, 0);
+  const crowd = Array.from({ length: 40 }, (_, i) => craft(scene, 0, 0, i * 30, 0)),
+    { refuge } = scene.world.controlRules,
+    placed = () => crowd.filter(unit => refuge.places.get(unit)?.place).length;
+  scene.Control.Take_Cover('All', sun, 30);
+  let before = 0,
+    most = 0;
+  run(scene, 1, () => {
+    most = Math.max(most, placed() - before);
+    before = placed();
+  });
+  assert(before > 30 && most <= 6, `${most} of ${before} at once`);
+  scene.Control.Take_Cover('All', sun, 30);
+  run(scene, STEP / 2);
+  assert(placed() >= before, 'none comes out for it');
+}
+
 // ---- regions ----
 {
   const scene = battle(),
@@ -123,6 +143,17 @@ const sun = { Facing: 180 };
   scene.Control.Avoid('storm', middle, 800, { Seconds: 1 });
   run(scene, 1.5);
   assert.equal(scene.world.controlRules.refuge.regions.size, 0, 'it ends by itself');
+  // round a squadron, as long as one of its craft is left
+  const { squad } = free,
+    next = craft(scene, 0, 2000, 0, 0);
+  squad.fighters.push(next);
+  scene.Control.Avoid('wing', wrapped(squad), 800);
+  free.dead = true;
+  run(scene, STEP);
+  assert.equal(scene.world.controlRules.refuge.regions.size, 1, 'the loss of its first craft does not end it');
+  next.dead = true;
+  run(scene, STEP);
+  assert.equal(scene.world.controlRules.refuge.regions.size, 0);
   assert.throws(() => scene.Control.Avoid('storm', middle), /number/);
   assert.throws(() => scene.Control.Take_Cover('All', 'Moon'), /needs a unit/);
 }

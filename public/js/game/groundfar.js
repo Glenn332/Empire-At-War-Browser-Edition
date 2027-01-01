@@ -68,7 +68,11 @@ export function readPropFar(nodes, warn = text => console.warn(text)) {
     for (const [type, { seen, byFrom }] of here) {
       const steps = [...byFrom.entries()]
         .sort(([first], [second]) => first - second)
-        .filter(([from]) => seen === null || from < seen)
+        .filter(([from, { model }]) => {
+          const isDrawn = seen === null || from < seen;
+          if (!isDrawn) warn(`Prop_Far: ${model} of ${type} is never drawn, as its From ${from} is not below the Seen ${seen}`);
+          return isDrawn;
+        })
         .map(([from, step]) => ({ ...step, from }));
       rules.set(type, { type, seen, steps });
     }

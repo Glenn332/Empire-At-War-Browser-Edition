@@ -151,10 +151,10 @@ export class GroundLamps extends AirSheets {
   // The lamps there are now: { x, y, z, row, share, thing }.
   standing() {
     const lamps = [],
-      byType = new Map(this.rows.flatMap(row => row.types.map(type => [type, row]))),
+      // (the first row that names a type counts)
+      byType = new Map(this.rows.flatMap(row => row.types.map(type => [type, row])).reverse()),
       put = (row, x, y, z, thing = null) => lamps.push({ x, y, z, row, share: this.shares.get(row), thing });
-    for (const row of this.rows)
-      for (const [x, y, z] of row.places) put(row, x, y, z ?? this.ground.surfaceAt(x, y) + row.height);
+    for (const row of this.rows) for (const [x, y, z] of row.places) put(row, x, y, z ?? this.ground.surfaceAt(x, y) + row.height);
     for (const thing of this.ground.things) {
       // (a wreck gives no light)
       const row = thing.state ? null : byType.get(typeOf(thing));

@@ -611,7 +611,7 @@ export function controlObject(scripts) {
       if (!place) throw new Error('Control.Avoid needs a unit or a position');
       refuge.avoid(String(name), {
         who: pilotsOf(scripts, Pilots, 'Control.Avoid'),
-        place: place.isSquad ? place.fighters[0] : place,
+        where: place,
         radius: within(numberFor('Radius', radius), 50, 100000),
         until: secondsFrom(scripts, 'Seconds', Seconds)
       });
