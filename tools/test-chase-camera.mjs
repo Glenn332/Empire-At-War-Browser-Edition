@@ -203,6 +203,78 @@ const _step = new THREE.Quaternion(),
   near(bank, 0, 0.001, 'rolled by hand');
 }
 
+// ---- the lens and the place behind the craft ----
+{
+  const PLACE = {
+      Lens: 40,
+      Lens_Throttle: 5,
+      Lens_Boost: 3,
+      Lens_Cruise: 6,
+      Lens_Pace: 11,
+      Distance: 2,
+      Distance_Least: 50,
+      Distance_Boost: 0.15,
+      Height: 0.2
+    },
+    after = (flight, seconds, speed = 200) => {
+      flight.craft.speed = speed;
+      for (let i = 0; i < seconds * 60; i++) flight.shooter.camera(1 / 60);
+      return [flight.camera.fov, -flight.camera.position.x, flight.camera.position.z];
+    },
+    are = (values, wanted, what) => values.forEach((value, i) => near(value, wanted[i], 0.05, `${what} (${i})`));
+  const flight = flying(PLACE);
+  are(after(flight, 3), [45, 64, 12.8], 'at top speed: 2 times its 32 units');
+  are(after(flight, 3, 100), [42.5, 64, 12.8], 'at half of it');
+  flight.shooter.boosting = true;
+  are(after(flight, 5), [48, 64 * 1.15, 12.8 * 1.15], 'in a boost');
+  flight.shooter.boosting = false;
+  are(after(flight, 5), [45, 64, 12.8], 'and back');
+  flight.shooter.cam.dist = 1.5;
+  are(after(flight, 1), [45, 96, 19.2], 'the distance the player chose counts on top');
+  are(after(flying({ ...PLACE, Distance_Least: 130 }), 3), [45, 130, 26], 'never nearer than that');
+  const tall = flying(PLACE);
+  tall.craft.model.box.max.z = 36;
+  are(after(tall, 3), [45, 2 * 40 * 1.45, 0.4 * 40 * 1.45], 'a tall craft by its height');
+
+  // the boost draws the camera back by the same way at every frame rate
+  const backAt = rate => {
+    const one = flying(PLACE);
+    one.shooter.camera(1 / rate);
+    one.shooter.boosting = true;
+    for (let i = 0; i < rate / 2; i++) one.shooter.camera(1 / rate);
+    return -one.camera.position.x;
+  };
+  near(backAt(30), backAt(150), 0.001, 'half a second into a boost');
+
+  // gaining speed widens it, and a speed that only changes with every other frame makes no steps in it
+  const gaining = flying({ Lens: 40, Lens_Throttle: 0, Lens_Boost: 0, Lens_Gain: 10, Lens_Pace: 60 }),
+    seen = [];
+  gaining.craft.speed = 0;
+  gaining.shooter.camera(1 / 60);
+  for (let i = 0; i < 90; i++) {
+    if (i % 2) gaining.craft.speed += 4;
+    gaining.shooter.camera(1 / 60);
+    if (i > 60) seen.push(gaining.camera.fov);
+  }
+  for (const angle of seen) near(angle, 45, 0.1, 'half as hard as it counts');
+  for (let i = 0; i < 90; i++) gaining.shooter.camera(1 / 60);
+  near(gaining.camera.fov, 40, 0.1, 'and no longer with an even speed');
+
+  // one value alone leaves the rest as it is
+  const plain = flying(null),
+    lens = flying({ Lens: 58 });
+  after(plain, 3);
+  after(lens, 3);
+  near(plain.camera.fov - lens.camera.fov, 10, 0.05, 'ten degrees less');
+  assert.deepEqual(lens.camera.position.toArray(), plain.camera.position.toArray(), 'from the same place');
+
+  // the cockpit sees as wide as without values
+  for (const one of [plain, lens]) one.shooter.cockpit = { place: () => 1 };
+  after(plain, 5);
+  after(lens, 5);
+  near(lens.camera.fov, plain.camera.fov, 0.02, 'from the cockpit');
+}
+
 // ---- without values, and with them taken away again, every frame is as it was ----
 {
   const plain = flying(null),

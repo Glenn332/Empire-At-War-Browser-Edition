@@ -1999,7 +1999,7 @@ export const OBJECTS = [
       ['Set_Pilot_Names(player, names)', 'What the computer pilots of a side are called on your `<Score_Screen>`, as a list of up to 64. There are as many as names, less one for each person on that side. A pilot who is shot down flies on in the next craft. Without a call there are 16, called after their craft.'],
       [
         'Set_Chase_Camera(values, type)',
-        'How the view from behind moves with the fighter or bomber a person flies, as a table of the values below. What you leave out stays as it is without a call. With a type of craft or squadron the values count for that one alone, and go before those for all. Each call takes the place of the one before for the same type, and `false` takes the values away. Players who join get the same. The cockpit, the views of `<Pilot_Views>`, gunner seats and ships stay as they are, and so does what players set for themselves: the distance of the camera and how much it shakes.'
+        'How the view from behind moves with the fighter or bomber a person flies, how wide it sees and how far off it is, as a table of the values below. What you leave out stays as it is without a call. With a type of craft or squadron the values count for that one alone, and go before those for all. Each call takes the place of the one before for the same type, and `false` takes the values away. Players who join get the same. The cockpit, the views of `<Pilot_Views>`, gunner seats and ships stay as they are, and so does what players set for themselves: the distance of the camera and how much it shakes.'
       ],
       ['Set_Craft(type, values)', 'The numbers of a fighter, bomber or squadron, instead of those of its game, for this battle. So craft of any mod can play alike. Set them before the craft arrive. See below. `false` takes them away.'],
       ['Get_Craft(type)', 'The `Hull`, `Shield` and `Shield_Refill` of a craft as its game has them, with what you set.'],
@@ -2098,7 +2098,23 @@ export const OBJECTS = [
         ['Lean', 'How many degrees the view leans into a turn with the stick all the way over, up to 45. It swings a little past and settles. Below 0 it leans out.'],
         ['Slide, Slide_Climb', 'How far the camera slides to the inside of such a turn, and up in a climb, as a share of its distance from the craft. The craft moves to the outside of the picture and the way ahead is free.'],
         ['Bank, Bank_Most', 'How far over the craft is drawn in a turn, in degrees for each degree a second it turns, and at most, 45 when left out. Only the picture: guns and hull go by how it really flies.'],
-        ['Look_Ahead', 'The camera looks at the place so many units ahead of the nose, which stays in the middle of the picture. Without it, it looks the way it comes round.']
+        ['Look_Ahead', 'The camera looks at the place so many units ahead of the nose, which stays in the middle of the picture. Without it, it looks the way it comes round.'],
+        [
+          'Lens, Lens_Throttle, Lens_Gain',
+          'How wide the camera sees from top to bottom, in degrees, when the craft stands still, how many more at its top speed, and how many more while it gains speed hard. While it slows down hard it is as many less.'
+        ],
+        [
+          'Lens_Boost, Lens_Cruise, Lens_Pace',
+          'How many degrees more in a boost and in a full cruise, and how quickly the view gets there, from 0.5 to 60. With `Lens_Boost` a cruise only widens the view by `Lens_Cruise`.'
+        ],
+        [
+          'Distance, Distance_Least',
+          'How far off the camera is: so many times the longest side of the craft, where its height counts about one and a half times, and never nearer than so many units.'
+        ],
+        [
+          'Distance_Boost, Height',
+          'How much further off it goes in a boost, and how high above the craft it is, both as shares of its distance. With `Distance_Boost` it stays where it is in a cruise.'
+        ]
       ]
     }]
   },
@@ -3348,10 +3364,14 @@ end`
 		-- leans and slides into a turn
 		Lean = 8, Slide = 0.15, Slide_Climb = -0.04,
 		Bank = 0.55, Bank_Most = 45,
-		Look_Ahead = 600
+		Look_Ahead = 600,
+		-- a narrow lens from further off shows a small craft large, and widens with speed
+		Lens = 40, Lens_Throttle = 5, Lens_Gain = 4, Lens_Boost = 3, Lens_Cruise = 5, Lens_Pace = 11,
+		Distance = 1.9, Distance_Least = 58, Distance_Boost = 0.15, Height = 0.2
 	})
-	-- a heavy craft that hardly leans
+	-- a heavy craft that hardly leans, and a tall one that needs more room
 	Control.Set_Chase_Camera({ Lean = 3, Bank = 0.3 }, "Y-Wing_Squadron")
+	Control.Set_Chase_Camera({ Distance_Least = 130 }, "Slave_I")
 end`
   },
   'kept-runs': {

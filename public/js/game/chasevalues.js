@@ -1,5 +1,5 @@
-// How the view from behind a fighter moves, as a mode's script sets it (Control.Set_Chase_Camera), for all craft or for one
-// type. A value left out stays as the view has it without a script. chasecamera.js moves the view by them; this is a file
+// How the view from behind a fighter moves, how wide it sees and how far off it is, as a mode's script sets it
+// (Control.Set_Chase_Camera), for all craft or for one type. A value left out stays as the view has it without a script. chasecamera.js moves the view by them; this is a file
 // of its own because the battle can run in a worker, which draws nothing.
 
 // Every value as [least, most]. Angles are degrees, shares are of 1, speeds units a second.
@@ -22,7 +22,21 @@ export const CHASE_VALUES = {
   Bank: [0, 5],
   Bank_Most: [0, 90],
   // the place ahead of the nose it looks at, in units
-  Look_Ahead: [50, 20000]
+  Look_Ahead: [50, 20000],
+  // how wide it sees at no speed, and how much wider at top speed, while the craft gains speed hard (and less wide while it
+  // slows), in a boost and in a full cruise; and how fast it gets there, a second
+  Lens: [15, 110],
+  Lens_Throttle: [-40, 40],
+  Lens_Gain: [-40, 40],
+  Lens_Boost: [-40, 40],
+  Lens_Cruise: [-40, 40],
+  Lens_Pace: [0.5, 60],
+  // how far off it is, in lengths of the craft, and in units at the least; how much further in a boost, and how high over
+  // the craft, as shares of that
+  Distance: [0.5, 20],
+  Distance_Least: [0, 5000],
+  Distance_Boost: [-0.9, 3],
+  Height: [-1, 1]
 };
 const MOST_TYPES = 256;
 

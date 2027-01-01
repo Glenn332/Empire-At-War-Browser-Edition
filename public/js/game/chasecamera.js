@@ -1,12 +1,17 @@
 // Moves the view from behind a fighter by the values of a mode's script (chasevalues.js): it comes round after the craft,
-// leans and slides into a turn. Only the picture moves: craft and guns go by the real turn.
+// leans and slides into a turn, and widens and draws back with speed. Only the picture moves: craft and guns go by the real turn.
 import * as THREE from 'three';
 
 const DEGREE = Math.PI / 180;
 const LEAN = { stiff: 60, damp: 9.5, step: 0.02 }, // on a spring, so it swings a little past
   SLIDE_PACE = 7,
   BANK_IN = 5,
-  BANK_OUT = 3.5;
+  BANK_OUT = 3.5,
+  BOOST_PACE = 3.6;
+const HARD_GAIN = 240, // units a second more each second: as hard as it counts
+  GAIN_PACE = 5.5,
+  GAIN_OVER = 0.12; // seconds at one speed until that counts as even
+const TALL = 1.45; // so much more the height of a craft counts than its length and width: the picture is wider than high
 const DRIFT_FOLLOW = 5 / 9; // it comes round so much slower while the craft drifts, as without a script
 
 const clamp = (value, least, most) => Math.min(most, Math.max(least, value));
@@ -34,7 +39,8 @@ export class ChaseCamera {
 
   reset(target) {
     this.was.copy(target);
-    this.lean = this.leanPace = this.slideSide = this.slideUp = 0;
+    this.lean = this.leanPace = this.slideSide = this.slideUp = this.boosted = this.boostPace = this.gain = this.gaining = this.since = 0;
+    this.speed = null;
   }
 
   // Turns the view after `target`. A craft that turns steadily is trailed by the same angle whatever the length of the
@@ -77,6 +83,49 @@ export class ChaseCamera {
       this.lean += this.leanPace * step;
     }
     return isBehind ? -this.lean : this.lean;
+  }
+
+  // How far off the camera is without a boost; usual: what it is when the script says nothing.
+  distanceFor({ model, scale }, values, usual) {
+    const least = values.Distance_Least ?? 0,
+      box = model?.box;
+    if (values.Distance === undefined || !box) return Math.max(usual, least);
+    const long = Math.max(box.max.x - box.min.x, box.max.y - box.min.y, (box.max.z - box.min.z) * TALL) * (scale || 1);
+    return Math.max(long * values.Distance, least);
+  }
+
+  // How much further off it is in a boost, as a share; asked: how much of a boost there is. It eases out and back without
+  // going past, exactly for a frame of any length.
+  boostedBy(asked, seconds, { Distance_Boost }) {
+    const off = this.boosted - asked,
+      push = (this.boostPace + BOOST_PACE * off) * seconds,
+      left = Math.exp(-BOOST_PACE * seconds);
+    this.boosted = asked + (off + push) * left;
+    this.boostPace = (this.boostPace - BOOST_PACE * push) * left;
+    return this.boosted * Distance_Boost;
+  }
+
+  // How wide it sees, in degrees; usual: what it is when the script says nothing, as { rest, speed, boost }.
+  lensFor({ speed, top, boost, cruise }, seconds, values, usual) {
+    this.feelGain(speed, seconds);
+    return (
+      (values.Lens ?? usual.rest) +
+      (values.Lens_Throttle === undefined ? usual.speed : values.Lens_Throttle * clamp(speed / top, 0, 1)) +
+      (values.Lens_Boost === undefined ? usual.boost : values.Lens_Boost * boost) +
+      (values.Lens_Cruise ?? 0) * cruise +
+      (values.Lens_Gain ?? 0) * this.gain
+    );
+  }
+
+  // How hard the craft gains speed, -1 to 1. (Its speed changes with the steps of the battle, not with every frame.)
+  feelGain(speed, seconds) {
+    this.since += seconds;
+    if (this.speed === null || (speed !== this.speed && this.since > 0)) {
+      this.gaining = this.speed === null ? 0 : clamp((speed - this.speed) / (Math.max(1 / 35, this.since) * HARD_GAIN), -1, 1);
+      this.speed = speed;
+      this.since = 0;
+    } else if (this.since > GAIN_OVER) this.gaining = 0;
+    this.gain += (this.gaining - this.gain) * eased(GAIN_PACE, seconds);
   }
 
   // How far the craft is drawn banked, from how far it was; turning: radians a second, to the right above 0.
