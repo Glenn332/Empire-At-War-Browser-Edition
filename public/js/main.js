@@ -161,6 +161,7 @@ import { stepDualFlash, tutorialFx, tutorialReward } from './game/tutorialreward
 import { openRetryDialog } from './game/retrydialog.js';
 import { PALETTE as SLOT_COLORS, MAX_SLOTS } from './game/slotrows.js';
 import { leaveTo, guardLeaving } from './leaveguard.js';
+import { loadBattlefrontPilots } from './game/battlefrontpilots.js';
 import { Beacons, beaconType } from './game/beacons.js';
 import { SpectatorView } from './game/spectator.js';
 import { switchTarget } from './game/switchsides.js';
@@ -2947,6 +2948,7 @@ async function boot() {
   }
   try {
     await loadGameData(progress);
+    await loadBattlefrontPilots().catch(error => console.warn(`Battlefront pilots: ${error.message}`));
     new Pointers(document.documentElement).set('POINTER_NORMAL');
     progress('Loading interface', 1);
     await loadIcons();

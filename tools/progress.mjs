@@ -981,6 +981,11 @@ const GROUPS = [
         'our own extension: zooming out to Overlord view releases the shuttle camera immediately. The trooper lands under AI control and the camera stays with the unit you choose'
       ],
       [
+        'Pilots per faction in space Battlefront',
+        D,
+        'our own extension: a mod or submod chooses how the pilots of a faction look on foot in the hangars and aboard ships. Data/XML/BattlefrontPilotFiles.xml lists XML files with <Battlefront_Pilot Name> entries, the way CommandBarFiles.xml does for command bars. An entry names its factions in <Faction> and a soldier in <Unit>, which gives the model, animations, bolt colour and weapon sound, or a model in <Land_Model_Name> with <Land_Model_Anim_Override_Name>. Without an entry the pick is our own guess: the infantry of the faction whose name looks most like a pilot, and among equals the one in the most squads.'
+      ],
+      [
         'Gunner seats in space Battlefront',
         D,
         'our own extension: a warship with at least two weapon hardpoints has up to four gunner seats (fore, port, starboard, aft), each holding the weapon hardpoints whose fire arcs cover that side, worked out from the ship data so mod ships have them too. Free seats on friendly warships, flown by a player or by the computer, are listed in the deploy screen; a gunner looks out from that side of the ship, aims with the mouse (a ship near the line of sight is taken, else a point in space) and while the left button is held every gun of the seat that can bear fires at the aim; otherwise the guns fire as the ship would. Enter leaves the seat, and a seat goes free when the ship is lost. In multiplayer the host decides it all: players ask for a seat, send their aim and trigger, and see which seats others hold. Open: no gamepad aim help and no manual missile or ion battery choice'

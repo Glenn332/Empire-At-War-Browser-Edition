@@ -1,10 +1,8 @@
 // The command bars mods give to factions. Data/XML/CommandBarFiles.xml lists files with <CommandBar> entries, and each
 // entry names the factions it is for.
-import { loadFileList } from '../gamedata.js';
-import { fetchText } from '../vfs.js';
+import { loadFactionEntries, parseFactionEntries } from './factionentries.js';
 import { loadTextureCanvas, canvasUrl, textureFound } from '../dds.js';
 import { iconCanvasRect } from '../icons.js';
-import { parseXML } from '../xml.js';
 import { releaseCanvas } from '../canvasrelease.js';
 
 export const textureKey = name =>
@@ -26,9 +24,7 @@ const FACEPLATE_TAGS = [
   { control: 'I_GALACTIC_CONTROLS', tag: 'Texture_Galactic' }
 ];
 
-const createBar = name => ({
-  name,
-  factions: [],
+const createBar = () => ({
   models: new Map(),
   faceplates: new Map(),
   // the faction whose shape of the faceplate it has, when that is not its own faction's
@@ -42,15 +38,9 @@ const createBar = name => ({
 });
 
 const warn = (...message) => console.warn('command bars:', ...message);
-const isTag = (node, tag) => node.tag.toLowerCase() === tag;
 
 function readCommandBar(node) {
-  const bar = createBar(node.attrs.Name);
-  bar.factions = node
-    .all('Faction')
-    .flatMap(entry => entry.text.split(/[\s,|]+/))
-    .filter(Boolean)
-    .map(faction => faction.toUpperCase());
+  const bar = createBar();
   bar.components = node.all('CommandBarComponent').filter(component => component.attrs.Name);
   for (const { control, tag, component } of MODEL_TAGS) {
     const own = bar.components.findLast(each => each.attrs.Name.toUpperCase() === component);
@@ -67,43 +57,11 @@ function readCommandBar(node) {
   return bar;
 }
 
-export function parseCommandBars(source, file) {
-  const nodes = parseXML(source).children.flatMap(root => root.children.filter(node => isTag(node, 'commandbar')));
-  if (!nodes.length) warn(file, 'has no <CommandBar>');
-  const bars = nodes.filter(node => node.attrs.Name).map(readCommandBar);
-  if (bars.length < nodes.length) warn(file, 'has a <CommandBar> without a Name');
-  for (const bar of bars) if (!bar.factions.length) warn(bar.name, 'has no <Faction>');
-  return bars;
-}
-
-async function loadListedBars() {
-  const files = await loadFileList('CommandBarFiles.xml');
-  const sources = await Promise.all(files.map(file => fetchText('Data/XML/' + file).catch(() => null)));
-  const bars = new Map();
-  files.forEach((file, i) => {
-    if (sources[i] === null) return warn(file, 'from CommandBarFiles.xml was not found');
-    for (const bar of parseCommandBars(sources[i], file)) {
-      // a later bar of the same name takes the place of the earlier one, also in the order
-      bars.delete(bar.name.toUpperCase());
-      bars.set(bar.name.toUpperCase(), bar);
-    }
-  });
-  return [...bars.values()];
-}
-
-function linkFactions(bars) {
-  const barOfFaction = new Map();
-  for (const bar of bars)
-    for (const faction of new Set(bar.factions)) {
-      const earlier = barOfFaction.get(faction);
-      if (earlier) warn(`${faction} has two command bars, ${earlier.name} and ${bar.name}. ${bar.name} is used`);
-      barOfFaction.set(faction, bar);
-    }
-  return barOfFaction;
-}
+const COMMAND_BARS = { list: 'CommandBarFiles.xml', tag: 'CommandBar', label: 'command bar', warn, read: readCommandBar };
+export const parseCommandBars = (source, file) => parseFactionEntries(COMMAND_BARS, source, file);
 
 // The bar of each faction that has one of its own, by the faction's name in capitals.
-export const loadBarSkins = async () => linkFactions(await loadListedBars());
+export const loadBarSkins = () => loadFactionEntries(COMMAND_BARS);
 
 export const componentTextures = components =>
   [...components].flatMap(component =>

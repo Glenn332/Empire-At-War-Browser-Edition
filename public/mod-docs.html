@@ -61,6 +61,7 @@
           <li><a href="#fonts">Use your own fonts</a></li>
           <li><a href="#languages">Your texts in other languages</a></li>
           <li><a href="#command-bars">A command bar per faction</a></li>
+          <li><a href="#battlefront-pilots">Pilots for Battlefront</a></li>
           <li><a href="#main-menu">A main menu button of your own</a></li>
           <li><a href="#cockpits">Cockpits for craft</a></li>
           <li><a href="#flight-hud">A HUD of your own</a></li>
@@ -105,7 +106,7 @@
             <li><b>Change the shipped mods.</b> Your files come before theirs.</li>
             <li>
               <b>Change the look.</b> Bring your own <a href="#fonts">fonts</a>, and give every faction a
-              <a href="#command-bars">command bar of its own</a>. Craft in a mode of yours can have <a href="#cockpits">cockpits</a>
+              <a href="#command-bars">command bar of its own</a> and its own <a href="#battlefront-pilots">pilot in Battlefront</a>. Craft in a mode of yours can have <a href="#cockpits">cockpits</a>
               and a <a href="#flight-hud">HUD of your own</a>, and players can choose them on a
               <a href="#deploy-screen">deploy screen of your own</a>.
             </li>
@@ -335,6 +336,39 @@
             to be in the big command bar texture. A button takes the size of its texture.
           </p>
           <p>Names that end in <code>_g</code> are for the galaxy map and names that end in <code>_t</code> for battles, so most buttons have two parts.</p>
+        </section>
+
+        <section id="battlefront-pilots">
+          <h2>Pilots for Battlefront</h2>
+          <p>
+            In space Battlefront, pilots are seen on foot in the hangars and aboard ships. Your mod can choose what they look like for each
+            faction. It takes no script and no change to Battlefront itself, and it also counts for modes of your own with hangars.
+          </p>
+          <p>
+            <code>Data/XML/BattlefrontPilotFiles.xml</code> lists the XML files with your pilots, as <code>GameObjectFiles.xml</code> does for
+            units. Those files can have any name:
+          </p>
+          <div data-snippet="pilot-list"></div>
+          <div data-snippet="pilot-xml"></div>
+          <div id="pilotTags"></div>
+          <p>An entry needs a <code>&lt;Unit&gt;</code> or a <code>&lt;Land_Model_Name&gt;</code>. Every model is scaled to the same height.</p>
+          <h3>Without an entry</h3>
+          <p>
+            For a faction that no entry names, the game picks one of its infantry by name: first a unit with "pilot" in its name, then crew,
+            then troopers and other soldiers. Among equals it takes the one that is in the most squads, which may not be the one you want.
+          </p>
+          <h3>In a submod</h3>
+          <p>
+            A submod chooses pilots in the same way, also for a mod that has none. If the mod below it already has a
+            <code>BattlefrontPilotFiles.xml</code>, yours takes its place. List the files of that mod in yours too and put your own last, or
+            leave the list out and bring a file with the same name as theirs. Of two entries with the same name, or for the same faction, the
+            last one is used.
+          </p>
+          <p>
+            The browser's console (F12) tells you about a file, unit or model that was not found; the faction then keeps the pilot the game
+            picks. In multiplayer every player sees the pilots of their own mods. On land you fight as the units themselves, so this does not
+            change them.
+          </p>
         </section>
 
         <section id="main-menu">
@@ -792,8 +826,8 @@
           <h2>Good to know</h2>
           <ul>
             <li>
-              <b>Only in this edition.</b> The original game does not read <code>Data/XML/ModScripts</code>, <code>Data/XML/Modes</code>, <code>Data/Fonts</code> or
-              <code>Data/XML/CommandBarFiles.xml</code>. What you add there does not appear in it, and the
+              <b>Only in this edition.</b> The original game does not read <code>Data/XML/ModScripts</code>, <code>Data/XML/Modes</code>, <code>Data/Fonts</code>,
+              <code>Data/XML/CommandBarFiles.xml</code> or <code>Data/XML/BattlefrontPilotFiles.xml</code>. What you add there does not appear in it, and the
               rest of your mod works as before.
             </li>
             <li>

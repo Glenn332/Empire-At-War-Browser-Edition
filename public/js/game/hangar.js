@@ -3,6 +3,7 @@ import * as THREE from '../../vendor/three/build/three.module.js';
 import { db } from '../gamedata.js';
 import { loadModel } from '../model.js';
 import { scaleIn } from './sim.js';
+import { chosenFigure, figureOfUnit } from './battlefrontpilots.js';
 import { loadALA, animName, AnimState } from '../ala.js';
 import { bayMaterial, gameTexture, fitUV, lookFor, lookOf, shadedTube } from './baylook.js';
 
@@ -418,6 +419,7 @@ const _k = { x: 0, y: 0, z: 0 };
 const _g = { x: 0, y: 0, z: 0 };
 
 const crews = new Map();
+export const forgetCrews = () => crews.clear();
 
 const isInfantry = type => String(type.str('CategoryMask')).split('|').some(c => c.trim().toUpperCase() === 'INFANTRY');
 const affiliationOf = type => String(type.str('Affiliation')).split(',')[0].trim().toUpperCase();
@@ -476,9 +478,8 @@ const crewCandidates = key => {
   return candidates;
 };
 
-export const crewOf = factionName => {
-  const key = String(factionName || '').toUpperCase();
-  if (crews.has(key)) return crews.get(key);
+// The soldier that looks most like a pilot by its name, and among equals the one in the most squads.
+const likeliestPilot = key => {
   let best = null,
     score = -1,
     fielded = 0;
@@ -493,9 +494,19 @@ export const crewOf = factionName => {
       best = type;
     }
   }
-  const out = best ? { type: best, model: best.str('Land_Model_Name'), anim: best.str('Land_Model_Anim_Override_Name') || best.str('Land_Model_Name') } : null;
-  crews.set(key, out);
-  return out;
+  return best;
+};
+
+// Who flies for a faction, as seen on foot: what a mod chose (battlefrontpilots.js) over the likeliest of its soldiers.
+export const crewOf = factionName => {
+  const key = String(factionName || '').toUpperCase();
+  if (crews.has(key)) return crews.get(key);
+  const chosen = chosenFigure(key),
+    soldier = chosen?.type ? null : likeliestPilot(key),
+    figure = { ...(soldier && figureOfUnit(soldier)), ...chosen },
+    crew = figure.model ? figure : null;
+  crews.set(key, crew);
+  return crew;
 };
 
 export class Walker {
