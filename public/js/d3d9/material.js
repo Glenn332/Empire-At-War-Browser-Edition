@@ -1127,14 +1127,14 @@ function finishPixel(compiled, wgsl) {
   const { kind, source } = compiled.blend;
   if (kind === 'additive') {
     const strength = source === 5 ? ' * sw_color.a' : '';
-    const rgb = `sw_color.rgb${strength} * ${fade} * ${U}glow * haze(${worldPos})`;
+    const rgb = `sw_color.rgb${strength} * ${fade} * ${U}glow * haze(${worldPos}) * layersClear(${worldPos})`;
     lines.push(wgsl ? `return vec4f(${rgb}, 1.0);` : `gl_FragColor = vec4(${rgb}, 1.0);`);
     return lines;
   }
   if (compiled.lit) lines.push(...sceneLightLines(wgsl));
   lines.push(
     `sw_color = ${vec4}(tinted(tinted(sw_color.rgb, ${tint}), ${instanceTint}), sw_color.a);`,
-    `sw_color = ${vec4}(mix(hazeAt(${worldPos}), sw_color.rgb, haze(${worldPos})), sw_color.a);`
+    `sw_color = ${vec4}(inHaze(sw_color.rgb, ${worldPos}, haze(${worldPos})), sw_color.a);`
   );
   // (custom blends take the shader's colour as it is; alpha blends fade by their alpha, opaque ones by ours)
   const alpha = kind === 'custom' ? 'sw_color.a' : kind === 'alpha' ? `sw_color.a * ${fade}` : fade;

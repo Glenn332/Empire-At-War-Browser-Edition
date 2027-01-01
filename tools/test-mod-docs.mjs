@@ -172,6 +172,8 @@ const [groundLook] = (
   source('groundshore.js') +
   source('waterweather.js') +
   source('landsky.js') +
+  source('hazelayers.js') +
+  source('hollowmist.js') +
   source('groundlook.js')
 ).split('// The look in a file');
 const groundFiles =
@@ -408,10 +410,10 @@ assert.deepEqual(
   ]
 );
 assert.deepEqual(
-  madeGround.lights.map(({ time, lamps, depths }) => [time, lamps, !!depths]),
+  madeGround.lights.map(({ time, lamps, depths, hazeLayers }) => [time, lamps, !!depths, hazeLayers?.length]),
   [
-    ['Day', [0, 0.5], false],
-    ['Night', [1, 1], true]
+    ['Day', [0, 0.5], false, undefined],
+    ['Night', [1, 1], true, 2]
   ]
 );
 assert.deepEqual(

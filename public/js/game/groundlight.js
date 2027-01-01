@@ -8,6 +8,7 @@ import { make, textureOf } from './groundclouds.js';
 import { SHAPES, landSkyMaterial } from './landsky.js';
 import { landModelName } from './landmodels.js';
 import { setDepths } from './grounddepths.js';
+import { setHazeLayers } from './hazelayers.js';
 
 const PLAIN_HAZE = [0.75, 0.8, 0.85];
 const wayOf = light => new THREE.Vector3(...light.dir).normalize();
@@ -46,10 +47,15 @@ export function cloudedShare(environment, look) {
   return Math.min(1, lightFor((hullLight(clear) * now) / clear) / now);
 }
 
-export function setGroundLight(environment, look) {
+// Those of the weather or the time of day count, else those of the look.
+export const hazeLayersOf = (environment, look) => environment?.hazeLayers || look.hazeLayers || [];
+
+// lowest: the lowest ground
+export function setGroundLight(environment, look, lowest = 0) {
   lighting.fogTint.value.setRGB(...hazeColor(environment));
   lighting.fogRange.value.set(...(environment?.haze || look.haze).map(far => far * (environment?.hazeShare ?? 1)));
   setDepths(lighting, environment?.depths || look.depths);
+  setHazeLayers(lighting, hazeLayersOf(environment, look), { sun: environment?.lights?.[0], lowest });
   lighting.lamps.value = environment?.lamps || null;
   if (!environment?.lights) return;
   setPlanetEnvironment(environment);

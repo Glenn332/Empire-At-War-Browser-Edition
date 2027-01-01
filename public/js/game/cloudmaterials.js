@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import { lighting } from '../model.js';
 import { FAR_OFF, MAP_WIDE } from './cloudshapes.js';
+import { HAZE_LAYERS_GLSL } from './hazelayers.js';
 
 export const FARTHEST = 15000; // units from the eye that clouds are drawn to
 export const PLANES = 2880; // units after which the planes that the steps end on are the same again
@@ -191,7 +192,7 @@ const LAY_VERTEX = `
   varying vec2 vAt; varying float vLayer;
   void main() { vAt = position.xy; vLayer = (float(gl_InstanceID) + 0.5) * mode.y; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 const LAY = `
-  uniform sampler2D low; uniform vec4 right, up, ahead, mode, sun, flash; uniform vec3 eye, bright, dim, glare, fogTint; uniform vec2 fogRange; uniform mat4 projectionMatrix;
+  uniform sampler2D low; uniform vec4 right, up, ahead, mode, sun, flash; uniform vec3 eye, bright, dim, glare, fogTint; uniform vec2 fogRange; uniform mat4 projectionMatrix;${HAZE_LAYERS_GLSL}
   varying vec2 vAt; varying float vLayer;
   void main() {
     // (the four by four dots of cloudEven lie half a dot further on)
@@ -212,7 +213,7 @@ const LAY = `
     color += flash.w * exp(-dot(off, off) / (flash.z * flash.z)) * (0.4 + 0.6 * (1.0 - cloud.r));
     shown *= smoothstep(0.0, 0.25, clear);
     // (each layer is rounded to a step of the screen's colours, and a thin one would vanish at a hard edge: noise of one step spreads that)
-    gl_FragColor = vec4(mix(fogTint, color, clear) * shown + noise / 255.0, shown);
+    gl_FragColor = vec4(mix(fogTint, inLayers(color, cameraPosition + ray * middle), clear) * shown + noise / 255.0, shown);
     vec4 deep = projectionMatrix * vec4(0.0, 0.0, -here, 1.0); gl_FragDepth = clamp(deep.z / deep.w * 0.5 + 0.5, 0.0, 1.0);
   }`;
 
@@ -302,7 +303,8 @@ export const layMaterial = view =>
     low: { value: null },
     mode: vector(1, 1),
     flash: vector(0, 0, 1300, 0),
-    fogRange: lighting.fogRange
+    fogRange: lighting.fogRange,
+    hazeLayers: lighting.hazeLayers
   });
 export const highMaterial = view =>
   over('cloudHigh', HIGH_VERTEX, HIGH, { ...view, high: { value: null }, kinds: vector(), place: vector(), deck: { value: 0 } });

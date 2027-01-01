@@ -6,6 +6,7 @@ import { loadDDS, loadTexture, textureFound, whiteTexture } from '../dds.js';
 import { buildMips, dxt3To5, encodeDXT, halved, mipsFit } from '../ddsmips.js';
 import { gfx } from '../gfx.js';
 import { DEPTHS_GLSL } from './grounddepths.js';
+import { HAZE_LAYERS_GLSL } from './hazelayers.js';
 import { DETAILED_LAYER_GLSL } from './grounddetail.js';
 import { FINISH_GLSL } from './groundfinish.js';
 import { loadModEffect, loadGameEffect, alphaBlendedEffect, CHANGING_VALUES } from '../d3d9/material.js';
@@ -110,7 +111,7 @@ ${layer}
     c = c * occ + glow * (vec3(0.35) + c);
     float seen = texture(fog, vWorld.xy / side).r;
     float clear = fogRange.y > 0.0 ? clamp((fogRange.y - distance(cameraPosition, vWorld)) / max(1.0, fogRange.y - fogRange.x), 0.0, 1.0) : 1.0;
-    outColor = vec4(mix(hazeAt(vWorld), c * vShade * mix(0.3, 1.0, seen), clear), 1.0);
+    outColor = vec4(inHaze(c * vShade * mix(0.3, 1.0, seen), vWorld, clear), 1.0);
   }`;
 
 function texturePlanes(L) {
@@ -739,6 +740,7 @@ export async function groundMaterial(t, used, fog, side, detail = null, finish =
       depths: lighting.depths,
       deepHaze: lighting.deepHaze,
       deepShade: lighting.deepShade,
+      hazeLayers: lighting.hazeLayers,
       shadowMap: lighting.shadowMap,
       shadowMatrix: lighting.shadowMatrix,
       shadowOn: lighting.shadowOn,
@@ -1313,7 +1315,7 @@ const SKY_VERT = `
 const SKY_HAZE = 0.2;
 // The light on it is the map's own, not our land look (see lightSky).
 const SKY_FRAG = `
-  uniform sampler2D map, clouds; uniform float cloudScale, cloudRate, time; uniform vec4 cover; uniform vec3 fogTint, emissive; uniform vec2 fogRange;
+  uniform sampler2D map, clouds; uniform float cloudScale, cloudRate, time; uniform vec4 cover; uniform vec3 fogTint, emissive; uniform vec2 fogRange;${HAZE_LAYERS_GLSL}
   uniform mat4 skyLights; uniform vec3 skyLightsY, skyLightsZ;
   varying vec2 vUv; varying vec3 vDir, vNormal; varying vec4 vColor;
   void main() {
@@ -1327,7 +1329,7 @@ const SKY_FRAG = `
     vec3 col = clamp(mix(base, c.rgb, c.a * vColor.a) * light * 2.0, 0.0, 1.0);
     // a closed cloud over all of it, dark and light where the map's clouds are
     col = mix(col, cover.rgb * (0.78 + 0.34 * dot(c.rgb, vec3(0.333)) * c.a), cover.a);
-    if (fogRange.y > 0.0) col = mix(col, fogTint, 1.0 - smoothstep(-0.02, ${SKY_HAZE}, normalize(vDir).z));
+    if (fogRange.y > 0.0) col = mix(inLayers(col, cameraPosition + normalize(vDir) * fogRange.y), fogTint, 1.0 - smoothstep(-0.02, ${SKY_HAZE}, normalize(vDir).z));
     gl_FragColor = vec4(col, 1.0);
   }`;
 
@@ -1375,6 +1377,7 @@ export function skyMaterial(params, geometry) {
       cover: { value: new THREE.Vector4(0, 0, 0, 0) }, // (the last number is how much of it; three.js begins with 1)
       fogTint: lighting.fogTint,
       fogRange: lighting.fogRange,
+      hazeLayers: lighting.hazeLayers,
       time
     }
   });

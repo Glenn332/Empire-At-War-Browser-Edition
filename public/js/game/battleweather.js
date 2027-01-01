@@ -6,6 +6,7 @@
 import { chanceWay, readClouds } from './battleclouds.js';
 import { colorOf, numberIn, rowOf, words } from './effectrows.js';
 import { weatherAt } from './groundtimes.js';
+import { readHazeLayers } from './hazelayers.js';
 
 const FARTHEST_SIGHT = 100000; // more than the length of any map
 
@@ -25,7 +26,7 @@ const windOf = attrs =>
 // { setting, rows } of a <Weathers>, or null. A row: value, name, scenario, lands it can be on (none: all of them), missiles
 // and guns (the share of their reach that is left), sight (how far craft are seen, 0: as far as ever), and how it looks: sun
 // (the share of it that comes through), sky (the colour of its clouds and haze, or null), haze (how much nearer it is), wind, wet
-// (how wet the land gets, 0 to 1, or null) and clouds (battleclouds.js).
+// (how wet the land gets, 0 to 1, or null), clouds (battleclouds.js) and the layers of haze of its <Air> (hazelayers.js).
 export function readWeathers(node) {
   const setting = (node?.attrs.Setting || '').trim();
   if (!setting) return null;
@@ -40,7 +41,8 @@ export function readWeathers(node) {
 
 function readWeather(row) {
   const { attrs } = row,
-    clouds = readClouds(row.child('Clouds'));
+    clouds = readClouds(row.child('Clouds')),
+    air = row.child('Air');
   return {
     value: parseFloat(attrs.Value),
     name: (attrs.Name || '').trim(),
@@ -54,7 +56,8 @@ function readWeather(row) {
     haze: share(attrs.Haze),
     wind: windOf(attrs),
     wet: attrs.Wet === undefined ? null : between(attrs.Wet, 1, 0),
-    ...(clouds && { clouds })
+    ...(clouds && { clouds }),
+    ...(air && { hazeLayers: readHazeLayers(air) })
   };
 }
 
@@ -71,7 +74,7 @@ export const weatherOn = (rows, land) =>
 const SCATTERED = 0.15; // of the light the clouds hold back, what each of the other two lights gets of it: shadows are faint
 
 // The light, haze and sky of a map under this weather. What is dark at night stays so.
-export function underWeather(environment, { sun, sky, haze }) {
+export function underWeather(environment, { sun, sky, haze, hazeLayers }) {
   const own = environment.fog?.color,
     day = own ? Math.min(1, 0.35 + 0.75 * Math.max(...own)) : 1,
     held = Math.max(0, 1 - sun) * SCATTERED,
@@ -84,6 +87,7 @@ export function underWeather(environment, { sun, sky, haze }) {
   return {
     ...environment,
     hazeShare: haze,
+    ...(hazeLayers && { hazeLayers }),
     ...(environment.lights && {
       clearLights: environment.lights,
       lights: environment.lights.map((light, index) => (index ? soft(light, environment.lights[0]) : dimmed(light, sun)))

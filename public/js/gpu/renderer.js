@@ -9,7 +9,7 @@ const SLOT = 256;
 const SLOTS = 4096;
 // Changed slots this near each other go to the card in one write.
 const SLOT_GAP = 8;
-const PASS = 1024;
+const PASS = 1280;
 const PASSES = 64;
 const BONES = 1536;
 const ARENA = 8 << 20;
@@ -1578,12 +1578,13 @@ export class GPURenderer {
     v3(88, L.sunSpecular.value);
     if (L.shadowTint) v3(220, L.shadowTint.value);
     else f[o + 220] = f[o + 221] = f[o + 222] = -1;
-    f.fill(0, o + 224, o + 236);
+    f.fill(0, o + 224, o + 240);
     if (L.depths) {
       L.depths.value.toArray(f, o + 224);
       L.deepHaze.value.toArray(f, o + 228);
       L.deepShade.value.toArray(f, o + 232);
     }
+    if (L.hazeLayers?.value[2]) f.set(L.hazeLayers.value, o + 236);
     const B = env.bolts,
       bn = B && L === this.lighting ? B.boltN.value : 0;
     f[o + 91] = bn;

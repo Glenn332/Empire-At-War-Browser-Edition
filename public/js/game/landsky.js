@@ -11,6 +11,7 @@ import { decodeDXT } from '../ddsdecode.js';
 import { lighting } from '../model.js';
 import { number } from './effectrows.js';
 import { clamp, easedBetween } from './groundshape.js';
+import { HAZE_LAYERS_GLSL } from './hazelayers.js';
 
 const MOST = 2;
 export const SHAPES = { side: 512, cover: 0.5, isAlone: false }; // of the map of clouds that has their fine shapes (cloudshapes.js)
@@ -108,7 +109,7 @@ const VERTEX = `
 // clouds hide the sky at the most; amount: where they begin, one over how much more is all cloud; added: to how thick they are;
 // veil: the light between them
 const FRAGMENT = `
-  uniform sampler2D map, clouds, shapes; uniform vec4 look; uniform vec2 amount, drift; uniform float added; uniform vec3 veil, bright, fogTint, sunDir, sunColor; uniform vec2 fogRange;
+  uniform sampler2D map, clouds, shapes; uniform vec4 look; uniform vec2 amount, drift; uniform float added; uniform vec3 veil, bright, fogTint, sunDir, sunColor; uniform vec2 fogRange;${HAZE_LAYERS_GLSL}
   varying vec2 vUv; varying vec3 vWay;
   // how thick the clouds are at a place over the land: their heaps, and what is finer
   float heaps(vec2 at, vec2 dx, vec2 dy) {
@@ -133,7 +134,8 @@ const FRAGMENT = `
     }
     // (nothing burns out)
     color = mix(color, 1.0 - 0.2 * exp(4.0 - color * 5.0), step(0.8, color));
-    if (fogRange.y > 0.0) color = mix(color, fogTint + warm * power * near * 0.12, hazy);
+    // (as far through its layers as the haze by distance leaves anything to be seen)
+    if (fogRange.y > 0.0) color = mix(inLayers(color, cameraPosition + way * fogRange.y), fogTint + warm * power * near * 0.12, hazy);
     // (a grain too fine to see, or colours that change this slowly show in steps)
     gl_FragColor = vec4(color + (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0, 1.0);
   }`;
@@ -167,6 +169,7 @@ export async function landSkyMaterial(params, { clouds, glow }, shapes) {
         bright: { value: new THREE.Color(...[r, g, b].map((value, i) => Math.min(PALEST, value * 0.86 + own.color[i] * 0.3))) },
         fogTint,
         fogRange,
+        hazeLayers: lighting.hazeLayers,
         sunDir,
         sunColor
       }

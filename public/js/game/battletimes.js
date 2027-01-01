@@ -3,6 +3,7 @@
 // <Light> for, each with one of the lights of its map file, its haze, and how bright the lamps on it are.
 import { hazeOf, rowOf, wordsOf } from './effectrows.js';
 import { readDepths } from './grounddepths.js';
+import { readHazeLayers } from './hazelayers.js';
 
 const MOST_LAMPS = 16;
 const isSame = (one, other) => one.toUpperCase() === other.toUpperCase();
@@ -29,7 +30,8 @@ function lampsOf(text, names) {
   return lamps;
 }
 
-// The rows <Light> of a <Ground>: { time, environment (a light of the map file), haze ([from, to] or null), lamps, depths }.
+// The rows <Light> of a <Ground>: { time, environment (a light of the map file), haze ([from, to] or null), lamps, depths,
+// hazeLayers (those of its <Air>, null without one) }.
 export function readLights(node, lampNames) {
   const rows = node.all('Light').map(row => {
     const { attrs } = row,
@@ -39,7 +41,8 @@ export function readLights(node, lampNames) {
       environment: (attrs.Environment || time).trim(),
       haze: hazeOf(attrs.Haze),
       lamps: lampsOf(attrs.Lamps, lampNames),
-      depths: readDepths(row.child('Depths'))
+      depths: readDepths(row.child('Depths')),
+      hazeLayers: row.child('Air') ? readHazeLayers(row.child('Air')) : null
     };
   });
   if (rows.some(({ time }) => !time)) console.warn('Grounds: a <Light> without a Time is left out');
@@ -54,11 +57,11 @@ export function lightFor({ times, lights }, settings, chance) {
   return lights.find(({ time }) => isSame(time, wished.name)) || lights[Math.floor(chance() * lights.length)];
 }
 
-// The light of the map file that a <Light> names, with the haze, lamps and depths of its row.
-export function environmentOf({ environments = [], environment }, { environment: name, haze, lamps, depths }) {
+// The light of the map file that a <Light> names, with the haze, its layers, the lamps and depths of its row.
+export function environmentOf({ environments = [], environment }, { environment: name, haze, lamps, depths, hazeLayers }) {
   const found = environments.find(other => isSame(other.name, name));
   if (!found) console.warn(`Grounds: the map has no light called ${name}`);
-  return { ...(found || environment), haze, lamps, depths };
+  return { ...(found || environment), haze, lamps, depths, hazeLayers };
 }
 
 // What scripts are told: the name of the time of day, or nothing.

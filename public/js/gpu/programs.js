@@ -1,6 +1,7 @@
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { env } from './env.js';
 import { DEPTHS_WGSL } from '../game/grounddepths.js';
+import { HAZE_LAYER_ROWS } from '../game/hazelayers.js';
 import { DETAILED_LAYER_WGSL } from '../game/grounddetail.js';
 import { MAX_TEXTURES } from '../d3d9/limits.js';
 
@@ -22,6 +23,7 @@ struct Pass {
   boltTint: array<vec4f, 16>,
   shadowTint: vec3f, _f: f32,
   depths: vec4f, deepHaze: vec4f, deepShade: vec4f,
+  hazeLayers: array<vec4f, ${HAZE_LAYER_ROWS}>,
 }
 @group(0) @binding(0) var<uniform> P: Pass;
 // (the share of a place's look that comes through cloud round the eye: throughCloud in model.js)
@@ -96,6 +98,7 @@ const LIGHTING_KEYS = [
   'depths',
   'deepHaze',
   'deepShade',
+  'hazeLayers',
   'fowMap',
   'fowSide'
 ];
@@ -373,12 +376,12 @@ fn rock(p: vec3f) -> f32 {
   a *= oc.a;
   ${
     on('NEBULA')
-      ? 'return vec4f(albedo * v.vShade * D.opacity * D.glow * haze(v.vWorldPos), 1.0);'
+      ? 'return vec4f(albedo * v.vShade * D.opacity * D.glow * haze(v.vWorldPos) * layersClear(v.vWorldPos), 1.0);'
       : on('NATIVE_MESH_ADDITIVE')
-        ? 'return vec4f(col * oc.a * D.opacity * D.glow * haze(v.vWorldPos), 1.0);'
+        ? 'return vec4f(col * oc.a * D.opacity * D.glow * haze(v.vWorldPos) * layersClear(v.vWorldPos), 1.0);'
         : on('ADDITIVE')
-          ? 'return vec4f(col * a * D.opacity * D.glow * haze(v.vWorldPos), 1.0);'
-          : 'return vec4f(mix(hazeAt(v.vWorldPos), col, haze(v.vWorldPos)), a * D.opacity);'
+          ? 'return vec4f(col * a * D.opacity * D.glow * haze(v.vWorldPos) * layersClear(v.vWorldPos), 1.0);'
+          : 'return vec4f(inHaze(col, v.vWorldPos, haze(v.vWorldPos)), a * D.opacity);'
   }
 }`);
     return L.join('');
@@ -458,7 +461,7 @@ fn rock(p: vec3f) -> f32 {
       : ''
   }
   ${on('FOW_DIM') ? 'col *= seen;' : ''}
-  col = mix(hazeAt(v.vWorldPos), col, haze(v.vWorldPos));
+  col = inHaze(col, v.vWorldPos, haze(v.vWorldPos));
   if (mapShadow && own.w < 0.5) { col *= mix(vec3f(1.0), mix(P.shadowTint, vec3f(1.0), shadowLit), throughCloud(v.vWorldPos)); }
   ${on('ALPHA') && !cutEarly ? cut : ''}
   return vec4f(col, ${on('ALPHA') ? 'base.a * ' : ''}D.opacity * ls.a);
@@ -801,7 +804,7 @@ ${isDetailed ? DETAILED_LAYER_WGSL : TERRAIN_LAYER}
   }
   c = c * occ + glow * (vec3f(0.35) + c);
   let clear = select(1.0, clamp((P.fogRange.y - distance(P.cameraPosition, vWorld)) / max(1.0, P.fogRange.y - P.fogRange.x), 0.0, 1.0), P.fogRange.y > 0.0);
-  return vec4f(mix(hazeAt(vWorld), c * v.vShade * mix(0.3, 1.0, seen), clear), 1.0);
+  return vec4f(inHaze(c * v.vShade * mix(0.3, 1.0, seen), vWorld, clear), 1.0);
 }`;
 
 const isGround = m => m.isShaderMaterial && !!m.uniforms && !!m.uniforms.texU && !!m.uniforms.bump && !!m.uniforms.cloudAt;
@@ -1294,7 +1297,7 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(
   // a closed cloud over all of it, as in terrain.js
   col = mix(col, D.cover.rgb * (0.78 + 0.34 * dot(c.rgb, vec3f(0.333)) * c.a), D.cover.a);
   // the map's fog toward the horizon (see SKY_HAZE in terrain.js)
-  if (P.fogRange.y > 0.0) { col = mix(col, P.fogTint, 1.0 - smoothstep(-0.02, 0.2, normalize(v.vDir).z)); }
+  if (P.fogRange.y > 0.0) { col = mix(inLayers(col, P.cameraPosition + normalize(v.vDir) * P.fogRange.y), P.fogTint, 1.0 - smoothstep(-0.02, 0.2, normalize(v.vDir).z)); }
   return vec4f(col, 1.0);
 }`
 });

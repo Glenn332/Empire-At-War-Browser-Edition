@@ -27,7 +27,7 @@ import { LowDust } from './lowdust.js';
 import { GroundFalls } from './groundfalls.js';
 import { GroundFight } from './groundfight.js';
 import { GroundLife, GroundMarks } from './groundlife.js';
-import { GroundSky, cloudedShare, setGroundLight } from './groundlight.js';
+import { GroundSky, cloudedShare, hazeLayersOf, setGroundLight } from './groundlight.js';
 import { finishValues } from './groundfinish.js';
 import { FootShade } from './groundfoot.js';
 import { GroundMesh } from './groundmesh.js';
@@ -38,6 +38,8 @@ import { GroundShields } from './groundshield.js';
 import { GroundSway } from './groundsway.js';
 import { GroundWater } from './groundwater.js';
 import { GroundWeather } from './groundweather.js';
+import { driftHazeLayers } from './hazelayers.js';
+import { HollowMist } from './hollowmist.js';
 import { loadLandTables } from './landtables.js';
 import { drawSky } from './terrain.js';
 import { TrafficView } from './trafficview.js';
@@ -104,6 +106,7 @@ export class GroundView {
     this.kindAt = (x, y) => this.dust?.kindAt(x, y).kind;
     this.falls = null;
     this.air = null;
+    this.mist = null;
     this.traffic = null;
     this.clouds = null;
     this.marks = null;
@@ -119,6 +122,7 @@ export class GroundView {
     this.isCovered = false; // clouds of the weather hide the sun
     this.cloudedShare = 1; // of its light a craft gets under them
     this.hazeFrom = 0;
+    this.hazeLayers = [];
     this.isGone = false;
   }
 
@@ -129,7 +133,8 @@ export class GroundView {
     if (renderer.gpu) await import('../gpu/programs-ground.js');
     // (the setting of the battle can be another one of the map's)
     const setting = this.world.map?.environment || environment;
-    setGroundLight(setting, this.look);
+    setGroundLight(setting, this.look, ground.lowest);
+    this.hazeLayers = hazeLayersOf(setting, this.look);
     this.isCovered = !!setting?.cover;
     this.cloudedShare = cloudedShare(setting, this.look);
     this.hazeFrom = lighting.fogRange.value.x;
@@ -153,6 +158,7 @@ export class GroundView {
         this.look.air,
         daylight().map(value => Math.min(1, 0.35 + 0.65 * value))
       );
+    if (this.look.mist) this.mist = new HollowMist(ground, this.look.mist, lighting.fogRange.value.y);
     if (ground.traffic) this.traffic = await new TrafficView(ground.traffic, props).load();
     if (this.isGone) return this.letGo();
     this.marks = new GroundMarks(ground, tables, this.root);
@@ -170,7 +176,7 @@ export class GroundView {
     still(this.mesh.root);
     still(props.root);
     this.root.add(this.mesh.root, props.root, this.water.root, life.root, this.blots.root, this.shields.root, this.dust.root);
-    if (this.air) this.root.add(this.air.root);
+    for (const part of [this.air, this.mist]) if (part) this.root.add(part.root);
     if (this.traffic) this.root.add(this.traffic.root);
     this.root.updateMatrixWorld(true);
     renderer.scene.add(this.root);
@@ -216,6 +222,7 @@ export class GroundView {
     this.sky.step(seconds);
     this.weather.step(seconds, world.time, renderer.camera);
     lighting.fogRange.value.x = this.hazeFrom * (1 - this.weather.now.fog);
+    driftHazeLayers(lighting, this.hazeLayers, world.time);
     const { wind, seed } = this.ground.weather || {};
     lighting.weatherWind.value = wind ? windAt(wind, seed, world.time) : null;
     this.water.fallOn(this.weather.kind, this.weather.now.level, lighting.weatherWind.value?.strength ?? null);
@@ -233,6 +240,7 @@ export class GroundView {
     this.falls?.step(seconds, eye);
     this.dust.step(seconds, eye);
     this.air?.step(this.pilot(), this.isBoosting(), eye);
+    this.mist?.step(world.time, eye);
     this.clouds?.step(world.time, (this.weather.lightning.light?.strength || 0) * this.flashes(), this.mesh);
     this.shadows.followMovers(renderer.shadowsOn ? this.movers() : []);
   }
@@ -365,6 +373,7 @@ export class GroundView {
       this.marks,
       this.dust,
       this.air,
+      this.mist,
       this.clouds,
       this.traffic,
       this.shields,

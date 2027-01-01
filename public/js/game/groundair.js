@@ -23,17 +23,10 @@ function placesOf(count, seed) {
 }
 const around = (place, eye, box) => ((((place * box - eye) % box) + box) % box) - box / 2;
 
-export class GroundAir {
-  // air: { haze, streaks }, how much of each; color: of the haze, red, green and blue
-  constructor(ground, air, color) {
-    this.ground = ground;
-    this.color = color;
-    this.kinds = [
-      { ...HAZE, thick: HAZE.thick * air.haze, places: placesOf(HAZE.count, 7717) },
-      { ...STREAKS, thick: STREAKS.thick * air.streaks, places: placesOf(STREAKS.count, 90281), isStreak: true }
-    ].filter(({ thick }) => thick > 0);
-    const most = this.kinds.reduce((sum, { count }) => sum + count, 0),
-      geometry = (this.geometry = new THREE.InstancedBufferGeometry());
+// Soft sheets that face the eye, each drawn out along a way: `most` of them at the most.
+export class AirSheets {
+  constructor(most) {
+    const geometry = (this.geometry = new THREE.InstancedBufferGeometry());
     geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
     geometry.setIndex([0, 1, 2, 0, 2, 3]);
     this.attributes = ['center', 'tint', 'way'].map(name => {
@@ -47,10 +40,13 @@ export class GroundAir {
     this.count = 0;
   }
 
-  // craft: the one the pilot on this page flies, or null
-  step(craft, isBoosting, eye) {
-    this.count = 0;
-    if (craft && !craft.dead && !craft.hyper) this.fill(craft, isBoosting ? 1 : 0, eye);
+  // center: place and size; tint: colour and how thick; way: along which it is drawn out, and how many times as long as wide
+  add(...rows) {
+    const at = this.count++ * 4;
+    rows.forEach((row, i) => this.attributes[i].array.set(row, at));
+  }
+
+  show() {
     this.root.visible = this.count > 0;
     this.geometry.instanceCount = this.count;
     if (!this.count) return;
@@ -59,6 +55,32 @@ export class GroundAir {
       attribute.addUpdateRange(0, this.count * 4);
       attribute.needsUpdate = true;
     }
+  }
+
+  dispose() {
+    this.geometry.dispose();
+    this.root.material.dispose();
+  }
+}
+
+export class GroundAir extends AirSheets {
+  // air: { haze, streaks }, how much of each; color: of the haze, red, green and blue
+  constructor(ground, air, color) {
+    const kinds = [
+      { ...HAZE, thick: HAZE.thick * air.haze, places: placesOf(HAZE.count, 7717) },
+      { ...STREAKS, thick: STREAKS.thick * air.streaks, places: placesOf(STREAKS.count, 90281), isStreak: true }
+    ].filter(({ thick }) => thick > 0);
+    super(kinds.reduce((sum, { count }) => sum + count, 0));
+    this.ground = ground;
+    this.color = color;
+    this.kinds = kinds;
+  }
+
+  // craft: the one the pilot on this page flies, or null
+  step(craft, isBoosting, eye) {
+    this.count = 0;
+    if (craft && !craft.dead && !craft.hyper) this.fill(craft, isBoosting ? 1 : 0, eye);
+    this.show();
   }
 
   fill(craft, boost, eye) {
@@ -75,8 +97,6 @@ export class GroundAir {
   }
 
   hang({ places, box, near, far, size }, thick, long, way, eye) {
-    const [centers, tints, ways] = this.attributes.map(({ array }) => array),
-      [red, green, blue] = this.color;
     for (let i = 0; i < places.length; i += 4) {
       const x = around(places[i], eye.x, box),
         y = around(places[i + 1], eye.y, box),
@@ -94,15 +114,7 @@ export class GroundAir {
           (1 - easedBetween(...AIM, ahead)) *
           easedBetween(ABOVE, ABOVE * 3, high);
       if (seen < 0.004) continue;
-      const at = this.count++ * 4;
-      centers.set([eye.x + x, eye.y + y, eye.z + z, size * (0.6 + 0.9 * own)], at);
-      tints.set([red, green, blue, Math.min(1, seen)], at);
-      ways.set([way[0], way[1], way[2], long], at);
+      this.add([eye.x + x, eye.y + y, eye.z + z, size * (0.6 + 0.9 * own)], [...this.color, Math.min(1, seen)], [...way, long]);
     }
-  }
-
-  dispose() {
-    this.geometry.dispose();
-    this.root.material.dispose();
   }
 }

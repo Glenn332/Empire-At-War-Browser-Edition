@@ -12,6 +12,7 @@ import { families, finishedTerrain, simple } from './programs.js';
 const named = name => material => material.isShaderMaterial && material.name === name;
 const CLEAR = `
 fn clearTo(place: vec3f) -> f32 { return select(1.0, clamp((P.fogRange.y - distance(P.cameraPosition, place)) / max(1.0, P.fogRange.y - P.fogRange.x), 0.0, 1.0), P.fogRange.y > 0.0); }
+fn leftAt(place: vec3f) -> f32 { return clearTo(place) * layersClear(place); }
 `;
 
 const WATER = `
@@ -23,7 +24,7 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vPlace: vec3f, @locati
   o.pos = glDepth(P.proj * D.modelView * vec4f(i.position, 1.0));
   return o;
 }
-fn covered(v: VOut) -> f32 { return smoothstep(0.0, 1.0, v.vDepth * D.shore.y) * clearTo(v.vPlace); }
+fn covered(v: VOut) -> f32 { return smoothstep(0.0, 1.0, v.vDepth * D.shore.y) * leftAt(v.vPlace); }
 fn mirrored(facing: f32) -> f32 { return 0.32 + 0.64 * pow(1.0 - facing, 3.0); }
 fn deepness(v: VOut) -> f32 { return 1.0 - exp(-1.3 * D.shore.x * max(v.vDepth, 0.0)); }
 `;
@@ -87,7 +88,7 @@ fn slope(place: vec3f, ripple: vec4f, one: f32, other: f32) -> vec2f {
   let glint = max(dot(up, normalize(toEye + P.sunDir)), 0.0);
   ${hasWeather ? 'var' : 'let'} glitter = P.sunColor * (pow(glint, 900.0) * 2.2 + pow(glint, 120.0) * 0.16) * smoothstep(0.12, 0.45, dot(seen, vec3f(0.333)));
   ${hasWeather ? 'var' : 'let'} depths = D.body * textureSample(ownT, ownS, slide(v.vPlace, vec4f(wave.x * 6.0, wave.yzw), 0.0)).rgb * deepness(v) * (1.0 - share);${hasWeather ? WEATHER_WGSL.adds : ''}
-  return vec4f((seen * D.sheen * share + depths + glitter) * covered(v)${hasFoam ? ' + foamAt(v.vPlace, v.vDepth, waves) * (P.sunColor * max(P.sunDir.z, 0.0) * 0.5 + P.fogTint * 0.3) * clearTo(v.vPlace)' : ''}${hasWaves ? ' + ' + crests('P.sunColor * max(P.sunDir.z, 0.0) * 0.5 + P.fogTint * 0.3', 'v') : ''}, 1.0);
+  return vec4f((seen * D.sheen * share + depths + glitter) * covered(v)${hasFoam ? ' + foamAt(v.vPlace, v.vDepth, waves) * (P.sunColor * max(P.sunDir.z, 0.0) * 0.5 + P.fogTint * 0.3) * leftAt(v.vPlace)' : ''}${hasWaves ? ' + ' + crests('P.sunColor * max(P.sunDir.z, 0.0) * 0.5 + P.fogTint * 0.3', 'v') : ''}, 1.0);
 }`
 });
 const waterTop = simple(waterTopSpec('groundWaterTop', false)),
@@ -179,7 +180,7 @@ fn wisps(at: vec2f, dx: vec2f, dy: vec2f) -> f32 {
     color = mix(color, cloud, clamp(smoothstep(0.42, 0.86, much) * smoothstep(0.02, 0.36, up) * 0.8 * D.look.x, 0.0, D.look.w));
   }
   color = mix(color, 1.0 - 0.2 * exp(4.0 - color * 5.0), step(vec3f(0.8), color));
-  if (P.fogRange.y > 0.0) { color = mix(color, P.fogTint + warm * power * near * 0.12, hazy); }
+  if (P.fogRange.y > 0.0) { color = mix(inLayers(color, P.cameraPosition + way * P.fogRange.y), P.fogTint + warm * power * near * 0.12, hazy); }
   return vec4f(color + (fract(sin(dot(v.pos.xy, vec2f(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0, 1.0);
 }`
 });
@@ -239,7 +240,7 @@ fn sunlit(place: vec3f) -> f32 {
   let deepShare = shadeShare(v.vPlace);
   let light = mix(P.ambient, P.deepShade.rgb, deepShare) + (P.fillColor * max(P.fillDir.z, 0.0) + P.fillColor2 * max(P.fillDir2.z, 0.0)) * (1.0 - deepShare) + P.sunColor * max(P.sunDir.z, 0.0);
   let color = mix(v.vGround.rgb, own, ownShare) * (0.78 + 0.34 * v.vUp) * light * mix(max(P.shadowTint, vec3f(0.0)), vec3f(1.0), sunlit(v.vPlace)) * v.vGround.a;
-  return vec4f(mix(hazeAt(v.vPlace), color, clearTo(v.vPlace)), alpha);
+  return vec4f(inHaze(color, v.vPlace, clearTo(v.vPlace)), alpha);
 }`
 });
 
@@ -309,7 +310,7 @@ fn sunlit(place: vec3f) -> f32 {
   color *= D.emissive * 2.0 + D.diffuse * (soft * v.vLeaf.y * (1.0 - 0.45 * (1.0 - isLeaf) * exp(-v.vOwn.w * 0.25)) + P.sunColor * (0.09 * isLeaf + open * (sun * mix(1.0, v.vLeaf.y, 0.6) + through * vec3f(1.0, 1.1, 0.55))));
   let top = max(color.r, max(color.g, color.b)); let much = (top - min(color.r, min(color.g, color.b))) / max(top, 0.001);
   if (much > 0.44) { color = mix(color, mix(vec3f(dot(color, vec3f(0.3, 0.59, 0.11))), color, (0.44 + (much - 0.44) * 0.4) / much), isLeaf); }
-  return vec4f(mix(hazeAt(v.vPlace), color, clearTo(v.vPlace)), 1.0);
+  return vec4f(inHaze(color, v.vPlace, clearTo(v.vPlace)), 1.0);
 }`
 });
 
@@ -346,7 +347,7 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(
 }
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
   let picture = textureSample(mapT, mapS, v.vUv);
-  return vec4f(mix(hazeAt(v.vPlace), v.vTint.rgb * picture.rgb, clearTo(v.vPlace)), v.vTint.a * picture.a * softFade(v.pos, v.vView));
+  return vec4f(inHaze(v.vTint.rgb * picture.rgb, v.vPlace, clearTo(v.vPlace)), v.vTint.a * picture.a * softFade(v.pos, v.vView));
 }`
 });
 
@@ -378,7 +379,7 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vAt: vec2f, @location(
 }
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
   let soft = clamp(1.0 - dot(v.vAt, v.vAt), 0.0, 1.0); let rag = 0.8 + 0.2 * sin(v.vAt.x * 5.0 + v.vPlace.x) * sin(v.vAt.y * 4.0 + v.vPlace.y);
-  return vec4f(mix(hazeAt(v.vPlace), v.vTint.rgb, clearTo(v.vPlace)), v.vTint.a * soft * soft * rag * softFade(v.pos, v.vView));
+  return vec4f(inHaze(v.vTint.rgb, v.vPlace, clearTo(v.vPlace)), v.vTint.a * soft * soft * rag * softFade(v.pos, v.vView));
 }`
 });
 
@@ -442,8 +443,8 @@ fn ring(blow: vec4f, way: vec3f) -> f32 {
   let left = select(1.0, smoothstep(0.0, 0.08, front + web * 0.15), look.w > 0.0);
   let burning = select(0.0, exp(-front * front * 196.0), look.w > 0.0);
   let strong = (0.05 + 0.45 * rim + web * (0.10 + 0.35 * rim) + 0.5 * foot + hits * (0.55 + 0.6 * web)) * flicker * look.y * left + burning * look.y;
-  let color = mix(D.tint, vec3f(1.0), clamp(hits * 0.45 + burning * 0.6, 0.0, 0.8)) * strong * clearTo(v.vPlace);
-  return vec4f(color, min(0.55, strong * 0.35) * clearTo(v.vPlace));
+  let color = mix(D.tint, vec3f(1.0), clamp(hits * 0.45 + burning * 0.6, 0.0, 0.8)) * strong * leftAt(v.vPlace);
+  return vec4f(color, min(0.55, strong * 0.35) * leftAt(v.vPlace));
 }`
 });
 

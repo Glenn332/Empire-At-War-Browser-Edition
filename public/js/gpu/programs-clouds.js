@@ -200,7 +200,7 @@ struct FOut { @location(0) color: vec4f, @builtin(frag_depth) depth: f32 }
   let off = (P.cameraPosition + ray * middle).xy - D.flash.xy;
   color += D.flash.w * exp(-dot(off, off) / (D.flash.z * D.flash.z)) * (0.4 + 0.6 * (1.0 - cloud.r));
   shown *= smoothstep(0.0, 0.25, clear);
-  var o: FOut; o.color = vec4f(mix(P.fogTint, color, clear) * shown, shown);
+  var o: FOut; o.color = vec4f(mix(P.fogTint, inLayers(color, P.cameraPosition + ray * middle), clear) * shown, shown);
   o.depth = clamp((P.proj[3][2] / near - P.proj[2][2]) * 0.5 + 0.5, 0.0, 1.0);
   return o;
 }`

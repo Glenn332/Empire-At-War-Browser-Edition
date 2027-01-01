@@ -22,15 +22,18 @@ const DAYLIGHT = [
     'fogRange',
     'depths',
     'deepHaze',
-    'deepShade'
+    'deepShade',
+    'hazeLayers'
   ],
   SHADOW = ['shadowMap', 'shadowMatrix', 'shadowOn', 'shadowTexel', 'shadowTint'];
 
-const HAZE_VALUES = ['fogTint', 'fogRange', 'depths', 'deepHaze', 'deepShade'];
+const HAZE_VALUES = ['fogTint', 'fogRange', 'depths', 'deepHaze', 'deepShade', 'hazeLayers'];
 const HAZE = `
   uniform vec3 fogTint; uniform vec2 fogRange;
   ${DEPTHS_GLSL}
-  float clearTo(vec3 place) { return fogRange.y > 0.0 ? clamp((fogRange.y - distance(cameraPosition, place)) / max(1.0, fogRange.y - fogRange.x), 0.0, 1.0) : 1.0; }`;
+  float clearTo(vec3 place) { return fogRange.y > 0.0 ? clamp((fogRange.y - distance(cameraPosition, place)) / max(1.0, fogRange.y - fogRange.x), 0.0, 1.0) : 1.0; }
+  // (for what only adds its light or lets through what is behind it)
+  float leftAt(vec3 place) { return clearTo(place) * layersClear(place); }`;
 
 // ---- water ----
 
@@ -53,7 +56,7 @@ const WATER_COMMON = `
   uniform vec2 shore;
   varying vec3 vPlace; varying vec4 vMirror; varying float vDepth;
   ${HAZE}
-  float covered() { return smoothstep(0.0, 1.0, vDepth * shore.y) * clearTo(vPlace); }
+  float covered() { return smoothstep(0.0, 1.0, vDepth * shore.y) * leftAt(vPlace); }
   float mirrored(float facing) { return 0.32 + 0.64 * pow(1.0 - facing, 3.0); }
   float deepness() { return 1.0 - exp(-1.3 * shore.x * max(vDepth, 0.0)); }`;
 // what lies under the water: tinted, and darker the deeper it is
@@ -90,7 +93,7 @@ const waterTop = (hasFoam, hasWeather, waves = '') => `
     // (no glitter where a hill stands before the sun: what is mirrored there is dark)
     vec3 glitter = sunColor * (pow(glint, 900.0) * 2.2 + pow(glint, 120.0) * 0.16) * smoothstep(0.12, 0.45, dot(seen, vec3(0.333)));
     vec3 depths = body * texture2D(own, slide(vec4(wave.x * 6.0, wave.yzw), 0.0)).rgb * deepness() * (1.0 - share);${hasWeather ? WEATHER_GLSL.adds : ''}
-    gl_FragColor = vec4((seen * sheen * share + depths + glitter) * covered()${hasFoam ? ' + foamAt(vDepth, waves) * (sunColor * max(sunDir.z, 0.0) * 0.5 + fogTint * 0.3) * clearTo(vPlace)' : ''}${waves && ' + ' + crests()}, 1.0);
+    gl_FragColor = vec4((seen * sheen * share + depths + glitter) * covered()${hasFoam ? ' + foamAt(vDepth, waves) * (sunColor * max(sunDir.z, 0.0) * 0.5 + fogTint * 0.3) * leftAt(vPlace)' : ''}${waves && ' + ' + crests()}, 1.0);
   }`;
 
 export function waterMaterials({ mirror, glass, shore, tint, sheen, body, bump, own, wave, bend, time, foam = 0, weather = null }) {
@@ -168,7 +171,7 @@ const GRASS_FRAGMENT = `
     float deepShare = shadeShare(vPlace);
     vec3 light = mix(ambient, deepShade.rgb, deepShare) + (fillColor * max(fillDir.z, 0.0) + fillColor2 * max(fillDir2.z, 0.0)) * (1.0 - deepShare) + sunColor * max(sunDir.z, 0.0);
     vec3 color = mix(vGround.rgb, own, ownShare) * (0.78 + 0.34 * vUp) * light * mix(max(shadowTint, vec3(0.0)), vec3(1.0), sunlit(vPlace)) * vGround.a;
-    gl_FragColor = vec4(mix(hazeAt(vPlace), color, clearTo(vPlace)), alpha);
+    gl_FragColor = vec4(inHaze(color, vPlace, clearTo(vPlace)), alpha);
   }`;
 
 export function grassMaterial(map, bright, isSwaying = false) {
@@ -206,7 +209,7 @@ const PUFF_FRAGMENT = `
   ${HAZE}
   void main() {
     vec4 picture = texture2D(map, vUv);
-    gl_FragColor = vec4(mix(hazeAt(vPlace), vTint.rgb * picture.rgb, clearTo(vPlace)), vTint.a * picture.a);
+    gl_FragColor = vec4(inHaze(vTint.rgb * picture.rgb, vPlace, clearTo(vPlace)), vTint.a * picture.a);
   }`;
 
 export function puffMaterial(map) {
@@ -236,7 +239,7 @@ const AIR_FRAGMENT = `
   ${HAZE}
   void main() {
     float soft = clamp(1.0 - dot(vAt, vAt), 0.0, 1.0), rag = 0.8 + 0.2 * sin(vAt.x * 5.0 + vPlace.x) * sin(vAt.y * 4.0 + vPlace.y);
-    gl_FragColor = vec4(mix(hazeAt(vPlace), vTint.rgb, clearTo(vPlace)), vTint.a * soft * soft * rag);
+    gl_FragColor = vec4(inHaze(vTint.rgb, vPlace, clearTo(vPlace)), vTint.a * soft * soft * rag);
   }`;
 
 export function airMaterial() {
@@ -303,8 +306,8 @@ const DOME_FRAGMENT = `
     float left = look.w > 0.0 ? smoothstep(0.0, 0.08, front + web * 0.15) : 1.0;
     float burning = look.w > 0.0 ? exp(-front * front * 196.0) : 0.0;
     float strong = (0.05 + 0.45 * rim + web * (0.10 + 0.35 * rim) + 0.5 * foot + hits * (0.55 + 0.6 * web)) * flicker * look.y * left + burning * look.y;
-    vec3 color = mix(tint, vec3(1.0), clamp(hits * 0.45 + burning * 0.6, 0.0, 0.8)) * strong * clearTo(vPlace);
-    gl_FragColor = vec4(color, min(0.55, strong * 0.35) * clearTo(vPlace));
+    vec3 color = mix(tint, vec3(1.0), clamp(hits * 0.45 + burning * 0.6, 0.0, 0.8)) * strong * leftAt(vPlace);
+    gl_FragColor = vec4(color, min(0.55, strong * 0.35) * leftAt(vPlace));
   }`;
 
 export const BLOW_NAMES = ['blowA', 'blowB', 'blowC', 'blowD', 'blowE', 'blowF'];

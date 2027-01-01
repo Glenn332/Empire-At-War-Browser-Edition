@@ -487,7 +487,8 @@ export const TAGS = [
       [
         '<Depths From="0" To="-600">',
         'In a `<Light>`: the haze and shade further down at this time, in place of the `<Depths>` of `<Ground_Look>`, with the same attributes.'
-      ]
+      ],
+      ['<Air>', 'In a `<Light>`: the layers of haze at this time, each a `<Layer>`, in place of those of `<Ground_Look>`.']
     ]
   },
   {
@@ -633,7 +634,7 @@ export const TAGS = [
       ['Dimmest="0.56"', 'The least light in the shade, from 0 to 1, so that dark maps can be flown over.'],
       ['Water_Setting="Detailed_Water"', 'The name of a setting of your mode with `Scope="Personal"`. When a player turns it off, water mirrors less sharply, every other frame and without craft.'],
       ['<Low_Flight Over Event Volume>', 'The sound a player hears when flying low and fast over `Dust`, `Snow` or `Water`: an event of `SFXEvents` that loops, and how loud it is at the most. `Dust` also counts for ground without a row.'],
-      ['<Air Haze="1" Streaks="1">', 'Haze that hangs in the air and streams past a pilot, and thin streaks at high speed and in a boost. The numbers are how thick each is, from 0 to 4. Without the row there is neither.'],
+      ['<Air Haze="1" Streaks="1">', 'Haze that hangs in the air and streams past a pilot, and thin streaks at high speed and in a boost. The numbers are how thick each is, from 0 to 4. Without the row there is neither. Haze that lies over the land in layers goes in it too, see `<Layer>` below: a row with layers has only those, unless it gives these numbers. So does one with `<Mist>`.'],
       ['<Land_Sky Clouds="1" Glow="1">', 'The sky of the map for eyes low over the land: its clouds get finer shapes and are lit from the side of the sun, and the sun stands where the light comes from. Their colours, how many there are and how fast they drift are those of the map. `Clouds` is how thick they are and `Glow` how strong the sun is, from 0 to 2. A sky that is one painted picture stays as it is, and weather with a `Sky` covers it. The clouds that craft fly through are `<Clouds>`.'],
       ['<Low_Dust>', 'Finer dust and spray under craft that fly low, in place of the plain kind: water that flies up and falls as drops with thin mist, earth over grass, thrown up behind the engines and as wide as the engines of the craft blow, thin where it would hide your own craft, and a few bits that go past the cockpit. An example is `<Low_Dust />`.'],
       ['<Depths From="0" To="-600">', 'Another haze and shade further down, for a city with deep streets: warm above the roofs and cold below. Above the height `From` everything is as it was, and below `To` only the new colours are left. Leave out one of them to change only the other. Where the low ground is open to the horizon, take colours near those of the sky, or its edge stands out. An example is `<Depths From="0" To="-600" Haze="0.05 0.14 0.16" Shade="0.1 0.22 0.25" />`.'],
@@ -674,6 +675,48 @@ export const TAGS = [
       ['<Craft_Light Shade="0.5" Least="0.3">', 'Craft are lit by the place they fly at: darker under a roof, between walls and in a wood. `Shade` is how much of that they take, from 0, lit as in the open everywhere, to 1, as dark as the ground there. `Least` is the share of the light of the sky that is always left with a `Shade` of 1. Without the row it is `0.5` and `0.3`. Under the clouds of one of your `<Weathers>` craft lose as much light as the ground does, unless `Shade` is 0.'],
       ['<Water_Weather Rain="1" Snow="1" Dust="1">', 'The weather changes plain water: rain makes rings on it, roughens it and dulls what it mirrors, snow makes it still and grey, and in a sandstorm or falling ash dust lies on it. The numbers are how strong each is, from 0 to 2. It comes and goes with the weather, that of the map or one of your `<Weathers>`, and a `Wind` makes the water rougher. `<Water_Weather />` is enough. It only changes what is drawn. Without the row water looks the same in all weather.'],
       ['<Shield Unit Color>', 'The shield over a place on the ground. `Unit` is the building whose shield it looks like, without it one of the same faction. `Color` is three numbers from 0 to 1 that are mixed into its own.']
+    ]
+  },
+  {
+    name: 'Layer',
+    intro:
+      'Haze that lies over the land at a height: over the roofs of a city and in its streets, or as a low mist on the ground. Each layer is a row in an `<Air>`, which can stand in three places: in a `<Ground_Look>`, in a `<Light>` for that time of day, and in a `<Weather>` for that weather. The weather comes before the time of day, and both before the look. They put all its layers in the place of the others, and an `<Air />` without any takes them away. There can be six at once. They cover the land, the craft, the water, the clouds and the sky behind them, together with the haze by distance and `<Depths>`. They only change what is drawn: nobody sees less far for it in the battle.',
+    rows: [
+      [
+        'Kind="Ground"',
+        'One that lies on the ground: as thick everywhere below its height, and thinner above it. When left out it is a flat one, thickest at its height and thinner above and below.'
+      ],
+      [
+        'Height="-235"',
+        'The height it lies at, in the units of the map. With `Kind="Ground"` it is that of the lowest ground of the map when left out.'
+      ],
+      ['Spread="95"', 'How far above its height it is only a third as thick, and for a flat one also below.'],
+      [
+        'Hides_At="1400"',
+        'How thick it is: looking along where it is thickest, two thirds of what is this far off are hidden. So 5000 is thin and 800 is thick.'
+      ],
+      [
+        'Color="0.43 0.48 0.52"',
+        'Its colour, as red, green and blue. It does not follow the light of the map, so give each time of day its own.'
+      ],
+      ['Most="0.72"', 'The most it hides, from 0 to 1, however far off something is. 1 when left out.'],
+      ['Sun="0.5"', 'How much light of the sun it takes on when you look toward the sun, from 0 to 1. 0 when left out.'],
+      ['Patches="0.6"', 'How uneven it is, from 0 to 1: large patches are thicker and others thinner. 0 when left out.'],
+      ['Drift="8"', 'How fast the patches drift, in units a second. They stand still when left out.'],
+      ['Drift_To="90"', 'With `Drift`: where they go, in degrees with 0 along x. 0 when left out.']
+    ]
+  },
+  {
+    name: 'Mist',
+    intro:
+      'Flat wisps of mist in the hollows of the land, where the ground is lower than the land about it. It is a row in the `<Air>` of a `<Ground_Look>`, beside its `<Layer>` rows, and `<Mist />` alone is enough. They drift to and fro over their hollow and are only drawn.',
+    rows: [
+      ['Thick="0.35"', 'How thick a wisp is in the deepest hollows, from 0 to 1. 0.35 when left out.'],
+      ['Color="0.75 0.8 0.85"', 'Their colour, as red, green and blue from 0 to 1. At night give them a dark one.'],
+      ['Around="380"', 'How far off the land is that the ground is compared with. 380 when left out; a larger number finds wide valleys.'],
+      ['Deep="50"', 'How much lower the ground is where they are as thick as they get. 50 when left out.'],
+      ['Size="250"', 'How large a wisp is: about its length from the middle to an end. 250 when left out.'],
+      ['Drift="8"', 'How fast they drift, in units a second. 8 when left out, and with 0 they stand still.']
     ]
   },
   {
@@ -3042,6 +3085,10 @@ end`
 		<Light Time="Day" Lamps="Windows:0 Signs:0.5" />
 		<Light Time="Night" Haze="1500 9000">
 			<Depths From="0" To="-600" Haze="0.05 0.14 0.16" />
+			<Air>
+				<Layer Height="70" Spread="120" Hides_At="4000" Color="0.11 0.09 0.13" />
+				<Layer Height="-250" Spread="95" Hides_At="1200" Color="0.16 0.14 0.15" Patches="0.5" Drift="6" />
+			</Air>
 		</Light>
 		<Prop_Look Type="My_Gate" Animation="Deploy" Tint="0.8 0.85 1" />
 		<Prop_Far Type="My_Tower" Model="My_Tower_Far" From="1600" Seen="9000" />

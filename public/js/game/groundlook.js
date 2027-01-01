@@ -4,6 +4,8 @@
 //   <Ground_Look Haze="2500, 19000" Sun="1.3" Dimmest="0.56" Water_Setting="Detailed_Water">
 //     <Low_Flight Over="Dust" Event="..." Volume="0.75" />    a sound of flying low over: Dust, Snow, Water
 //     <Air Haze="1" Streaks="1" />                         haze and streaks that a pilot flies through (groundair.js)
+//       <Layer Height="120" Spread="95" ... />              in it: haze that lies at a height (hazelayers.js)
+//       <Mist Thick="0.35" ... />                        and mist in hollows (hollowmist.js)
 //     <Land_Sky Clouds="1" Glow="1" />                    a sky for eyes low over the land (landsky.js)
 //     <Low_Dust />                                         finer dust and spray under low craft (lowdust.js)
 //     <Depths From="0" To="-600" Haze="0.05 0.14 0.16" />  another haze and shade further down (grounddepths.js)
@@ -30,6 +32,8 @@ import { readFootShade } from './groundfoot.js';
 import { readPlants } from './groundleaves.js';
 import { readSharperPictures } from './groundpictures.js';
 import { readShore } from './groundshore.js';
+import { readHazeLayers } from './hazelayers.js';
+import { readMist } from './hollowmist.js';
 import { readLandSky } from './landsky.js';
 import { readWaterWeather } from './waterweather.js';
 
@@ -43,6 +47,8 @@ const PLAIN = {
   waterSetting: '',
   lowFlight: {},
   air: null,
+  hazeLayers: [],
+  mist: null,
   lowDust: false,
   depths: null,
   cliffs: null,
@@ -69,7 +75,15 @@ export function readGroundLook(node) {
     if (over && file(row, 'Event')) look.lowFlight[over] = { event: file(row, 'Event'), volume: Math.min(1, number(row, 'Volume', 0.75)) };
   }
   const air = node.child('Air');
-  if (air) look.air = { haze: Math.min(MOST_AIR, number(air, 'Haze', 1)), streaks: Math.min(MOST_AIR, number(air, 'Streaks', 1)) };
+  if (air) {
+    look.hazeLayers = readHazeLayers(air);
+    look.mist = readMist(air.child('Mist'));
+    // (one with these has nothing else unless it says so)
+    const usual = look.hazeLayers.length || look.mist ? 0 : 1,
+      haze = Math.min(MOST_AIR, number(air, 'Haze', usual)),
+      streaks = Math.min(MOST_AIR, number(air, 'Streaks', usual));
+    if (haze || streaks) look.air = { haze, streaks };
+  }
   look.sky = readLandSky(node.child('Land_Sky'));
   look.lowDust = !!node.child('Low_Dust');
   look.depths = readDepths(node.child('Depths'));

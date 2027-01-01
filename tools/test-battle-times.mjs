@@ -33,13 +33,14 @@ assert.deepEqual(site.times, {
   ]
 });
 assert.deepEqual(site.lights, [
-  { time: 'Day', environment: 'Day', haze: null, lamps: [1, 1], depths: null },
+  { time: 'Day', environment: 'Day', haze: null, lamps: [1, 1], depths: null, hazeLayers: null },
   {
     time: 'Night',
     environment: 'Late',
     haze: [1500, 9000],
     lamps: [1, 0.5],
-    depths: { from: 0, to: -600, haze: null, shade: [0.1, 0.2, 0.3] }
+    depths: { from: 0, to: -600, haze: null, shade: [0.1, 0.2, 0.3] },
+    hazeLayers: null
   }
 ]);
 assert.equal(read('<Light Time="Day" Haze="900 200" />').lights[0].haze, null, 'a haze that ends before it begins is none');

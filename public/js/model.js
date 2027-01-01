@@ -10,6 +10,7 @@ import { planetEnvironment } from './planetlighting.js';
 import { env as gpuEnv } from './gpu/env.js';
 import { skyAtlas } from './skyreflect.js';
 import { DEPTHS_GLSL } from './game/grounddepths.js';
+import { HAZE_LAYER_ROWS } from './game/hazelayers.js';
 import { CHANGING_VALUES, loadModEffect, modEffectNow, effectUniforms } from './d3d9/material.js';
 
 const noShadow = new THREE.DepthTexture(1, 1);
@@ -42,6 +43,7 @@ export const lighting = {
   depths: { value: new THREE.Vector2(0, 0) },
   deepHaze: { value: new THREE.Vector4(0, 0, 0, 0) },
   deepShade: { value: new THREE.Vector4(0, 0, 0, 0) },
+  hazeLayers: { value: new Float32Array(HAZE_LAYER_ROWS * 4) }, // (game/hazelayers.js)
   fowMap: {
     value: (() => {
       const t = new THREE.DataTexture(new Uint8Array([255]), 1, 1, THREE.RedFormat);
@@ -78,7 +80,10 @@ export function setWind({ heading, speed } = { heading: 0, speed: 0 }) {
   lighting.wind.value.set(Math.cos(angle) * speed, Math.sin(angle) * speed);
 }
 const lightingAtStart = Object.fromEntries(
-  Object.entries(lighting).map(([k, u]) => [k, u.value === null || u.value?.isTexture || typeof u.value !== 'object' ? u.value : u.value.clone()])
+  Object.entries(lighting).map(([k, u]) => [
+    k,
+    u.value === null || u.value?.isTexture || typeof u.value !== 'object' ? u.value : (u.value.clone?.() ?? u.value.slice())
+  ])
 );
 // The share of a place's look that comes through that cloud: in shaders, and for what is worked out here.
 export const CLOUD_GLSL = `uniform vec2 cloudRange;
@@ -91,6 +96,7 @@ export function resetLighting() {
   for (const [k, v] of Object.entries(lightingAtStart)) {
     const u = lighting[k];
     if (v === null || v?.isTexture || typeof v !== 'object') u.value = v;
+    else if (v instanceof Float32Array) u.value.set(v);
     else if (u.value?.constructor === v.constructor) u.value.copy(v);
     else u.value = v.clone();
   }
@@ -414,13 +420,13 @@ void main() {
   col *= oc.rgb;
   a *= oc.a;
   #ifdef NEBULA
-  gl_FragColor = vec4(albedo * vShade * opacity * glow * haze(vWorldPos), 1.0);
+  gl_FragColor = vec4(albedo * vShade * opacity * glow * haze(vWorldPos) * layersClear(vWorldPos), 1.0);
   #elif defined(NATIVE_MESH_ADDITIVE)
-  gl_FragColor = vec4(col * oc.a * opacity * glow * haze(vWorldPos), 1.0);
+  gl_FragColor = vec4(col * oc.a * opacity * glow * haze(vWorldPos) * layersClear(vWorldPos), 1.0);
   #elif defined(ADDITIVE)
-  gl_FragColor = vec4(col * a * opacity * glow * haze(vWorldPos), 1.0);
+  gl_FragColor = vec4(col * a * opacity * glow * haze(vWorldPos) * layersClear(vWorldPos), 1.0);
   #else
-  gl_FragColor = vec4(mix(hazeAt(vWorldPos), col, haze(vWorldPos)), a * opacity);
+  gl_FragColor = vec4(inHaze(col, vWorldPos, haze(vWorldPos)), a * opacity);
   #endif
 #else
   vec3 n = normalize(vNormal);
@@ -499,7 +505,7 @@ void main() {
   #ifdef FOW_DIM
   if (fowSide > 0.0) col *= mix(0.3, 1.0, texture2D(fowMap, vWorldPos.xy / fowSide).r);
   #endif
-  col = mix(hazeAt(vWorldPos), col, haze(vWorldPos));
+  col = inHaze(col, vWorldPos, haze(vWorldPos));
   if (mapShadow && own.w < 0.5) col *= mix(vec3(1.0), mix(shadowTint, vec3(1.0), shadowLit), throughCloud(vWorldPos));
   #ifdef ALPHA
   if (base.a * opacity <= alphaRef) discard;
@@ -1152,6 +1158,7 @@ function applyModEffect(m, compiled, params, format, teamColor, planet = false) 
     depths: lighting.depths,
     deepHaze: lighting.deepHaze,
     deepShade: lighting.deepShade,
+    hazeLayers: lighting.hazeLayers,
     ambient: lighting.ambient,
     sunDir: lights.sunDir,
     fillDir: lights.fillDir,
