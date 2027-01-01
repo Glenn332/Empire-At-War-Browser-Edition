@@ -1,4 +1,5 @@
 import { db, ObjType, loadFileList } from '../gamedata.js';
+import { offLaneReach } from './fleetreach.js';
 import { galaxyCheatRecord, galaxyCheatFlags } from './cheats.js';
 import { useMadeTypes } from './madetypes.js';
 import { fetchText } from '../vfs.js';
@@ -299,7 +300,7 @@ export function startingGalaxy(data, campaign) {
       advisorHintIndex: 0,
       advisorHintFrame: 90
     }));
-  const reach = db.constants.num('MaximumFleetMovementDistance', 100);
+  const reach = offLaneReach();
   const links = planets.map(() => []);
   const dist = (a, b) => Math.hypot(a.pos[0] - b.pos[0], a.pos[1] - b.pos[1], a.pos[2] - b.pos[2]);
   for (let i = 0; i < planets.length; i++)

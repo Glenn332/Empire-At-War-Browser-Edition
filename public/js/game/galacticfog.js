@@ -1,4 +1,5 @@
 import { db } from '../gamedata.js';
+import { offLaneReach } from './fleetreach.js';
 import { planetIncome } from './galacticeconomy.js';
 import { spyMask } from './galacticspy.js';
 import { planetCreditValue } from './planetstats.js';
@@ -183,7 +184,7 @@ function scouting(galaxy, viewer) {
 function neighbours(g) {
   let list = caches.get(g);
   if (list) return list;
-  const range = db.constants.num('MaximumFleetMovementDistance', 100),
+  const range = offLaneReach(),
     rr = range * range;
   list = g.planets.map(() => new Set());
   for (let i = 0; i < g.planets.length; i++)
