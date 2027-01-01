@@ -5636,6 +5636,34 @@ export class LandWorld {
     return true;
   }
 
+  // Where a squad goes to fight from. The place at weapon range on the straight way to the foe may lie where the squad
+  // cannot come, up on a plateau for instance; the nearest it can get to that is below the cliff and out of range. Then
+  // it takes the way to the foe itself and stops at the first place on it that is in range.
+  fightingSpot(squad, from, target, stopRange, weaponRange, straight) {
+    const walkers = squad.members.filter(u => !u.dead && !u.inside && !u.flies);
+    if (!walkers.length) return straight;
+    const lead = walkers[0],
+      need = Math.max(...walkers.map(u => u.need || 1)),
+      nearest = this.moveGoal(lead, straight.x, straight.y, need);
+    if (nearest && Math.hypot(nearest.x - target.x, nearest.y - target.y) <= weaponRange) return straight;
+    const goal = this.moveGoal(lead, target.x, target.y, need),
+      wide = this.moveWidth(squad, !!this.teamOf(squad)),
+      start = goal && this.moveStart(lead, from.x, from.y, need, wide / 2),
+      way = goal && this.route(start.x, start.y, goal.x, goal.y, need, { clearance: wide });
+    if (!way) return straight;
+    let previous = start;
+    for (const point of way) {
+      const steps = Math.ceil(Math.hypot(point.x - previous.x, point.y - previous.y) / 10);
+      for (let i = 1; i <= steps; i++) {
+        const x = previous.x + ((point.x - previous.x) * i) / steps,
+          y = previous.y + ((point.y - previous.y) * i) / steps;
+        if (Math.hypot(x - target.x, y - target.y) <= stopRange) return { x, y };
+      }
+      previous = point;
+    }
+    return goal;
+  }
+
   advance(squad) {
     const foe = squad.foe,
       m = squad.members;
@@ -5660,11 +5688,13 @@ export class LandWorld {
         dy = to.y - box.y,
         far = Math.hypot(dx, dy) || 1;
       if (far <= R + edge) return;
-      const x = to.x - (dx / far) * (R + edge * 0.5),
-        y = to.y - (dy / far) * (R + edge * 0.5);
+      const { x, y } = this.fightingSpot(squad, box, to, R + edge * 0.5, R + edge, {
+        x: to.x - (dx / far) * (R + edge * 0.5),
+        y: to.y - (dy / far) * (R + edge * 0.5)
+      });
       if (this.goesRound(squad, foe, x, y)) return;
       squad.aimAt = { x: to.x, y: to.y, r: R + edge };
-      this.order(squad, x, y, Math.atan2(dy, dx));
+      this.order(squad, x, y, Math.atan2(to.y - y, to.x - x));
       squad.aimAt = null;
       return;
     }
@@ -5685,6 +5715,9 @@ export class LandWorld {
         gy = L.y + (ly / ld) * L.f;
         if (Math.hypot(gx - a.x, gy - a.y) < 4) return;
       }
+    } else {
+      const weaponRange = Math.min(...m.map(u => u.range)) + rim;
+      ({ x: gx, y: gy } = this.fightingSpot(squad, a, b, reach, weaponRange, { x: gx, y: gy }));
     }
     // so short a way is not worth leaving another foe in reach for
     if (Math.hypot(gx - a.x, gy - a.y) <= 2 * FEW_STEPS && m.some(u => u.target && !u.target.dead)) return;

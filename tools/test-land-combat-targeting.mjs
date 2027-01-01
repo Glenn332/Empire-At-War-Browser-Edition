@@ -258,6 +258,8 @@ const rifle = make(trooper, 0, 0, 0, { range: 100 }),
   keep = make(barracks, 1, 400, 0, { structure: true, hitRadius: 60 });
 let goal = null;
 world.teamOf = () => null;
+// open ground: every place can be reached
+world.moveGoal = (from, x, y) => ({ x, y });
 world.order = (q, x, y) => (goal = { x, y });
 rifle.squad.foe = keep.squad;
 world.advance(rifle.squad);
