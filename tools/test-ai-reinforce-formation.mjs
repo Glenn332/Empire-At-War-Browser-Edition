@@ -35,6 +35,7 @@ function battle({ blocked = () => null, heading = 0 } = {}) {
     min: { x: -20000, y: -20000 },
     max: { x: 20000, y: 20000 },
     popRoom: () => 999,
+    reinforcementFits: () => true,
     startFacing: () => heading,
     cantReinforce: (pl, x, y) => blocked(x, y),
     insidePrevention: () => false,
