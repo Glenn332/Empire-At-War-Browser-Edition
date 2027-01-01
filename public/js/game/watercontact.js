@@ -111,6 +111,9 @@ export const isHeldByWater = (craft, time) => {
   return !!holds && time - at < HURTS_EVERY;
 };
 
+// Water is ground to it now: a touch after this is a new one.
+export const leaveWater = craft => touched.delete(craft);
+
 const dot = (one, other) => one.x * other.x + one.y * other.y + one.z * other.z;
 const unit = ({ x, y, z }) => {
   const long = Math.hypot(x, y, z) || 1;
@@ -134,7 +137,8 @@ export function touchWater(ground, contact, craft, at, way, { speed, top, second
     touched.delete(craft);
     return null;
   }
-  if (state) state.at = time;
+  // (a script can change what the water does to one that is in it)
+  if (state) Object.assign(state, { at: time, holds: HOLDS.includes(contact.does) });
   const into = Math.max(0, -dot(way, normal)),
     met = { x: at.x, y: at.y, z: at.z, way, speed, harm: 0, flat: 0, normal };
   if (!state) {

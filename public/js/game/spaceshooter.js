@@ -49,7 +49,7 @@ import { PilotViews } from './pilotviews.js';
 import { crashShare, surfaceAt } from './crashes.js';
 import { boltSpeed } from './boltspeeds.js';
 import { crashOnGround, groundRules, meetGround, speedAfter, wayAfter } from './groundhits.js';
-import { contactOf, deadlyAt, isHeldByWater, touchWater } from './watercontact.js';
+import { contactOf, deadlyAt, isHeldByWater, leaveWater, touchWater } from './watercontact.js';
 import { pilotName } from './abilitytext.js';
 import { lockTimes } from './battleclouds.js';
 import { LockSight, needsLock } from './locksight.js';
@@ -895,6 +895,7 @@ export class SpaceShooter extends ShooterBattle {
       isSolid = !contact || contact.does === 'Crash',
       meet = () => meetGround(ground, craft, craft, { x, y, z }),
       met = isSolid ? meet() : ground.withoutWater(meet);
+    if (isSolid) leaveWater(craft);
     if (!met) return isSolid ? null : this.meetsWater(craft, contact, { x, y, z }, top, seconds);
     const speed = craft.speed,
       into = speed * met.into,

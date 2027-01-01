@@ -1,6 +1,7 @@
 // What water does to craft that touch it (<Water_Contact> and Control.Set_Water_Contact, watercontact.js): without a row it
 // stops them as ground does; with one they bounce, slow down, stop, lie on it and take off again, or fly through it.
 import assert from 'node:assert/strict';
+import { Quaternion, Vector3 } from 'three';
 import { ControlRules, controlObject } from '../public/js/game/controlrules.js';
 import { ComputerCrashes } from '../public/js/game/crashes.js';
 import { FlightGround } from '../public/js/game/flightground.js';
@@ -8,7 +9,8 @@ import { readGroundFile } from '../public/js/game/groundfiles.js';
 import { groundInFront, lowOf } from '../public/js/game/groundhits.js';
 import { groundObject } from '../public/js/game/groundscript.js';
 import { ModeHost } from '../public/js/game/modehost.js';
-import { contactOf, contactValues, WaterWatch } from '../public/js/game/watercontact.js';
+import { SpaceShooter } from '../public/js/game/spaceshooter.js';
+import { contactOf, contactValues, isHeldByWater, WaterWatch } from '../public/js/game/watercontact.js';
 
 const STEP = 1 / 30,
   near = (value, wanted, room, what) => assert(Math.abs(value - wanted) <= room, `${what}: ${value} is about ${wanted}`);
@@ -65,7 +67,7 @@ assert.equal(contactOf({ ...world, ground: oceanOf({}) }, { id: 1, type: typed('
 
 // ---- flown by the computer ----
 let count = 10;
-function fly({ does, values = {}, pitch = -0.1, speed = 100, seconds = 4, height = 20, ground = ocean, steer = () => {} }) {
+function fly({ does, values = {}, orders = rules, pitch = -0.1, speed = 100, seconds = 4, height = 20, ground = ocean, steer = () => {} }) {
   const craft = {
       id: ++count,
       type: typed('A-Wing'),
@@ -82,7 +84,7 @@ function fly({ does, values = {}, pitch = -0.1, speed = 100, seconds = 4, height
       maxHealth: 80,
       maxShield: 20
     },
-    shooter = { world: { ...world, ground }, control: rules.values, lastBy: new Map() },
+    shooter = { world: { ...world, ground, controlRules: orders }, control: rules.values, lastBy: new Map() },
     crashes = new ComputerCrashes(shooter, () => -1),
     way = [];
   if (does) rules.orders.setWater(craft, { Does: does, ...values });
@@ -140,6 +142,99 @@ const off = fly({
 assert(off.craft.z > 80, 'and takes off again');
 assert(fly({ does: 'Float', values: { Steep: 20 }, pitch: -0.6, speed: 40 }).craft.lost > 1, 'too steep');
 assert(fly({ does: 'Float', pitch: -0.9, speed: 200 }).craft.lost > 1, 'too fast');
+
+// a script changes what the water does to a craft that is in it
+function heldWhen(first, then, orders = rules) {
+  const held = [];
+  fly({
+    does: first,
+    orders,
+    seconds: 5,
+    steer: (craft, time) => {
+      held.push(isHeldByWater(craft, time));
+      if (time > 3) rules.orders.setWater(craft, { Does: then });
+      if (orders !== rules) orders.orders.takeNet(JSON.parse(JSON.stringify(rules.orders.netRows())));
+    }
+  });
+  return [held[85], held.at(-1)];
+}
+for (const orders of [rules, new ControlRules()]) {
+  const whose = orders === rules ? '' : ', on a page that joined too';
+  assert.deepEqual(heldWhen('Nothing', 'Float', orders), [false, true], `it may lie still from then on${whose}`);
+  assert.deepEqual(heldWhen('Float', 'Nothing', orders), [true, false], `and has to fly again${whose}`);
+}
+
+// and one whose water was ground to it meanwhile touches it anew
+function touchesAgain(values) {
+  let before = null,
+    hasStopped = false;
+  const { craft } = fly({
+    does: 'Float',
+    seconds: 12,
+    steer: (craft, time) => {
+      if (time > 8 && time < 8.5) rules.orders.setWater(craft, null);
+      else if (time >= 8.5 && before === null) {
+        before = craft.lost || 0;
+        rules.orders.setWater(craft, values);
+        Object.assign(craft, { speed: 60, pitch: -0.1 });
+      } else if (before !== null) hasStopped ||= craft.speed === 0;
+    }
+  });
+  return { hasStopped, hurt: (craft.lost || 0) - before };
+}
+assert.equal(touchesAgain({ Does: 'Stop' }).hasStopped, true, 'stopped by it again');
+near(touchesAgain({ Does: 'Float', Damage: 0.1 }).hurt, 0.1, 1e-9, 'hurt by it once');
+
+// the same for the craft a person flies, which the page of that person keeps
+function personTouchesAgain(values) {
+  const craft = {
+      id: ++count,
+      type: typed('A-Wing'),
+      isFighter: true,
+      x: 0,
+      y: 0,
+      z: 10,
+      speed: 30,
+      maxSpeed: 200,
+      hitRadius: 8,
+      maxHealth: 80,
+      maxShield: 20
+    },
+    pilot = Object.assign(Object.create(SpaceShooter.prototype), {
+      // (a battle takes this share of what a person's craft is hit for)
+      world: { ...world, ground: ocean, damage: (unit, amount) => world.damage(unit, amount * rules.values.Fighter_Damage_Taken) },
+      game: {},
+      q: new Quaternion(),
+      vel: new Vector3(),
+      sa: 0,
+      warnings: { crash: 0 },
+      chaserOf: () => null,
+      hurtByCrash: (unit, harm) => (unit.lost = (unit.lost || 0) + harm / 100)
+    }),
+    step = (time, down) => {
+      pilot.world.time = time;
+      const to = pilot.meetsGround(craft, craft.x + craft.speed * STEP, 0, craft.z - down * STEP, 200, STEP);
+      if (to) Object.assign(craft, { x: to.x, y: to.y, z: to.z });
+      else Object.assign(craft, { x: craft.x + craft.speed * STEP, z: craft.z - down * STEP });
+    };
+  rules.orders.setWater(craft, { Does: 'Float' });
+  for (let time = 0; time < 4; time += STEP) step(time, craft.z > low ? 8 : 0);
+  assert(isHeldByWater(craft, 4) && craft.speed > 0, 'it lies on the water');
+  rules.orders.setWater(craft, null);
+  for (let time = 4; time < 4.5; time += STEP) step(time, 0);
+  const before = craft.lost || 0;
+  let hasStopped = false;
+  craft.speed = 30;
+  rules.orders.setWater(craft, values);
+  for (let time = 4.5; time < 7; time += STEP) {
+    step(time, 8);
+    hasStopped ||= craft.speed === 0;
+  }
+  rules.orders.setWater(craft, null);
+  return { hasStopped, hurt: (craft.lost || 0) - before };
+}
+assert.equal(personTouchesAgain({ Does: 'Stop' }).hasStopped, true, 'a person is stopped again');
+near(personTouchesAgain({ Does: 'Float', Damage: 0.1 }).hurt, 0.1, 1e-9, 'a person is hurt once');
 
 // on waves it goes up and down with them
 const waves = {

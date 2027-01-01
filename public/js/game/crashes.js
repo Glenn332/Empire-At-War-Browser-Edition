@@ -1,7 +1,7 @@
 // Craft that fly into something, for the rules of a mode: how much a crash takes by its speed into the surface, and
 // computer pilots that can crash as people do (Computer_Crashes). Off unless a mode asks.
 import { crashOnGround, groundRules, meetGround, speedAfter, wayAfter } from './groundhits.js';
-import { contactOf, deadlyAt, touchWater } from './watercontact.js';
+import { contactOf, deadlyAt, leaveWater, touchWater } from './watercontact.js';
 import { canFight, distance } from './pilotsenses.js';
 
 const LEAST_SPEED = 45; // slower into the surface than this a craft comes away unhurt
@@ -99,6 +99,7 @@ export class ComputerCrashes {
       meet = () =>
         meetGround(ground, craft, { x: craft.l1x, y: craft.l1y, z: craft.l1z || 0 }, { x: craft.x, y: craft.y, z: craft.z || 0 }),
       met = isSolid ? meet() : ground.withoutWater(meet);
+    if (isSolid) leaveWater(craft);
     if (!met) return !isSolid && this.meetsWater(craft, ground, contact, seconds);
     const { speed } = craft,
       top = Math.max(1, craft.maxSpeed),
