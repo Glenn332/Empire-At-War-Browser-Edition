@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { ControlRules } from '../public/js/game/controlrules.js';
 import { PilotRecords, recordFrom, recordRow } from '../public/js/game/pilotrecords.js';
 import { ShooterBattle } from '../public/js/game/shooterbattle.js';
+import { World } from '../public/js/game/sim.js';
 import { SpaceNet } from '../public/js/game/spacenet.js';
 
 const GUEST = 3;
@@ -120,6 +121,32 @@ assert.equal(page.game.spaceShooter.sentRecord.Losses.Craft, 1);
 assert.equal(recordFrom(null), undefined);
 const odd = recordFrom({ Kills: { Fighter: -4, Nonsense: 5 }, Shots: 'x', Craft: { X: null } });
 assert.deepEqual([odd.Kills.Fighter, odd.Kills.Nonsense, odd.Shots, odd.Craft.X.Time], [0, undefined, 0, 0]);
+// ---- a shot in flight still knows who fired it, until it lands ----
+{
+  shooter.me = me;
+  const world = Object.assign(Object.create(World.prototype), {
+      projectiles: [],
+      _hitters: [cruiser],
+      strikeAlong: 1,
+      strikePart: null,
+      damage: (target, amount, options) => strike(target, options.from, amount, options),
+      projectileImpact() {}
+    }),
+    def = Object.assign(shot('LASER'), { num: () => 0 }),
+    land = more => world.shotStruck(world.addShot({ def, damage: 10, from: me, x: 0, y: 0, z: 0, ...more }), 0, 0, 0, 0),
+    counted = () => [mine().Hits, mine().Damage_To_Ships],
+    [hits, damage] = counted();
+  land({ person: null, isSelfAimed: false });
+  assert.deepEqual(counted(), [hits, damage], 'one the computer fired from the craft a person flies now is not theirs');
+  land({ person: 0, isSelfAimed: true });
+  assert.deepEqual(counted(), [hits, damage + 10], 'one of a gun that aims itself says nothing of the aim');
+  shooter.me = null;
+  land({ person: 0, isSelfAimed: false });
+  assert.deepEqual(counted(), [hits + 1, damage + 20], 'and one that lands after the pilot has left is');
+  shooter.me = next;
+}
+
+// ---- after the battle ----
 shooter.game.over = true;
 records.fired(next, bolt);
 assert.equal(mine().Shots, 3, 'nothing counts after the battle');
