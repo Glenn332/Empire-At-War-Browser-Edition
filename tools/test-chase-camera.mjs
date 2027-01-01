@@ -1,0 +1,224 @@
+// Control.Set_Chase_Camera: how the view from behind a craft follows it, in frames of any length, and that it stays as it is
+// for a mode that sets nothing.
+import assert from 'node:assert/strict';
+import * as THREE from '../public/vendor/three/build/three.module.js';
+import { ChaseCamera } from '../public/js/game/chasecamera.js';
+import { chaseValuesFrom } from '../public/js/game/chasevalues.js';
+import { controlObject, ControlRules } from '../public/js/game/controlrules.js';
+import { SpaceShooter } from '../public/js/game/spaceshooter.js';
+
+const DEGREE = Math.PI / 180,
+  near = (value, wanted, room, what) => assert.ok(Math.abs(value - wanted) <= room, `${what}: ${value}, not ${wanted}`),
+  MOVES = {
+    Follow: 8,
+    Follow_Boost: 6,
+    Trail_Turn: 7,
+    Trail_Climb: 4.5,
+    Trail_Speed: 0.4,
+    Trail_From: 60,
+    Trail_To: 280,
+    Lean: 8,
+    Slide: 0.15,
+    Slide_Climb: -0.04,
+    Bank: 0.55,
+    Bank_Most: 45,
+    Look_Ahead: 600
+  };
+
+// ---- what a script sets, and what a joined page gets ----
+const rules = new ControlRules(),
+  Control = controlObject({ world: { controlRules: rules, time: 0 }, game: {}, absent: () => () => undefined }),
+  fighter = { type: { name: 'My_Fighter' }, squad: { type: { name: 'My_Squadron' } } },
+  other = { type: { name: 'My_Bomber' } };
+assert.equal(rules.chase.of(fighter), null, 'nothing is set by itself');
+Control.Set_Chase_Camera({ Follow: 8, Lean: 400 });
+assert.deepEqual(rules.chase.of(fighter), { Follow: 8, Lean: 45 }, 'within its limits');
+assert.throws(() => Control.Set_Chase_Camera({ Folow: 8 }), /Folow is no value of the camera/);
+assert.throws(() => Control.Set_Chase_Camera({ Follow: 'fast' }), /needs a number/);
+rules.setChaseCamera('My_Squadron', { Lean: 3 });
+rules.setChaseCamera('My_Fighter', { Lean: 5 });
+assert.deepEqual(rules.chase.of(fighter), { Follow: 8, Lean: 3 }, 'the squadron goes before the craft, and both before all');
+assert.deepEqual(rules.chase.of({ type: fighter.type }), { Follow: 8, Lean: 5 });
+assert.deepEqual(rules.chase.of(other), { Follow: 8, Lean: 45 });
+const page = new ControlRules();
+page.takeNet(JSON.parse(JSON.stringify(rules.netRows())));
+assert.deepEqual(
+  [page.chase.of(fighter), page.chase.of(other)],
+  [rules.chase.of(fighter), rules.chase.of(other)],
+  'the same for who joined'
+);
+page.takeNet({ C: [{ Lean: 'x', Follow: 1e9 }, [['A', null], 'B', [3, {}]]] });
+assert.deepEqual([page.chase.of(other), page.chase.byType.size], [{ Follow: 60 }, 0], 'bad rows are left out');
+Control.Set_Chase_Camera(false);
+assert.deepEqual(rules.chase.of(other), null);
+rules.setChaseCamera('My_Squadron', null);
+rules.setChaseCamera('My_Fighter', null);
+assert.equal(chaseValuesFrom({}), null);
+
+// ---- a craft as its page flies it, without a picture ----
+function flying(values, type = 'My_Fighter') {
+  const control = new ControlRules(),
+    camera = new THREE.PerspectiveCamera(70, 2, 1, 1e5),
+    craft = {
+      x: 0,
+      y: 0,
+      z: 0,
+      speed: 200,
+      maxSpeed: 200,
+      visualRadius: 11,
+      dead: false,
+      type: { name: type },
+      scale: 1,
+      model: { box: new THREE.Box3(new THREE.Vector3(-16, -8, -4), new THREE.Vector3(16, 8, 4)) }
+    };
+  if (values) control.setChaseCamera('', values);
+  const shooter = Object.assign(Object.create(SpaceShooter.prototype), {
+    world: { controlRules: control, time: 0, units: [craft] },
+    me: craft,
+    r: { camera },
+    kind: 'fighter',
+    liking: { shake: 1 },
+    cam: {
+      q: new THREE.Quaternion(),
+      pos: new THREE.Vector3(),
+      yaw: 0,
+      pitch: 0,
+      dist: 1,
+      lookYaw: 0,
+      lookPitch: 0,
+      shake: 0,
+      behind: false,
+      fov: 70,
+      ready: false
+    },
+    chase: new ChaseCamera(),
+    qShow: new THREE.Quaternion(),
+    av: { p: 0, y: 0, r: 0 },
+    ctl: { pitch: 0, yaw: 0, roll: 0 },
+    keys: new Set(),
+    pad: {},
+    focusK: 0,
+    pull: 0,
+    bayFlight: { constrainCamera() {} }
+  });
+  return { shooter, craft, camera };
+}
+const _step = new THREE.Quaternion(),
+  turned = (flight, seconds, yaw, pitch = 0) => {
+    flight.shooter.qShow.multiply(_step.setFromEuler(new THREE.Euler(0, -pitch * seconds, -yaw * seconds))).normalize();
+    flight.shooter.camera(seconds);
+  },
+  noseOf = ({ shooter }) => new THREE.Vector3(1, 0, 0).applyQuaternion(shooter.qShow),
+  behindBy = ({ shooter }) =>
+    new THREE.Vector3(1, 0, 0).applyQuaternion(shooter.cam.q).angleTo(new THREE.Vector3(1, 0, 0).applyQuaternion(shooter.qShow)) / DEGREE,
+  poseOf = ({ camera }) => [...camera.position.toArray(), ...camera.quaternion.toArray(), camera.fov];
+
+// ---- a steady turn is trailed by the same angle at every frame rate, and in uneven frames ----
+{
+  const slow = { Follow: 8 },
+    at = [30, 60, 144].map(rate => {
+      const flight = flying(slow);
+      flight.shooter.camera(1 / rate);
+      for (let i = 0; i < rate * 3; i++) turned(flight, 1 / rate, 0.5);
+      return behindBy(flight);
+    });
+  for (const angle of at) near(angle, 0.5 / 8 / DEGREE, 0.02, 'trailed by how far it turns in an eighth of a second');
+  const flight = flying(slow),
+    seen = [];
+  flight.shooter.camera(0.01);
+  for (let i = 0; i < 400; i++) {
+    turned(flight, i % 3 ? 0.008 : 0.025, 0.5);
+    if (i > 250) seen.push(behindBy(flight));
+  }
+  assert.ok(Math.max(...seen) - Math.min(...seen) < 0.01, 'and does not shake in the view when the frames are uneven');
+  turned(flight, 0, 0);
+  assert.ok(poseOf(flight).every(Number.isFinite), 'a frame without length is no trouble');
+}
+
+// ---- never further behind than it may be, more at speed, and less quickly in a boost ----
+{
+  const flight = flying({ ...MOVES, Lean: 0, Slide: 0, Slide_Climb: 0 });
+  flight.shooter.camera(1 / 60);
+  for (let i = 0; i < 120; i++) turned(flight, 1 / 60, 3);
+  const harder = 1 + (0.4 * (200 - 60)) / 220;
+  near(behindBy(flight), 7 * harder, 0.05, 'sideways');
+  flight.craft.speed = 50;
+  for (let i = 0; i < 120; i++) turned(flight, 1 / 60, 0, 3);
+  near(behindBy(flight), 4.5, 0.05, 'up and down, slowly flown');
+  const trail = boosting => {
+    const one = flying(MOVES);
+    one.craft.speed = 50;
+    one.shooter.boosting = boosting;
+    one.shooter.camera(1 / 60);
+    for (let i = 0; i < 240; i++) turned(one, 1 / 60, 0.4);
+    return behindBy(one);
+  };
+  near(trail(false), 0.4 / 8 / DEGREE, 0.02, 'without a boost');
+  near(trail(true), 0.4 / 6 / DEGREE, 0.02, 'in a boost');
+}
+
+// ---- it looks at the place ahead of the nose, and leans and slides into the turn ----
+{
+  const flight = flying(MOVES),
+    { shooter, camera, craft } = flight;
+  shooter.camera(1 / 60);
+  const ahead = () =>
+    noseOf(flight)
+      .multiplyScalar(600)
+      .add(new THREE.Vector3(craft.x, craft.y, craft.z))
+      .project(camera);
+  shooter.ctl.yaw = 1;
+  let most = 0;
+  for (let i = 0; i < 180; i++) {
+    turned(flight, 1 / 60, 0.6);
+    camera.updateMatrixWorld();
+    const { x, y } = ahead();
+    assert.ok(Math.hypot(x, y) < 1e-6, 'the place its guns point at stays in the middle');
+    most = Math.min(most, shooter.chase.lean);
+  }
+  near(shooter.chase.lean / DEGREE, -8, 0.1, 'leans to the right with the stick to the right');
+  assert.ok(most / DEGREE < -8.3, 'and swings a little past first');
+  const right = new THREE.Vector3(0, -1, 0).applyQuaternion(shooter.qShow),
+    straight = flying({ ...MOVES, Slide: 0 });
+  straight.shooter.camera(1 / 60);
+  straight.shooter.ctl.yaw = 1;
+  for (let i = 0; i < 180; i++) turned(straight, 1 / 60, 0.6);
+  const aside = camera.position.clone().sub(straight.camera.position);
+  near(aside.dot(right) / (11 * 4.3), 0.15, 0.002, 'slides to the inside of it');
+  // looking back: no slide, and the lean the other way round
+  shooter.keys.add('Look_Behind');
+  shooter.camera(1 / 60);
+  near(camera.getWorldDirection(new THREE.Vector3()).dot(noseOf(flight)), -1, 0.02, 'looks back');
+}
+
+// ---- the craft is drawn banked further, but not while it rolls by hand ----
+{
+  const chase = new ChaseCamera();
+  let bank = 0;
+  for (let i = 0; i < 120; i++) bank = chase.bankFrom(bank, 1, false, 1 / 60, MOVES);
+  near(bank, 0.55, 0.001, 'by how fast it turns');
+  for (let i = 0; i < 120; i++) bank = chase.bankFrom(bank, 9, false, 1 / 60, MOVES);
+  near(bank / DEGREE, 45, 0.1, 'so far at most');
+  for (let i = 0; i < 240; i++) bank = chase.bankFrom(bank, 9, true, 1 / 60, MOVES);
+  near(bank, 0, 0.001, 'rolled by hand');
+}
+
+// ---- without values, and with them taken away again, every frame is as it was ----
+{
+  const plain = flying(null),
+    given = flying(null);
+  given.shooter.controlRules?.setChaseCamera('', MOVES);
+  given.shooter.world.controlRules.setChaseCamera('', null);
+  for (let i = 0; i < 300; i++) {
+    const seconds = 0.008 + (i % 5) * 0.004;
+    for (const flight of [plain, given]) {
+      flight.shooter.boosting = i > 100 && i < 180;
+      flight.shooter.ctl.yaw = Math.sin(i / 30);
+      turned(flight, seconds, Math.sin(i / 30), Math.cos(i / 50));
+    }
+    assert.deepEqual(poseOf(given), poseOf(plain));
+  }
+  assert.ok(plain.camera.position.length() > 30, 'flown');
+}
+
+console.log('chase camera ok');

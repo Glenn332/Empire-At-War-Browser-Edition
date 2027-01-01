@@ -79,6 +79,7 @@
           <li><a href="#pilot-abilities">Abilities for pilots</a></li>
           <li><a href="#computer-pilots">Computer pilots</a></li>
           <li><a href="#cruising">Crossing a large battle</a></li>
+          <li><a href="#chase-camera">The view from behind a craft</a></li>
           <li><a href="#moving-scenes">Moving scenes</a></li>
           <li><a href="#kept-runs">Runs to fly against</a></li>
           <li><a href="#examples">Downloads</a></li>
@@ -807,6 +808,19 @@
             The other numbers are under <a href="#rules">Rules of direct control</a>, each with a name that begins with
             <code>Cruise_</code>. The game writes nothing on the screen about it. A HUD of yours finds <code>Cruise</code> and
             <code>Cruise_Speed</code> in <code>Flight.Get_State()</code>, and a battle script asks <code>Control.Get_Cruise</code>.
+          </p>
+        </section>
+
+        <section id="chase-camera">
+          <h2>The view from behind a craft</h2>
+          <p>
+            A battle script can change how the camera behind a fighter moves, so that a turn feels light or heavy. It is one table for all
+            craft, and a smaller one for a type that needs something else:
+          </p>
+          <div data-snippet="chase-camera"></div>
+          <p>
+            The values are listed under <a href="#objects">Control</a>. What you leave out stays as the game has it. A player who joins sees
+            the same, and craft fly and aim as before.
           </p>
         </section>
 

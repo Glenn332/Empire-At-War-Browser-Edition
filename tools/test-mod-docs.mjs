@@ -5,6 +5,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { battlefrontModes } from './battlefront-lua.mjs';
 import * as docs from '../public/js/moddocsdata.js';
+import { CHASE_VALUES } from '../public/js/game/chasevalues.js';
 import { ControlRules, POINTS, RULES, SEATS } from '../public/js/game/controlrules.js';
 
 const here = path => fileURLToPath(new URL(path, import.meta.url));
@@ -378,6 +379,17 @@ assert.equal(world.controlRules.allows('Vehicle'), false);
 const { db } = await import('../public/js/gamedata.js');
 db.type = name => ({ name });
 run('cruising', docs.SNIPPETS.cruising.code);
+run('chase-camera', docs.SNIPPETS['chase-camera'].code);
+assert.deepEqual(world.controlRules.chase.of({ type: { name: 'Y-Wing_Squadron' } }), {
+  ...world.controlRules.chase.all,
+  Lean: 3,
+  Bank: 0.3
+});
+same(
+  docs.OBJECTS.find(object => object.name === 'Control').fields[1].rows.flatMap(([names]) => names.split(', ')),
+  Object.keys(CHASE_VALUES),
+  'the values of the camera'
+);
 delete db.type;
 assert.deepEqual(
   [world.controlRules.get('Cruise_Speed'), world.controlRules.craft.ofType({ name: 'TIE_Bomber_Squadron' })],

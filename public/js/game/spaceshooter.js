@@ -34,6 +34,7 @@ import { releaseFrom } from './releaseshot.js';
 import { modesWith } from './gamemodes.js';
 import { battlefrontResolveAllowed, refusalText } from './battlefrontresolve.js';
 import { GunHeat } from './gunheat.js';
+import { ChaseCamera } from './chasecamera.js';
 import { Cruise, cruiseShareOf, cruiseSpeedOf, tellCruise } from './craftcruise.js';
 import { cruisingOf } from './pilotcruise.js';
 import { craftLimits, isNearLimits } from './craftlimits.js';
@@ -606,6 +607,7 @@ export class SpaceShooter extends ShooterBattle {
       fov: 70,
       ready: false
     };
+    this.chase = new ChaseCamera();
     this.camNear = this.r.camera.near;
     this.camFov = this.r.camera.fov;
     this.hits = new WeakMap();
@@ -5088,8 +5090,10 @@ export class SpaceShooter extends ShooterBattle {
       const o = u.obj;
       if (o) {
         o.position.set(u.x, u.y, u.z);
-        const bank = clamp(this.av.y * 0.32 - this.av.r * 0.04, -0.55, 0.55);
-        this.bank += (bank - this.bank) * Math.min(1, real * 6);
+        const bank = clamp(this.av.y * 0.32 - this.av.r * 0.04, -0.55, 0.55),
+          chase = this.controlRules.chase.of(u);
+        if (chase?.Bank !== undefined) this.bank = this.chase.bankFrom(this.bank, this.av.y, Math.abs(this.ctl.roll) > 0.05, real, chase);
+        else this.bank += (bank - this.bank) * Math.min(1, real * 6);
         _q2.setFromAxisAngle(X, this.bank);
         o.quaternion.copy(this.qShow).multiply(_q2).multiply(MODEL_TURN);
         o.updateMatrix();
@@ -5397,10 +5401,17 @@ export class SpaceShooter extends ShooterBattle {
         this.cam.behind = behind;
         this.cam.ready = false;
       }
+      const chase = this.controlRules.chase.of(u);
       if (!this.cam.ready) {
         this.cam.q.copy(_q);
+        this.chase.reset(_q);
         this.cam.ready = true;
-      } else this.cam.q.slerp(_q, 1 - Math.exp(-dt * (this.drifting ? 5 : 9)));
+      } else if (chase?.Follow !== undefined)
+        this.chase.follow(this.cam.q, _q, dt, chase, { speed: u.speed, isBoosting: this.boosting, isDrifting: this.drifting });
+      else {
+        this.cam.q.slerp(_q, 1 - Math.exp(-dt * (this.drifting ? 5 : 9)));
+        this.chase.was.copy(_q);
+      }
       this.pull += (Math.max(this.surge, this.drifting ? 0.5 : 0) - this.pull) * Math.min(1, dt * 3);
       const D = S * 4.3 * this.cam.dist * (1 + 0.28 * this.pull),
         Hh = S * 1.15 * Math.sqrt(this.cam.dist);
@@ -5413,10 +5424,13 @@ export class SpaceShooter extends ShooterBattle {
         cam.position.y += (Math.random() - 0.5) * k;
         cam.position.z += (Math.random() - 0.5) * k;
       }
+      if (chase) this.chase.slide(cam.position, _q, D, dt, chase, this.ctl, behind);
       this.bayFlight.constrainCamera(u, cam.position);
       cam.up.copy(_u);
       _v.set(u.x, u.y, u.z).addScaledVector(_f, S * 18).addScaledVector(_u, Hh * 0.62);
+      if (chase?.Look_Ahead) _v.copy(X).applyQuaternion(_q).multiplyScalar(chase.Look_Ahead).add(u);
       cam.lookAt(_v);
+      if (chase) cam.rotateZ(this.chase.leanInto(this.ctl.yaw, dt, chase, behind));
       const top = u.maxSpeed || 1;
       fov = 68 + this.pull * 12 + clamp(u.speed / top, 0, 1.8) * 3;
       const L = this.lift;

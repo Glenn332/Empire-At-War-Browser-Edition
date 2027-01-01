@@ -1997,6 +1997,10 @@ export const OBJECTS = [
       ['Set_Points(kind, points)', 'Changes those points, up to 10,000.'],
       ['Set_Repairs(ship, values)', 'A ship that repairs and rearms the pilots of its team who come near. The values are `Range` from its hull, `Delay`, the seconds without a hit it takes, and what each second gives back: `Hull` and `Shield` as shares, and `Weapon` in missiles. `Missile` is another number for those that are no torpedoes or bombs. `false` ends it.'],
       ['Set_Pilot_Names(player, names)', 'What the computer pilots of a side are called on your `<Score_Screen>`, as a list of up to 64. There are as many as names, less one for each person on that side. A pilot who is shot down flies on in the next craft. Without a call there are 16, called after their craft.'],
+      [
+        'Set_Chase_Camera(values, type)',
+        'How the view from behind moves with the fighter or bomber a person flies, as a table of the values below. What you leave out stays as it is without a call. With a type of craft or squadron the values count for that one alone, and go before those for all. Each call takes the place of the one before for the same type, and `false` takes the values away. Players who join get the same. The cockpit, the views of `<Pilot_Views>`, gunner seats and ships stay as they are, and so does what players set for themselves: the distance of the camera and how much it shakes.'
+      ],
       ['Set_Craft(type, values)', 'The numbers of a fighter, bomber or squadron, instead of those of its game, for this battle. So craft of any mod can play alike. Set them before the craft arrive. See below. `false` takes them away.'],
       ['Get_Craft(type)', 'The `Hull`, `Shield` and `Shield_Refill` of a craft as its game has them, with what you set.'],
       ['Get_Pilots(player)', 'The computer pilots of a side on your `<Score_Screen>`, as a list of `Name`, `Points` (earned and not spent) and `Crafts` (how many they fly now).'],
@@ -2070,7 +2074,7 @@ export const OBJECTS = [
       ['Get_Loading_Players()', 'How many people of a multiplayer battle in space are not in it yet, because their pages are still loading. 0 when everyone is there. A script that waits for them should not wait forever.'],
       ['Get_Units(player)', 'The units people play now, of one player or of all.']
     ],
-    fields: {
+    fields: [{
       title: 'The values of Control.Set_Craft',
       rows: [
         ['Hull, Shield, Shield_Refill', 'Its strength, and the shield points that come back each second.'],
@@ -2084,7 +2088,19 @@ export const OBJECTS = [
         ['Wingmen', 'The share of the hull and shields that everybody but the leader of the squadron has.'],
         ['Squadron', 'How many craft fly in a squadron, from 1 to 24.']
       ]
-    }
+    },
+    {
+      title: 'The values of Control.Set_Chase_Camera',
+      rows: [
+        ['Follow, Follow_Boost', 'How quickly the view comes round after the craft, from 0.5 to 60: with 8 it trails a steady turn by an eighth of a second. The second counts while the pilot boosts. Without `Follow` the view comes round as it always does, and the values that begin with `Trail` do nothing.'],
+        ['Trail_Turn, Trail_Climb', 'How many degrees it can fall behind at most, to the side, and up and down.'],
+        ['Trail_Speed, Trail_From, Trail_To', 'How much slower it comes round, and further behind it can fall, in a fast craft: 0.4 is 40 percent more at the speed `Trail_To`, 280 units a second when left out, and less below it, down to none at `Trail_From`, 60.'],
+        ['Lean', 'How many degrees the view leans into a turn with the stick all the way over, up to 45. It swings a little past and settles. Below 0 it leans out.'],
+        ['Slide, Slide_Climb', 'How far the camera slides to the inside of such a turn, and up in a climb, as a share of its distance from the craft. The craft moves to the outside of the picture and the way ahead is free.'],
+        ['Bank, Bank_Most', 'How far over the craft is drawn in a turn, in degrees for each degree a second it turns, and at most, 45 when left out. Only the picture: guns and hull go by how it really flies.'],
+        ['Look_Ahead', 'The camera looks at the place so many units ahead of the nose, which stays in the middle of the picture. Without it, it looks the way it comes round.']
+      ]
+    }]
   },
   {
     name: 'Gates',
@@ -3319,6 +3335,23 @@ end`
 	end
 	Control.Set_Craft("Y-Wing_Squadron", { Cruise = 1.5 })
 	Control.Set_Craft("TIE_Bomber_Squadron", { Cruise = 1 })
+end`
+  },
+  'chase-camera': {
+    title: 'Data/Scripts/Modes/My_Mode.lua',
+    code: `function On_Battle_Start()
+	Control.Set_Chase_Camera({
+		-- comes round a little late, and a fast craft is harder to keep up with
+		Follow = 8, Follow_Boost = 6,
+		Trail_Turn = 7, Trail_Climb = 4.5,
+		Trail_Speed = 0.4, Trail_From = 60, Trail_To = 280,
+		-- leans and slides into a turn
+		Lean = 8, Slide = 0.15, Slide_Climb = -0.04,
+		Bank = 0.55, Bank_Most = 45,
+		Look_Ahead = 600
+	})
+	-- a heavy craft that hardly leans
+	Control.Set_Chase_Camera({ Lean = 3, Bank = 0.3 }, "Y-Wing_Squadron")
 end`
   },
   'kept-runs': {
