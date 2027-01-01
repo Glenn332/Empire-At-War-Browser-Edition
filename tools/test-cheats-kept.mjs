@@ -9,6 +9,7 @@ import {
   galacticBuildsInstantly,
   galacticPopulationLifted,
   fleetsTeleport,
+  greyedOut,
   spaceOwners,
   landOwners,
   startBattleCheats,
@@ -25,7 +26,7 @@ const json = value => JSON.parse(JSON.stringify(value));
 const galaxy = { players: [{ faction: 'Rebel', credits: 0 }, { faction: 'Empire', credits: 0 }], planets: [] };
 const game = { galaxy, zoomOut() {}, me: 'Rebel', setup: {} };
 const order = (kind, extra = {}) => galacticCheat(game, 'Rebel', { k: kind, on: true, ...extra }, {});
-for (const kind of ['unlimited', 'build', 'galacticpopulation', 'teleport', 'reveal']) assert.ok(order(kind).ok);
+for (const kind of ['unlimited', 'build', 'galacticpopulation', 'teleport', 'unlockunits', 'reveal']) assert.ok(order(kind).ok);
 order('population', { me: true });
 assert.equal(galaxy.observer, true, 'reveal lifts the fog of the galaxy');
 
@@ -40,6 +41,11 @@ assert.ok(galacticPopulationLifted(loaded, 'Empire'));
 assert.ok(!galacticBuildsInstantly(loaded, 'Empire'));
 assert.equal(galaxyCheatRecord({}), null);
 assert.equal(galaxyCheatFlags(undefined), null);
+
+// units a script has greyed out can be built with the cheat on, and only by who turned it on
+const short = faction => ({ faction, disabledTypes: ['MC80B'] });
+assert.ok(!greyedOut(loaded, short('Rebel'), 'MC80b') && greyedOut(loaded, short('Empire'), 'MC80b'));
+assert.ok(greyedOut({}, short('Rebel'), 'MC80b') && !greyedOut({}, short('Rebel'), 'CR90'));
 
 // into a space battle
 const makeWorld = () => ({
@@ -77,7 +83,7 @@ galaxy.cheatFlags.instantBuild.add('UNDERWORLD');
 takeBattleCheats(galaxy, json(battleCheatResult(world, spaceOwners(world))));
 assert.ok(galaxy.cheatFlags.unlimitedCredits.has('REBEL') && galaxy.cheatFlags.godOwners.has('REBEL'));
 assert.deepEqual([...galaxy.cheatFlags.instantBuild], ['UNDERWORLD']);
-assert.ok(fleetsTeleport(galaxy, 'Rebel') && galacticPopulationLifted(galaxy, 'Rebel'));
+assert.ok(fleetsTeleport(galaxy, 'Rebel') && galacticPopulationLifted(galaxy, 'Rebel') && !greyedOut(galaxy, short('Rebel'), 'MC80b'));
 takeBattleCheats(galaxy, undefined);
 assert.ok(galaxy.cheatFlags.godOwners.has('REBEL'));
 
@@ -95,4 +101,6 @@ assert.ok(old.cheatFlags.unlimitedPopulation);
 const checked = checkedBattleCheats({ owners: { godOwners: ['REBEL', 'HUTTS'], teleportFleets: ['REBEL'], instantBuild: 7 }, everySide: 'x' }, ['Rebel', 'Empire']);
 assert.deepEqual(checked, { factions: ['REBEL', 'EMPIRE'], everySide: [], owners: { godOwners: ['REBEL'] } });
 assert.equal(new CheatFlags().revealed.size, 0);
+galacticCheat(game, 'Rebel', { k: 'unlockunits', on: false }, {});
+assert.ok(greyedOut(galaxy, short('Rebel'), 'MC80b'));
 console.log('cheats kept: ok');

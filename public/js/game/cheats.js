@@ -32,6 +32,8 @@ export class CheatFlags {
     this.revealed = new Set();
     // galactic factions whose ordered fleets jump straight to the destination: no hyperlanes, no travel time
     this.teleportFleets = new Set();
+    // galactic factions that can build the units scripts have greyed out
+    this.unlockedUnits = new Set();
   }
 
   populationLifted(owner) {
@@ -88,7 +90,7 @@ function creditAmount(cmd) {
 // ----- what is kept: a galaxy and its battles hand the switches to each other, and saved games hold them -----
 
 const BATTLE_SWITCHES = ['unlimitedCredits', 'instantBuild', 'godOwners', 'population', 'revealed'];
-const GALAXY_SWITCHES = [...BATTLE_SWITCHES, 'uncappedCredits', 'galacticPopulation', 'teleportFleets'];
+const GALAXY_SWITCHES = [...BATTLE_SWITCHES, 'uncappedCredits', 'galacticPopulation', 'teleportFleets', 'unlockedUnits'];
 const EVERY_SIDE_SWITCHES = ['unlimitedPopulation', 'unlimitedGalacticPopulation'];
 
 // The switches that are on as plain data: { everySide: [switch], owners: { switch: [name] } }, or null when all are off.
@@ -455,6 +457,9 @@ export function galacticCheat(game, faction, cmd, tools) {
     case 'teleport':
       flags.toggle(flags.teleportFleets, owner, switchValue(cmd.on));
       return { ok: true };
+    case 'unlockunits':
+      flags.toggle(flags.unlockedUnits, owner, switchValue(cmd.on));
+      return { ok: true };
     case 'reveal':
       flags.toggle(flags.revealed, owner, switchValue(cmd.on));
       followRevealCheat(game);
@@ -474,6 +479,11 @@ export const galacticPopulationLifted = (galaxy, owner) =>
 
 // a fleet of this owner that is ordered to move goes straight to the destination and arrives on the next galaxy step
 export const fleetsTeleport = (galaxy, owner) => !!galaxy.cheatFlags && galaxy.cheatFlags.teleportFleets.has(factionKey(owner));
+
+// Whether a script has greyed out a unit of this galactic player, such as a ship it has no crews for.
+export const greyedOut = (galaxy, player, typeName) =>
+  !galaxy.cheatFlags?.unlockedUnits.has(factionKey(player?.faction)) &&
+  !!player?.disabledTypes?.some(name => factionKey(name) === factionKey(typeName));
 
 export const galacticBuildsInstantly = (galaxy, owner) => !!galaxy.cheatFlags && galaxy.cheatFlags.instantBuild.has(factionKey(owner));
 

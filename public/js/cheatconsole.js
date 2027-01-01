@@ -21,6 +21,7 @@ function startingSwitches(game) {
     unlimitedpopcap: !!flags?.unlimitedPopulation,
     unlimitedgalacticpopcap: !!flags?.unlimitedGalacticPopulation,
     teleportfleets: isOn('teleportFleets'),
+    unlockunits: isOn('unlockedUnits'),
     // the same two switches turned on for this player only
     'unlimitedpopcap me': isOn('population'),
     'unlimitedgalacticpopcap me': isOn('galacticPopulation'),
@@ -116,6 +117,7 @@ const SWITCH_ORDERS = {
   unlimitedpopcap: 'population',
   unlimitedgalacticpopcap: 'galacticpopulation',
   teleportfleets: 'teleport',
+  unlockunits: 'unlockunits',
   reveal: 'reveal'
 };
 
@@ -137,6 +139,7 @@ const CHEATS = [
   ],
   ['unlimitedgalacticpopcap [on|off] [me]', 'galaxy: units cost no population, for every faction (computer players too) or with me for yours only'],
   ['teleportfleets [on|off]', 'galaxy: your fleets jump straight to any planet you send them to, past the hyperlanes, and arrive at once'],
+  ['unlockunits [on|off]', 'galaxy: you can build units that a mod has greyed out, such as ships you have no crews for'],
   ['reveal [on|off]', 'galaxy and battles: lifts the fog of war on your screen'],
   ['win', 'galaxy: you win the campaign; battles: you win the battle']
 ];
@@ -184,6 +187,7 @@ function runCheat(args, print) {
     case 'unlimitedpopcap':
     case 'unlimitedgalacticpopcap':
     case 'teleportfleets':
+    case 'unlockunits':
     case 'reveal': {
       // the population switches take "me" (either side of on/off) to turn it on or off for this player only
       const words = args.slice(1).map(word => word.toLowerCase()),
@@ -192,7 +196,7 @@ function runCheat(args, print) {
         on = switchValue(words.find(word => word !== 'me' || !me), switches[key]);
       if (on === null) return print(name + ' takes on or off' + (name.endsWith('popcap') ? ', and me for you only' : ''));
       if (name === 'godmodeall' && !battle) return print('godmodeall is for battles');
-      if ((name === 'unlimitedgalacticpopcap' || name === 'teleportfleets') && battle) return print(name + ' is for the galaxy');
+      if (['unlimitedgalacticpopcap', 'teleportfleets', 'unlockunits'].includes(name) && battle) return print(name + ' is for the galaxy');
       switches[key] = on;
       // (the galaxy lifts its own fog once the order has run)
       if (name === 'reveal' && battle) reveal(game, on, 'cheat');
