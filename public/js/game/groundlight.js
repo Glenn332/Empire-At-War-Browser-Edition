@@ -134,6 +134,8 @@ export class GroundSky {
           const source = part.material;
           part.material = source.clone();
           for (const [key, uniform] of Object.entries(source.uniforms || {})) if (uniform.value?.isTexture) part.material.uniforms[key].value = uniform.value;
+          // (a copy of these would be sent also without any layers)
+          if (source.uniforms?.hazeLayers) part.material.uniforms.hazeLayers = source.uniforms.hazeLayers;
           part.material.depthTest = part.material.depthWrite = false;
         }
         part.frustumCulled = false;

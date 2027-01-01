@@ -1290,6 +1290,8 @@ export class Renderer {
         // (cloning copies the textures; the copy draws the loaded ones)
         for (const [name, uniform] of Object.entries(src.uniforms)) if (uniform.value?.isTexture) o.material.uniforms[name].value = uniform.value;
         if (src.uniforms.time) o.material.uniforms.time = src.uniforms.time;
+        // (a copy of these would be sent also without any layers)
+        if (src.uniforms.hazeLayers) o.material.uniforms.hazeLayers = src.uniforms.hazeLayers;
         o.material.depthTest = false;
         o.material.depthWrite = false;
         o.frustumCulled = false;

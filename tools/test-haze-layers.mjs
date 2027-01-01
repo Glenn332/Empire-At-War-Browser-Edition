@@ -2,12 +2,12 @@
 // code, GLSL and WGSL, is run here and compared with the haze added up step by step along the way from the eye.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ShaderMaterial } from 'three';
+import { BoxGeometry, Mesh, ShaderMaterial } from 'three';
 import { lighting, resetLighting } from '../public/js/model.js';
 import { parseXML } from '../public/js/xml.js';
 import { environmentOf, readLights } from '../public/js/game/battletimes.js';
 import { readWeathers, underWeather } from '../public/js/game/battleweather.js';
-import { hazeLayersOf, setGroundLight } from '../public/js/game/groundlight.js';
+import { GroundSky, hazeLayersOf, setGroundLight } from '../public/js/game/groundlight.js';
 import { readGroundLook } from '../public/js/game/groundlook.js';
 import { HollowMist, hollowsOf } from '../public/js/game/hollowmist.js';
 import { HAZE_LAYERS_GLSL, HAZE_LAYERS_WGSL, driftHazeLayers, readHazeLayers, setHazeLayers } from '../public/js/game/hazelayers.js';
@@ -69,13 +69,18 @@ const material = new ShaderMaterial({ uniforms: { hazeLayers: lighting.hazeLayer
     upload(null, [{ id: 'hazeLayers', setValue: (gl, value) => (sent = [...value]) }], uniforms, null);
     return sent;
   },
-  copy = material.clone();
+  copy = material.clone(),
+  // what else a model of the sky has beside its dome
+  star = new Mesh(new BoxGeometry(), material);
+new GroundSky({}).dress({ meshByName: new Map([['STAR', star]]) }, { meshes: [] }, null);
 setHazeLayers(lighting, []);
 assert.equal(sentBy(material), null);
+assert(star.material !== material && sentBy(star.material) === null, 'nor for a material of the sky');
 setHazeLayers(lighting, [low]);
 assert.deepEqual(sentBy(material), [...numbers]);
 assert.equal(sentBy(material)[2], 5);
 assert.deepEqual(sentBy(copy), [...numbers], 'a copy made before that too');
+assert.deepEqual(sentBy(star.material), [...numbers]);
 setHazeLayers(lighting, []);
 assert(sentBy(material)?.every(value => value === 0));
 
