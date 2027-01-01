@@ -189,6 +189,24 @@ const _step = new THREE.Quaternion(),
   shooter.keys.add('Look_Behind');
   shooter.camera(1 / 60);
   near(camera.getWorldDirection(new THREE.Vector3()).dot(noseOf(flight)), -1, 0.02, 'looks back');
+
+  // turning round for a look and back leaves lean, slide and the distance of a boost as they are; only the trailing ends
+  const boosting = flying({ ...MOVES, Distance_Boost: 0.15 });
+  boosting.shooter.boosting = true;
+  boosting.shooter.ctl.yaw = 1;
+  for (let i = 0; i < 180; i++) turned(boosting, 1 / 60, 0.6);
+  const { chase } = boosting.shooter,
+    { lean, slideSide, boosted } = chase;
+  assert.ok(boosted > 0.95 && lean < -0.1, 'boosts through a turn');
+  for (const change of ['add', 'delete']) {
+    boosting.shooter.keys[change]('Look_Behind');
+    boosting.shooter.cam.ready = false; // as the key does it
+    boosting.shooter.camera(1 / 60);
+    near(chase.lean, lean, 0.002, `lean, ${change}`);
+    near(chase.slideSide, slideSide, 0.01, `slide, ${change}`);
+    near(chase.boosted, boosted, 0.01, `distance, ${change}`);
+    near(boosting.shooter.cam.q.angleTo(chase.was), 0, 1e-6, `trailing, ${change}`);
+  }
 }
 
 // ---- the craft is drawn banked further, but not while it rolls by hand ----
@@ -296,6 +314,45 @@ const _step = new THREE.Quaternion(),
   after(plain, 5);
   after(lens, 5);
   near(lens.camera.fov, plain.camera.fov, 0.02, 'from the cockpit');
+
+  // values that are each within their limits do not turn the lens inside out together
+  near(after(flying({ Lens: 15, Lens_Throttle: -40 }), 3)[0], 15, 0.05, 'never narrower than Lens can be');
+  near(after(flying({ Lens: 110, Lens_Throttle: 40 }), 3)[0], 110, 0.05, 'nor wider');
+
+  // how quickly the lens gets there counts behind the craft, not in the cockpit or from a place of Pilot_Views
+  const inside = {
+    cockpit: shooter => (shooter.cockpit = { place: () => 1 }),
+    views: shooter => (shooter.views = { place: () => 50 })
+  };
+  for (const [what, enter] of Object.entries(inside)) {
+    const seenBy = [flying(null), flying({ Lens_Pace: 60 })].map(one => {
+      after(one, 3);
+      enter(one.shooter);
+      one.shooter.boosting = true;
+      return Array.from({ length: 20 }, () => after(one, 0.05)[0]);
+    });
+    seenBy[1].forEach((angle, i) => near(angle, seenBy[0][i], 0.02, `${what}, ${i}`));
+  }
+
+  // in the bay of a ship it is the usual lens, and out of it the script's comes back without a jump
+  const bay = [flying(null), flying(PLACE)];
+  for (const one of bay) {
+    one.shooter.lift = { H: { ship: {}, camera: () => {} }, t: 0 };
+    after(one, 4);
+  }
+  near(bay[1].camera.fov, bay[0].camera.fov, 0.05, 'in the bay');
+  const [, leaving] = bay;
+  leaving.shooter.lift = null;
+  let was = leaving.camera.fov,
+    pace = 0;
+  for (let i = 0; i < 180; i++) {
+    const [now] = after(leaving, 1 / 60);
+    assert.ok(now <= was && was - now < 0.9, `no jump: ${was} to ${now}`);
+    assert.ok(Math.abs(was - now - pace) < 0.25, 'and no sudden start');
+    pace = was - now;
+    was = now;
+  }
+  near(was, 45, 0.1, 'out of it');
 }
 
 // ---- without values, and with them taken away again, every frame is as it was ----

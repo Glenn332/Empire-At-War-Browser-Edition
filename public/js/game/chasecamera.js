@@ -2,6 +2,7 @@
 // leans and slides into a turn, and widens and draws back with speed. Only the picture moves: craft and guns go by the
 // real turn.
 import * as THREE from 'three';
+import { CHASE_VALUES } from './chasevalues.js';
 
 const DEGREE = Math.PI / 180;
 const LEAN = { stiff: 60, damp: 9.5, step: 0.02 }, // on a spring, so it swings a little past
@@ -13,6 +14,7 @@ const HARD_GAIN = 240, // units a second more each second: as hard as it counts
   GAIN_PACE = 5.5,
   GAIN_OVER = 0.12; // seconds at one speed until that counts as even
 const TALL = 1.45; // so much more the height of a craft counts than its length and width: the picture is wider than high
+const BAY_LEFT = 3; // how fast the lens comes back after a bay of a ship, a second
 const DRIFT_FOLLOW = 5 / 9; // it comes round so much slower while the craft drifts, as without a script
 
 const clamp = (value, least, most) => Math.min(most, Math.max(least, value));
@@ -43,6 +45,7 @@ export class ChaseCamera {
     this.lean = this.leanPace = this.slideSide = this.slideUp = 0;
     this.boosted = this.boostPace = this.gain = this.gaining = this.since = 0;
     this.speed = null;
+    this.ownLens = 1; // how much of the lens is that of the script, 0 in a bay
   }
 
   // Turns the view after `target`. A craft that turns steadily is trailed by the same angle whatever the length of the
@@ -108,15 +111,18 @@ export class ChaseCamera {
   }
 
   // How wide it sees, in degrees; usual: what it is when the script says nothing, as { rest, speed, boost }.
-  lensFor({ speed, top, boost, cruise }, seconds, values, usual) {
+  lensFor({ speed, top, boost, cruise, isInBay }, seconds, values, usual) {
     this.feelGain(speed, seconds);
-    return (
+    this.ownLens = isInBay ? 0 : this.ownLens + (1 - this.ownLens) * eased(BAY_LEFT, seconds);
+    const angle =
       (values.Lens ?? usual.rest) +
       (values.Lens_Throttle === undefined ? usual.speed : values.Lens_Throttle * clamp(speed / top, 0, 1)) +
       (values.Lens_Boost === undefined ? usual.boost : values.Lens_Boost * boost) +
       (values.Lens_Cruise ?? 0) * cruise +
-      (values.Lens_Gain ?? 0) * this.gain
-    );
+      (values.Lens_Gain ?? 0) * this.gain;
+    const own = clamp(angle, ...CHASE_VALUES.Lens),
+      without = usual.rest + usual.speed + usual.boost;
+    return own + (without - own) * (1 - this.ownLens);
   }
 
   // How hard the craft gains speed, -1 to 1. (Its speed changes with the steps of the battle, not with every frame.)

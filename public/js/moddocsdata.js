@@ -2105,7 +2105,7 @@ export const OBJECTS = [
         ],
         [
           'Lens_Boost, Lens_Cruise, Lens_Pace',
-          'How many degrees more in a boost and in a full cruise, and how quickly the view gets there, from 0.5 to 60. With `Lens_Boost` a cruise only widens the view by `Lens_Cruise`.'
+          'How many degrees more in a boost and in a full cruise, and how quickly the view gets there, from 0.5 to 60. With `Lens_Boost` a cruise only widens the view by `Lens_Cruise`. All together stay between 15 and 110 degrees. In the bay of a ship the lens is the usual one.'
         ],
         [
           'Distance, Distance_Least',

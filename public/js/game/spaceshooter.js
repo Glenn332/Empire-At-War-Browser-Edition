@@ -5371,7 +5371,9 @@ export class SpaceShooter extends ShooterBattle {
     const S = sizeOf(u);
     const shake = this.cam.shake * this.liking.shake;
     this.cam.shake = Math.max(0, this.cam.shake - dt * 2.2);
-    let fov, lensPace;
+    let fov,
+      lensPace,
+      ofView = 1; // how much of the lens is that of the view from behind the craft
     if (this.kind === 'fighter') {
       _q.copy(this.qShow);
       const T = this.target && !this.target.dead ? this.target : null,
@@ -5397,14 +5399,16 @@ export class SpaceShooter extends ShooterBattle {
       }
       const behind = this.keys.has('Look_Behind');
       if (behind) _q.multiply(_q2.setFromAxisAngle(Z, Math.PI));
-      if (behind !== this.cam.behind) {
+      const turnsRound = behind !== this.cam.behind;
+      if (turnsRound) {
         this.cam.behind = behind;
         this.cam.ready = false;
       }
       const chase = this.controlRules.chase.of(u);
       if (!this.cam.ready) {
         this.cam.q.copy(_q);
-        this.chase.reset(_q);
+        if (turnsRound) this.chase.was.copy(_q);
+        else this.chase.reset(_q);
         this.cam.ready = true;
       } else if (chase?.Follow !== undefined)
         this.chase.follow(this.cam.q, _q, dt, chase, { speed: u.speed, isBoosting: this.boosting, isDrifting: this.drifting });
@@ -5440,7 +5444,7 @@ export class SpaceShooter extends ShooterBattle {
       const top = u.maxSpeed || 1;
       const inCockpit = 68 + this.pull * 12 + clamp(u.speed / top, 0, 1.8) * 3;
       fov = chase
-        ? this.chase.lensFor({ speed: u.speed, top, boost: asked, cruise: this.cruising }, dt, chase, {
+        ? this.chase.lensFor({ speed: u.speed, top, boost: asked, cruise: this.cruising, isInBay: !!this.lift?.H.ship }, dt, chase, {
             rest: 68,
             speed: clamp(u.speed / top, 0, 1.8) * 3,
             boost: this.pull * 12
@@ -5448,8 +5452,10 @@ export class SpaceShooter extends ShooterBattle {
         : inCockpit;
       lensPace = chase?.Lens_Pace;
       const L = this.lift;
-      if (L?.H.ship) L.H.camera(cam, u, L, LAUNCH.lift);
-      else if (L && L.cam0 && L.t < LAUNCH.blend) {
+      if (L?.H.ship) {
+        L.H.camera(cam, u, L, LAUNCH.lift);
+        ofView = 0;
+      } else if (L && L.cam0 && L.t < LAUNCH.blend) {
         const k = L.t / LAUNCH.blend,
           e = k * k * (3 - 2 * k);
         _fq.copy(cam.quaternion);
@@ -5459,8 +5465,13 @@ export class SpaceShooter extends ShooterBattle {
         if (this.cockpit) {
           const inside = this.cockpit.place(cam, dt, S);
           fov += (inCockpit - fov - 4) * inside;
+          ofView -= inside;
         }
-        fov = this.views?.place(cam, dt, S, shake) || fov;
+        const lens = this.views?.place(cam, dt, S, shake);
+        if (lens) {
+          fov = lens;
+          ofView = 0;
+        }
       }
     } else {
       const D = S * 2.2 * this.cam.dist + 60,
@@ -5486,7 +5497,9 @@ export class SpaceShooter extends ShooterBattle {
       cam.lookAt(_v);
       fov = 62;
     }
-    this.cam.fov += (fov - this.cam.fov) * (lensPace ? 1 - Math.exp(-lensPace * dt) : Math.min(1, dt * 4));
+    const usualShare = Math.min(1, dt * 4),
+      share = lensPace ? usualShare + (1 - Math.exp(-lensPace * dt) - usualShare) * ofView : usualShare;
+    this.cam.fov += (fov - this.cam.fov) * share;
     if (Math.abs(cam.fov - this.cam.fov) > 0.01) {
       cam.fov = this.cam.fov;
       cam.updateProjectionMatrix();
