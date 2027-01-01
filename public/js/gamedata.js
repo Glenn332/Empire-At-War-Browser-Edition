@@ -341,10 +341,14 @@ export const db = {
   faction(name) {
     return name ? sealedLookup(factionNames, this.factions, name) : undefined;
   },
+  // the game's own text of this name, if it has one
+  known(id) {
+    return id ? this.text.get(id.trim().toUpperCase()) : undefined;
+  },
+  // that text, or else the name itself made readable: never empty for a name, so nothing after an || is used
   t(id) {
     if (!id) return '';
-    const s = this.text.get(id.trim().toUpperCase());
-    return s ?? id.replace(/^TEXT_/, '').replace(/_/g, ' ');
+    return this.known(id) ?? id.replace(/^TEXT_/, '').replace(/_/g, ' ');
   },
   damageMod(damageType, armorType) {
     const v = this.armorMod.get((damageType + '|' + armorType).toUpperCase());
