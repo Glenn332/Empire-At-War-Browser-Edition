@@ -5,7 +5,7 @@ import { parseXML } from '../public/js/xml.js';
 import { FAR_LIMITS, farStepsFor, readPropFar } from '../public/js/game/groundfar.js';
 import { readGroundFile } from '../public/js/game/groundfiles.js';
 import { GroundShadows } from '../public/js/game/groundshadows.js';
-import { GroundProps, cutOut, kindKey, wholeOf } from '../public/js/game/groundprops.js';
+import { GroundProps, cutOut, kindKey } from '../public/js/game/groundprops.js';
 
 const read = xml => {
   const warnings = [],
@@ -67,7 +67,7 @@ const read = xml => {
       </Ground>
     </Grounds>
   `);
-  assert.equal(warnings.length, 0);
+  assert.match(warnings.join(), /^[^,]*My_Tree_Too_Far.ALO of MY_TREE is never drawn[^,]*, as [^,]*$/);
   const byType = new Map(rules.map(rule => [rule.type, rule]));
   assert.deepEqual(byType.get('MY_TREE'), {
     type: 'MY_TREE',
@@ -250,12 +250,6 @@ const read = xml => {
     [still.defines, still.uniforms.time, leaves.defines.WIND_TREE, !!leaves.uniforms.time],
     [{ ALPHA: 1 }, undefined, 1, true],
     'they stand still, those near by sway on'
-  );
-  // (the leaves near by throw theirs without holes, so the shade under a tree stays the same as its model changes)
-  assert.deepEqual(
-    [wholeOf.get(still).defines.ALPHA, wholeOf.get(still).userData.depthOk, still.defines.ALPHA],
-    [undefined, true, 1],
-    'their shadow has no holes'
   );
   leaves.uniforms.alphaRef.value = -1;
   assert.equal(cutOut(leaves), null, 'not what has no holes');

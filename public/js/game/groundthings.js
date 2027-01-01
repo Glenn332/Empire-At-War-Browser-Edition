@@ -377,12 +377,12 @@ export class GroundThings {
 
   // No more than a page can draw: of what the map does not have itself, an even share.
   thinned(places) {
-    // (round a made map, or where a mod says itself how thick and far it is sown, all of that counts: the far trees alone would
-    // leave no room for those near its edge)
+    // (with a <Country> round a made map, or one that says how thick and far it is sown, all of that counts: the far trees alone
+    // would leave no room for those near its edge)
     const { mostThings, isMade, country } = this.ground.numbers,
       countsAll =
-        isMade ||
-        [country?.from, country?.until, country?.restUntil, ...(country?.regions || []).map(region => region.every)].some(Number.isFinite),
+        !!country &&
+        (isMade || [country.from, country.until, country.restUntil, ...country.regions.map(region => region.every)].some(Number.isFinite)),
       isAdded = place => !place.isOwn && (countsAll || !place.isFar) && !place.isFixed,
       added = places.filter(isAdded).length,
       room = Math.max(0, mostThings - (places.length - added));

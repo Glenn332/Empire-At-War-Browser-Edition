@@ -441,10 +441,9 @@ battle.onEvent = (kind, data) => {
   controlObject({ world: battle, absent: () => () => undefined }).Rearm({ __entity: next }, -99);
   seated.push([person, next]);
 };
-// (the guest's is shot down, the page of the starter gives up its craft)
 const old = new Map([starter, guest].map(({ peer, squad }) => [peer, alive(squad).id]));
 battle.kill(alive(guest.squad));
-tell({ k: 'ss-do', a: 'end', u: old.get(0) });
+battle.kill(alive(starter.squad));
 await until(() => seated.length === 2 && seated.every(([person, craft]) => pilots.get(person).seat === craft.id), 'both are told');
 await until(() => seated.every(([person, craft]) => alive(craft)?.pilot?.peer === person || !alive(craft)), 'and sit in it');
 for (const [person, { id }] of seated) {
@@ -460,10 +459,10 @@ for (const [person, squad] of seated) {
   unit.invulnerable = true;
   await until(() => unit.pilot?.peer === person, 'they fly it');
   unit.invulnerable = undefined;
-  for (const order of [{ a: 'end' }, { a: 'end' }, { a: 'hurt', d: 1e6 }]) tell({ k: 'ss-do', u: old.get(person), ...order }, person);
+  for (let i = 0; i < 2; i++) tell({ k: 'ss-do', u: old.get(person), a: 'hurt', d: 1e6 }, person);
   assert(!unit.dead && unit.health === health && unit.shield === shield, `${person ? 'the guest' : 'the starter'} keeps the new craft`);
-  tell({ k: 'ss-do', u: unit.id, a: 'end' }, person);
-  assert(unit.dead, 'and what they say of this one counts');
+  tell({ k: 'ss-do', u: unit.id, a: 'hurt', d: 1 }, person);
+  assert(unit.health + unit.shield < health + shield, 'and what they say of this one counts');
 }
 battle.onEvent = onEvent;
 const { squad } = guest;

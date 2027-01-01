@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { depthMaterial, lighting } from '../model.js';
 import { blotMaterial } from './groundmaterials.js';
-import { awayFrom, wholeOf } from './groundprops.js';
+import { awayFrom } from './groundprops.js';
 import { Joined } from './groundjoined.js';
 
 // how far to each side the shadow map reaches, by its size in dots; its middle lies this share of that ahead of the eye
@@ -126,7 +126,7 @@ export class GroundShadows {
     for (const mesh of now) {
       const { material } = mesh;
       if (this.casters.has(mesh) || (material.transparent && material.depthWrite === false)) continue;
-      const mat = depthMaterial(wholeOf.get(material) || material) || this.plain,
+      const mat = depthMaterial(material) || this.plain,
         twin = new THREE.InstancedMesh(mesh.geometry, mat, mesh.count);
       twin.instanceMatrix = mesh.instanceMatrix;
       twin.matrixAutoUpdate = twin.frustumCulled = twin.visible = false;

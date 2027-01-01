@@ -668,9 +668,11 @@ export class LandBeyond {
                   : 0.35,
           regionKinds = (spec && specKinds.get(spec)) || defaultKinds;
         let kind = null;
-        if (regionKinds.trees.length && what < treesRate * thick) kind = regionKinds.trees;
-        else if (past < reach && regionKinds.rocks.length && what > 1 - rocksRate * thick) kind = regionKinds.rocks;
-        else if (past < reach && regionKinds.plants.length && what > 0.45 && what < 0.45 + plantsRate * thick) kind = regionKinds.plants;
+        // (a region that names its things may have none of a kind: then another has its place)
+        const has = list => !spec || list.length > 0;
+        if (has(regionKinds.trees) && what < treesRate * thick) kind = regionKinds.trees;
+        else if (past < reach && has(regionKinds.rocks) && what > 1 - rocksRate * thick) kind = regionKinds.rocks;
+        else if (past < reach && has(regionKinds.plants) && what > 0.45 && what < 0.45 + plantsRate * thick) kind = regionKinds.plants;
         if (kind?.length) put(pick(kind, draw(6)), x, y, 360 * draw(4), 0.85 + 0.35 * draw(5));
       }
   }

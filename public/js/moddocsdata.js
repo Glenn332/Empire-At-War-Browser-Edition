@@ -144,7 +144,7 @@ export const TAGS = [
       ['<Space_Sky Stars Depth Keep>', 'With `<Direct_Control>` in space: how the sky is drawn, where `<Skies>` says which sky it is. The nebula gets finer threads and dust in its own place and colours, and the stars are drawn as points of many strengths. `Stars` is how many there are and `Depth` how strong the threads and the dust are, each from 0 to 3 and 1 when left out; with 0 the stars or the nebula of the map stay. `Keep="Bespin, My_Sky"` names words in the names of sky models that are left alone: with a sky model of the map whose `Space_Model_Name` has one of them in it, in capitals or not, the whole sky stays as the map has it. The sun stands where the light comes from. The large planets of a map are another row: `Planet` of `<Map_Objects>`.'],
       ['<Space_Fields>', 'With `<Direct_Control>` in space: how nebulae, ion storms and asteroid fields work and look. See Space_Fields.'],
       ['<Type_Copies>', 'With `<Direct_Control>` in space: the file with the types it copies for its battles, from `Data/XML/Type_Copies` and without `.xml`. See Type_Copies.'],
-      ['<Briefings>', 'With `<Direct_Control>` in space: what the loading screen says. Each `<Title When="...">` and `<Briefing When="...">` holds a text. The first title and one of the texts that fit are shown. `When="Target=1 Team=2 | Target=2"` names values of settings and the player\'s team, 1 for the first; `|` separates lists of which one has to fit. `<Side Factions="EMPIRE" Word="Imperial" />` gives the word for a side, with a `Marker` only in the game that has that type. In a text `{own}` and `{enemy}` are those words, and with several kinds of enemies `{enemy}` is just "enemy". `{an enemy}` has its article, `{near}` is "near Kuat" or "in deep space", `{on}` is "on Kuat" or "on the planet below" and `{place}` the planet or the map. `{Own}` starts a sentence.'],
+      ['<Briefings>', 'With `<Direct_Control>` in space: what the loading screen says. Each `<Title When="...">` and `<Briefing When="...">` holds a text. The first title and one of the texts that fit are shown. `When="Target=1 Team=2 | Target=2"` names values of settings and the player\'s team, 1 or 2; `|` separates lists of which one has to fit. `<Side Factions="EMPIRE" Word="Imperial" />` gives the word for a side, with a `Marker` only in the game that has that type. In a text `{own}` and `{enemy}` are those words, `{an enemy}` has its article, `{near}` is "near Kuat" or "in deep space", `{on}` is "on Kuat" or "on the planet below" and `{place}` the planet or the map. `{Own}` starts a sentence.'],
       ['<Cockpits>', 'With `<Direct_Control>` in space: the file with the cockpits players can fly from, from `Data/XML/Cockpits` and without `.xml`. See Cockpits.'],
       ['<Flight_HUD>', 'With `<Direct_Control>` in space: the script that draws your own HUD while a player flies a craft, from `Data/Scripts` and without `.lua`: `Flight_HUD/My_HUD`. See A HUD of your own.'],
       ['<Ground_HUD>', 'With `<Direct_Control>` on land: the script that draws your own HUD while a player fights on foot or in a vehicle, from `Data/Scripts` and without `.lua`: `Ground_HUD/My_HUD`. See A HUD of your own on land.'],
@@ -390,7 +390,7 @@ export const TAGS = [
       ['<Ground Ways="My_Ways">', 'The file with the ways of this map, without `.xml`.'],
       [
         '<Way Name>',
-        'One way. `Name` is for you. Pilots fly along it in both directions, to get away from someone behind them or after an enemy who is in it. Where the end of a way lies in another, they can fly on into that one, and slow down for the corner between the two.'
+        'One way. `Name` is for you. Pilots fly along it in both directions, to get away from someone behind them or after an enemy who is in it. Where the end of a way lies in another, they can fly on into that one.'
       ],
       [
         '<Point>-1200, 300, 90</Point>',
@@ -573,9 +573,9 @@ export const TAGS = [
       ['Foam="1"', 'In `<Waves>`: how white the crests are, from 0 to 2. 0 when left out.'],
       [
         'Calm_Depth="4"',
-        'In `<Waves>`: where the water is no deeper than this it stays flat, such as in a pond beside a sea or along a beach. A lake as deep as the sea has waves too.'
+        'In `<Waves>`: where the water is no deeper than this it stays flat, such as in a pond beside a sea or along a beach. A lake as deep as the sea has waves too. 4 when left out.'
       ],
-      ['Full_Depth="40"', 'In `<Waves>`: from this depth on waves are as high as they get.'],
+      ['Full_Depth="40"', 'In `<Waves>`: from this depth on waves are as high as they get. 40 when left out.'],
       [
         'Wind="0.5"',
         'In `<Waves>`: how much higher they are in a `<Weather>` with a `Wind` of 1, as a share of their height, from 0 to 4. Gusts do not change them. 0 when left out.'
@@ -636,7 +636,8 @@ export const TAGS = [
       ['<Low_Flight Over Event Volume>', 'The sound a player hears when flying low and fast over `Dust`, `Snow` or `Water`: an event of `SFXEvents` that loops, and how loud it is at the most. `Dust` also counts for ground without a row.'],
       ['<Air Haze="1" Streaks="1">', 'Haze that hangs in the air and streams past a pilot, and thin streaks at high speed and in a boost. The numbers are how thick each is, from 0 to 4. Without the row there is neither. Haze that lies over the land in layers goes in it too, see `<Layer>` below: a row with layers has only those, unless it gives these numbers. So does one with `<Mist>`.'],
       ['<Land_Sky Clouds="1" Glow="1">', 'The sky of the map for eyes low over the land: its clouds get finer shapes and are lit from the side of the sun, and the sun stands where the light comes from. Their colours, how many there are and how fast they drift are those of the map. `Clouds` is how thick they are and `Glow` how strong the sun is, from 0 to 2. A sky that is one painted picture stays as it is, and weather with a `Sky` covers it. The clouds that craft fly through are `<Clouds>`.'],
-      ['<Low_Dust>', 'Finer dust and spray under craft that fly low, in place of the plain kind: water that flies up and falls as drops with thin mist, earth over grass, thrown up behind the engines and as wide as the engines of the craft blow, thin where it would hide your own craft, and a few bits that go past the cockpit. An example is `<Low_Dust />`.'],
+      ['<Low_Dust>', 'Finer dust and spray under craft that fly low, in place of the plain kind: water in sheets of drops with thin mist, earth over grass, thrown up behind the engines, thin where it would hide your own craft, and a few bits that go past the cockpit. An example is `<Low_Dust />`.'],
+      ['<Low_Dust Engines="Yes" />', 'The same by what the engines of a craft are: dust rises where each of them blows, more and higher for strong ones, with grains of the ground in it, bright by day and dark by night. Over water each craft leaves a wake as wide as its engines, with spray that is flung up and falls as drops. Water with `<Waves>` has this wake also without `Engines`.'],
       ['<Depths From="0" To="-600">', 'Another haze and shade further down, for a city with deep streets: warm above the roofs and cold below. Above the height `From` everything is as it was, and below `To` only the new colours are left. Leave out one of them to change only the other. Where the low ground is open to the horizon, take colours near those of the sky, or its edge stands out. An example is `<Depths From="0" To="-600" Haze="0.05 0.14 0.16" Shade="0.1 0.22 0.25" />`.'],
       ['Haze="0.05 0.14 0.16"', 'In `<Depths>`: the colour of the haze down there, as red, green and blue.'],
       [
@@ -672,7 +673,7 @@ export const TAGS = [
       ['Pictures="rock cliff"', 'In `<Cliffs>`: words in the names of the pictures that are rock. Without it `rock`, `cliff`, `stone`, `mount`, `crater`, `lava` and `volc` count, and some short forms of them in the maps of the game.'],
       ['<Foot_Shade Strength="1">', 'The ground is darker at the foot of trees, rocks and buildings, so that they stand on the land and not above it. `Strength` is from 0 to 2. A ground that is not drawn (`Drawn="No"` on a `Made` map) cannot show it.'],
       ['<Shore Wet="1" Foam="1">', 'The ground is dark and wet along the water, and thin lines of foam run in over the shallows. `Wet` and `Foam` are how much of each, from 0 to 2. Lava, ice and water that your mod draws with a shader of its own have no foam, and only plain water makes the ground wet.'],
-      ['<Craft_Light Shade="0.5" Least="0.3">', 'Craft are lit by the place they fly at: darker under a roof, between walls and in a wood. `Shade` is how much of that they take, from 0, lit as in the open everywhere, to 1, as dark as the ground there. `Least` is the share of the light of the sky that is always left with a `Shade` of 1. Without the row it is `0.5` and `0.3`. Under the clouds of one of your `<Weathers>` craft lose as much light as the ground does, unless `Shade` is 0.'],
+      ['<Craft_Light Shade="0.5" Least="0.3">', 'Craft are lit by the place they fly at: darker under a roof, between walls and in a wood. `Shade` is how much of that they take, from 0, lit as in the open everywhere, to 1, as dark as the ground there. `Least` is the share of the light of the sky that is always left with a `Shade` of 1. They are `0.5` and `0.3` when left out. Without the row craft are lit as in the open everywhere. With it they also lose, under the clouds of one of your `<Weathers>`, as much light as the ground does, unless `Shade` is 0.'],
       ['<Water_Weather Rain="1" Snow="1" Dust="1">', 'The weather changes plain water: rain makes rings on it, roughens it and dulls what it mirrors, snow makes it still and grey, and in a sandstorm or falling ash dust lies on it. The numbers are how strong each is, from 0 to 2. It comes and goes with the weather, that of the map or one of your `<Weathers>`, and a `Wind` makes the water rougher. `<Water_Weather />` is enough. It only changes what is drawn. Without the row water looks the same in all weather.'],
       ['<Shield Unit Color>', 'The shield over a place on the ground. `Unit` is the building whose shield it looks like, without it one of the same faction. `Color` is three numbers from 0 to 1 that are mixed into its own.']
     ]
@@ -736,7 +737,10 @@ export const TAGS = [
         'Bright="1"',
         'How bright it is on the ground and on plants, from 0 to 10. 1 when left out, about as light as a clear day close to it. Give a lamp on a deck or a bridge 0, or it lights the ground under it.'
       ],
-      ['Air="0.5"', 'How bright the glow in the air about it is, from 0 to 10. 0.5 when left out, and with 0 there is none. It is gone from 3,200 units away.'],
+      [
+        'Air="0.5"',
+        'How bright the glow in the air about it is, from 0 to 10. 0.5 when left out, and with 0 there is none. It is gone from 3,200 units away.'
+      ],
       [
         'Group="Plants"',
         'Its group in `<Lamps Names="Plants">`. `Lamps="Plants:0.1"` in the `<Light>` of a time of day then makes it weaker by day. Without a group it is always as bright as it was made.'
@@ -752,10 +756,7 @@ export const TAGS = [
         'Kind="Heaps"',
         '`Heaps` are single clouds with a flat foot and a round top, for fair weather. `Ceiling` is a low, torn cover for rain and snow. `Banks` lie on the ground and stand round the battle like a wall, for a sandstorm. `Heaps` when left out.'
       ],
-      [
-        'Cover="0.4"',
-        'How much of the sky they cover, from 0 to 1. With 0 there are none, such as in a `<Weather>` for a clear day on a map with clouds. Thin ones far above only stay then if the row has a `High` of its own.'
-      ],
+      ['Cover="0.4"', 'How much of the sky they cover, from 0 to 1.'],
       [
         'Foot="260, 1260"',
         'How far above the highest ground the lowest and the highest cloud begin. The room below is free of them. One number gives all of them the same height. For `Banks` it counts from the lowest ground.'
@@ -1819,7 +1820,7 @@ export const OBJECTS = [
       ['Text(id, text, x, y, options)', 'A text on the screen. `x` and `y` run from 0 (left, top) to 1 (right, bottom).'],
       ['Bar(id, fraction, x, y, options)', 'A bar, filled from 0 to 1.'],
       ['Unit_Bar(id, ship, text, filled, parts, options)', 'A bar of so many `parts` under a ship of a battle in space, with a text below it. `filled` of them have the colour. Only players who see the ship see it.'],
-      ['Set_Value(name, value, options)', 'Gives a text or number to a HUD of your own, which reads it with `View.Get_Value(name)`. The option `Player` gives it to one player only. `nil` takes it away. A text can have up to 4,000 letters for players who joined: they get only the beginning of a longer one, and the console says so. Give longer data in parts, each with a name of its own.'],
+      ['Set_Value(name, value, options)', 'Gives a text or number to a HUD of your own, which reads it with `View.Get_Value(name)`. The option `Player` gives it to one player only. `nil` takes it away.'],
       ['Marker(id, text, position, options)', 'A text that stays at a place on the battlefield. `position` can also be a unit, and the text goes along with it. On the galaxy map it can be a planet.'],
       ['Remove(id)', 'Takes one element away.'],
       ['Clear()', 'Takes everything away.']

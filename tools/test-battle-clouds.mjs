@@ -37,24 +37,6 @@ assert.deepEqual(
 );
 assert.ok(readClouds({ attrs: { Foot: '3000' } }).top > 3000, 'they end above where they begin');
 
-// ---- a row for none ----
-{
-  const map = readClouds({ attrs: {} }),
-    none = readClouds({ attrs: { Cover: '0' } }),
-    thin = readClouds({ attrs: { Cover: '0', High: '0.5' } });
-  assert.equal(cloudsUnder({ clouds: none }, map), null, 'a clear day over a map with clouds');
-  assert.equal(cloudsUnder(null, none), null);
-  assert.equal(cloudsUnder(null, map), map);
-  assert.equal(cloudsUnder({ clouds: thin }, map), thin, 'only the thin ones');
-  const empty = cloudMap({ side: 64, cover: 0 }),
-    over = cloudsOver(thin, { highest: 0, lowest: 0, halfX: 3000, halfY: 3000 }, { seed: 7 });
-  assert.ok(
-    empty.every((value, at) => at % 4 !== 0 || value === 0),
-    'and nothing below them'
-  );
-  for (let x = -6000; x < 6000; x += 400) for (let z = 300; z < 2500; z += 200) assert.equal(thicknessAt(over, 0, x, x / 2, z), 0);
-}
-
 // ---- rows that make no sense ----
 const ATTRIBUTES = [
     'Cover',

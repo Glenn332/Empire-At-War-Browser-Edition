@@ -1252,7 +1252,6 @@ class Game {
   }
 
   loadClips(names) {
-    if (!this.artClips) return Promise.resolve();
     const wanted = [];
     for (const m of names)
       for (const kind of ['IDLE', 'DIE', 'DEPLOY', 'UNDEPLOY', 'BUILD']) {
@@ -1263,15 +1262,12 @@ class Game {
   }
 
   async loadSuperweaponClips(types) {
-    if (!types.length || this.ended) return;
-    const clips = (this.superweaponClips ??= new Set(
-      (await findFiles('MODELS\\\\[^\\\\]*_ATTACK_\\d\\d\\.ALA$')).map(n => n.split('\\').pop())
-    ));
-    if (this.ended) return;
+    if (!types.length) return;
+    this.superweaponClips ??= new Set((await findFiles('MODELS\\\\[^\\\\]*_ATTACK_\\d\\d\\.ALA$')).map(n => n.split('\\').pop()));
     await Promise.all(
       types
         .flatMap(superweaponClipNames)
-        .filter(n => clips.has(n))
+        .filter(n => this.superweaponClips.has(n))
         .map(loadALA)
     );
   }
@@ -1303,18 +1299,15 @@ class Game {
     const breath = () => new Promise(r => requestAnimationFrame(() => r()));
     if (gentle)
       for (const n of fresh) {
-        if (this.ended) return;
         await preloadModels([n]);
         await breath();
       }
     else await preloadModels(fresh);
-    if (this.ended) return;
     await this.loadClips(fresh);
     await this.loadSuperweaponClips(tactical);
-    if (this.ended) return;
     if (tactical.length)
       await Promise.all(fresh.filter(n => !getModelData(n)).map(n => Promise.resolve(loadParticles(n)).catch(() => null)));
-    if (!gpu || this.ended) return;
+    if (!gpu) return;
     const park = new THREE.Group();
     for (const n of fresh) {
       const data = getModelData(n);
@@ -1323,23 +1316,18 @@ class Game {
         park.add(buildModel(data, { teamColor: this.warmColor() }).root);
       } catch {}
       if (gentle) await breath();
-      // (a battle that was left meanwhile holds nothing any more)
-      if (this.ended) return;
     }
     park.traverse(o => {
       o.visible = true;
     });
-    const pictures = await texturesReady();
-    if (this.ended) return;
     this.artOnCard ||= new WeakSet();
-    for (const t of pictures) {
+    for (const t of await texturesReady()) {
       if (this.artOnCard.has(t) || !(t.image || t.mipmaps?.length)) continue;
       this.artOnCard.add(t);
       try {
         gl.initTexture(t);
       } catch {}
       if (gentle) await breath();
-      if (this.ended) return;
     }
     if (gentle && gl.compileAsync) await gl.compileAsync(park, R.camera, R.scene).catch(() => {});
     else {

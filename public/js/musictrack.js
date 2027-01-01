@@ -42,17 +42,15 @@ export class MusicTrack {
   // Nothing to do: whoever holds the music suspends the context, which stops the track and its fades in place.
   pause() {}
 
-  load(bytes, context, output) {
+  load(bytes, context) {
     this.bytes = bytes;
-    if (context) this.attach(context, output);
+    if (context) this.attach(context);
   }
 
   // Starts the track on this context once it is decoded, unless the music is held; called again when that ends.
-  // `output`: where its sound goes, the speakers unless told otherwise.
-  attach(context, output = context.destination) {
+  attach(context) {
     if (this.released) return;
     this.context = context;
-    this.output = output;
     if (this.buffer) return this.play();
     if (!this.bytes) return;
     const bytes = this.bytes;
@@ -76,7 +74,7 @@ export class MusicTrack {
     this.fadeGain = context.createGain();
     this.levelGain = context.createGain();
     this.fadeGain.connect(this.levelGain);
-    this.levelGain.connect(this.output);
+    this.levelGain.connect(context.destination);
     this.volume = this.currentLevel();
     this.fadeGain.gain.setValueAtTime(this.fadeIn > 0 ? 0 : 1, now);
     if (this.fadeIn > 0) this.fadeGain.gain.linearRampToValueAtTime(1, now + this.fadeIn);

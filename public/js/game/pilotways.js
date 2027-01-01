@@ -2,7 +2,7 @@
 // after an enemy who is in one. They line up with it before they go in, slow down for its bends, and climb out of it at its
 // end, or anywhere when nothing is over it. How often they think of it is Ways of their level (pilotlevels.js).
 import { clamp } from './groundshape.js';
-import { BEND, STEP, radiusOf } from './groundways.js';
+import { STEP } from './groundways.js';
 import { canFight, distance } from './pilotsenses.js';
 import { simRandom } from './simrandom.js';
 
@@ -17,7 +17,7 @@ const LONGEST = 9; // seconds to line up in
 const FOLLOW_WITHIN = 1500;
 const HIDE_FROM = 1400;
 const AHEAD = { seconds: 0.42, least: 60 }; // the place it steers for
-const BRAKES = 0.8; // seconds ahead that it looks for bends, or longer where its engines take longer to slow it down
+const BRAKES = 0.8; // seconds ahead that it looks for bends
 const GRIP = 0.75; // the share of its turning it plans a bend with
 const LEAST_SPEED = 0.45; // of its top speed
 const DANGER = 0.15; // seconds between two looks at whether the way is as free as it should be
@@ -219,10 +219,10 @@ export class PilotWays {
     else this.goAlong(craft, ride);
     this.takeJoin(pilot, ride);
     if (this.isDone(pilot, ride)) return this.goOut(pilot, ride, order);
-    const { way } = ride,
+    const { way, at, turn } = ride,
       ahead = Math.max(AHEAD.least, craft.speed * AHEAD.seconds),
       before = ride.isInside ? null : this.placeBefore(craft, ride, ahead),
-      place = before && before.left > ahead ? before : this.placeAhead(pilot, ride, ahead);
+      place = before && before.left > ahead ? before : this.placeAhead(way, at, turn, craft, ahead);
     if (now >= ride.lookAt) {
       ride.lookAt = now + DANGER;
       if (ride.isInside ? this.flight.isHidden(craft, place) : !this.isFree(craft, place, this.roomIn(pilot, way) * NARROWER)) {
@@ -234,7 +234,7 @@ export class PilotWays {
     }
     this.steerFor(order, place);
     order.k = Math.max(order.k, level.Turn);
-    order.v = Math.min(order.v, this.speedFor(pilot, ride, order.k));
+    order.v = Math.min(order.v, this.speedFor(craft, ride, order.k));
     order.low = level.Ground_Room;
     // (one with Foresight sees for itself what is on its way down to it)
     order.isOnWay = ride.isInside || !level.Foresight;
@@ -246,20 +246,14 @@ export class PilotWays {
     if (on >= 0) ride.at = on;
   }
 
-  // The place of the line so far ahead of a craft, also in the way it goes on into. Past the end the line goes straight on.
-  placeAhead(pilot, ride, ahead) {
-    const { craft } = pilot;
-    let { way, at, turn } = ride;
-    while (distance(craft, way.places[at]) < ahead) {
-      const next = way === ride.way && this.joinAt(pilot, ride, at, 0);
-      if (next) ({ way, at, turn } = next);
-      if (at === (turn > 0 ? way.last : 0)) break;
-      at += turn;
-    }
-    const place = way.places[at],
+  // The place of the line so far ahead of a craft. Past the end the line goes straight on.
+  placeAhead({ places, last }, at, turn, craft, ahead) {
+    let index = at;
+    while (index !== (turn > 0 ? last : 0) && distance(craft, places[index]) < ahead) index += turn;
+    const place = places[index],
       far = distance(craft, place);
     if (far >= ahead) return place;
-    const before = way.places[clamp(at - turn, 0, way.last)],
+    const before = places[clamp(index - turn, 0, last)],
       share = (ahead - far) / Math.max(1, distance(before, place));
     return {
       x: place.x + (place.x - before.x) * share,
@@ -268,47 +262,33 @@ export class PilotWays {
     };
   }
 
-  // As fast as the tightest bend ahead lets it turn, and the corner into the way it goes on into.
-  speedFor(pilot, ride, k) {
-    const { craft } = pilot,
-      top = craft.maxSpeed,
-      braking = (top * (1 - LEAST_SPEED)) / (this.world.flight(craft).thrust || craft.accel || Infinity),
-      many = Math.ceil((top * Math.max(BRAKES, braking)) / STEP);
-    let { way, at, turn } = ride,
-      radius = Infinity;
-    for (let step = 0; step <= many && at >= 0 && at <= way.last; step++, at += turn) {
-      radius = Math.min(radius, way.places[at].radius);
-      const next = way === ride.way && this.joinAt(pilot, ride, at, 0);
-      if (!next) continue;
-      const before = way.places[clamp(at - BEND * turn, 0, way.last)],
-        after = next.way.places[clamp(next.at + BEND * next.turn, 0, next.way.last)];
-      radius = Math.min(radius, radiusOf(before, way.places[at], after));
-      ({ way, at, turn } = next);
-    }
+  // As fast as the tightest bend ahead lets it turn.
+  speedFor(craft, { way, at, turn }, k) {
+    const top = craft.maxSpeed,
+      many = Math.ceil((top * BRAKES) / STEP);
+    let radius = Infinity;
+    for (let step = 0, index = at; step <= many && index >= 0 && index <= way.last; step++, index += turn)
+      radius = Math.min(radius, way.places[index].radius);
     return Math.max(top * LEAST_SPEED, radius * craft.turnRate * k * GRIP);
   }
 
   // Goes on from the end of a way into one that meets it, and turns off after an enemy who did.
   takeJoin(pilot, ride) {
-    const next = this.joinAt(pilot, ride, ride.at, 1);
-    if (!next) return;
-    ride.passed = next.way.joins.find(other => other.way === ride.way && other.at === next.at) || null;
-    Object.assign(ride, next);
-  }
-
-  // The way it takes at a place of its own, or up to `near` places from there: { way, at, turn }, or null.
-  joinAt({ craft, target }, { way, turn, passed }, at, near) {
-    const isAtEnd = at === (turn > 0 ? way.last : 0);
+    const { way, at, turn } = ride,
+      isAtEnd = at === (turn > 0 ? way.last : 0),
+      isAfter = other => canFight(pilot.craft, pilot.target) && this.wayOf(pilot.target)?.way === other;
     for (const join of way.joins) {
-      if (join === passed || Math.abs(join.at - at) > near) continue;
-      if (!isAtEnd && !(canFight(craft, target) && this.wayOf(target)?.way === join.way)) continue;
+      if (join === ride.passed || Math.abs(join.at - at) > 1 || (!isAtEnd && !isAfter(join.way))) continue;
       const heading = way.headingAt(at, turn),
         [forward, back] = [1, -1].map(other => Math.abs(wrap(join.way.headingAt(join.to, other) - heading))),
         next = forward <= back ? 1 : -1;
       if (Math.min(forward, back) > FORK || join.to === (next > 0 ? join.way.last : 0)) continue;
-      return { way: join.way, at: join.to, turn: next };
+      ride.passed = join.way.joins.find(other => other.way === way && other.at === join.to) || null;
+      ride.way = join.way;
+      ride.at = join.to;
+      ride.turn = next;
+      return;
     }
-    return null;
   }
 
   isDone(pilot, ride) {

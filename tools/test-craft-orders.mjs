@@ -386,8 +386,8 @@ assert.equal(shown.x, 70, 'another craft than its own');
 
 // ---- the page names the craft it speaks of ----
 const asked = [],
-  field2 = { kill: () => assert.fail('the page ends nothing by itself') },
-  flying = { world: field2, me: shown, oobKill: true, target: null };
+  field2 = {},
+  flying = { world: field2, me: shown, target: null };
 const speaker = Object.assign(Object.create(SpaceNet.prototype), {
   own: 9,
   ownUnit: shown,
@@ -395,12 +395,8 @@ const speaker = Object.assign(Object.create(SpaceNet.prototype), {
   session: { send: (host, message) => asked.push(message) }
 });
 speaker.attachFlight(flying);
-field2.kill(shown);
 field2.damage(shown, 5);
-assert.deepEqual(asked, [
-  { k: 'ss-do', a: 'end', u: 1 },
-  { k: 'ss-do', a: 'hurt', u: 1, d: 5 }
-]);
+assert.deepEqual(asked, [{ k: 'ss-do', a: 'hurt', u: 1, d: 5 }]);
 
 // ---- rows that make no sense ----
 for (const rows of [undefined, 'x', [1], [[1]], [['1', { H: 1 }]], [[1, null]]]) page.takeNet({ O: rows });

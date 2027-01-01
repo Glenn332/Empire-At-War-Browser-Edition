@@ -2385,7 +2385,7 @@ export class Renderer {
       const frame = Math.floor(world.time * 30 + 1e-6);
       _frustum.setFromProjectionMatrix(_pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
       const craftShade =
-        this.groundView && this.flightEffects && this.groundView.look?.craftLight?.shade !== 0
+        this.groundView && this.flightEffects && this.groundView.look?.craftLight?.shade > 0
           ? (this.craftShade ||= new CraftShade())
           : null;
       craftShade?.begin(world, dt || 0, cam.position, this.groundView);

@@ -24,6 +24,7 @@ import { GroundAir } from './groundair.js';
 import { GroundCamera } from './groundcamera.js';
 import { GroundClouds } from './groundclouds.js';
 import { GroundDust } from './grounddust.js';
+import { EngineWash } from './enginewash.js';
 import { LowDust } from './lowdust.js';
 import { GroundFalls } from './groundfalls.js';
 import { GroundFight } from './groundfight.js';
@@ -154,7 +155,9 @@ export class GroundView {
     if (ground.clouds) this.clouds = new GroundClouds(renderer, ground.clouds);
     await Promise.all([props.load(), this.clouds?.load()]);
     if (this.isGone) return this.letGo();
-    this.dust = new (this.look.lowDust ? LowDust : GroundDust)(ground, colors, daylight(), renderer.camera);
+    const { lowDust, engineWash } = this.look,
+      Dust = !lowDust ? GroundDust : engineWash || ground.waves ? EngineWash : LowDust;
+    this.dust = new Dust(ground, colors, daylight(), renderer.camera);
     if (ground.numbers.craftFall) this.falls = new GroundFalls(ground, { sprites: renderer.sprites, dust: this.dust });
     if (this.look.air)
       this.air = new GroundAir(

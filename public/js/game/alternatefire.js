@@ -42,8 +42,11 @@ export class AlternateFire {
       { control } = shooter;
     this.wait = Math.max(0, this.wait - dt);
     if (!kind) {
-      this.isCharging = false;
-      this.charge = 0;
+      // (one that was switched off while it charged does not fire later)
+      if (!shooter.allows('Strong_Shot')) {
+        this.isCharging = false;
+        this.charge = 0;
+      }
       return;
     }
     if (held && !this.isCharging && this.wait <= 0 && shooter.gunsReady) this.isCharging = true;

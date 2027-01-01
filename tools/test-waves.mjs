@@ -2,13 +2,14 @@
 // picture, for craft and for shots, the same on a page that hears of a change later, calm in the shallows.
 import assert from 'node:assert/strict';
 import { Matrix4, Scene, Texture, Vector2, Vector3, Vector4 } from 'three';
+import { EngineWake, washBy } from '../public/js/game/enginewake.js';
 import { BuildingSite } from '../public/js/game/groundbuildings.js';
 import { FlightGround } from '../public/js/game/flightground.js';
 import { readGroundFile } from '../public/js/game/groundfiles.js';
 import { groundInFront } from '../public/js/game/groundhits.js';
 import { waterMaterials, wavingMaterials } from '../public/js/game/groundmaterials.js';
 import { groundObject } from '../public/js/game/groundscript.js';
-import { WaterWake, washBy } from '../public/js/game/waterwake.js';
+import { Waves } from '../public/js/game/waves.js';
 import { families } from '../public/js/gpu/programs.js';
 
 const near = (value, wanted, room, what) => assert(Math.abs(value - wanted) <= room, `${what}: ${value} is about ${wanted}`);
@@ -50,8 +51,11 @@ function seaOf(numbers, mode = 1) {
   );
   return ground;
 }
+// (grounds take a while to make, so each is used for more than one thing)
 const plain = seaOf({}),
   sea = seaOf({ waves: row }),
+  lava = seaOf({ waves: row }, 2),
+  bare = (weather = null) => ({ grid: null, numbers: sea.numbers, water: 0, weather }),
   out = { x: 2500, y: 300 };
 assert.equal(plain.waves, null);
 assert.equal(sea.water, plain.water, 'the same level');
@@ -85,7 +89,7 @@ near(sea.surfaceAt(shore, 0), sea.water, 1, 'calm in the shallows');
 sea.follow(3);
 // how far the mirror has to reach goes by the steepest the water can be: never less, and hardly more, than one wave has
 for (const power of [1, 1.9, 4]) {
-  const { waves } = seaOf({ waves: { ...row, wind: 0, waves: [{ height: 10, length: 800, direction: 0, speed: 0, power }] } });
+  const waves = new Waves(bare(), { ...row, wind: 0, waves: [{ height: 10, length: 800, direction: 0, speed: 0, power }] });
   let most = 0;
   for (let x = 0; x < 800; x++) most = Math.max(most, Math.abs(waves.riseAt(x + 1, 0, 1000) - waves.riseAt(x, 0, 1000)));
   assert(waves.steepest >= most && waves.steepest < most * 1.01, `${waves.steepest} for ${most}`);
@@ -126,12 +130,11 @@ const seen = seaOf({ waves: { ...row, isSolid: false } });
 seen.follow(3);
 assert.equal(seen.surfaceAt(crest.x, crest.y), seen.water, 'without Solid nothing meets them');
 near(seen.waves.drawnAt(crest.x, crest.y), top, 1e-6, 'but spray lies on them');
-assert.equal(seaOf({ waves: row }, 2).waves, null, 'only plain water has waves');
+assert.equal(lava.waves, null, 'only plain water has waves');
 
 // the wind of the battle
-const windy = seaOf({ waves: row });
-windy.weather = { wind: { strength: 1, gusts: 0.4, from: 0 } };
-near(windy.waves.crest, sea.waves.crest * 1.8, 0.01, 'a steady wind raises them by the share the mod gives');
+const windy = new Waves(bare({ wind: { strength: 1, gusts: 0.4, from: 0 } }), row);
+near(windy.crest, sea.waves.crest * 1.8, 0.01, 'a steady wind raises them by the share the mod gives');
 
 // ---- by script, and on another page ----
 const world = { ground: sea, time: 10, units: [], players: [] },
@@ -161,7 +164,6 @@ assert.equal(sea.surfaceAt(out.x, out.y), 40, 'a calm sea at its new level');
 assert(sea.surfaceAt(shore, 0) === 40, 'over what was dry');
 Ground.Set_Waves([5], 0);
 assert.deepEqual(Ground.Get_Waves(), [5, 0], 'one wave alone');
-const lava = seaOf({}, 2);
 world.ground = lava;
 Ground.Set_Water_Level(25, 0);
 assert.equal(lava.surfaceAt(out.x, out.y), 25, 'the level of lava can move too');
@@ -210,7 +212,7 @@ for (const weather of [null, new Vector2(0.5, 1)]) {
 // What a craft low over it throws up starts from the waves, not from the level of still water.
 for (const isWaving of [true, false]) {
   const craft = { id: 1 },
-    wake = new WaterWake(new Scene()),
+    wake = new EngineWake(new Scene()),
     wash = { half: 3, mid: 0, back: 0, ...washBy(1) };
   if (isWaving) wake.heightAt = risen;
   for (let i = 0; i < 20; i++) {

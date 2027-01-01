@@ -83,7 +83,12 @@ assert.ok(
   finished.fragmentShader.includes(declared) && finished.fragmentShader.includes(relief) && finished.fragmentShader.includes(applied)
 );
 assert.equal(
-  finished.fragmentShader.replace(`\n  ${declared}`, '').replace(relief, '').replace(applied, '').replace('vec3 shade =', 'c *=').replace('\n    c *= shade;', ''),
+  finished.fragmentShader
+    .replace(`\n  ${declared}`, '')
+    .replace(relief, '')
+    .replace(applied, '')
+    .replace('vec3 shade =', 'c *=')
+    .replace('\n    c *= shade;', ''),
   plain.fragmentShader,
   'without the row the ground is drawn as before'
 );

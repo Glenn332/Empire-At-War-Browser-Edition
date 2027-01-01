@@ -178,7 +178,10 @@ function program(source) {
           .map(one => one.replace(/: \w+/, '').trim().split(' ').at(-1))
           .join()}) {`
     )
-    .replace(/for \((?:int|var) i = (\d); i < ([^;]+); i \+= (\d)\)/g, (_, first, end, step) => `for (let i = ${first}; i < ${expression(end)}; i += ${step})`)
+    .replace(
+      /for \((?:int|var) i = (\d); i < ([^;]+); i \+= (\d)\)/g,
+      (_, first, end, step) => `for (let i = ${first}; i < ${expression(end)}; i += ${step})`
+    )
     .replace(/^( *(?:else )?)if \((.*?)\)( \{| return)/gm, (_, before, asked, after) => `${before}if (${expression(asked)})${after}`)
     .replace(/(^|[;{]) *(?:(float|vec[234]|let|var) )?(\w+) ([-+*]?)= ([^;{]+)(?=;)/gm, (_, before, kind, name, sign, value) => {
       if (name === 'i') return _;

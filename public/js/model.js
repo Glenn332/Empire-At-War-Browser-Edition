@@ -727,16 +727,7 @@ uniform float ghost;
 uniform float dissolve;
 float bayer2(vec2 a) { a = floor(a); return fract(a.x / 2.0 + a.y * a.y * 0.75); }
 float bayer4(vec2 a) { return bayer2(0.5 * a) * 0.25 + bayer2(a); }
-#ifdef ALPHA
-uniform sampler2D map;
-uniform float opacity;
-uniform float alphaRef;
-varying vec2 vUv;
-#endif
 void main() {
-#ifdef ALPHA
-  if (texture2D(map, vUv).a * opacity <= alphaRef) discard;
-#endif
 #ifndef UNLIT
   if (ghost > 0.5 && mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.0) < 1.0) discard;
   if (dissolve > 0.0 && bayer4(gl_FragCoord.xy) < dissolve) discard;

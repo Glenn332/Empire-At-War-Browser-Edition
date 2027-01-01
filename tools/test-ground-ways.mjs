@@ -305,52 +305,6 @@ for (const [level, least] of [
   assert(hits < 2);
 }
 
-// ---- round the corner where one way goes on into another, for craft that turn or brake well and badly ----
-for (const [corner, turnRate, thrust] of [
-  [[800, 1000], 1.6, 900],
-  [[800, 1000], 1, 900],
-  [[350, 1200], 1, 900],
-  [[350, 1200], 1, 60]
-]) {
-  const [x, y] = corner,
-    high = landOf((atX, atY) => {
-      const along = Math.max(0, Math.min(1, (atX * x + atY * y) / (x * x + y * y))),
-        beside = Math.min(Math.hypot(atX - x * along, atY - y * along), atX < 0 ? Math.abs(atY) : Infinity);
-      return beside > 80 ? 330 : 0;
-    }),
-    row = (from, to) => `<Way Width="140" Height="150" Covered="Yes"><Point>${from}, 90</Point><Point>${to}, 90</Point></Way>`,
-    ground = Object.assign(high, { ways: readWays(`<Ways>${row('-1200, 0', '0, 0')}${row('0, 0', corner.join(', '))}</Ways>`) }),
-    scene = battle(ground),
-    { world, flight, moves } = scene,
-    unit = craft(scene, 0, -1190, 0, 90, 0, { turnRate }),
-    ways = new PilotWays(world, flight),
-    pilot = { craft: unit, now: 1, level: levels.get('KEEN'), target: null, behind: null, evasion: {} };
-  world.flight = () => ({ follow: 90, lift: CRAFT.lift, roll: 3, thrust, bank: 1 });
-  let slowest = Infinity;
-  for (let steps = 0; Math.hypot(unit.x - x, unit.y - y) > 250; steps++) {
-    assert(steps < 900, 'it gets there');
-    world.time += STEP;
-    pilot.now = world.time;
-    const order = { x: unit.x + 500, y: unit.y, z: unit.z, v: unit.maxSpeed, k: 1, low: 0, isOnWay: false },
-      before = [unit.x, unit.y, unit.z];
-    if (!steps) {
-      ways.guide(pilot, order);
-      Object.assign(pilot.ride, { way: ground.ways[0], isIn: true, since: 1, reasonAt: 1 });
-    }
-    ways.guide(pilot, order);
-    const way = flight.guide(unit, order.x, order.y, order.z, order.low, order.isOnWay, order.v, order.k);
-    moves.request(unit, way.x, way.y, way.z, way.z, way.speed, NaN, way.turn, way.canLoop, true, way.least);
-    moves.run(STEP);
-    slowest = Math.min(slowest, unit.speed);
-    assert(
-      ground.hit(...before, unit.x, unit.y, unit.z) < 0,
-      `the wall behind the corner to ${corner}, turning ${turnRate}, engines ${thrust}`
-    );
-  }
-  assert(slowest < CRAFT.speed * 0.9, 'it slows down for it');
-  assert.equal(pilot.ride.way, ground.ways[1], 'and is on the next way');
-}
-
 // ---- something in the way as it flies into one or out of one: a pilot with Foresight goes round it, others fly at it ----
 for (const level of ['Seeing', 'Keen'])
   for (const part of ['in', 'along', 'out']) {

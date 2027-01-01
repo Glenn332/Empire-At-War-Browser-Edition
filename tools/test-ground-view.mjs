@@ -9,6 +9,7 @@ import { World } from '../public/js/game/sim.js';
 import { FlightGround } from '../public/js/game/flightground.js';
 import { GroundAir } from '../public/js/game/groundair.js';
 import { GroundCamera } from '../public/js/game/groundcamera.js';
+import { EngineWash } from '../public/js/game/enginewash.js';
 import { LowDust } from '../public/js/game/lowdust.js';
 import { GroundDust, groundKind } from '../public/js/game/grounddust.js';
 import { FALL, fallOn, GroundFalls } from '../public/js/game/groundfalls.js';
@@ -280,13 +281,18 @@ for (let second = 0; second < 8; second++) dust.step(1, eye);
 assert.equal(dust.puffs.length, 0);
 dust.dispose();
 
-// ---- finer dust, for a mode that asks for it ----
-{
-  assert.equal(readGroundLook(parseXML('<Ground_Look />').child('Ground_Look')).lowDust, false);
-  assert.equal(readGroundLook(parseXML('<Ground_Look><Low_Dust /></Ground_Look>').child('Ground_Look')).lowDust, true);
+// ---- finer dust, for a mode that asks for it, and by what the engines are ----
+for (const Dust of [LowDust, EngineWash]) {
+  const lookOf = text => readGroundLook(parseXML(`<Ground_Look>${text}</Ground_Look>`).child('Ground_Look')),
+    asked = text => [lookOf(text).lowDust, lookOf(text).engineWash];
+  assert.deepEqual(['', '<Low_Dust />', '<Low_Dust Engines="Yes" />'].map(asked), [
+    [false, false],
+    [true, false],
+    [true, true]
+  ]);
   const green = { map: { terrain: { layers: [{ texture: 'W_Grass01.tga' }] } }, water: 0, waterAt: () => -Infinity, surfaceAt: () => 0 },
     colors = { colors: [[0.25, 0.4, 0.15]], layerAt: () => 0 },
-    fine = new LowDust(green, colors, [1, 1, 0.8]),
+    fine = new Dust(green, colors, [1, 1, 0.8]),
     [{ kind, color, blade }] = fine.kinds;
   assert.equal(kind, 'grass');
   assert(color[0] >= color[1] - 0.05 && color[1] > color[2], 'earth over grass, not green smoke');

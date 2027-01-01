@@ -364,14 +364,6 @@ export class SpaceNet extends SpaceHost {
     w.damage = (t, amount) => {
       if (t && t === s.me) send('hurt', { d: amount });
     };
-    // what ends the craft on this page, such as leaving the battle area, is for the battle to do
-    const { kill } = w;
-    w.kill = (unit, ...by) => {
-      if (unit !== s.me) return kill.call(w, unit, ...by);
-      this.hasLeftArea = s.oobKill;
-      send('end');
-      return undefined;
-    };
     w.useAbility = (e, kind, on, at) => {
       if (e !== s.ent && e !== s.me) return undefined;
       const tid = at && !at.free && this.hostId(at);
@@ -473,9 +465,7 @@ export class SpaceNet extends SpaceHost {
       u = s && s.me;
     this.forget();
     if (u && u === s.me && (s.state === 'fly' || s.foot?.H.ship)) {
-      s.oobKill = !!this.hasLeftArea;
       s.died(u);
-      s.oobKill = this.hasLeftArea = false;
       if (!u.dead) this.world.removeUnit(u);
     }
   }

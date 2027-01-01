@@ -12,7 +12,7 @@ import { distance, pointsOf, roundedLine } from './groundline.js';
 
 export const STEP = 40; // from one place of a line to the next
 const LIMITS = { Width: [100, 20, 2000], Height: [80, 20, 2000], Round: [0, 0, 5000] }; // when left out, least, most
-export const BEND = 3; // places to either side that a bend is measured over
+const BEND = 3; // places to either side that a bend is measured over
 const STRAIGHT = 1e5;
 const FARTHEST = 1e5; // no land reaches as far from its middle
 
@@ -41,7 +41,7 @@ function evenly(line) {
 }
 
 // The circle through three places: its radius.
-export function radiusOf(before, here, after) {
+function radiusOf(before, here, after) {
   const [one, two, three] = [gap(before, here), gap(here, after), gap(before, after)],
     half = (one + two + three) / 2,
     area = Math.sqrt(Math.max(0, half * (half - one) * (half - two) * (half - three)));

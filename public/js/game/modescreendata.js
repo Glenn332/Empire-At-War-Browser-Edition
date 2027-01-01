@@ -238,7 +238,7 @@ const TEXTS = ['style', 'text', 'label', 'note', 'tip', 'placeholder', 'icon', '
 const FLAGS = ['on', 'selected', 'disabled', 'dashed', 'numeric', 'hints', 'live'];
 const CALLS = ['click', 'rightClick', 'change', 'typing', 'commit', 'reset', 'place', 'drop', 'move', 'turn', 'area'];
 const HUD_KINDS = ['text', 'bar', 'marker', 'unitbar', 'value'];
-export const TEXT_LIMIT = 4000;
+const TEXT_LIMIT = 4000;
 const NEST_LIMIT = 20;
 const textOf = value => (typeof value === 'string' ? value.slice(0, TEXT_LIMIT) : undefined);
 const callOf = value => (Number.isSafeInteger(value) ? value : undefined);

@@ -288,7 +288,7 @@ fn haze(at: vec3f) -> f32 { return select(1.0, clamp((P.fogRange.y - distance(P.
     if (!on('UNLIT')) {
       L.push(`
 @fragment fn fs(v: VOut) {
-  ${on('ALPHA') ? 'let base = textureSample(mapT, mapS, v.vUv);' : ''}
+  ${!depth && on('ALPHA') ? 'let base = textureSample(mapT, mapS, v.vUv);' : ''}
   ${
     fades
       ? `let fc = v.pos.xy;
@@ -296,7 +296,7 @@ fn haze(at: vec3f) -> f32 { return select(1.0, clamp((P.fogRange.y - distance(P.
   if (D.dissolve > 0.0 && bayer4(fc) < D.dissolve) { discard; }`
       : ''
   }
-  ${on('ALPHA') ? 'if (base.a * D.opacity <= D.alphaRef) { discard; }' : ''}
+  ${!depth && on('ALPHA') ? 'if (base.a * D.opacity <= D.alphaRef) { discard; }' : ''}
 }`);
     }
     return L.join('');

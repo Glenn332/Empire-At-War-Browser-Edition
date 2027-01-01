@@ -108,7 +108,6 @@ function farLeaves(material) {
   return far;
 }
 
-export const wholeOf = new WeakMap(); // by such leaves: what throws their shadow
 // The leaves of a lighter model of a mod (<Prop_Far>) are cut out with a hard edge and stand still in the wind: seen from afar no one
 // can tell, and they need not be put in order one by one, nor told the time in every frame. Null for what is not cut out, or not known to be yet.
 export function cutOut(material) {
@@ -123,13 +122,6 @@ export function cutOut(material) {
   }
   own.transparent = false;
   own.blending = THREE.NoBlending;
-  // (its shadow has no holes, as that of the leaves of the full model has none, or the shade would change with the model)
-  const whole = own.clone();
-  whole.uniforms = own.uniforms;
-  whole.defines = { ...own.defines };
-  delete whole.defines.ALPHA;
-  whole.userData = { depthOk: true };
-  wholeOf.set(own, whole);
   return own;
 }
 
@@ -185,6 +177,7 @@ export class GroundProps {
     this.inView = joins ? new CellsInView() : null;
     if (joins) this.root.add(this.joined.root);
     this.kinds = new Map(); // by model file and damaged state: its parts, or null
+    this.warned = new Set(); // types whose <Prop_Far> was warned of
     this.farByType = new Map((ground.numbers?.far || []).map(rule => [rule.type, rule]));
     this.tiles = new Map();
     this.cells = new Map(); // by tile column and row: its group of solid meshes and its other meshes
@@ -419,6 +412,10 @@ export class GroundProps {
         reach: plan ? plan.reach : baseReach,
         drawn: []
       };
+    if (plan && plan.steps.length < far.steps.length && !this.warned.has(far.type)) {
+      this.warned.add(far.type);
+      console.warn(`Prop_Far: a From of ${far.type} is past the ${Math.round(plan.reach)} units to which it is drawn; give it a Seen`);
+    }
     if (plan?.steps.length) {
       const ready = plan.steps
         .map(step => ({ ...step, kind: this.kinds.get(kindKey(step.model, 0, farLook)) }))
@@ -566,7 +563,11 @@ export class GroundProps {
     geometry.setIndex(source.index);
     geometry.boundingBox = source.boundingBox;
     geometry.userData.from = source;
-    if (part.isGrass) geometry.setAttribute('ground', new THREE.InstancedBufferAttribute(Float32Array.from(things.flatMap(thing => this.colors.lookOfGrass(thing.x, thing.y))), 4));
+    if (part.isGrass)
+      geometry.setAttribute(
+        'ground',
+        new THREE.InstancedBufferAttribute(Float32Array.from(things.flatMap(thing => this.colors.lookOfGrass(thing.x, thing.y))), 4)
+      );
     else if (part.own) geometry.setAttribute('own', part.own);
     // (the materials of models take a tint for each)
     else

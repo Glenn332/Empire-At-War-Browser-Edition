@@ -1,7 +1,7 @@
 // What the Lua script of a mod can put on the screen, in a battle and on the galaxy map: the objects HUD and Screen. A
 // script only describes what should be there. The page draws the description (modehud.js, modescreens.js), so a frame
 // costs no Lua.
-import { ScreenBook, TEXT_LIMIT } from './modescreendata.js';
+import { ScreenBook } from './modescreendata.js';
 
 const SCREEN_DEPTH = 20;
 const HUD_LIMIT = 200;
@@ -29,7 +29,6 @@ export class ScriptDisplay {
     this.person = person;
     this.hudChanged = false;
     this.screensChanged = new Map();
-    this.toldLong = new Set(); // elements whose text was too long for players who joined
   }
 
   // What each script that shows something needs.
@@ -145,14 +144,6 @@ export class ScriptDisplay {
     if (before && Object.keys(element).every(field => before[field] === element[field]) && Object.keys(before).length === Object.keys(element).length) return;
     inst.hud.set(key, element);
     this.hudChanged = true;
-    if (element.text?.length > TEXT_LIMIT) this.tellLong(key, element);
-  }
-
-  // Once for each: this page shows all of it, but that of another player only the beginning.
-  tellLong(key, { id, text }) {
-    if (this.toldLong.has(key)) return;
-    this.toldLong.add(key);
-    console.warn(`HUD: the text of ${valueName(id)} has ${text.length} letters. Players who joined get the first ${TEXT_LIMIT}.`);
   }
 
   // Puts back the HUD of a save.

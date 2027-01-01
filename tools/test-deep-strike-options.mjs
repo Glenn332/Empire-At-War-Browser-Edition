@@ -200,28 +200,6 @@ assert.deepEqual(about({ Goal: 1, Holds: false }, 0), { title: 'Raid at the Maw'
 assert.deepEqual(about({ Goal: 1, Holds: true }, 1, { map: 'Map' }), { title: 'Raid at Map', text: 'A Rebel ship is in deep space. Leave the Imperial base.' });
 assert.equal(about({ Goal: 1, Holds: false }, 1).text, 'Rebel craft have found us.');
 assert.equal(about({ Goal: 2, Holds: false }, 0), null, 'nothing to say leaves the screen as it is');
-// more than two sides
-const several = {
-  id: 'Several',
-  pages: [],
-  briefings: {
-    sides: [
-      { factions: ['REBEL'], word: 'Rebel' },
-      { factions: ['EMPIRE'], word: 'Imperial' }
-    ],
-    titles: [],
-    texts: [{ text: 'With {own} craft against {an enemy} fleet.', when: [[['Team', '3']]] }]
-  }
-};
-const amongMany = (...teamFactions) =>
-  briefingFor(
-    { modes: [{ id: 'Several', settings: {} }], teamFactions, players: [{ human: true, team: 2 }] },
-    [several],
-    { map: 'Map' },
-    () => 0
-  ).text;
-assert.equal(amongMany('REBEL', 'REBEL', 'EMPIRE'), 'With Imperial craft against a Rebel fleet.');
-assert.equal(amongMany('REBEL', 'EMPIRE', 'EMPIRE'), 'With Imperial craft against an enemy fleet.');
 const words = where => briefingFor({ modes: [{ id: 'Words', settings: {} }], teamFactions: ['REBEL', 'EMPIRE'], players: [{ human: true, team: 0 }] }, [{ id: 'Words', pages: [], briefings: { sides: [], titles: [], texts: [{ text: 'A base {on}.', when: [] }] } }], where, () => 0)?.text;
 assert.equal(words({ planet: 'The Maw' }), 'A base on the Maw.');
 assert.equal(words({ map: 'Map' }), 'A base on the planet below.');

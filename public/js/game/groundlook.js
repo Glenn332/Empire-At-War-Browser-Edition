@@ -7,7 +7,7 @@
 //       <Layer Height="120" Spread="95" ... />              in it: haze that lies at a height (hazelayers.js)
 //       <Mist Thick="0.35" ... />                        and mist in hollows (hollowmist.js)
 //     <Land_Sky Clouds="1" Glow="1" />                    a sky for eyes low over the land (landsky.js)
-//     <Low_Dust />                                         finer dust and spray under low craft (lowdust.js)
+//     <Low_Dust Engines="Yes" />                         finer dust and spray under low craft (lowdust.js, enginewash.js)
 //     <Depths From="0" To="-600" Haze="0.05 0.14 0.16" />  another haze and shade further down (grounddepths.js)
 //     <Ground_Detail Close="1" Contrast="1.2" />         ground made to be flown over low (grounddetail.js)
 //     <Sharper_Pictures Most="1024" />                   its pictures are larger (groundpictures.js)
@@ -52,6 +52,7 @@ const PLAIN = {
   mist: null,
   lamps: null,
   lowDust: false,
+  engineWash: false, // by what the engines are
   depths: null,
   cliffs: null,
   plants: null,
@@ -88,7 +89,9 @@ export function readGroundLook(node) {
   }
   look.sky = readLandSky(node.child('Land_Sky'));
   look.lamps = readGroundLamps(node);
-  look.lowDust = !!node.child('Low_Dust');
+  const lowDust = node.child('Low_Dust');
+  look.lowDust = !!lowDust;
+  look.engineWash = isYes(lowDust?.attrs.Engines);
   look.depths = readDepths(node.child('Depths'));
   look.detail = readGroundDetail(node.child('Ground_Detail'));
   look.sharper = readSharperPictures(node.child('Sharper_Pictures'));
