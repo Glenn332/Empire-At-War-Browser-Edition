@@ -6,6 +6,7 @@ import { craftTurrets, holdTurrets, letTurretsGo } from './craftturrets.js';
 import { AlternateBudget } from './alternatefire.js';
 import { controlRulesOf } from './controlrules.js';
 import { CraftCommander, VOLLEY, isBomb, isHoming } from './craftcommander.js';
+import { mayFire, takeRearms } from './craftorders.js';
 import { shotDamage } from './sim.js';
 import { goRound, leavingOf } from './wingarrival.js';
 import { WingOrders } from './wingorders.js';
@@ -82,6 +83,8 @@ function spendShot(R, name, gun, now) {
 // How the host carries on a craft another player flies between the poses that player's page sends: along the
 // velocity of the last poses for at most `lead` seconds, easing towards that at `follow` per second.
 const POSE = { lead: 0.25, follow: 10, blend: 0.5, gap: 0.5 };
+// How far from where the host holds a craft its player's page may have it, before that page is told.
+const HELD_REACH = 1;
 // How far a pose may move the craft from the last one, against its top speed (boost, a late pose and a margin go well
 // past it), and how far outside the battle area it may go: further is cut short
 const POSE_REACH = { least: 60, speed: 4, slack: 0.5, base: 80, edge: 2000 };
@@ -128,6 +131,10 @@ export class RemotePilot extends CraftCommander {
     return controlRulesOf(this.world).values;
   }
 
+  get isHeld() {
+    return controlRulesOf(this.world).orders.holds(this.me.id);
+  }
+
   // the time in milliseconds the poses are heard by
   get clock() {
     return performance.now();
@@ -145,9 +152,12 @@ export class RemotePilot extends CraftCommander {
     const now = this.clock;
     if (Number.isFinite(at) && this.pose && at <= this.poseAt) return;
     if (turrets) holdTurrets(this.me, turrets);
-    const requested = p;
-    p = this.fence(p, now);
-    if (p[0] !== requested[0] || p[1] !== requested[1] || p[2] !== requested[2])
+    const requested = p,
+      { isHeld, me } = this;
+    p = isHeld ? [me.x, me.y, me.z || 0, me.heading, me.pitch || 0, me.roll || 0, 0] : this.fence(p, now);
+    if (isHeld && Math.hypot(p[0] - requested[0], p[1] - requested[1], p[2] - requested[2]) < HELD_REACH) {
+      // it stands where it should
+    } else if (p[0] !== requested[0] || p[1] !== requested[1] || p[2] !== requested[2])
       this.net.battle.correct(this.peer, this.me.id, [p[0] - requested[0], p[1] - requested[1], p[2] - requested[2]]);
     const gap = Number.isFinite(at) && this.pose ? (at - this.poseAt) / 1000 : 0;
     if (gap > 0 && gap < POSE.gap) {
@@ -165,7 +175,7 @@ export class RemotePilot extends CraftCommander {
   fence(p, now) {
     const u = this.me,
       w = this.world,
-      top = Math.max(POSE_REACH.least, u.maxSpeed || 0),
+      top = Math.max(POSE_REACH.least, (u.maxSpeed || 0) * Math.max(1, controlRulesOf(w).orders.of(u.id).pace?.speed || 1)),
       last = this.pose || [u.x, u.y, u.z || 0],
       since = this.heardAt ? Math.max(0, (now - this.heardAt) / 1000) : 0,
       most = POSE_REACH.base + top * POSE_REACH.speed * (this.net.game?.speed || 1) * (since + POSE_REACH.slack),
@@ -187,6 +197,12 @@ export class RemotePilot extends CraftCommander {
     if (this.volleyOwed.length && this.world.time >= this.volleyAt + VOLLEY.settle) {
       for (const [hp, owed] of this.volleyOwed) if (hp.alive) hp.cooldown += owed;
       this.volleyOwed.length = 0;
+    }
+    if (this.isHeld) {
+      u.speed = 0;
+      this.velocity = null;
+      u.syncObj();
+      return;
     }
     const p = this.pose;
     if (!p) return;
@@ -269,12 +285,38 @@ export class RemotePilot extends CraftCommander {
 
   // Missiles locked on the craft lose their lock (the player's page shows the flares).
   countermeasure() {
+    if (!controlRulesOf(this.world).orders.allows(this.me.id, 'Countermeasures')) return;
     for (const p of this.world.projectiles)
       if (p.homing && p.target === this.me && !p.dead) {
         p.target = null;
         p.targetHp = null;
         p.scan = 0;
       }
+  }
+
+  // The craft is somewhere else now (craftplace.js). The page hears where before the correction, after which the host takes
+  // its poses again; those still on the way are from the old place.
+  wasPut(u) {
+    const place = [u.x, u.y, u.z || 0, u.heading, u.pitch || 0, u.roll || 0, u.speed || 0];
+    this.pose = place;
+    this.velocity = null;
+    this.heardAt = this.clock;
+    this.net.session?.send(this.peer, { k: 'ss-put', id: u.id, p: place });
+    this.net.battle.correct(this.peer, u.id, [0, 0, 0]);
+  }
+
+  // Whether a page speaks of the craft it has now: it may not know yet that it lost the last one and sits in another.
+  isMeant({ u }) {
+    return u === undefined || u === this.me.id;
+  }
+
+  // The page of the player counts the missiles and the boost.
+  rearm(number) {
+    this.net.session?.send(this.peer, { k: 'ss-rearm', id: this.me.id, n: number });
+  }
+
+  addBoost(share) {
+    this.net.session?.send(this.peer, { k: 'ss-boost', n: share });
   }
 
   // Where a shot of one of the craft's turrets starts: at the barrel's end as the battle has the craft and the turret.
@@ -347,6 +389,7 @@ export class PilotHost {
       e.fireTarget = null;
     }
     this.remote.set(peer, R);
+    for (const number of takeRearms(u)) R.rearm(number);
   }
 
   free(peer) {
@@ -383,7 +426,7 @@ export class PilotHost {
     const guns = launchRules(u),
       gun = guns.get(m.p),
       strong = Number.isFinite(m.o?.strong);
-    if (!gun || !(strong || spendShot(R, m.p, gun, w.time))) return;
+    if (!gun || !mayFire(controlRulesOf(w), u.id, gun.proj, strong) || !(strong || spendShot(R, m.p, gun, w.time))) return;
     let tgt = null;
     if (m.t) tgt = this.find(m.t);
     else if (Array.isArray(m.s) && m.s.length === 3 && m.s.every(Number.isFinite)) tgt = spot(m.s[0], m.s[1], m.s[2]);
@@ -401,6 +444,7 @@ export class PilotHost {
     if (barrelEnd) opts.shownFrom = barrelEnd;
     const ahead = this.firedAgo(peer, m);
     if (ahead > 0) opts.ahead = ahead;
+    if (m.i) opts.isSelfAimed = true;
     if (Number.isFinite(gun.damage)) opts.damage = Math.min(gun.damage, Number.isFinite(o.damage) && o.damage >= 0 ? o.damage : gun.damage);
     if (Number.isFinite(o.mult) && o.mult > 0) opts.mult = Math.min(1, o.mult);
     if (strong) {
@@ -416,7 +460,7 @@ export class PilotHost {
   remoteDo(peer, m) {
     const R = this.remote.get(peer),
       w = this.world;
-    if (!R || !R.me || R.me.dead) return;
+    if (!R || !R.me || R.me.dead || !R.isMeant(m)) return;
     const T = m.t ? this.find(m.t) : null;
     if (m.a === 'volley' || m.a === 'fleet') {
       R.target = T && !T.dead ? T : null;
@@ -431,7 +475,8 @@ export class PilotHost {
     else if (m.a === 'ab' && typeof m.kind === 'string') {
       const at = T || (Array.isArray(m.p) ? { x: +m.p[0], y: +m.p[1] } : undefined);
       w.useAbility(R.ent, m.kind, !!m.on, at);
-    } else if (m.a === 'hurt' && m.d > 0) {
+    } else if (m.a === 'end') w.kill(R.me);
+    else if (m.a === 'hurt' && m.d > 0) {
       const u = R.me,
         { Crash_Speed: deadly, Crash_Fatal: fatal, Fighter_Damage_Taken: taken } = R.control,
         most = deadly || fatal || w.ground ? 1.01 / Math.max(0.01, taken) : 0.5;

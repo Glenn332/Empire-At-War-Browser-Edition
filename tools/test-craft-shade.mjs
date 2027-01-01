@@ -23,6 +23,13 @@ for (let peak = 0, previous = -1; peak < 4; peak += 0.01) {
 // ---- open sky, streets, roofs and weather ----
 assert.equal(underFoot(null, 100, 100), 1, 'no FootShade means open sky');
 assert.deepEqual(lightAt(0, 0, 50, 1, 1, '', true), [1, 1, 1], 'open sky in shadow map gets full light');
+{
+  const shade = new CraftShade(),
+    tint = { set: (...light) => light };
+  assert.deepEqual(shade.tinted(tint, 0.5, 0.25, 0), [0.5, 0.25, 0, MARK]);
+  shade.light = { shade: 0.5, least: 0 };
+  assert.deepEqual(shade.tinted(tint, 0.5, 0, 1), [0.75, 0.5, 1, MARK], 'a mod says how much of the shade counts');
+}
 assert.deepEqual(lightAt(0, 0, 50, 1, 1, '', false), [1, 1, 1], 'open sky past shadow map gets full light');
 
 const streetMapped = lightAt(0, 0, 50, 0.2, 0, '', true),

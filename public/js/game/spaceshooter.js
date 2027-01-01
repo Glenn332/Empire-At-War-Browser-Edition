@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { BoardingParty } from './boardingparty.js';
 import { canSee, disabled, moveInside, shelterFighter } from './boarding.js';
 import { CapitalDeck } from './capitaldeck.js';
+import { battleIdOf } from './battleids.js';
 import { BayFlight } from './bayflight.js';
 import { CapitalBays } from './capitalbay.js';
 import { lockMouse } from '../rawmouse.js';
@@ -33,10 +34,11 @@ import { releaseFrom } from './releaseshot.js';
 import { modesWith } from './gamemodes.js';
 import { battlefrontResolveAllowed, refusalText } from './battlefrontresolve.js';
 import { GunHeat } from './gunheat.js';
+import { fly, takeRearms, WEAPONS } from './craftorders.js';
+import { recordRow } from './pilotrecords.js';
 import { AlternateFire, isIonGun } from './alternatefire.js';
 import { goRound, leavingOf } from './wingarrival.js';
 import { ORDERS, WingOrders } from './wingorders.js';
-import { isTorpedo } from './repairships.js';
 import { FlightFeel } from './flightfeel.js';
 import { OWN_ACTIONS } from './flightkeys.js';
 import { flyBack } from './flightreturn.js';
@@ -48,6 +50,7 @@ import { boltSpeed } from './boltspeeds.js';
 import { crashOnGround, groundRules, meetGround, speedAfter, wayAfter } from './groundhits.js';
 import { pilotName } from './abilitytext.js';
 import { lockTimes } from './battleclouds.js';
+import { LockSight, needsLock } from './locksight.js';
 import { guardPeaks } from './audiopeaks.js';
 import { isInWeather, missileReach } from './battleweather.js';
 import { ownLine, ownText } from '../ownlabels.js';
@@ -558,6 +561,7 @@ export class SpaceShooter extends ShooterBattle {
     this.sub = -1;
     this.lockT = 0;
     this.locked = false;
+    this.lockSight = new LockSight();
     this.ammo = 0;
     this.ammoMax = 0;
     this.ammoT = 0;
@@ -819,6 +823,10 @@ export class SpaceShooter extends ShooterBattle {
     if (mode) {
       const { BattleSounds } = await import('./battlesounds.js');
       if (!this.disposed) this.world.sounds = new BattleSounds(mode.battleSounds, this.world);
+      if (mode.battleSounds.deaths.length) {
+        const { DeathSounds } = await import('./deathsounds.js');
+        this.r.deathSounds = this.deathSounds = new DeathSounds(mode.battleSounds.deaths, this.game.audio);
+      }
       if (mode.battleSounds.hits.length) {
         const { HitTones } = await import('./hittones.js');
         this.hitTones = new HitTones(mode.battleSounds.hits, this.game.audio);
@@ -1857,6 +1865,7 @@ export class SpaceShooter extends ShooterBattle {
 
   ended(won, next) {
     if (this.endEl) return;
+    this.hasWon = !!won;
     this.finish();
     this.scenes.showEnding(won);
     setTimeout(() => this.showEnd(won, next), this.control.Ending_Time * 1000);
@@ -2268,6 +2277,7 @@ export class SpaceShooter extends ShooterBattle {
       if (st.active && st.def.toggle && (st.def.mods.get('WEAPON_DELAY_MULTIPLIER') ?? 1) > 1) w.useAbility(e, st.def.kind, false);
     this.applyPower();
     this.buildGuns();
+    for (const number of takeRearms(u)) this.rearm(number);
     this.hurtBy = null;
     this.hurtAt = -1e9;
     this.hitFlash = null;
@@ -2401,6 +2411,21 @@ export class SpaceShooter extends ShooterBattle {
     this.guns = [];
     this.gun2 = [];
     this.arcView?.update([]);
+  }
+
+  // Whether the person of this page can be put into a craft now.
+  get canSit() {
+    return !this.scenes.isOn && /^(fly|deploy|dead|foot|gun)$/.test(this.state);
+  }
+
+  // Puts them into a craft, whatever they do, without the deploy screen.
+  sitIn(craft) {
+    this.leaveGun(false);
+    this.endFoot();
+    this.freeHome();
+    this.release();
+    this.lift = null;
+    this.take(craft);
   }
 
   leave() {
@@ -3144,12 +3169,36 @@ export class SpaceShooter extends ShooterBattle {
     this.shotCost = rate > 0 ? 1 / (rate * ENERGY.secs) : 0;
   }
 
+  // Whether the mode's script lets the craft use this (Control.Set_Weapons).
+  allows(weapon) {
+    const { orders } = this.controlRules;
+    return !orders.rows.size || !this.me || orders.allows(battleIdOf(this.game, this.me), weapon);
+  }
+
+  // What the player of this page did with their own hands (pilotrecords.js), for the screens of a mode.
+  get ownRecord() {
+    return recordRow(this.sentRecord || (this.control.Pilot_Records && !this.game.netClient ? this.records.of(0) : undefined));
+  }
+
+  // Until when nothing harms the craft because the script says so (Control.Put).
+  get safeUntil() {
+    return this.controlRules.orders.of(battleIdOf(this.game, this.me)).safe;
+  }
+
+  // What the script has switched off, for the HUD of a mode; undefined when nothing is.
+  get switchedOff() {
+    const off = WEAPONS.filter(weapon => !this.allows(weapon));
+    return off.length ? Object.fromEntries(off.map(weapon => [weapon, true])) : undefined;
+  }
+
   // The guns the trigger fires now: the kind the pilot chose, or every kind.
   get armedGuns() {
+    if (!this.allows('Guns')) return [];
     return this.gunChoice ? this.guns.filter(gun => gunKind(gun) === this.gunChoice) : this.guns;
   }
 
   get armedLaunchers() {
+    if (!this.allows('Missiles')) return [];
     return this.launcherChoice ? this.gun2.filter(launcher => launcherKind(launcher) === this.launcherChoice) : this.gun2;
   }
 
@@ -3228,7 +3277,22 @@ export class SpaceShooter extends ShooterBattle {
 
   // A ship that rearms gives back so many missiles.
   rearm(amount) {
-    this.ammo = Math.min(this.ammoMax, this.ammo + amount);
+    this.ammo = Math.max(0, Math.min(this.ammoMax, this.ammo + amount));
+  }
+
+  addBoost(share) {
+    this.boost = clamp(this.boost + share, 0, 1);
+  }
+
+  // The pace the mode's script gave the craft (Control.Set_Pace), on a page that only draws the battle: where it runs the
+  // craft has it already.
+  keepPace(u) {
+    if (!this.game.mirror) return;
+    const { pace } = this.controlRules.orders.of(battleIdOf(this.game, u)),
+      now = pace && (!pace.until || pace.until > this.world.time) ? pace : null;
+    if (this.paced?.pace === now && this.paced?.u === u) return;
+    if (now || this.paced?.pace) fly(this.world, u, now);
+    this.paced = { u, pace: now };
   }
 
   canUse(hardpoint) {
@@ -3554,7 +3618,7 @@ export class SpaceShooter extends ShooterBattle {
 
   countermeasure() {
     const me = this.me;
-    if (!this.control.Countermeasures) return;
+    if (!this.control.Countermeasures || !this.allows('Countermeasures')) return;
     if (!me || this.cm > 0) {
       this.tone('empty');
       return;
@@ -3585,6 +3649,7 @@ export class SpaceShooter extends ShooterBattle {
     const list = e.abilities || [];
     const st = list[i];
     if (!st) return;
+    if (!this.allows('Abilities')) return this.tone('empty');
     const def = st.def,
       w = this.world;
     let r;
@@ -4052,6 +4117,8 @@ export class SpaceShooter extends ShooterBattle {
     const w = this.world,
       F = w.flight(u),
       c = this.ctl;
+    this.keepPace(u);
+    if (this.isHeld) return this.standStill(u, dt);
     this.bayFlight.carry(u, this, dt);
     this.qPrev.copy(this.q);
     this.stepAt = performance.now();
@@ -4174,6 +4241,25 @@ export class SpaceShooter extends ShooterBattle {
     this.fighterGuns(u, dt);
   }
 
+  // Whether the mode's script holds the craft where it is (Control.Hold).
+  get isHeld() {
+    const { orders } = this.controlRules;
+    return orders.rows.size > 0 && orders.holds(battleIdOf(this.game, this.me));
+  }
+
+  standStill(u, dt) {
+    this.qPrev.copy(this.q);
+    this.stepAt = performance.now();
+    this.vel.set(0, 0, 0);
+    this.av.p = this.av.y = this.av.r = 0;
+    this.sa = this.sv = this.tv = this.ta = this.pv = this.pa = this.rv = this.ra = 0;
+    this.boosting = this.drifting = this.locked = false;
+    this.lockT = 0;
+    u.speed = 0;
+    u.syncObj();
+    if (this.kind === 'fighter') this.gunsStep(dt);
+  }
+
   // How far a push of the controller's stick turns: a full push is always a full turn where the pilot chose how it answers.
   stickShare(push) {
     const { stick } = this.liking;
@@ -4254,18 +4340,23 @@ export class SpaceShooter extends ShooterBattle {
     return null;
   }
 
-  // Missiles that follow only what is ahead of them can be fired at any time.
   needsLock({ proj }) {
-    return isTorpedo(proj) || !this.control.Missile_Cone;
+    return needsLock(this.control, proj);
+  }
+
+  // Whether the target cannot be locked on because something stands before it (a lock lasts a moment longer).
+  get isTargetCovered() {
+    return this.lockSight.isCut && !this.locked;
   }
 
   lockStep(u, dt) {
     if (this.target && this.target.player.team !== u.player.team && isInWeather(u, this.target, 1.1)) this.setTarget(null);
     const T = this.target;
     const g = this.armedLaunchers.find(x => x.homing);
-    if (!T || T.dead || !g || this.heroSkills?.howHidden(T)) {
+    if (!T || T.dead || !g || !this.allows('Lock') || this.heroSkills?.howHidden(T)) {
       this.lockT = 0;
       this.locked = false;
+      this.lockSight.isCut = false;
       return;
     }
     _f.copy(X).applyQuaternion(this.q);
@@ -4274,7 +4365,8 @@ export class SpaceShooter extends ShooterBattle {
       dz = (T.z || 0) - u.z,
       d = Math.hypot(dx, dy, dz) || 1,
       cos = (dx * _f.x + dy * _f.y + dz * _f.z) / d,
-      ok = cos > Math.cos(LOCK.cone) && d < missileReach(this.world, g.range * LOCK.reach);
+      isCut = this.lockSight.look(this.world, u, this.needsLock(g) ? T : null),
+      ok = !isCut && cos > Math.cos(LOCK.cone) && d < missileReach(this.world, g.range * LOCK.reach);
     if (ok) {
       const was = this.lockT;
       this.lockT = Math.min(LOCK.time, this.lockT + dt / lockTimes(this.world, u, T));
@@ -4376,7 +4468,7 @@ export class SpaceShooter extends ShooterBattle {
     if (c.fire || c.fire2) this.offers?.fired();
     this.alternate.step(dt, c.second);
     if (this.alternate.kind) c.fire2 = false;
-    if (this.selfAimed) {
+    if (this.selfAimed && this.allows('Guns')) {
       const target = this.target && !this.target.dead && this.target.player.team !== u.player.team ? this.target : null;
       this.selfAimed.step(dt, target, () => this.enemies(), (this.ent || u).abilities);
     }
@@ -4411,14 +4503,19 @@ export class SpaceShooter extends ShooterBattle {
       const g = this.armedLaunchers.find(x => x.cd <= 0 && (!x.hp || (x.hp.alive && modeAllows(x.hp.modes, (this.ent || u).abilities)))) || null;
       if (!g || this.ammo < 1) {
         this.tone('empty');
-        if (this.gun2.length && this.ammo < 1) this.say(this.emptyWord(), COL.dim, 0.8);
+        if (this.armedLaunchers.length && this.ammo < 1) this.say(this.emptyWord(), COL.dim, 0.8);
         return;
       }
       const T = this.target && !this.target.dead ? this.target : null;
       const needsLock = g.homing && this.needsLock(g);
       if (needsLock && !(this.locked && T)) {
         this.tone('empty');
-        this.say(T ? 'Hold the target in the sights to lock on' : 'No target', COL.warn, 1.2);
+        if (!this.allows('Lock')) return;
+        this.say(
+          !T ? 'No target' : this.isTargetCovered ? 'The target is behind cover' : 'Hold the target in the sights to lock on',
+          COL.warn,
+          1.2
+        );
         return;
       }
       const P = this.muzzleOf(u, g, _v);
@@ -4513,6 +4610,8 @@ export class SpaceShooter extends ShooterBattle {
 
   shipStep(u, dt) {
     if (u !== this.me) return;
+    this.keepPace(u);
+    if (this.isHeld) return this.standStill(u, dt);
     const w = this.world;
     this.qPrev.copy(this.q);
     this.stepAt = performance.now();
@@ -5015,13 +5114,29 @@ export class SpaceShooter extends ShooterBattle {
   }
 
   // Points the flown craft this way, level and at the speed it has.
-  faceTo(heading) {
-    this.fromEuler(heading, 0, 0, this.q);
+  faceTo(heading, pitch = 0) {
+    this.fromEuler(heading, pitch, 0, this.q);
     this.qPrev.copy(this.q);
     this.qShow.copy(this.q);
     this.vel.copy(X).applyQuaternion(this.q).multiplyScalar(this.me.speed || 0);
     this.av.p = this.av.y = this.av.r = 0;
     this.stick.x = this.stick.y = 0;
+  }
+
+  // The craft is somewhere else now (craftplace.js): it flies on from there, and the view does not travel.
+  wasPut(u) {
+    if (u !== this.me) return;
+    this.faceTo(u.heading, u.pitch);
+    this.sv = u.speed;
+    this.sa = this.tv = this.pv = this.rv = this.ta = this.pa = this.ra = 0;
+    this.boosting = this.drifting = false;
+    this.oobAt = 0;
+    if (this.lift?.H.ship) this.lift.H.release(u);
+    this.lift = null;
+    this.inside.clear();
+    this.bayFlight.reset();
+    this.cam.ready = false;
+    this.cam.yaw = u.heading;
   }
 
   drawBounds(g, W, H) {
@@ -5140,6 +5255,7 @@ export class SpaceShooter extends ShooterBattle {
 
   finish() {
     if (this.state === 'over') return;
+    this.records.tell();
     this.release();
     this.stopEngine();
     this.state = 'over';
@@ -5840,7 +5956,7 @@ export class SpaceShooter extends ShooterBattle {
       });
       g.globalAlpha = 1;
     }
-    if (this.kind === 'fighter' && this.guns.length) {
+    if (this.kind === 'fighter' && this.armedGuns.length) {
       const pp = this.placeLead(T);
       if (pp.ok) {
         _s2.x = pp.x;
@@ -5895,7 +6011,7 @@ export class SpaceShooter extends ShooterBattle {
   // The same while a mod's HUD draws the marks.
   followLead(W, H) {
     const T = this.target;
-    if (!T || T.dead || !this.guns.length) return;
+    if (!T || T.dead || !this.armedGuns.length) return;
     this.r.project(T.x, T.y, T.z || 0, _s);
     if (!_s.behind && _s.x > 0 && _s.y > 0 && _s.x < W && _s.y < H) this.placeLead(T);
   }
@@ -6523,13 +6639,13 @@ export class SpaceShooter extends ShooterBattle {
       label(g, ownText('Charge'), xr - n - 10, y + 50, { size: 10, align: 'right' });
       meter(g, x + 30, y + 62, xr - x - 30, 4, charge, ok ? COL.text : COL.foeHot);
       const bits = [];
-      if (this.gun2.length) {
+      if (this.armedLaunchers.length) {
         const g2 = this.armedLaunchers[0],
           kind = g2.homing && this.locked ? ownText('Locked') : ownText(launcherKind(g2));
         bits.push([`${kind} ${this.ammo}/${this.ammoMax}`, this.locked ? COL.warn : this.ammo >= 1 ? COL.text : COL.dim]);
       }
       if (this.selfAimed) label(g, this.selfAimed.engaged ? ownText('Turret firing') : ownText('Turret ready'), x + 30, y + 22, { size: 9, color: this.selfAimed.engaged ? COL.warn : COL.dim });
-      bits.push([this.cm > 0 ? ownText('Countermeasures {cm}s', { cm: Math.ceil(this.cm) }) : ownText('Countermeasures ready'), this.cm > 0 ? COL.dim : COL.own]);
+      if (this.allows('Countermeasures')) bits.push([this.cm > 0 ? ownText('Countermeasures {cm}s', { cm: Math.ceil(this.cm) }) : ownText('Countermeasures ready'), this.cm > 0 ? COL.dim : COL.own]);
       let bx = xr;
       for (const [t, c] of bits.reverse()) bx -= label(g, t, bx, y + h - 12, { size: 9, color: c, align: 'right' }) + 16;
       if (this.sq && this.sq.fighters.length > 1)
@@ -6598,6 +6714,7 @@ export class SpaceShooter extends ShooterBattle {
     if (this.effects && this.r.flightEffects === this.effects) this.r.flightEffects = null;
     this.effects?.dispose();
     this.world.sounds?.dispose();
+    if (this.deathSounds) this.r.deathSounds = null;
     this.world.sounds = null;
     this.removeStandIns?.();
     this.madeSounds?.dispose();

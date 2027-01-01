@@ -415,7 +415,7 @@ export function useAbility(world, e, kind, on = true, target = null, approach = 
   const st0 = lead.abilities.find(s => s.def.kind === kind);
   if (!st0) return 'No such ability';
   const def = st0.def;
-  if (on && world.pilotAbilities?.isOff(def)) return 'Not available';
+  if (on && (world.pilotAbilities?.isOff(def) || world.controlRules?.orders.allows(lead.id, 'Abilities') === false)) return 'Not available';
   if (on && abilityLocked(world.campaign, def, world.marketOf(lead))) return 'Must be bought on the Black Market';
   if (on && world.powerOverrides && [e.type, lead.type].some(t => powerSwitchedOff(world, lead.player?.factionName, t, def))) return 'Not available';
   if (on) {

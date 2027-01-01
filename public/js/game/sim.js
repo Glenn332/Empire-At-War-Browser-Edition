@@ -41,6 +41,7 @@ import { losingSideBonus } from './losingbonus.js';
 import { getModelData, buildModel, flattenModel, PartGroup } from '../model.js';
 import { flyCourse } from './shipcourse.js';
 import { boltSize, boltSpeed } from './boltspeeds.js';
+import { isLockCut } from './locksight.js';
 import { keepInSight, sightOf, torpedoAtShip } from './missilesights.js';
 import { HitGrid } from './hitgrid.js';
 import { Shot, ShotStore, SHOT_PLAIN, SHOT_GENERAL } from './shots.js';
@@ -504,7 +505,7 @@ const ambientDelay = type => {
 };
 // A fighter-flown unit with no minimum speed (Min_Speed 0) can stand still; real fighters always keep flying.
 const stopsWhenIdle = fighter => !(fighter.minSpeed > 0);
-const flownThrough = u => (u.isField ??= isFieldType(u.type) || (u.isStructure && !u.type.behaviors().has('SPACE_OBSTACLE')));
+export const flownThrough = u => (u.isField ??= isFieldType(u.type) || (u.isStructure && !u.type.behaviors().has('SPACE_OBSTACLE')));
 
 const shadowModels = new WeakMap();
 const castsShadow = m => {
@@ -1215,6 +1216,7 @@ export class Unit {
     this.defense = null; // how much of what hits it counts (shipdefense.js)
     this.strike = null; // its part of the work of a bomber strike
     this.suspended = undefined;
+    this.standsStill = false; // held where it is by a mode's script (craftorders.js)
     this.course = null;
     this.restricted = null;
     this.captured = false;
@@ -4467,11 +4469,14 @@ export class World {
     }
     // (a craft diving out of an Orbital Battlefront's space battle for the surface is flown by its dive: see
     // orbitdive.js)
+    const isHeld = u.standsStill && !u.pilot;
+    if (isHeld) u.speed = 0;
     if (u.isFighter) {
-      if (u.scriptCourse) flyCourse(this, u, dt);
+      if (isHeld) u.syncObj();
+      else if (u.scriptCourse) flyCourse(this, u, dt);
       else if (!u.suspended && !u.diving) this.fighterDecisions.add(u);
     } else {
-      if (u.isMobile && !u.suspended && !u.diving) this.updateShip(u, dt);
+      if (u.isMobile && !isHeld && !u.suspended && !u.diving) this.updateShip(u, dt);
       this.updateWeapons(u, dt);
       if (u.weapon) this.updateTurret(u, dt);
     }
@@ -6000,7 +6005,8 @@ export class World {
     if (u.hasTurretHardpoints) u.turnTurretHardpoints(dt);
     if (u.cloaked || u.holdFire) return;
     for (const hp of u.hardpoints) {
-      if (!hp.isWeapon || !hp.alive || !modeAllows(hp.modes, u.abilities) || (u.hyper && isPartBehind(hp))) continue;
+      if (!hp.isWeapon || !hp.alive || !modeAllows(hp.modes, u.abilities) || (u.hyper && isPartBehind(hp)) || this.isSwitchedOff?.(u, hp))
+        continue;
       if (hp.pulsesLeft > 0) {
         if (hp.pulseTimer > 0 && (hp.pulseTimer -= dt) > 0) continue;
       } else {
@@ -6071,7 +6077,7 @@ export class World {
   }
 
   updateTurret(unit, elapsed) {
-    if (unit.holdFire || unit.cloaked) return;
+    if (unit.holdFire || unit.cloaked || this.isSwitchedOff?.(unit, unit.weapon)) return;
     const weapon = unit.weapon;
     let target = unit.target && !unit.target.dead ? unit.target : null;
     const reach = enemy => (weapon.range + enemy.hitRadius) ** 2;
@@ -6566,6 +6572,9 @@ export class World {
       damageType: damageType || proj.str('Damage_Type'),
       owner: shooter.player,
       from: shooter.isSpecialWeapon ? null : shooter,
+      // the number of the person who fired it (pilotrecords.js), null for the computer
+      person: this.personOf?.(shooter) ?? null,
+      isSelfAimed: !!opts?.isSelfAimed,
       shields: proj.bool('Projectile_Does_Shield_Damage', true),
       hull: proj.bool('Projectile_Does_Hitpoint_Damage', true),
       homing,
@@ -7239,7 +7248,9 @@ export class World {
       x: hx,
       y: hy,
       z: hz,
-      proj: p.def
+      proj: p.def,
+      person: p.person,
+      isSelfAimed: p.isSelfAimed
     });
     this.projectileImpact(p, hit, armor, hx, hy, hz);
     if (p.def.bool('Projectile_Ion_Stun_On_Detonation')) this.ionHit(p, hit, hx, hy);
@@ -8721,7 +8732,7 @@ export class World {
     if (!nearest) return;
     const reach = this.reachOf(fighter, weapon, nearest) + nearest.hitRadius;
     if (!nearest.free && dist2(fighter, nearest) > reach * reach) return;
-    if (!this.canShoot(fighter, weapon) || this.isHiddenFrom(fighter, nearest) || this.holdShot?.(fighter, weapon, nearest)) return;
+    if (!this.canShoot(fighter, weapon) || this.isHiddenFrom(fighter, nearest, weapon) || this.holdShot?.(fighter, weapon, nearest)) return;
     weapon.pulsesLeft = weapon.pulses;
     if (this.fireFighter(fighter, weapon, target, true)) {
       if (weapon !== fighter.launcher) for (let bolt = 1; bolt < fighter.linked && !nearest.dead; bolt++) this.fireFighter(fighter, weapon, target, false);
@@ -8729,9 +8740,13 @@ export class World {
     } else weapon.pulsesLeft = 0;
   }
 
-  // Whether the land below a battle is between a craft and its target, so that a shot would only hit that.
-  isHiddenFrom(fighter, target) {
-    return !!this.ground && isBehindGround(this.ground, target, rangedTargetHeight(target) || 0, fighter.x, fighter.y, fighter.z || 0);
+  // Whether the land below a battle is between a craft and its target, so that a shot would only hit that, or a missile
+  // of this weapon would find no lock.
+  isHiddenFrom(fighter, target, weapon = null) {
+    if (!this.ground) return false;
+    const { x, y, z } = fighter;
+    if (isBehindGround(this.ground, target, rangedTargetHeight(target) || 0, x, y, z || 0)) return true;
+    return !!weapon && isMissileGun(weapon) && isLockCut(this, fighter, weapon, target);
   }
 
   pulseDone(u, w) {
@@ -8793,7 +8808,7 @@ export class World {
       }
       if (target?.isSquad) target = this.nearestOf(target, fighter);
       if (!target || target.dead || !this.canBear(fighter, hardpoint, target, this.reachOf(fighter, hardpoint, target))) continue;
-      if (!hardpoint.pulsesLeft && (this.isHiddenFrom(fighter, target) || this.holdShot?.(fighter, hardpoint, target))) continue;
+      if (!hardpoint.pulsesLeft && (this.isHiddenFrom(fighter, target, hardpoint) || this.holdShot?.(fighter, hardpoint, target))) continue;
       hardpoint.target = target;
       hardpoint.targetHp = fighter.squad?.target === target && fighter.squad.aimHp?.alive ? fighter.squad.aimHp : null;
       // Check the predicted impact point against the firing bone on every pulse.

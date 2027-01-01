@@ -49,13 +49,18 @@ export class AutoTurrets {
 
   fire(craft) {
     const { world, offers } = this.shooter;
+    if (world.controlRules?.orders.allows(craft.id, 'Guns') === false) return;
     if (craft.dead || craft.cloaked || craft.hyper || craft.holdFire || craft.ionUntil > world.time || world.time < (this.readyAt.get(craft) || 0)) return;
     const turret = offers.turretOf(craft),
       shot = turret && shotOf(turret),
       target = shot && nearestTo(craft, world, turret.Range);
     if (!target) return;
     this.readyAt.set(craft, world.time + turret.Delay);
-    world.launch(shot, craft, target, null, craft.x, craft.y, craft.z || 0, shot.str('Damage_Type'), 0, { range: turret.Range + BEYOND, damage: turret.Damage });
+    world.launch(shot, craft, target, null, craft.x, craft.y, craft.z || 0, shot.str('Damage_Type'), 0, {
+      range: turret.Range + BEYOND,
+      damage: turret.Damage,
+      isSelfAimed: true
+    });
     if (world.viewerSees(craft)) world.hearWeapon(craft, (turret.weapon ||= { proj: shot }), craft.x, craft.y, craft.z);
   }
 }

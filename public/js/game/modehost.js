@@ -2,6 +2,7 @@
 // (setup.modScripts), beside the unit and story scripts. To this file both are modes. A mode is one more script of the battle's ScriptHost: the same virtual machine and functions, saved the same way.
 // In a multiplayer battle it runs on the host's machine alone, never cut short by a time budget. What it puts on the
 // screen is only a description, which each player's page draws (modehud.js, modshare.js).
+import { gatesObject } from './battlegates.js';
 import { controlObject } from './controlrules.js';
 import { controlHudFunctions, deployObject } from './controlscreens.js';
 import { editorObjects } from './editorscript.js';
@@ -177,6 +178,15 @@ export class ModeHost {
     this.flush();
   }
 
+  // Craft flew through gates of the script in the step that ends now (battlegates.js). personOf(unit): the number of the
+  // person who flies it, or undefined.
+  gatesPassed(passes, personOf) {
+    if (!passes.length) return;
+    for (const { name, unit, time, forward } of passes)
+      this.tell('On_Gate_Passed', name, this.scripts.wrap(unit.squad || unit), personOf(unit), time, forward);
+    this.flush();
+  }
+
   // Asks the scripts about something outside a battle step; true when one says it took care of it.
   ask(name, ...args) {
     let taken = false;
@@ -314,7 +324,15 @@ export class ModeHost {
         before = scripts.dying;
       scripts.dying = squad || unit;
       try {
-        this.tell('On_Unit_Killed', scripts.wrap(squad || unit), data.killer ? scripts.player(data.killer) : undefined);
+        const shooter = scripts.game.spaceShooter,
+          by = shooter?.lastBy?.get(unit);
+        this.tell(
+          'On_Unit_Killed',
+          scripts.wrap(squad || unit),
+          data.killer ? scripts.player(data.killer) : undefined,
+          by && scripts.wrap(by),
+          shooter?.personIn?.(unit)
+        );
       } finally {
         scripts.dying = before;
       }
@@ -334,7 +352,14 @@ export class ModeHost {
       squadron = craft.squad?.type,
       size = Math.max(1, (squadron && scripts.world.controlRules?.craft.membersOf(squadron).length) || squadron?.list('Squadron_Units').length || 1),
       by = scripts.game.spaceShooter?.lastBy?.get(craft);
-    this.tell('On_Craft_Killed', scripts.wrap(craft), killer ? scripts.player(killer) : undefined, size, by && scripts.wrap(by));
+    this.tell(
+      'On_Craft_Killed',
+      scripts.wrap(craft),
+      killer ? scripts.player(killer) : undefined,
+      size,
+      by && scripts.wrap(by),
+      scripts.game.spaceShooter?.personIn?.(craft)
+    );
   }
 
   tell(name, ...args) {
@@ -387,7 +412,27 @@ export class ModeHost {
       End_Battle: player => this.endBattle(playerOf(player)),
       __missing: scripts.absent('Battle')
     };
-    return { Battle, Ships: shipsObject(scripts), ...this.display.objects(inst, inst.mode.control ? controlHudFunctions(scripts) : {}), ...(inst.mode.fronts ? { Fronts: frontsObject(scripts) } : {}), ...(inst.mode.control ? { Reinforcements: reinforcementsObject(scripts), Fleet: fleetObject(scripts), Ground: groundObject(scripts), Orders: ordersObject(scripts), Control: controlObject(scripts), Pilot: pilotObject(scripts), Hangars: hangarsObject(scripts), Boarding: boardingObject(scripts), Deploy: deployObject(scripts) } : {}), ...(inst.mode.edits ? editorObjects(scripts, inst, (...call) => this.finish(...call)) : {}) };
+    return {
+      Battle,
+      Ships: shipsObject(scripts),
+      ...this.display.objects(inst, inst.mode.control ? controlHudFunctions(scripts) : {}),
+      ...(inst.mode.fronts ? { Fronts: frontsObject(scripts) } : {}),
+      ...(inst.mode.control
+        ? {
+            Reinforcements: reinforcementsObject(scripts),
+            Fleet: fleetObject(scripts),
+            Ground: groundObject(scripts),
+            Orders: ordersObject(scripts),
+            Control: controlObject(scripts),
+            Gates: gatesObject(scripts),
+            Pilot: pilotObject(scripts),
+            Hangars: hangarsObject(scripts),
+            Boarding: boardingObject(scripts),
+            Deploy: deployObject(scripts)
+          }
+        : {}),
+      ...(inst.mode.edits ? editorObjects(scripts, inst, (...call) => this.finish(...call)) : {})
+    };
   }
 
   everyone() {

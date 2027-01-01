@@ -660,7 +660,8 @@
           <p>
             <code>&lt;Foot_Shade /&gt;</code> next to it darkens the ground at the foot of trees, rocks and buildings, where little light
             from the sky comes to it. A ground that is not drawn cannot show it. <code>&lt;Shore /&gt;</code> gives plain water a wet edge
-            and lines of foam that run in over the shallows.
+            and lines of foam that run in over the shallows. With <code>&lt;Water_Weather /&gt;</code> rain, snow and dust change the water
+            they fall on.
           </p>
           <p>
             <code>&lt;Cliffs /&gt;</code> gives steep rock buttresses, gullies and ledges in its light. Write another one in the
@@ -702,6 +703,10 @@
             They line up before they fly in, slow down for bends and leave a way that turns out to be blocked. Flying this low costs some
             crashes, more of them in a narrow way. How often they use one is <code>&lt;Ways&gt;</code> in the levels of your computer
             pilots.
+          </p>
+          <p>
+            Hills and houses can be used as cover. With <code>Control.Set_Rule("Lock_Needs_Sight", 1)</code> a missile that needs a lock
+            only gets one while its pilot, a person or the computer, has a clear line to the target.
           </p>
           <p>In multiplayer everyone gets the same land and the same buildings. Players do not have to download anything.</p>
           <h3>Clouds</h3>

@@ -127,7 +127,7 @@ same(
       /'(Draw_\w+)'/g
     ),
     ...found(source('cockpitscreens.js'), /'(Set_\w+)'/g),
-    ...found(source('deployscreen.js') + source('pagecanvas.js'), /'(On_[A-Z]\w+)'/g),
+    ...found(source('deployscreen.js') + source('pagecanvas.js') + source('scorescreen.js'), /'(On_[A-Z]\w+)'/g),
     ...found(callers, /'(On_[A-Z]\w+)'/g)
   ],
   'the callbacks'
@@ -156,6 +156,7 @@ const [groundLook] = (
   source('groundleaves.js') +
   source('groundpictures.js') +
   source('groundshore.js') +
+  source('waterweather.js') +
   source('landsky.js') +
   source('groundlook.js')
 ).split('// The look in a file');

@@ -8,6 +8,7 @@ import { lighting } from '../model.js';
 import { loadModEffect } from '../d3d9/material.js';
 import { buildWater, WATER_ORDER } from './terrain.js';
 import { waterMaterials } from './groundmaterials.js';
+import { weatherOnWater } from './waterweather.js';
 
 const PIECE = 2400; // how wide the pieces of the surface are
 const EDGE = 5; // how deep it is where all of it is there: it fades in over this
@@ -130,11 +131,13 @@ const size = new THREE.Vector2(),
 
 export class GroundWater {
   // isDetailed(): whether this player wants it mirrored at full size every frame, craft too
-  // foam: how much of it there is along the land, from 0
-  constructor(ground, isDetailed = () => true, foam = 0) {
+  // foam: how much of it there is along the land, from 0; byWeather: how much rain, snow and dust do to it (waterweather.js)
+  constructor(ground, isDetailed = () => true, foam = 0, byWeather = null) {
     this.ground = ground;
     this.isDetailed = isDetailed;
     this.foam = foam;
+    this.byWeather = byWeather;
+    this.weather = byWeather && new THREE.Vector2();
     this.root = new THREE.Group();
     this.root.name = 'BattleWater';
     this.time = { value: 0 };
@@ -175,7 +178,8 @@ export class GroundWater {
       wave: new THREE.Vector4(ripple.tile > 0 ? ripple.tile : 150, ripple.turn, ripple.speed, ripple.heading),
       bend: map.bend * 0.02 * 200,
       time: this.time,
-      foam: this.foam
+      foam: this.foam,
+      weather: this.weather
     });
     this.materials = [bed, top];
     this.layPieces();
@@ -217,6 +221,11 @@ export class GroundWater {
   step(seconds) {
     this.time.value = (this.time.value + seconds) % 36000;
     this.sheet?.userData.tick(seconds);
+  }
+
+  // kind: what falls, or null; level: how strong the weather is; wind: how strong its wind, or null
+  fallOn(kind, level, wind) {
+    if (this.weather) weatherOnWater(this.byWeather, kind, level, wind, this.weather);
   }
 
   isSeen(camera) {

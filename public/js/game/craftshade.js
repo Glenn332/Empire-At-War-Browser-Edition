@@ -50,12 +50,12 @@ export function underFoot(foot, x, y) {
 }
 
 // What share of the sun, of the sky and of the highlight gets to a place `height` over the ground at (x, y).
-export function lightAt(x, y, height, open, rayed, storm, mapped, foot = null, to = []) {
+export function lightAt(x, y, height, open, rayed, storm, mapped, foot = null, to = [], least = LEAST) {
   const depth = foot ? Math.min(1, Math.max(0, foot.strength ?? 1)) : 0,
     sun = lighting.sunDir.value,
     low = Math.max(sun.z, 0.3),
     crowns = 1 + (Math.min(1, 0.34 + 0.8 * underFoot(foot, x, y)) * (1 - smooth(30, 300, height)) + smooth(30, 300, height) - 1) * depth,
-    sky = Math.max(LEAST, crowns * (0.2 + 0.8 * open)),
+    sky = Math.max(least, crowns * (0.2 + 0.8 * open)),
     through =
       1 +
       (Math.max(0.02, underFoot(foot, x + (sun.x / low) * 60, y + (sun.y / low) * 60)) ** ((1.4 * Math.max(0, 1 - height / 320)) / low) -
@@ -65,7 +65,7 @@ export function lightAt(x, y, height, open, rayed, storm, mapped, foot = null, t
   if (storm) {
     const [sunShare, airShare] = CLOUDED[storm] || PALE;
     to[0] = sunShare * sky;
-    to[1] = Math.max(LEAST, airShare * sky);
+    to[1] = Math.max(least, airShare * sky);
     to[2] = 0.18 * sky;
   } else {
     // (the shadow map holds trunks and towers, not every crown: some sun still filters through)
@@ -80,19 +80,21 @@ export class CraftShade {
   constructor() {
     this.known = new WeakMap();
     this.turn = 0;
+    this.light = { shade: 1, least: LEAST }; // <Craft_Light> of the <Ground_Look>
   }
 
   begin(world, dt, eye, groundView = null) {
     this.world = world;
     this.ground = world?.ground || null;
     this.dt = dt;
+    this.light = groundView?.look?.craftLight || this.light;
     this.eye = eye;
     this.foot = groundView?.foot || null;
     this.pilot = groundView?.pilot?.() || null;
     const weather = groundView?.weather?.now;
     this.storm = groundView?.isCovered && weather?.level > 0.2 ? (weather.name || 'rain').toLowerCase() : '';
     const [sunShare, airShare] = this.storm ? CLOUDED[this.storm] || PALE : [1, 1];
-    this.afar = (this.open ||= new THREE.Vector4()).set(sunShare, airShare, this.storm ? 0.18 : 1, MARK);
+    this.afar = this.tinted((this.open ||= new THREE.Vector4()), sunShare, airShare, this.storm ? 0.18 : 1);
     const near = (this.near ||= []);
     near.length = 0;
     for (const unit of world.units)
@@ -100,6 +102,11 @@ export class CraftShade {
     this.asked = new Set();
     for (let i = 0; i < Math.min(ASKED, near.length); i++) this.asked.add(near[this.turn++ % near.length]);
     if (this.turn > 1e6) this.turn = 0;
+  }
+
+  // The light of a place, as strong as the mod wants it.
+  tinted(tint, ...light) {
+    return tint.set(...light.map(value => value * this.light.shade + (1 - this.light.shade)), MARK);
   }
 
   // Whether `unit` was just seen for the first time (true once, so render.js hooks its materials).
@@ -144,11 +151,11 @@ export class CraftShade {
         this.storm,
         lighting.shadowOn.value > 0.5 && distance2 < MAPPED * MAPPED,
         this.foot,
-        (this.to ||= [])
+        (this.to ||= []),
+        this.light.least
       ),
       step = first ? 1 : 1 - Math.exp(-PACE * this.dt);
     for (let i = 0; i < 3; i++) state.now[i] += (wanted[i] - state.now[i]) * step;
-    state.tint.set(state.now[0], state.now[1], state.now[2], MARK);
-    return state.tint;
+    return this.tinted(state.tint, ...state.now);
   }
 }

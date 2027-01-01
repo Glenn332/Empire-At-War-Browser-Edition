@@ -144,18 +144,18 @@ export const TAGS = [
       ['<Space_Sky Stars Depth Keep>', 'With `<Direct_Control>` in space: how the sky is drawn, where `<Skies>` says which sky it is. The nebula gets finer threads and dust in its own place and colours, and the stars are drawn as points of many strengths. `Stars` is how many there are and `Depth` how strong the threads and the dust are, each from 0 to 3 and 1 when left out; with 0 the stars or the nebula of the map stay. `Keep="Bespin, My_Sky"` names words in the names of sky models that are left alone: with a sky model of the map whose `Space_Model_Name` has one of them in it, in capitals or not, the whole sky stays as the map has it. The sun stands where the light comes from. The large planets of a map are another row: `Planet` of `<Map_Objects>`.'],
       ['<Space_Fields>', 'With `<Direct_Control>` in space: how nebulae, ion storms and asteroid fields work and look. See Space_Fields.'],
       ['<Type_Copies>', 'With `<Direct_Control>` in space: the file with the types it copies for its battles, from `Data/XML/Type_Copies` and without `.xml`. See Type_Copies.'],
-      ['<Briefings>', 'With `<Direct_Control>` in space: what the loading screen says. Each `<Title When="...">` and `<Briefing When="...">` holds a text. The first title and one of the texts that fit are shown. `When="Target=1 Team=2 | Target=2"` names values of settings and the player\'s team, 1 or 2; `|` separates lists of which one has to fit. `<Side Factions="EMPIRE" Word="Imperial" />` gives the word for a side, with a `Marker` only in the game that has that type. In a text `{own}` and `{enemy}` are those words, `{an enemy}` has its article, `{near}` is "near Kuat" or "in deep space", `{on}` is "on Kuat" or "on the planet below" and `{place}` the planet or the map. `{Own}` starts a sentence.'],
+      ['<Briefings>', 'With `<Direct_Control>` in space: what the loading screen says. Each `<Title When="...">` and `<Briefing When="...">` holds a text. The first title and one of the texts that fit are shown. `When="Target=1 Team=2 | Target=2"` names values of settings and the player\'s team, 1 for the first; `|` separates lists of which one has to fit. `<Side Factions="EMPIRE" Word="Imperial" />` gives the word for a side, with a `Marker` only in the game that has that type. In a text `{own}` and `{enemy}` are those words, and with several kinds of enemies `{enemy}` is just "enemy". `{an enemy}` has its article, `{near}` is "near Kuat" or "in deep space", `{on}` is "on Kuat" or "on the planet below" and `{place}` the planet or the map. `{Own}` starts a sentence.'],
       ['<Cockpits>', 'With `<Direct_Control>` in space: the file with the cockpits players can fly from, from `Data/XML/Cockpits` and without `.xml`. See Cockpits.'],
       ['<Flight_HUD>', 'With `<Direct_Control>` in space: the script that draws your own HUD while a player flies a craft, from `Data/Scripts` and without `.lua`: `Flight_HUD/My_HUD`. See A HUD of your own.'],
       ['<Ground_HUD>', 'With `<Direct_Control>` on land: the script that draws your own HUD while a player fights on foot or in a vehicle, from `Data/Scripts` and without `.lua`: `Ground_HUD/My_HUD`. See A HUD of your own on land.'],
       ['<Deploy_Screen>', 'With `<Direct_Control>` in space: the script that draws your own screen where a player chooses a craft, from `Data/Scripts` and without `.lua`: `Deploy_Screen/My_Hangar`. See A deploy screen of your own.'],
       ['<Setup_Screen>', 'With `<Main_Menu>`: the script that draws your own screen where a battle is set up, alone and in multiplayer, from `Data/Scripts` and without `.lua`: `Setup_Screen/My_Setup`. See A setup screen of your own.'],
       ['<Score_Screen Countdown="20" Vary="Target">', 'With `<Direct_Control>` in space: the script that draws your own scoreboard and the choice of the next map, from `Data/Scripts` and without `.lua`: `Score_Screen/My_Scores`. `Countdown` is how many seconds players have to choose, 20 when left out. `Vary` names a number setting of your mode that each map on offer gets another value of, from 1 up. See A scoreboard of your own.'],
-      ['<Shared_Notes>', 'A name. What the deploy screen and the scoreboard keep with `Save` then goes into one book of this name, up to 600 notes, for every mode that names it: a record of all battles a player flew, for example. Without it each script has 60 of its own.'],
+      ['<Shared_Notes>', 'A name. What the deploy screen and the scoreboard keep with `Save` then goes into one book of this name, up to 600 notes, for every mode that names it: a record of all battles a player flew, for example. A note there can be a text of up to 100,000 letters, and all of them together 400,000. `Save` returns false when there is no room. Without it each script has 60 of its own.'],
       ['<Battle_Effects>', 'With `<Direct_Control>` in space: explosions, shots, engine glow and other effects of your own. See Effects and music of your own.'],
       ['<Battle_Music>', 'With `<Direct_Control>` in space: the script that chooses the music, from `Data/Scripts` and without `.lua`: `Battle_Music/My_Music`. See Effects and music of your own.'],
       ['<Stand_In_Sounds>', 'With `<Direct_Control>` in space: sounds for events that the game or a mod beside yours does not have.'],
-      ['<Battle_Sounds>', 'With `<Direct_Control>` in space: how guns, jumps and the end of a battle sound.'],
+      ['<Battle_Sounds>', 'With `<Direct_Control>` in space: how guns, jumps, lost craft and ships and the end of a battle sound.'],
       ['<Voices>', 'With `<Direct_Control>` in space: what pilots and officers say. See A battle in the distance and voices.'],
       ['<Battle_Ground File Setting Value>', 'With `<Direct_Control>` in space: the battle is flown over land when your setting `Setting` has the value `Value`. `File` is a file of `Data/XML/Grounds` without `.xml` with the land maps to choose from, see Grounds. The value is only offered in a game that has one of the maps. When `Random` decides, it can only be this one where the planet of the chosen map has a ground in the file. See Battles over land.'],
       ['<True_Sizes>', 'With `<Direct_Control>` in space: the file with the real lengths of ships and craft, from `Data/XML/Sizes` and without `.xml`. See Ships at their true size.'],
@@ -228,6 +228,7 @@ export const TAGS = [
       ['<Heat_Sound When Sound Volume Every>', 'What the pilot hears of their own guns with the rule `Gun_Heat`, in place of the tones of the game. `When` is `Hot` as they get close to overheating, `Overheated`, or `Ready` when they can fire again. `Sound` names events, of which the first that exists is played, with a `Volume` from 0 to 100, at most once in `Every` seconds.'],
       ['<Hit_Sound When Every Within Softer Softest Drift>', 'What a pilot hears when the own shots hit something, in place of the tones of the game. `When` is `Shield`, `Hull`, `Torpedo` for a missile or torpedo, or `Kill`. It is not played within `Every` seconds of the last one. Hits within `Within` seconds of each other get softer, each by the factor `Softer`, down to `Softest`. `Drift` is how much the pitch differs from one to the next (0.05). The rule `Hit_Sounds` and `View.Set_Hit_Volume` still count.'],
       ['<Tone Wave From To After Time Volume>', 'In `<Hit_Sound>`: one of the tones it is made of. `Wave` is `Sine`, `Triangle`, `Square`, `Sawtooth` or `Noise`. It goes from the pitch `From` to `To`, both in hertz, starts `After` seconds and lasts `Time` seconds, with a `Volume` from 0 to 100.'],
+      ['<Unit_Death On Types Event Volume Game>', 'What is heard of a craft or ship that is lost, together with the sound in its own XML (`Death_SFXEvent_Start_Die`). `On` is what it flew into or came down on: `Ship`, `Rock` or `Air` in space (`Air`: nothing, it was shot down), and over land also `Building` (one that belongs to a side), `Shield`, `Plant`, `Thing` (a rock, a house of the map or anything else that stands there), `Water`, `Lava`, `Snow`, `Dust`, `Grass`, `Stone`, or `Ground` for any of the last four. The first row that fits is heard. A row without `On` is for what craft are built of. It is heard as well, whatever they hit, and again only the first that fits. `Types` names the types it counts for (`TIE_*`), also ships and stations, or `*` for all there are. When left out it counts for all fighters and bombers. Of the events in `Event` the first that the game has is played, with a `Volume` from 0 to 100. A craft that falls burning (`Falling_Craft` of a `<Ground>`) is heard again where it comes down.'],
       ['<Jumps Length Deeper Farther Farthest Leaving>', 'The jump of a ship longer than `Length` sounds deeper, by the power `Deeper` of how many times as long it is (0.06), and is heard farther, by the power `Farther` (0.25), up to `Farthest` times as far. This goes for ships that arrive, retreat or are sent away. `Leaving` is the event for those a script sends away with `Fleet.Jump_Out`, which are silent without it. A `SFXEvent_Leave_To_Hyperspace` in the XML of their faction comes first.'],
       ['<End_Lines Match_Result>, <End_Line Factions Won Lost Game>', 'What is said when the battle ends: the events `Won` and `Lost` for these `Factions`. `Match_Result="Yes"` leaves out recordings that are named for the other result.']
     ]
@@ -376,7 +377,7 @@ export const TAGS = [
       ['<Ground Ways="My_Ways">', 'The file with the ways of this map, without `.xml`.'],
       [
         '<Way Name>',
-        'One way. `Name` is for you. Pilots fly along it in both directions, to get away from someone behind them or after an enemy who is in it. Where the end of a way lies in another, they can fly on into that one.'
+        'One way. `Name` is for you. Pilots fly along it in both directions, to get away from someone behind them or after an enemy who is in it. Where the end of a way lies in another, they can fly on into that one, and slow down for the corner between the two.'
       ],
       [
         '<Point>-1200, 300, 90</Point>',
@@ -578,6 +579,8 @@ export const TAGS = [
       ['Pictures="rock cliff"', 'In `<Cliffs>`: words in the names of the pictures that are rock. Without it `rock`, `cliff`, `stone`, `mount`, `crater`, `lava` and `volc` count, and some short forms of them in the maps of the game.'],
       ['<Foot_Shade Strength="1">', 'The ground is darker at the foot of trees, rocks and buildings, so that they stand on the land and not above it. `Strength` is from 0 to 2. A ground that is not drawn (`Drawn="No"` on a `Made` map) cannot show it.'],
       ['<Shore Wet="1" Foam="1">', 'The ground is dark and wet along the water, and thin lines of foam run in over the shallows. `Wet` and `Foam` are how much of each, from 0 to 2. Lava, ice and water that your mod draws with a shader of its own have no foam, and only plain water makes the ground wet.'],
+      ['<Craft_Light Shade="1" Least="0.3">', 'Craft are lit by the place they fly at: darker under a roof, between walls and in a wood, grey in rain. `Shade` is how much of that they take, from 0, lit as in the open everywhere, to 1, and `Least` the share of the light of the sky that is always left. Without the row it is `1` and `0.3`.'],
+      ['<Water_Weather Rain="1" Snow="1" Dust="1">', 'The weather changes plain water: rain makes rings on it, roughens it and dulls what it mirrors, snow makes it still and grey, and in a sandstorm or falling ash dust lies on it. The numbers are how strong each is, from 0 to 2. It comes and goes with the weather, that of the map or one of your `<Weathers>`, and a `Wind` makes the water rougher. `<Water_Weather />` is enough. It only changes what is drawn. Without the row water looks the same in all weather.'],
       ['<Shield Unit Color>', 'The shield over a place on the ground. `Unit` is the building whose shield it looks like, without it one of the same faction. `Color` is three numbers from 0 to 1 that are mixed into its own.']
     ]
   },
@@ -948,8 +951,8 @@ export const CALLBACKS = [
       ['Definitions()', 'Called first. Set `ServiceRate` here: the seconds between two calls of `On_Update` (0.1 when you leave it out). Also give your own values their start.'],
       ['On_Battle_Start()', 'The battle begins.'],
       ['On_Update(elapsed)', 'Called again and again while the battle runs. `elapsed` is the time in seconds since the last call.'],
-      ['On_Unit_Killed(unit, killer)', 'A unit was lost. A squadron counts when its last fighter falls. `killer` is a player, or nil.'],
-      ['On_Craft_Killed(craft, killer, size, by)', 'In space: a single fighter or bomber was lost. `size` is how many craft its squadron has when it is whole. In a battle with `<Direct_Control>`, `by` is the craft or ship that hit it last, or nil.'],
+      ['On_Unit_Killed(unit, killer, by, person)', 'A unit was lost. A squadron counts when its last fighter falls. `killer` is a player, or nil. In a battle with `<Direct_Control>`, `by` is the craft or ship that hit it last, or nil, and `person` the number of the one who flew it, or nil.'],
+      ['On_Craft_Killed(craft, killer, size, by, person)', 'In space: a single fighter or bomber was lost. `size` is how many craft its squadron has when it is whole. In a battle with `<Direct_Control>`, `by` is the craft or ship that hit it last, or nil, and `person` the number of the one who flew it, or nil for a computer pilot. A crash counts for whoever was chasing the craft, if anyone was.'],
       ['On_Hardpoint_Destroyed(ship, by)', 'In a space battle with `<Direct_Control>`: a hardpoint of a ship was destroyed by the other side. `by` is the craft or ship that hit it last.'],
       ['On_Unit_Built(unit, player)', 'A player finished building a unit.'],
       ['On_Ship_Left_Behind(ship)', 'A ship you hold with `Ships.Restrict` stayed while its fleet retreated. Return true when you dealt with it, for example with `Ships.Capture`. Otherwise it gets away.'],
@@ -961,6 +964,10 @@ export const CALLBACKS = [
       [
         'On_Quit()',
         'The player picked Quit in the menu and confirmed it. Return true to stay for now, for example to show how it went first. Quitting again within 20 seconds always leaves. Not in a battle in space with `<Battle_Thread>`.'
+      ],
+      [
+        'On_Gate_Passed(name, craft, person, time, forward)',
+        'A craft or ship came through a gate of `Gates.Set`. `person` is who flies it, as in `On_Flight_Key`, or nil for a computer pilot. `time` is the moment in seconds of the battle, more exact than a step of it: compare it with others, or with `Battle.Get_Time()`. `forward` is true when the craft flew the way the gate faces, or into a ball. Of a squadron only the leader counts.'
       ],
       ['On_Battle_End()', 'The battle is over.']
     ]
@@ -1039,7 +1046,11 @@ export const CALLBACKS = [
     title: 'With Score_Screen',
     rows: [
       ['Draw_Result(Pen)', 'Draw the whole window after the battle, up to 20 times a second. `On_Press`, `On_Key` and `On_Wheel` work as on a deploy screen, but only now.'],
-      ['Draw_Scores(Pen)', 'Draw the scoreboard during the battle, while the player holds the key of the action `Scoreboard`. Nothing can be clicked then.']
+      ['Draw_Scores(Pen)', 'Draw the scoreboard during the battle, while the player holds the key of the action `Scoreboard`. Nothing can be clicked then.'],
+      [
+        'On_Left(is_won)',
+        'The player leaves before `Draw_Result`, or closes the page: the last chance to `Save` what `Score_Screen.Get_Record` says. `is_won` is nil when the battle was not decided yet.'
+      ]
     ]
   },
   {
@@ -1231,6 +1242,7 @@ export const OBJECTS = [
         ['Is_Drifting, Is_Inside, Is_Ionized', 'Whether it slides with its engines cut, whether the pilot looks from the cockpit, and whether ion shots hold it.'],
         ['Camera', 'The `Name` of the view of `<Pilot_Views>` the pilot looks from, or nil in the usual ones.'],
         ['Countermeasures, Protected', 'Seconds until countermeasures are ready again, and until the protection of a craft that just arrived ends. 0 when there is nothing to wait for. `Countermeasures` is nil when the rule turns them off.'],
+        ['Switched_Off', 'What your script has switched off with `Control.Set_Weapons`, as a table such as `{ Lock = true }`, or nil. A held craft has everything switched off.'],
         ['Power', 'How the power is split: `Engines`, `Weapons`, `Shields` (nil without shields) and `Most`, the most one of them can have. Nil when the rule `Power_Split` is off.'],
         ['Kills, Assists, Deaths, Score, Points', 'What the pilot did in this battle, and the points left to buy craft with.'],
         ['X, Y, Z, Heading, Roll', 'Where the craft is in the battle, which way it faces and how far it is rolled, in radians.'],
@@ -1256,7 +1268,7 @@ export const OBJECTS = [
         ['Strain', 'How long and hard the craft has been turning, from 0 to 1.'],
         ['Ion', 'While an ion hit slows the craft: `Left` and `Most`, the seconds left and in all, and `Age`, the seconds since the hit. Otherwise nil.'],
         ['Abilities', 'By kind, whether each is on: `Abilities.SPOILER_LOCK`.'],
-        ['Target', 'The target, or nil. It has `Name`, `Type`, `Cockpit`, `Is_Craft`, `Is_Enemy`, `Distance`, `Radius`, `Hull`, `Shield` and `Has_Shield`.'],
+        ['Target', 'The target, or nil. It has `Name`, `Type`, `Cockpit`, `Is_Craft`, `Is_Enemy`, `Distance`, `Radius`, `Hull`, `Shield` and `Has_Shield`. `Is_Behind_Cover` is true when, by the rule `Lock_Needs_Sight`, no missile can lock on because something stands before it.'],
         ['Target.Place, Lead, Weapon_Lead', 'Where the target is from the eye, and where to aim the guns and the missiles to hit it. Each has `Ahead`, `Right` and `Up`.'],
         ['Target.Nose, Top, Side', 'Which way the target faces: its front, its top and its right side, written the same way.']
       ]
@@ -1396,6 +1408,10 @@ export const OBJECTS = [
       ['Get_Craft()', 'What there is to choose from, as a list. See below.'],
       ['Get_State()', 'A table with `Selected` (a number in that list, or nil), `Points` to spend, `Score`, `Kills`, `Assists`, `Deaths`, `Reinforcements`, `Side` (the name of the faction), `Is_Coming` (a craft is on its way), `Can_Retreat`, `Has_Pad`, `Time` in seconds, and `Pointer`, the marked place under the mouse.'],
       ['Get_Value(name)', 'A value your battle script gave with `HUD.Set_Value`, or nil.'],
+      [
+        'Get_Record()',
+        'What the player of this computer did with their own hands in this battle, with the rule `Pilot_Records`. Otherwise nil. See `Get_Record` of `Score_Screen`.'
+      ],
       ['Select(number)', 'Chooses one of the list. Without a number nothing is chosen, as when the screen opens.'],
       ['Launch()', 'Asks for what is chosen. Nothing happens when the player cannot have it now.'],
       ['Tell(name, value)', 'Sends something the player chose here to your battle script, which hears it in `On_Deploy_Choice`.'],
@@ -1491,6 +1507,10 @@ export const OBJECTS = [
     rows: [
       ['Get_Pilots()', 'Everyone on the board as a list, best score first. See below.'],
       ['Get_State()', 'A table with `Is_Over`, `Is_Won`, `Is_Watching` for someone who only watches, `Time` in seconds, `Side` and `Enemy` (the names of the factions), `Mode` (the label `Mode_Name`), `Is_Multiplayer`, `Is_Host`, `Is_Host_Gone`, `Can_Choose` (false in Galactic Conquest, where the battle only leads back), `Left` (seconds until the next battle), `Vote` (the card the player chose, or nil), `Is_Swapping`, `Has_Pad` and `Pointer`, the marked place under the mouse.'],
+      [
+        'Get_Record()',
+        'What the player of this computer did with their own hands in this battle, while they flew and not by their wingmen. The script of the mode has it for everyone with `Control.Get_Record(person)`. Nil without the rule `Pilot_Records`. In multiplayer it can be a second old. A table with `Kills` and `Losses`, which are tables (below), `People` and `Heroes` among the kills, `Assists`, `Hardpoints`, `Shots` and `Hits` of the guns the player aims, `Missiles` and `Missile_Hits`, `Damage_To_Craft` and `Damage_To_Ships`, `Best_Streak` of kills in one craft, and `Craft`, a list with `Type`, `Time` in seconds, `Kills`, `Losses`, `Shots` and `Hits` of every craft flown.'
+      ],
       ['Get_Cards()', 'The three maps on offer, each with `Number`, `Map`, `Name`, `Votes` and `Setting`, its value of the setting that `Vary` names. Empty while they are looked up.'],
       ['Get_Value(name)', 'A value your battle script gave with `HUD.Set_Value`, or nil.'],
       ['Vote(number)', 'Votes for a map. When the time is up, the one with the most votes is played.'],
@@ -1508,7 +1528,12 @@ export const OBJECTS = [
       title: 'What each of the pilots tells',
       rows: [
         ['Name, Is_Person, Is_You, Is_Own_Side', 'Who it is. Computer pilots have the names of `Control.Set_Pilot_Names`.'],
-        ['Kills, Assists, Deaths, Hardpoints, Score', 'What they did.']
+        ['Kills, Assists, Deaths, Hardpoints, Score', 'What they did.'],
+        ['Fighter, Bomber, Transport, Corvette, Frigate, Capital, Super, Structure', 'The `Kills` of `Get_Record`, by size.'],
+        [
+          'Craft, Ship, Crash, Other',
+          'The `Losses` of `Get_Record`, by what destroyed the craft. `Other` is leaving the battle, for example.'
+        ]
       ]
     }
   },
@@ -1750,6 +1775,41 @@ export const OBJECTS = [
       ['Set_Pilots(player, level)', 'How well the computer pilots of a side fly: the name of a level of your `<Computer_Pilots>`. Without a call they fly as in Battlefront.'],
       ['Set_Sectors(player, places, reach)', 'Spreads the computer pilots of a side over the battle. The places are a list of tables with `X`, `Y` and `Z`. Each pair of craft keeps to one of them and fights what comes within `reach`, 2200 when left out. Bombers, wingmen of a person and craft with an order of your script are left alone. Needs `<Computer_Pilots>`. An empty list stops it.'],
       ['Set_Pilot(squadron, values)', 'The same for one squadron: `Level`, `Speed` (a share of its own), and `Is_Passive` for a target that only circles `Around` (a unit or a position) at `Radius` and dodges. Its guns fire unless you call `Prevent_All_Fire` on it. With `Keeps_Abilities = true` it uses no ability until your script does with `Activate_Ability`. With `Stay_Within = 2000` it fights only what comes that near to `Around`, or right up to it, and flies back when it is farther off: for the escort of a bomber or the guards of a ship. `false` lets it fly as its side again. Needs `<Computer_Pilots>`.'],
+      [
+        'Hold(units, on)',
+        'A craft, squadron or ship of a battle in space, or a list of them, stands still from now on, whoever flies it, until you call it with `false`. A held craft cannot fire or use an ability, and its pilot can look around and set the throttle. The guns of a ship go on firing: stop them with `Prevent_All_Fire`. Everyone you let go in one step starts together, but a player who joined sees it later by their connection.'
+      ],
+      ['Is_Held(unit)', 'Whether it is held now.'],
+      [
+        'Set_Weapons(units, values)',
+        'What a craft, squadron, ship or station, or each in a list of them, may use, whoever flies it, each `true` or `false`: `Guns`, `Missiles`, `Lock`, `Abilities`, which includes S-foils, and for a craft that a person flies `Strong_Shot` and `Countermeasures`. What you leave out stays as it is, and all of it can change in flight. Without `Lock` only missiles that need none can be fired. The marks of the HUD and the sound of the lock go with it.'
+      ],
+      ['Get_Weapons(unit)', 'The same table as it is now, with `true` or `false` for each. A held craft may use nothing.'],
+      [
+        'Set_Pace(units, values)',
+        'How fast a craft, squadron or ship, or each in a list of them, flies for a while, whoever flies it: `Speed` and `Turning` as shares of its own, from 0.05 to 4, and `Seconds`, without which it lasts until you call it with `false`. A second call replaces the first. `Boost` gives the person who flies it that share of their boost back, 1 for all of it, or takes it away below 0. For a nebula that slows ships, for example, or an engine that was hit.'
+      ],
+      ['Get_Pace(unit)', 'The `Speed` and `Turning` it was given, and the `Seconds` that are left of them, or nil when it flies as usual.'],
+      [
+        'Put(craft, position, facing, pitch, speed, options)',
+        'Puts a craft, squadron or ship of a battle in space somewhere else at once, whoever flies it: to the other end of a wormhole, for example, or back into a formation. The others of a squadron keep their places beside its leader. The angles are in degrees. Without `facing` and `speed` it keeps its own, and without `pitch` it flies level. `{ Safe = 2 }` keeps it from harm for so many seconds, whatever it does. Says whether it is there: a lost craft, or one in hyperspace, is not. The flight through a `Gates` gate in between does not count.'
+      ],
+      [
+        'Rearm(units, number)',
+        'Gives the person who flies the craft, or each in a list, so many missiles, as many as it holds without a number. A number below 0 takes some away. Computer pilots do not count theirs. For a craft nobody flies yet it counts from its full load once somebody sits down. For missiles that are only picked up: `Missiles = false` with `Set_Weapons` and `Rearm(craft, -99)` when the craft comes in, then `Missiles = true` and `Rearm(craft, 2)` at the pickup. The rule `Missile_Reload` at 0 keeps them from coming back on their own.'
+      ],
+      [
+        'Seat(person, craft)',
+        'Puts a person into a fighter, bomber or ship of their side in a battle in space, whatever they do at that moment: right after they were shot down, in the deploy screen, in the hangar or in another craft. `person` is the number from `Get_People`, `On_Craft_Killed`, `On_Gate_Passed` or `Fleet.Get_Person`: 0 for the one who started the battle, or that of a player who joined. Call it with a craft you just brought in with `Fleet.Bring_In`, with `Jump = false` for one that is there at once: they sit in it in the next step, or once it is out of hyperspace. A craft they flew before stays in the battle. Says whether they get it, which they do not when somebody flies it, it is lost or it is of another side. To bring somebody back yourself after a loss, set the rule `Respawn_Delay` longer than your script waits, so that the deploy screen stays closed.'
+      ],
+      [
+        'Get_People()',
+        'Everyone in a battle in space, whether they fly or not, as a list of `Person` (the number `Seat` takes), `Name`, `Player` and `Craft`, which is nil while they have none. A player who joins is in it once their page has loaded.'
+      ],
+      [
+        'Get_Record(person)',
+        'What a person has done with their own hands so far, as in `Get_Record` of `Score_Screen`. Nil without the rule `Pilot_Records`, or for somebody who has not flown yet.'
+      ],
       ['Allow(seat, on)', 'Whether people may take over such a unit or seat. The seats are listed under Rules of direct control.'],
       ['Get_Loading_Players()', 'How many people of a multiplayer battle in space are not in it yet, because their pages are still loading. 0 when everyone is there. A script that waits for them should not wait forever.'],
       ['Get_Units(player)', 'The units people play now, of one player or of all.']
@@ -1766,6 +1826,35 @@ export const OBJECTS = [
         ['Missile_Shot', 'The projectile of a launcher it did not have. A concussion missile of the base game when left out.'],
         ['Wingmen', 'The share of the hull and shields that everybody but the leader of the squadron has.'],
         ['Squadron', 'How many craft fly in a squadron, from 1 to 24.']
+      ]
+    }
+  },
+  {
+    name: 'Gates',
+    needs: 'Direct_Control',
+    intro:
+      'Places in a battle in space, or over land, that tell your script in `On_Gate_Passed` when a craft or ship comes through: the mouth of a tunnel, the edge of a minefield, a crate to pick up, a line a convoy has to reach. They are not drawn. Put a prop or a `HUD.Marker` there. Nothing slips through, however fast it is. For a player who joined, the moment is that at which the host has their craft there, so it is late by their connection.',
+    rows: [
+      [
+        'Set(name, position, values)',
+        'Sets up a gate, up to 256 at once. The same name again moves or changes it, so one can go along with a ship. The values are below.'
+      ],
+      ['Get(name)', 'Its `Position` and the values it was set with, or nil.'],
+      ['Get_Names()', 'The names of all of them, as a list.'],
+      ['Get_Inside(name)', 'The craft and ships that are inside a ball now, as a list.'],
+      ['Remove(name)', 'Takes it away.'],
+      ['Remove_All()', 'Takes all away.']
+    ],
+    fields: {
+      title: 'The values of Gates.Set',
+      rows: [
+        [
+          'Radius',
+          'With it alone the gate is a ball, for things to pick up and fields to stay out of. A craft that comes in passes it forward, and one that goes out passes it back.'
+        ],
+        ['Facing, Pitch', 'The direction to fly through it, in degrees, and how far that points up. The gate is then a flat ring.'],
+        ['Width, Height', 'In place of `Radius`: a flat frame. The height is the width when left out.'],
+        ['Units', '`Craft`, `Ships` or `All`: whose way is looked at. When left out fighters, bombers and whatever a person flies.']
       ]
     }
   },
@@ -2112,6 +2201,8 @@ export const RULE_GROUPS = [
       Missile_Turning: 'How fast those missiles turn, in degrees a second.',
       Missile_Speed: 'How fast they fly, in units a second. 0: as in the game.',
       Torpedo_Cone: 'The same as <code>Missile_Cone</code> for torpedoes fired at craft. They still need a lock.',
+      Lock_Needs_Sight:
+        '1: missiles and torpedoes lock on only to what the pilot sees. The hulls of ships and stations, rocks, and over land the ground, buildings and solid things between the two cut the line, trees and bushes do not. A lock is lost a moment after its target goes behind cover, and computer pilots wait with such missiles until they see the target. Those that `Missile_Cone` lets a pilot fire without a lock are left out. A HUD script finds it in `Flight.Get_State().Target.Is_Behind_Cover`. 0: only distance and direction count.',
       Torpedo_Turning: 'How fast those torpedoes turn, in degrees a second.',
       Torpedo_Speed: 'How fast they fly, in units a second. 0: as in the game.',
       Torpedo_Ship_Speed: 'How fast torpedoes fly that fighters and bombers fire at ships, in units a second. With it whatever missile a bomber fires at a ship follows it to the end. 0: as in the game.',
@@ -2128,6 +2219,7 @@ export const RULE_GROUPS = [
       Longest_Engine_Cut: 'The most seconds an ion hit stops the engines of a fighter or bomber, or slows it. The ion guns of the base game stop them for about a minute, which is meant for battles seen from above.',
       Computer_Crashes: 'At 1 computer pilots who fly into a ship or a rock are hurt by it as people are, by `Crash_Speed` and `Crash_Fatal`. The kill goes to whoever has just hit them or is after them.',
       Crash_Credits_Chased: 'At 1 the kill goes to the craft a computer pilot was close behind when it crashed, if nobody had just hit it or was after it. This also counts over land.',
+      Pilot_Records: 'At 1 the battle counts what each person does while they fly, and nothing of their wingmen, for <code>Get_Record</code> of the scoreboard and the deploy screen.',
       Squadron_Pilots: 'At 1 a whole squadron is one computer pilot on your `<Score_Screen>`: its kills count together, and only the loss of the craft that leads it counts as a death. What the wingmen of a person do counts for that person. At 0 each craft is a pilot.',
       Damage_Per_Point: 'Pilots earn a point for so much damage to ships and stations. 0: none.',
       Shield_Pause: 'Seconds without a hit until the shields of a fighter or bomber fill again.',
@@ -2702,6 +2794,7 @@ end`
 		<Cliffs Relief="1" Ledges="0.6" />
 		<Foot_Shade Strength="1" />
 		<Shore Wet="1" Foam="1" />
+		<Water_Weather Rain="1" Snow="1" Dust="1" />
 		<Low_Dust />
 	</Ground_Look>
 	<Ground_Look Lands="Desert Volcanic" Sun="1.5" Haze="1800, 14000" />

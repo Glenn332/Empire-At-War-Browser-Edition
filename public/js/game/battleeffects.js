@@ -251,6 +251,16 @@ const SOUND_READERS = {
 const readHeatSounds = node =>
   node.all('Heat_Sound').map(row => ({ when: words(row.attrs.When), sounds: names(row.attrs.Sound), volume: number(row, 'Volume', 100) / 100, every: number(row, 'Every', 0) }));
 
+// What is heard of a craft or ship that is lost, by what it met and by its type (deathsounds.js).
+const readDeathSounds = node =>
+  node.all('Unit_Death').map(row => ({
+    on: words(row.attrs.On),
+    types: names(row.attrs.Types),
+    events: names(row.attrs.Event),
+    volume: number(row, 'Volume', 100) / 100,
+    markers: names(row.attrs.Game)
+  }));
+
 // What the pilot hears when the own shots hit something (hittones.js).
 const WAVES = ['sine', 'triangle', 'square', 'sawtooth', 'noise'];
 const readHitSounds = node =>
@@ -277,5 +287,14 @@ const readHitSounds = node =>
 export function readBattleSounds(node) {
   if (!node) return null;
   const read = kind => (node.child(kind) ? SOUND_READERS[kind](node.child(kind)) : null);
-  return { heights: isYes(node, 'Heights'), guns: read('Guns'), shipPitch: read('Ship_Pitch'), jumps: read('Jumps'), ends: read('End_Lines'), heat: readHeatSounds(node), hits: readHitSounds(node) };
+  return {
+    heights: isYes(node, 'Heights'),
+    guns: read('Guns'),
+    shipPitch: read('Ship_Pitch'),
+    jumps: read('Jumps'),
+    ends: read('End_Lines'),
+    heat: readHeatSounds(node),
+    hits: readHitSounds(node),
+    deaths: readDeathSounds(node)
+  };
 }

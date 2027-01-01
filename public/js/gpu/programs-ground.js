@@ -4,6 +4,7 @@ import { FINISH_WGSL } from '../game/groundfinish.js';
 import { FOAM_WGSL } from '../game/groundshore.js';
 import { THINS } from '../game/groundleaves.js';
 import { SWAY_WGSL, swayBlock } from '../game/groundsway.js';
+import { WEATHER_WGSL } from '../game/waterweather.js';
 import { families, finishedTerrain, simple } from './programs.js';
 
 const named = name => material => material.isShaderMaterial && material.name === name;
@@ -46,8 +47,10 @@ const waterBed = simple({
 }`
 });
 
-// (hasFoam: with the foam of a <Shore>)
-const waterTopSpec = (name, hasFoam) => ({
+// (hasFoam: with the foam of a <Shore>; hasWeather: with what a <Water_Weather> does. Both do not fit into one block, so there
+// how much foam a battle has is a number in the program)
+const foamOf = ({ uniforms }) => (uniforms.foam?.value || 0).toFixed(3);
+const waterTopSpec = (name, hasFoam, hasWeather = false) => ({
   name,
   match: named(name),
   params: [
@@ -58,11 +61,12 @@ const waterTopSpec = (name, hasFoam) => ({
     ['body', 'c3'],
     ['bend', 'f'],
     ['shore', 'v2'],
-    ...(hasFoam ? [['foam', 'f']] : [])
+    ...(hasWeather ? [['weather', 'v2']] : hasFoam ? [['foam', 'f']] : [])
   ],
+  ...(hasFoam && hasWeather && { variant: foamOf }),
   textures: ['bump', 'glass', 'own'],
   vertex: waterVertex,
-  code: () => `${CLEAR}${WATER}${hasFoam ? FOAM_WGSL : ''}
+  code: material => `${CLEAR}${WATER}${hasFoam ? (hasWeather ? FOAM_WGSL.replace('D.foam', foamOf(material)) : FOAM_WGSL) : ''}${hasWeather ? WEATHER_WGSL.functions : ''}
 fn slide(place: vec3f, ripple: vec4f, aside: f32) -> vec2f {
   let across = vec2f(place.x * cos(ripple.y) + place.y * sin(ripple.y), place.y * cos(ripple.y)) / ripple.x;
   return across + ripple.z * D.time * vec2f(cos(ripple.w + aside), sin(ripple.w + aside));
@@ -72,19 +76,21 @@ fn slope(place: vec3f, ripple: vec4f, one: f32, other: f32) -> vec2f {
 }
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
   let away = distance(P.cameraPosition, v.vPlace); let toEye = (P.cameraPosition - v.vPlace) / away; let wave = D.wave;
-  let waves = slope(v.vPlace, wave, -0.7853982, 0.7853982);
-  let ripples = slope(v.vPlace, vec4f(wave.x * 0.21, wave.y + 0.9, wave.z * 2.3, wave.w + 0.5), -1.1, 0.8) / (1.0 + away * away / 810000.0);
+  ${hasWeather ? 'var' : 'let'} waves = slope(v.vPlace, wave, -0.7853982, 0.7853982);
+  ${hasWeather ? 'var' : 'let'} ripples = slope(v.vPlace, vec4f(wave.x * 0.21, wave.y + 0.9, wave.z * 2.3, wave.w + 0.5), -1.1, 0.8) / (1.0 + away * away / 810000.0);${hasWeather ? WEATHER_WGSL.waves : ''}
   let up = normalize(vec3f(waves * 0.09 + ripples * 0.13, 1.0));
-  let share = mirrored(clamp(dot(up, toEye), 0.0, 1.0));
-  let seen = textureSample(glassT, glassS, clamp((v.vMirror.xy + (waves + ripples * 0.7) * D.bend) / v.vMirror.w, vec2f(0.002), vec2f(0.998))).rgb;
+  ${hasWeather ? 'var' : 'let'} share = mirrored(clamp(dot(up, toEye), 0.0, 1.0));
+  ${hasWeather ? 'var' : 'let'} seen = textureSample(glassT, glassS, clamp((v.vMirror.xy + (waves + ripples * 0.7) * D.bend) / v.vMirror.w, vec2f(0.002), vec2f(0.998))).rgb;${hasWeather ? WEATHER_WGSL.mirrors : ''}
   let glint = max(dot(up, normalize(toEye + P.sunDir)), 0.0);
-  let glitter = P.sunColor * (pow(glint, 900.0) * 2.2 + pow(glint, 120.0) * 0.16) * smoothstep(0.12, 0.45, dot(seen, vec3f(0.333)));
-  let depths = D.body * textureSample(ownT, ownS, slide(v.vPlace, vec4f(wave.x * 6.0, wave.yzw), 0.0)).rgb * deepness(v) * (1.0 - share);
+  ${hasWeather ? 'var' : 'let'} glitter = P.sunColor * (pow(glint, 900.0) * 2.2 + pow(glint, 120.0) * 0.16) * smoothstep(0.12, 0.45, dot(seen, vec3f(0.333)));
+  ${hasWeather ? 'var' : 'let'} depths = D.body * textureSample(ownT, ownS, slide(v.vPlace, vec4f(wave.x * 6.0, wave.yzw), 0.0)).rgb * deepness(v) * (1.0 - share);${hasWeather ? WEATHER_WGSL.adds : ''}
   return vec4f((seen * D.sheen * share + depths + glitter) * covered(v)${hasFoam ? ' + foamAt(v.vPlace, v.vDepth, waves) * (P.sunColor * max(P.sunDir.z, 0.0) * 0.5 + P.fogTint * 0.3) * clearTo(v.vPlace)' : ''}, 1.0);
 }`
 });
 const waterTop = simple(waterTopSpec('groundWaterTop', false)),
-  foamingWaterTop = simple(waterTopSpec('groundFoamingWaterTop', true));
+  foamingWaterTop = simple(waterTopSpec('groundFoamingWaterTop', true)),
+  waterTopInWeather = simple(waterTopSpec('groundWaterTopInWeather', false, true)),
+  foamingWaterTopInWeather = simple(waterTopSpec('groundFoamingWaterTopInWeather', true, true));
 
 const sky = simple({
   name: 'groundSky',
@@ -395,4 +401,19 @@ fn ring(blow: vec4f, way: vec3f) -> f32 {
 }`
 });
 
-families.push(waterBed, waterTop, foamingWaterTop, sky, grass, swayingGrass, leaves, puff, air, blot, dome, finishedTerrain(FINISH_WGSL));
+families.push(
+  waterBed,
+  waterTop,
+  foamingWaterTop,
+  waterTopInWeather,
+  foamingWaterTopInWeather,
+  sky,
+  grass,
+  swayingGrass,
+  leaves,
+  puff,
+  air,
+  blot,
+  dome,
+  finishedTerrain(FINISH_WGSL)
+);

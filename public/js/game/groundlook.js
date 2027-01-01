@@ -13,6 +13,8 @@
 //     <Cliffs Relief="1" Ledges="0.6" />                 steep rock has relief (groundcliffs.js)
 //     <Foot_Shade Strength="1" />                        the ground is darker at the foot of things (groundfoot.js)
 //     <Shore Wet="1" Foam="1" />                         wet ground and foam along the water (groundshore.js)
+//     <Craft_Light Shade="1" Least="0.3" />            how much shade the craft over it take (craftshade.js)
+//     <Water_Weather Rain="1" Snow="1" Dust="1" />       what the weather does to water (waterweather.js)
 //     <Shield Unit="..." Color="0, 0.62, 1" />                the building whose shield a dome looks like
 //   </Ground_Look>
 //
@@ -29,6 +31,7 @@ import { readPlants } from './groundleaves.js';
 import { readSharperPictures } from './groundpictures.js';
 import { readShore } from './groundshore.js';
 import { readLandSky } from './landsky.js';
+import { readWaterWeather } from './waterweather.js';
 
 export const LOW_FLIGHT_OVER = ['Dust', 'Snow', 'Water'];
 const MOST_AIR = 4; // times the usual thickness
@@ -46,6 +49,7 @@ const PLAIN = {
   plants: null,
   footShade: null,
   shore: null,
+  waterWeather: null,
   detail: null,
   sharper: null,
   sky: null,
@@ -75,6 +79,10 @@ export function readGroundLook(node) {
   look.plants = readPlants(node.child('Plants'));
   look.footShade = readFootShade(node.child('Foot_Shade'));
   look.shore = readShore(node.child('Shore'));
+  look.waterWeather = readWaterWeather(node.child('Water_Weather'));
+  const craftLight = node.child('Craft_Light');
+  if (craftLight)
+    look.craftLight = { shade: Math.min(1, number(craftLight, 'Shade', 1)), least: Math.min(1, number(craftLight, 'Least', 0.3)) };
   const shield = node.child('Shield');
   if (shield) {
     look.shieldUnit = file(shield, 'Unit');

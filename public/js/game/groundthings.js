@@ -37,6 +37,7 @@ const LINE_NEAR = 34, // a piece of a wall in a city stays where the edge of a s
 const MOST_LOTS = 4;
 const OUTSIDE = 30; // how far from a made map the things round it stand
 
+export const isPlant = name => PLANT.test(name);
 export const isTree = name => TREE.test(name);
 export const grows = name => PLANT.test(name) || ROCK.test(name);
 const isFilled = name => PLANT.test(name) || (ROCK.test(name) && !LARGE_ROCK.test(name));
@@ -600,8 +601,8 @@ export class GroundThings {
     return false;
   }
 
-  // The share of the way at which a line first meets a thing, or -1.
-  hit(x0, y0, z0, x1, y1, z1, outNormal = null, forShots = false) {
+  // The share of the way at which a line first meets a thing, or -1. isLeftOut(thing): things it goes through.
+  hit(x0, y0, z0, x1, y1, z1, outNormal = null, forShots = false, isLeftOut = null) {
     if (!this.solids.size) return -1;
     const dx = x1 - x0,
       dy = y1 - y0,
@@ -622,7 +623,7 @@ export class GroundThings {
         for (const thing of cell.things) {
           if (thing.looked === look || (forShots && thing.unit && !thing.unit.dead)) continue;
           thing.looked = look;
-          if (!passesBy(thing, x0, y0, z0, dx, dy, dz)) continue;
+          if (!passesBy(thing, x0, y0, z0, dx, dy, dz) || isLeftOut?.(thing)) continue;
           const share = hitThing(thing, x0, y0, z0, x1, y1, z1, outNormal && facing);
           if (share < 0 || (first >= 0 && first <= share)) continue;
           first = share;

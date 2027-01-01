@@ -81,7 +81,6 @@ export class SquadronPilots extends PilotHost {
     else if (message.k === 'ss-pose') this.place(pilot, message);
     else if (message.k === 'ss-aim') pilot.target = message.t ? this.find(message.t) : null;
     else if (message.k === 'ss-l') this.remoteLaunch(seat, message);
-    else if (message.k === 'ss-do' && message.a === 'end') this.world.kill(pilot.me);
     else if (message.k === 'ss-do' && message.a !== 'resolve') this.remoteDo(seat, message);
   }
 

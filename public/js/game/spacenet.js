@@ -14,6 +14,7 @@ import { allowed as presentationEvent } from './spaceauthority.js';
 import { SpaceMirror } from './spacemirror.js';
 import { SpaceHost, footRow, CREW, SEND_EVERY } from './spacehost.js';
 import { SpaceShooter } from './spaceshooter.js';
+import { recordFrom } from './pilotrecords.js';
 import { leadOf } from './remotepilot.js';
 import { CraftDesk } from './craftsales.js';
 import { Hangar } from './hangar.js';
@@ -153,16 +154,54 @@ export class SpaceNet extends SpaceHost {
       clearTimeout(W.timer);
       W.done(!!m.ok);
     }
+    else if (m.k === 'ss-rearm' && Number.isFinite(m.n)) this.rearmOwn(m.id, m.n);
+    else if (m.k === 'ss-seat') this.seatIn = m.id;
+    else if (m.k === 'ss-put' && Array.isArray(m.p) && m.p.length === 7 && m.p.every(Number.isFinite)) this.putOwn(m.id, m.p);
+    else if (m.k === 'ss-record' && s) s.sentRecord = recordFrom(m.r);
+    else if (m.k === 'ss-boost' && Number.isFinite(m.n)) s?.addBoost(m.n);
     else if (m.k === 'ss-recall') {
       if (s?.me) s.leave();
       else if (s?.state === 'dead') s.openDeploy();
     }
-    else if (m.k === 'ss-died' && s && !s.me) this.desk?.lost();
+    else if (m.k === 'ss-died' && s && !s.me) {
+      this.seatIn = null;
+      this.desk?.lost();
+    }
     else if (m.k === 'ss-died' && s && s.me) {
       const by = m.by ? this.mirror.byW.get(m.by) : null;
       if (by) s.hurtBy = by;
       this.lose();
     }
+  }
+
+  // Missiles from the mode's script: for the craft of this page, or for one it is about to fly.
+  rearmOwn(id, number) {
+    const s = this.game.spaceShooter;
+    if (s?.me && this.ownUnit === s.me && this.hostId(s.me) === id) s.rearm(number);
+    else {
+      this.rearms ||= [];
+      this.rearms.push([id, number]);
+    }
+  }
+
+  // Sits down in the craft the mode's script has for the person of this page (seating.js), once it is in sight.
+  sitDown(s) {
+    const craft = this.mirror.byW.get(this.seatIn),
+      lead = leadOf(craft);
+    if (!lead || lead.hyper || !s.canSit) return;
+    this.seatIn = null;
+    if (!lead.dead) s.sitIn(craft);
+  }
+
+  // The mode's script has put the craft of this page somewhere else (craftplace.js).
+  putOwn(id, [x, y, z, heading, pitch, roll, speed]) {
+    const unit = this.ownUnit;
+    if (!unit || unit.dead || this.hostId(unit) !== id) return;
+    this.unshowOwn();
+    this.ownSteps = null;
+    Object.assign(unit, { x, y, z, heading, pitch, roll, speed });
+    unit.syncObj();
+    this.game.spaceShooter?.wasPut(unit);
   }
 
   correctPosition(id, [x, y, z]) {
@@ -315,13 +354,21 @@ export class SpaceNet extends SpaceHost {
   attachFlight(s) {
     const w = s.world,
       send = (a, x = {}) => {
-        if (this.own !== null) this.session.send(0, { k: 'ss-do', a, ...x });
+        if (this.own !== null) this.session.send(0, { k: 'ss-do', a, u: this.hostId(this.ownUnit), ...x });
       },
       aim = () => ({ t: s.target && !s.target.dead ? this.hostId(s.target) || 0 : 0, sub: s.sub });
     w.launch = (...a) => this.launch(...a);
     w.tellKey = n => send('key', { n });
     w.damage = (t, amount) => {
       if (t && t === s.me) send('hurt', { d: amount });
+    };
+    // what ends the craft on this page, such as leaving the battle area, is for the battle to do
+    const { kill } = w;
+    w.kill = (unit, ...by) => {
+      if (unit !== s.me) return kill.call(w, unit, ...by);
+      this.hasLeftArea = s.oobKill;
+      send('end');
+      return undefined;
     };
     w.useAbility = (e, kind, on, at) => {
       if (e !== s.ent && e !== s.me) return undefined;
@@ -390,8 +437,12 @@ export class SpaceNet extends SpaceHost {
     this.mirror.netOwn.add(u);
     if (u !== e) this.mirror.netOwn.add(e);
     this.session.send(0, { k: 'ss-take', id });
-    const s = this.game.spaceShooter;
-    if (s && s.pow) this.session.send(0, { k: 'ss-do', a: 'pow', p: s.pow.slice() });
+    const s = this.game.spaceShooter,
+      unitId = this.hostId(u),
+      rearms = this.rearms || [];
+    this.rearms = rearms.filter(([craft]) => craft !== unitId);
+    for (const [craft, number] of rearms) if (craft === unitId) s?.rearm(number);
+    if (s && s.pow) this.session.send(0, { k: 'ss-do', a: 'pow', u: unitId, p: s.pow.slice() });
     if (s?.control.Wing_Orders) s.wingChanged();
   }
 
@@ -410,8 +461,9 @@ export class SpaceNet extends SpaceHost {
   // The player let go of the craft (back to the deploy screen) or lost it.
   release() {
     if (this.own === null) return;
+    const id = this.own;
     this.forget();
-    this.session.send(0, { k: 'ss-free' });
+    this.session.send(0, { k: 'ss-free', id });
   }
 
   lose() {
@@ -419,7 +471,9 @@ export class SpaceNet extends SpaceHost {
       u = s && s.me;
     this.forget();
     if (u && u === s.me && (s.state === 'fly' || s.foot?.H.ship)) {
+      s.oobKill = !!this.hasLeftArea;
       s.died(u);
+      s.oobKill = this.hasLeftArea = false;
       if (!u.dead) this.world.removeUnit(u);
     }
   }
@@ -557,6 +611,7 @@ export class SpaceNet extends SpaceHost {
     this.unshowOwn();
     const u = s.me;
     if (u && u.dead && u === this.ownUnit) this.lose();
+    if (this.seatIn) this.sitDown(s);
     if (s.me && s.ent && this.ownEnt !== s.ent) this.claim(s.ent);
     if (!s.me && this.own !== null) this.release();
     if (!s.me || this.own === null) return;

@@ -1565,6 +1565,7 @@ export class Renderer {
   }
 
   deathClone(u, name, spin = false, vx = 0, vy = 0, vz = 0, boom = '', size = 0) {
+    this.deathSounds?.lost(u, { x: vx, y: vy, z: vz }, this.groundView?.kindAt);
     const type = (name && db.type(name)) || u.type,
       file = type.str('Space_Model_Name'),
       data = file && getModelData(file),
@@ -2097,6 +2098,7 @@ export class Renderer {
       c.age += dt;
       if (c.state) c.state.step(dt);
       const flying = !c.path || (c.path.fall ? c.path.fall.step(dt) : this.spinStep(c, dt));
+      if (!flying && c.path.fall) this.deathSounds?.down(c.unit, c.holder.position, c.path.way, this.groundView?.kindAt);
       if (c.wreck) {
         c.wreck.x = c.holder.position.x;
         c.wreck.y = c.holder.position.y;
@@ -2377,7 +2379,10 @@ export class Renderer {
       const fullSight = viewer && world.reveals.some(reveal => reveal.playerOnly === viewer.id);
       const frame = Math.floor(world.time * 30 + 1e-6);
       _frustum.setFromProjectionMatrix(_pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
-      const craftShade = this.groundView && this.flightEffects ? (this.craftShade ||= new CraftShade()) : null;
+      const craftShade =
+        this.groundView && this.flightEffects && this.groundView.look?.craftLight?.shade !== 0
+          ? (this.craftShade ||= new CraftShade())
+          : null;
       craftShade?.begin(world, dt || 0, cam.position, this.groundView);
       for (const u of world.units) {
         if (u.dead) continue;

@@ -271,6 +271,7 @@ export async function startPilotBattle(game, pilot, events, post) {
   game.gameOver = () => {
     if (game.over) return;
     game.over = true;
+    battle.records.tell();
     net.tellScores();
   };
   world.onEvent = (kind, data) => {

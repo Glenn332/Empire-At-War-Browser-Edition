@@ -41,7 +41,7 @@ export class SquadronLink {
     this.attachFlight(shooter);
     // (what ends a craft on this page, such as leaving the battle area, is for the battle to do)
     shooter.world.kill = craft => {
-      if (craft === shooter.me && this.own !== null) this.queue.push({ k: 'ss-do', a: 'end' });
+      if (craft === shooter.me && this.own !== null) this.queue.push({ k: 'ss-do', a: 'end', u: this.hostId(craft) });
     };
   }
 

@@ -27,7 +27,7 @@ const holds = ({ when }, values) => !when.length || when.some(list => list.every
 function ownTeam(setup) {
   const net = setup.net || setup.shooterNet,
     mine = (setup.players || []).find(player => player.human && (!net || player.peer === net.me || player.peers?.includes(net.me)));
-  return mine?.team === 1 ? 1 : 0;
+  return mine?.team > 0 ? mine.team : 0;
 }
 
 const article = word => (/^[aeiou]/i.test(word) ? 'an ' : 'a ') + word;
@@ -58,7 +58,11 @@ export function briefingFor(setup, modes, { planet, map }, random = Math.random)
       texts = briefings.texts.filter(text => holds(text, values)),
       title = briefings.titles.find(one => holds(one, values));
     if (!title && !texts.length) continue;
-    const [own, other] = [team, 1 - team].map(index => wordFor(briefings, setup.teamFactions?.[index])),
+    // several kinds of enemies are just "enemy"
+    const sides = (setup.teamFactions || []).map(faction => wordFor(briefings, faction)),
+      own = sides[team],
+      others = new Set(sides.filter((word, side) => side !== team)),
+      other = others.size === 1 ? [...others][0] : '',
       enemy = own && own === other ? 'rival ' + other : other || 'enemy',
       the = name => (name || '').replace(/^The /, 'the '),
       words = { own: own || 'our', enemy, 'an enemy': article(enemy), near: planet ? 'near ' + the(planet) : 'in deep space', on: planet ? 'on ' + the(planet) : 'on the planet below', place: the(planet || map) };

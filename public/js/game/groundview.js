@@ -12,6 +12,7 @@
 //   groundpictures.js  the ground's pictures, larger   landsky.js      a sky for eyes low over the land
 //   groundair.js       haze and streaks in the air  groundfalls.js     craft that fall as they burn
 //   groundclouds.js    clouds that craft fly through   groundshore.js  wet ground and foam along the water
+//   waterweather.js    what rain, snow and dust do to water
 import * as THREE from 'three';
 import { releaseCanvas } from '../canvasrelease.js';
 import { lighting, resetLighting } from '../model.js';
@@ -88,7 +89,7 @@ export class GroundView {
     this.colors = new GroundColors(ground);
     this.camera = new GroundCamera(ground);
     this.sky = new GroundSky(renderer, look.sky);
-    this.water = new GroundWater(ground, isWaterDetailed, look.shore?.foam);
+    this.water = new GroundWater(ground, isWaterDetailed, look.shore?.foam, look.waterWeather);
     this.life = new GroundLife(ground, renderer.fxParticles);
     this.props = new GroundProps(ground, this.colors, model => this.life.moves(model), look.plants);
     this.sway = look.plants ? new GroundSway(ground, look.plants) : null;
@@ -98,6 +99,8 @@ export class GroundView {
     // made in load()
     this.mesh = null;
     this.dust = null;
+    // what the ground is at a place (grounddust.js)
+    this.kindAt = (x, y) => this.dust?.kindAt(x, y).kind;
     this.falls = null;
     this.air = null;
     this.traffic = null;
@@ -210,6 +213,7 @@ export class GroundView {
     lighting.fogRange.value.x = this.hazeFrom * (1 - this.weather.now.fog);
     const { wind, seed } = this.ground.weather || {};
     lighting.weatherWind.value = wind ? windAt(wind, seed, world.time) : null;
+    this.water.fallOn(this.weather.kind, this.weather.now.level, lighting.weatherWind.value?.strength ?? null);
     lighting.wetness.value = wetnessAt(this.ground.weather || {}, world.time);
     this.sway?.step(world.units, seconds, world.time, eye);
     this.life.step(seconds, eye);

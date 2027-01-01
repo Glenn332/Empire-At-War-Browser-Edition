@@ -62,7 +62,24 @@ assert.equal(again.add(rules, now, 0.3), 'warm');
 
 // ---- the charged shot ----
 const gun = name => ({ name, ion: name === 'Ion', src: [{ w: { fixed: -1, muzzles: [0, 1] } }] });
-const craft = (guns, more = {}) => ({ guns, gun2: [], control: rules, gunsReady: true, shots: [], heated: 0, damageRate: () => 10, tone() {}, heatGuns(share) { this.heated += share; }, fireGun(group, _, shot) { return this.shots.push([group.name, shot]) > 0; }, ...more });
+const craft = (guns, more = {}) => ({
+  guns,
+  gun2: [],
+  control: rules,
+  allows: () => true,
+  gunsReady: true,
+  shots: [],
+  heated: 0,
+  damageRate: () => 10,
+  tone() {},
+  heatGuns(share) {
+    this.heated += share;
+  },
+  fireGun(group, _, shot) {
+    return this.shots.push([group.name, shot]) > 0;
+  },
+  ...more
+});
 const linked = craft([gun('Laser')]);
 linked.alternate = new AlternateFire(linked);
 assert.equal(linked.alternate.kind, 'Linked');

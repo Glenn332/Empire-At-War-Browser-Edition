@@ -7,6 +7,9 @@ import { isIonGun } from './alternatefire.js';
 import { AutoTurrets } from './autoturrets.js';
 import { sheltered } from './boarding.js';
 import { controlRulesOf } from './controlrules.js';
+import { mayFire } from './craftorders.js';
+import { PilotRecords } from './pilotrecords.js';
+import { Seating } from './seating.js';
 import { CraftCommander } from './craftcommander.js';
 import { setHit } from './craftfit.js';
 import { CraftOffers } from './craftoffers.js';
@@ -120,6 +123,8 @@ export class ShooterBattle extends CraftCommander {
     this.dealing = null;
     this.lastBy = new WeakMap();
     this.crews = new Crews();
+    this.records = new PilotRecords(this);
+    this.seating = new Seating(this);
     this.computerCrashes = new ComputerCrashes(this, (...line) => this.freeShare(...line));
     this.score = { kills: 0, assists: 0, deaths: 0, points: 0 };
     this.offers = new CraftOffers(this);
@@ -189,6 +194,20 @@ export class ShooterBattle extends CraftCommander {
     this.offers.step();
     this.repairShips.step();
     this.autoTurrets.step();
+    this.controlRules.orders.step(this.world.time);
+    this.seating.step();
+    this.records.step(seconds);
+    this.gatesStep(seconds);
+  }
+
+  gatesStep(seconds) {
+    const { gates } = this.world;
+    if (gates) this.game.scripts?.modes?.gatesPassed(gates.step(this.world, seconds), unit => this.personIn(unit));
+  }
+
+  // The number of the person who flies a unit, 0 for the one whose page runs the battle; undefined for the computer.
+  personIn(unit) {
+    return unit === this.me ? 0 : unit.pilot?.isRemote ? unit.pilot.peer : undefined;
   }
 
   hook() {
@@ -198,7 +217,8 @@ export class ShooterBattle extends CraftCommander {
       own = Object.prototype.hasOwnProperty;
     this.ownDamage = own.call(w, 'damage') ? dmg : null;
     this.ownKill = own.call(w, 'kill') ? kill : null;
-    const hit = (t, amount, o) => {
+    const hit = (t, amount, o) => this.records.watch(t, o, () => harm(t, amount, o));
+    const harm = (t, amount, o) => {
       const from = o && o.from;
       if (
         this.scoreScreen?.tally &&
@@ -246,7 +266,7 @@ export class ShooterBattle extends CraftCommander {
       }
     };
     w.damage = (t, amount, o) => {
-      if (t.isFighter && !o?.script && sheltered(t)) return;
+      if (!o?.script && ((t.isFighter && sheltered(t)) || controlRulesOf(w).orders.isSafe(t.id, w.time))) return;
       const me = this.me,
         from = o && o.from;
       // another player's craft (multiplayer, spacenet.js) takes damage as this player's own does
@@ -270,7 +290,9 @@ export class ShooterBattle extends CraftCommander {
       return r;
     };
     w.evade = (u, top) => (this.combatPilots?.flies(u) ? this.combatPilots.steer(u, top) : this.evade(u, top));
-    w.holdShot = (u, weapon, target) => !!this.combatPilots?.holdsShot(u, weapon, target);
+    w.lookStep = (...line) => lookStep(w, ...line);
+    w.isSwitchedOff = (u, weapon) => !mayFire(this.controlRules, u.id, weapon.proj);
+    w.holdShot = (u, weapon, target) => !mayFire(this.controlRules, u.id, weapon.proj) || !!this.combatPilots?.holdsShot(u, weapon, target);
     w.leadShare = (u, target) => this.combatPilots?.leadShare(u, target) ?? 1;
     w.aimError = (u, target, proj) => this.combatPilots?.aimError(u, target, proj) ?? 0;
     w.overDeck = u => u === this.me && this.kind === 'ship';
@@ -279,11 +301,13 @@ export class ShooterBattle extends CraftCommander {
     w.launch = (proj, shooter, target, ...rest) => {
       const r = launch.call(w, proj, shooter, target, ...rest);
       const me = this.me;
+      if (r) this.records.fired(shooter, proj, rest.at(-1));
       if (r && this.combatPilots && shooter?.isFighter && shooter !== me && !shooter.pilot) this.combatPilots.fired(shooter, proj, target);
       if (r && me && target === me && shooter && shooter.isFighter && shooter !== me && shooter.player.team !== me.player.team)
         return this.enemyShot(shooter, me);
       return r;
     };
+    w.personOf = u => (this.records.isOn ? this.personIn(u) : undefined);
     const loops = w.loopEmitters;
     this.ownLoops = own.call(w, 'loopEmitters') ? loops : null;
     w.loopEmitters = out => {
@@ -369,6 +393,9 @@ export class ShooterBattle extends CraftCommander {
     else delete w.launch;
     w.evade = null;
     w.holdShot = null;
+    w.isSwitchedOff = null;
+    w.lookStep = null;
+    w.personOf = null;
     w.leadShare = null;
     w.aimError = null;
     w.overDeck = null;
@@ -380,6 +407,7 @@ export class ShooterBattle extends CraftCommander {
       points = this.controlRules.points.Hardpoint;
     if (!from || from.player.team === unit.player.team || unit.player.id < 0) return;
     this.world.onEvent('hardpointLost', { unit, by: from });
+    this.records.hardpoint(unit);
     this.scoreScreen?.tally?.hardpoint(from, points);
     if (!points) return;
     if (from === this.me) {
@@ -403,6 +431,7 @@ export class ShooterBattle extends CraftCommander {
   }
 
   died(u) {
+    this.records.lost(u);
     this.scoreScreen?.tally?.lost(u);
     if (u !== this.me) this.credit(u);
   }
