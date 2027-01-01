@@ -88,7 +88,7 @@ export class FighterDecisions {
     const w = this.world;
     if (s.pilot || w.flightWing || w.evade || w.detour || w.ground || w.controlRules?.values.Cruise_Speed > 1) return false;
     for (const f of s.fighters) if (f.pilot) return false;
-    for (const f of s.fighters) if (f.dead || !f.slot || !f.fstate) return false;
+    for (const f of s.fighters) if (f.dead || !f.slot || !f.fstate || f.fstate.cruise) return false;
     const mode = s.mode || 'idle',
       tgt = mode === 'combat' && s.target && !s.target.dead ? s.target : null;
     if (tgt && tgt.isSquad && !s.approach) return false;

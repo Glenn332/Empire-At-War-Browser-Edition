@@ -39,7 +39,7 @@ export class Cruise {
   // It starts afresh, with nothing to shed.
   stop() {
     this.speed = 0; // what the cruise gives the craft now, 0 when it is in none
-    this.most = 0;
+    this.top = this.most = 0; // the speeds it went between
     this.gain = 0; // how fast that grows, and how fast the craft sheds it after the end, in units a second each second
     this.drop = 0;
     this.isBoosting = this.isPushed = false;
@@ -68,20 +68,19 @@ export class Cruise {
     this.wait(values.Cruise_Wait_Hit, craft.lastHitTime ?? -Infinity);
     if (load > (isPushed ? values.Cruise_Boost_Turn : values.Cruise_Turn)) this.wait(values.Cruise_Wait_Turn, time);
     if (!most || !isReady || time < this.until || craft.ionUntil > time || craft.speed < top * AT_TOP) {
-      if (this.speed) this.drop = Math.max(1, this.most - top) / values.Cruise_Drop;
+      if (this.speed) this.drop = Math.max(1, this.most - this.top) / values.Cruise_Drop;
       this.speed = this.gain = 0;
       this.isPushed = false;
       return 0;
     }
     const before = this.isPushed && !isPushed ? Math.min(this.speed, craft.speed) : this.speed;
-    Object.assign(this, { most, isPushed, drop: 0, gain: (most - top) / values.Cruise_Build });
-    this.speed = isPushed
-      ? most * values.Cruise_Boost
-      : Math.min(most, Math.max(before, top, isBoosting ? craft.speed : 0) + this.gain * seconds);
+    Object.assign(this, { top, most, isPushed, drop: 0, gain: (most - top) / values.Cruise_Build });
+    this.speed = isPushed ? most * values.Cruise_Boost : Math.min(most, Math.max(before, top) + this.gain * seconds);
     return this.speed;
   }
 
-  // The speed of a craft that still sheds what an ended cruise gave it, down to `least`; null when it does not.
+  // The speed of a craft that still sheds what an ended cruise gave it, down to `least`, which is its top speed or more;
+  // null when it does not. Below that its own brakes do the rest.
   shed(speed, least, seconds) {
     if (!this.drop) return null;
     const left = speed - this.drop * seconds;
@@ -91,7 +90,7 @@ export class Cruise {
   }
 
   // How far the craft is into it, 0 to 1. It goes down with the speed once the cruise is over.
-  shareOf({ speed }, top) {
-    return this.speed || this.drop ? clamp((speed - top) / (this.most - top)) : 0;
+  shareOf({ speed }) {
+    return this.speed || this.drop ? clamp((speed - this.top) / (this.most - this.top)) : 0;
   }
 }

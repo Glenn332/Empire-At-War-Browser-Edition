@@ -4236,13 +4236,15 @@ export class SpaceShooter extends ShooterBattle {
       u.speed = want;
       this.sa = 0;
     } else u.speed = sp;
-    const shed = this.cruise.shed(before, this.drifting ? Math.min(want, top) : want, dt);
-    if (shed !== null) {
+    const shed = this.cruise.shed(before, this.drifting ? top : Math.max(want, top), dt);
+    // (with less throttle its own brakes do more)
+    if (shed !== null && want < top * FULL) u.speed = Math.min(u.speed, shed);
+    else if (shed !== null) {
       u.speed = shed;
       this.sa = 0;
     }
     if (u.speed < 0) u.speed = 0;
-    if (cruising || this.cruising || shed !== null) tellCruise(u, this.cruise.shareOf(u, top), w.time);
+    if (cruising || this.cruising || shed !== null) tellCruise(u, this.cruise.shareOf(u), w.time);
     this.vel.lerp(_v.copy(_f).multiplyScalar(u.speed), Math.min(1, dt * (this.drifting ? DRIFT.grip : 5)));
     let nx = u.x + this.vel.x * dt,
       ny = u.y + this.vel.y * dt,

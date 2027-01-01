@@ -8684,7 +8684,7 @@ export class World {
         isOnWay = !!E.isOnWay;
       }
     }
-    if (this.controlRules?.values.Cruise_Speed > 1) {
+    if (this.controlRules?.values.Cruise_Speed > 1 || st.cruise) {
       want = cruisePilot(
         this,
         u,
@@ -8693,7 +8693,8 @@ export class World {
           y: gy,
           leader: isSteered ? null : guide,
           isOwnWay: isSteered,
-          canCruise: !around && !lowRoom && !isOnWay,
+          canCruise: !around,
+          isLow: lowRoom > 0 || isOnWay,
           speed: want,
           top
         },

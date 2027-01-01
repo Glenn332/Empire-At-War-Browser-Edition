@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { tellCruise } from '../public/js/game/craftcruise.js';
 import { ControlRules } from '../public/js/game/controlrules.js';
+import { FighterDecisions } from '../public/js/game/fighterdecisions.js';
 import { FighterMoves } from '../public/js/game/fightermoves.js';
 import { FlightGround } from '../public/js/game/flightground.js';
 import { cruisingOf } from '../public/js/game/pilotcruise.js';
@@ -145,6 +146,24 @@ for (const [what, options] of [
   wing.world.controlRules.orders.setPace(wing.world, wing.squad, false);
   wing.fly(6);
   assert(wing.lead.speed > TOP * 1.5, 'until the script lets it');
+}
+
+// ---- the rule set back in the middle of it ----
+{
+  const wing = flight(),
+    { fighters } = wing.squad,
+    decisions = new FighterDecisions(wing.world);
+  wing.fly(8);
+  wing.world.controlRules.set('Cruise_Speed', 1);
+  assert(!decisions.fitsKernel(wing.squad, fighters), 'until it is over each flies by itself');
+  wing.fly(0.5);
+  assert(wing.lead.speed > TOP * 1.3, 'it sheds its speed as ever');
+  wing.fly(4);
+  assert(
+    fighters.every(craft => !cruisingOf(craft) && !craft.fstate.cruise && craft.speed < TOP * 1.01),
+    `${speeds(wing)}`
+  );
+  assert(decisions.fitsKernel(wing.squad, fighters));
 }
 
 // ---- what ends it ----

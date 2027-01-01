@@ -24,21 +24,24 @@ const isFree = ({ avoid, course }, time) => !(avoid > 0) && !(course && (course.
 const goalOf = ({ approach, aim, mode, order, goal }) => (approach ? aim : mode === 'move' && order.kind !== 'guard' ? goal : null);
 
 // How fast a craft flies that wants to fly at `speed` toward a place. leader: whom it follows there; isOwnWay: the place is
-// where it goes itself, and not only the next part of its squadron's way; canCruise: false near something it has to go round.
-export function cruisePilot(world, craft, { x, y, leader, isOwnWay, canCruise, speed, top }, seconds) {
+// where it goes itself, and not only the next part of its squadron's way; canCruise: false near something it has to go round;
+// isLow: low over land or on a way of it.
+export function cruisePilot(world, craft, { x, y, leader, isOwnWay, canCruise, isLow, speed, top }, seconds) {
   const { controlRules: rules, time } = world,
     state = craft.fstate,
     goal = isOwnWay ? { x, y } : craft.squad && goalOf(craft.squad),
     isOnWay = leader
       ? cruiseShareOf(leader, time) > 0
       : !!goal && speed >= top * FULL && Math.hypot(goal.x - craft.x, goal.y - craft.y) > FROM,
-    isReady = canCruise && isOnWay && isFree(state, time);
+    isReady = canCruise && !isLow && isOnWay && isFree(state, time);
   if (!isReady && !state.cruise) return speed;
   const cruise = (state.cruise ||= new Cruise()),
     load = Math.min(1, offWay(craft, x, y) / HARDEST),
     cruising = cruise.step(rules, craft, { top, time, seconds, isReady, load }),
-    shed = cruising ? 0 : cruise.shed(craft.speed, Math.min(top, craft.speed), seconds) || 0;
-  tellCruise(craft, cruise.shareOf(craft, top), time);
+    left = cruising ? 0 : cruise.shed(craft.speed, top, seconds) || 0,
+    shed = isLow ? 0 : left; // (there it needs its own brakes at once)
+  tellCruise(craft, cruise.shareOf(craft), time);
+  if (!(rules.values.Cruise_Speed > 1) && !cruise.drop) state.cruise = null;
   // (one that follows has its speed from its place behind the leader)
   if (leader) return Math.max(shed, Math.min(speed, Math.max(top * CLOSES_UP, cruising)));
   return Math.max(speed, shed, craft.squad?.fighters.length > 1 ? cruising * LEADS : cruising);

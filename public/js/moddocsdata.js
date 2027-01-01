@@ -2521,10 +2521,11 @@ export const RULE_GROUPS = [
       Cruise_Speed:
         'How many times its top speed a craft reaches when it flies fairly straight at full throttle for a while, to cross a large battle. 1: craft do not cruise. A type can have its own with `Cruise` in `Control.Set_Craft`. Firing, a hit, a hard turn, ion fire and less throttle end it.',
       Cruise_Fastest: 'The most any craft cruises at, in units a second. 0: no limit.',
-      Cruise_Build: 'Seconds from the top speed to the cruising speed.',
-      Cruise_Drop: 'Seconds back to the top speed when a cruise ends.',
+      Cruise_Build: 'Seconds from the top speed to the cruising speed, also after a boost that was faster than the top speed.',
+      Cruise_Drop:
+        'Seconds back to the top speed when a cruise ends. A pilot who takes the throttle back brakes sooner, and so does a computer pilot low over land.',
       Cruise_Turn: 'How hard a turn ends a cruise, as a share of the hardest turn the craft can fly. 1: no turn does.',
-      Cruise_Boost_Turn: 'The same while the pilot boosts.',
+      Cruise_Boost_Turn: 'The same in a boost that was begun in the cruise.',
       Cruise_Boost:
         'How many times the cruising speed a boost reaches that is begun in a cruise. It may go past `Cruise_Fastest`. Any other boost goes by `Boost_Speed`, which at 1 only brings a craft to its top speed sooner.',
       Cruise_Wait_Hit: 'Seconds after a hit before a craft can cruise again.',

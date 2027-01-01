@@ -189,6 +189,66 @@ for (const [what, end, wait] of [
   assert(isCruising(two));
 }
 
+// ---- a boost that did not begin in a cruise leaves the seconds of Cruise_Build as they are ----
+{
+  const [boosted, plain] = [1.75, 1].map(Boost_Speed => craft({ ...RULES, Cruise_Build: 10, Boost_Speed }));
+  for (const one of [boosted, plain]) one.fly(1.5, { boost: true });
+  assert(boosted.unit.speed > TOP * 1.6 && plain.unit.speed < TOP * 1.2);
+  for (const one of [boosted, plain]) one.fly(1.5);
+  near(boosted.unit.speed, plain.unit.speed, 8, 'let go, it falls back to what the cruise gave it until then');
+}
+
+// ---- with the throttle closed it brakes at least as well as without a cruise, however little that gave it ----
+{
+  const stopIn = (rules, type, more = () => {}) => {
+    const one = craft({ ...RULES, ...rules });
+    if (type) one.control.setCraft('Dart', type);
+    one.fly(8);
+    more(one);
+    const down = one.fly(20, { throttle: 0 });
+    return [down.findIndex(speed => speed <= 60.5) * TICK, down, one];
+  };
+  const [usual] = stopIn({ Cruise_Speed: 1 });
+  for (const [what, rules, type] of [
+    ['twice as fast', {}],
+    ['a limit just above its top speed', { Cruise_Fastest: 230 }],
+    ['a type that gains little', {}, { Cruise: 1.1 }],
+    ['one that sheds it slowly', { Cruise_Drop: 10 }]
+  ]) {
+    const [seconds, down, one] = stopIn(rules, type);
+    assert(seconds > 0 && seconds < usual + (down[0] - TOP) / 100, `${what}: ${seconds} s, ${usual} without`);
+    assert(down.every((speed, i) => !i || speed <= down[i - 1]));
+    assert.equal(one.pilot.cruising, 0);
+  }
+  // power to the engines takes its top speed past the most that craft cruise at
+  const lift = one => (one.unit.maxSpeed = 320),
+    [seconds, , one] = stopIn({ Cruise_Fastest: 300 }, null, lift);
+  assert(seconds > 0 && seconds < usual + 1.5, `a top speed past the limit: ${seconds}`);
+  assert.equal(one.pilot.cruising, 0);
+  const faster = craft({ ...RULES, Cruise_Fastest: 300 });
+  faster.fly(8);
+  lift(faster);
+  near(faster.fly(3).at(-1), 320, 0.01, 'and it goes on to that speed');
+  assert.equal(faster.pilot.cruising, 0);
+  // or nearly there: what it sheds is still what it gained
+  const nearly = craft({ ...RULES, Cruise_Fastest: 300 });
+  nearly.fly(8);
+  nearly.unit.maxSpeed = 290;
+  nearly.unit.lastHitTime = nearly.world.time;
+  nearly.fly(0.1);
+  near(nearly.pilot.cruising, 0.94, 0.02, 'how far into it');
+  near(nearly.fly(0.2).at(-1), 290, 0.01, 'and it is gone as soon');
+}
+
+// ---- a drift ends it, and the craft sheds it on its way ----
+{
+  const one = craft();
+  one.fly(8);
+  const down = one.fly(1.7, { drift: true });
+  near(down[24], TOP * 1.48, 10, 'on its way');
+  near(down.at(-1), TOP, 0.01, 'down to its top speed');
+}
+
 // ---- a wait or a loss of speed in between ----
 {
   const one = craft();
