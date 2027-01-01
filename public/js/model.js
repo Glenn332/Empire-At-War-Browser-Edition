@@ -519,8 +519,10 @@ void main() {
   #ifdef FOW_DIM
   if (fowSide > 0.0) col *= mix(0.3, 1.0, texture2D(fowMap, vWorldPos.xy / fowSide).r);
   #endif
-  col = inHaze(col, vWorldPos, haze(vWorldPos));
+  bool layered = hazeLayers[0].z > 0.5; // (layers of haze lie before the shadow on a thing)
+  if (!layered) col = inHaze(col, vWorldPos, haze(vWorldPos));
   if (mapShadow && own.w < 0.5) col *= mix(vec3(1.0), mix(shadowTint, vec3(1.0), shadowLit), throughCloud(vWorldPos));
+  if (layered) col = inHaze(col, vWorldPos, haze(vWorldPos));
   #ifdef ALPHA
   if (base.a * opacity <= alphaRef) discard;
   gl_FragColor = vec4(col, base.a * opacity * ls.a);

@@ -470,8 +470,10 @@ fn rock(p: vec3f) -> f32 {
       : ''
   }
   ${on('FOW_DIM') ? 'col *= seen;' : ''}
-  col = inHaze(col, v.vWorldPos, haze(v.vWorldPos));
+  let layered = P.hazeLayers[0].z > 0.5; // (layers of haze lie before the shadow on a thing)
+  if (!layered) { col = inHaze(col, v.vWorldPos, haze(v.vWorldPos)); }
   if (mapShadow && own.w < 0.5) { col *= mix(vec3f(1.0), mix(P.shadowTint, vec3f(1.0), shadowLit), throughCloud(v.vWorldPos)); }
+  if (layered) { col = inHaze(col, v.vWorldPos, haze(v.vWorldPos)); }
   ${on('ALPHA') && !cutEarly ? cut : ''}
   return vec4f(col, ${on('ALPHA') ? 'base.a * ' : ''}D.opacity * ls.a);
 }`);

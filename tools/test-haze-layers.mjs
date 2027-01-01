@@ -3,12 +3,15 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { BoxGeometry, Mesh, ShaderMaterial } from 'three';
-import { lighting, resetLighting } from '../public/js/model.js';
+import { env } from '../public/js/gpu/env.js';
+import { families } from '../public/js/gpu/programs.js';
+import { lighting, programSources, resetLighting } from '../public/js/model.js';
 import { parseXML } from '../public/js/xml.js';
 import { environmentOf, readLights } from '../public/js/game/battletimes.js';
 import { readWeathers, underWeather } from '../public/js/game/battleweather.js';
 import { GroundSky, hazeLayersOf, setGroundLight } from '../public/js/game/groundlight.js';
 import { readGroundLook } from '../public/js/game/groundlook.js';
+import { DEPTHS_GLSL, DEPTHS_WGSL } from '../public/js/game/grounddepths.js';
 import { HollowMist, hollowsOf } from '../public/js/game/hollowmist.js';
 import { HAZE_LAYERS_GLSL, HAZE_LAYERS_WGSL, driftHazeLayers, readHazeLayers, setHazeLayers } from '../public/js/game/hazelayers.js';
 
@@ -131,11 +134,7 @@ function expression(text) {
       if (wanted) assert.equal(tokens[0], wanted, text);
       return tokens.shift();
     },
-    LEVELS = [
-      ['<', '>', '<=', '>=', '==', '!='],
-      ['+', '-'],
-      ['*', '/']
-    ],
+    LEVELS = [['&&'], ['<', '>', '<=', '>=', '==', '!='], ['+', '-'], ['*', '/']],
     NAMES = { '+': 'add', '-': 'sub', '*': 'mul', '/': 'div' };
   const list = end => {
     const all = [];
@@ -155,17 +154,18 @@ function expression(text) {
     return `(${first} ? ${yes} : ${choice()})`;
   };
   const level = at => {
-    if (at === 3) return single();
+    if (at === LEVELS.length) return single();
     let left = level(at + 1);
     while (LEVELS[at].includes(tokens[0])) {
       const sign = take(),
         right = level(at + 1);
-      left = at ? `M.${NAMES[sign]}(${left}, ${right})` : `(${left} ${sign} ${right})`;
+      left = at > 1 ? `M.${NAMES[sign]}(${left}, ${right})` : `(${left} ${sign} ${right})`;
     }
     return left;
   };
   const single = () => {
     if (tokens[0] === '-') return take(), `M.mul(-1, ${single()})`;
+    if (tokens[0] === '!') return take(), `!${single()}`;
     let made;
     if (tokens[0] === '(') take(), (made = `(${choice()})`), take(')');
     else made = take();
@@ -197,7 +197,7 @@ const pieces = text => {
     ['']
   );
 };
-function program(source) {
+function program(source, makes = 'layersTo, inLayers, layersClear', given = []) {
   const code = source
     .replace(/^uniform.*$/gm, '')
     .replace(
@@ -213,7 +213,7 @@ function program(source) {
       (_, first, end, step) => `for (let i = ${first}; i < ${expression(end)}; i += ${step})`
     )
     .replace(/^( *(?:else )?)if \((.*?)\)( \{| return)/gm, (_, before, asked, after) => `${before}if (${expression(asked)})${after}`)
-    .replace(/(^|[;{]) *(?:(float|vec[234]|let|var) )?(\w+) ([-+*]?)= ([^;{]+)(?=;)/gm, (_, before, kind, name, sign, value) => {
+    .replace(/(^|[;{]) *(?:(float|bool|vec[234]|let|var) )?(\w+) ([-+*]?)= ([^;{]+)(?=;)/gm, (_, before, kind, name, sign, value) => {
       if (name === 'i') return _;
       const set = { '': '', '+': 'add', '*': 'mul' }[sign],
         parts = pieces(`${name} = ${value}`).map(part => {
@@ -223,7 +223,7 @@ function program(source) {
       return `${before} ${kind ? 'let ' : ''}${parts.join(', ')}`;
     })
     .replace(/return ([^;]+);/g, (_, value) => `return ${expression(value)};`);
-  return new Function('M', 'cameraPosition', 'hazeLayers', `${code}\nreturn { layersTo, inLayers, layersClear };`);
+  return new Function('M', 'cameraPosition', 'hazeLayers', ...given, `${code}\nreturn { ${makes} };`);
 }
 const shaders = Object.entries({ GLSL: HAZE_LAYERS_GLSL, WGSL: HAZE_LAYERS_WGSL }).map(([name, source]) => [name, program(source)]);
 
@@ -315,6 +315,72 @@ setHazeLayers(lighting, []);
 for (const [, make] of shaders) {
   const shader = make(MATH, [0, 0, 0], uniforms());
   assert.deepEqual([shader.inLayers([1, 2, 3], [9, 9, 9]), shader.layersClear([9, 9, 9])], [[1, 2, 3], 1]);
+}
+// ---- a model in the shade ----
+// (the last lines of a lit model's shaders, run: haze before it covers it in the shade as in the sun)
+env.programSources = programSources;
+env.lighting = lighting;
+const LAST = /tinted\(col, v\.?[vT]\w+\);[^#]*?\n(?: *#ifdef FOW_DIM[^#]*#endif)?([^#]*?)\n *(?:#ifdef ALPHA|return vec4f\(col)/,
+  TINT = [0.3, 0.4, 0.5],
+  FOG = [0.5, 0.6, 0.7],
+  model = families
+    .find(({ name }) => name === 'model')
+    .code(new ShaderMaterial({ vertexShader: programSources.VERT, fragmentShader: programSources.FRAG, uniforms: {} }), false);
+for (const [name, ahead, text] of [
+  ['GLSL', DEPTHS_GLSL, programSources.FRAG],
+  ['WGSL', DEPTHS_WGSL, model]
+]) {
+  const lines = text
+      .match(LAST)[1]
+      .replace(/ *\/\/.*$/gm, '')
+      .replace(/^( *if .*\)) (col [^;]+;)$/gm, '$1 { $2 }')
+      .replace(/\b(?:v\.)?vWorldPos/g, 'place'),
+    make = program(`${ahead}\nvec3 ended(vec3 col, vec3 place) {\n${lines}\nreturn col;\n}`, 'ended, inLayers', [
+      'depths',
+      'deepHaze',
+      'deepShade',
+      'fogTint',
+      'shadowTint',
+      'mapShadow',
+      'own',
+      'shadowLit',
+      'haze',
+      'throughCloud'
+    ]),
+    drawn = (shadowLit, clear, place = [900, 0, -235]) => {
+      const nothing = [0, 0, 0, 0],
+        shader = make(
+          MATH,
+          [0, 0, -235],
+          uniforms(),
+          nothing,
+          nothing,
+          nothing,
+          FOG,
+          TINT,
+          true,
+          [1, 1, 1, 0],
+          shadowLit,
+          () => clear,
+          () => 1
+        );
+      return [shader.ended([0.6, 0.5, 0.4], place), shader];
+    },
+    alike = (got, wanted, why) =>
+      got.forEach((value, i) => assert(Math.abs(value - wanted[i]) < 1e-6, `${name} ${why}: ${got}, not ${wanted}`)),
+    color = [0.6, 0.5, 0.4],
+    shaded = color.map((value, i) => value * TINT[i]);
+  setHazeLayers(lighting, [four[1]], { lowest: LOWEST });
+  for (const clear of [1, 0.4, 0]) {
+    const [sun] = drawn(1, clear),
+      [shade, { inLayers }] = drawn(0, clear);
+    alike(sun, MATH.mix(FOG, inLayers(color, [900, 0, -235]), clear), 'in the sun');
+    alike(shade, MATH.mix(FOG, inLayers(shaded, [900, 0, -235]), clear), 'in the shade');
+  }
+  alike(drawn(0, 1, [90000, 0, -235])[0], four[1].color, 'far behind them');
+  // without layers the shadow comes last
+  setHazeLayers(lighting, []);
+  for (const clear of [1, 0.4, 0]) alike(drawn(0, clear)[0], MATH.mul(MATH.mix(FOG, color, clear), TINT), 'without layers');
 }
 // ---- mist in hollows ----
 assert.equal(lookOf('<Air />').mist, null);
