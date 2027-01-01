@@ -3,6 +3,7 @@ import { env } from './env.js';
 import { DEPTHS_WGSL } from '../game/grounddepths.js';
 import { DETAILED_LAYER_WGSL } from '../game/grounddetail.js';
 import { MAX_TEXTURES } from '../d3d9/limits.js';
+import { SHOT_LIGHT_WGSL } from '../shotlight.js';
 
 export const PASS_WGSL = `
 struct Pass {
@@ -310,7 +311,7 @@ fn haze(at: vec3f) -> f32 { return select(1.0, clamp((P.fogRange.y - distance(P.
     return L.join('');
   }
   if (!on('UNLIT'))
-    L.push(`
+    L.push(`${SHOT_LIGHT_WGSL}
 fn sunlit(wp: vec3f, n: vec3f) -> f32 {
   if (P.shadowOn < 0.5) { return 1.0; }
   let p = (P.shadowMatrix * vec4f(wp + n * 3.0, 1.0)).xyz;
@@ -393,10 +394,13 @@ fn rock(p: vec3f) -> f32 {
   ${on('SPECGLOW') || on('GLOSSMAP') ? 'let st = textureSample(glossT, glossS, v.vUv);' : ''}
   ${on('FOW_DIM') ? 'var seen = 1.0;\n  if (P.fowSide > 0.0) { seen = mix(0.3, 1.0, textureSample(fowMap, fowS, v.vWorldPos.xy / P.fowSide).r); }' : ''}
   ${cutEarly ? cut : ''}
+  // (the sun and its highlight take the normal map's vector at the length it is stored, as in the original game)
+  var storedNormal = n;
   ${
     on('BUMP')
       ? `let tn = nt.xyz * 2.0 - 1.0;
-  n = normalize(tn.x * normalize(v.vTangent) + tn.y * normalize(v.vBinormal) + tn.z * n);
+  storedNormal = tn.x * normalize(v.vTangent) + tn.y * normalize(v.vBinormal) + tn.z * n;
+  n = normalize(storedNormal);
   gloss = nt.a;`
       : ''
   }
@@ -412,16 +416,17 @@ fn rock(p: vec3f) -> f32 {
     n = normalize(n + (ou * (h - hu) + ov * (h - hv)) * 2.6);
     albedo *= 0.62 + 0.76 * h;
     albedo *= mix(vec3f(1.0, 0.96, 0.9), vec3f(0.9, 0.96, 1.04), dNoise(q * 0.35));
+    storedNormal = n;
   }`
       : ''
   }
-  if (!front) { n = -n; }
+  if (!front) { n = -n; storedNormal = -storedNormal; }
   let gn = ${on('DETAIL') ? 'n' : 'normalize(v.vNormal) * select(-1.0, 1.0, front)'};
   var shadowLit = sunlit(v.vWorldPos, normalize(v.vNormal) * select(-1.0, 1.0, front));
-  ${on('SELF_SHADOW') ? 'if (P.shadowOn > 0.5) { shadowLit = min(shadowLit, smoothstep(-0.05, 0.05, dot(normalize(v.vNormal) * select(-1.0, 1.0, front), P.sunDir))); }' : ''}
+  ${on('SELF_SHADOW') ? 'if (P.shadowOn > 0.5) { shadowLit = min(shadowLit, smoothstep(-0.05, 0.0, dot(normalize(v.vNormal) * select(-1.0, 1.0, front), P.sunDir))); }' : ''}
   let mapShadow = P.shadowTint.x >= 0.0;
   let sun = select(mix(0.38, 1.0, shadowLit), 1.0, mapShadow);
-  let sunTerm = ${on('BUMP') ? 'max(dot(n, P.sunDir), 0.0)' : 'fillTerm(gn, P.sunDir)'};
+  let sunTerm = ${on('BUMP') ? 'clamp(dot(storedNormal, P.sunDir), 0.0, 1.0)' : 'fillTerm(gn, P.sunDir)'};
   let deepShare = shadeShare(v.vWorldPos);
   var light = mix(P.ambient, P.deepShade.rgb, deepShare) + (P.fillColor * fillTerm(gn, P.fillDir) + P.fillColor2 * fillTerm(gn, P.fillDir2)) * (1.0 - deepShare) + P.sunColor * sunTerm * sun;
   var boltSum = vec3f(0.0);
@@ -432,15 +437,16 @@ fn rock(p: vec3f) -> f32 {
     let br = bl / P.boltAt[bi].w;
     if (br < 1.0) { boltSum += P.boltTint[bi].rgb * P.boltTint[bi].a * (1.0 - br) * (1.0 - br) * (0.3 + 0.7 * max(dot(gn, bd / max(bl, 0.001)), 0.0)); }
   }
-  light += min(boltSum, vec3f(1.4));
+  light += limitShotLight(min(boltSum, vec3f(1.4)), light);
   let vv = normalize(P.cameraPosition - v.vWorldPos);
-  let sp = pow(max(dot(n, normalize(P.sunDir + vv)), 0.0), 16.0) * sun;
+  let highlight = clamp(dot(storedNormal, normalize(P.sunDir + vv)), 0.0, 1.0);
+  let sp = pow(highlight, 16.0) * sun;
   let ls = objectTint(D.tint) * objectTint(v.vTint);
   ${
     on('NATIVE_MESH_GLOSS_EMISSIVE')
       ? 'var col = albedo * D.emissive * 2.0;'
       : on('SPECGLOW')
-        ? `let sh = pow(max(dot(n, normalize(P.sunDir + vv)), 1e-4), st.a * 32.0) * sun;
+        ? `let sh = pow(max(highlight, 1e-4), st.a * 32.0) * sun;
   var col = albedo * D.diffuse * light * ls.rgb + P.sunSpecular * st.rgb * sh + D.emissive * nt.a;`
         : 'var col = albedo * (2.0 * D.emissive + D.diffuse * light * ls.rgb) + D.specular * P.sunSpecular * sp * gloss;'
   }

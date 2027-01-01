@@ -5,6 +5,7 @@
 import { fetchBinary, fetchBaseFile } from '../vfs.js';
 import { decodeShader, fourcc } from './shadercode.js';
 import { DEPTHS_GLSL } from '../game/grounddepths.js';
+import { SHOT_LIGHT_GLSL, SHOT_LIGHT_WGSL } from '../shotlight.js';
 import {
   ParameterShape,
   ParameterType,
@@ -1090,14 +1091,17 @@ function sceneLightLines(wgsl) {
       'let sw_n = select(-sw_face, sw_face, dot(sw_face, P.cameraPosition - v.worldPos) >= 0.0);',
       'let sw_lit = sunlit(v.worldPos, sw_n);',
       'if (P.shadowTint.x >= 0.0) { sw_color = vec4f(sw_color.rgb * mix(P.shadowTint, vec3f(1.0), sw_lit), sw_color.a); } else { sw_color = vec4f(sw_color.rgb * mix(0.62, 1.0, sw_lit), sw_color.a); }',
-      'sw_color = vec4f(sw_color.rgb + boltLight(v.worldPos, sw_n) * max(sw_color.rgb, vec3f(0.05)), sw_color.a);'
+      'let sw_sceneLight = P.ambient + P.sunColor * max(dot(sw_n, P.sunDir), 0.0) * sw_lit;',
+      'let sw_shotLight = limitShotLight(boltLight(v.worldPos, sw_n), sw_sceneLight);',
+      'sw_color = vec4f(sw_color.rgb + sw_shotLight * max(sw_color.rgb, vec3f(0.05)), sw_color.a);'
     ];
   return [
     'vec3 sw_face = normalize(cross(dFdx(sw_in_worldPos), dFdy(sw_in_worldPos)));',
     'vec3 sw_n = dot(sw_face, cameraPosition - sw_in_worldPos) >= 0.0 ? sw_face : -sw_face;',
     'float sw_lit = sunlit(sw_in_worldPos, sw_n);',
     'sw_color.rgb *= shadowTint.x >= 0.0 ? mix(shadowTint, vec3(1.0), sw_lit) : vec3(mix(0.62, 1.0, sw_lit));',
-    'sw_color.rgb += boltLight(sw_in_worldPos, sw_n) * max(sw_color.rgb, vec3(0.05));'
+    'vec3 sw_sceneLight = ambient + sunColor * max(dot(sw_n, sunDir), 0.0) * sw_lit;',
+    'sw_color.rgb += limitShotLight(boltLight(sw_in_worldPos, sw_n), sw_sceneLight) * max(sw_color.rgb, vec3(0.05));'
   ];
 }
 
@@ -1206,8 +1210,10 @@ uniform highp sampler2DShadow shadowMap;
 uniform mat4 shadowMatrix;
 uniform float shadowOn, shadowTexel;
 uniform vec3 shadowTint;
+uniform vec3 sunDir, sunColor, ambient;
 uniform vec4 boltAt[16], boltTint[16];
 uniform float boltN;
+${SHOT_LIGHT_GLSL}
 float bayer2(vec2 a) { a = floor(a); return fract(a.x / 2.0 + a.y * a.y * 0.75); }
 float bayer4(vec2 a) { return bayer2(0.5 * a) * 0.25 + bayer2(a); }
 vec3 tinted(vec3 c, vec4 t) { return t.a < 0.0 ? c : mix(c, t.rgb, t.a); }
@@ -1510,6 +1516,7 @@ fn sunlit(wp: vec3f, n: vec3f) -> f32 {
   let e = min(p.xy, 1.0 - p.xy);
   return mix(1.0, s, smoothstep(0.0, 0.06, min(e.x, e.y)));
 }
+${SHOT_LIGHT_WGSL}
 fn boltLight(wp: vec3f, n: vec3f) -> vec3f {
   var sum = vec3f(0.0);
   for (var bi = 0; bi < 16; bi++) {

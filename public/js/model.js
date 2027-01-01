@@ -10,6 +10,7 @@ import { planetEnvironment } from './planetlighting.js';
 import { env as gpuEnv } from './gpu/env.js';
 import { skyAtlas } from './skyreflect.js';
 import { DEPTHS_GLSL } from './game/grounddepths.js';
+import { SHOT_LIGHT_GLSL } from './shotlight.js';
 import { CHANGING_VALUES, loadModEffect, modEffectNow, effectUniforms } from './d3d9/material.js';
 
 const noShadow = new THREE.DepthTexture(1, 1);
@@ -300,6 +301,7 @@ uniform highp sampler2DShadow shadowMap;
 uniform mat4 shadowMatrix;
 uniform float shadowOn, shadowTexel;
 uniform vec3 shadowTint;
+${SHOT_LIGHT_GLSL}
 float sunlit(vec3 wp, vec3 n) {
   if (shadowOn < 0.5) return 1.0;
   vec3 p = (shadowMatrix * vec4(wp + n * 3.0, 1.0)).xyz;
@@ -424,9 +426,12 @@ void main() {
   #if defined(BUMP) || defined(SPECGLOW) || defined(REFLECT)
   vec4 nt = texture2D(normalMap, vUv);
   #endif
+  // (the sun and its highlight take the normal map's vector at the length it is stored, as in the original game)
+  vec3 storedNormal = n;
   #ifdef BUMP
   vec3 tn = nt.xyz * 2.0 - 1.0;
-  n = normalize(tn.x * normalize(vTangent) + tn.y * normalize(vBinormal) + tn.z * n);
+  storedNormal = tn.x * normalize(vTangent) + tn.y * normalize(vBinormal) + tn.z * n;
+  n = normalize(storedNormal);
   gloss = nt.a;
   #endif
   #ifdef GLOSS
@@ -444,21 +449,25 @@ void main() {
     n = normalize(n + (ou * (h - hu) + ov * (h - hv)) * 2.6);
     albedo *= 0.62 + 0.76 * h;
     albedo *= mix(vec3(1.0, 0.96, 0.9), vec3(0.9, 0.96, 1.04), dNoise(q * 0.35));
+    storedNormal = n;
   }
   #endif
-  if (!gl_FrontFacing) n = -n;
+  if (!gl_FrontFacing) {
+    n = -n;
+    storedNormal = -storedNormal;
+  }
   vec3 gn = normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0);
   #ifdef DETAIL
   gn = n;
   #endif
   float shadowLit = sunlit(vWorldPos, normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0));
   #ifdef SELF_SHADOW
-  if (shadowOn > 0.5) shadowLit = min(shadowLit, smoothstep(-0.05, 0.05, dot(normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0), sunDir)));
+  if (shadowOn > 0.5) shadowLit = min(shadowLit, smoothstep(-0.05, 0.0, dot(normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0), sunDir)));
   #endif
   bool mapShadow = shadowTint.x >= 0.0;
   float sun = mapShadow ? 1.0 : mix(0.38, 1.0, shadowLit);
   #ifdef BUMP
-  float sunTerm = max(dot(n, sunDir), 0.0);
+  float sunTerm = clamp(dot(storedNormal, sunDir), 0.0, 1.0);
   #else
   float sunTerm = fillTerm(gn, sunDir);
   #endif
@@ -471,15 +480,16 @@ void main() {
     float bl = length(bd), br = bl / boltAt[i].w;
     if (br < 1.0) boltSum += boltTint[i].rgb * boltTint[i].a * (1.0 - br) * (1.0 - br) * (0.3 + 0.7 * max(dot(gn, bd / max(bl, 0.001)), 0.0));
   }
-  light += min(boltSum, vec3(1.4));
+  light += limitShotLight(min(boltSum, vec3(1.4)), light);
   vec3 v = normalize(cameraPosition - vWorldPos);
-  float sp = pow(max(dot(n, normalize(sunDir + v)), 0.0), 16.0) * sun;
+  float highlight = clamp(dot(storedNormal, normalize(sunDir + v)), 0.0, 1.0);
+  float sp = pow(highlight, 16.0) * sun;
   vec4 ls = objectTint(tint) * objectTint(vTint);
   #ifdef NATIVE_MESH_GLOSS_EMISSIVE
   vec3 col = albedo * emissive * 2.0;
   #elif defined(SPECGLOW)
   vec4 st = texture2D(glossMap, vUv);
-  float sh = pow(max(dot(n, normalize(sunDir + v)), 1e-4), st.a * 32.0) * sun;
+  float sh = pow(max(highlight, 1e-4), st.a * 32.0) * sun;
   vec3 col = albedo * diffuse * light * ls.rgb + sunSpecular * st.rgb * sh + emissive * nt.a;
   #else
   vec3 col = albedo * (2.0 * emissive + diffuse * light * ls.rgb) + specular * sunSpecular * sp * gloss;
@@ -1135,6 +1145,7 @@ function applyModEffect(m, compiled, params, format, teamColor, planet = false) 
     deepShade: lighting.deepShade,
     ambient: lighting.ambient,
     sunDir: lights.sunDir,
+    sunColor: lights.sunColor,
     fillDir: lights.fillDir,
     fillDir2: lights.fillDir2
   };
