@@ -656,6 +656,8 @@ export class SpaceShooter extends ShooterBattle {
     this.stats = { shots: 0, hits: 0, dealt: 0, best: '', bestPts: 0, streak: 0, bestStreak: 0, fighters: 0, ships: 0, stations: 0, capital: '', flown: [], flyT: 0 };
     this.userSlow = false;
     this.stepAt = 0;
+    this.stepFor = this.flown = this.shownTo = 0; // seconds: the last step, all of them, and how much of them is shown
+    this.turnedFor = undefined; // how much of that came with the last frame: more or less than the frame is long
     this.foot = null;
     // gunner seats: who holds which on this page (the host's, or a single player's), and the seat this player mans
     this.seats = new SeatBoard(this.world);
@@ -2575,8 +2577,7 @@ export class SpaceShooter extends ShooterBattle {
       this.leave();
       return;
     }
-    this.qPrev.copy(this.q);
-    this.stepAt = performance.now();
+    this.beginStep(seconds);
     lift.t += seconds;
     const launching = lift.mode === 'launch';
     if (launching) deck.launch(fighter, this.q, lift.t, LAUNCH.lift);
@@ -2620,8 +2621,7 @@ export class SpaceShooter extends ShooterBattle {
       H = L.H,
       F = H.F,
       sl = H.slots[L.i];
-    this.qPrev.copy(this.q);
-    this.stepAt = performance.now();
+    this.beginStep(dt);
     L.t += dt;
     const above = { x: sl.x, y: sl.y, z: L.rest + F * 0.8 },
       ease = k => k * k * (3 - 2 * k);
@@ -3039,8 +3039,7 @@ export class SpaceShooter extends ShooterBattle {
     const L = this.lift,
       H = L.H,
       F = H.F;
-    this.qPrev.copy(this.q);
-    this.stepAt = performance.now();
+    this.beginStep(dt);
     L.t += dt;
     const top = u.maxSpeed * u.bonus.speed * u.mods.speed,
       hover = L.z0 + F * LAUNCH.hover;
@@ -4192,8 +4191,7 @@ export class SpaceShooter extends ShooterBattle {
     this.keepPace(u);
     if (this.isHeld) return this.standStill(u, dt);
     this.bayFlight.carry(u, this, dt);
-    this.qPrev.copy(this.q);
-    this.stepAt = performance.now();
+    this.beginStep(dt);
     if (c.drift && !this.drifting && this.boost > DRIFT.min && u.speed > u.maxSpeed * 0.6) {
       this.drifting = true;
       this.sound('Unit_Turbo_Boost');
@@ -4368,8 +4366,7 @@ export class SpaceShooter extends ShooterBattle {
   }
 
   standStill(u, dt) {
-    this.qPrev.copy(this.q);
-    this.stepAt = performance.now();
+    this.beginStep(dt);
     this.vel.set(0, 0, 0);
     this.av.p = this.av.y = this.av.r = 0;
     this.sa = this.sv = this.tv = this.ta = this.pv = this.pa = this.rv = this.ra = 0;
@@ -4770,8 +4767,7 @@ export class SpaceShooter extends ShooterBattle {
     this.keepPace(u);
     if (this.isHeld) return this.standStill(u, dt);
     const w = this.world;
-    this.qPrev.copy(this.q);
-    this.stepAt = performance.now();
+    this.beginStep(dt);
     u.tip = undefined;
     const engine = u.engineAlive() ? 1 : db.constants.num('Engines_Disabled_Speed_Modifier', 1);
     const top = u.maxSpeed * u.bonus.speed * u.mods.speed * engine;
@@ -5157,8 +5153,7 @@ export class SpaceShooter extends ShooterBattle {
     if (u.shield > u.maxShield * 0.3) this.shieldGoneSaid = false;
     this.missileWatch(u, now);
     if (this.kind === 'fighter') {
-      const k = clamp(((now - (this.stepAt || now)) / 1000) * LOGIC_FPS * (g.speed || 1), 0, 1);
-      this.qShow.slerpQuaternions(this.qPrev, this.q, k);
+      this.showTurn(now, g.speed);
       const o = u.obj;
       if (o) {
         o.position.set(u.x, u.y, u.z);
@@ -5172,8 +5167,7 @@ export class SpaceShooter extends ShooterBattle {
         u.view = this.toEuler((this.viewAng ||= { heading: 0, pitch: 0, roll: 0 }), _q3.copy(this.qShow).multiply(_q2));
       }
     } else {
-      const k = clamp(((now - (this.stepAt || now)) / 1000) * LOGIC_FPS * (g.speed || 1), 0, 1);
-      this.qShow.slerpQuaternions(this.qPrev, this.q, k);
+      this.showTurn(now, g.speed);
       const o = u.obj;
       if (o) {
         o.position.set(u.x, u.y, u.z);
@@ -5270,6 +5264,23 @@ export class SpaceShooter extends ShooterBattle {
       w.kill(u);
       this.oobKill = false;
     }
+  }
+
+  // A step of the battle turns the craft from here on.
+  beginStep(seconds) {
+    this.qPrev.copy(this.q);
+    this.stepAt = performance.now();
+    this.stepFor = seconds;
+    this.flown += seconds;
+  }
+
+  // Turns the craft that is drawn: between how it stood before the last step and after it.
+  showTurn(now, speed) {
+    const k = clamp(((now - (this.stepAt || now)) / 1000) * LOGIC_FPS * (speed || 1), 0, 1),
+      shownTo = this.flown - (1 - k) * this.stepFor;
+    this.qShow.slerpQuaternions(this.qPrev, this.q, k);
+    this.turnedFor = Math.max(0, shownTo - this.shownTo);
+    this.shownTo = shownTo;
   }
 
   // Points the flown craft this way, level and at the speed it has.
@@ -5476,14 +5487,16 @@ export class SpaceShooter extends ShooterBattle {
         this.cam.behind = behind;
         this.cam.ready = false;
       }
-      const chase = this.controlRules.chase.of(u);
+      const chase = this.controlRules.chase.of(u),
+        looksAway = this.cam.lookYaw || this.cam.lookPitch || this.focusK > 0.01;
       if (!this.cam.ready) {
         this.cam.q.copy(_q);
         if (turnsRound) this.chase.was.copy(_q);
         else this.chase.reset(_q);
         this.cam.ready = true;
       } else if (chase?.Follow !== undefined)
-        this.chase.follow(this.cam.q, _q, dt, chase, { speed: u.speed, isBoosting: this.boosting, isDrifting: this.drifting });
+        // (by the time the craft was turned for, or it would shake in a turn when frames and steps do not fall together)
+        this.chase.follow(this.cam.q, _q, looksAway ? dt : (this.turnedFor ?? dt), chase, { speed: u.speed, isBoosting: this.boosting, isDrifting: this.drifting });
       else {
         this.cam.q.slerp(_q, 1 - Math.exp(-dt * (this.drifting ? 5 : 9)));
         this.chase.was.copy(_q);

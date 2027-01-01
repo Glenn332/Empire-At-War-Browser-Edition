@@ -135,6 +135,37 @@ const _step = new THREE.Quaternion(),
   assert.ok(poseOf(flight).every(Number.isFinite), 'a frame without length is no trouble');
 }
 
+// ---- nor when the steps of the battle and the frames do not fall together: the craft drawn turns now more, now less than the frame is long ----
+for (const frames of [[1000 / 144], [1000 / 60], [11, 23, 16, 9, 31, 14], [70, 12]]) {
+  const flight = flying({ Follow: 8 }),
+    { shooter } = flight,
+    step = 1 / 30,
+    clock = performance.now,
+    seen = [];
+  Object.assign(shooter, { q: new THREE.Quaternion(), qPrev: new THREE.Quaternion(), flown: 0, stepFor: 0, shownTo: 0, stepAt: 0 });
+  let now = 1000,
+    owed = 0;
+  performance.now = () => now;
+  try {
+    shooter.camera(0);
+    for (let i = 0; i < 900; i++) {
+      const seconds = frames[i % frames.length] / 1000;
+      now += seconds * 1000;
+      for (owed += seconds; owed >= step; owed -= step) {
+        shooter.beginStep(step);
+        shooter.q.multiply(_step.setFromEuler(new THREE.Euler(0, 0, -0.9 * step))).normalize();
+      }
+      shooter.showTurn(now, 1);
+      shooter.camera(seconds);
+      if (i > 500) seen.push(behindBy(flight));
+    }
+  } finally {
+    performance.now = clock;
+  }
+  near(Math.max(...seen), 0.9 / 8 / DEGREE, 0.02, `frames of ${frames.map(Math.round)} ms: trailed by as much`);
+  assert.ok(Math.max(...seen) - Math.min(...seen) < 0.01, `and it does not shake (${(Math.max(...seen) - Math.min(...seen)).toFixed(3)} degrees)`);
+}
+
 // ---- never further behind than it may be, more at speed, and less quickly in a boost ----
 {
   const flight = flying({ ...MOVES, Lean: 0, Slide: 0, Slide_Climb: 0 });
