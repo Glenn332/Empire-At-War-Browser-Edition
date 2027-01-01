@@ -168,5 +168,19 @@ for (let number = 0; number < 256; number++) object.Set(number, at(0), { Radius:
 assert.throws(() => object.Set('One more', at(0), { Radius: 5 }), /256/);
 object.Remove_All();
 assert.equal(world.gates.byName.size, 0);
+
+// ---- a gate that is set up after a while without one ----
+heard.length = 0;
+first.x = 0;
+object.Set('Early', at(-500), { Facing: 0, Radius: 30 });
+step([]);
+object.Remove('Early');
+for (let i = 0; i < 5; i++) step([[first, 100]]);
+object.Set('Late', at(250), { Facing: 0, Radius: 30 });
+step([[first, 10]]);
+assert.equal(heard.length, 0, 'what was flown before the gate stood does not count');
+step([[first, -300]]);
+assert.equal(heard.length, 1);
+object.Remove_All();
 assert.throws(() => gatesObject({ ...scripts, land: true }).Set('A', at(0), { Radius: 5 }), /space/);
 console.log('battle gates ok');

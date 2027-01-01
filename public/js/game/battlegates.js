@@ -92,7 +92,11 @@ export class Gates {
   // What craft passed in the step that ends now, in the order of time: { name, unit, time, forward }.
   step({ units, time }, seconds) {
     const passes = [];
-    if (!this.byName.size) return passes;
+    if (!this.byName.size) {
+      // (or the first step of the next gate would count the whole way since the last one went)
+      this.places = new WeakMap();
+      return passes;
+    }
     for (const unit of units) {
       if (unit.dead || unit.isStructure || (unit.squad && unit.squad.fighters[0] !== unit)) continue;
       const before = this.places.get(unit),
