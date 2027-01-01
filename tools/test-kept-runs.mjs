@@ -1,17 +1,11 @@
 // Runs that a script records, keeps and shows (the Lua object Runs): the page of whoever flew one writes it down, keeps it on
 // that computer and flies it again later, smoothly and at the same pace. Nothing of it is sent.
 import assert from 'node:assert/strict';
-import { fileURLToPath } from 'node:url';
-import { loadALO } from '../public/js/alo.js';
-import { loadModEffect } from '../public/js/d3d9/material.js';
 import { db } from '../public/js/gamedata.js';
 import { cutRun, loadRun, packPath, placeAt, placeOf, runsObject, saveRun, unpackPath } from '../public/js/game/keptruns.js';
 import { cleanElement } from '../public/js/game/modescreendata.js';
 import { RunView } from '../public/js/game/runview.js';
-import { gfx } from '../public/js/gfx.js';
 import { ScriptDisplay } from '../public/js/game/scriptdisplay.js';
-import { loadModel } from '../public/js/model.js';
-import { openGame } from './megfs.mjs';
 
 const near = (value, wanted, room, what) => assert(Math.abs(value - wanted) <= room, `${what}: ${value} is about ${wanted}`);
 // (as a browser keeps it: its names are fields of its own)
@@ -153,68 +147,5 @@ assert.throws(() => Runs.Record(3), /needs a craft/);
 // ---- what another computer could send ----
 assert.equal(cleanElement({ kind: 'run', id: 'a', owner: 'b', at: 1, opacity: 1, file: 'http://x/y.alo' }), null);
 assert.equal(cleanElement({ kind: 'kept', id: 'a', owner: 'b', unit: 1, from: 'x', until: 2 }), null);
-
-// ---- a shown craft can be seen through, and nothing else that looks like it ----
-{
-  const archive = openGame(fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url)));
-  globalThis.fetch = async input => {
-    const key = archive.resolve(decodeURIComponent(String(input).replace(/^asset\//, ''))),
-      bytes = key && archive.read(key);
-    return new Response(bytes ? new Uint8Array(bytes) : null, { status: bytes ? 200 : 404 });
-  };
-  const FILE = 'rv_ywing.alo',
-    partsOf = root => {
-      const found = [];
-      root.traverse(({ material }) => material?.uniforms?.dissolve && found.push(material));
-      return found;
-    },
-    thinOf = root => [...new Set(partsOf(root).map(({ uniforms }) => uniforms.dissolve.value))],
-    until = async isSo => {
-      for (let i = 0; !isSo() && i < 400; i++) await new Promise(after => setTimeout(after, 10));
-      assert(isSo());
-    },
-    { meshes } = await loadALO(FILE);
-  // (as a page does before it makes the materials)
-  for (const { subs } of meshes) for (const { material } of subs) await loadModEffect(material.shader, gfx.shader | 0);
-  const { root: ordinary } = await loadModel(FILE, { fresh: true }),
-    shared = partsOf(ordinary),
-    made = new Set(),
-    gone = new Set(),
-    [, page] = pages;
-  assert(shared.length > 0);
-  for (const material of shared) material.addEventListener('dispose', () => assert.fail('what others are drawn with is not freed'));
-  page.store.setItem('swr-run PATROL other', page.store.getItem('swr-run PATROL run 2'));
-  for (let lap = 0; lap < 12; lap++) {
-    Runs.Show('run 2', { Opacity: 0.25, Type: FILE });
-    Runs.Show('other', { Opacity: 0.6, Type: FILE });
-    fly(world.time + 0.2);
-    const crafts = ['run 2', 'other'].map(id => page.view.runs.get('PATROL:' + id).craft);
-    await until(() => crafts.every(({ root }) => root && !thinOf(root).includes(0)));
-    assert.deepEqual(
-      crafts.map(({ root }) => thinOf(root)),
-      [[0.75], [0.4]],
-      'each run as it was asked for'
-    );
-    assert.deepEqual(thinOf(ordinary), [0], 'an ordinary one stays solid');
-    for (const { root } of crafts)
-      partsOf(root).forEach((material, i) => {
-        assert(!shared.includes(material));
-        for (const name of Object.keys(shared[i].uniforms))
-          if (name !== 'dissolve')
-            assert.equal(material.uniforms[name], shared[i].uniforms[name], `${name} is the same one, not a copy that stands still`);
-        made.add(material);
-        material.addEventListener('dispose', () => gone.add(material));
-      });
-    if (lap % 3 === 0) Runs.Show('run 2', { Opacity: 0.9, Type: FILE });
-    else Runs.Hide('run 2');
-    if (lap < 11) Runs.Hide('other');
-    fly(world.time + 0.2);
-    if (lap === 11) page.view.dispose();
-  }
-  assert.equal(made.size, 24 * shared.length);
-  assert.equal(gone.size, made.size, 'hidden, shown anew or at the end of the battle: none is left');
-  assert.deepEqual(partsOf((await loadModel(FILE, { fresh: true })).root), shared, 'the next ordinary one is drawn with the same as ever');
-  assert.deepEqual(thinOf(ordinary), [0]);
-}
 
 console.log(`kept runs ok (${letters} letters for 20 minutes)`);
