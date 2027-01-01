@@ -8,6 +8,7 @@ import { brighterFor, fullerPlant, leafMaterial, ownLook, THINS } from './ground
 import { farStepsFor } from './groundfar.js';
 import { poseShare, tintNumbers } from './groundposes.js';
 import { grows, isTree as isTreeName } from './groundthings.js';
+import { CellsInView, Joined } from './groundjoined.js';
 
 const TILE = 1600;
 // how far off a kind is seen, by the height of its tallest: below the first number, as far as the second
@@ -26,11 +27,15 @@ const SIMPLER_FROM = 3400, // tall things with many triangles are drawn simpler 
 // The leaves of trees are cut out of their picture where it is half clear. Far off, what is left of that is a mean of leaf
 // and gap, and few dots would pass: trees came apart into flickering dashes. There less is cut.
 const THIN_FROM = 2500,
-  THIN_CUT = 0.08;
+  THIN_CUT = 0.08,
+  MANY_TRIANGLES = 30000, // a tile whose nearest models have more changes to lighter ones a quarter at a time
+  HARD_CUT = 0.3; // of leaves without a soft edge
 const PICTURE = 128; // dots to a side at which a plant's picture is looked at for gaps
 const HIDDEN = /COLLISION|SHADOW|STEALTH/i,
   TREE = /(?<!s)tree|palm|maple|(?<!s)pine|canopy/i;
 
+// How far the things of a tile are from the eye at the least.
+export const awayFrom = ({ x, y, wide = TILE }, eye) => Math.sqrt((x - eye.x) ** 2 + (y - eye.y) ** 2) - wide * 0.7;
 export const seenFrom = tall => SEEN.find(([below]) => tall < below)[1];
 
 // The triangles left when all corners in one step of the box round a shape are one corner.
@@ -103,6 +108,38 @@ function farLeaves(material) {
   return far;
 }
 
+export const wholeOf = new WeakMap(); // by such leaves: what throws their shadow
+// The leaves of a lighter model of a mod (<Prop_Far>) are cut out with a hard edge and stand still in the wind: seen from afar no one
+// can tell, and they need not be put in order one by one, nor told the time in every frame. Null for what is not cut out, or not known to be yet.
+export function cutOut(material) {
+  const cut = material.uniforms?.alphaRef;
+  if (!material.transparent || material.userData.additive || !material.depthWrite || !(cut?.value > 0)) return null;
+  const own = material.clone();
+  own.uniforms = { ...material.uniforms, alphaRef: { value: Math.max(cut.value, HARD_CUT) } };
+  own.userData = { ...material.userData, alpha: false, depthOk: true };
+  if (own.defines?.WIND_TREE) {
+    delete own.defines.WIND_TREE;
+    for (const name of ['time', 'bendScale', 'wind']) delete own.uniforms[name];
+  }
+  own.transparent = false;
+  own.blending = THREE.NoBlending;
+  // (its shadow has no holes, as that of the leaves of the full model has none, or the shade would change with the model)
+  const whole = own.clone();
+  whole.uniforms = own.uniforms;
+  whole.defines = { ...own.defines };
+  delete whole.defines.ALPHA;
+  whole.userData = { depthOk: true };
+  wholeOf.set(own, whole);
+  return own;
+}
+
+const QUARTERS = [
+  [-1, -1],
+  [1, -1],
+  [-1, 1],
+  [1, 1]
+];
+
 // look: how a thing stands and its tint (groundposes.js), or null
 export const kindKey = (model, state, look = null) => `${model}|${state || 0}${look ? '|' + look.type : ''}`;
 
@@ -116,6 +153,15 @@ const isShown = part => {
   return true;
 };
 
+// Whether a see-through material only adds its light, so that it is all one in which order those are drawn (gpu/renderer.js blockReady
+// takes the same ones).
+const addsLight = material =>
+  material.depthWrite === false &&
+  material.side !== THREE.DoubleSide &&
+  material.blending === THREE.CustomBlending &&
+  material.blendSrc === THREE.OneFactor &&
+  material.blendDst === THREE.OneFactor;
+
 // Marks an instanced mesh's per-instance lists as staying on the card once sent (gpu/renderer.js).
 function stays(mesh) {
   for (const attribute of [mesh.instanceMatrix, ...Object.values(mesh.geometry.attributes)])
@@ -126,7 +172,8 @@ function stays(mesh) {
 export class GroundProps {
   // moves(model): whether things of that model are drawn one by one elsewhere (groundlife.js)
   // plants: a <Plants> (groundleaves.js), or null for plants as they are in the game
-  constructor(ground, colors, moves = () => false, plants = null) {
+  // joins: whether what is alike is drawn at once for all tiles (groundjoined.js), as is best for WebGL
+  constructor(ground, colors, moves = () => false, plants = null, joins = false) {
     this.ground = ground;
     this.colors = colors;
     this.plants = plants;
@@ -134,6 +181,9 @@ export class GroundProps {
     this.root = new THREE.Group();
     this.root.name = 'BattleProps';
     this.root.gpuShown = [];
+    this.joined = joins ? new Joined() : null;
+    this.inView = joins ? new CellsInView() : null;
+    if (joins) this.root.add(this.joined.root);
     this.kinds = new Map(); // by model file and damaged state: its parts, or null
     this.farByType = new Map((ground.numbers?.far || []).map(rule => [rule.type, rule]));
     this.tiles = new Map();
@@ -304,7 +354,7 @@ export class GroundProps {
       block.visible = false;
       block.matrixAutoUpdate = false;
       block.updateMatrixWorld = () => {};
-      this.root.add(block);
+      if (!this.joined) this.root.add(block);
       this.cells.set(
         key,
         (cell = {
@@ -313,9 +363,14 @@ export class GroundProps {
           y: (row + 0.5) * TILE,
           tiles: new Set(),
           block,
+          ball: block.gpuBlock.ball,
           loose: new Set(),
-          maxReach: 0,
-          wasOn: false
+          shown: [], // of it as the eye is now: its block, and the others as a group of their own
+          others: Object.assign(new THREE.Group(), { gpuShown: [], gpuBall: new THREE.Sphere() }), // (only for that list, never in the scene)
+          from: 0, // the distances of the eye between which that stays so
+          to: 0,
+          eye: new THREE.Vector3(), // and how far it may go from there before one of its quarters changes
+          eyeRoom: 0
         })
       );
     }
@@ -328,8 +383,7 @@ export class GroundProps {
       this.cells.delete(cell.key);
       return;
     }
-    cell.maxReach = 0;
-    for (const tile of cell.tiles) cell.maxReach = Math.max(cell.maxReach, tile.reach);
+    cell.from = cell.to = 0;
     const { ball } = cell.block.gpuBlock;
     ball.makeEmpty();
     for (const mesh of cell.block.children) if (mesh.boundingSphere) ball.union(mesh.boundingSphere);
@@ -370,41 +424,64 @@ export class GroundProps {
         .map(step => ({ ...step, kind: this.kinds.get(kindKey(step.model, 0, farLook)) }))
         .filter(step => step.kind?.parts.length);
       if (ready.length) {
-        const nearReach = ready[0].near;
-        for (const part of kind.leaves) this.addLeaves(tile, part, things, cell, nearReach);
-        for (const part of kind.parts) {
-          if (kind.leaves.length) {
-            tile.drawn.push({
-              mesh: this.meshOf(part, part.geometry, things, cell),
+        const nearReach = ready[0].near,
+          // (each is seen, and throws the shadow, while the eye is as far from the tile as `near` and `reach` say, and from its
+          // own quarter if it is of one. `throws`: what throws the shadow of leaves that are drawn in its place)
+          // (the first lighter model that throws the shadow near by too, if there is one: then no nearer one does)
+          shadowed = ready.findIndex(step => step.shadow),
+          put = (part, among, look) => {
+            const { near, reach, material = part.material, far = null, throws = [near, reach], quarter = null } = look,
+              mesh = this.meshOf(material === part.material ? part : { ...part, material }, part.geometry, among, cell);
+            mesh.userData.throws = throws && { x: cell.x, y: cell.y, near: throws[0], reach: throws[1], quarter };
+            tile.drawn.push({ mesh, near, reach, material, far, quarter });
+          },
+          putFar = (step, among, look) => {
+            for (const part of step.kind.parts) {
+              const material = (part.cut ||= cutOut(part.material)) || undefined;
+              if (!material && step.kind.isTree && part.far === null) part.far = farLeaves(part.material) || false;
+              put(part, among, { ...look, material, far: (!material && step.kind.isTree && part.far) || null });
+            }
+          },
+          putNear = (among, quarter = null) => {
+            const from = tile.drawn.length;
+            for (const part of kind.leaves) this.addLeaves(tile, part, among, cell, nearReach);
+            for (const leaves of tile.drawn.slice(from)) leaves.quarter = quarter;
+            for (const part of kind.parts) {
+              if (kind.leaves.length) {
+                if (shadowed < 0) put(part, among, { near: -Infinity, reach: -Infinity, throws: [-Infinity, nearReach], quarter });
+                continue;
+              }
+              if (kind.isTree && part.far === null) part.far = farLeaves(part.material) || false;
+              put(part, among, {
+                near: -Infinity,
+                reach: nearReach,
+                far: (kind.isTree && part.far) || null,
+                quarter,
+                ...(shadowed >= 0 && { throws: false })
+              });
+            }
+          },
+          triangles =
+            kind.parts.reduce((sum, { geometry }) => sum + (geometry.index?.count ?? geometry.attributes.position.count) / 3, 0) *
+            things.length;
+        if (triangles < MANY_TRIANGLES || things.length < 4) putNear(things);
+        else
+          for (const [x, y] of QUARTERS) {
+            const place = { x: cell.x + (x * TILE) / 4, y: cell.y + (y * TILE) / 4, wide: TILE / 2 },
+              among = things.filter(thing => thing.x >= cell.x === x > 0 && thing.y >= cell.y === y > 0);
+            if (!among.length) continue;
+            // (while the tile as a whole is still near, those of its quarters that are not have the first lighter model)
+            putNear(among, { ...place, near: -Infinity, reach: nearReach });
+            putFar(ready[0], among, {
               near: -Infinity,
-              reach: -Infinity,
-              material: part.material,
-              far: null
-            });
-            continue;
-          }
-          if (kind.isTree && part.far === null) part.far = farLeaves(part.material) || false;
-          tile.drawn.push({
-            mesh: this.meshOf(part, part.geometry, things, cell),
-            near: -Infinity,
-            reach: nearReach,
-            material: part.material,
-            far: kind.isTree ? part.far || null : null
-          });
-        }
-        for (let i = 0; i < ready.length; i++) {
-          const step = ready[i],
-            to = i + 1 < ready.length ? ready[i + 1].near : tile.reach;
-          for (const part of step.kind.parts) {
-            if (step.kind.isTree && part.far === null) part.far = farLeaves(part.material) || false;
-            tile.drawn.push({
-              mesh: this.meshOf(part, part.geometry, things, cell),
-              near: step.near,
-              reach: to,
-              material: part.material,
-              far: step.kind.isTree ? part.far || null : null
+              reach: nearReach,
+              quarter: { ...place, near: nearReach, reach: Infinity },
+              ...(shadowed >= 0 && { throws: false })
             });
           }
+        for (const [i, step] of ready.entries()) {
+          const reach = ready[i + 1]?.near ?? tile.reach;
+          putFar(step, things, { near: step.near, reach, ...(i <= shadowed && { throws: i === shadowed && [-Infinity, reach] }) });
         }
         cell.tiles.add(tile);
         this.refreshCell(cell);
@@ -480,6 +557,7 @@ export class GroundProps {
     for (const [name, attribute] of Object.entries(source.attributes)) geometry.setAttribute(name, attribute);
     geometry.setIndex(source.index);
     geometry.boundingBox = source.boundingBox;
+    geometry.userData.from = source;
     if (part.isGrass) geometry.setAttribute('ground', new THREE.InstancedBufferAttribute(Float32Array.from(things.flatMap(thing => this.colors.lookAt(thing.x, thing.y))), 4));
     else if (part.own) geometry.setAttribute('own', part.own);
     // (the materials of models take a tint for each)
@@ -494,58 +572,107 @@ export class GroundProps {
     mesh.matrixAutoUpdate = false;
     mesh.visible = false;
     mesh.userData.isPlant = part.isPlant;
-    if (!part.isPlant && !part.material.transparent && geometry.attributes.instanceTint) cell.block.add(mesh);
-    else {
+    const { transparent } = part.material;
+    if (!part.isPlant && (!transparent || (addsLight(part.material) && !this.joined)) && geometry.attributes.instanceTint) {
+      cell.block.add(mesh);
+      // (so that its shaders are made while the battle loads)
+      this.joined?.drawOf(mesh);
+    } else {
       cell.loose.add(mesh);
       this.root.add(mesh);
     }
     return mesh;
   }
 
-  // Shows what is near enough to the eye.
+  // Shows what is near enough to the eye. A tile is gone through only when the eye has come to where something of it changes.
   show(eye) {
-    const shown = [];
+    let isOther = this.shownOf !== this.changes;
     for (const cell of this.cells.values()) {
-      const away = Math.hypot(cell.x - eye.x, cell.y - eye.y) - TILE * 0.7;
-      if (away >= cell.maxReach && !cell.wasOn) continue;
-      let anyBlock = false,
-        anyLoose = false,
-        changed = false,
-        swapped = false;
-      for (const tile of cell.tiles)
-        for (const { mesh, near, reach, material, far } of tile.drawn) {
-          const on = away >= near && away < reach;
-          if (mesh.visible !== on) {
-            mesh.visible = on;
-            if (mesh.parent === cell.block) changed = true;
-          }
-          if (far) {
-            const want = away > THIN_FROM ? far : material;
-            if (mesh.material !== want) {
-              mesh.material = want;
-              if (mesh.parent === cell.block) swapped = true;
-            }
-          }
-          if (on) {
-            if (mesh.parent === cell.block) anyBlock = true;
-            else {
-              anyLoose = true;
-              shown.push(mesh);
-            }
+      const away = awayFrom(cell, eye);
+      if (
+        away >= cell.from &&
+        away < cell.to &&
+        (cell.eyeRoom === Infinity || (cell.eye.x - eye.x) ** 2 + (cell.eye.y - eye.y) ** 2 < cell.eyeRoom ** 2)
+      )
+        continue;
+      this.showCell(cell, away, eye);
+      isOther = true;
+    }
+    if (!isOther) return;
+    this.shownOf = this.changes;
+    this.isJoinedOld = true;
+    const shown = [];
+    for (const cell of this.cells.values()) for (const one of cell.shown) shown.push(one);
+    this.root.gpuShown = shown;
+  }
+
+  // For WebGL: draws the tiles that camera sees, or that water at that height mirrors to it.
+  join(camera, water) {
+    if (!this.joined) return;
+    if (!this.inView.changes(this.cells.values(), camera, water) && !this.isJoinedOld) return;
+    this.isJoinedOld = false;
+    const { x, y } = camera.position,
+      // (from near to far, so that what is hidden is not painted first)
+      cells = [...this.inView.taken]
+        .filter(cell => cell.block.visible && cell.tiles.size)
+        .sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y));
+    this.joined.gather(cells.flatMap(cell => cell.block.children.filter(mesh => mesh.visible)));
+  }
+
+  showCell(cell, away, eye) {
+    const shown = [],
+      { others } = cell;
+    let anyBlock = false,
+      changed = false,
+      swapped = false;
+    cell.from = -Infinity;
+    cell.to = cell.eyeRoom = Infinity;
+    cell.eye.copy(eye);
+    const changesAt = distance => {
+      if (distance <= away) cell.from = Math.max(cell.from, distance);
+      else cell.to = Math.min(cell.to, distance);
+    };
+    for (const tile of cell.tiles)
+      for (const { mesh, near, reach, material, far, quarter = null } of tile.drawn) {
+        let on = away >= near && away < reach;
+        if (on && quarter) {
+          const off = awayFrom(quarter, eye);
+          on = off >= quarter.near && off < quarter.reach;
+          cell.eyeRoom = Math.min(cell.eyeRoom, Math.abs(off - quarter.near), Math.abs(off - quarter.reach));
+        }
+        changesAt(near);
+        changesAt(reach);
+        if (mesh.visible !== on) {
+          mesh.visible = on;
+          if (mesh.parent === cell.block) changed = true;
+        }
+        if (far) {
+          const want = away >= THIN_FROM ? far : material;
+          changesAt(THIN_FROM);
+          if (mesh.material !== want) {
+            mesh.material = want;
+            if (mesh.parent === cell.block) swapped = true;
           }
         }
-      cell.block.visible = anyBlock;
-      if (anyBlock) shown.push(cell.block);
-      if (swapped) cell.block.gpuBlock.layout++;
-      if (changed || swapped) cell.block.gpuBlock.version++;
-      cell.wasOn = anyBlock || anyLoose;
-    }
-    this.root.gpuShown = shown;
+        if (!on) continue;
+        if (mesh.parent === cell.block) anyBlock = true;
+        else shown.push(mesh);
+      }
+    others.gpuShown = shown;
+    others.gpuBall.makeEmpty();
+    for (const mesh of shown) others.gpuBall.union(mesh.boundingSphere);
+    cell.shown = shown.length ? [others] : [];
+    cell.block.visible = anyBlock;
+    if (anyBlock) cell.shown.push(cell.block);
+    if (swapped) cell.block.gpuBlock.layout++;
+    if (changed || swapped) cell.block.gpuBlock.version++;
   }
 
   // What throws a shadow: everything but grass and low bushes.
   *casters() {
-    for (const tile of this.tiles.values()) if (tile.tall > 12) for (const { mesh, near } of tile.drawn) if (near < 0 && !mesh.userData.isPlant) yield mesh;
+    for (const tile of this.tiles.values())
+      if (tile.tall > 12)
+        for (const { mesh, near } of tile.drawn) if ((mesh.userData.throws ?? near < 0) && !mesh.userData.isPlant) yield mesh;
   }
 
   dispose() {
@@ -554,6 +681,7 @@ export class GroundProps {
       mesh.geometry.dispose();
       mesh.dispose();
     }
+    this.joined?.dispose();
     for (const kind of this.kinds.values()) {
       for (const { geometry, far, simple, material } of kind?.leaves || [])
         for (const made of [geometry, far, simple, material]) made?.dispose();

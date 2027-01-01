@@ -1,10 +1,11 @@
-// <Prop_Far> lets a mod give lighter models and draw distances for props of a type, while shadows keep using the near model.
+// <Prop_Far> lets a mod give lighter models and draw distances for props of a type, and the shadow is that of the model that is seen.
 import assert from 'node:assert/strict';
 import * as THREE from '../public/vendor/three/build/three.module.js';
 import { parseXML } from '../public/js/xml.js';
 import { FAR_LIMITS, farStepsFor, readPropFar } from '../public/js/game/groundfar.js';
 import { readGroundFile } from '../public/js/game/groundfiles.js';
-import { GroundProps, kindKey } from '../public/js/game/groundprops.js';
+import { GroundShadows } from '../public/js/game/groundshadows.js';
+import { GroundProps, cutOut, kindKey, wholeOf } from '../public/js/game/groundprops.js';
 
 const read = xml => {
   const warnings = [],
@@ -118,7 +119,22 @@ const read = xml => {
   });
 }
 
-// ---- GroundProps switches models by distance and keeps shadows on the near model ----
+// ---- a lighter model that throws the shadow near by too ----
+{
+  const { rules } = read(
+    '<Grounds><Ground Map="MY_MAP"><Prop_Far Type="My_Tree" Model="My_Tree_Far" From="700" Shadow="Yes" /><Prop_Far Type="My_Tree" Model="My_Tree_Card" /></Ground></Grounds>'
+  );
+  assert.deepEqual(rules[0].steps, [
+    { model: 'My_Tree_Far.ALO', shadow: true, from: 700 },
+    { model: 'My_Tree_Card.ALO', from: 3400 }
+  ]);
+  assert.deepEqual(farStepsFor(rules[0], 8000).steps, [
+    { model: 'My_Tree_Far.ALO', shadow: true, near: 700, reach: 3400 },
+    { model: 'My_Tree_Card.ALO', near: 3400, reach: 8000 }
+  ]);
+}
+
+// ---- GroundProps switches models by distance and shadows go with them ----
 {
   const file = readGroundFile(`
     <Grounds>
@@ -153,14 +169,14 @@ const read = xml => {
       isFlower: false
     };
   };
-  const identity = new THREE.Matrix4().toArray(),
+  const standing = new THREE.Matrix4().makeTranslation(800, 800, 0).toArray(),
     ground = {
       version: 1,
       city: null,
       numbers: file.grounds[0].numbers,
       things: [
-        { type: { name: 'My_Tower' }, model: 'My_Tower.ALO', state: 0, look: null, x: 800, y: 800, z: 0, scale: 1, matrix: identity },
-        { type: { name: 'Plain_Rock' }, model: 'Plain_Rock.ALO', state: 0, look: null, x: 800, y: 800, z: 0, scale: 1, matrix: identity }
+        { type: { name: 'My_Tower' }, model: 'My_Tower.ALO', state: 0, look: null, x: 800, y: 800, z: 0, scale: 1, matrix: standing },
+        { type: { name: 'Plain_Rock' }, model: 'Plain_Rock.ALO', state: 0, look: null, x: 800, y: 800, z: 0, scale: 1, matrix: standing }
       ]
     },
     colors = { isInSnow: () => false, lookAt: () => [1, 1, 1, 1] },
@@ -183,7 +199,24 @@ const read = xml => {
   assert.deepEqual(shownLabels(800 + 1120 + 2000).sort(), ['mid', 'plain'], 'past 1600: mid model');
   assert.deepEqual(shownLabels(800 + 1120 + 5000).sort(), ['far', 'plain'], 'past 4000: far model');
   assert.deepEqual(shownLabels(800 + 1120 + 9500).sort(), ['plain'], 'past Seen (9000): tower gone, plain stays');
-  assert.deepEqual([...props.casters()].map(mesh => mesh.material.name).sort(), ['near', 'plain'], 'shadows always use the near model');
+  // (the shadow map reaches 2200 to each side of a middle ahead of the eye)
+  const shadows = new GroundShadows(
+      { heightAt: () => 0, halfX: 9000, halfY: 9000, pastBattle: () => 0, isMade: true },
+      { pieces: [] },
+      props
+    ),
+    map = { camera: new THREE.OrthographicCamera(), size: 4096, scene: new THREE.Scene() },
+    view = new THREE.PerspectiveCamera(),
+    throwing = x => {
+      view.position.set(x, 800, 50);
+      view.up.set(0, 0, 1);
+      view.lookAt(800, 800, 0);
+      shadows.aim(map, view);
+      return [...shadows.casters].filter(([, twin]) => twin.visible).map(([mesh]) => mesh.material.name);
+    };
+  assert.deepEqual(throwing(900).sort(), ['near', 'plain'], 'near the tower its shadow is that of the near model');
+  assert.deepEqual(throwing(800 + 1120 + 1700).sort(), ['mid', 'plain'], 'further off that of the model that is seen');
+  shadows.dispose();
 
   // a wreck never turns into the whole building far away
   const [tower] = ground.things;
@@ -194,6 +227,41 @@ const read = xml => {
   assert.deepEqual(shownLabels(800 + 1120 + 5000).sort(), ['plain', 'wreck'], 'a wreck keeps its own shape');
   assert.deepEqual(shownLabels(800 + 1120 + 9500).sort(), ['plain'], 'and is seen as far as the building was');
   props.dispose();
+}
+
+// ---- the leaves of a lighter model are cut out hard, so that they can be drawn with all else that is solid ----
+{
+  const leaves = Object.assign(
+      new THREE.ShaderMaterial({ transparent: true, depthWrite: true, uniforms: { alphaRef: { value: 0.1 }, map: { value: 1 } } }),
+      {
+        userData: { alpha: true, depthOk: false, additive: false }
+      }
+    ),
+    hard = cutOut(leaves);
+  assert.equal(hard.transparent, false);
+  assert.equal(hard.blending, THREE.NoBlending);
+  assert.ok(hard.uniforms.alphaRef.value > 0.1 && leaves.uniforms.alphaRef.value === 0.1, 'the leaves of the near model stay as they are');
+  assert.equal(hard.uniforms.map, leaves.uniforms.map, 'with the same pictures and light');
+  assert.ok(hard.userData.depthOk && !leaves.userData.depthOk, 'and can throw a shadow');
+  leaves.defines = { ALPHA: 1, WIND_TREE: 1 };
+  Object.assign(leaves.uniforms, { time: { value: 0 }, bendScale: { value: 1 } });
+  const still = cutOut(leaves);
+  assert.deepEqual(
+    [still.defines, still.uniforms.time, leaves.defines.WIND_TREE, !!leaves.uniforms.time],
+    [{ ALPHA: 1 }, undefined, 1, true],
+    'they stand still, those near by sway on'
+  );
+  // (the leaves near by throw theirs without holes, so the shade under a tree stays the same as its model changes)
+  assert.deepEqual(
+    [wholeOf.get(still).defines.ALPHA, wholeOf.get(still).userData.depthOk, still.defines.ALPHA],
+    [undefined, true, 1],
+    'their shadow has no holes'
+  );
+  leaves.uniforms.alphaRef.value = -1;
+  assert.equal(cutOut(leaves), null, 'not what has no holes');
+  leaves.uniforms.alphaRef.value = 0.1;
+  leaves.userData.additive = true;
+  assert.equal(cutOut(leaves), null, 'nor what glows');
 }
 
 console.log('prop far ok');

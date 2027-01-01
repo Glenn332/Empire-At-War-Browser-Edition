@@ -6,6 +6,7 @@
 //   groundprops.js     trees, rocks, houses         groundplants.js    grass and leaves
 //   groundlife.js      what moves and burns, marks  grounddust.js      dust and spray under craft, shots and blasts
 //   groundshadows.js   shadows                      groundshield.js    the domes of shields
+//   groundjoined.js    what is alike drawn at once, for WebGL
 //   groundfight.js     the fight on the ground      groundcamera.js    the camera kept out of hills
 //   trafficview.js     what flies along its lanes
 //   groundleaves.js    fuller trees and bushes      groundsway.js      wind and craft that bend plants
@@ -91,7 +92,7 @@ export class GroundView {
     this.sky = new GroundSky(renderer, look.sky);
     this.water = new GroundWater(ground, isWaterDetailed, look.shore?.foam, look.waterWeather);
     this.life = new GroundLife(ground, renderer.fxParticles);
-    this.props = new GroundProps(ground, this.colors, model => this.life.moves(model), look.plants);
+    this.props = new GroundProps(ground, this.colors, model => this.life.moves(model), look.plants, !renderer.gpu);
     this.sway = look.plants ? new GroundSway(ground, look.plants) : null;
     this.foot = look.footShade ? new FootShade(ground, look.footShade) : null;
     this.blots = new GroundBlots(ground);
@@ -174,6 +175,7 @@ export class GroundView {
     this.root.updateMatrixWorld(true);
     renderer.scene.add(this.root);
     props.show(renderer.camera.position);
+    this.joinProps();
     await this.showFight();
     await renderer.renderer.compileAsync?.(renderer.scene, renderer.camera)?.catch?.(() => {});
     return this;
@@ -240,8 +242,16 @@ export class GroundView {
     return this.fight ? [...this.fight.casters(), ...moving] : moving;
   }
 
+  joinProps() {
+    const { camera } = this.renderer;
+    if (!this.props.joined) return;
+    camera.updateMatrixWorld();
+    this.props.join(camera, this.water.mirror ? this.ground.water : null);
+  }
+
   // Before the picture itself is drawn: what is mirrored.
   drawMirrors(drawer) {
+    this.joinProps();
     this.drawSkyAtlas(drawer);
     this.clouds?.draw(drawer);
     const { renderer, water } = this;

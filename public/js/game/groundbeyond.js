@@ -594,10 +594,7 @@ export class LandBeyond {
   // Puts trees out to `treesTo` past the battle, and rocks and plants out to `reach`, by the kind of land:
   // put(one of the list, x, y, turn in degrees, size).
   sow({ trees, rocks, plants, all = [], extra = [] }, reach, treesTo, put) {
-    const { ground } = this,
-      columns = Math.ceil((ground.halfX + treesTo) / SOWN_EVERY),
-      rows = Math.ceil((ground.halfY + treesTo) / SOWN_EVERY),
-      defaultKinds = { trees, rocks, plants },
+    const defaultKinds = { trees, rocks, plants },
       specKinds = new Map();
     if (this.regionSpecs)
       for (const spec of this.regionSpecs) {
@@ -619,19 +616,36 @@ export class LandBeyond {
         }
         specKinds.set(spec, own);
       }
+    for (const every of new Set([SOWN_EVERY, ...(this.regionSpecs || []).map(spec => spec.every ?? SOWN_EVERY)]))
+      this.sowEvery(every, { reach, treesTo, specKinds, defaultKinds, put });
+  }
+
+  // Whether the country is sown there: past the map, and from <Country From>. Round a made map also where its ground gives way.
+  isSown(x, y) {
+    const { ground } = this;
+    if (ground.isBeyond(x, y)) return true;
+    if (!this.regionSpecs) return false;
+    return (ground.numbers.isMade && ground.pastMap(x, y) > 0) || ground.pastBattle(x, y) > (this.country.from ?? Infinity);
+  }
+
+  // Sows the regions whose things stand `every` units apart.
+  sowEvery(every, { reach, treesTo, specKinds, defaultKinds, put }) {
+    const { ground } = this,
+      columns = Math.ceil((ground.halfX + treesTo) / every),
+      rows = Math.ceil((ground.halfY + treesTo) / every);
     for (let column = -columns; column < columns; column++)
       for (let row = -rows; row < rows; row++) {
         const draw = which => drawn(column * 0.317, row * 0.293, which),
-          x = (column + draw(1) - 0.5) * SOWN_EVERY,
-          y = (row + draw(2) - 0.5) * SOWN_EVERY,
+          x = (column + draw(1) - 0.5) * every,
+          y = (row + draw(2) - 0.5) * every,
           past = ground.pastBattle(x, y);
-        if (past > treesTo || !ground.isBeyond(x, y)) continue;
+        if (past > treesTo || !this.isSown(x, y)) continue;
         const region = this.regionAt(x, y),
           spec = region.spec,
           base =
             GROWTH[region.kind] ||
             (spec && (spec.trees !== null || spec.rocks !== null || spec.plants !== null) ? { trees: 0, rocks: 0, plants: 0 } : null);
-        if (!base) continue;
+        if (!base || (spec?.every ?? SOWN_EVERY) !== every) continue;
         const treesRate = spec?.trees ?? base.trees,
           rocksRate = spec?.rocks ?? base.rocks,
           plantsRate = spec?.plants ?? base.plants,

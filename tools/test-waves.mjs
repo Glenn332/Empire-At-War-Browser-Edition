@@ -82,6 +82,13 @@ near(sea.surfaceAt(shore, 0), sea.water, 1, 'calm in the shallows');
 
 // craft and shots meet the wave and not the level
 sea.follow(3);
+// how far the mirror has to reach goes by the steepest the water can be: never less, and hardly more, than one wave has
+for (const power of [1, 1.9, 4]) {
+  const { waves } = seaOf({ waves: { ...row, wind: 0, waves: [{ height: 10, length: 800, direction: 0, speed: 0, power }] } });
+  let most = 0;
+  for (let x = 0; x < 800; x++) most = Math.max(most, Math.abs(waves.riseAt(x + 1, 0, 1000) - waves.riseAt(x, 0, 1000)));
+  assert(waves.steepest >= most && waves.steepest < most * 1.01, `${waves.steepest} for ${most}`);
+}
 const crest = Array.from({ length: 400 }, (_, i) => ({ x: 2300 + i, y: 300 })).sort(
     (one, other) => sea.surfaceAt(other.x, other.y) - sea.surfaceAt(one.x, one.y)
   )[0],

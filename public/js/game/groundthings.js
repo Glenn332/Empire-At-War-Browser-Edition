@@ -101,7 +101,11 @@ export class GroundThings {
 
   // What stands in the open country round a made map: more of the plants, rocks and houses it has.
   standAround(objects) {
-    const places = [...this.copiesOf(objects, false), ...this.sownOf(objects)].filter(({ x, y }) => this.ground.pastMap(x, y) > OUTSIDE);
+    const { ground } = this,
+      from = ground.numbers.country?.from ?? Infinity,
+      places = [...this.copiesOf(objects, false), ...this.sownOf(objects)].filter(
+        ({ x, y }) => ground.pastMap(x, y) > OUTSIDE || ground.pastBattle(x, y) > from
+      );
     for (const place of this.thinned(places)) this.stand(place);
   }
 
@@ -330,7 +334,8 @@ export class GroundThings {
       if ((ground.water !== null && height < ground.water + 4) || ground.slopeAt(x, y) > (isHouse ? 0.4 : steepestFor(item.name))) return;
       places.push({ ...item, x, y, z: height - (isHouse ? 3 : 0), lift: 0, turns: [aboutX, aboutY, turn], scale: item.scale * size, isOwn: false, isLoose: true, isFar: this.isFarAt(x, y) });
     };
-    ground.beyond.sow(kinds, NEAR_PAST, TREES_PAST, put);
+    const { until, restUntil } = ground.numbers.country || {};
+    ground.beyond.sow(kinds, restUntil ?? NEAR_PAST, until ?? TREES_PAST, put);
     this.sowHouses(this.lotsOf(wild), put);
     return places;
   }
@@ -372,9 +377,15 @@ export class GroundThings {
 
   // No more than a page can draw: of what the map does not have itself, an even share.
   thinned(places) {
-    const isAdded = place => !place.isOwn && !place.isFar && !place.isFixed,
+    // (round a made map, or where a mod says itself how thick and far it is sown, all of that counts: the far trees alone would
+    // leave no room for those near its edge)
+    const { mostThings, isMade, country } = this.ground.numbers,
+      countsAll =
+        isMade ||
+        [country?.from, country?.until, country?.restUntil, ...(country?.regions || []).map(region => region.every)].some(Number.isFinite),
+      isAdded = place => !place.isOwn && (countsAll || !place.isFar) && !place.isFixed,
       added = places.filter(isAdded).length,
-      room = Math.max(0, this.ground.numbers.mostThings - (places.length - added));
+      room = Math.max(0, mostThings - (places.length - added));
     if (added <= room) return places;
     let count = 0;
     return places.filter(place => {

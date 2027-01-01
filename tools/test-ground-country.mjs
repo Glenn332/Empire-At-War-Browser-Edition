@@ -27,7 +27,10 @@ assert.deepEqual(
   shortRow,
   {
     mountains: true,
-    regions: [{ land: 'wood', share: 1, trees: null, rocks: null, plants: null, clearings: null, things: [], layers: [] }]
+    from: null,
+    until: null,
+    restUntil: null,
+    regions: [{ land: 'wood', share: 1, trees: null, rocks: null, plants: null, clearings: null, every: null, things: [], layers: [] }]
   },
   'one short row works with defaults'
 );
@@ -43,15 +46,20 @@ assert.equal(madeWithCountry.country.regions[0].clearings, 0);
 const warnings = [];
 const parsed = readCountry(
   parseXML(
-    `<Country Mountains="Tall">
+    `<Country Mountains="Tall" From="near" Until="90000" Rest_Until="4500">
       <Region Land="Swamp" />
       <Region />
-      <Region Land="Wood" Share="-3" Trees="5" Rocks="-1" Plants="abc" Clearings="2" Things="My_Tree, My_Fern" Layers="My_Moss" />
+      <Region Land="Wood" Share="-3" Trees="5" Rocks="-1" Plants="abc" Clearings="2" Every="5" Things="My_Tree, My_Fern" Layers="My_Moss" />
     </Country>`
   ).child('Country'),
   text => warnings.push(text)
 );
 assert.equal(parsed.mountains, true, 'bad Mountains falls back to Yes');
+assert.deepEqual(
+  [parsed.from, parsed.until, parsed.restUntil],
+  [null, 16000, 4500],
+  'a length that is no number is left out, one too large is the most'
+);
 assert.equal(parsed.regions.length, 1, 'unknown or missing Land rows are skipped');
 assert.deepEqual(
   parsed.regions[0],
@@ -62,6 +70,7 @@ assert.deepEqual(
     rocks: 0,
     plants: null,
     clearings: 1,
+    every: 40,
     things: ['MY_TREE', 'MY_FERN'],
     layers: ['MY_MOSS']
   },
@@ -240,6 +249,63 @@ for (let col = -5; col <= 5; col++)
     if (Math.max(Math.abs(col), Math.abs(row)) === 5 && ['lake', 'river'].includes(wetMap.beyond.regionOf(col, row).kind)) farWet++;
   }
 assert.equal(farWet, 0, 'far regions are plain land where there is no water any more');
+
+// ---- a wood round a made map: no bare ring, as thick and as far as the map asks ----
+{
+  const trees = (country, extra = '', made = 'Made="Yes"') => {
+      const ground = makeGround(groundOf(`<Ground Map="MY_MAP" ${made} ${extra}><Country ${country}</Country></Ground>`)),
+        rings = {};
+      for (const thing of ground.things) {
+        if (thing.isKept || !/tree/i.test(thing.type.name)) continue;
+        const ring = Math.floor(ground.pastBattle(thing.x, thing.y) / 1000);
+        rings[ring] = (rings[ring] || 0) + 1;
+      }
+      const edge = Math.max(ground.mapEdges.right - ground.halfX, ground.mapEdges.top - ground.halfY);
+      return {
+        ground,
+        rings,
+        all: Object.values(rings).reduce((sum, count) => sum + count, 0),
+        first: Math.ceil(edge / 1000),
+        last: Math.max(...Object.keys(rings))
+      };
+    },
+    wood = trees('><Region Land="Wood" Trees="1" Clearings="0" />', 'Most_Things="3000"');
+  assert(wood.all <= 3000 && wood.all > 2500, `no more than Most_Things, the far trees with them (${wood.all})`);
+  for (let ring = wood.first; ring < 8; ring++)
+    assert(wood.rings[ring] > 0, `trees ${ring}000 past the battle too, though there are more than may stand`);
+  const thick = trees('><Region Land="Wood" Trees="1" Clearings="0" Every="75" />', 'Most_Things="100000"'),
+    usual = trees('><Region Land="Wood" Trees="1" Clearings="0" />', 'Most_Things="100000"');
+  assert(thick.all > usual.all * 3.5 && thick.all < usual.all * 4.5, `half as far apart, four times as many (${usual.all}, ${thick.all})`);
+  assert.equal(usual.last, 7, 'trees go on for 8000 when Until is left out');
+  assert.equal(trees('Until="11000"><Region Land="Wood" Trees="1" Clearings="0" />', 'Most_Things="100000"').last, 10);
+  const { x, y } = { x: usual.ground.mapEdges.right - 60, y: 0 };
+  assert.equal(usual.ground.beyond.isSown(x, y), false, 'nothing is sown on the map itself');
+  assert.equal(usual.ground.beyond.isSown(x + 90, y), true, 'the strip where the ground of the map gives way is');
+  const from = trees('From="0"><Region Land="Wood" Trees="1" Clearings="0" />', 'Most_Things="100000"');
+  assert.equal(from.ground.beyond.isSown(x, y), from.ground.pastBattle(x, y) > 0, 'From lets the country begin on the map');
+  assert.equal(from.ground.beyond.isSown(0, 0), false, 'never in the battle');
+  // any other map can ask for the same
+  const plain = trees('><Region Land="Wood" Trees="1" Clearings="0" />', 'Most_Things="3000"', ''),
+    more = trees(
+      'From="0" Until="11000" Rest_Until="6000"><Region Land="Wood" Trees="1" Rocks="1" Clearings="0" Every="100" />',
+      'Most_Things="9000"',
+      ''
+    );
+  assert.equal(
+    plain.ground.beyond.isSown(plain.ground.halfX + 40, 0),
+    plain.ground.isBeyond(plain.ground.halfX + 40, 0),
+    'without From an ordinary map is sown where it was'
+  );
+  assert.equal(more.ground.beyond.isSown(more.ground.halfX + 40, 0), true);
+  assert.equal(more.last, 10);
+  assert(more.ground.things.length <= 9000, `the numbers of a mod count all that is sown (${more.ground.things.length})`);
+  const lastRock = rest => {
+      const { ground } = trees(`${rest}><Region Land="Rocks" Trees="0" Rocks="1" Plants="0" />`, 'Most_Things="100000"', '');
+      return Math.max(...ground.things.filter(thing => /rock/i.test(thing.type.name)).map(thing => ground.pastBattle(thing.x, thing.y)));
+    },
+    [usualLast, farLast] = [lastRock(''), lastRock('Rest_Until="6000"')];
+  assert(usualLast <= 3300 && farLast > 5500 && farLast < 6300, `rocks go on as far as Rest_Until says (${usualLast}, ${farLast})`);
+}
 
 // ---- unchanged without <Country> ----
 const plainA = makeGround({}),

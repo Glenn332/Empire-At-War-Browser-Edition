@@ -245,6 +245,8 @@ const keptIn = (o, ctx) => {
   if (all) for (let i = 0; i < all.length; i++) if (all[i].ctx === ctx) return all[i];
   return null;
 };
+const addsLight = m =>
+  m.depthWrite === false && m.blending === THREE.CustomBlending && m.blendSrc === THREE.OneFactor && m.blendDst === THREE.OneFactor;
 // Whether any of `o` is in view. (Thousands of things stand where their own lists say: their ball need not be moved first.)
 const inView = o => {
   const ball = o.boundingSphere,
@@ -1151,6 +1153,12 @@ export class GPURenderer {
     const G = L.transparent,
       steady = it => it.object.instanceMatrix?.gpuStays === true && this.bundleable(it);
     for (let i = 0; i < G.length; ) {
+      if (G[i].block !== null) {
+        const all = [];
+        while (i < G.length && G[i].block !== null) all.push(...this.blockRun(G[i++].block, ctx).bundles);
+        if (all.length) this.playRun({ bundles: all });
+        continue;
+      }
       let j = i;
       if (this.bundles && this.stays) while (j < G.length && steady(G[j])) j++;
       if (j - i >= 2) {
@@ -1165,11 +1173,11 @@ export class GPURenderer {
   }
 
   // A group with `gpuBlock` ({ version, layout, ball }) holds instanced things only, very many of them, whose places have
-  // `gpuStays`: a tile's static props or shadow casters. It is not looked through every frame: those of one material are drawn
-  // as one, at that material's place in the order, from bundles made once, and only when the version changes is each asked how
-  // many of it there are now. (`ball`: the sphere round all of it, if none of it is to be drawn where that is out of view.)
-  // This gives them by material and order, or null while not all their places are on the card (or if one of them cannot be
-  // drawn so): until then it is a group as any.
+  // `gpuStays`: a tile's static props or shadow casters. It is not looked through every frame: all of it is drawn as one, material
+  // after material, from bundles made once, and only when the version changes is each asked how many of it there are now.
+  // (`ball`: the sphere round all of it, if none of it is to be drawn where that is out of view.)
+  // This gives them by their order, or null while not all their places are on the card (or if one of them cannot be drawn so):
+  // until then it is a group as any. (Of what is see-through only what adds its light: in which order that is done is all one.)
   blockReady(group) {
     const S = this.stay,
       kids = group.children,
@@ -1186,7 +1194,7 @@ export class GPURenderer {
         o.outsideOnly ||
         !o.instanceMatrix.gpuStays ||
         !tint?.gpuStays ||
-        material.transparent ||
+        (material.transparent && !addsLight(material)) ||
         this.stateOf(material).fam?.storage !== true ||
         !this.bundleable({ object: o, geometry: o.geometry, material, group: null, block: null })
       ) {
@@ -1198,84 +1206,127 @@ export class GPURenderer {
           S.coming.set(a, 1);
           ok = false;
         }
-      const key = material.id + '|' + o.renderOrder,
+      const key = o.renderOrder + (material.transparent ? '+' : ''),
         b = looks.get(key);
       if (b) b.kids.push(o);
-      else looks.set(key, { group, material, first: o, kids: [o] });
+      else looks.set(key, { group, material: null, first: null, kids: [o], runs: [] });
     }
     if (!ok) return null;
+    const orderOf = ({ material }) => material.userData.sid ?? material.id;
+    for (const b of looks.values()) {
+      b.kids.sort((x, y) => orderOf(x) - orderOf(y) || x.material.id - y.material.id);
+      b.first = b.kids[0];
+      b.material = b.first.material;
+      b.kids.forEach(({ material }, i) => {
+        if (b.runs.at(-1)?.material !== material) b.runs.push({ material, from: i, to: i });
+        b.runs.at(-1).to = i + 1;
+      });
+    }
     this.blocks.set(group, { gen: S.gen, n: kids.length, layout, looks: [...looks.values()] });
     return this.blocks.get(group).looks;
   }
 
-  // The bundles of those of one material of a block for this pass, in `bundles`.
+  // What a material of a block has in this pass, asked once a frame. `gen` goes up when any of it changes.
+  markOf(material, ctx) {
+    ctx.marks ||= new WeakMap();
+    let mark = ctx.marks.get(material);
+    if (!mark) ctx.marks.set(material, (mark = { material, frame: -1, gen: 0, state: null, g1: null, turn: 0 }));
+    return mark;
+  }
+
+  freshen(mark, ctx) {
+    mark.frame = this.frameNo;
+    const state = this.stateOf(mark.material),
+      L = this.lookOf(mark.material, ctx);
+    if (state === mark.state && (!L || (L.g1 === mark.g1 && L.turn === mark.turn))) return;
+    mark.gen++;
+    mark.state = state;
+    if (L) (mark.g1 = L.g1), (mark.turn = L.turn);
+  }
+
+  // The bundles of a block for this pass, in `bundles`.
   blockRun(block, ctx) {
     const S = this.stay,
       P = this.pslots,
       I = this.indirect,
       W = SLOT / 4,
-      { material, kids } = block,
+      { kids } = block,
       { version } = block.group.gpuBlock,
-      state = this.stateOf(material),
       on = [ctx.group, this.arenaObj.group, P.group, I.buffer, this.passT];
     ctx.blocks ||= new WeakMap();
     let st = ctx.blocks.get(block);
-    if (!st || st.state !== state) {
-      st = { state, version: NaN, done: false, on, parts: [], g1: null, turn: 0, touched: 0, calls: 0, triangles: 0, bundles: [] };
-      for (let i = 0; i < kids.length; i += BLOCK_PART)
-        st.parts.push({ from: i, to: Math.min(kids.length, i + BLOCK_PART), recs: [], stale: true, bundle: null });
+    if (!st) {
+      st = { version: NaN, done: false, on, runs: [], parts: [], touched: 0, calls: 0, triangles: 0, bundles: [] };
+      for (const { material, from, to } of block.runs)
+        st.runs.push({ mark: this.markOf(material, ctx), gen: -1, state: null, g1: null, turn: 0, from, to });
+      for (let i = 0; i < kids.length; i += BLOCK_PART) st.parts.push({ recs: [], stale: true, bundle: null });
       ctx.blocks.set(block, st);
     }
     if (st.on.some((x, i) => x !== on[i])) for (const p of st.parts) p.stale = true;
     st.on = on;
     // what a material may change from frame to frame
-    const L = this.lookOf(material, ctx);
-    if (L && L.g1 !== st.g1) {
-      st.g1 = L.g1;
-      for (const p of st.parts) for (const r of p.recs) if (r) (r.g1 = L.g1), (p.stale = true);
-    }
-    if (L && L.turn !== st.turn) {
-      st.turn = L.turn;
-      for (const p of st.parts)
-        for (const r of p.recs)
-          if (r) {
-            state.fam.params(material, P.f32, r.slot * W + PARAMS);
-            P.written.push(r.slot);
-          }
+    for (const run of st.runs) {
+      const { mark } = run;
+      if (mark.frame !== this.frameNo) this.freshen(mark, ctx);
+      if (run.gen === mark.gen) continue;
+      run.gen = mark.gen;
+      const isOther = run.state !== mark.state,
+        isSwapped = run.g1 !== mark.g1,
+        isTurned = run.turn !== mark.turn;
+      run.state = mark.state;
+      run.g1 = mark.g1;
+      run.turn = mark.turn;
+      if (isOther) st.done = false;
+      for (let i = run.from; i < run.to; i++) {
+        const p = st.parts[Math.floor(i / BLOCK_PART)],
+          k = i % BLOCK_PART,
+          r = p.recs[k];
+        if (!r) continue;
+        if (isOther) {
+          p.recs[k] = null;
+          p.stale = true;
+          continue;
+        }
+        if (isSwapped) (r.g1 = mark.g1), (p.stale = true);
+        if (isTurned) {
+          run.state.fam.params(mark.material, P.f32, r.slot * W + PARAMS);
+          P.written.push(r.slot);
+        }
+      }
     }
     if (st.version !== version || !st.done) {
       st.version = version;
       st.done = true;
       st.calls = st.triangles = 0;
-      for (const p of st.parts)
-        for (let i = p.from; i < p.to; i++) {
-          const o = kids[i],
-            { geometry } = o,
-            n = o.visible && material.visible ? o.count : 0;
-          let r = p.recs[i - p.from];
-          if (!r) {
-            if (!n) continue;
-            const q = this.prepare(o, geometry, material, null, material.side, ctx);
-            if (!q) {
-              st.done = false;
-              continue;
-            }
-            r = p.recs[i - p.from] = { ...q, vb: q.vb.slice(), vo: q.vo.slice() };
-            p.stale = true;
-          } else if (n) {
-            this.stayed(o.instanceMatrix, n * 16);
-            this.stayed(geometry.attributes.instanceTint, n * 4);
+      for (let i = 0; i < kids.length; i++) {
+        const p = st.parts[Math.floor(i / BLOCK_PART)],
+          k = i % BLOCK_PART,
+          o = kids[i],
+          { geometry, material } = o,
+          n = o.visible && material.visible ? o.count : 0;
+        let r = p.recs[k];
+        if (!r) {
+          if (!n) continue;
+          const q = this.prepare(o, geometry, material, null, material.side, ctx);
+          if (!q) {
+            st.done = false;
+            continue;
           }
-          const { u32 } = this.indirect;
-          if (u32[r.slot * 5 + 1] !== n) {
-            u32[r.slot * 5 + 1] = n;
-            this.pslots.written.push(r.slot);
-          }
-          if (n) {
-            st.calls++;
-            st.triangles += n * (r.count / 3);
-          }
+          r = p.recs[k] = { ...q, vb: q.vb.slice(), vo: q.vo.slice(), stays: true };
+          p.stale = true;
+        } else if (n) {
+          this.stayed(o.instanceMatrix, n * 16);
+          this.stayed(geometry.attributes.instanceTint, n * 4);
         }
+        if (r.instances !== n) {
+          r.instances = n;
+          p.stale = true;
+        }
+        if (n) {
+          st.calls++;
+          st.triangles += n * (r.count / 3);
+        }
+      }
     }
     // (room for more slots was made: all of them are elsewhere now)
     if (this.pslots !== P) return this.blockRun(block, ctx);
@@ -1288,8 +1339,8 @@ export class GPURenderer {
       if (!p.stale) continue;
       p.stale = false;
       changed = true;
-      const list = p.recs.filter(Boolean);
-      for (const r of list) r.slotGroup = P.group;
+      for (const r of p.recs) if (r) r.slotGroup = P.group;
+      const list = p.recs.filter(r => r && r.instances > 0);
       p.bundle = list.length ? this.bundleOf(list, ctx) : null;
     }
     if (changed) st.bundles = st.parts.map(p => p.bundle).filter(Boolean);
@@ -1615,7 +1666,10 @@ export class GPURenderer {
       if (ball && object.children[0]?.frustumCulled && !_frustum.intersectsSphere(ball)) return;
       const looks = this.blockReady(object);
       if (looks) {
-        for (const b of looks) this.push(b.first, b.first.geometry, b.material, object.renderOrder, 0, null, b);
+        // (as far off as the middle of all of it)
+        if (ball) _v4.set(ball.center.x, ball.center.y, ball.center.z, 1).applyMatrix4(_proj);
+        for (const b of looks)
+          this.push(b.first, b.first.geometry, b.material, object.renderOrder, b.material.transparent && ball ? _v4.z : 0, null, b);
         return;
       }
     }
@@ -1645,7 +1699,8 @@ export class GPURenderer {
         } else if (!object.isMesh) this.skip('not a mesh: ' + object.type);
       }
     }
-    // (a group of very many may say which of them are shown)
+    // (a group of very many may say which of them are shown, and what ball is round all of those)
+    if (object.gpuBall !== undefined && !_frustum.intersectsSphere(object.gpuBall)) return;
     const ch = object.gpuShown || object.children;
     for (let i = 0, l = ch.length; i < l; i++) if (ch[i].visible !== false) this.project(ch[i], camera, groupOrder);
   }
@@ -1903,7 +1958,9 @@ export class GPURenderer {
         enc.setIndexBuffer(r.ib, r.ibFormat);
         last.ib = r.ib;
       }
-      if (indirect) enc.drawIndexedIndirect(this.indirect.buffer, r.slot * 20);
+      // (from a bundle a draw whose number the card reads for itself lets it change without a new bundle, but costs the card
+      // many times as much: only for those that do change)
+      if (indirect && !r.stays) enc.drawIndexedIndirect(this.indirect.buffer, r.slot * 20);
       else enc.drawIndexed(r.count, r.instances, r.start, 0, 0);
     } else enc.draw(r.count, r.instances, r.start, 0);
     this.info.render.calls++;
@@ -1935,7 +1992,7 @@ export class GPURenderer {
       const kept = this.stays && object.instanceMatrix.gpuStays ? this.keptOf(object, geometry, material, ctx) : null;
       if (kept) {
         recs[n++] = kept;
-        sig.push(kept.pipe.pipeline, kept.g1, kept.slot, kept.ib, kept.vb[0], kept.slotGroup);
+        sig.push(kept.pipe.pipeline, kept.g1, kept.slot, kept.ib, kept.vb[0], kept.slotGroup, kept.instances, kept.start, kept.count);
         for (let v = 1; v < kept.vb.length; v++) sig.push(kept.vb[v], kept.vo[v]);
         continue;
       }
@@ -1943,6 +2000,7 @@ export class GPURenderer {
       if (!r) continue;
       if (this.stays && object.instanceMatrix.gpuStays) this.keep(object, geometry, material, ctx, r);
       const c = (recs[n] = this.recPool[n] ||= { vb: [], vo: [] });
+      c.stays = this.stays && object.instanceMatrix.gpuStays === true;
       c.pipe = r.pipe;
       c.g1 = r.g1;
       c.slotGroup = r.slotGroup;
@@ -1962,6 +2020,8 @@ export class GPURenderer {
         c.vo[v] = r.vo[v];
       }
       sig.push(c.pipe.pipeline, c.g1, c.slot, c.ib, c.vb[0], c.slotGroup);
+      // (of others the card reads how many there are)
+      if (c.stays) sig.push(c.instances, c.start, c.count);
       for (let v = 1; v < c.vb.length; v++) sig.push(c.vb[v], c.vo[v]);
       n++;
     }
@@ -2062,6 +2122,7 @@ export class GPURenderer {
     all.push({
       ctx,
       ...r,
+      stays: true,
       vb: r.vb.slice(),
       vo: r.vo.slice(),
       material,

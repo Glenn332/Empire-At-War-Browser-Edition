@@ -1323,18 +1323,23 @@ class Game {
         park.add(buildModel(data, { teamColor: this.warmColor() }).root);
       } catch {}
       if (gentle) await breath();
+      // (a battle that was left meanwhile holds nothing any more)
+      if (this.ended) return;
     }
     park.traverse(o => {
       o.visible = true;
     });
+    const pictures = await texturesReady();
+    if (this.ended) return;
     this.artOnCard ||= new WeakSet();
-    for (const t of await texturesReady()) {
+    for (const t of pictures) {
       if (this.artOnCard.has(t) || !(t.image || t.mipmaps?.length)) continue;
       this.artOnCard.add(t);
       try {
         gl.initTexture(t);
       } catch {}
       if (gentle) await breath();
+      if (this.ended) return;
     }
     if (gentle && gl.compileAsync) await gl.compileAsync(park, R.camera, R.scene).catch(() => {});
     else {

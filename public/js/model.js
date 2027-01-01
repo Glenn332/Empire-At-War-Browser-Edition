@@ -721,7 +721,16 @@ uniform float ghost;
 uniform float dissolve;
 float bayer2(vec2 a) { a = floor(a); return fract(a.x / 2.0 + a.y * a.y * 0.75); }
 float bayer4(vec2 a) { return bayer2(0.5 * a) * 0.25 + bayer2(a); }
+#ifdef ALPHA
+uniform sampler2D map;
+uniform float opacity;
+uniform float alphaRef;
+varying vec2 vUv;
+#endif
 void main() {
+#ifdef ALPHA
+  if (texture2D(map, vUv).a * opacity <= alphaRef) discard;
+#endif
 #ifndef UNLIT
   if (ghost > 0.5 && mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.0) < 1.0) discard;
   if (dissolve > 0.0 && bayer4(gl_FragCoord.xy) < dissolve) discard;
@@ -1075,6 +1084,15 @@ function applyEffectBlend(m, compiled) {
 // The materials a translated one draws its shadow with: our own program as it was before (much cheaper than the
 // effect, and its depth is the same).
 const depthSources = new WeakMap();
+// What throws the shadow of a material from here on, before an effect takes its place. It has the scene's own light: a clone
+// has copies of it, and a thing with a light of its own is never drawn from what the renderer keeps (gpu/renderer.js).
+export function depthSourceOf(m) {
+  const source = THREE.ShaderMaterial.prototype.clone.call(m),
+    { ghost, dissolve } = m.uniforms;
+  source.uniforms = { ...source.uniforms, ghost, dissolve };
+  for (const name in lighting) if (m.uniforms[name] === lighting[name]) source.uniforms[name] = lighting[name];
+  return source;
+}
 // The materials of an effect's further passes, drawn after the material's own (buildModel adds them as meshes).
 const extraPassMaterials = new WeakMap();
 
@@ -1104,11 +1122,7 @@ function applyModEffect(m, compiled, params, format, teamColor, planet = false) 
         return copy;
       })
     );
-  if (m.vertexShader === VERT && !m.defines.SKINNED && !depthSources.has(m)) {
-    const twin = THREE.ShaderMaterial.prototype.clone.call(m);
-    twin.uniforms = { ...twin.uniforms, ghost: ours.ghost, dissolve: ours.dissolve };
-    depthSources.set(m, twin);
-  }
+  if (m.vertexShader === VERT && !m.defines.SKINNED && !depthSources.has(m)) depthSources.set(m, depthSourceOf(m));
   const defaults = effectDefaults();
   m.uniforms = {
     ...defaults,

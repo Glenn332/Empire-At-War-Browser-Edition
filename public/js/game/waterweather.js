@@ -40,6 +40,11 @@ export function weatherOnWater(row, kind, level, wind, out) {
   return out.set(index + Math.min(ALL, much), much * (rough[0] + rough[1] * Math.min(1, wind ?? 0.5)));
 }
 
+// How much further the water in such weather can turn aside what it mirrors than in none, and how far it draws it out up and
+// down: no more than what WEATHER_GLSL does at its strongest. groundwater.js mirrors only what the water can ask for.
+export const turnedBy = weather => (weather ? weather.y * (2 * 0.55 + 2 * 0.7 * 1.3) + (weather.x < 1 ? 5 * (weather.x % 1) : 0) : 0);
+export const drawnBy = weather => (weather ? 0.03 * weather.y : 0);
+
 // WEATHER_GLSL has the functions and three pieces of what the water does: once its waves are known, once it is known what it
 // mirrors, and before all of it is added up.
 // amounts: how much rain, snow and dust falls on it. fallen: near the eye the slope of the rings that drops make (x, y), and

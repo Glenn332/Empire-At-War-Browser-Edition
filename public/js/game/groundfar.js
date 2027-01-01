@@ -1,6 +1,6 @@
 // Lighter models and draw distances for props of a land map (<Prop_Far>): a tower or tree swaps to simpler models of the
-// mod further from the eye, and stops drawing past `Seen`. Shadows and hits keep using the near model. Nothing of the page
-// and no three.js in here.
+// mod further from the eye, and stops drawing past `Seen`. The shadow is that of the model that is seen, or from near by on that of
+// a row with Shadow="Yes"; hits keep using the near model. Nothing of the page and no three.js in here.
 //
 //   <Ground Map="MY_MAP">
 //     <Prop_Far Type="My_Tower" Model="My_Tower_Far" From="1600" Seen="9000" />
@@ -28,7 +28,7 @@ function positiveNumber(text) {
 }
 
 // Reads <Prop_Far> rows from `nodes` (most specific first: [ground, root]). Rows for a type in an earlier node replace
-// those in later nodes. Returns [{ type, seen, steps: [{ model, from }] }].
+// those in later nodes. Returns [{ type, seen, steps: [{ model, from, shadow }] }].
 export function readPropFar(nodes, warn = text => console.warn(text)) {
   const rules = new Map();
   for (const node of nodes) {
@@ -62,14 +62,14 @@ export function readPropFar(nodes, warn = text => console.warn(text)) {
           if (value === null) warn(`Prop_Far: bad From "${attrs.From}" for ${type}`);
           else from = clamp(value, FAR_LIMITS.from);
         }
-        rule.byFrom.set(from, model);
+        rule.byFrom.set(from, { model, ...(/^\s*(yes|true|1)\s*$/i.test(attrs.Shadow || '') && { shadow: true }) });
       }
     }
     for (const [type, { seen, byFrom }] of here) {
       const steps = [...byFrom.entries()]
         .sort(([first], [second]) => first - second)
         .filter(([from]) => seen === null || from < seen)
-        .map(([from, model]) => ({ model, from }));
+        .map(([from, step]) => ({ ...step, from }));
       rules.set(type, { type, seen, steps });
     }
   }
@@ -85,9 +85,9 @@ export function farStepsFor(far, reach) {
   return {
     reach: limit,
     nearTo: active[0].from,
-    steps: active.map((step, i) => ({
-      model: step.model,
-      near: step.from,
+    steps: active.map(({ from, ...step }, i) => ({
+      ...step,
+      near: from,
       reach: i + 1 < active.length ? active[i + 1].from : limit
     }))
   };

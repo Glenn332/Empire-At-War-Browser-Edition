@@ -337,7 +337,10 @@ export const TAGS = [
       ],
       ['More_Plants="3"', 'How many more of each plant and small rock there are, as the land is larger than its map.'],
       ['Fly_Over="240"', 'Computer pilots fly over things up to this tall, and round taller ones.'],
-      ['Most_Things="13000"', 'The most things that stand on the land.'],
+      [
+        'Most_Things="13000"',
+        'The most things that stand on the land, up to 100000. With `Made` it counts what grows round your map, not what is on it.'
+      ],
       ['Cell="40"', 'The size of the squares the land is made of. Smaller ones look better and cost more.'],
       ['Margin="3400"', 'How far past the edges of the battle the land has squares of that size.'],
       ['Reach="60000"', 'How far the land goes on in the distance.'],
@@ -357,6 +360,15 @@ export const TAGS = [
         'Holds the `<Region>` rows for this map. With `Mountains="No"` there are no far mountains on the horizon; they are there when left out.'
       ],
       [
+        'From="1000"',
+        'In `<Country>`: how far past the edge of the battle things begin to grow, up to 6000, also where the ground is still that of the map. Use it when the trees of a map end before the map does. When left out they begin where the map ends.'
+      ],
+      ['Until="11000"', 'In `<Country>`: how far past the edge of the battle trees go on, up to 16000. 8000 when left out.'],
+      [
+        'Rest_Until="5000"',
+        'In `<Country>`: how far past the edge of the battle everything else, such as rocks and plants, goes on, up to 16000. 3200 when left out.'
+      ],
+      [
         '<Region Land="Wood">',
         'One kind of land around the map. Only the regions you list are used. `Land` is one of `Map`, `Plain`, `Ridge`, `Mesa`, `Canyon`, `Wood`, `Dunes`, `Rocks`, `Lake` and `River`.'
       ],
@@ -365,6 +377,7 @@ export const TAGS = [
       ['Rocks="0.2"', 'How many rocks lie there, from 0 to 1. The engine\'s own number when left out.'],
       ['Plants="0.3"', 'How many smaller plants grow there, from 0 to 1. The engine\'s own number when left out.'],
       ['Clearings="0"', 'How much of a wood is open, from 0, unbroken forest, to 1, all open. The engine\'s own clearings when left out.'],
+      ['Every="75"', 'How far apart things stand there, from 40 to 400. 150 when left out, which is an open wood; half of it stands four times as many. `Most_Things` still counts.'],
       ['Things="My_Tree My_Fern"', 'Prop types that stand in this region, with spaces between them. When left out, the trees, rocks and plants of the map.'],
       ['Layers="My_Moss"', 'Ground texture names from the map to paint this region with, with spaces between them. When left out, the engine picks from the map\'s own textures.']
     ]
@@ -500,14 +513,21 @@ export const TAGS = [
   {
     name: 'Prop_Far',
     intro:
-      'A lighter model of your own for props of a type when seen from afar, and how far off they are drawn at all. A `<Prop_Far>` goes in a `<Ground>` of the file that `<Battle_Ground>` names, or in `<Grounds>` for all its maps. Rows in a `<Ground>` come before those of `<Grounds>` for the same type. Give several rows for one type to step through more than one model with distance. Shadows and hits keep using the near model. Without it, the game draws the prop as before.',
+      'A lighter model of your own for props of a type when seen from afar, and how far off they are drawn at all. A `<Prop_Far>` goes in a `<Ground>` of the file that `<Battle_Ground>` names, or in `<Grounds>` for all its maps. Rows in a `<Ground>` come before those of `<Grounds>` for the same type. Give several rows for one type to step through more than one model with distance. The shadow is that of the model that is seen, while hits keep using the near one. Without it, the game draws the prop as before.',
     rows: [
       ['<Prop_Far Type="My_Tower">', 'The type of the props, as the map file names it. It needs `Model`, `Seen` or both.'],
-      ['Model="My_Tower_Far"', 'The lighter model drawn from `From` onward: a file in `Data/Art/Models`, with or without `.alo`.'],
+      [
+        'Model="My_Tower_Far"',
+        'The lighter model drawn from `From` onward: a file in `Data/Art/Models`, with or without `.alo`. Its leaves, if it has any, are cut out with a hard edge and do not sway, so that very many cost little.'
+      ],
       ['From="1600"', 'How far off the lighter model takes over, in units, from 100 to 100000. 3400 when left out.'],
       [
         'Seen="9000"',
         'How far off props of this type are drawn at all, in units, from 100 to 100000. Left out, the distance goes by the height of the prop as before.'
+      ],
+      [
+        'Shadow="Yes"',
+        'This lighter model also throws the shadow while the eye is nearer than `From` and the full model is seen. It makes shadows much cheaper where very many props have fine models. The two should have the same outline. No when left out.'
       ]
     ]
   },

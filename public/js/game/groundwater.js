@@ -8,13 +8,15 @@ import { lighting } from '../model.js';
 import { loadModEffect } from '../d3d9/material.js';
 import { buildWater, WATER_ORDER } from './terrain.js';
 import { waterMaterials, wavingMaterials } from './groundmaterials.js';
-import { weatherOnWater } from './waterweather.js';
+import { drawnBy, turnedBy, weatherOnWater } from './waterweather.js';
 
 const PIECE = 2400; // how wide the pieces of the surface are
 const EDGE = 5; // how deep it is where all of it is there: it fades in over this
 const CRAFT_FAR = 1500, // a craft is mirrored this near to the eye
   CRAFT_HIGH = 500; // and this low over the water
 const UNDER_EYE = 2;
+const MOST_BEND = 3.5, // of the waves and ripples of the water's shader together
+  SEA_BENDS = 3; // and how much the slope of its <Waves> does, against those
 const NO_PICTURE = 'w_water_fallback_blue';
 
 const textureFile = name => (name ? (/\.\w+$/.test(name) ? name : name + '.tga') : '');
@@ -47,8 +49,52 @@ function geometryOf({ position, depth }) {
   return geometry;
 }
 
+// The part [x, y, wide, high] of a picture of `width` by `height` dots that water within `boxes` takes what it mirrors from. mirror:
+// from the world to the picture, 0 to 1 across. bend: how far the waves can turn aside what is mirrored (groundmaterials.js waterTop).
+// drawn: how far up and down rough water draws it out besides, as a share of the picture
+export function mirroredPart({ elements }, boxes, level, bend, width, height, drawn = 0) {
+  const low = [1, 1],
+    high = [0, 0];
+  for (const { min, max } of boxes) {
+    // (its corners as the picture has them, cut off where they come too near the eye)
+    const corners = [
+      [min.x, min.y],
+      [max.x, min.y],
+      [max.x, max.y],
+      [min.x, max.y]
+    ].map(([x, y]) => [0, 1, 3].map(row => elements[row] * x + elements[row + 4] * y + elements[row + 8] * level + elements[row + 12]));
+    corners.forEach((corner, i) => {
+      const next = corners[(i + 1) % 4],
+        ends = corner[2] > 1 ? [corner] : [];
+      if (corner[2] > 1 !== next[2] > 1) {
+        const share = (1 - corner[2]) / (next[2] - corner[2]);
+        ends.push(corner.map((value, c) => value + (next[c] - value) * share));
+      }
+      for (const [x, y, deep] of ends)
+        for (const [c, value] of [x, y].entries()) {
+          const aside = (MOST_BEND * bend) / deep + c * drawn;
+          low[c] = Math.min(low[c], value / deep - aside);
+          high[c] = Math.max(high[c], value / deep + aside);
+        }
+    });
+  }
+  const from = [width, height].map((dots, c) => Math.max(0, Math.floor(low[c] * dots) - 2)),
+    to = [width, height].map((dots, c) => Math.min(dots, Math.ceil(high[c] * dots) + 2));
+  return [Math.min(from[0], width - 4), Math.min(from[1], height - 4), Math.max(4, to[0] - from[0]), Math.max(4, to[1] - from[1])];
+}
+
+// Makes a projection that of the part [x, y, wide, high] of its picture of `width` by `height` dots.
+function cropTo({ elements }, [x, y, wide, high], width, height) {
+  const cuts = [
+    [width / wide, (width - 2 * x - wide) / wide],
+    [height / high, (height - 2 * y - high) / high]
+  ];
+  for (let column = 0; column < 4; column++)
+    cuts.forEach(([much, off], row) => (elements[column * 4 + row] = elements[column * 4 + row] * much + elements[column * 4 + 3] * off));
+}
+
 // The scene as the water mirrors it.
-class Mirror {
+export class Mirror {
   constructor(level) {
     this.level = level;
     // (with a depth picture of its own: only then is the near plane laid along the water on WebGPU too)
@@ -103,6 +149,18 @@ class Mirror {
     elements[10] = cut.z + 1 + 0.00002;
     elements[14] = cut.w;
     eye.projectionMatrixInverse.copy(eye.projectionMatrix).invert();
+  }
+
+  // Only what the water within `boxes` mirrors is drawn: the rest of the picture is not asked for. level: that of the water, which
+  // is over the mirror's where the eye is in a trough
+  cropTo(boxes, bend, drawn = 0, level = this.level) {
+    const { eye, target, matrix, plain } = this,
+      { width, height } = target,
+      part = mirroredPart(matrix, boxes, level, bend, width, height, drawn);
+    cropTo(eye.projectionMatrix, part, width, height);
+    cropTo(plain, part, width, height);
+    eye.projectionMatrixInverse.copy(eye.projectionMatrix).invert();
+    target.viewport.set(...part);
   }
 
   draw(renderer, draw) {
@@ -180,6 +238,7 @@ export class GroundWater {
       sun = lighting.sunColor.value,
       light = new THREE.Vector3(ambient.r + sun.r * 0.4, ambient.g + sun.g * 0.4, ambient.b + sun.b * 0.4);
     this.mirror = new Mirror(this.ground.water);
+    this.bend = map.bend * 0.02 * 200;
     this.looks = {
       mirror: this.mirror.matrix,
       glass: this.mirror.target.texture,
@@ -190,7 +249,7 @@ export class GroundWater {
       bump: loadTexture(textureFile(map.textures[0])),
       own: loadTexture(textureFile(picture)),
       wave: new THREE.Vector4(ripple.tile > 0 ? ripple.tile : 150, ripple.turn, ripple.speed, ripple.heading),
-      bend: map.bend * 0.02 * 200,
+      bend: this.bend,
       time: this.time,
       foam: this.foam,
       weather: this.weather
@@ -312,10 +371,11 @@ export class GroundWater {
     return waves && eye > water - waves.crest ? Math.min(water, eye - UNDER_EYE) : water;
   }
 
-  isSeen(camera) {
-    if (camera.matrixWorld.elements[14] <= this.mirrorLevel(camera)) return false;
+  // The boxes round the pieces of it that are in view.
+  seenIn(camera) {
+    if (camera.matrixWorld.elements[14] <= this.mirrorLevel(camera)) return [];
     frustum.setFromProjectionMatrix(viewed.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-    return this.root.children.some(mesh => frustum.intersectsBox(mesh.geometry.boundingBox));
+    return [...new Set(this.root.children.map(mesh => mesh.geometry.boundingBox))].filter(box => frustum.intersectsBox(box));
   }
 
   // Draws what the water mirrors. units: those of the battle; draw(eye, craft): draws the sky, the land and those craft
@@ -326,7 +386,8 @@ export class GroundWater {
       this.root.visible = true;
       return;
     }
-    if (!this.mirror || !this.isSeen(camera)) {
+    const boxes = this.mirror ? this.seenIn(camera) : [];
+    if (!boxes.length) {
       this.odd = false;
       return;
     }
@@ -337,6 +398,11 @@ export class GroundWater {
     this.mirror.sizeTo(renderer, isDetailed ? 1 : 0.5);
     this.mirror.level = this.mirrorLevel(camera);
     this.mirror.place(camera, skyFar);
+    // (one drawn for two frames is asked for by the next one too, from another place)
+    if (isDetailed) {
+      const turned = turnedBy(this.weather) + SEA_BENDS * (this.ground.waves?.steepest || 0);
+      this.mirror.cropTo(boxes, Math.abs(this.bend) * (1 + turned / MOST_BEND), drawnBy(this.weather), this.ground.water);
+    }
     this.root.visible = false;
     this.mirror.draw(renderer, eye => draw(eye, craft));
     this.root.visible = true;

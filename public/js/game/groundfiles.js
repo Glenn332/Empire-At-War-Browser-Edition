@@ -33,7 +33,7 @@ const NUMBERS = {
   Mountains: ['mountains', 0, 10000],
   Floor: ['floor', -100000, 100000],
   More_Plants: ['morePlants', 0, 10],
-  Most_Things: ['mostThings', 0, 40000],
+  Most_Things: ['mostThings', 0, 100000],
   Fly_Over: ['flyOver', 0, 2000]
 };
 const MADE_CELL = 20; // the ground of a made map is as fine as the map

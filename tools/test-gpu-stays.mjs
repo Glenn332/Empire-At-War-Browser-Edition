@@ -22,11 +22,14 @@ const recorder = (kind, colors) => ({
   setIndexBuffer() {},
   setViewport() {},
   setStencilReference() {},
-  drawIndexed() {
+  // (`many`: how many of each, null where the card reads it for itself)
+  drawIndexed(count, instances) {
     this.held.push(this.vb.slice(0, this.now.d.vertex.buffers.length));
     this.drawn.push(this.now);
+    this.many.push(instances);
   },
   drawIndexedIndirect() {
+    this.many.push(null);
     this.held.push(this.vb.slice(0, this.now.d.vertex.buffers.length));
     this.drawn.push(this.now);
   },
@@ -42,10 +45,11 @@ const recorder = (kind, colors) => ({
     }
   },
   finish() {
-    return { drawn: this.drawn, held: this.held, colors: this.colors };
+    return { drawn: this.drawn, held: this.held, many: this.many, colors: this.colors };
   },
   end() {},
-  colors
+  colors,
+  many: []
 });
 const thing = extra => ({ destroy() {}, createView: () => ({}), ...extra });
 const send = (b, at, src, from, n) => {
@@ -248,7 +252,7 @@ things.length = 0;
       ind = new Uint32Array(r.indirect.buffer.mem.buffer),
       on = things.filter(o => o.visible && o.geometry !== geo);
     const inOrder = on
-      .map(o => [last.sig.findIndex((x, i) => i % 6 === 2 && x === slotOf.get(o)), o.renderOrder])
+      .map(o => [last.sig.findIndex((x, i) => i % 9 === 2 && x === slotOf.get(o)), o.renderOrder])
       .sort((a, b) => a[0] - b[0]);
     assert(
       inOrder.every(([i, k], n) => i >= 0 && (!n || k >= inOrder[n - 1][1])),
@@ -259,6 +263,8 @@ things.length = 0;
         at = slot * 64;
       assert.equal(ind[slot * 5 + 1], o.count);
       assert.equal(ind[slot * 5], Math.min(36, o.geometry.drawRange.count));
+      const where = last.sig.findIndex((x, i) => i % 9 === 2 && x === slot) + 4;
+      assert.deepEqual(last.sig.slice(where, where + 3), [o.count, 0, ind[slot * 5]], 'what is kept has the numbers it is drawn with');
       assert.deepEqual(card.subarray(u[at + 60] * 4, u[at + 60] * 4 + o.count * 16), o.instanceMatrix.array.subarray(0, o.count * 16));
       assert.deepEqual(
         card.subarray(u[at + 61] * 4, u[at + 61] * 4 + o.count * 4),
@@ -401,20 +407,19 @@ const seenNow = () => {
     slots = r.pslots.buffer.mem,
     at = new Uint32Array(slots.buffer),
     f = new Float32Array(slots.buffer),
-    ind = new Uint32Array(r.indirect.buffer.mem.buffer),
     recs = new Map(),
-    blockLooks = r
-      .blockReady(block)
-      .slice()
-      .sort((x, y) => x.material.id - y.material.id);
-  assert.equal(plays.length, blockLooks.length, 'each material once');
+    blockLooks = r.blockReady(block);
+  assert.equal(plays.length, 1, 'a block is drawn as one');
   plays.forEach((st, i) => {
-    assert(!i || blockLooks[i].material.id > blockLooks[i - 1].material.id, 'in the order of the materials');
+    assert(
+      blockLooks[i].kids.every((o, k, all) => !k || o.material.id >= all[k - 1].material.id),
+      'in the order of the materials'
+    );
     blockLooks[i].kids.forEach((o, k) => recs.set(o, st.parts[Math.floor(k / 256)].recs[k % 256]));
-    const held = st.parts.reduce((n, p) => n + p.recs.filter(Boolean).length, 0);
-    assert.equal(
-      st.bundles.reduce((n, q) => n + q.drawn.length, 0),
-      held
+    assert.deepEqual(
+      st.bundles.flatMap(q => q.many),
+      blockLooks[i].kids.filter(o => o.visible && o.count > 0).map(o => o.count),
+      'only what is seen, and drawn directly: a draw whose number the card reads costs it many times as much'
     );
   });
   let many = 0;
@@ -425,7 +430,7 @@ const seenNow = () => {
       assert(!n, 'a thing that is seen is there');
       continue;
     }
-    assert.equal(ind[rec.slot * 5 + 1], n, 'as many as there are');
+    assert.equal(rec.instances, n, 'as many as there are');
     if (!n) continue;
     many++;
     const u = at.subarray(rec.slot * 64, rec.slot * 64 + 64);
@@ -481,6 +486,42 @@ for (let i = 0; i < 4; i++) {
   for (let k = 0; k < 4; k++) assert.notEqual(seenNow(), null);
 }
 assert(grown > 0, 'and before a frame has begun');
+// what only adds its light is drawn as one too, after all that is solid and as far off as the block is
+{
+  const glow = Object.assign(new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.FrontSide }), {
+      name: 'solid',
+      uniforms: { v: { value: 0 } },
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.OneFactor,
+      blendDst: THREE.OneFactor
+    }),
+    lamps = [3, 4].map(many => tinted(many, 1));
+  for (const lamp of lamps) lamp.material = glow;
+  block.gpuBlock.ball = new THREE.Sphere(new THREE.Vector3(), 1000);
+  block.gpuBlock.layout++;
+  block.gpuBlock.version++;
+  const draw = () => {
+    plays.length = 0;
+    r.clear();
+    r.render(scene, camera);
+    r.endFrame();
+  };
+  for (let i = 0; i < 3; i++) draw();
+  assert.equal(plays.length, 2, 'the solid ones and the glowing ones');
+  assert.deepEqual(
+    plays[1].bundles.flatMap(q => q.many),
+    [3, 4],
+    'the glowing ones last'
+  );
+  glow.blendDst = THREE.OneMinusSrcAlphaFactor;
+  block.gpuBlock.layout++;
+  draw();
+  assert.equal(plays.length, 0, 'what lies over another has an order of its own: the group is a plain one');
+  for (const lamp of lamps) (lamp.material = looks[0]), block.remove(lamp), things.splice(things.indexOf(lamp), 1);
+  block.gpuBlock.layout++;
+  block.gpuBlock.version++;
+  delete block.gpuBlock.ball;
+}
 // what is not fit for it makes the group a plain one
 add(1, false);
 block.add(things.at(-1));

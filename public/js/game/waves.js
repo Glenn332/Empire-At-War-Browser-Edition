@@ -140,6 +140,14 @@ export class Waves {
     return this.level.most + (this.isSolid ? this.crest : 0);
   }
 
+  // How steep the water can be now, where all waves are at their steepest.
+  get steepest() {
+    return this.waves.reduce((sum, { now, x, y, power }) => {
+      const up = 1 - 1 / (2 * power); // how far up it is steepest
+      return sum + now * Math.hypot(x, y) * power * up ** (power - 0.5) * Math.sqrt(1 - up);
+    }, 0);
+  }
+
   // heights: one number for all waves, as a share of the heights the file gives them, or the height of each
   setHeights(heights, seconds, time) {
     this.waves.forEach(({ high }, i) => {
