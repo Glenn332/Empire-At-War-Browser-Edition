@@ -793,7 +793,6 @@ export class SpaceMirror {
       if (pivot) {
         pivot.yaw = H[o + 5];
         pivot.pitch = H[o + 6];
-        pivot.stepped = true;
       }
     }
     if (m.beams || w.beams.length)

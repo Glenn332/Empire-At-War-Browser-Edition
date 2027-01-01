@@ -2011,7 +2011,7 @@ export class Renderer {
       one = null;
     for (const t of u.turrets) {
       // A turret the battle turns itself is drawn where the battle holds it, so shots leave its barrels.
-      const held = t.hp ? t.hp.heldAim || (t.hp.turretPivot && t.hp.turretPivot.stepped ? t.hp.turretPivot : null) : u.turretAim?.held ? u.turretAim : null;
+      const held = t.hp ? t.hp.heldAim || t.hp.turretPivot : u.turretAim?.held ? u.turretAim : null;
       if (held) {
         if (Math.abs(held.yaw - t.yaw) < 0.0005 && Math.abs(held.pitch - t.pitch) < 0.0005) continue;
         t.yaw = held.yaw;

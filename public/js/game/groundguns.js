@@ -113,7 +113,7 @@ export class GroundGun {
     this.wait = 1;
     this.fired = 0;
     // what the renderer holds the drawn gun by, as it does for a turret the battle turns itself
-    this.held = { alive: true, target: null, turretPivot: { stepped: true, yaw: 0, pitch: 0 } };
+    this.held = { alive: true, target: null, turretPivot: { yaw: 0, pitch: 0 } };
   }
 
   partsOf({ type }) {
