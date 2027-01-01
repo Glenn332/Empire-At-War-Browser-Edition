@@ -13,6 +13,8 @@ const inputs = new Map();
 const sliders = new Map();
 const labels = new Map();
 const dialog = {
+  // the list of pages scrolls with the wheel
+  el: { addEventListener() {} },
   ctl: () => ({ style: {}, setAttribute() {}, addEventListener() {} }),
   show() {}, on() {}, check() {}, combo() {}, scroll() {}, onLanguageRefresh() {},
   slider: (id, current, change) => sliders.set(id, change),
@@ -34,7 +36,11 @@ for (const setting of skySettings) {
 }
 await Menus.prototype.tweaks.call({
   push(name, { extra }) {
-    for (const control of extra) assert.ok(control.y + control.h <= 393, control.id);
+    // Every row of every page fits in the panel. The list of pages on the left scrolls (IDC_TWEAK_SCROLL_LIST), so its
+    // buttons may go on below.
+    for (const control of extra) {
+      if (!/^IDC_TWEAK_PAGE_\d+(_TITLE)?$/.test(control.id)) assert.ok(control.y + control.h <= 393, control.id);
+    }
     return dialog;
   }
 });
