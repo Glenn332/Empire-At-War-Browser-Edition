@@ -372,7 +372,7 @@ const sheet = (name, color) => ({
   ],
   code: () => `${CLEAR}
 struct VIn { @location(0) position: vec3f, @location(1) center: vec4f, @location(2) tint: vec4f, @location(3) way: vec4f }
-struct VOut { @builtin(position) pos: vec4f, @location(0) vAt: vec2f, @location(1) vTint: vec4f, @location(2) vPlace: vec3f, @location(3) vView: vec2f }
+struct VOut { @builtin(position) pos: vec4f, @location(0) vAt: vec2f, @location(1) vTint: vec4f, @location(2) vPlace: vec3f, @location(3) vView: vec2f, @location(4) vOver: f32 }
 @vertex fn vs(i: VIn) -> VOut {
   var o: VOut;
   o.vAt = i.position.xy; o.vTint = i.tint; o.vPlace = i.center.xyz;
@@ -381,7 +381,9 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vAt: vec2f, @location(
   across = normalize(select(vec3f(0.0, 0.0, 1.0), across, dot(across, across) > 1e-6));
   let along = normalize(cross(seen, across));
   let drawn = 1.0 + (i.way.w - 1.0) * abs(dot(along, i.way.xyz));
-  let at = P.view * vec4f(i.center.xyz + (along * i.position.x * drawn + across * i.position.y) * i.center.w, 1.0);
+  let corner = along * i.position.x * drawn + across * i.position.y;
+  o.vOver = length(i.way.xyz) / i.center.w + dot(normalize(i.way.xyz), corner);
+  let at = P.view * vec4f(i.center.xyz + corner * i.center.w, 1.0);
   o.vView = vec2f(-at.z, i.center.w);
   o.pos = glDepth(P.proj * at);
   return o;
@@ -399,7 +401,10 @@ const air = simple(
     )
   ),
   glow = simple(
-    sheet('groundGlow', 'return vec4f(v.vTint.rgb * v.vTint.a * soft * soft * soft * leftAt(v.vPlace) * softFade(v.pos, v.vView), 1.0);')
+    sheet(
+      'groundGlow',
+      'return vec4f(v.vTint.rgb * v.vTint.a * soft * soft * soft * smoothstep(0.0, 0.6, v.vOver) * leftAt(v.vPlace) * softFade(v.pos, v.vView), 1.0);'
+    )
   );
 
 const blot = simple({

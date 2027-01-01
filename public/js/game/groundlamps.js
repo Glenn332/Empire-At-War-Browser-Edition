@@ -71,7 +71,7 @@ function falloff(share) {
 }
 
 // Lamps of one row close to each other share a glow in the air, or a field of them would be a wall of light.
-function glowsOf(lamps, rows) {
+function glowsOf(lamps, rows, ground) {
   const found = new Map();
   for (const { x, y, z, row, share } of lamps) {
     const size = row.reach * GLOW,
@@ -92,12 +92,25 @@ function glowsOf(lamps, rows) {
       size,
       thick: thick * Math.min(1.6, Math.sqrt(count)),
       tint: [...color, 0]
-    }));
+    }))
+    .map(glow => ({ ...glow, over: overGround(glow, ground) }));
+}
+
+// The way the ground under a glow faces, as long as its middle is high over it (glowMaterial), and that it is drawn out along none.
+function overGround({ x, y, z, size }, ground) {
+  const [east, west, north, south] = [
+      [size, 0],
+      [-size, 0],
+      [0, size],
+      [0, -size]
+    ].map(([byX, byY]) => ground.surfaceAt(x + byX, y + byY)),
+    facing = new THREE.Vector3((west - east) / (2 * size), (south - north) / (2 * size), 1).normalize(),
+    lies = Math.max(ground.surfaceAt(x, y), (east + west + north + south) / 4);
+  return [...facing.multiplyScalar(Math.max((z - lies) * facing.z, size * 0.01)), 1];
 }
 
 // What comes together on a dot: the light in three colours, its strongest lamp and all of them, and how high the ground is.
 const SUMS = 6;
-const ROUND = [1, 0, 0, 1]; // a glow is drawn out along no way
 const facing = { x: 0, y: 0, z: 1 };
 
 export class GroundLamps extends AirSheets {
@@ -110,7 +123,7 @@ export class GroundLamps extends AirSheets {
     this.version = ground.version;
     this.changed = -Infinity;
     this.lamps = this.standing();
-    this.glows = glowsOf(this.lamps, rows);
+    this.glows = glowsOf(this.lamps, rows, ground);
     this.measure();
     this.paint(this.lamps);
     this.texture.needsUpdate = true;
@@ -267,18 +280,18 @@ export class GroundLamps extends AirSheets {
     if (!others.length) return;
     this.changed = now;
     this.lamps = standing;
-    this.glows = glowsOf(standing, this.rows);
+    this.glows = glowsOf(standing, this.rows, this.ground);
     this.paint(others);
     this.texture.needsUpdate = true;
   }
 
   step(eye) {
     this.count = 0;
-    for (const { x, y, z, size, tint, thick } of this.glows) {
+    for (const { x, y, z, size, tint, thick, over } of this.glows) {
       const away = Math.sqrt((x - eye.x) ** 2 + (y - eye.y) ** 2 + (z - eye.z) ** 2);
       if (away >= FADES[1] || this.count === MOST_GLOWS) continue;
       tint[3] = thick * (1 - easedBetween(...FADES, away)) * easedBetween(size * NEAR[0], size * NEAR[1], away);
-      if (tint[3] >= 0.004) this.add([x, y, z, size], tint, ROUND);
+      if (tint[3] >= 0.004) this.add([x, y, z, size], tint, over);
     }
     this.show();
   }

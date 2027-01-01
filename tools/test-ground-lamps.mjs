@@ -194,7 +194,13 @@ globalThis.GPUShaderStage ||= { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 };
 await import('../public/js/gpu/programs-ground.js');
 const glow = families.find(({ name }) => name === 'groundGlow');
 assert(glow?.match(night.root.material), 'the glow has its twin for WebGPU');
-assert(glow.code(night.root.material, false).includes('soft * soft * soft * leftAt(v.vPlace)'));
-assert(night.root.material.fragmentShader.includes('soft * soft * soft * leftAt(vPlace)'));
+assert(glow.code(night.root.material, false).includes('soft * soft * soft * smoothstep(0.0, 0.6, v.vOver) * leftAt(v.vPlace)'));
+assert(night.root.material.fragmentShader.includes('soft * soft * soft * smoothstep(0.0, 0.6, vOver) * leftAt(vPlace)'));
+// the glow knows how the ground under it lies, so that it can fade toward it
+const overOf = x => lampsOf(MUSHROOM, [thing('Mushroom', x, 0)]).glows[0].over;
+overOf(0).forEach((value, i) => near(value, [0, 0, 8, 1][i], 1e-9, 'over flat ground'));
+const [west, , high] = overOf(3000);
+near(-west / high, 0.5, 1e-9, 'on a slope it faces as the slope does');
+near(Math.hypot(west, high), 8 / Math.hypot(0.5, 1), 1e-9, 'and its middle is as near to the ground as it is there');
 night.dispose();
 console.log('ground lamps ok');

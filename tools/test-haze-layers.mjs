@@ -300,6 +300,29 @@ assert(
   hollowsOf({ ...ditch, surfaceAt: (x, y) => x + y }, wisps).every(({ share }) => share < 0.5),
   'a slope is no hollow'
 );
+// (in a narrow hollow it lies along it, and right beside a wall it is thin)
+const narrow = hollowsOf({ ...ditch, surfaceAt: (x, y) => (Math.abs(x) < 70 ? -80 : 0) }, { ...wisps, around: 150 }).filter(
+    ({ z }) => z < 0
+  ),
+  inMiddle = narrow.filter(({ x }) => Math.abs(x) < 20);
+assert(inMiddle.length > 2 && inMiddle.every(({ share, turn }) => share > 0.9 && Math.abs(Math.cos(turn)) < 0.5), 'it fits its hollow');
+assert(
+  narrow.filter(({ x }) => Math.abs(x) > 40).every(({ share }) => share < 0.3),
+  'and is thin where it cannot'
+);
+assert(
+  hollows.every(({ x, y, z, size }) => z - size * 0.8 > ditch.surfaceAt(x, y)),
+  'its middle is over the ground'
+);
+const unlit = new HollowMist(ditch, lookOf('<Air><Mist /></Air>').mist, 9000);
+for (const light of [1, 0.1]) {
+  lighting.ambient.value.setRGB(light, light, light);
+  lighting.sunColor.value.setRGB(0, 0, 0);
+  unlit.step(0, { x: -1000, y: 0, z: 200 });
+  const shown = unlit.attributes[1].array[1];
+  assert(Math.abs(shown - 0.8 * light) < 1e-6, 'without a colour it has the light of the day');
+}
+unlit.dispose();
 const drawn = new HollowMist(ditch, wisps, 9000),
   centers = () => Array.from({ length: drawn.count }, (_, i) => [...drawn.attributes[0].array.slice(i * 4, i * 4 + 4)]),
   eye = { x: -1000, y: 0, z: 200 };

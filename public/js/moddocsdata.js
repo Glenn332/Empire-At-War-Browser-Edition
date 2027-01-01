@@ -713,7 +713,10 @@ export const TAGS = [
       'Flat wisps of mist in the hollows of the land, where the ground is lower than the land about it. It is a row in the `<Air>` of a `<Ground_Look>`, beside its `<Layer>` rows, and `<Mist />` alone is enough. They drift to and fro over their hollow and are only drawn.',
     rows: [
       ['Thick="0.35"', 'How thick a wisp is in the deepest hollows, from 0 to 1. 0.35 when left out.'],
-      ['Color="0.75 0.8 0.85"', 'Their colour, as red, green and blue from 0 to 1. At night give them a dark one.'],
+      [
+        'Color="0.75 0.8 0.85"',
+        'Their colour, as red, green and blue from 0 to 1. It is not lit, so at night give them a dark one. When left out they are pale grey in the light of the time of day.'
+      ],
       ['Around="380"', 'How far off the land is that the ground is compared with. 380 when left out; a larger number finds wide valleys.'],
       ['Deep="50"', 'How much lower the ground is where they are as thick as they get. 50 when left out.'],
       ['Size="250"', 'How large a wisp is: about its length from the middle to an end. 250 when left out.'],
@@ -723,7 +726,7 @@ export const TAGS = [
   {
     name: 'Lamp',
     intro:
-      'Lamps, glowing plants and fires that light the ground about them, the grass and low plants on it, and the air. Each `<Lamp>` is a row in a `<Ground_Look>` for lamps of one kind, and they stand still. A map can have hundreds: together they cost about as much as one. Their light does not reach walls, trees or craft, and it goes through what stands in its way. Plants take their light as they are put on the land, so they keep it when a script changes the daylight or a lamp is lost. A ground that is not drawn (`Drawn="No"` on a `Made` map) has only the glow in the air.',
+      'Lamps, glowing plants and fires that light the ground about them, the grass and low plants on it, and the air. Each `<Lamp>` is a row in a `<Ground_Look>` for lamps of one kind, and they stand still. A map can have hundreds: together they cost about as much as one. Their light does not reach walls, trees or craft, and it goes through what stands in its way. Plants take their light as they are put on the land, so they keep it when a script changes the daylight or a lamp is lost. A ground that is not drawn (`Drawn="No"` on a `Made` map) has only the glow in the air, and so has a lamp on the land past the edge of the map.',
     rows: [
       [
         'Types="My_Mushroom My_Lantern"',

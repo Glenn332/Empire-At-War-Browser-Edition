@@ -250,14 +250,16 @@ export function puffMaterial(map) {
 // center: place and size; tint: colour and how thick; way: along which it is drawn out, and how many times as long as wide
 const AIR_VERTEX = `
   attribute vec4 center, tint, way;
-  varying vec2 vAt; varying vec4 vTint; varying vec3 vPlace;
+  varying vec2 vAt; varying vec4 vTint; varying vec3 vPlace; varying float vOver;
   void main() {
     vAt = position.xy; vTint = tint; vPlace = center.xyz;
     vec3 seen = normalize(center.xyz - cameraPosition), across = cross(way.xyz, seen);
     across = normalize(dot(across, across) > 1e-6 ? across : vec3(0.0, 0.0, 1.0));
     vec3 along = normalize(cross(seen, across));
     float drawn = 1.0 + (way.w - 1.0) * abs(dot(along, way.xyz));
-    gl_Position = projectionMatrix * viewMatrix * vec4(center.xyz + (along * position.x * drawn + across * position.y) * center.w, 1.0);
+    vec3 corner = along * position.x * drawn + across * position.y;
+    vOver = length(way.xyz) / center.w + dot(normalize(way.xyz), corner);
+    gl_Position = projectionMatrix * viewMatrix * vec4(center.xyz + corner * center.w, 1.0);
   }`;
 const AIR_FRAGMENT = `
   varying vec2 vAt; varying vec4 vTint; varying vec3 vPlace;
@@ -279,13 +281,14 @@ export function airMaterial() {
   });
 }
 
-// The light of a lamp in the air about it (groundlamps.js), drawn from the same numbers: round, and it only adds.
+// The light of a lamp in the air about it (groundlamps.js), drawn from the same numbers: round, and it only adds. Its way is the
+// one the ground faces, as long as its middle is high over it, and it fades toward the ground, which would cut it off in a line.
 const GLOW_FRAGMENT = `
-  varying vec2 vAt; varying vec4 vTint; varying vec3 vPlace;
+  varying vec2 vAt; varying vec4 vTint; varying vec3 vPlace; varying float vOver;
   ${HAZE}
   void main() {
     float soft = clamp(1.0 - dot(vAt, vAt), 0.0, 1.0);
-    gl_FragColor = vec4(vTint.rgb * vTint.a * soft * soft * soft * leftAt(vPlace), 1.0);
+    gl_FragColor = vec4(vTint.rgb * vTint.a * soft * soft * soft * smoothstep(0.0, 0.6, vOver) * leftAt(vPlace), 1.0);
   }`;
 
 export function glowMaterial() {
