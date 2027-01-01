@@ -214,7 +214,7 @@ function eat(world, u, t, S) {
       v.stunUntil = 1e9;
       v.cast = 0;
       if (!world.cast(v, a.val('Target_Grabbed_Animation').trim().toUpperCase(), 1e6)) world.cast(v, 'IDLE', 1e6, true);
-      if (v.squad.selected && world.onReselect) world.onReselect(v.squad, null);
+      world.onReselect?.(v.squad, null);
       v.squad.selected = false;
       keep = { noAI: v.squad.noAI, selectable: v.squad.selectable };
       v.squad.selectable = false;
@@ -594,7 +594,7 @@ function tickAmbient(world, step) {
     const lo = t.num('SFXEvent_Ambient_Moving_Min_Delay_Seconds', 5),
       hi = Math.max(lo, t.num('SFXEvent_Ambient_Moving_Max_Delay_Seconds', 10));
     u.ambient.left = lo + Math.random() * (hi - lo);
-    if (world.onSound && u.seen !== false) world.onSound(t.str('SFXEvent_Ambient_Moving'), u.x, u.y, u.side, u);
+    if (world.onSound) world.onSound(t.str('SFXEvent_Ambient_Moving'), u.x, u.y, u.side, u, true);
   }
 }
 
@@ -761,6 +761,66 @@ export const canBomb = (world, side) =>
   (orbitRunReady(world, side) || !!bombTicket(world, side)) &&
   !world.bombing.some(b => b.side === side && !b.flown);
 
+export function bomberHolder(world, type, heading) {
+  const holder = new THREE.Group();
+  holder.scale.setScalar(type.num('Scale_Factor', 1));
+  holder.rotation.z = heading + Math.PI / 2;
+  world.scene.add(holder);
+  return holder;
+}
+
+// One bomber of a bombing run, flying `height` over the ground.
+export async function bomberUnit(world, type, side, holder, x, y, heading, height) {
+  const inst = await loadModel(landModelName(type, world.map), { teamColor: world.colors[side] || null });
+  holder.add(inst.root);
+  const squad = world.squadOf(type, side, { native: true, bomber: true, busy: true });
+  const unit = landUnit({
+    type,
+    squad,
+    off: { x: 0, y: 0 },
+    holder,
+    inst,
+    x,
+    y,
+    z: world.groundZ(x, y) + height,
+    heading,
+    speed: 0,
+    turn: 0,
+    path: [],
+    anims: {},
+    anim: null,
+    animKind: '',
+    side,
+    dead: false,
+    gone: false,
+    target: null,
+    maxHealth: landHealth(type, 100),
+    health: landHealth(type, 100),
+    maxShield: 0,
+    shield: 0,
+    armor: type.str('Armor_Type'),
+    aimZ: 0,
+    range: 0,
+    weapon: null,
+    turret: null,
+    kind: 'AIR',
+    hitRadius: Math.max(8, type.num('Select_Box_Scale', 40) * 0.3),
+    captures: false,
+    inaccuracy: new Map(),
+    lift: height,
+    hoverZ: 0,
+    flies: true,
+    rooted: true,
+    bomber: true,
+    body: 12,
+    need: 1,
+    mod: { speed: 1, taken: 1, delay: 1, dealt: 1, energy: 1, energyInterval: 1 }
+  });
+  squad.members.push(unit);
+  world.registerUnit(unit);
+  return unit;
+}
+
 export function bombingRun(world, side, x, y) {
   if (world.planetary?.cutOff(side)) return 'Orbit lost. Bombing runs unavailable.';
   const orbit = orbitRunReady(world, side) ? bombRunOf(world, side) : null,
@@ -806,60 +866,11 @@ export function bombingRun(world, side, x, y) {
     bombs: []
   };
   for (const off of [-70, 0, 70]) {
-    const holder = new THREE.Group();
-    holder.scale.setScalar(type.num('Scale_Factor', 1));
-    holder.rotation.z = Math.atan2(uy, ux) + Math.PI / 2;
-    world.scene.add(holder);
-    const craft = { off, holder, unit: null };
+    const holder = bomberHolder(world, type, Math.atan2(uy, ux)),
+      craft = { off, holder, unit: null };
     run.craft.push(craft);
-    loadModel(landModelName(type, world.map), { teamColor: world.colors[side] || null })
-      .then(inst => {
-        holder.add(inst.root);
-        const squad = world.squadOf(type, side, { native: true, bomber: true, busy: true });
-        const u = (craft.unit = landUnit({
-          type,
-          squad,
-          off: { x: 0, y: 0 },
-          holder,
-          inst,
-          x: x - ux * reach,
-          y: y - uy * reach,
-          z: 0,
-          heading: Math.atan2(uy, ux),
-          speed: 0,
-          turn: 0,
-          path: [],
-          anims: {},
-          anim: null,
-          animKind: '',
-          side,
-          dead: false,
-          gone: false,
-          target: null,
-          maxHealth: landHealth(type, 100),
-          health: landHealth(type, 100),
-          maxShield: 0,
-          shield: 0,
-          armor: type.str('Armor_Type'),
-          aimZ: 0,
-          range: 0,
-          weapon: null,
-          turret: null,
-          kind: 'AIR',
-          hitRadius: Math.max(8, type.num('Select_Box_Scale', 40) * 0.3),
-          captures: false,
-          inaccuracy: new Map(),
-          lift: run.height,
-          flies: true,
-          rooted: true,
-          bomber: true,
-          body: 12,
-          need: 1,
-          mod: { speed: 1, taken: 1, delay: 1, dealt: 1, energy: 1, energyInterval: 1 }
-        }));
-        squad.members.push(u);
-        world.registerUnit(u);
-      })
+    bomberUnit(world, type, side, holder, x - ux * reach, y - uy * reach, Math.atan2(uy, ux), run.height)
+      .then(unit => (craft.unit = unit))
       .catch(() => {});
   }
   world.bombing.push(run);
@@ -1232,18 +1243,7 @@ function tickBombard(world) {
       }
     } else if (bombardEnabled(world, side) && !r.told && world.time >= r.readyAt) {
       r.told = true;
-      const v = world.viewer,
-        F = v !== undefined && v >= 0 ? db.faction(world.factions[side]) : null;
-      if (F && world.onSound)
-        world.onSound(
-          F.str(
-            side === v
-              ? 'SFXEvent_Bombard_Available'
-              : world.ally(side, v)
-                ? 'SFXEvent_Bombard_Ally_Available'
-                : 'SFXEvent_Bombard_Enemy_Available'
-          )
-        );
+      world.onBombardReady?.(side);
     }
   }
 }

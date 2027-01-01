@@ -6308,6 +6308,18 @@ export class LandWorld {
       this.spawn(pick.name, u.x + Math.cos(a) * d, u.y + Math.sin(a) * d, u.heading || 0, side);
     }
   }
+  // An aircraft that went down spinning comes to its end.
+  spinEnds(unit) {
+    const choices = (unit.deathClone || unit.type).list('Death_Explosions');
+    if (choices.length) this.onFx?.(choices[Math.floor(Math.random() * choices.length)], unit.x, unit.y, unit.z);
+  }
+
+  // What was left of a unit is gone.
+  deathEnds(unit, effects) {
+    this.deathExplosion(unit, effects, true);
+    if (unit.endSfx) this.onSound?.(unit.endSfx, unit.x, unit.y);
+  }
+
   deathExplosion(unit, choices, atEnd = false) {
     if (!choices.length || !this.onFx) return;
     const type = unit.deathClone || unit.type;
@@ -6449,7 +6461,7 @@ export class LandWorld {
     )) {
       this.credits[s] = Math.max(0, Math.min(this.creditCap?.[s] ?? Infinity, this.credits[s] + n * this.mods[s].credit));
       this.collected[s] += n;
-      if (s === this.viewer && this.onBounty) this.onBounty(u, n);
+      this.onBounty?.(u, n, s);
     }
   }
 
@@ -7032,10 +7044,10 @@ export class LandWorld {
       A.vz = rise / dt;
     }
     this.setAnim(u, 'move');
-    if (u.health < u.maxHealth * 0.5 && this.onFx && u.seen !== false && (A.smoke -= dt) <= 0) {
+    if (u.health < u.maxHealth * 0.5 && this.onFx && (A.smoke -= dt) <= 0) {
       A.smoke = 0.35;
       const s = T.str('Damaged_Smoke_Asset_Name');
-      if (s) this.onFx(s, u.x, u.y, u.z);
+      if (s) this.onFx(s, u.x, u.y, u.z, u);
     }
     place();
   }
@@ -10424,10 +10436,7 @@ export class LandWorld {
             continue;
           }
         }
-        if (S && this.onFx) {
-          const ex = (u.deathClone || u.type).list('Death_Explosions');
-          if (ex.length) this.onFx(ex[Math.floor(Math.random() * ex.length)], u.x, u.y, u.z);
-        }
+        if (S) this.spinEnds(u);
         u.gone = true;
         this.scene.remove(u.holder);
         continue;
@@ -10463,8 +10472,7 @@ export class LandWorld {
             u.gone = true;
             this.scene.remove(u.holder);
             if (u.footprint && !u.structure) this.unstamp(u);
-            this.deathExplosion(u, endFx, true);
-            if (u.endSfx && this.onSound) this.onSound(u.endSfx, u.x, u.y);
+            this.deathEnds(u, endFx);
           }
         }
         if (!u.gone) this.units[alive++] = u;

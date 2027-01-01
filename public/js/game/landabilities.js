@@ -1602,7 +1602,7 @@ function leave(world, v) {
     st.waitExit = false;
     landRecharge(world, c.squad, st);
   }
-  if (v.squad && v.squad.selected && world.onReselect) world.onReselect(v.squad, c.squad);
+  if (v.squad) world.onReselect?.(v.squad, c.squad);
 }
 
 function screen(world, q, st) {

@@ -646,6 +646,14 @@ export class LandGame {
       color: p.color
     });
   }
+  // What this player hears and sees on the radar of a death.
+  reportDeath(unit) {
+    const { world } = this,
+      ours = world.ally(unit.side, this.me);
+    if (unit.structure && ours) this.audio.play(unit.type.str('SFXEvent_Unit_Lost'));
+    if (!world.fog || ours || unit.seen !== false) this.ui?.radar?.event('Default_Unit_Die', unit.x, unit.y);
+  }
+
   countDeath(unit) {
     this.reportView?.landDeath(unit);
     if (!this.world.companyLost(unit)) return;
@@ -1485,9 +1493,9 @@ export class LandGame {
       }
       this.audio.playFrom(s.from, weaponFireSound(s.from.type, s.w), s.x, s.y);
     };
-    world.onSound = (name, x, y, side, from) => {
-      if (side !== undefined && side !== this.me && this.audio.isVoice(name)) return;
-      this.audio.playFrom(from, name, x, y);
+    world.onBombardReady = side => {
+      const whose = side === this.me ? '' : world.ally(side, this.me) ? 'Ally_' : 'Enemy_';
+      world.onSound(db.faction(world.factions[side])?.str(`SFXEvent_Bombard_${whose}Available`));
     };
     world.onOverrun = side => {
       if (side === this.me) this.audio.play(db.faction(world.factions[side])?.str('SFXEvent_HUD_Tactical_Victory_Near'));
@@ -1503,24 +1511,27 @@ export class LandGame {
     world.onDeath = u => {
       if (this.invasionBook) invasionStructureDeath(world, this.invasionBook, u);
       this.countDeath(u);
-      if (u.structure && world.ally(u.side, this.me)) this.audio.play(u.type.str('SFXEvent_Unit_Lost'));
-      if (!world.fog || world.ally(u.side, this.me) || u.seen !== false) this.ui.radar?.event('Default_Unit_Die', u.x, u.y);
+      this.reportDeath(u);
     };
     world.onDeathModel = (unit, replacement) => this.trackDeathModel(unit, replacement);
-    world.onBounty = (u, n) => {
+    world.onBounty = (u, n, side) => {
+      if (side !== world.viewer) return;
       if (this.floats.length < 64) this.floats.push({ x: u.x, y: u.y, z: u.z + (u.aimZ || 6) * 2, text: '+' + n, at: performance.now() });
     };
     world.onReselect = (from, to) => {
       const ui = this.ui;
-      if (ui && ui.selection.includes(from)) ui.select([...ui.selection.filter(s => s !== from), ...(to ? [to] : [])]);
-      ui?.groups?.replace(from, to);
+      if (!ui?.selection.includes(from)) return;
+      ui.select([...ui.selection.filter(s => s !== from), ...(to ? [to] : [])]);
+      ui.groups?.replace(from, to);
     };
     const transition = (pt, tag, a, b) => {
       if ((a >= 0 && world.ally(a, this.me)) || (b >= 0 && world.ally(b, this.me)))
         this.ui.radar?.event(pt.type.str(tag).trim(), pt.x, pt.y);
     };
     world.onCaptureStart = (pt, taker) => transition(pt, 'Begin_Control_Transition_Radar_Event', pt.side, taker);
-    world.onFx = (name, x, y, z) => {
+    // shownWith: a unit whose effect it is, which the fog hides together with the unit
+    world.onFx = (name, x, y, z, shownWith) => {
+      if (shownWith?.seen === false) return;
       scorch(decals, name, x, y);
       const t = db.type(name),
         file = t ? t.str('Land_Model_Name') || t.str('Space_Model_Name') : name;
@@ -1535,7 +1546,9 @@ export class LandGame {
       } else burst(file, x, y, z);
       if (t && t.num('Particle_Lifetime_Frames', 0) > 0) this.effectModel(t, file, x, y, z);
     };
-    world.onSound = (name, x, y, side, from) => {
+    // whileSeen: only while this player sees who makes the sound
+    world.onSound = (name, x, y, side, from, whileSeen) => {
+      if (whileSeen && from?.seen === false) return;
       if (side !== undefined && side !== this.me && this.audio.isVoice(name)) return;
       this.audio.playFrom(from, name, x, y);
     };
