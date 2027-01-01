@@ -4,6 +4,7 @@
 // the host of a multiplayer battle runs the script; the other pages get the same rows over the network.
 
 import { db } from '../gamedata.js';
+import { cruiseShareOf } from './craftcruise.js';
 import { CraftNumbers, ownNumbersOf } from './craftnumbers.js';
 import { CraftOrders, keepRearm } from './craftorders.js';
 import { putCraft } from './craftplace.js';
@@ -98,9 +99,34 @@ export const RULES = {
   Missile_Reload: [1, 0, 20],
   // 0: a pilot hears no sound when the own shots hit or destroy something
   Hit_Sounds: [1, 0, 1],
+  // help with the aim of people, who can switch it off: how many degrees off the nose the place to aim at may be for the
+  // bolts to go there (0: none), up to what distance (0: as far as the gun reaches), and how many degrees off it an enemy
+  // craft nobody marked may be to count as well (0: only the marked target does)
+  Aim_Help: [2.6, 0, 15],
+  Aim_Help_Reach: [0, 0, 20000],
+  Aim_Help_Unmarked: [0, 0, 15],
   Boost_Speed: [1.75, 1, 3],
   Boost_Drain: [0.34, 0, 10],
   Boost_Refill: [0.13, 0, 10],
+  // the share of that which comes back at full throttle
+  Boost_Refill_Throttle: [1, 0, 1],
+  // how full an emptied boost has to be to work again, with the key let go (0: it starts at 15 %, the key may be held)
+  Boost_Restart: [0, 0, 1],
+  // crossing a battle faster than craft fight (craftcruise.js): the cruising speed against the top speed (1: none), the
+  // most any craft cruises at in units a second (0: any), and the seconds it takes to get there and back
+  Cruise_Speed: [1, 1, 3],
+  Cruise_Fastest: [0, 0, 100000],
+  Cruise_Build: [4, 0.1, 600],
+  Cruise_Drop: [1.6, 0.1, 60],
+  // how hard a turn ends it, without and with a boost, as a share of the hardest (1: none does)
+  Cruise_Turn: [0.6, 0, 1],
+  Cruise_Boost_Turn: [0.75, 0, 1],
+  // how far a boost begun in a cruise goes past that speed (the host lets another player's craft fly four times its top speed)
+  Cruise_Boost: [1.2, 1, 1.3],
+  // seconds to wait for the next after a hit, after a shot of its own and after a turn
+  Cruise_Wait_Hit: [5, 0, 600],
+  Cruise_Wait_Fire: [3, 0, 600],
+  Cruise_Wait_Turn: [1.5, 0, 600],
   Countermeasure_Delay: [16, 0, 600],
   Volley_Delay: [22, 2, 600],
   Leave_Area_Time: [10, 1, 600],
@@ -359,6 +385,9 @@ export const NO_CONTROL = new ControlRules();
 
 export const controlRulesOf = world => world?.controlRules || NO_CONTROL;
 
+// Whether a mode gave people another help with the aim than the usual one.
+export const changesAimHelp = values => ['Aim_Help', 'Aim_Help_Reach', 'Aim_Help_Unmarked'].some(name => values[name] !== DEFAULTS[name]);
+
 // The units people play right now, as [unit or squadron, its owner's player index]; on land the vehicle they drive.
 function played({ land, game }) {
   if (land) {
@@ -487,8 +516,8 @@ export function controlObject(scripts) {
         rules().orders.setWeapons(entity, values && typeof values === 'object' ? values : {});
     },
     Get_Weapons: unit => rules().orders.weaponsOf(leadIdOf(craftOf(scripts, unit, 'Control.Get_Weapons'))),
-    // how fast they fly for a while: { Speed, Turning, Seconds }, false for as usual; Boost: what the person who flies one
-    // gets of the boost, or loses below 0
+    // how fast they fly for a while: { Speed, Turning, Seconds, Cruise }, false for as usual; Cruise: false for none;
+    // Boost: what the person who flies one gets of the boost, or loses below 0
     Set_Pace: (units, values) => {
       const given = values && typeof values === 'object' ? values : {};
       for (const name of ['Speed', 'Turning', 'Seconds', 'Boost']) if (given[name] !== undefined) numberFor(name, given[name]);
@@ -509,8 +538,13 @@ export function controlObject(scripts) {
         contact = craft && contactOf(scripts.world, craft);
       return contact ? contactValues(contact) : undefined;
     },
-    // { Speed, Turning, Seconds }, with the seconds left, or nil when it flies as usual
+    // the same table, with the seconds left, or nil when it flies as usual
     Get_Pace: unit => rules().orders.paceOf(leadIdOf(craftOf(scripts, unit, 'Control.Get_Pace')), scripts.world.time),
+    // how far a craft, or the first of a squadron, is into a cruise, 0 to 1
+    Get_Cruise: unit => {
+      const entity = craftOf(scripts, unit, 'Control.Get_Cruise');
+      return cruiseShareOf(entity.isSquad ? entity.fighters[0] : entity, scripts.world.time);
+    },
     // puts a craft, squadron or ship somewhere else at once; facing and pitch in degrees, options: { Safe }
     Put: (craft, where, facing, pitch, speed, options) => {
       const entity = craftOf(scripts, craft, 'Control.Put'),

@@ -6,6 +6,8 @@ import { craftTurrets, holdTurrets, letTurretsGo } from './craftturrets.js';
 import { AlternateBudget } from './alternatefire.js';
 import { controlRulesOf } from './controlrules.js';
 import { CraftCommander, VOLLEY, isBomb, isHoming } from './craftcommander.js';
+import { tellCruise } from './craftcruise.js';
+import { cruisingOf } from './pilotcruise.js';
 import { craftLimits } from './craftlimits.js';
 import { mayFire, takeRearms } from './craftorders.js';
 import { shotDamage } from './sim.js';
@@ -87,7 +89,7 @@ const POSE = { lead: 0.25, follow: 10, blend: 0.5, gap: 0.5 };
 // How far from where the host holds a craft its player's page may have it, before that page is told.
 const HELD_REACH = 1;
 // How far a pose may move the craft from the last one, against its top speed (boost, a late pose and a margin go well
-// past it), and how far outside the battle area it may go: further is cut short
+// past it, and so does a cruise), and how far outside the battle area it may go: further is cut short
 const POSE_REACH = { least: 60, speed: 4, slack: 0.5, base: 80, edge: 2000 };
 
 // The host's stand-in for a craft another player flies: it puts the craft where that player's page says it is and
@@ -148,10 +150,12 @@ export class RemotePilot extends CraftCommander {
   tone() {}
 
   // A pose from the player's page, stamped with that page's clock (ms): a late or reordered one is dropped, and the
-  // velocity between poses is kept to carry the craft on until the next one.
-  hear(p, at, turrets) {
+  // velocity between poses is kept to carry the craft on until the next one. cruise: how far it is into one, 0 to 1
+  hear(p, at, turrets, cruise) {
     const now = this.clock;
     if (Number.isFinite(at) && this.pose && at <= this.poseAt) return;
+    if (cruise > 0) tellCruise(this.me, cruise, this.world.time);
+    else if (this.me.cruiseShare) tellCruise(this.me, 0, this.world.time);
     if (turrets) holdTurrets(this.me, turrets);
     const requested = p,
       { isHeld, me } = this;
@@ -271,7 +275,7 @@ export class RemotePilot extends CraftCommander {
     o.x = lead.x + c * ahead - s * aside;
     o.y = lead.y + s * ahead + c * aside;
     o.z = (lead.z || 0) + up;
-    o.v = Math.max(low, Math.min(top, lead.speed * 1.05));
+    o.v = Math.max(low, Math.min(Math.max(top, cruisingOf(u)), lead.speed * 1.05));
     o.k = leaving?.turn ?? 1;
     const T = this.target;
     o.fire = T && !T.dead && !leaving?.isKept ? T : null;

@@ -78,6 +78,7 @@
           <li><a href="#battles-over-land">Battles over land</a></li>
           <li><a href="#pilot-abilities">Abilities for pilots</a></li>
           <li><a href="#computer-pilots">Computer pilots</a></li>
+          <li><a href="#cruising">Crossing a large battle</a></li>
           <li><a href="#moving-scenes">Moving scenes</a></li>
           <li><a href="#kept-runs">Runs to fly against</a></li>
           <li><a href="#examples">Downloads</a></li>
@@ -791,6 +792,55 @@
           <p>
             For fights that end sooner, look at the rules <code>Least_Hull_Hit</code>, <code>Crash_Speed</code> and
             <code>Crash_Fatal</code>.
+          </p>
+        </section>
+
+        <section id="craft-handling">
+          <h2>Light and heavy craft</h2>
+          <p>
+            How a craft feels in the hand is more than its top speed. With <code>Pickup</code> you say in seconds how long it takes from its
+            slowest to its full speed, so that a light craft leaps and a bomber has to be flown with some foresight:
+          </p>
+          <div data-snippet="craft-handling"></div>
+          <p>
+            The seconds are the same whatever speed a craft has. Somebody at the controls and a computer pilot both go by them.
+            <code>Boost_Size</code> is how much boost a craft holds. The rules that begin with <code>Boost_</code> say how fast it goes and
+            comes back. A drift uses the same store, so a craft that holds more can drift longer as well.
+          </p>
+        </section>
+
+        <section id="aim-help">
+          <h2>Help with the aim</h2>
+          <p>
+            A bolt goes where the marked target will be when the nose of the craft points nearly there. Your script says how near, up to
+            what distance, and whether an enemy craft counts that the pilot has not marked:
+          </p>
+          <div data-snippet="aim-help"></div>
+          <p>
+            With any of these three rules changed, a marked target that cloaks gets no help any more; without them it keeps it. A rule set
+            to its usual value counts as unchanged. Craft that are cloaked or hidden by the weather never count unmarked. A player who
+            switched the help off has none in any mode. In a mode for good shots, set <code>Aim_Help</code> to 0.
+          </p>
+        </section>
+
+        <section id="cruising">
+          <h2>Crossing a large battle</h2>
+          <p>
+            On a large map, craft can cruise: a pilot who holds full throttle and flies fairly straight slowly gains speed beyond the top
+            speed. A shot, a hit or a hard turn ends it, so fights stay as fast as they were. Computer pilots cruise as well, on their way
+            to a place or an enemy more than 2,600 units off, and the wing of a pilot goes along. It is off until your script says how fast:
+          </p>
+          <div data-snippet="cruising"></div>
+          <p>
+            The other numbers are under <a href="#rules">Rules of direct control</a>, each with a name that begins with
+            <code>Cruise_</code>. The game writes nothing on the screen about it. A HUD of yours finds <code>Cruise</code> and
+            <code>Cruise_Speed</code> in <code>Flight.Get_State()</code>, and a battle script asks <code>Control.Get_Cruise</code>. A craft
+            with a long <code>Pickup</code> follows the seconds of <code>Cruise_Build</code> a little later.
+          </p>
+          <p>
+            A craft that a pilot flies down from a battle in space to the one on the ground does not cruise there. Its pickup, the help with
+            the aim and the size of its boost are the usual ones there, and the boost comes back at the same rate at any throttle and starts
+            again when 15 % are there.
           </p>
         </section>
 

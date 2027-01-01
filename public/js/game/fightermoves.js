@@ -2,6 +2,7 @@
 // them all (on the job threads when the battle has them) and writes the results back. The packing and the
 // kernel are the same with and without job threads, so a battle plays out the same either way.
 import { craftLimits } from './craftlimits.js';
+import { pickupOf } from './craftpickup.js';
 import { F, O, MoveScene, moveFighter, flyRow } from './fighterflight.js';
 import { MOVE_CAP, MOVE_HEAD, readMoveHead, sharedMoveScene } from './scanjobs.js';
 
@@ -199,6 +200,7 @@ export class FighterMoves {
       fi[row + F.LIFT] = fly.lift * (w.liftScale || 1);
       fi[row + F.ROLL_RATE] = fly.roll * (w.rollScale || 1);
       fi[row + F.THRUST] = fly.thrust;
+      fi[row + F.PICKUP] = pickupOf(u, r.want);
       fi[row + F.BANK] = fly.bank;
       fi[row + F.GOAL_X] = r.goalX;
       fi[row + F.GOAL_Y] = r.goalY;

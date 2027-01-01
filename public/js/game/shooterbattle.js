@@ -318,6 +318,7 @@ export class ShooterBattle extends CraftCommander {
       const me = this.me;
       if (r) this.records.fired(shooter, proj, rest.at(-1));
       if (r && this.combatPilots && shooter?.isFighter && shooter !== me && !shooter.pilot) this.combatPilots.fired(shooter, proj, target);
+      if (r && shooter?.isFighter) shooter.fstate?.cruise?.fired(this.control, w.time);
       if (r && me && target === me && shooter && shooter.isFighter && shooter !== me && shooter.player.team !== me.player.team)
         return this.enemyShot(shooter, me);
       return r;

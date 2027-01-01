@@ -96,8 +96,8 @@ export class SquadronPilots extends PilotHost {
     this.tell(seat, { k: 'ss-took', id, ok, unit: ok ? this.remote.get(seat).me.id : 0 });
   }
 
-  place(pilot, { id, p, t, a }) {
-    if (pilot.me.id === id && Array.isArray(p) && p.length >= LEAST_POSE && p.every(Number.isFinite)) pilot.hear(p, +t, a);
+  place(pilot, { id, p, t, a, c }) {
+    if (pilot.me.id === id && Array.isArray(p) && p.length >= LEAST_POSE && p.every(Number.isFinite)) pilot.hear(p, +t, a, +c);
   }
 
   // To the page of a pilot. Every page of a multiplayer battle gets it, the others leave it.

@@ -24,6 +24,7 @@ import { topUpSpaceCredits, battlePopulationLifted, liftSpacePopulationCaps } fr
 import { TacticalMarker } from './tacticalobjects.js';
 import { FighterMoves } from './fightermoves.js';
 import { GroundFlight } from './groundflight.js';
+import { cruisePilot, cruisingOf } from './pilotcruise.js';
 import { FighterDecisions } from './fighterdecisions.js';
 import { startFlight, playFlight, predictFlight, noteCourse, leftCourseAt } from './spaceflight.js';
 import { wrapAngle as wrapAngleShared } from './fighterflight.js';
@@ -8470,6 +8471,7 @@ export class World {
       want = top,
       k = 1,
       form = lead !== u,
+      guide = null, // the craft it follows
       fireAt = null;
     if (tgt && s.approach) {
       form = false;
@@ -8586,6 +8588,7 @@ export class World {
         sh = Math.sin(lead.heading),
         ox = u.slot.x - lead.slot.x,
         oy = u.slot.y - lead.slot.y;
+      guide = lead;
       const v = s.travel ?? top,
         vm = this.matchSpeed(u, s, lead, v, v * 0.5, v * 1.5, F);
       want = vm;
@@ -8631,6 +8634,7 @@ export class World {
       gz = P.z;
       want = P.v;
       k = P.k;
+      guide = lead;
       fireAt = P.fire;
     } else if (s && s.wingLead && this.flightWing && !tgt) {
       const P = this.flightWing(u, s, top, low);
@@ -8640,6 +8644,7 @@ export class World {
         gz = P.z;
         want = P.v;
         k = P.k;
+        guide = s.wingLead.fighters[0];
         if (P.fire) fireAt = P.fire;
       }
     }
@@ -8655,7 +8660,8 @@ export class World {
       const o = s && s.order;
       wantIfHit = o && o.kind === 'guard' && o.target ? Math.min(low, top * 0.5) : low;
     }
-    let lowRoom = 0, // how near the ground its pilot wants to fly, in a battle over land
+    let isSteered = false,
+      lowRoom = 0, // how near the ground its pilot wants to fly, in a battle over land
       isOnWay = false; // and whether it follows a way of that land
     // Battlefront mode hooks: a detour around a hangar wins over the evade jink; the obstacle probe in the move
     // step still overrides both.
@@ -8673,9 +8679,29 @@ export class World {
         want = E.v;
         if (E.k) k = E.k;
         if (E.fire) fireAt = E.fire;
+        isSteered = true;
         lowRoom = E.low || 0;
         isOnWay = !!E.isOnWay;
       }
+    }
+    if (this.controlRules?.values.Cruise_Speed > 1 || st.cruise) {
+      want = cruisePilot(
+        this,
+        u,
+        {
+          x: gx,
+          y: gy,
+          leader: isSteered ? null : guide,
+          isOwnWay: isSteered,
+          canCruise: !around,
+          isLow: lowRoom > 0 || isOnWay,
+          speed: want,
+          top
+        },
+        dt
+      );
+      // (those behind it fly by this)
+      if (s && lead === u && cruisingOf(u)) s.travel = want;
     }
     st.fireAt = fireAt;
     let loops = !(mode === 'idle' && !tgt),

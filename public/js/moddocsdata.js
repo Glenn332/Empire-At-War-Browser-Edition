@@ -1421,6 +1421,8 @@ export const OBJECTS = [
         ['Time', 'A clock in seconds, for things that move.'],
         ['Name', 'The name of the craft.'],
         ['Speed, Top_Speed, Throttle, Boost, Is_Boosting', 'Its speed, its speed at full throttle, and from 0 to 1 the throttle and what is left of the boost.'],
+        ['Can_Boost', 'Whether enough of the boost is left to begin one.'],
+        ['Cruise, Cruise_Speed', 'How far it is into a cruise, from 0 to 1, and the fastest it can cruise, 0 when it cannot.'],
         ['Is_Drifting, Is_Inside, Is_Ionized', 'Whether it slides with its engines cut, whether the pilot looks from the cockpit, and whether ion shots hold it.'],
         ['Camera', 'The `Name` of the view of `<Pilot_Views>` the pilot looks from, or nil in the usual ones.'],
         ['Countermeasures, Protected', 'Seconds until countermeasures are ready again, and until the protection of a craft that just arrived ends. 0 when there is nothing to wait for. `Countermeasures` is nil when the rule turns them off.'],
@@ -2033,9 +2035,13 @@ export const OBJECTS = [
       ['Get_Weapons(unit)', 'The same table as it is now, with `true` or `false` for each. A held craft may use nothing.'],
       [
         'Set_Pace(units, values)',
-        'How fast a craft, squadron or ship, or each in a list of them, flies for a while, whoever flies it: `Speed` and `Turning` as shares of its own, from 0.05 to 4, and `Seconds`, without which it lasts until you call it with `false`. A second call replaces the first. `Boost` gives the person who flies it that share of their boost back, 1 for all of it, or takes it away below 0. For a nebula that slows ships, for example, or an engine that was hit.'
+        'How fast a craft, squadron or ship, or each in a list of them, flies for a while, whoever flies it: `Speed` and `Turning` as shares of its own, from 0.05 to 4, and `Seconds`, without which it lasts until you call it with `false`. `Cruise = false` keeps it from cruising meanwhile. A second call replaces the first. `Boost` gives the person who flies it that share of their boost back, 1 for all of it, or takes it away below 0. For a nebula that slows ships, for example, or an engine that was hit.'
       ],
       ['Get_Pace(unit)', 'The `Speed` and `Turning` it was given, and the `Seconds` that are left of them, or nil when it flies as usual.'],
+      [
+        'Get_Cruise(unit)',
+        'How far a craft is into a cruise, from 0 at its top speed to 1 at its cruising speed. Of a squadron its leader counts.'
+      ],
       [
         'Set_Water_Contact(units, values)',
         'What water does to a craft or squadron over land, or to each in a list of them, whoever flies it: a name such as `"Float"`, or a table with the values of a `<Water_Contact>`, such as `{ Does = "Float", Deadly = 0.5 }`. It counts until you call it with `false`, which gives back what the map says. `"Crash"` is as on the ground.'
@@ -2070,6 +2076,12 @@ export const OBJECTS = [
       rows: [
         ['Hull, Shield, Shield_Refill', 'Its strength, and the shield points that come back each second.'],
         ['Speed, Turning', 'Its speed at full throttle, and the degrees it turns each second.'],
+        [
+          'Pickup',
+          'The seconds from its slowest to its full speed, from 0.2 to 60. In a boost it needs little more than half of them, and to slow down half as many again. A computer pilot gains speed by it and brakes as before. Without it a craft goes by what its game gives it.'
+        ],
+        ['Boost_Size', 'How much boost it holds, 1 for the usual, from 0.05 to 20. Twice as much lasts twice as long and takes twice as long to come back. It counts for people, as the boosts of computer pilots use none.'],
+        ['Cruise', 'How many times that speed it cruises at, up to 3, in place of the rule `Cruise_Speed`. 1: it does not cruise. Counts only while that rule is above 1.'],
         ['Gun_Damage, Gun_Delay, Gun_Range', 'What one bolt does to another craft, whatever its armor, the seconds between two shots, and how far they go. Against ships the armor of the game counts.'],
         ['Linked', 'How many bolts leave together, up to 4.'],
         ['Missiles', 'How many it carries. 0 takes its launchers away. A craft without one gets one, which fires `Missile_Shot`.'],
@@ -2509,9 +2521,30 @@ export const RULE_GROUPS = [
       Shield_Pause: 'Seconds without a hit until the shields of a fighter or bomber fill again.',
       Assist_Points: 'The points of an assist. At 0 it is half of the points of the kill.',
       Hit_Sounds: '0: pilots hear nothing when their shots hit or destroy something.',
+      Aim_Help:
+        'How many degrees off the nose of the craft the place to aim at may be for the bolts of a pilot to go there by themselves. It is where the marked target will be when they arrive. 0: never. With a controller it is 1.7 times as much. Each player can switch this help off.',
+      Aim_Help_Reach: 'Up to what distance it helps, in units. 0: as far as the gun reaches.',
+      Aim_Help_Unmarked:
+        'How many degrees off the nose an enemy craft may be that nobody marked, for the help to count for it as well: for the one nearest the middle, when the marked target is not near the nose. The place to aim at still has to be within `Aim_Help`. 0: only the marked target counts.',
       Boost_Speed: 'Speed while boosting, times the normal speed.',
       Boost_Drain: 'The share of the boost used each second.',
       Boost_Refill: 'The share that comes back each second.',
+      Boost_Refill_Throttle: 'The part of it that comes back at full throttle. 1: all of it. Below 1 it pays to fly slower for a while.',
+      Boost_Restart:
+        'How full an emptied boost has to be before it works again, from 0 to 1. The pilot has to let go of the key, and a boost that was not emptied starts at any time. 0: a boost starts when 15 % are there, also with the key held.',
+      Cruise_Speed:
+        'How many times its top speed a craft reaches when it flies fairly straight at full throttle for a while, to cross a large battle. 1: craft do not cruise. A type can have its own with `Cruise` in `Control.Set_Craft`. Firing, a hit, a hard turn, ion fire and less throttle end it.',
+      Cruise_Fastest: 'The most any craft cruises at, in units a second. 0: no limit.',
+      Cruise_Build: 'Seconds from the top speed to the cruising speed, also after a boost that was faster than the top speed.',
+      Cruise_Drop:
+        'Seconds back to the top speed when a cruise ends. A pilot who takes the throttle back brakes sooner, and so does a computer pilot low over land.',
+      Cruise_Turn: 'How hard a turn ends a cruise, as a share of the hardest turn the craft can fly. 1: no turn does.',
+      Cruise_Boost_Turn: 'The same in a boost that was begun in the cruise.',
+      Cruise_Boost:
+        'How many times the cruising speed a boost reaches that is begun in a cruise. It may go past `Cruise_Fastest`. Any other boost goes by `Boost_Speed`, which at 1 only brings a craft to its top speed sooner.',
+      Cruise_Wait_Hit: 'Seconds after a hit before a craft can cruise again.',
+      Cruise_Wait_Fire: 'The same after it fired.',
+      Cruise_Wait_Turn: 'The same after a turn that ended a cruise.',
       Countermeasure_Delay: 'Seconds between two countermeasures.',
       Volley_Delay: 'Seconds between two full volleys of a warship.',
       Leave_Area_Time: 'Seconds to turn back at the edge of the battle.',
@@ -3287,6 +3320,41 @@ function On_Update()
 			Battle.Message("The crew is on board")
 		end
 	end
+end`
+  },
+  cruising: {
+    title: 'Data/Scripts/Modes/My_Mode.lua',
+    code: `function On_Battle_Start()
+	Control.Set_Rule("Cruise_Speed", 2)
+	Control.Set_Rule("Cruise_Fastest", 600)
+	if Ground.Is_On() then
+		-- over land ways are shorter and bend more, so it builds up sooner and holds through harder turns
+		Control.Set_Rule("Cruise_Build", 1)
+		Control.Set_Rule("Cruise_Turn", 0.85)
+	end
+	Control.Set_Craft("Y-Wing_Squadron", { Cruise = 1.5 })
+	Control.Set_Craft("TIE_Bomber_Squadron", { Cruise = 1 })
+end`
+  },
+  'craft-handling': {
+    title: 'Data/Scripts/Modes/My_Mode.lua',
+    code: `function On_Battle_Start()
+	-- a light craft is at full speed soon, a heavy one takes its time
+	Control.Set_Craft("TIE_Interceptor_Squadron", { Speed = 235, Pickup = 1.9, Boost_Size = 0.9 })
+	Control.Set_Craft("Rebel_X-Wing_Squadron", { Speed = 180, Pickup = 2.6 })
+	Control.Set_Craft("TIE_Bomber_Squadron", { Speed = 159, Pickup = 3.8, Boost_Size = 0.75 })
+	-- and who never lets up waits three times as long for the next boost
+	Control.Set_Rule("Boost_Refill_Throttle", 0.33)
+	Control.Set_Rule("Boost_Restart", 0.25)
+end`
+  },
+  'aim-help': {
+    title: 'Data/Scripts/Modes/My_Mode.lua',
+    code: `function On_Battle_Start()
+	-- in a crowded battle pilots fire at whoever crosses their sights
+	Control.Set_Rule("Aim_Help", 4.3)
+	Control.Set_Rule("Aim_Help_Unmarked", 5)
+	Control.Set_Rule("Aim_Help_Reach", 2200)
 end`
   },
   'kept-runs': {

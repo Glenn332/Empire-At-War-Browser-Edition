@@ -11,6 +11,7 @@ import { GroundFlight } from '../public/js/game/groundflight.js';
 import { loadWays, readWays } from '../public/js/game/groundways.js';
 import { PILOT_VALUES, readPilotLevels } from '../public/js/game/pilotlevels.js';
 import { PilotWays } from '../public/js/game/pilotways.js';
+import { World } from '../public/js/game/sim.js';
 import { SNIPPETS } from '../public/js/moddocsdata.js';
 
 const STEP = 1 / 30,
@@ -164,8 +165,8 @@ const levels = readPilotLevels(`<Computer_Pilots>
   ${levelAtEnd(2)}
 </Computer_Pilots>`);
 let number = 0;
-function battle(ground, level = 'Keen') {
-  const world = {
+function battle(ground, level = 'Keen', world = {}) {
+  Object.assign(world, {
     time: 1,
     units: [],
     projectiles: [],
@@ -179,7 +180,7 @@ function battle(ground, level = 'Keen') {
     max: { x: 9000, y: 9000 },
     fighterSpin: 0,
     flight: () => ({ follow: 90, lift: CRAFT.lift, roll: 3, thrust: 300, bank: 1 })
-  };
+  });
   for (const { id } of SIDES) world.controlRules.setPilots(id, level);
   const shooter = { world, me: null, lastBy: new WeakMap(), crews: new Crews(), flightLimits: { z: 3000 } };
   return {
@@ -303,6 +304,55 @@ for (const [level, least] of [
   console.log(`${level}: ${hidden} of 12 hide in it, hits ${hits}`);
   assert(level === 'Keen' ? hidden >= least : hidden <= least);
   assert(hits < 2);
+}
+
+// ---- out of a cruise (pilotcruise.js) into one that is near: no faster than any other pilot ----
+{
+  const top = CRAFT.speed;
+  for (const level of ['Keen', 'Seeing'])
+    for (const far of [1100, 800, 600, 450])
+      for (const Cruise_Speed of [1, 2]) {
+        const ground = canyonWith(CANYON),
+          scene = battle(ground, level, Object.create(World.prototype)),
+          { world, pilots, moves } = scene,
+          goal = { kind: 'move', x: 8900, y: 0 };
+        Object.assign(world, { fighterMoves: moves, evade: (unit, speed) => pilots.steer(unit, speed) });
+        world.controlRules.set('Cruise_Speed', Cruise_Speed);
+        const unit = craft(scene, 0, -7800, 0, 110, 0, {
+          slot: { x: 0, y: 0, z: 0 },
+          minSpeed: 60,
+          statuses: [],
+          abilities: [],
+          bonus: { speed: 1 },
+          mods: { speed: 1, turn: 1 },
+          type: { name: 'Dart', num: (name, standard) => standard, bool: () => false }
+        });
+        Object.assign(unit.squad, { mode: 'move', order: goal, goal, speed: top, tolerance: 0, err: 0, flightHeight: 110 });
+        let [fastest, inside] = [0, 0];
+        for (let count = 0; count < 60 * 30; count++) {
+          world.time += STEP;
+          const left = -2300 - unit.x;
+          // (somebody behind it, all at once)
+          if (left < far && world.units.length < 2) craft(scene, 1, unit.x - 600, 0, 120, 0, { maxSpeed: top, flown: true });
+          const before = { ...unit };
+          world.updateFighter(unit, STEP);
+          moves.run(STEP);
+          const chaser = world.units[1];
+          if (chaser)
+            Object.assign(chaser, {
+              x: unit.x - 400 * Math.cos(unit.heading),
+              y: unit.y - 400 * Math.sin(unit.heading),
+              z: unit.z,
+              heading: unit.heading
+            });
+          fastest = Math.max(fastest, unit.speed);
+          if (unit.fstate.mind?.ride?.isInside) inside = Math.max(inside, unit.speed);
+          if (ground.hit(before.x, before.y, before.z, unit.x, unit.y, unit.z) >= 0) scene.hits++;
+        }
+        assert(Math.abs(fastest - top * Cruise_Speed) < 1, 'it cruised on its way');
+        assert(inside > 0 && inside <= top * 1.01, `${level}, ${far} off: ${inside} inside`);
+        assert.equal(scene.hits, 0);
+      }
 }
 
 // ---- something in the way as it flies into one or out of one: a pilot with Foresight goes round it, others fly at it ----

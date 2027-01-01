@@ -34,6 +34,10 @@ import { releaseFrom } from './releaseshot.js';
 import { modesWith } from './gamemodes.js';
 import { battlefrontResolveAllowed, refusalText } from './battlefrontresolve.js';
 import { GunHeat } from './gunheat.js';
+import { changesAimHelp } from './controlrules.js';
+import { Cruise, cruiseShareOf, cruiseSpeedOf, tellCruise } from './craftcruise.js';
+import { cruisingOf } from './pilotcruise.js';
+import { enginesOf } from './craftpickup.js';
 import { craftLimits, isNearLimits } from './craftlimits.js';
 import { fly, takeRearms, WEAPONS } from './craftorders.js';
 import { recordRow } from './pilotrecords.js';
@@ -63,7 +67,10 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const RAPID = 5;
 const ENERGY = { secs: 6, fill: 0.3, wait: 1.25 };
 const BOOST = { turn: 0.72 };
+const BEST_TURN = 1.12; // how much better than its data a craft turns at the best throttle
+const CRUISE_FELT = 0.6; // how much of a boost a cruise is to see and hear
 const LOCK = { cone: 0.42, time: 0.85, keep: 1.6, reach: 1.4 };
+const FULL = 0.95; // the throttle from which it counts as full
 const DRIFT = { turn: 1.65, grip: 0.3, drain: 0.55, min: 0.2 };
 const VERT = { rate: 14 * DEG, roll: 1.25, ease: 2.2, range: 1000 };
 // Captained ships carry their size: turning, pitching and rolling build up and settle over `spin` seconds
@@ -72,7 +79,7 @@ const VERT = { rate: 14 * DEG, roll: 1.25, ease: 2.2, range: 1000 };
 // eases into the new speed over `close` seconds; boost kicks in harder.
 const FTHRUST = { accel: 0.35, most: 0.7, ramp: 0.35, close: 0.3, brake: 1.6, boost: 2.2, boostRamp: 0.15 };
 const WEIGHT = { settle: 4.74, ramp: 0.8, brake: 1.6, close: 0.45, floor: 0.2 };
-const ASSIST = 2.6 * DEG;
+const ASSIST = 2.6 * DEG; // as the rule Aim_Help has it, for craft that fly without rules
 const STICKY = { cone: 7 * DEG, pad: 1.4, rate: 30 * DEG, floor: 0.35, reach: 1.6 };
 const SIX = { reach: 750, cone: 0.92 };
 const FLYBY = { reach: 160, speed: 110, again: 3, gap: 0.35 };
@@ -547,7 +554,9 @@ export class SpaceShooter extends ShooterBattle {
     this.stick = { x: 0, y: 0 };
     this.throttle = 0.6;
     this.boost = 1;
+    this.isBoostSpent = false; // emptied, and not full enough yet to work again
     this.boosting = false;
+    this.cruise = new Cruise();
     this.energy = 1;
     this.energyWait = 0;
     this.pow = [2, 2, 2];
@@ -1325,7 +1334,7 @@ export class SpaceShooter extends ShooterBattle {
         return;
       }
       if (code === 'ShiftLeft' || code === 'ShiftRight') {
-        if (this.boost > 0.15) this.sound('Unit_Turbo_Boost');
+        if (this.canBoost) this.sound('Unit_Turbo_Boost');
       }
       return;
     }
@@ -1871,7 +1880,7 @@ export class SpaceShooter extends ShooterBattle {
     const top = Math.max(1, u.maxSpeed || 1),
       fighter = this.kind === 'fighter',
       thr = clamp((fighter ? u.speed || 0 : Math.abs(this.sv)) / top, 0, 1),
-      boost = fighter && this.boosting ? 1 : 0,
+      boost = fighter ? this.surge : 0,
       gain = A.ducked(E.base * A.sfxVolume) * (fighter ? 0.22 + 0.4 * thr + 0.22 * boost : 0.18 + 0.32 * thr),
       rate = fighter ? 0.78 + 0.34 * thr + 0.2 * boost : 0.85 + 0.2 * thr,
       t = ctx.currentTime;
@@ -2285,6 +2294,8 @@ export class SpaceShooter extends ShooterBattle {
     this.tv = 0;
     this.step = this.sv > 1 ? 4 : 1;
     this.boost = 1;
+    this.isBoostSpent = false;
+    this.cruise = new Cruise();
     this.energy = 1;
     this.cm = 0;
     this.target = null;
@@ -3312,6 +3323,22 @@ export class SpaceShooter extends ShooterBattle {
     this.boost = clamp(this.boost + share, 0, 1);
   }
 
+  // Whether there is enough left to begin a boost. Where a mode says how full an emptied one has to be, any other will do.
+  get canBoost() {
+    return this.control.Boost_Restart > 0 ? this.boost > 0.02 && !this.isBoostSpent : this.boost > 0.15;
+  }
+
+  // One step of what is left of the boost, in which `used` a second goes or, without that, some comes back. A craft that
+  // holds more has it for longer, and needs as much longer to fill.
+  stepBoost(u, dt, used) {
+    const { Boost_Refill, Boost_Refill_Throttle, Boost_Restart } = this.control,
+      refill = Boost_Refill * (0.5 + 0.5 * this.kE) * (this.throttle > FULL ? Boost_Refill_Throttle : 1),
+      holds = u.numbers?.Boost_Size || 1;
+    this.boost = used >= 0 ? Math.max(0, this.boost - (used / holds) * dt) : Math.min(1, this.boost + (refill / holds) * dt);
+    if (this.boost <= 0.02) this.isBoostSpent = Boost_Restart > 0;
+    else if (!this.ctl.boost && this.boost >= Boost_Restart) this.isBoostSpent = false;
+  }
+
   // The pace the mode's script gave the craft (Control.Set_Pace), on a page that only draws the battle: where it runs the
   // craft has it already.
   keepPace(u) {
@@ -3853,7 +3880,7 @@ export class SpaceShooter extends ShooterBattle {
     if (fighter) {
       P.rt = P.held[BTN.RT];
       if (down(BTN.LT)) this.mouse.rDown = true;
-      if (down(BTN.A) && this.boost > 0.15) this.sound('Unit_Turbo_Boost');
+      if (down(BTN.A) && this.canBoost) this.sound('Unit_Turbo_Boost');
       const choosing = view && this.control.Weapon_Choice;
       if (down(BTN.X)) {
         if (choosing) {
@@ -4156,9 +4183,9 @@ export class SpaceShooter extends ShooterBattle {
     }
     if (this.drifting && (!c.drift || this.boost <= 0.01)) {
       this.drifting = false;
-      if (c.boost && this.boost > 0.05) this.boosting = true;
+      if (c.boost && this.boost > 0.05 && !this.isBoostSpent) this.boosting = true;
     }
-    const sweet = 1.12 - 0.5 * Math.abs(this.throttle - 0.45);
+    const sweet = BEST_TURN - 0.5 * Math.abs(this.throttle - 0.45);
     const m = sweet * (this.drifting ? DRIFT.turn : this.boosting ? BOOST.turn : 1) * (u.ionUntil > w.time ? 0.35 : 1);
     const turn = this.director.pilotTurn(u) * u.mods.turn,
       yawR = turn * m,
@@ -4170,7 +4197,8 @@ export class SpaceShooter extends ShooterBattle {
     this.av.p += (c.pitch * pitchR - this.av.p) * ka;
     this.av.y += (c.yaw * yawR - this.av.y) * ka;
     this.av.r += (c.roll * rollR - this.av.r) * kr;
-    this.feel.turning = Math.min(1, Math.hypot(this.av.p / pitchR, this.av.y / yawR));
+    const turning = Math.hypot(this.av.p / pitchR, this.av.y / yawR);
+    this.feel.turning = Math.min(1, turning);
     _v.set(this.av.r * dt, -this.av.p * dt, -this.av.y * dt);
     const ang = _v.length();
     if (ang > 1e-7) {
@@ -4194,30 +4222,55 @@ export class SpaceShooter extends ShooterBattle {
           : u.minSpeed > 0
             ? Math.min(u.minSpeed * u.mods.speed, top * 0.6)
             : top * 0.12;
-    if (c.boost && this.boost > 0.02 && !this.boosting && this.boost > 0.15) this.boosting = true;
+    if (c.boost && this.canBoost) this.boosting = true;
     if (!c.boost || this.boost <= 0.02) this.boosting = false;
     let want = lo + (top - lo) * this.throttle;
     if (this.drifting) {
       this.boosting = false;
       want = u.speed;
-      this.boost = Math.max(0, this.boost - DRIFT.drain * dt);
+      this.stepBoost(u, dt, DRIFT.drain);
     } else if (this.boosting) {
       want = top * this.control.Boost_Speed;
-      this.boost = Math.max(0, this.boost - this.control.Boost_Drain * dt);
-    } else this.boost = Math.min(1, this.boost + this.control.Boost_Refill * dt * (0.5 + 0.5 * this.kE));
+      this.stepBoost(u, dt, this.control.Boost_Drain);
+    } else this.stepBoost(u, dt);
+    const cruising = this.cruise.step(this.controlRules, u, {
+      top,
+      time: w.time,
+      seconds: dt,
+      isReady: !this.drifting && !this.noBoost && (this.boosting || this.throttle > FULL),
+      isBoosting: this.boosting,
+      load: Math.min(1, (turning * m) / BEST_TURN),
+      id: battleIdOf(this.game, u)
+    });
+    want = Math.max(want, cruising);
     if (this.orbitLink && !this.drifting) want *= this.orbitLink.craft.descentSpeedFactor;
     const acc = clamp(F.thrust || u.accel || 0, top * FTHRUST.accel, top * FTHRUST.most),
-      up = acc * (this.boosting ? FTHRUST.boost : 1),
+      engines = enginesOf(u, { range: top - lo, wanted: want, isBoosting: this.boosting }) || {
+        up: acc * (this.boosting ? FTHRUST.boost : 1),
+        down: acc * FTHRUST.brake,
+        close: FTHRUST.close,
+        ramp: this.boosting ? FTHRUST.boostRamp : FTHRUST.ramp
+      },
+      up = Math.max(engines.up, this.cruise.gain),
       gap = want - u.speed,
-      push = clamp(gap / FTHRUST.close, -acc * FTHRUST.brake, up),
-      jerk = up / (this.boosting ? FTHRUST.boostRamp : FTHRUST.ramp);
+      push = clamp(gap / engines.close, -engines.down, up),
+      jerk = up / engines.ramp;
     this.sa += clamp(push - this.sa, -jerk * dt, jerk * dt);
-    const sp = u.speed + this.sa * dt;
+    const before = u.speed,
+      sp = before + this.sa * dt;
     if ((want - sp) * gap <= 0) {
       u.speed = want;
       this.sa = 0;
     } else u.speed = sp;
+    const shed = this.cruise.shed(before, this.drifting ? top : Math.max(want, top), dt);
+    // (with less throttle its own brakes do more)
+    if (shed !== null && want < top * FULL) u.speed = Math.min(u.speed, shed);
+    else if (shed !== null) {
+      u.speed = shed;
+      this.sa = 0;
+    }
     if (u.speed < 0) u.speed = 0;
+    if (cruising || this.cruising || shed !== null) tellCruise(u, this.cruise.shareOf(u), w.time);
     this.vel.lerp(_v.copy(_f).multiplyScalar(u.speed), Math.min(1, dt * (this.drifting ? DRIFT.grip : 5)));
     let nx = u.x + this.vel.x * dt,
       ny = u.y + this.vel.y * dt,
@@ -4273,6 +4326,22 @@ export class SpaceShooter extends ShooterBattle {
     this.lockStep(u, dt);
     this.refit();
     this.fighterGuns(u, dt);
+  }
+
+  // How far the craft is into a cruise, 0 to 1 (craftcruise.js), and the fastest it can cruise, 0 when it cannot.
+  get cruising() {
+    return this.kind === 'fighter' ? cruiseShareOf(this.me, this.world.time) : 0;
+  }
+
+  get cruiseSpeed() {
+    const { me, kind, world } = this;
+    if (kind !== 'fighter') return 0;
+    return cruiseSpeedOf(this.controlRules, me, me.maxSpeed * me.bonus.speed * me.mods.speed, world.time, battleIdOf(this.game, me));
+  }
+
+  // How much the engines give past full throttle, for the eye and the ear: 1 in a boost.
+  get surge() {
+    return this.boosting ? 1 : this.cruising * CRUISE_FELT;
   }
 
   // Whether the mode's script holds the craft where it is (Control.Hold).
@@ -4458,6 +4527,45 @@ export class SpaceShooter extends ShooterBattle {
     else if (g.sfx) audio.playPilotShot(g.sfx, muzzle);
   }
 
+  // The place a bolt is helped to, or null: where the marked target will be, or without one near the nose, if the mode
+  // wants it, the enemy craft nearest the middle of the sight. The player can switch it off, and a controller gets more.
+  // Where a mode changes this help, a marked target that is cloaked gets none.
+  helpedAim(u, g, from) {
+    const { Aim_Help, Aim_Help_Reach, Aim_Help_Unmarked } = this.control,
+      T = this.target,
+      isMarked = T && !T.dead && T.player.team !== u.player.team && !(T.cloaked && !T.revealed && changesAimHelp(this.control));
+    if (!CFG.assist || !(isMarked || Aim_Help_Unmarked > 0)) return null;
+    const more = this.pad.active ? PADC.assist : 1,
+      least = Math.cos(Aim_Help * DEG * more),
+      reach = Aim_Help_Reach || g.range * 1.1,
+      placeFor = T => {
+        const L = intercept(from.x, from.y, from.z, T, g.speed, _v2, T === this.tTrack.u ? this.tVel : null),
+          lx = L.x - u.x,
+          ly = L.y - u.y,
+          lz = L.z - u.z,
+          ld = Math.hypot(lx, ly, lz) || 1;
+        return ld < reach && (lx * _f.x + ly * _f.y + lz * _f.z) / ld > least ? spotAt(L.x, L.y, L.z) : null;
+      },
+      spot = isMarked ? placeFor(T) : null;
+    if (spot || !(Aim_Help_Unmarked > 0)) return spot;
+    const near = this.nearestToSight(u, Math.cos(Aim_Help_Unmarked * DEG * more), reach);
+    return near && placeFor(near);
+  }
+
+  // The enemy craft nearest the middle of the sight, no farther off it than this cosine; null when there is none.
+  nearestToSight(u, least, reach) {
+    let nearest = null;
+    for (const o of this.enemies()) {
+      const dx = o.x - u.x,
+        dy = o.y - u.y,
+        dz = (o.z || 0) - u.z,
+        far = Math.hypot(dx, dy, dz) || 1,
+        cos = (dx * _f.x + dy * _f.y + dz * _f.z) / far;
+      if (o.isFighter && far < reach && cos > least) [nearest, least] = [o, cos];
+    }
+    return nearest;
+  }
+
   // One bolt of a gun, at what the pilot aims at. shot: its damage and factor, and for a strong shot its size.
   fireGun(G, g, shot) {
     const u = this.me,
@@ -4465,20 +4573,11 @@ export class SpaceShooter extends ShooterBattle {
     const P = this.muzzleOf(u, g, _v),
       D = this.aimDistance(g);
     _f.copy(X).applyQuaternion(this.q);
-    let spot = null;
-    const T = this.target;
-    if (CFG.assist && T && !T.dead && T.player.team !== u.player.team) {
-      const L = intercept(P.x, P.y, P.z, T, g.speed, _v2, T === this.tTrack.u ? this.tVel : null),
-        lx = L.x - u.x,
-        ly = L.y - u.y,
-        lz = L.z - u.z,
-        ld = Math.hypot(lx, ly, lz) || 1;
-      if (ld < g.range * 1.1 && (lx * _f.x + ly * _f.y + lz * _f.z) / ld > Math.cos(this.pad.active ? ASSIST * PADC.assist : ASSIST)) spot = spotAt(L.x, L.y, L.z);
-    }
-    spot ||= spotAt(u.x + _f.x * D, u.y + _f.y * D, u.z + _f.z * D);
+    const spot = this.helpedAim(u, g, P) || spotAt(u.x + _f.x * D, u.y + _f.y * D, u.z + _f.z * D);
     const ok = w.launch(g.proj, u, spot, null, P.x, P.y, P.z, g.damageType, 0, { range: g.range, ...shot });
     if (ok === false) return false;
     this.stats.shots++;
+    this.cruise.fired(this.control, w.time);
     this.hearGun(g, P);
     const col = (g.col ||= g.proj.vec('Projectile_Laser_Color', [255, 120, 90, 255])),
       S = sizeOf(u);
@@ -4574,6 +4673,7 @@ export class SpaceShooter extends ShooterBattle {
       }
       g.cd = g.every * u.mods.weaponDelay;
       this.stats.shots++;
+      this.cruise.fired(this.control, w.time);
       this.ammo--;
       this.ammoT = 0;
       this.hearGun(g, P);
@@ -4623,7 +4723,7 @@ export class SpaceShooter extends ShooterBattle {
     out.z = pz + _f.z * ahead;
     const behind = (px - u.x) * _f.x + (py - u.y) * _f.y + (pz - u.z) * _f.z;
     const v = (lead.speed || 0) + clamp(behind * 1.3, -top * 0.5, top * 0.9);
-    out.v = clamp(v, low * 0.5, top * 1.6);
+    out.v = clamp(v, low * 0.5, Math.max(top * 1.6, cruisingOf(u)));
     out.k = (out.v > top && top > 0 ? out.v / top : 1) * (leaving?.turn ?? 1);
     out.fire = T && !leaving?.isKept && (T.x - u.x) ** 2 + (T.y - u.y) ** 2 < 1600 * 1600 ? T : null;
     return out;
@@ -5358,7 +5458,7 @@ export class SpaceShooter extends ShooterBattle {
         this.cam.q.copy(_q);
         this.cam.ready = true;
       } else this.cam.q.slerp(_q, 1 - Math.exp(-dt * (this.drifting ? 5 : 9)));
-      this.pull += ((this.boosting ? 1 : this.drifting ? 0.5 : 0) - this.pull) * Math.min(1, dt * 3);
+      this.pull += (Math.max(this.surge, this.drifting ? 0.5 : 0) - this.pull) * Math.min(1, dt * 3);
       const D = S * 4.3 * this.cam.dist * (1 + 0.28 * this.pull),
         Hh = S * 1.15 * Math.sqrt(this.cam.dist);
       _f.copy(X).applyQuaternion(this.cam.q);
@@ -6143,7 +6243,7 @@ export class SpaceShooter extends ShooterBattle {
       L1 = Math.PI * 1.18;
     arc(L0, L1, R, COL.faint, 3);
     arc(L1 - (L1 - L0) * this.throttle, L1, R, COL.dim, 3);
-    const sp = clamp(u.speed / (top * this.control.Boost_Speed), 0, 1);
+    const sp = clamp(u.speed / Math.max(top * this.control.Boost_Speed, this.cruiseSpeed), 0, 1);
     arc(L1 - (L1 - L0) * sp, L1, R - 7, this.boosting ? COL.warn : COL.text, 2);
     arc(L0, L1, R - 13, COL.faint, 2);
     arc(L1 - (L1 - L0) * this.boost, L1, R - 13, this.boosting ? COL.warn : 'rgba(255,215,106,0.55)', 2);
