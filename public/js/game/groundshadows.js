@@ -9,6 +9,7 @@ import { blotMaterial } from './groundmaterials.js';
 const REACH = { 512: 700, 1024: 1100, 2048: 1600, 4096: 2200 },
   AHEAD = 0.6;
 const PAST_EDGE = 700; // ground further past the edge of the battle throws none: the map would cut them off in the open
+const CELL = 1600;
 const ROOM = 20;
 
 const middle = new THREE.Vector3(),
@@ -20,44 +21,105 @@ export class GroundShadows {
     this.ground = ground;
     this.props = props;
     this.root = new THREE.Group();
+    this.staticRoot = new THREE.Group();
+    this.staticRoot.matrixAutoUpdate = false;
+    this.staticRoot.updateMatrixWorld = () => {};
+    this.staticRoot.gpuShown = [];
+    this.root.add(this.staticRoot);
+    this.terrain = []; // [mesh, twin] for the ground itself
     this.casters = new Map(); // what throws one: its twin in the shadow map
+    this.cells = new Map(); // by cell column and row: { key, block, loose, entries, ball, wasOn }
+    this.casterCell = new Map();
     this.movers = new Map(); // and what moves: { twins: [[mesh, twin]] }, by its group
     this.plain = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide });
     this.half = REACH[2048];
     this.across = new THREE.Vector3(1, 0, 0);
     this.up = new THREE.Vector3(0, 1, 0);
     this.changes = -1; // of the props
-    for (const { mesh } of land.pieces) if (this.isNearBattle(mesh.geometry.boundingSphere)) this.addCaster(mesh, new THREE.Mesh(mesh.geometry, this.plain));
+    for (const { mesh } of land.pieces) if (this.isNearBattle(mesh.geometry.boundingSphere)) this.addTerrain(mesh);
   }
 
   isNearBattle({ center, radius }) {
     return this.ground.pastBattle(center.x, center.y) - Math.min(radius, 900) * 0.7 <= PAST_EDGE;
   }
 
-  addCaster(mesh, twin) {
+  addTerrain(mesh) {
+    const twin = new THREE.Mesh(mesh.geometry, this.plain);
     twin.matrixAutoUpdate = twin.frustumCulled = twin.visible = false;
     this.casters.set(mesh, twin);
+    this.terrain.push([mesh, twin]);
     this.root.add(twin);
+  }
+
+  cellOf(column, row) {
+    const key = `${column}|${row}`;
+    let cell = this.cells.get(key);
+    if (!cell) {
+      const block = new THREE.Group();
+      block.gpuBlock = { version: 0, layout: 0, ball: new THREE.Sphere().makeEmpty() };
+      block.visible = false;
+      block.matrixAutoUpdate = false;
+      block.updateMatrixWorld = () => {};
+      this.staticRoot.add(block);
+      this.cells.set(key, (cell = { key, block, loose: new Set(), entries: new Map(), ball: block.gpuBlock.ball, wasOn: false }));
+    }
+    return cell;
+  }
+
+  refreshCell(cell) {
+    if (!cell.entries.size) {
+      cell.block.removeFromParent();
+      this.cells.delete(cell.key);
+      return;
+    }
+    cell.ball.makeEmpty();
+    for (const mesh of cell.entries.keys()) {
+      const ball = mesh.boundingSphere || mesh.geometry.boundingSphere;
+      if (ball) cell.ball.union(ball);
+    }
+    cell.block.gpuBlock.layout++;
+    cell.block.gpuBlock.version++;
   }
 
   // The things on the ground change as buildings go up.
   followProps() {
     if (this.changes === this.props.changes) return;
     this.changes = this.props.changes;
-    const now = new Set(this.props.casters());
+    const now = new Set(this.props.casters()),
+      dirty = new Set();
     for (const [mesh, twin] of this.casters)
       if (mesh.isInstancedMesh && !now.has(mesh)) {
         this.casters.delete(mesh);
-        this.root.remove(twin);
+        twin.removeFromParent();
+        const cell = this.casterCell.get(mesh);
+        if (cell) {
+          this.casterCell.delete(mesh);
+          cell.entries.delete(mesh);
+          cell.loose.delete(twin);
+          dirty.add(cell);
+        }
       }
     for (const mesh of now) {
       const { material } = mesh;
       if (this.casters.has(mesh) || (material.transparent && material.depthWrite === false)) continue;
       // (leaves keep the holes between them)
-      const twin = new THREE.InstancedMesh(mesh.geometry, depthMaterial(material) || this.plain, mesh.count);
+      const mat = depthMaterial(material) || this.plain,
+        twin = new THREE.InstancedMesh(mesh.geometry, mat, mesh.count);
       twin.instanceMatrix = mesh.instanceMatrix;
-      this.addCaster(mesh, twin);
+      twin.matrixAutoUpdate = twin.frustumCulled = twin.visible = false;
+      const { center } = mesh.boundingSphere || mesh.geometry.boundingSphere,
+        cell = this.cellOf(Math.floor(center.x / CELL), Math.floor(center.y / CELL));
+      if (mat !== this.plain && twin.instanceMatrix.gpuStays && mesh.geometry.attributes.instanceTint?.gpuStays) cell.block.add(twin);
+      else {
+        cell.loose.add(twin);
+        this.staticRoot.add(twin);
+      }
+      this.casters.set(mesh, twin);
+      cell.entries.set(mesh, twin);
+      this.casterCell.set(mesh, cell);
+      dirty.add(cell);
     }
+    for (const cell of dirty) this.refreshCell(cell);
   }
 
   // Things that move: [{ obj, x, y, z, visualRadius }]
@@ -118,10 +180,51 @@ export class GroundShadows {
     camera.updateProjectionMatrix();
     this.across.setFromMatrixColumn(camera.matrixWorld, 0);
     this.up.setFromMatrixColumn(camera.matrixWorld, 1);
-    for (const [mesh, twin] of this.casters) {
+    for (const [mesh, twin] of this.terrain) {
       const { center, radius } = mesh.boundingSphere || mesh.geometry.boundingSphere;
       twin.visible = this.reaches(center.x, center.y, center.z, radius);
     }
+    const shown = [];
+    for (const cell of this.cells.values()) {
+      const { center, radius } = cell.ball;
+      if (!this.reaches(center.x, center.y, center.z, radius)) {
+        if (!cell.wasOn) continue;
+        let changed = false;
+        for (const twin of cell.entries.values()) {
+          if (twin.visible) {
+            twin.visible = false;
+            if (twin.parent === cell.block) changed = true;
+          }
+        }
+        cell.block.visible = false;
+        if (changed) cell.block.gpuBlock.version++;
+        cell.wasOn = false;
+        continue;
+      }
+      let anyBlock = false,
+        anyLoose = false,
+        changed = false;
+      for (const [mesh, twin] of cell.entries) {
+        const ball = mesh.boundingSphere || mesh.geometry.boundingSphere,
+          on = this.reaches(ball.center.x, ball.center.y, ball.center.z, ball.radius);
+        if (twin.visible !== on) {
+          twin.visible = on;
+          if (twin.parent === cell.block) changed = true;
+        }
+        if (on) {
+          if (twin.parent === cell.block) anyBlock = true;
+          else {
+            anyLoose = true;
+            shown.push(twin);
+          }
+        }
+      }
+      cell.block.visible = anyBlock;
+      if (anyBlock) shown.push(cell.block);
+      if (changed) cell.block.gpuBlock.version++;
+      cell.wasOn = anyBlock || anyLoose;
+    }
+    this.staticRoot.gpuShown = shown;
   }
 
   place(camera, high) {
@@ -156,7 +259,11 @@ export class GroundShadows {
   dispose() {
     this.root.removeFromParent();
     this.plain.dispose();
+    this.terrain.length = 0;
     this.casters.clear();
+    this.cells.clear();
+    this.casterCell.clear();
+    this.staticRoot.gpuShown = [];
     this.movers.clear();
   }
 }

@@ -143,6 +143,7 @@ function swaying(spec) {
 
 const grassSpec = (name, move) => ({
   name,
+  modelView: false,
   match: named(name),
   params: [['bright', 'f']],
   textures: ['map'],
@@ -197,6 +198,7 @@ const grass = simple(grassSpec('groundGrass', '')),
 
 const leaves = swaying({
   name: 'groundLeaves',
+  modelView: false,
   match: named('groundLeaves'),
   params: [
     ['look', 'v4'],

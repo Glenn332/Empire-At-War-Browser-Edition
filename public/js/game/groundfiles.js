@@ -9,6 +9,8 @@ import { loadMapHeader, skirmishMaps } from '../ted.js';
 import { readClouds } from './battleclouds.js';
 import { readLampNames, readLights, readTimes } from './battletimes.js';
 import { readWeathers } from './battleweather.js';
+import { readCountry } from './groundcountry.js';
+import { readPropFar } from './groundfar.js';
 import { readPropLooks } from './groundposes.js';
 import { readLanes } from './groundtraffic.js';
 
@@ -85,8 +87,10 @@ function readCity(node) {
 // The numbers of one <Ground>. A map made for such a battle keeps its size and heights, and how fine it is unless its own
 // row says otherwise.
 function numbersOf(row, shared) {
-  const own = readNumbers(row);
-  if (isNo(row.attrs.Made ?? 'No')) return { ...shared, ...own, ...readCity(row.child('City')) };
+  const own = readNumbers(row),
+    country = readCountry(row.child('Country'));
+  if (isNo(row.attrs.Made ?? 'No')) return { ...shared, ...own, ...readCity(row.child('City')), ...(country ? { country } : {}) };
+  const hasCountry = !!country || !isNo(row.attrs.Country ?? 'No');
   return {
     ...shared,
     cell: MADE_CELL,
@@ -94,7 +98,8 @@ function numbersOf(row, shared) {
     spread: 1,
     height: 1,
     isMade: true,
-    ...(isNo(row.attrs.Country ?? 'No') ? {} : { hasCountry: true }),
+    ...(hasCountry ? { hasCountry: true } : {}),
+    ...(country ? { country } : {}),
     isDrawn: !isNo(row.attrs.Drawn),
     notSolid: wordsOf(row.attrs.Not_Solid)
   };
@@ -114,12 +119,18 @@ export function readGroundFile(text) {
     const clouds = readClouds(row.child('Clouds')) || sharedClouds,
       lights = readLights(row, lampNames),
       lanes = readLanes(row),
-      looks = readPropLooks([row, root]);
+      looks = readPropLooks([row, root]),
+      far = readPropFar([row, root]);
     return {
       map: mapFile(row.attrs.Map),
       name: row.attrs.Name || '',
       isOffered: !isNo(row.attrs.Offered),
-      numbers: { ...numbersOf(row, shared), ...(lanes.length ? { lanes } : {}), ...(looks.length ? { looks } : {}) },
+      numbers: {
+        ...numbersOf(row, shared),
+        ...(lanes.length ? { lanes } : {}),
+        ...(looks.length ? { looks } : {}),
+        ...(far.length ? { far } : {})
+      },
       ...(weathers ? { weathers } : {}),
       ...(times && lights.length ? { times, lights } : {}),
       ...(clouds ? { clouds } : {})

@@ -163,9 +163,11 @@ const groundFiles =
   source('groundfiles.js') +
   source('battleweather.js') +
   source('battletimes.js') +
+  source('groundcountry.js') +
   source('groundtraffic.js') +
   source('groundline.js') +
-  source('groundposes.js');
+  source('groundposes.js') +
+  source('groundfar.js');
 const clouds = source('battleclouds.js');
 const groundWays = source('groundways.js');
 const ruleReaders = ['battlerules.js', 'shieldsides.js'].map(source).join('\n');
@@ -371,6 +373,16 @@ const landMode = modeOf(docs.SNIPPETS['battle-ground-mode'].code),
   asked = landMode.pages[0].groups[0].settings;
 const [madeGround] = readGroundFile(docs.SNIPPETS['made-ground'].code).grounds;
 assert(madeGround.numbers.isMade);
+const [countryGround] = readGroundFile(docs.SNIPPETS['battle-ground-country'].code).grounds;
+assert.equal(countryGround.numbers.hasCountry, true);
+assert.equal(countryGround.numbers.country.mountains, false);
+assert.deepEqual(
+  countryGround.numbers.country.regions.map(({ land, share, trees, clearings }) => [land, share, trees, clearings]),
+  [
+    ['wood', 3, 1, 0],
+    ['ridge', 1, null, null]
+  ]
+);
 assert.deepEqual(
   madeGround.lights.map(({ time, lamps, depths }) => [time, lamps, !!depths]),
   [

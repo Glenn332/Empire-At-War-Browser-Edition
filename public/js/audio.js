@@ -346,6 +346,10 @@ export class Audio {
     this.standIn = null;
     this.madeSounds = null;
     this.ear.placed = false;
+    // (a sound that has not ended goes on from where it is: by the unit it followed it would keep the whole battle)
+    for (const sound of [...this.positional, ...this.following]) sound.from = null;
+    this.following.clear();
+    this.followNext = null;
   }
 
   audioXml() {
@@ -376,7 +380,10 @@ export class Audio {
       this.ctx = this.waitingContext || new (window.AudioContext || window.webkitAudioContext)();
       this.waitingContext = null;
       this.master = this.ctx.createGain();
-      this.master.connect(this.ctx.destination);
+      // everything the game plays leaves through `output`, so that a pilot battle can treat the whole mix (audiopeaks.js)
+      this.output = this.ctx.createGain();
+      this.output.connect(this.ctx.destination);
+      this.master.connect(this.output);
       this.master.gain.value = this.masterVolume;
     }
     if (this.ctx.state === 'suspended' && !this.musicHeld) this.ctx.resume();
@@ -387,7 +394,7 @@ export class Audio {
   resumeMusic() {
     const el = this.music;
     if (el?.webAudio) {
-      if (this.ctx) el.attach(this.ctx);
+      if (this.ctx) el.attach(this.ctx, this.output);
     } else if (el && el.paused && el.blobUrl && !el.ended) el.play().catch(() => {});
   }
 
@@ -1038,7 +1045,7 @@ export class Audio {
             this.nextTrack();
             return;
           }
-          track.load(bytes, this.ctx);
+          track.load(bytes, this.ctx, this.output);
           this.startMusicWhenAllowed();
         },
         () => skipFailed(track)
@@ -1049,7 +1056,7 @@ export class Audio {
     if (this.ctx) {
       try {
         el.node = this.ctx.createMediaElementSource(el);
-        el.node.connect(this.ctx.destination);
+        el.node.connect(this.output || this.ctx.destination);
       } catch {
         el.node = null;
       }

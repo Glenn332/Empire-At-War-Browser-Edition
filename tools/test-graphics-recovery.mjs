@@ -39,6 +39,8 @@ assert.equal(waits, 2);
 // the end of the run. Both earlier offsets must work with the last buffer.
 const storage = Object.assign(Object.create(GPURenderer.prototype), {
   retired: [],
+  device: {},
+  stay: { used: 0, dirty: [] },
   framedAt: new WeakMap(),
   frameNo: 1,
   makeArena(capacity) {

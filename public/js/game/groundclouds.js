@@ -227,10 +227,14 @@ export class GroundClouds {
     drift.value.z = -time * RISING;
     if (high) [high.material.uniforms.place.value.z, high.material.uniforms.place.value.w] = driftAt(clouds, time, HIGH.pace);
     if (this.shadow && this.detail) {
+      if (this.groundShadow === undefined) this.groundShadow = mesh.material.uniforms.clouds.value;
       const sun = lighting.sunDir.value,
         // (their middle, seen from the ground along the sun)
         up = (layer.value.x + 0.2 * (layer.value.y - layer.value.x) - clouds.ground) / Math.max(0.25, sun.z);
       mesh.shadeWith(this.shadow, x + sun.x * up, y + sun.y * up, MAP_WIDE);
+    } else if (this.groundShadow !== undefined && mesh.material.uniforms.clouds.value === this.shadow) {
+      // (the graphics setting was turned down in the battle)
+      mesh.shadeWith(this.groundShadow, 0, 0, MAP_WIDE);
     }
     const lit = over.material.uniforms.flash.value,
       isFlashing = flash > 0.02;

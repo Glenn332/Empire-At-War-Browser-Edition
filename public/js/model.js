@@ -349,7 +349,11 @@ ${SKYDOME_GLSL}
 #endif
 varying vec4 vTint;
 vec3 tinted(vec3 c, vec4 t) { return t.a < 0.0 ? c : mix(c, t.rgb, t.a); }
-vec4 objectTint(vec4 t) { return t.a < 0.0 && t.a > -4.0 ? vec4(t.rgb, t.a + 2.0) : vec4(1.0); }
+vec4 objectTint(vec4 t) { return t.a < 0.0 && t.a > -2.5 ? vec4(t.rgb, t.a + 2.0) : vec4(1.0); }
+// (alpha -3: a craft over a land map, where it is: how much of the sun, of the sky and of the highlight it gets, game/craftshade.js)
+// (in full sun the light on it levels off toward white so a white hull is not burnt flat)
+vec3 hullLight(vec3 c, float own) { float p = max(max(c.r, c.g), max(c.b, 0.001)); return own > 0.5 && p > 0.7 ? c * ((0.7 + 0.35 * (1.0 - exp((0.7 - p) * 2.0))) / p) : c; }
+vec4 placeShade(vec4 t, vec4 s) { return t.a < -2.5 && t.a > -3.5 ? vec4(t.rgb, 1.0) : s.a < -2.5 && s.a > -3.5 ? vec4(s.rgb, 1.0) : vec4(1.0, 1.0, 1.0, 0.0); }
 varying vec2 vUv;
 varying vec3 vNormal, vTangent, vBinormal, vWorldPos;
 // (a tint below -4 is the plane a ship is cut at as it comes through a portal: game/portalview.js)
@@ -456,14 +460,15 @@ void main() {
   if (shadowOn > 0.5) shadowLit = min(shadowLit, smoothstep(-0.05, 0.05, dot(normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0), sunDir)));
   #endif
   bool mapShadow = shadowTint.x >= 0.0;
-  float sun = mapShadow ? 1.0 : mix(0.38, 1.0, shadowLit);
+  vec4 own = placeShade(vTint, tint);
+  float sun = (mapShadow && own.w < 0.5 ? 1.0 : mix(mix(0.38, 0.12, own.w), 1.0, shadowLit)) * own.x;
   #ifdef BUMP
   float sunTerm = max(dot(n, sunDir), 0.0);
   #else
   float sunTerm = fillTerm(gn, sunDir);
   #endif
   float deepShare = shadeShare(vWorldPos);
-  vec3 light = mix(ambient, deepShade.rgb, deepShare) + (fillColor * fillTerm(gn, fillDir) + fillColor2 * fillTerm(gn, fillDir2)) * (1.0 - deepShare) + sunColor * sunTerm * sun;
+  vec3 light = (mix(ambient, deepShade.rgb, deepShare) + (fillColor * fillTerm(gn, fillDir) + fillColor2 * fillTerm(gn, fillDir2)) * (1.0 - deepShare)) * own.y + sunColor * sunTerm * sun;
   vec3 boltSum = vec3(0.0);
   for (int i = 0; i < 16; i++) {
     if (float(i) >= boltN) break;
@@ -473,19 +478,19 @@ void main() {
   }
   light += min(boltSum, vec3(1.4));
   vec3 v = normalize(cameraPosition - vWorldPos);
-  float sp = pow(max(dot(n, normalize(sunDir + v)), 0.0), 16.0) * sun;
+  float sp = pow(max(dot(n, normalize(sunDir + v)), 0.0), 16.0) * sun * own.z;
   vec4 ls = objectTint(tint) * objectTint(vTint);
   #ifdef NATIVE_MESH_GLOSS_EMISSIVE
   vec3 col = albedo * emissive * 2.0;
   #elif defined(SPECGLOW)
   vec4 st = texture2D(glossMap, vUv);
-  float sh = pow(max(dot(n, normalize(sunDir + v)), 1e-4), st.a * 32.0) * sun;
-  vec3 col = albedo * diffuse * light * ls.rgb + sunSpecular * st.rgb * sh + emissive * nt.a;
+  float sh = pow(max(dot(n, normalize(sunDir + v)), 1e-4), st.a * 32.0) * sun * own.z;
+  vec3 col = albedo * hullLight(diffuse * light * ls.rgb, own.w) + sunSpecular * st.rgb * sh + emissive * nt.a;
   #else
-  vec3 col = albedo * (2.0 * emissive + diffuse * light * ls.rgb) + specular * sunSpecular * sp * gloss;
+  vec3 col = albedo * (2.0 * emissive + hullLight(diffuse * light * ls.rgb, own.w)) + specular * sunSpecular * sp * gloss;
   #endif
   #ifdef REFLECT
-  col += skyAt(reflect(-v, n)) * specular * nt.a;
+  col += skyAt(reflect(-v, n)) * specular * nt.a * own.y;
   #endif
   col = tinted(col, tint);
   col = tinted(col, vTint);
@@ -495,7 +500,7 @@ void main() {
   if (fowSide > 0.0) col *= mix(0.3, 1.0, texture2D(fowMap, vWorldPos.xy / fowSide).r);
   #endif
   col = mix(hazeAt(vWorldPos), col, haze(vWorldPos));
-  if (mapShadow) col *= mix(vec3(1.0), mix(shadowTint, vec3(1.0), shadowLit), throughCloud(vWorldPos));
+  if (mapShadow && own.w < 0.5) col *= mix(vec3(1.0), mix(shadowTint, vec3(1.0), shadowLit), throughCloud(vWorldPos));
   #ifdef ALPHA
   if (base.a * opacity <= alphaRef) discard;
   gl_FragColor = vec4(col, base.a * opacity * ls.a);

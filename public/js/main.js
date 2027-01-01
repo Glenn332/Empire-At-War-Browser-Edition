@@ -1252,6 +1252,7 @@ class Game {
   }
 
   loadClips(names) {
+    if (!this.artClips) return Promise.resolve();
     const wanted = [];
     for (const m of names)
       for (const kind of ['IDLE', 'DIE', 'DEPLOY', 'UNDEPLOY', 'BUILD']) {
@@ -1262,12 +1263,15 @@ class Game {
   }
 
   async loadSuperweaponClips(types) {
-    if (!types.length) return;
-    this.superweaponClips ??= new Set((await findFiles('MODELS\\\\[^\\\\]*_ATTACK_\\d\\d\\.ALA$')).map(n => n.split('\\').pop()));
+    if (!types.length || this.ended) return;
+    const clips = (this.superweaponClips ??= new Set(
+      (await findFiles('MODELS\\\\[^\\\\]*_ATTACK_\\d\\d\\.ALA$')).map(n => n.split('\\').pop())
+    ));
+    if (this.ended) return;
     await Promise.all(
       types
         .flatMap(superweaponClipNames)
-        .filter(n => this.superweaponClips.has(n))
+        .filter(n => clips.has(n))
         .map(loadALA)
     );
   }
@@ -1299,15 +1303,18 @@ class Game {
     const breath = () => new Promise(r => requestAnimationFrame(() => r()));
     if (gentle)
       for (const n of fresh) {
+        if (this.ended) return;
         await preloadModels([n]);
         await breath();
       }
     else await preloadModels(fresh);
+    if (this.ended) return;
     await this.loadClips(fresh);
     await this.loadSuperweaponClips(tactical);
+    if (this.ended) return;
     if (tactical.length)
       await Promise.all(fresh.filter(n => !getModelData(n)).map(n => Promise.resolve(loadParticles(n)).catch(() => null)));
-    if (!gpu) return;
+    if (!gpu || this.ended) return;
     const park = new THREE.Group();
     for (const n of fresh) {
       const data = getModelData(n);

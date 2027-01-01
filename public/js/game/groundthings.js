@@ -51,10 +51,16 @@ export function isScenery(type, isMade = false) {
 // What a city has on its map and along its walls beyond it: types the game does not have are left out.
 const wallTypes = city => [city?.wall, ...(city?.onWalls || [])].map(name => name && db.type(name)).filter(type => type?.has('Land_Model_Name'));
 
+// Extra prop types named in <Country> regions.
+const countryTypes = country =>
+  [...new Set((country?.regions || []).flatMap(region => region.things))]
+    .map(name => db.type(name))
+    .filter(type => type?.has('Land_Model_Name'));
+
 // The model files of all that stands on a map, to load before the ground is made. numbers: those of the ground (groundfiles.js).
-export const sceneryModels = (map, { city = null, isMade = false } = {}) =>
+export const sceneryModels = (map, { city = null, isMade = false, country = null } = {}) =>
   new Set(
-    [...map.objects.map(object => object.type).filter(type => isScenery(type, isMade)), ...wallTypes(city)]
+    [...map.objects.map(object => object.type).filter(type => isScenery(type, isMade)), ...wallTypes(city), ...countryTypes(country)]
       .map(type => landModelName(type, map))
       .filter(Boolean)
   );
@@ -270,6 +276,7 @@ export class GroundThings {
         y = spot.y + Math.sin(angle) * away,
         there = ground.heightAt(x, y);
       if (this.isKeptClear(x, y) || (ground.water !== null && there < ground.water + 4)) continue;
+      if (ground.isBeyond(x, y) && ground.beyond.regionAt(x, y).spec?.things?.length) continue;
       if (Math.abs(there - height) > away * 0.8 || ground.slopeAt(x, y) > steepestFor(item.name)) continue;
       places.push({ ...item, x, y, z: there + lift, lift, turns: [aboutX, aboutY, aboutZ + angle * 57], isOwn: false, isLoose: true, isFar: this.isFarAt(x, y) });
     }
@@ -304,14 +311,21 @@ export class GroundThings {
     const { ground } = this,
       places = [],
       wild = objects.filter(({ name }) => !/obstacle/i.test(name)),
+      onMap = new Set(wild.map(item => item.type?.name?.toUpperCase())),
+      extra = countryTypes(ground.numbers.country)
+        .filter(type => !onMap.has(type.name.toUpperCase()))
+        .map(type => this.itemOf(type))
+        .filter(Boolean),
       kinds = {
         trees: wild.filter(({ name }) => isTree(name)),
         plants: wild.filter(({ name }) => !isTree(name) && SOFT.test(name)),
-        rocks: wild.filter(({ name }) => !isTree(name) && !SOFT.test(name) && ROCK.test(name) && !LARGE_ROCK.test(name))
+        rocks: wild.filter(({ name }) => !isTree(name) && !SOFT.test(name) && ROCK.test(name) && !LARGE_ROCK.test(name)),
+        all: wild,
+        extra
       };
     const put = (item, x, y, turn, size, isHouse = false) => {
       const height = ground.heightAt(x, y),
-        [aboutX, aboutY] = item.object.rot;
+        [aboutX, aboutY] = item.object?.rot || [0, 0];
       if ((ground.water !== null && height < ground.water + 4) || ground.slopeAt(x, y) > (isHouse ? 0.4 : steepestFor(item.name))) return;
       places.push({ ...item, x, y, z: height - (isHouse ? 3 : 0), lift: 0, turns: [aboutX, aboutY, turn], scale: item.scale * size, isOwn: false, isLoose: true, isFar: this.isFarAt(x, y) });
     };
@@ -344,7 +358,7 @@ export class GroundThings {
     for (let column = -most; column <= most; column++)
       for (let row = -most; row <= most; row++) {
         const region = beyond.regionOf(column, row);
-        if (count >= MOST_LOTS || region.own > 0.55 || !/plain|rocks|dunes|wood/.test(region.kind)) continue;
+        if (count >= MOST_LOTS || region.own > 0.55 || region.spec?.things?.length || !/plain|rocks|dunes|wood/.test(region.kind)) continue;
         if (ground.pastBattle(region.x, region.y) > NEAR_PAST - 500 || !ground.isBeyond(region.x, region.y)) continue;
         const { x, y, houses } = lots[count++ % lots.length];
         for (const house of houses) {

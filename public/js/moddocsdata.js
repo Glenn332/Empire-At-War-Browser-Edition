@@ -347,6 +347,28 @@ export const TAGS = [
     ]
   },
   {
+    name: 'Country',
+    intro:
+      'In a `<Ground>`: what lies past the edges of a land map, instead of the kinds the engine picks itself. Works on ordinary maps and on `Made="Yes"` maps alike. Without it the engine chooses, and `Country="Yes"` keeps working as before.',
+    rows: [
+      [
+        '<Country Mountains="No">',
+        'Holds the `<Region>` rows for this map. With `Mountains="No"` there are no far mountains on the horizon; they are there when left out.'
+      ],
+      [
+        '<Region Land="Wood">',
+        'One kind of land around the map. Only the regions you list are used. `Land` is one of `Map`, `Plain`, `Ridge`, `Mesa`, `Canyon`, `Wood`, `Dunes`, `Rocks`, `Lake` and `River`.'
+      ],
+      ['Share="3"', 'How often this region comes, against the others. 1 when left out.'],
+      ['Trees="1"', 'How many trees grow there, from 0 to 1. The engine\'s own number for that kind of land when left out.'],
+      ['Rocks="0.2"', 'How many rocks lie there, from 0 to 1. The engine\'s own number when left out.'],
+      ['Plants="0.3"', 'How many smaller plants grow there, from 0 to 1. The engine\'s own number when left out.'],
+      ['Clearings="0"', 'How much of a wood is open, from 0, unbroken forest, to 1, all open. The engine\'s own clearings when left out.'],
+      ['Things="My_Tree My_Fern"', 'Prop types that stand in this region, with spaces between them. When left out, the trees, rocks and plants of the map.'],
+      ['Layers="My_Moss"', 'Ground texture names from the map to paint this region with, with spaces between them. When left out, the engine picks from the map\'s own textures.']
+    ]
+  },
+  {
     name: 'Ways',
     intro:
       'The ways computer pilots know through a land map: along a tunnel, under a street or between trees. Without them they stay above everything. The file goes in `Data/XML/Grounds/Ways`, and the `<Ground>` of the map names it. Give the pilots `<Foresight>` too, in Computer_Pilots. Without it many of them crash on a map with ways.',
@@ -471,6 +493,20 @@ export const TAGS = [
       [
         'Tint="0.8 0.85 1"',
         'The light on it is multiplied by this colour, as red, green and blue from 0 to 4: 1 leaves it as it is, less makes it darker. Grass keeps the colour of the ground.'
+      ]
+    ]
+  },
+  {
+    name: 'Prop_Far',
+    intro:
+      'A lighter model of your own for props of a type when seen from afar, and how far off they are drawn at all. A `<Prop_Far>` goes in a `<Ground>` of the file that `<Battle_Ground>` names, or in `<Grounds>` for all its maps. Rows in a `<Ground>` come before those of `<Grounds>` for the same type. Give several rows for one type to step through more than one model with distance. Shadows and hits keep using the near model. Without it, the game draws the prop as before.',
+    rows: [
+      ['<Prop_Far Type="My_Tower">', 'The type of the props, as the map file names it. It needs `Model`, `Seen` or both.'],
+      ['Model="My_Tower_Far"', 'The lighter model drawn from `From` onward: a file in `Data/Art/Models`, with or without `.alo`.'],
+      ['From="1600"', 'How far off the lighter model takes over, in units, from 100 to 100000. 3400 when left out.'],
+      [
+        'Seen="9000"',
+        'How far off props of this type are drawn at all, in units, from 100 to 100000. Left out, the distance goes by the height of the prop as before.'
       ]
     ]
   },
@@ -644,13 +680,13 @@ export const TAGS = [
       ['Target_Speed, Target_Turn, Target_Damage, Shield_Drain', '`Hold`: factors for how fast the target flies and turns and what its shots do, and the shield points it loses each second.'],
       ['Aim_Seconds', '`Shot` and `Volley`: how long it aims before it fires.'],
       ['Projectile', 'What it fires: names of projectiles, the first the game has. One of a type copy can have a look of its own. The shot of the craft when left out.'],
-      ['Damage, Damage_To_Craft', 'What each shot does to a ship and to a craft, whatever the armor. With `Blast`, `Damage` is for everyone, where it goes off.'],
+      ['Damage, Damage_To_Craft', 'What each shot does to a ship and to a craft, whatever the armor. With `Blast`, `Damage` is where it goes off, and `Damage_To_Craft` is what craft take there (`Damage` when left out).'],
       ['Shot_Speed, Shot_Range', 'How many times as fast its shots fly, and how far.'],
       ['Helpers, Seconds_Between', '`Volley`: how many others of the squadron fire, and the time between two shots. The second counts for `Missiles` too.'],
       ['Missiles, Most_Targets, Missiles_Each', '`Missiles`: how many it fires, at how many craft at most, and how many at one craft at most.'],
       ['Flight_Seconds, Hull_Per_Second, Throw_Off_Seconds, Throw_Off_Speed', '`Droids`: how long the missile can take, what the droids do, and how long the target has to fly how many times as fast as its top speed to lose them.'],
       ['Every, Hang_Seconds, Size, Damage_Per_Second, Most_Damage', '`Cloud`: the time between two puffs, how long one hangs, how far it reaches, what it does to an enemy craft in it, and the most it does to one craft (0 for no limit).'],
-      ['Fuse, Radius, Edge_Damage, Wave_Speed', '`Blast`: the time until it goes off, how far its ring runs, what it does at the edge, and how fast the ring is.'],
+      ['Fuse, Radius, Edge_Damage, Edge_Damage_To_Craft, Wave_Speed', '`Blast`: the time until it goes off, how far its ring runs, what it does at the edge (and to craft when `Edge_Damage_To_Craft` is given; `Edge_Damage` when left out), and how fast the ring is.'],
       ['<Sound At="Start" Event="MY_SOUND">', 'A sound. `At` is `Start`, `Fire`, `Hit`, `End` or `Block` (a shot that `No_Damage` keeps off). `Event` names sound events, and the first the game has plays.'],
       ['<Warning Text Way_Out Color Screen>', 'What the pilot who is hit reads, and how to get away. `Screen` is a word for your HUD, such as `Edges`.'],
       ['<Use>, <Stop>', 'When a computer pilot uses it, and when it ends it early. All a row asks for has to be so, and one row is enough.'],
@@ -1197,7 +1233,7 @@ export const OBJECTS = [
         ['Countermeasures, Protected', 'Seconds until countermeasures are ready again, and until the protection of a craft that just arrived ends. 0 when there is nothing to wait for. `Countermeasures` is nil when the rule turns them off.'],
         ['Power', 'How the power is split: `Engines`, `Weapons`, `Shields` (nil without shields) and `Most`, the most one of them can have. Nil when the rule `Power_Split` is off.'],
         ['Kills, Assists, Deaths, Score, Points', 'What the pilot did in this battle, and the points left to buy craft with.'],
-        ['Roll', 'How far it is rolled, in radians.'],
+        ['X, Y, Z, Heading, Roll', 'Where the craft is in the battle, which way it faces and how far it is rolled, in radians.'],
         ['Hull, Shield, Has_Shield', 'From 0 to 1.'],
         ['Gun_Charge, Can_Fire, Gun_Range', 'What is left in the guns from 0 to 1, whether that is enough for a shot, and how far they reach.'],
         ['Gun_Heat', 'With the rule `Gun_Heat`: `Share`, how hot the guns are from 0 to 1, and `Is_Locked` while they have overheated. `Share` is then what is left of the wait. Otherwise nil.'],
@@ -1250,6 +1286,7 @@ export const OBJECTS = [
       ['Get_Aim()', 'Where the guns point: `X` and `Y`. `Is_Behind` is true while a camera looks the other way, so the place is not in the picture. `Stick_X` and `Stick_Y` are how far the pilot steers, from -1 to 1, and `Has_Pad` is true with a controller.'],
       ['Get_Markers()', 'The marks of your battle script (`HUD.Marker`): places with `Distance`, `Reach`, how far a marked ship reaches to each side on the screen (0 for a place), `Text`, `Color` and `Is_Edge`, which your script asked for to have an arrow at the edge of the screen.'],
       ['Is_Over_Land()', 'Whether the battle is fought over land (`<Battle_Ground>`), where marks need a darker back to be read.'],
+      ['Get_Height(x, y)', 'The height of the ground or the water over it at that place, or nil in space.'],
       ['Get_Value(name)', 'A value your battle script gave with `HUD.Set_Value`, or nil.'],
       ['Get_Setting(name)', 'The value of one of your settings. A personal one is as this player has it now.'],
       ['Set_Stick_Response(value)', 'How the stick of a controller turns the craft: 1 evenly, more turns harder from a small push, less is finer near the middle. A full push is always a full turn. 0 leaves it to the mouse sensitivity, as without your script.'],
@@ -1522,6 +1559,7 @@ export const OBJECTS = [
       ['Stretch(across, down)', 'Makes what follows larger or smaller. With one number, the same both ways.'],
       ['Clip_Box(x, y, width, height)', 'Hides what follows outside this box, until `Restore`.'],
       ['Draw_Icon(name, x, y, width, height)', 'A picture of a button of the game, as large as fits in the box. Returns false when there is none of that name.'],
+      ['Draw_Picture(file, x, y, width, height)', 'A picture file of your mod in `Data/Art/Textures` (PNG, WebP, JPG, DDS or TGA), as large as fits in the box. Returns false when the file is missing.'],
       ['Draw_Lines(x, y, x, y, ...)', 'A line from point to point. A table of numbers works too.'],
       ['Fill_Shape(x, y, x, y, ...)', 'The same, closed and filled.'],
       ['Fill_Shaded_Shape(stops, x, y, x, y, ...)', 'A filled shape that changes colour from top to bottom, with `stops` as in `Fill_Shaded_Box`.'],
@@ -2701,11 +2739,23 @@ end`
 			<Depths From="0" To="-600" Haze="0.05 0.14 0.16" />
 		</Light>
 		<Prop_Look Type="My_Gate" Animation="Deploy" Tint="0.8 0.85 1" />
+		<Prop_Far Type="My_Tower" Model="My_Tower_Far" From="1600" Seen="9000" />
 		<Lane Models="My_Speeder My_Truck" Speed="74" Gap="90" Round="260">
 			<Point>-9000, -600, 120</Point>
 			<Point>800, -600, 120</Point>
 			<Point>800, 9000, 200</Point>
 		</Lane>
+	</Ground>
+</Grounds>`
+  },
+  'battle-ground-country': {
+    title: 'Data/XML/Grounds/My_Grounds.xml',
+    code: `<Grounds Ceiling="1100">
+	<Ground Map="MY_FOREST" Made="Yes">
+		<Country Mountains="No">
+			<Region Land="Wood" Share="3" Trees="1" Clearings="0" Things="My_Tree My_Fern" Layers="My_Moss" />
+			<Region Land="Ridge" Share="1" />
+		</Country>
 	</Ground>
 </Grounds>`
   },

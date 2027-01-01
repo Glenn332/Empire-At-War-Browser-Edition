@@ -5,6 +5,7 @@ import { AnimState } from '../ala.js';
 import { loadModel } from '../model.js';
 import { bladesOf, colorOf, grassMaterialOf, isFlowerPicture, pixelsOf, turnedLeaves } from './groundplants.js';
 import { brighterFor, fullerPlant, leafMaterial, ownLook, THINS } from './groundleaves.js';
+import { farStepsFor } from './groundfar.js';
 import { poseShare, tintNumbers } from './groundposes.js';
 import { grows, isTree as isTreeName } from './groundthings.js';
 
@@ -115,6 +116,13 @@ const isShown = part => {
   return true;
 };
 
+// Marks an instanced mesh's per-instance lists as staying on the card once sent (gpu/renderer.js).
+function stays(mesh) {
+  for (const attribute of [mesh.instanceMatrix, ...Object.values(mesh.geometry.attributes)])
+    if (attribute.isInstancedBufferAttribute) attribute.gpuStays = true;
+  return mesh;
+}
+
 export class GroundProps {
   // moves(model): whether things of that model are drawn one by one elsewhere (groundlife.js)
   // plants: a <Plants> (groundleaves.js), or null for plants as they are in the game
@@ -125,15 +133,39 @@ export class GroundProps {
     this.moves = moves;
     this.root = new THREE.Group();
     this.root.name = 'BattleProps';
+    this.root.gpuShown = [];
     this.kinds = new Map(); // by model file and damaged state: its parts, or null
+    this.farByType = new Map((ground.numbers?.far || []).map(rule => [rule.type, rule]));
     this.tiles = new Map();
+    this.cells = new Map(); // by tile column and row: its group of solid meshes and its other meshes
     this.gone = []; // what tiles made anew had, freed at the end: other tiles draw from the same corners
     this.version = -1;
     this.changes = 0; // how often the tiles were looked over
   }
 
+  farFor(thing) {
+    if (!this.farByType.size) return null;
+    const name = (thing.type?.name || (typeof thing.type === 'string' ? thing.type : '')).trim().toUpperCase();
+    const rule = name ? this.farByType.get(name) || null : null;
+    // (a wreck keeps its own shape: the lighter model is that of the whole building)
+    return rule && thing.state ? (rule.wreck ||= { ...rule, steps: [] }) : rule;
+  }
+
+  farLookOf(look) {
+    return look?.tint ? { type: look.type, tint: look.tint } : null;
+  }
+
   async load() {
-    await Promise.all(this.ground.things.map(({ model, state, look }) => this.loadKind(model, state, look)));
+    const loads = [];
+    for (const thing of this.ground.things) {
+      loads.push(this.loadKind(thing.model, thing.state, thing.look));
+      const far = this.farFor(thing);
+      if (far) {
+        const farLook = this.farLookOf(thing.look);
+        for (const { model } of far.steps) loads.push(this.loadKind(model, 0, farLook));
+      }
+    }
+    await Promise.all(loads);
     this.follow();
     return this;
   }
@@ -233,20 +265,29 @@ export class GroundProps {
     for (const thing of this.ground.things) {
       if (!thing.state && !thing.look && this.moves(thing.model)) continue;
       const name = kindKey(thing.model, thing.state, thing.look),
-        kind = this.kinds.get(name);
+        kind = this.kinds.get(name),
+        far = this.farFor(thing),
+        farLook = far ? this.farLookOf(thing.look) : null;
       if (kind === undefined)
         this.loadKind(thing.model, thing.state, thing.look).catch(error => console.warn('thing on the ground', error));
+      if (far)
+        for (const { model } of far.steps)
+          if (this.kinds.get(kindKey(model, 0, farLook)) === undefined)
+            this.loadKind(model, 0, farLook).catch(error => console.warn('far thing on the ground', error));
       if (!kind || (kind.isFlower && this.colors.isInSnow(thing.x, thing.y))) continue;
       const column = Math.floor(thing.x / TILE),
         row = Math.floor(thing.y / TILE),
-        key = `${name}|${column}|${row}`;
+        key = `${name}${far ? '|' + far.type : ''}|${column}|${row}`;
       let tile = wanted.get(key);
-      if (!tile) wanted.set(key, (tile = { kind, column, row, things: [] }));
+      if (!tile) wanted.set(key, (tile = { kind, far, farLook, column, row, things: [] }));
       tile.things.push(thing);
     }
     for (const [key, tile] of this.tiles) if (!wanted.has(key)) this.dropTile(key, tile);
     for (const [key, tile] of wanted) {
-      const stamp = tile.things.map(thing => `${thing.x.toFixed(1)},${thing.y.toFixed(1)},${thing.z.toFixed(1)}`).join('|'),
+      const farStamp = tile.far
+          ? tile.far.steps.map(({ model }) => (this.kinds.get(kindKey(model, 0, tile.farLook)) ? '1' : '0')).join('')
+          : '',
+        stamp = `${farStamp}|${tile.things.map(thing => `${thing.x.toFixed(1)},${thing.y.toFixed(1)},${thing.z.toFixed(1)}`).join('|')}`,
         before = this.tiles.get(key);
       if (before?.stamp === stamp) continue;
       if (before) this.dropTile(key, before);
@@ -254,25 +295,127 @@ export class GroundProps {
     }
   }
 
-  dropTile(key, tile) {
-    this.tiles.delete(key);
-    for (const { mesh } of tile.drawn) {
-      this.root.remove(mesh);
-      this.gone.push(mesh);
+  cellOf(column, row) {
+    const key = `${column}|${row}`;
+    let cell = this.cells.get(key);
+    if (!cell) {
+      const block = new THREE.Group();
+      block.gpuBlock = { version: 0, layout: 0, ball: new THREE.Sphere().makeEmpty() };
+      block.visible = false;
+      block.matrixAutoUpdate = false;
+      block.updateMatrixWorld = () => {};
+      this.root.add(block);
+      this.cells.set(
+        key,
+        (cell = {
+          key,
+          x: (column + 0.5) * TILE,
+          y: (row + 0.5) * TILE,
+          tiles: new Set(),
+          block,
+          loose: new Set(),
+          maxReach: 0,
+          wasOn: false
+        })
+      );
     }
+    return cell;
   }
 
-  makeTile({ kind, column, row, things, stamp }) {
+  refreshCell(cell) {
+    if (!cell.tiles.size) {
+      cell.block.removeFromParent();
+      this.cells.delete(cell.key);
+      return;
+    }
+    cell.maxReach = 0;
+    for (const tile of cell.tiles) cell.maxReach = Math.max(cell.maxReach, tile.reach);
+    const { ball } = cell.block.gpuBlock;
+    ball.makeEmpty();
+    for (const mesh of cell.block.children) if (mesh.boundingSphere) ball.union(mesh.boundingSphere);
+    cell.block.gpuBlock.layout++;
+    cell.block.gpuBlock.version++;
+  }
+
+  dropTile(key, tile) {
+    this.tiles.delete(key);
+    tile.cell.tiles.delete(tile);
+    for (const { mesh } of tile.drawn) {
+      mesh.removeFromParent();
+      tile.cell.loose.delete(mesh);
+      this.gone.push(mesh);
+    }
+    this.refreshCell(tile.cell);
+  }
+
+  makeTile({ kind, far = null, farLook = null, column, row, things, stamp }) {
     const { city } = this.ground,
+      cell = this.cellOf(column, row),
       simplerFrom = city ? CITY_SIMPLER_FROM : SIMPLER_FROM,
       scale = Math.max(...things.map(thing => thing.scale || 1)),
       tall = Math.max(0, ...kind.parts.map(part => part.tall * scale)),
-      tile = { stamp, x: (column + 0.5) * TILE, y: (row + 0.5) * TILE, tall, reach: city && things.some(thing => thing.isFar) ? SKYLINE_SEEN : seenFrom(tall), drawn: [] };
-    for (const part of kind.leaves) this.addLeaves(tile, part, things);
+      baseReach = city && things.some(thing => thing.isFar) ? SKYLINE_SEEN : seenFrom(tall),
+      plan = far ? farStepsFor(far, baseReach) : null,
+      tile = {
+        stamp,
+        cell,
+        x: cell.x,
+        y: cell.y,
+        tall,
+        reach: plan ? plan.reach : baseReach,
+        drawn: []
+      };
+    if (plan?.steps.length) {
+      const ready = plan.steps
+        .map(step => ({ ...step, kind: this.kinds.get(kindKey(step.model, 0, farLook)) }))
+        .filter(step => step.kind?.parts.length);
+      if (ready.length) {
+        const nearReach = ready[0].near;
+        for (const part of kind.leaves) this.addLeaves(tile, part, things, cell, nearReach);
+        for (const part of kind.parts) {
+          if (kind.leaves.length) {
+            tile.drawn.push({
+              mesh: this.meshOf(part, part.geometry, things, cell),
+              near: -Infinity,
+              reach: -Infinity,
+              material: part.material,
+              far: null
+            });
+            continue;
+          }
+          if (kind.isTree && part.far === null) part.far = farLeaves(part.material) || false;
+          tile.drawn.push({
+            mesh: this.meshOf(part, part.geometry, things, cell),
+            near: -Infinity,
+            reach: nearReach,
+            material: part.material,
+            far: kind.isTree ? part.far || null : null
+          });
+        }
+        for (let i = 0; i < ready.length; i++) {
+          const step = ready[i],
+            to = i + 1 < ready.length ? ready[i + 1].near : tile.reach;
+          for (const part of step.kind.parts) {
+            if (step.kind.isTree && part.far === null) part.far = farLeaves(part.material) || false;
+            tile.drawn.push({
+              mesh: this.meshOf(part, part.geometry, things, cell),
+              near: step.near,
+              reach: to,
+              material: part.material,
+              far: step.kind.isTree ? part.far || null : null
+            });
+          }
+        }
+        cell.tiles.add(tile);
+        this.refreshCell(cell);
+        return tile;
+      }
+    }
+    for (const part of kind.leaves) this.addLeaves(tile, part, things, cell);
     for (const part of kind.parts) {
       if (kind.leaves.length) {
         tile.drawn.push({
-          mesh: this.meshOf(part, part.geometry, things),
+          mesh: this.meshOf(part, part.geometry, things, cell),
           near: -Infinity,
           reach: -Infinity,
           material: part.material,
@@ -281,20 +424,29 @@ export class GroundProps {
         continue;
       }
       const isSimpler = tall >= SIMPLER_ABOVE && !part.isPlant && part.geometry.attributes.position.count >= MANY_CORNERS * (kind.isTree ? 2 : 1),
-        full = this.meshOf(part, part.geometry, things);
+        full = this.meshOf(part, part.geometry, things, cell);
       if (kind.isTree && part.far === null) part.far = farLeaves(part.material) || false;
       tile.drawn.push({ mesh: full, near: -Infinity, reach: isSimpler ? simplerFrom : tile.reach, material: part.material, far: kind.isTree ? part.far || null : null });
       if (!isSimpler) continue;
       part.simple ??= this.simpler(part.geometry, kind.isTree ? largestPieces : simplerIndex);
-      if (part.simple) tile.drawn.push({ mesh: this.meshOf(part, part.simple, things), near: simplerFrom, reach: tile.reach, material: part.material, far: kind.isTree ? part.far || null : null });
+      if (part.simple)
+        tile.drawn.push({
+          mesh: this.meshOf(part, part.simple, things, cell),
+          near: simplerFrom,
+          reach: tile.reach,
+          material: part.material,
+          far: kind.isTree ? part.far || null : null
+        });
       else tile.drawn.at(-1).reach = tile.reach;
     }
+    cell.tiles.add(tile);
+    this.refreshCell(cell);
     return tile;
   }
 
   // The leaves or the wood of a fuller plant: with those added to it near by, with its own further off, and a tree of many far
   // off with its largest alone.
-  addLeaves(tile, part, things) {
+  addLeaves(tile, part, things, cell, limit = tile.reach) {
     const own = new THREE.InstancedBufferAttribute(
         Float32Array.from(things.flatMap(thing => ownLook(thing, this.colors.lookAt(thing.x, thing.y), part.color, part.isTree))),
         4
@@ -302,14 +454,14 @@ export class GroundProps {
       isLarge = part.isTree && part.far.index.count > MOST_LEAVES * 3,
       steps = [
         [part.geometry, -Infinity, THINS[1]],
-        [part.far, THINS[1], isLarge ? SIMPLER_FROM : tile.reach]
+        [part.far, THINS[1], isLarge ? SIMPLER_FROM : limit]
       ];
-    if (isLarge) steps.push([(part.simple ??= this.simpler(part.far, largestPieces)), SIMPLER_FROM, tile.reach]);
+    if (isLarge) steps.push([(part.simple ??= this.simpler(part.far, largestPieces)), SIMPLER_FROM, limit]);
     for (const [geometry, near, reach] of steps) {
-      if (near >= tile.reach) continue;
-      const mesh = this.meshOf({ ...part, matrix: ONE_PLACE, own }, geometry, things);
+      if (near >= limit) continue;
+      const mesh = this.meshOf({ ...part, matrix: ONE_PLACE, own, isPlant: true }, geometry, things, cell);
       mesh.userData.isPlant = true; // (its model's own parts throw the shadow)
-      tile.drawn.push({ mesh, near, reach: Math.min(reach, tile.reach), material: part.material, far: null });
+      tile.drawn.push({ mesh, near, reach: Math.min(reach, limit), material: part.material, far: null });
     }
   }
 
@@ -323,7 +475,7 @@ export class GroundProps {
     return simple;
   }
 
-  meshOf(part, source, things) {
+  meshOf(part, source, things, cell) {
     const geometry = new THREE.BufferGeometry();
     for (const [name, attribute] of Object.entries(source.attributes)) geometry.setAttribute(name, attribute);
     geometry.setIndex(source.index);
@@ -336,25 +488,59 @@ export class GroundProps {
         'instanceTint',
         new THREE.InstancedBufferAttribute(Float32Array.from(things.flatMap(() => part.tint || [0, 0, 0, 0])), 4)
       );
-    const mesh = new THREE.InstancedMesh(geometry, part.material, things.length);
+    const mesh = stays(new THREE.InstancedMesh(geometry, part.material, things.length));
     things.forEach((thing, i) => mesh.setMatrixAt(i, place.fromArray(thing.matrix).multiply(part.matrix)));
     mesh.computeBoundingSphere();
     mesh.matrixAutoUpdate = false;
     mesh.visible = false;
     mesh.userData.isPlant = part.isPlant;
-    this.root.add(mesh);
+    if (!part.isPlant && !part.material.transparent && geometry.attributes.instanceTint) cell.block.add(mesh);
+    else {
+      cell.loose.add(mesh);
+      this.root.add(mesh);
+    }
     return mesh;
   }
 
   // Shows what is near enough to the eye.
   show(eye) {
-    for (const tile of this.tiles.values()) {
-      const away = Math.hypot(tile.x - eye.x, tile.y - eye.y) - TILE * 0.7;
-      for (const { mesh, near, reach, material, far } of tile.drawn) {
-        mesh.visible = away >= near && away < reach;
-        if (far) mesh.material = away > THIN_FROM ? far : material;
-      }
+    const shown = [];
+    for (const cell of this.cells.values()) {
+      const away = Math.hypot(cell.x - eye.x, cell.y - eye.y) - TILE * 0.7;
+      if (away >= cell.maxReach && !cell.wasOn) continue;
+      let anyBlock = false,
+        anyLoose = false,
+        changed = false,
+        swapped = false;
+      for (const tile of cell.tiles)
+        for (const { mesh, near, reach, material, far } of tile.drawn) {
+          const on = away >= near && away < reach;
+          if (mesh.visible !== on) {
+            mesh.visible = on;
+            if (mesh.parent === cell.block) changed = true;
+          }
+          if (far) {
+            const want = away > THIN_FROM ? far : material;
+            if (mesh.material !== want) {
+              mesh.material = want;
+              if (mesh.parent === cell.block) swapped = true;
+            }
+          }
+          if (on) {
+            if (mesh.parent === cell.block) anyBlock = true;
+            else {
+              anyLoose = true;
+              shown.push(mesh);
+            }
+          }
+        }
+      cell.block.visible = anyBlock;
+      if (anyBlock) shown.push(cell.block);
+      if (swapped) cell.block.gpuBlock.layout++;
+      if (changed || swapped) cell.block.gpuBlock.version++;
+      cell.wasOn = anyBlock || anyLoose;
     }
+    this.root.gpuShown = shown;
   }
 
   // What throws a shadow: everything but grass and low bushes.

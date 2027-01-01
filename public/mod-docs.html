@@ -386,6 +386,8 @@
             Keep the parts of the game's HUD you do not want to draw yourself with <code>View.Keep_Part</code>. To show what only your rules
             know, such as a wave or a score, give it a name in the battle script with <code>HUD.Set_Value("Wave", 3)</code> and read it in the
             HUD script with <code>View.Get_Value("Wave")</code>. That works for every player of a multiplayer battle.
+            <code>Flight.Get_State()</code> gives the craft's place and heading (<code>X</code>, <code>Y</code>, <code>Z</code> and
+            <code>Heading</code>), and <code>View.Get_Height(x, y)</code> gives the ground height over land.
           </p>
           <p>
             The HUD is for craft, in the cockpit and from behind. Ships with a captain, people on foot and the screen where a player chooses a
@@ -486,7 +488,8 @@
           <div data-snippet="deploy-screen"></div>
           <p>
             What can be chosen comes from your battle script, with <code>Deploy.Set_Craft</code>, and the battle still takes the points and
-            keeps the limits. Mark what can be clicked with <code>Pen.Mark_Area</code> each time you draw. Enter launches what is chosen, unless
+            keeps the limits. Mark what can be clicked with <code>Pen.Mark_Area</code> each time you draw, and show a logo or other
+            picture file from <code>Data/Art/Textures</code> with <code>Pen.Draw_Picture</code>. Enter launches what is chosen, unless
             your script has <code>On_Key</code> to handle keys and controllers itself. Esc still opens the menu.
           </p>
           <p>
@@ -671,9 +674,14 @@
           <p>
             You can also make a land map just for such battles, with streets, caves, bridges and roofs to fly under. With
             <code>Made="Yes"</code> it is taken as you made it, and nothing is moved or added. With <code>Country="Yes"</code> the land goes
-            on past its edge as round the maps of the game. Your maps can have times of day as well: a light for each in the map file,
-            chosen by a setting of your mode like the weather, lamps that are bright only at night, and traffic that flies along its
-            streets:
+            on past its edge as round the maps of the game, or add a <code>&lt;Country&gt;</code> with <code>&lt;Region&gt;</code> rows to
+            choose the kinds of land, growth, textures and props outside any map yourself:
+          </p>
+          <div data-snippet="battle-ground-country"></div>
+          <p>
+            Your maps can have times of day as well: a light for each in the map file, chosen by a setting of your mode like the weather,
+            lamps that are bright only at night, traffic that flies along its streets, and lighter models for tall props in the distance
+            with <code>&lt;Prop_Far&gt;</code> (shadows and hits still use the near model):
           </p>
           <div data-snippet="made-ground"></div>
           <p>
@@ -726,7 +734,8 @@
           </p>
           <p>
             A <code>&lt;Hero&gt;</code> row can name any squadron, not only a Hero. Its pilots use what you gave them with the key
-            <code>Hero_Ability</code>.
+            <code>Hero_Ability</code>. A <code>Blast</code> can give craft their own damage with <code>Damage_To_Craft</code> and
+            <code>Edge_Damage_To_Craft</code>, and uses <code>Damage</code> and <code>Edge_Damage</code> when left out.
           </p>
           <p>
             A <code>&lt;Look&gt;</code> of the kinds <code>Model</code>, <code>Hull</code>, <code>Band</code> and <code>Beam</code> draws a

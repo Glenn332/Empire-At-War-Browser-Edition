@@ -274,7 +274,10 @@ struct VOut {
 fn bayer2(a0: vec2f) -> f32 { let a = floor(a0); return fract(a.x / 2.0 + a.y * a.y * 0.75); }
 fn bayer4(a: vec2f) -> f32 { return bayer2(0.5 * a) * 0.25 + bayer2(a); }
 fn tinted(c: vec3f, t: vec4f) -> vec3f { return select(mix(c, t.rgb, t.a), c, t.a < 0.0); }
-fn objectTint(t: vec4f) -> vec4f { return select(vec4f(1.0), vec4f(t.rgb, t.a + 2.0), t.a < 0.0 && t.a > -4.0); }
+fn objectTint(t: vec4f) -> vec4f { return select(vec4f(1.0), vec4f(t.rgb, t.a + 2.0), t.a < 0.0 && t.a > -2.5); }
+// (alpha -3: a craft over a land map, where it is: how much of the sun, of the sky and of the highlight it gets, game/craftshade.js)
+fn hullLight(c: vec3f, own: f32) -> vec3f { let p = max(max(c.r, c.g), max(c.b, 0.001)); return c * select(1.0, (0.7 + 0.35 * (1.0 - exp((0.7 - p) * 2.0))) / p, own > 0.5 && p > 0.7); }
+fn placeShade(t: vec4f, s: vec4f) -> vec4f { return select(select(vec4f(1.0, 1.0, 1.0, 0.0), vec4f(s.rgb, 1.0), s.a < -2.5 && s.a > -3.5), vec4f(t.rgb, 1.0), t.a < -2.5 && t.a > -3.5); }
 fn cutAway(t: vec4f, at: vec3f) -> bool { return t.a < -4.0 && dot(at.xy, t.xy) < t.z; }
 fn haze(at: vec3f) -> f32 { return select(1.0, clamp((P.fogRange.y - distance(P.cameraPosition, at)) / max(1.0, P.fogRange.y - P.fogRange.x), 0.0, 1.0), P.fogRange.y > 0.0); }
 `);
@@ -420,10 +423,11 @@ fn rock(p: vec3f) -> f32 {
   var shadowLit = sunlit(v.vWorldPos, normalize(v.vNormal) * select(-1.0, 1.0, front));
   ${on('SELF_SHADOW') ? 'if (P.shadowOn > 0.5) { shadowLit = min(shadowLit, smoothstep(-0.05, 0.05, dot(normalize(v.vNormal) * select(-1.0, 1.0, front), P.sunDir))); }' : ''}
   let mapShadow = P.shadowTint.x >= 0.0;
-  let sun = select(mix(0.38, 1.0, shadowLit), 1.0, mapShadow);
+  let own = placeShade(v.vTint, D.tint);
+  let sun = select(mix(mix(0.38, 0.12, own.w), 1.0, shadowLit), 1.0, mapShadow && own.w < 0.5) * own.x;
   let sunTerm = ${on('BUMP') ? 'max(dot(n, P.sunDir), 0.0)' : 'fillTerm(gn, P.sunDir)'};
   let deepShare = shadeShare(v.vWorldPos);
-  var light = mix(P.ambient, P.deepShade.rgb, deepShare) + (P.fillColor * fillTerm(gn, P.fillDir) + P.fillColor2 * fillTerm(gn, P.fillDir2)) * (1.0 - deepShare) + P.sunColor * sunTerm * sun;
+  var light = (mix(P.ambient, P.deepShade.rgb, deepShare) + (P.fillColor * fillTerm(gn, P.fillDir) + P.fillColor2 * fillTerm(gn, P.fillDir2)) * (1.0 - deepShare)) * own.y + P.sunColor * sunTerm * sun;
   var boltSum = vec3f(0.0);
   for (var bi = 0; bi < 16; bi++) {
     if (f32(bi) >= P.boltN) { break; }
@@ -434,17 +438,17 @@ fn rock(p: vec3f) -> f32 {
   }
   light += min(boltSum, vec3f(1.4));
   let vv = normalize(P.cameraPosition - v.vWorldPos);
-  let sp = pow(max(dot(n, normalize(P.sunDir + vv)), 0.0), 16.0) * sun;
+  let sp = pow(max(dot(n, normalize(P.sunDir + vv)), 0.0), 16.0) * sun * own.z;
   let ls = objectTint(D.tint) * objectTint(v.vTint);
   ${
     on('NATIVE_MESH_GLOSS_EMISSIVE')
       ? 'var col = albedo * D.emissive * 2.0;'
       : on('SPECGLOW')
-        ? `let sh = pow(max(dot(n, normalize(P.sunDir + vv)), 1e-4), st.a * 32.0) * sun;
-  var col = albedo * D.diffuse * light * ls.rgb + P.sunSpecular * st.rgb * sh + D.emissive * nt.a;`
-        : 'var col = albedo * (2.0 * D.emissive + D.diffuse * light * ls.rgb) + D.specular * P.sunSpecular * sp * gloss;'
+        ? `let sh = pow(max(dot(n, normalize(P.sunDir + vv)), 1e-4), st.a * 32.0) * sun * own.z;
+  var col = albedo * hullLight(D.diffuse * light * ls.rgb, own.w) + P.sunSpecular * st.rgb * sh + D.emissive * nt.a;`
+        : 'var col = albedo * (2.0 * D.emissive + hullLight(D.diffuse * light * ls.rgb, own.w)) + D.specular * P.sunSpecular * sp * gloss;'
   }
-  ${on('REFLECT') ? 'col += skyAt(reflect(-vv, n)) * D.specular * nt.a;' : ''}
+  ${on('REFLECT') ? 'col += skyAt(reflect(-vv, n)) * D.specular * nt.a * own.y;' : ''}
   col = tinted(col, D.tint);
   col = tinted(col, v.vTint);
   ${
@@ -455,7 +459,7 @@ fn rock(p: vec3f) -> f32 {
   }
   ${on('FOW_DIM') ? 'col *= seen;' : ''}
   col = mix(hazeAt(v.vWorldPos), col, haze(v.vWorldPos));
-  if (mapShadow) { col *= mix(vec3f(1.0), mix(P.shadowTint, vec3f(1.0), shadowLit), throughCloud(v.vWorldPos)); }
+  if (mapShadow && own.w < 0.5) { col *= mix(vec3f(1.0), mix(P.shadowTint, vec3f(1.0), shadowLit), throughCloud(v.vWorldPos)); }
   ${on('ALPHA') && !cutEarly ? cut : ''}
   return vec4f(col, ${on('ALPHA') ? 'base.a * ' : ''}D.opacity * ls.a);
 }`);
@@ -1021,7 +1025,7 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f ${colors ? 
   ${map ? 'o.vUv = (mat3x3f(D.uv0.xyz, D.uv1.xyz, D.uv2.xyz) * vec3f(i.uv, 1.0)).xy;' : 'o.vUv = vec2f(0.0);'}
   var mv = vec4f(i.position, 1.0);
   ${instanced ? 'mv = mat4x4f(i.im0, i.im1, i.im2, i.im3) * mv;' : ''}
-  mv = D.modelView * mv;
+  mv = P.view * D.model * mv;
   o.pos = glDepth(P.proj * mv);
   return o;
 }
@@ -1053,6 +1057,7 @@ const basic = {
     instance: instanced ? [['instanceMatrix', 16, 8]] : []
   }),
   layout: texBinding(0),
+  modelView: false,
   textures: m => [m.map],
   params(m, f, o) {
     col3(f, o, m.color);
@@ -1111,6 +1116,8 @@ export function simple(spec) {
     textures: m => [...(spec.textures || []).map(t => m.uniforms[t] && m.uniforms[t].value), ...(spec.soft ? [env.softDepth] : [])],
     soft: spec.soft ? () => true : undefined,
     copiesScene: spec.copiesScene, // (scenepicture.js)
+    // (false: it has no use for a thing's place before the camera, which is another in every frame)
+    modelView: spec.modelView,
     params(m, f, base) {
       const U = m.uniforms;
       for (const [name, kind, k] of at) {

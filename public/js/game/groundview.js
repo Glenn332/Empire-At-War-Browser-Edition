@@ -334,6 +334,7 @@ export class GroundView {
     this.root.removeFromParent();
     clearSkyAtlas();
     this.letGo();
+    this.renderer.gpu?.forget?.();
     resetLighting();
   }
 

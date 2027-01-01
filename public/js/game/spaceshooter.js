@@ -48,6 +48,7 @@ import { boltSpeed } from './boltspeeds.js';
 import { crashOnGround, groundRules, meetGround, speedAfter, wayAfter } from './groundhits.js';
 import { pilotName } from './abilitytext.js';
 import { lockTimes } from './battleclouds.js';
+import { guardPeaks } from './audiopeaks.js';
 import { isInWeather, missileReach } from './battleweather.js';
 import { ownLine, ownText } from '../ownlabels.js';
 
@@ -4730,6 +4731,7 @@ export class SpaceShooter extends ShooterBattle {
 
   frame(real) {
     const g = this.game;
+    guardPeaks(g.audio, true);
     if (g.orbitalWin) return;
     this.padStep(real);
     this.ov.frame(real);
@@ -6588,6 +6590,7 @@ export class SpaceShooter extends ShooterBattle {
   dispose() {
     this.finish();
     this.disposed = true;
+    guardPeaks(this.game.audio, false);
     this.cockpit?.dispose();
     this.flightHud?.dispose();
     this.deployScreen?.dispose();

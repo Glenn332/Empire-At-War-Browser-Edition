@@ -43,10 +43,12 @@ export const GROUND_NUMBERS = {
   craftFall: false, // whether craft shot down fall to the ground (groundfalls.js)
   isMade: false, // whether the map was made for such a battle and is taken as it is (groundmade.js)
   hasCountry: false, // whether open country goes on past the edge of a made map, as round other maps
+  country: null, // how the open country past the map is made (groundcountry.js), or null: the engine chooses
   isDrawn: true, // whether the ground is seen: a made map can have models of its own over it
   floor: null, // the height on the map that is height 0 of the battle, or null: its middling ground
   notSolid: [], // parts of names of things on a made map that craft and shots go through
   looks: [], // things that stand in a pose or a tint of their own (groundposes.js)
+  far: [], // lighter models and draw distances for props (groundfar.js)
   lanes: [], // along which things fly (groundtraffic.js)
   city: null, // how a city goes on past its map (groundcity.js), or null: the land beyond it is open country
   ways: '' // the file with the ways through it (groundways.js)

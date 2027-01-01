@@ -39,6 +39,11 @@ const GROWTH = {
 const SOWN_EVERY = 150;
 
 const remainder = (value, by) => ((value % by) + by) % by;
+const bareTexture = name =>
+  (name || '')
+    .toUpperCase()
+    .replace(/^.*[\\/]/, '')
+    .replace(/\.[A-Z0-9]+$/, '');
 // A number from 0 to 1 that says nothing about its neighbours.
 const drawn = (x, y, which) => (((noise(x * 3.17 + which * 7.31, y * 2.71 - which * 5.13) + 1) / 2) * 7919.37) % 1;
 const pick = (list, share) => list[Math.floor(share * list.length) % list.length];
@@ -46,14 +51,16 @@ const pick = (list, share) => list[Math.floor(share * list.length) % list.length
 export class LandBeyond {
   constructor(ground) {
     this.ground = ground;
+    this.country = ground.numbers.country || null;
     this.regions = new Map();
     // the regions about a place, the nearest first, each with its share
     this.near = [];
     this.shares = [];
     this.readMap();
+    this.resolveRegions();
     this.addLayers();
     this.kinds = this.kindsOf();
-    this.lakes = this.hasLakes ? this.greatLakes() : [];
+    this.lakes = this.hasLakes && (!this.regionSpecs || this.regionSpecs.some(spec => spec.land === 'lake')) ? this.greatLakes() : [];
   }
 
   // ---- what the map is made of ----
@@ -123,6 +130,34 @@ export class LandBeyond {
     return this.flats[0];
   }
 
+  // Matches any named ground textures of <Country> regions against the map's layers.
+  resolveRegions() {
+    // (lakes and rivers need the water of the map)
+    const specs = this.country?.regions.filter(({ land }) => this.hasWater || (land !== 'lake' && land !== 'river'));
+    if (specs && specs.length < this.country.regions.length)
+      console.warn('Lake and River regions of <Country> were left out: the map has no water');
+    if (!specs?.length) {
+      this.regionSpecs = null;
+      this.totalShare = 0;
+      return;
+    }
+    const { layers } = this.ground.map.terrain,
+      available = layers
+        .map((layer, id) => ({ id, name: layer?.texture || '', hole: !!layer?.hole }))
+        .filter(layer => layer.name && !layer.hole);
+    this.regionSpecs = specs.map(spec => {
+      const chosenLayers = spec.layers.length
+        ? available.filter(layer => {
+            const bare = bareTexture(layer.name),
+              upper = layer.name.toUpperCase();
+            return spec.layers.some(wanted => bare === wanted || upper.includes(wanted));
+          })
+        : [];
+      return { ...spec, chosenLayers };
+    });
+    this.totalShare = this.regionSpecs.reduce((sum, spec) => sum + spec.share, 0);
+  }
+
   // Over kilometres one texture shows as a grid, so each ground also lies in patches turned and sized differently, and
   // rock lies along the face it is on.
   addLayers() {
@@ -143,7 +178,11 @@ export class LandBeyond {
       add(this.rock, (from, tile) => ({ turn: way * QUARTER + 0.16, tilt: 0.83, tile: tile * 0.95 }))
     ]);
     this.patches = new Map();
-    for (const flat of this.flats)
+    const toPatch = [...this.flats];
+    if (this.regionSpecs)
+      for (const spec of this.regionSpecs)
+        for (const layer of spec.chosenLayers) if (!toPatch.some(other => other.id === layer.id)) toPatch.push(layer);
+    for (const flat of toPatch)
       this.patches.set(flat.id, [
         flat.id,
         add(flat, (from, tile, turn) => ({ turn: turn + 2.1, tile: tile * 1.5, diffuse: dimmed(from.diffuse, 0.94) })),
@@ -174,10 +213,20 @@ export class LandBeyond {
     return region;
   }
 
+  pickSpec(share) {
+    let at = share * this.totalShare;
+    for (const spec of this.regionSpecs) {
+      at -= spec.share;
+      if (at < 0) return spec;
+    }
+    return this.regionSpecs[this.regionSpecs.length - 1];
+  }
+
   makeRegion(column, row) {
-    const { ground, kinds, flats } = this,
+    const { ground, kinds, flats, regionSpecs } = this,
       draw = which => drawn(column, row, which),
       angle = draw(3) * Math.PI * 2,
+      spec = regionSpecs ? this.pickSpec(draw(8)) : null,
       region = {
         x: (column + 0.5 + (draw(1) - 0.5) * 2 * SHIFTED) * REGION,
         y: (row + 0.5 + (draw(2) - 0.5) * 2 * SHIFTED) * REGION,
@@ -185,17 +234,33 @@ export class LandBeyond {
         cos: Math.cos(angle),
         sin: Math.sin(angle),
         own: draw(4),
-        kind: kinds[remainder(2 * column + 3 * row, kinds.length)],
+        kind: spec ? spec.land : kinds[remainder(2 * column + 3 * row, kinds.length)],
+        spec,
         away: 0,
         mapColumn: 0,
         mapRow: 0
       };
-    if ((region.kind === 'lake' || region.kind === 'river') && ground.pastBattle(region.x, region.y) > WATER_PAST - REGION * 0.6) region.kind = this.trees > 60 ? 'wood' : 'plain';
+    if ((region.kind === 'lake' || region.kind === 'river') && ground.pastBattle(region.x, region.y) > WATER_PAST - REGION * 0.6) {
+      if (regionSpecs) {
+        const dry = regionSpecs.find(other => other.land !== 'lake' && other.land !== 'river');
+        if (dry) {
+          region.spec = dry;
+          region.kind = dry.land;
+        } else region.kind = 'plain';
+      } else region.kind = this.trees > 60 ? 'wood' : 'plain';
+    }
     if (region.kind === 'map') this.choosePart(region, draw);
-    const liked = LIKES[region.kind] ? flats.filter(layer => LIKES[region.kind].test(layer.name)) : [];
-    region.main = pick(liked.length ? liked : BARE.has(region.kind) ? flats : this.soils, draw(5));
-    region.second = pick(flats, draw(6));
-    region.third = pick(flats, draw(7));
+    const chosen = region.spec?.chosenLayers;
+    if (chosen?.length) {
+      region.main = pick(chosen, draw(5));
+      region.second = pick(chosen, draw(6));
+      region.third = pick(chosen, draw(7));
+    } else {
+      const liked = LIKES[region.kind] ? flats.filter(layer => LIKES[region.kind].test(layer.name)) : [];
+      region.main = pick(liked.length ? liked : BARE.has(region.kind) ? flats : this.soils, draw(5));
+      region.second = pick(flats, draw(6));
+      region.third = pick(flats, draw(7));
+    }
     return region;
   }
 
@@ -294,12 +359,13 @@ export class LandBeyond {
         const away = Math.abs(noise(along / 3800, across / 1500) + 0.16 * noise(x / 640, y / 640)),
           dry = Math.max(lowLand, this.plainHeight(x, y) + 0.05 * relief),
           valley = lowLand + (dry - lowLand) * easedBetween(0.07, 0.34, away),
-          bed = ground.water - 42;
+          bed = (ground.water ?? 0) - 42;
         return bed + (valley - bed) * easedBetween(0.05, 0.11, away);
       }
       case 'lake': {
-        const land = 0.7 * noise(x / 1900 + region.own * 50, y / 1900) + 0.3 * noise(x / 620, y / 620);
-        return Math.max(ground.water - 70, ground.water + 14 + relief * 0.42 * (land - 0.1));
+        const water = ground.water ?? 0,
+          land = 0.7 * noise(x / 1900 + region.own * 50, y / 1900) + 0.3 * noise(x / 620, y / 620);
+        return Math.max(water - 70, water + 14 + relief * 0.42 * (land - 0.1));
       }
       case 'wood':
         return Math.max(lowLand, relief * (0.17 * noise(x / 1500, y / 1500 + 3) + 0.07 * noise(x / 520, y / 520) + 0.04));
@@ -316,6 +382,7 @@ export class LandBeyond {
 
   // How high the far mountains are in the direction of a place, 0 to 1: none in some.
   mountainsToward(x, y) {
+    if (this.country && !this.country.mountains) return 0;
     const away = Math.hypot(x, y) || 1;
     return easedBetween(-0.2, 0.35, noise((x / away) * 1.9, (y / away) * 1.9));
   }
@@ -478,7 +545,8 @@ export class LandBeyond {
       isThird = 0.6 * noise(x / 1100, y / 1100 - region.own * 30) - ragged > 0.33,
       chosen = isSecond ? region.second : isThird ? region.third : region.main,
       // (flat rock shows rows of its own cracks, so other ground shows through it)
-      isCovered = ROCKY.test(chosen.name) && noise(x / 210 - 11, y / 210) + 0.5 * noise(x / 75, y / 75) > 0.15;
+      isCovered =
+        !region.spec?.chosenLayers?.length && ROCKY.test(chosen.name) && noise(x / 210 - 11, y / 210) + 0.5 * noise(x / 75, y / 75) > 0.15;
     return this.patched((isCovered ? this.soils[Math.floor(region.own * 97) % this.soils.length] : chosen).id, x, y);
   }
 
@@ -525,10 +593,32 @@ export class LandBeyond {
 
   // Puts trees out to `treesTo` past the battle, and rocks and plants out to `reach`, by the kind of land:
   // put(one of the list, x, y, turn in degrees, size).
-  sow({ trees, rocks, plants }, reach, treesTo, put) {
+  sow({ trees, rocks, plants, all = [], extra = [] }, reach, treesTo, put) {
     const { ground } = this,
       columns = Math.ceil((ground.halfX + treesTo) / SOWN_EVERY),
-      rows = Math.ceil((ground.halfY + treesTo) / SOWN_EVERY);
+      rows = Math.ceil((ground.halfY + treesTo) / SOWN_EVERY),
+      defaultKinds = { trees, rocks, plants },
+      specKinds = new Map();
+    if (this.regionSpecs)
+      for (const spec of this.regionSpecs) {
+        if (!spec.things.length) continue;
+        const wanted = new Set(spec.things),
+          matches = item => wanted.has(item.type?.name?.toUpperCase()),
+          own = {
+            trees: trees.filter(matches),
+            rocks: rocks.filter(matches),
+            plants: plants.filter(matches)
+          },
+          seen = new Set([...own.trees, ...own.rocks, ...own.plants]);
+        for (const item of [...all, ...extra]) {
+          if (seen.has(item) || !matches(item)) continue;
+          seen.add(item);
+          if (TREES.test(item.name)) own.trees.push(item);
+          else if (ROCKS.test(item.name)) own.rocks.push(item);
+          else own.plants.push(item);
+        }
+        specKinds.set(spec, own);
+      }
     for (let column = -columns; column < columns; column++)
       for (let row = -rows; row < rows; row++) {
         const draw = which => drawn(column * 0.317, row * 0.293, which),
@@ -537,14 +627,36 @@ export class LandBeyond {
           past = ground.pastBattle(x, y);
         if (past > treesTo || !ground.isBeyond(x, y)) continue;
         const region = this.regionAt(x, y),
-          growth = GROWTH[region.kind];
-        if (!growth) continue;
-        const what = draw(3),
-          thick = region.kind === 'wood' ? (noise(x / 640, y / 640 + 20) > -0.22 ? 1 : 0.05) : noise(x / 520 + 60, y / 520) > 0.05 ? 1.7 : 0.35;
+          spec = region.spec,
+          base =
+            GROWTH[region.kind] ||
+            (spec && (spec.trees !== null || spec.rocks !== null || spec.plants !== null) ? { trees: 0, rocks: 0, plants: 0 } : null);
+        if (!base) continue;
+        const treesRate = spec?.trees ?? base.trees,
+          rocksRate = spec?.rocks ?? base.rocks,
+          plantsRate = spec?.plants ?? base.plants,
+          what = draw(3),
+          thick =
+            spec && spec.clearings !== null
+              ? spec.clearings <= 0
+                ? 1
+                : spec.clearings >= 1
+                  ? 0
+                  : noise(x / 640, y / 640 + 20) > spec.clearings * 2 - 1
+                    ? 1
+                    : 0.05
+              : region.kind === 'wood'
+                ? noise(x / 640, y / 640 + 20) > -0.22
+                  ? 1
+                  : 0.05
+                : noise(x / 520 + 60, y / 520) > 0.05
+                  ? 1.7
+                  : 0.35,
+          regionKinds = (spec && specKinds.get(spec)) || defaultKinds;
         let kind = null;
-        if (what < growth.trees * thick) kind = trees;
-        else if (past < reach && what > 1 - growth.rocks * thick) kind = rocks;
-        else if (past < reach && what > 0.45 && what < 0.45 + growth.plants * thick) kind = plants;
+        if (regionKinds.trees.length && what < treesRate * thick) kind = regionKinds.trees;
+        else if (past < reach && regionKinds.rocks.length && what > 1 - rocksRate * thick) kind = regionKinds.rocks;
+        else if (past < reach && regionKinds.plants.length && what > 0.45 && what < 0.45 + plantsRate * thick) kind = regionKinds.plants;
         if (kind?.length) put(pick(kind, draw(6)), x, y, 360 * draw(4), 0.85 + 0.35 * draw(5));
       }
   }

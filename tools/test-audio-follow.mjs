@@ -224,4 +224,17 @@ assert.equal(context.panners.at(-1).positionZ.value, 3002, 'the pilot shot keeps
 assert.equal(flight.positional.size, 32);
 flight.listenFrom(camera);
 assert.notEqual(context.listener.positionZ.value, 3000, 'leaving the craft restores the camera listener');
+
+// The page's sounds go on into the next battle: none may keep the last one by the unit it followed.
+const last = new Audio();
+Object.assign(last, { ctx: context, master: audio.master, buffer: audio.buffer, space3D: audio.space3D });
+last.listenFrom(camera);
+last.playFrom({ x: 5, y: 0, dead: false }, 'Test_Fighter_Flyby', 0, 0);
+await settle();
+const [going] = [...last.positional];
+assert.ok(going.from && last.following.has(going));
+last.reset();
+assert.equal(going.from, null, 'after a battle a sound that still plays has let its unit go');
+assert.equal(last.following.size, 0);
+assert.ok(last.positional.has(going), 'and plays on to its end');
 console.log('audio follow ok');
