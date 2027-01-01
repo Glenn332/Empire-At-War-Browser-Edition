@@ -35,6 +35,7 @@ import { modesWith } from './gamemodes.js';
 import { battlefrontResolveAllowed, refusalText } from './battlefrontresolve.js';
 import { GunHeat } from './gunheat.js';
 import { Cruise, cruiseShareOf, cruiseSpeedOf, tellCruise } from './craftcruise.js';
+import { cruisingOf } from './pilotcruise.js';
 import { craftLimits, isNearLimits } from './craftlimits.js';
 import { fly, takeRearms, WEAPONS } from './craftorders.js';
 import { recordRow } from './pilotrecords.js';
@@ -4665,7 +4666,7 @@ export class SpaceShooter extends ShooterBattle {
     out.z = pz + _f.z * ahead;
     const behind = (px - u.x) * _f.x + (py - u.y) * _f.y + (pz - u.z) * _f.z;
     const v = (lead.speed || 0) + clamp(behind * 1.3, -top * 0.5, top * 0.9);
-    out.v = clamp(v, low * 0.5, top * 1.6);
+    out.v = clamp(v, low * 0.5, Math.max(top * 1.6, cruisingOf(u)));
     out.k = (out.v > top && top > 0 ? out.v / top : 1) * (leaving?.turn ?? 1);
     out.fire = T && !leaving?.isKept && (T.x - u.x) ** 2 + (T.y - u.y) ** 2 < 1600 * 1600 ? T : null;
     return out;

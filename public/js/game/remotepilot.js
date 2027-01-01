@@ -7,6 +7,7 @@ import { AlternateBudget } from './alternatefire.js';
 import { controlRulesOf } from './controlrules.js';
 import { CraftCommander, VOLLEY, isBomb, isHoming } from './craftcommander.js';
 import { tellCruise } from './craftcruise.js';
+import { cruisingOf } from './pilotcruise.js';
 import { craftLimits } from './craftlimits.js';
 import { mayFire, takeRearms } from './craftorders.js';
 import { shotDamage } from './sim.js';
@@ -274,7 +275,7 @@ export class RemotePilot extends CraftCommander {
     o.x = lead.x + c * ahead - s * aside;
     o.y = lead.y + s * ahead + c * aside;
     o.z = (lead.z || 0) + up;
-    o.v = Math.max(low, Math.min(top, lead.speed * 1.05));
+    o.v = Math.max(low, Math.min(Math.max(top, cruisingOf(u)), lead.speed * 1.05));
     o.k = leaving?.turn ?? 1;
     const T = this.target;
     o.fire = T && !T.dead && !leaving?.isKept ? T : null;

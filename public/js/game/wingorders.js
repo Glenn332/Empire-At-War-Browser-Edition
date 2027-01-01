@@ -2,6 +2,7 @@
 // they cover the pilot or attack the target. Runs where the battle runs: on the host for the players who joined.
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { LOGIC_FPS } from './sim.js';
+import { cruisingOf } from './pilotcruise.js';
 import { leavingOf } from './wingarrival.js';
 
 export const ORDERS = { Attack: 'attack my target', Cover: 'cover me', Form_Up: 'form up', Free: 'engage at will' };
@@ -148,7 +149,7 @@ export class WingOrders {
     out.x = x + _ahead.x * far;
     out.y = y + _ahead.y * far;
     out.z = z + _ahead.z * far;
-    out.v = clamp((lead.speed || 0) + clamp(behind * 1.3, -top * 0.5, top * 0.9), low * 0.5, top * 1.6);
+    out.v = clamp((lead.speed || 0) + clamp(behind * 1.3, -top * 0.5, top * 0.9), low * 0.5, Math.max(top * 1.6, cruisingOf(unit)));
     out.k = (out.v > top && top > 0 ? out.v / top : 1) * (leaving?.turn ?? 1);
     out.fire = null;
     return out;

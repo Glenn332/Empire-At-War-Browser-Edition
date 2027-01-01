@@ -86,7 +86,7 @@ export class FighterDecisions {
     if (group.length !== s.fighters.length) return false;
     // Battlefront mode steers fighters through hooks the kernel does not run, and so does the land under a battle.
     const w = this.world;
-    if (s.pilot || w.flightWing || w.evade || w.detour || w.ground) return false;
+    if (s.pilot || w.flightWing || w.evade || w.detour || w.ground || w.controlRules?.values.Cruise_Speed > 1) return false;
     for (const f of s.fighters) if (f.pilot) return false;
     for (const f of s.fighters) if (f.dead || !f.slot || !f.fstate) return false;
     const mode = s.mode || 'idle',
