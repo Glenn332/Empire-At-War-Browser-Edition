@@ -315,7 +315,8 @@ function discount(type, context, price) {
       !a.excludedCategories.some(c => c === 'ALL' || categories.has(c));
     if (!explicit && !category) continue;
     if (a.wide) cap = Math.min(cap, 0.99);
-    groups.set(a.category, Math.max(groups.get(a.category) || 0, a.amount));
+    // the best of a stacking category counts, and that is a penalty when the category holds nothing else
+    groups.set(a.category, Math.max(groups.get(a.category) ?? -Infinity, a.amount));
   }
   return (
     1 -
