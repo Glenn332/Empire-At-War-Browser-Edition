@@ -416,7 +416,7 @@ function parseZones(r, c) {
 }
 
 function parseTerrain(r, c) {
-  const t = { size: 0, width: 0, depth: 0, heights: null, layerIndex: null, shade: null, layers: [], water: null, passability: null };
+  const t = { size: 0, width: 0, depth: 0, heights: null, layerIndex: null, shade: null, hasPaintedShade: false, layers: [], water: null, passability: null };
   let grid = null;
   const ripples = [];
   for (const k of r.chunks(c.start, c.end)) {
@@ -428,6 +428,9 @@ function parseTerrain(r, c) {
       t.depth = head.has(1) && head.get(1).size === 4 ? r.dv.getUint32(head.get(1).start, true) : t.width;
       const str = id => (head.has(id) ? r.str(head.get(id).start, head.get(id).start + head.get(id).size) : '');
       const f = (id, d) => (head.has(id) && head.get(id).size === 4 ? r.f32(head.get(id).start) : d);
+      // whether the darkness stored with every cell counts: most maps hold some left over from making them and say no here,
+      // and the original game draws their ground without it
+      t.hasPaintedShade = head.has(17) && r.dv.getUint8(head.get(17).start) !== 0;
       const mode = head.has(22) ? r.dv.getUint32(head.get(22).start, true) : 0,
         v3 = id => (head.has(id) && head.get(id).size === 12 ? r.vec(head.get(id).start, 3) : [1, 1, 1]);
       t.water = {
@@ -497,7 +500,7 @@ function parseTerrain(r, c) {
       t.layerIndex[i] = r.dv.getUint8(p + 2);
       t.shade[i] = r.dv.getUint8(p + 3);
     }
-  if (!t.shade.some(s => s !== 0 && s !== 255)) t.shade.fill(254);
+  if (!t.hasPaintedShade) t.shade.fill(255);
   return t;
 }
 

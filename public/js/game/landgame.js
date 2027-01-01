@@ -10,6 +10,7 @@ import { mpBattleParent } from './galacticmpbattle.js';
 
 import * as THREE from 'three';
 import { landImpact } from './landimpact.js';
+import { savedShieldTimes, restoreShieldTimes } from './landshields.js';
 import { db, selectionBoxColors } from '../gamedata.js';
 import { switchTarget } from './switchsides.js';
 import { BattleEditor, editsBattle } from './battleeditor.js';
@@ -1868,7 +1869,10 @@ export class LandGame {
     const w = this.world,
       s = this.setup,
       r1 = v => Math.round(v * 10) / 10,
-      en = u => (u.energy ? { en: [r1(u.energy.value), +u.energy.tick.toFixed(3), +u.energy.every.toFixed(3)] } : {});
+      en = u => ({
+        ...(u.energy ? { en: [r1(u.energy.value), +u.energy.tick.toFixed(3), +u.energy.every.toFixed(3)] } : {}),
+        ...savedShieldTimes(w, u)
+      });
     const live = w.squads.filter(q => !q.structure && !q.arriving && q.members.length);
     const { scripts, lost } = trySaveBattleScripts(this, this.thingRef(live));
     const players = s.players.map(p => ({ human: !!p.human, team: p.team, color: p.color, difficulty: p.difficulty, ...(p.faction ? { faction: p.faction } : {}) }));
@@ -2279,6 +2283,7 @@ export class LandGame {
             u.health = Math.min(u.maxHealth, sv.structure.hp);
             u.shield = Math.min(u.maxShield, sv.structure.sh || 0);
             if (sv.structure.en) energies.push([u, sv.structure.en]);
+            restoreShieldTimes(w, u, sv.structure.st);
             for (const q of sv.structure.queue || []) this.later.push([sv.structure.side, q.type, q.left]);
           }
         }
@@ -2307,6 +2312,7 @@ export class LandGame {
         u.health = Math.min(u.maxHealth, sv.hp);
         u.shield = Math.min(u.maxShield, sv.sh || 0);
         if (sv.en) energies.push([u, sv.en]);
+        restoreShieldTimes(w, u, sv.st);
         for (const q of sv.queue || []) this.later.push([u.side, q.type, q.left]);
       }
     }
@@ -2342,6 +2348,7 @@ export class LandGame {
                 if (q.members[i]?.nof) u.noOpportunity = true;
                 if (q.members[i]?.mine) setMine(w, u, q.members[i].mine);
                 if (q.members[i]?.en) energies.push([u, q.members[i].en]);
+                restoreShieldTimes(w, u, q.members[i]?.st);
                 applyScriptFlags(u, q.members[i]?.fl);
               });
               if (sq && q.fl) {

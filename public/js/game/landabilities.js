@@ -625,7 +625,7 @@ function toggled(world, q, st) {
 
 export function refreshMods(world, q) {
   for (const u of q.members) {
-    const m = (u.mod = { speed: 1, taken: 1, delay: 1, dealt: 1, energy: 1, energyInterval: 1, noDiminish: false });
+    const m = (u.mod = { speed: 1, taken: 1, delay: 1, dealt: 1, energy: 1, energyInterval: 1, shieldRegen: 1, shieldInterval: 1, noDiminish: false });
     for (const st of q.abilities) {
       if (!st.active || !u.abilityKinds.has(st.def.kind)) continue;
       if (st.def.noDiminish) m.noDiminish = true;
@@ -637,6 +637,8 @@ export function refreshMods(world, q) {
         else if (k === 'CAUSE_DAMAGE_MULTIPLIER') m.dealt *= v;
         else if (k === 'ENERGY_REGEN_MULTIPLIER') m.energy *= v;
         else if (k === 'ENERGY_REGEN_INTERVAL_MULTIPLIER') m.energyInterval *= v;
+        else if (k === 'SHIELD_REGEN_MULTIPLIER') m.shieldRegen *= v;
+        else if (k === 'SHIELD_REGEN_INTERVAL_MULTIPLIER') m.shieldInterval *= v;
       }
     }
   }

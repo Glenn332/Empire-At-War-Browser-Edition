@@ -31,6 +31,7 @@ import { BountyBook, bountyValue } from './bounty.js';
 import { losingSideBonus } from './losingbonus.js';
 import { simRandom } from './simrandom.js';
 import { deathBlast } from './deathprojectiles.js';
+import { absorbWithShield, rechargeShield } from './landshields.js';
 import { diminishedHit, normalDamage } from './diminishing.js';
 import { setOf, priorityOf } from './priorities.js';
 import { swapMode } from './weaponswap.js';
@@ -562,6 +563,10 @@ class LandUnit {
     this.health = undefined;
     this.maxShield = undefined;
     this.shield = undefined;
+    this.shielded = undefined;
+    this.shieldRefresh = undefined;
+    this.shieldTick = undefined;
+    this.shieldDownUntil = undefined;
     this.armor = undefined;
     this.aimZ = undefined;
     this.baseRange = undefined;
@@ -5033,7 +5038,7 @@ export class LandWorld {
           }
         }
         this.setAnim(u, 'idle');
-        u.mod = { speed: 1, taken: 1, delay: 1, dealt: 1, energy: 1, energyInterval: 1, noDiminish: false };
+        u.mod = { speed: 1, taken: 1, delay: 1, dealt: 1, energy: 1, energyInterval: 1, shieldRegen: 1, shieldInterval: 1, noDiminish: false };
         u.ghost = inst.meshByName.get('STEALTH') || null;
         if (u.ghost) u.ghost.visible = false;
         const walksAsFoot = /infantry/i.test(t.str('MovementClass')) || inCategory(t, 'INFANTRY');
@@ -6541,9 +6546,8 @@ export class LandWorld {
         (u.shell ? db.constants.num('Base_Shield_Vulnerability_Modifier', 2) : 1);
     }
     if (shot) this.applyProjectileMod(u, shot);
-    const soak = Math.min(u.shield, amount);
+    const soak = absorbWithShield(this, u, amount);
     if (directHit) directHit.shieldAbsorbed = soak > 0 && soak === amount;
-    u.shield -= soak;
     u.health -= amount - soak;
     // Set_Cannot_Be_Killed: the unit still takes damage but keeps a sliver of health, as in space (Bespin's refineries,
     // a gas droid emptying at the shuttle, IG-88 at the server, Tyber at a guard outpost)
@@ -10472,6 +10476,7 @@ export class LandWorld {
         continue;
       }
       if (u.energy !== null) this.serviceEnergy(u, dt);
+      if (u.maxShield > 0) rechargeShield(this, u, dt);
       if (u.cinematicTransport) continue;
       if (u.structure) {
         if ((u.weapon || u.guns) && u.side >= 0 && !u.unpowered && !(u.stunUntil > this.time)) {
