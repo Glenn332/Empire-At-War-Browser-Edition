@@ -1,6 +1,7 @@
 // Craft that fly into something, for the rules of a mode: how much a crash takes by its speed into the surface, and
 // computer pilots that can crash as people do (Computer_Crashes). Off unless a mode asks.
 import { crashOnGround, groundRules, meetGround, speedAfter, wayAfter } from './groundhits.js';
+import { contactOf, deadlyAt, touchWater } from './watercontact.js';
 import { canFight, distance } from './pilotsenses.js';
 
 const LEAST_SPEED = 45; // slower into the surface than this a craft comes away unhurt
@@ -65,10 +66,10 @@ export class ComputerCrashes {
   }
 
   // After every craft has moved: what one flown by the computer met on its way.
-  step(craft) {
+  step(craft, seconds = 1 / 30) {
     const { shooter } = this;
     if (!craft.isFighter || craft.pilot || craft === shooter.me || craft.hyper || craft.dead || craft.l1x === undefined) return;
-    if (shooter.world.ground && this.meetsGround(craft, shooter.world.ground)) return;
+    if (shooter.world.ground && this.meetsGround(craft, shooter.world.ground, seconds)) return;
     if (!shooter.control.Computer_Crashes || this.isArriving(craft)) return;
     const { x, y } = craft,
       near = shooter.world.obstacleGrid?.get(Math.floor(x / 1024) * 65536 + Math.floor(y / 1024));
@@ -92,9 +93,13 @@ export class ComputerCrashes {
   }
 
   // The ground of a battle over land stops every craft (groundhits.js).
-  meetsGround(craft, ground) {
-    const met = meetGround(ground, craft, { x: craft.l1x, y: craft.l1y, z: craft.l1z || 0 }, { x: craft.x, y: craft.y, z: craft.z || 0 });
-    if (!met) return false;
+  meetsGround(craft, ground, seconds) {
+    const contact = contactOf(this.shooter.world, craft),
+      isSolid = !contact || contact.does === 'Crash',
+      meet = () =>
+        meetGround(ground, craft, { x: craft.l1x, y: craft.l1y, z: craft.l1z || 0 }, { x: craft.x, y: craft.y, z: craft.z || 0 }),
+      met = isSolid ? meet() : ground.withoutWater(meet);
+    if (!met) return !isSolid && this.meetsWater(craft, ground, contact, seconds);
     const { speed } = craft,
       top = Math.max(1, craft.maxSpeed),
       flat = Math.cos(craft.pitch || 0),
@@ -107,7 +112,33 @@ export class ComputerCrashes {
     craft.speed = speedAfter(speed, met.into, top);
     craft.syncObj?.();
     const into = speed * met.into;
-    this.harm(craft, crashOnGround(crashShare(groundRules(this.shooter.control, ground), into, into / top), met), met.isDome);
+    this.harm(
+      craft,
+      crashOnGround(crashShare(groundRules(this.shooter.control, ground, deadlyAt(ground, contact, craft, met)), into, into / top), met),
+      met.isDome
+    );
+    return true;
+  }
+
+  // Water that is no ground to it (watercontact.js).
+  meetsWater(craft, ground, contact, seconds) {
+    const flat = Math.cos(craft.pitch || 0),
+      way = { x: Math.cos(craft.heading) * flat, y: Math.sin(craft.heading) * flat, z: Math.sin(craft.pitch || 0) },
+      met = touchWater(ground, contact, craft, { x: craft.x, y: craft.y, z: craft.z || 0 }, way, {
+        speed: craft.speed,
+        top: Math.max(1, craft.maxSpeed),
+        seconds,
+        time: this.shooter.world.time
+      });
+    if (!met) return false;
+    Object.assign(craft, { x: met.x, y: met.y, z: met.z, speed: met.speed });
+    if (met.way !== way) {
+      craft.heading = Math.atan2(met.way.y, met.way.x);
+      craft.pitch = Math.asin(clamp(met.way.z, -1, 1));
+    }
+    if (met.flat) craft.roll = (craft.roll || 0) * (1 - met.flat);
+    craft.syncObj?.();
+    if (met.harm) this.harm(craft, met.harm, true);
     return true;
   }
 

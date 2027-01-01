@@ -4207,6 +4207,7 @@ export class World {
       this.losingTeamBonus(0.5);
     }
     if (this.wrecks?.length) stepWrecks(this);
+    this.ground?.follow?.(this.time);
     this.ground?.site?.step(dt);
     this.updateProjectiles(dt);
     times.shots += performance.now() - at;

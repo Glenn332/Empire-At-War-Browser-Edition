@@ -115,7 +115,21 @@ const planetPart = story.slice(story.indexOf('  planet(p) {'), story.indexOf('  
 for (const row of docs.PLANET_FUNCTIONS) assert(planetPart.includes(`${nameOf(row)}: `), 'planet.' + nameOf(row));
 
 // ---- what the game calls ----
-const callers = ['modehost.js', 'battleeditor.js', 'groundcommand.js', 'spacefleet.js', 'galaxyscripts.js', 'galacticstory.js', 'galactic.js', 'deployment.js', 'descriptionhost.js', 'menus.js'].map(source).join('\n');
+const callers = [
+  'modehost.js',
+  'watercontact.js',
+  'battleeditor.js',
+  'groundcommand.js',
+  'spacefleet.js',
+  'galaxyscripts.js',
+  'galacticstory.js',
+  'galactic.js',
+  'deployment.js',
+  'descriptionhost.js',
+  'menus.js'
+]
+  .map(source)
+  .join('\n');
 same(
   docs.CALLBACKS.flatMap(group => group.rows.map(nameOf)),
   [
@@ -168,7 +182,9 @@ const groundFiles =
   source('groundtraffic.js') +
   source('groundline.js') +
   source('groundposes.js') +
-  source('groundfar.js');
+  source('groundfar.js') +
+  source('waves.js') +
+  source('watercontact.js');
 const clouds = source('battleclouds.js');
 const groundWays = source('groundways.js');
 const ruleReaders = ['battlerules.js', 'shieldsides.js'].map(source).join('\n');
@@ -224,6 +240,7 @@ const read = [
   ...found(groundFiles, /^  ([A-Z]\w+): \[/gm),
   ...found(groundFiles, /attrs\.([A-Z]\w+)/g),
   ...found(groundFiles, /(?:child|all)\('([A-Z]\w+)'/g),
+  ...found(groundFiles, /^  \['([A-Z]\w+)', '/gm),
   ...found(groundFiles.match(/const \{([^}]*)\} = node\?\.attrs/)[1], /([A-Z]\w+):/g),
   'Clouds',
   ...found(clouds, /(?:attrs\.|number\(')([A-Z]\w+)/g),
@@ -367,6 +384,12 @@ const { readGameModes } = await import('../public/js/game/gamemodes.js');
 const { code: weatherFile } = docs.SNIPPETS['battle-ground-weather'],
   [firstGround] = readGroundFile(weatherFile).grounds;
 assert.deepEqual([firstGround.weathers.rows.length, firstGround.numbers.craftFall], [3, true]);
+const [{ numbers: coast }] = readGroundFile(docs.SNIPPETS['ground-water'].code).grounds;
+assert.deepEqual([coast.waves.waves.length, coast.waterContacts.map(row => row.contact.does).join()], [2, 'Float,Bounce']);
+const patrol = run('kept-runs', docs.SNIPPETS['kept-runs'].code);
+assert(host.vm.read(patrol.env, 'On_Gate_Passed'));
+const rescue = run('ground-water-script', docs.SNIPPETS['ground-water-script'].code);
+for (const name of ['On_Battle_Start', 'On_Water_Touched', 'On_Water_Left', 'On_Update']) assert(host.vm.read(rescue.env, name), name);
 assert.deepEqual(readGroundLook(parseXML(weatherFile).child('Grounds').child('Ground_Look')).air, { haze: 1, streaks: 1 });
 const modeOf = part =>
   readGameModes(`<Game_Modes><Game_Mode Name="My_Mode"><Direct_Control>Yes</Direct_Control>${part}</Game_Mode></Game_Modes>`)[0];

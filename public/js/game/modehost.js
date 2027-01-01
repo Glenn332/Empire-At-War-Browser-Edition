@@ -14,6 +14,7 @@ import { frontName, frontsObject } from './frontscript.js';
 import { gameModes, modScripts, settingsOf } from './gamemodes.js';
 import { playerValue } from './settingsview.js';
 import { ordersObject } from './scriptorders.js';
+import { runsObject } from './keptruns.js';
 import { sceneObject } from './scenedata.js';
 import { asNumber, ScriptDisplay } from './scriptdisplay.js';
 import { pilotObject } from './pilotscript.js';
@@ -115,6 +116,16 @@ export class ModeHost {
     }
   }
 
+  // Whether a script that runs has one of these functions.
+  hearsOf(...names) {
+    const { vm } = this.scripts;
+    return this.running.some(inst => {
+      // (asked in every step, and a script does not get new ones while it runs)
+      const known = (inst.known ||= {});
+      return names.some(name => (known[name] ??= vm.read(inst.env, name) !== undefined));
+    });
+  }
+
   failed(inst, name, error) {
     this.scripts.errors.set(inst.name, `${name}: ${error}`);
     console.warn(`${inst.name}, ${name}: ${error}`);
@@ -192,6 +203,15 @@ export class ModeHost {
   // A craft came to the end of its course (pilotcourse.js).
   courseFlown(craft) {
     this.tell('On_Course_Flown', this.scripts.wrap(craft.squad || craft));
+    this.flush();
+  }
+
+  // A craft touched the water under a battle over land or left it (watercontact.js).
+  onWater(what, craft, person, speed) {
+    const { x, y, z = 0 } = craft,
+      unit = this.scripts.wrap(craft);
+    if (what === 'On_Water_Touched') this.tell(what, unit, person, speed, this.scripts.pos(x, y, z));
+    else this.tell(what, unit, person);
     this.flush();
   }
 
@@ -435,6 +455,7 @@ export class ModeHost {
             Orders: ordersObject(scripts),
             Control: controlObject(scripts),
             Gates: gatesObject(scripts),
+            Runs: runsObject(scripts, this.display, inst),
             Pilot: pilotObject(scripts),
             Hangars: hangarsObject(scripts),
             Boarding: boardingObject(scripts),

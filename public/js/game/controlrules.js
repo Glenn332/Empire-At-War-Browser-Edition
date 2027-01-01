@@ -10,6 +10,7 @@ import { putCraft } from './craftplace.js';
 import { sourceOf } from './battleevents.js';
 import { MOST_COURSE_POINTS, PilotCourses } from './pilotcourse.js';
 import { PilotRefuge } from './pilotrefuge.js';
+import { contactOf, contactValues } from './watercontact.js';
 
 // Every rule as [what holds when no script sets it, least, most]. Times are seconds, shares are of 1.
 export const RULES = {
@@ -496,6 +497,17 @@ export function controlObject(scripts) {
         if (values === false || Object.keys(pace).length) rules().orders.setPace(scripts.world, entity, values === false ? null : pace);
         if (Boost) for (const { pilot } of entity.isSquad ? entity.fighters : [entity]) pilot?.addBoost?.(Boost);
       }
+    },
+    // what water does to them over land: the name of a kind or a table of a <Water_Contact>, or false for what the map says
+    Set_Water_Contact: (units, values) => {
+      const given = typeof values === 'string' ? { Does: values } : values && typeof values === 'object' ? values : null;
+      for (const entity of unitsOf(scripts, units, 'Control.Set_Water_Contact')) rules().orders.setWater(entity, given);
+    },
+    Get_Water_Contact: unit => {
+      const entity = craftOf(scripts, unit, 'Control.Get_Water_Contact'),
+        craft = entity.isSquad ? entity.fighters[0] : entity,
+        contact = craft && contactOf(scripts.world, craft);
+      return contact ? contactValues(contact) : undefined;
     },
     // { Speed, Turning, Seconds }, with the seconds left, or nil when it flies as usual
     Get_Pace: unit => rules().orders.paceOf(leadIdOf(craftOf(scripts, unit, 'Control.Get_Pace')), scripts.world.time),

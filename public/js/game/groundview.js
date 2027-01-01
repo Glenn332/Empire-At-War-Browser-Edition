@@ -209,6 +209,7 @@ export class GroundView {
     this.foot?.follow();
     this.props.show(eye);
     this.mesh.step(seconds);
+    this.ground.follow(world.time);
     this.water.step(seconds);
     this.sky.step(seconds);
     this.weather.step(seconds, world.time, renderer.camera);

@@ -7,13 +7,14 @@ import { gfx } from '../gfx.js';
 import { lighting } from '../model.js';
 import { loadModEffect } from '../d3d9/material.js';
 import { buildWater, WATER_ORDER } from './terrain.js';
-import { waterMaterials } from './groundmaterials.js';
+import { waterMaterials, wavingMaterials } from './groundmaterials.js';
 import { weatherOnWater } from './waterweather.js';
 
 const PIECE = 2400; // how wide the pieces of the surface are
 const EDGE = 5; // how deep it is where all of it is there: it fades in over this
 const CRAFT_FAR = 1500, // a craft is mirrored this near to the eye
   CRAFT_HIGH = 500; // and this low over the water
+const UNDER_EYE = 2;
 const NO_PICTURE = 'w_water_fallback_blue';
 
 const textureFile = name => (name ? (/\.\w+$/.test(name) ? name : name + '.tga') : '');
@@ -129,6 +130,17 @@ const size = new THREE.Vector2(),
   viewed = new THREE.Matrix4(),
   frustum = new THREE.Frustum();
 
+function letGo(root) {
+  const gone = new Set();
+  root.traverse(part => {
+    if (!part.isMesh) return;
+    gone.add(part.geometry);
+    gone.add(part.material);
+    part.material.uniforms?.reflection?.value?.dispose?.();
+  });
+  for (const thing of gone) thing.dispose();
+}
+
 export class GroundWater {
   // isDetailed(): whether this player wants it mirrored at full size every frame, craft too
   // foam: how much of it there is along the land, from 0; byWeather: how much rain, snow and dust do to it (waterweather.js)
@@ -145,6 +157,8 @@ export class GroundWater {
     this.materials = [];
     this.sheet = null; // the land game's, for lava, ice and a mod's own water
     this.odd = false;
+    this.laid = ground.water; // the level its corners are at
+    this.movers = null; // what waves and a level that moves give the shaders
   }
 
   async load() {
@@ -166,7 +180,7 @@ export class GroundWater {
       sun = lighting.sunColor.value,
       light = new THREE.Vector3(ambient.r + sun.r * 0.4, ambient.g + sun.g * 0.4, ambient.b + sun.b * 0.4);
     this.mirror = new Mirror(this.ground.water);
-    const { bed, top } = waterMaterials({
+    this.looks = {
       mirror: this.mirror.matrix,
       glass: this.mirror.target.texture,
       shore: new THREE.Vector2(map.fade > 0 ? 1 / (map.fade * 2) : 0.1, 1 / EDGE),
@@ -180,15 +194,29 @@ export class GroundWater {
       time: this.time,
       foam: this.foam,
       weather: this.weather
-    });
-    this.materials = [bed, top];
+    };
     this.layPieces();
   }
 
+  // Water that moves has materials of its own.
+  chooseMaterials() {
+    const { waves } = this.ground;
+    if (this.materials.length && !!this.movers === !!waves) return;
+    for (const material of this.materials) material.dispose();
+    this.movers = waves && { high: new THREE.Vector4(), phase: new THREE.Vector4(), rise: { value: 0 } };
+    const { bed, top } = waves ? wavingMaterials(this.looks, waves, this.movers) : waterMaterials(this.looks);
+    this.materials = [bed, top];
+  }
+
   layPieces() {
+    const { ground } = this,
+      { waves } = ground;
+    this.laid = waves ? waves.level.most : ground.water;
+    this.wide = 0;
+    this.chooseMaterials();
     for (const geometry of new Set(this.root.children.map(mesh => mesh.geometry))) geometry.dispose();
     this.root.clear();
-    for (const piece of waterPieces(this.ground.far, this.ground.water)) {
+    for (const piece of waterPieces(ground.far, this.laid)) {
       const geometry = geometryOf(piece);
       this.materials.forEach((material, i) => {
         const mesh = new THREE.Mesh(geometry, material);
@@ -202,7 +230,8 @@ export class GroundWater {
   // The land game's own, over the whole of this ground at once.
   async makeSheet(water) {
     const all = { position: [], depth: [] };
-    for (const piece of waterPieces(this.ground.far, this.ground.water)) {
+    this.laid = this.ground.waves?.level.most ?? this.ground.water;
+    for (const piece of waterPieces(this.ground.far, this.laid)) {
       for (const value of piece.position) all.position.push(value);
       for (const value of piece.depth) all.depth.push(value);
     }
@@ -210,8 +239,13 @@ export class GroundWater {
     const white = new THREE.DataTexture(new Uint8Array([255]), 1, 1, THREE.RedFormat);
     white.needsUpdate = true;
     this.white = white;
-    this.sheet = await buildWater({ size: 2, fog: white, water: { ...water, level: this.ground.water, fade: (water.fade || 10) * 2 } }, geometryOf(all));
-    if (this.sheet) this.root.add(this.sheet);
+    this.sheet = await buildWater(
+      { size: 2, fog: white, water: { ...water, level: this.laid, fade: (water.fade || 10) * 2 } },
+      geometryOf(all)
+    );
+    if (!this.sheet) return;
+    this.sheet.userData.laid = this.laid;
+    this.root.add(this.sheet);
   }
 
   followLevels() {
@@ -221,6 +255,49 @@ export class GroundWater {
   step(seconds) {
     this.time.value = (this.time.value + seconds) % 36000;
     this.sheet?.userData.tick(seconds);
+    const { waves } = this.ground;
+    if (waves) this.move(waves);
+  }
+
+  // Brings the water to where its waves and its level are now.
+  move(waves) {
+    if (this.mirror) {
+      if (!this.movers || this.laid !== waves.level.most) this.layPieces();
+      this.widen(waves.crest + this.laid - Math.min(waves.level.now, waves.level.to));
+      this.movers.rise.value = waves.level.now - this.laid;
+      waves.waves.forEach(({ now, phase }, i) => {
+        this.movers.high.setComponent(i, now);
+        this.movers.phase.setComponent(i, phase);
+      });
+    } else if (this.sheet) {
+      if (this.laid < waves.level.most && !this.isLaying) this.layAgain();
+      this.sheet.position.z = waves.level.now - this.sheet.userData.laid;
+    }
+  }
+
+  // Makes the boxes of its pieces so much larger that none is taken for out of sight when it is high or low.
+  widen(by) {
+    if (this.wide >= by) return;
+    for (const { boundingBox, boundingSphere } of new Set(this.root.children.map(mesh => mesh.geometry))) {
+      boundingBox.expandByScalar(by - this.wide);
+      boundingBox.getBoundingSphere(boundingSphere);
+    }
+    this.wide = by;
+  }
+
+  // Lava, ice and a mod's own water that is to rise higher than it was laid.
+  layAgain() {
+    const { sheet, white } = this;
+    this.isLaying = true;
+    this.makeSheet(this.ground.map.terrain.water)
+      .then(() => {
+        if (this.sheet === sheet) return;
+        this.root.remove(sheet);
+        letGo(sheet);
+        white.dispose();
+        if (this.isGone) this.dispose();
+      })
+      .finally(() => (this.isLaying = false));
   }
 
   // kind: what falls, or null; level: how strong the weather is; wind: how strong its wind, or null
@@ -228,8 +305,15 @@ export class GroundWater {
     if (this.weather) weatherOnWater(this.byWeather, kind, level, wind, this.weather);
   }
 
+  // The level it mirrors at: under the eye too where that is in the trough of a wave.
+  mirrorLevel(camera) {
+    const { water, waves } = this.ground,
+      eye = camera.matrixWorld.elements[14];
+    return waves && eye > water - waves.crest ? Math.min(water, eye - UNDER_EYE) : water;
+  }
+
   isSeen(camera) {
-    if (camera.matrixWorld.elements[14] <= this.ground.water) return false;
+    if (camera.matrixWorld.elements[14] <= this.mirrorLevel(camera)) return false;
     frustum.setFromProjectionMatrix(viewed.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     return this.root.children.some(mesh => frustum.intersectsBox(mesh.geometry.boundingBox));
   }
@@ -251,6 +335,7 @@ export class GroundWater {
     if (!isDetailed && !this.odd) return;
     const craft = isDetailed ? units.filter(unit => this.mirrors(unit, camera)) : [];
     this.mirror.sizeTo(renderer, isDetailed ? 1 : 0.5);
+    this.mirror.level = this.mirrorLevel(camera);
     this.mirror.place(camera, skyFar);
     this.root.visible = false;
     this.mirror.draw(renderer, eye => draw(eye, craft));
@@ -262,15 +347,9 @@ export class GroundWater {
   }
 
   dispose() {
+    this.isGone = true;
     this.mirror?.dispose();
     this.white?.dispose();
-    const gone = new Set();
-    this.root.traverse(part => {
-      if (!part.isMesh) return;
-      gone.add(part.geometry);
-      gone.add(part.material);
-      part.material.uniforms?.reflection?.value?.dispose?.();
-    });
-    for (const thing of gone) thing.dispose();
+    letGo(this.root);
   }
 }

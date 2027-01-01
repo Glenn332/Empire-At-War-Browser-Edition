@@ -12,7 +12,7 @@ const MOST_POINTS = 32;
 const FARTHEST = 1000000; // units from the middle of the map
 const LARGEST = 10000; // times the size of its file
 const LONGEST = 36000; // seconds
-const FILE = /^[\w .-]{1,80}\.alo$/i;
+export const MODEL_FILE = /^[\w .-]{1,80}\.alo$/i;
 
 const within = (value, least, most) => Math.min(most, Math.max(least, value));
 const smooth = share => share * share * (3 - 2 * share);
@@ -107,7 +107,7 @@ export function cleanScene(element) {
         : [],
     sizes = numbers(element.sizes, 2, 0, LARGEST),
     turns = numbers(element.turns, 4, -LARGEST, LARGEST);
-  if (!points.length || points.includes(null) || !sizes || !turns || !FILE.test(element.file)) return null;
+  if (!points.length || points.includes(null) || !sizes || !turns || !MODEL_FILE.test(element.file)) return null;
   return {
     ...said,
     ...time,
@@ -124,11 +124,11 @@ export function cleanScene(element) {
 // ---- for the script ----
 
 // The file of an effect: its name, or that of an object of the game that looks like it.
-function fileOf(what) {
+export function modelFileOf(what, call) {
   const type = what?.__type || db.type(String(what ?? '')),
     name = type ? type.str('Space_Model_Name') || type.str('Land_Model_Name') : String(what ?? ''),
     file = /\.alo$/i.test(name) ? name : name + '.alo';
-  if (!FILE.test(file)) throw new Error(`Scene.Show: ${file} is no name of an .alo file`);
+  if (!MODEL_FILE.test(file)) throw new Error(`${call}: ${file} is no name of an .alo file`);
   return file;
 }
 
@@ -172,7 +172,7 @@ export function sceneObject(scripts, display, inst) {
       put({
         kind: 'effect',
         id: String(id),
-        file: fileOf(what),
+        file: modelFileOf(what, 'Scene.Show'),
         points,
         at: now(),
         seconds: within(asNumber(Seconds), 0, LONGEST),

@@ -6,6 +6,7 @@
 import { addStatus, refreshMods } from './abilities.js';
 import { isHoming, isMissile } from './craftcommander.js';
 import { needsLock } from './locksight.js';
+import { contactFrom, contactValues } from './watercontact.js';
 
 export const WEAPONS = ['Guns', 'Missiles', 'Lock', 'Strong_Shot', 'Countermeasures', 'Abilities'];
 const PACE = 'MODE_PACE';
@@ -58,7 +59,7 @@ export function fly(world, unit, pace) {
 export class CraftOrders {
   constructor(changed) {
     this.changed = changed;
-    // by number: { unit, held, off, pace, safe }, the unit only where the battle runs
+    // by number: { unit, held, off, pace, safe, water }, the unit only where the battle runs
     this.rows = new Map();
   }
 
@@ -80,7 +81,7 @@ export class CraftOrders {
   give(entity, valuesOf) {
     for (const unit of craftIn(entity)) {
       const row = { ...this.of(unit.id), ...valuesOf(this.of(unit.id)), unit };
-      if (row.held || row.off?.length || row.pace || row.safe) this.rows.set(unit.id, row);
+      if (row.held || row.off?.length || row.pace || row.safe || row.water) this.rows.set(unit.id, row);
       else this.rows.delete(unit.id);
     }
     this.changed();
@@ -112,6 +113,13 @@ export class CraftOrders {
     return this.of(id).safe > time;
   }
 
+  // What water does to it (watercontact.js): values, or null for what the map says.
+  setWater(entity, values) {
+    const water = values && contactFrom(values);
+    if (values && !water) throw new Error(`Control.Set_Water_Contact: ${values.Does} is not known`);
+    this.give(entity, () => ({ water: water || undefined }));
+  }
+
   // values: { Speed, Turning } as shares and Seconds, without which it lasts; false to end it
   setPace(world, entity, values) {
     const { Speed = 1, Turning = 1, Seconds } = values || {},
@@ -133,20 +141,26 @@ export class CraftOrders {
   // Forgets the craft that are lost and what has run out.
   step(time) {
     for (const [id, row] of this.rows) {
-      const { unit, held, off, pace, safe } = row;
+      const { unit, held, off, pace, safe, water } = row;
       if (pace?.until && pace.until <= time) {
         row.pace = undefined;
         if (unit) turnShip(unit, 1);
       }
       if (safe <= time) row.safe = undefined;
-      if (unit?.dead || !(held || off?.length || row.pace || row.safe)) this.rows.delete(id);
+      if (unit?.dead || !(held || off?.length || row.pace || row.safe || water)) this.rows.delete(id);
     }
   }
 
   netRows() {
-    return [...this.rows].map(([id, { held, off = [], pace, safe }]) => [
+    return [...this.rows].map(([id, { held, off = [], pace, safe, water }]) => [
       id,
-      { H: held ? 1 : 0, W: off, ...(pace && { P: [pace.speed, pace.turn, pace.until] }), ...(safe && { S: safe }) }
+      {
+        H: held ? 1 : 0,
+        W: off,
+        ...(pace && { P: [pace.speed, pace.turn, pace.until] }),
+        ...(safe && { S: safe }),
+        ...(water && { T: contactValues(water) })
+      }
     ]);
   }
 
@@ -154,13 +168,14 @@ export class CraftOrders {
     this.rows = new Map(
       (Array.isArray(rows) ? rows : [])
         .filter(row => Array.isArray(row) && Number.isInteger(row[0]) && row[1] && typeof row[1] === 'object')
-        .map(([id, { H, W, P, S }]) => [
+        .map(([id, { H, W, P, S, T }]) => [
           id,
           {
             held: H === 1,
             off: Array.isArray(W) ? WEAPONS.filter(name => W.includes(name)) : [],
             pace: paceFrom(P),
-            safe: Number.isFinite(S) ? S : undefined
+            safe: Number.isFinite(S) ? S : undefined,
+            water: (T && typeof T === 'object' && contactFrom(T)) || undefined
           }
         ])
     );

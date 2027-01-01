@@ -531,6 +531,78 @@ export const TAGS = [
     ]
   },
   {
+    name: 'Waves',
+    intro:
+      'Waves on the water of a battle over land, in the file that `<Battle_Ground>` names: in `<Grounds>` for all maps, in a `<Ground>` for that one. Everyone sees the same waves, and your script can change them and the level of the water with `Ground.Set_Waves` and `Ground.Set_Water_Level`. They are for plain water, not for lava, ice or water that your mod draws with a shader of its own. Without the row water is flat.',
+    rows: [
+      [
+        '<Waves Solid="Yes">',
+        'With `Solid` craft and shots meet the waves as they are drawn, `Ground.Get_Height` counts them, and computer pilots stay above the highest. Without it they only look like waves, and everything meets flat water.'
+      ],
+      [
+        '<Wave Height="14" Length="320" />',
+        'In `<Waves>`: one row of waves, `Height` from trough to crest, up to 400, and `Length` from crest to crest, up to 6000. Up to four of them are added up, and a sea looks best with two or three of different length and direction. The water is drawn in squares of 40 units, 20 on a `Made` map, so a wave is never shorter than four of them, and looks round from about eight. Smaller ripples are in the picture of the water.'
+      ],
+      ['Direction="30"', 'In `<Wave>`: where it runs, in degrees, with 0 along x. 0 when left out.'],
+      ['Speed="22"', 'In `<Wave>`: how fast it runs, in units a second. Long waves are faster than short ones when it is left out.'],
+      [
+        'Sharpness="0.5"',
+        'In `<Wave>`: from 0 for a round swell to 1 for narrow crests with wide troughs between them. 0.3 when left out.'
+      ],
+      ['Foam="1"', 'In `<Waves>`: how white the crests are, from 0 to 2. 0 when left out.'],
+      [
+        'Calm_Depth="4"',
+        'In `<Waves>`: where the water is no deeper than this it stays flat, such as in a pond beside a sea or along a beach. A lake as deep as the sea has waves too.'
+      ],
+      ['Full_Depth="40"', 'In `<Waves>`: from this depth on waves are as high as they get.'],
+      [
+        'Wind="0.5"',
+        'In `<Waves>`: how much higher they are in a `<Weather>` with a `Wind` of 1, as a share of their height, from 0 to 4. Gusts do not change them. 0 when left out.'
+      ]
+    ]
+  },
+  {
+    name: 'Water_Contact',
+    intro:
+      'What water does to craft that touch it in a battle over land. It goes in `<Grounds>` for all maps or in a `<Ground>` for that one, and can be there several times: the first row that fits a craft counts for it, those of the map first. People, computer pilots and players who join have the same. Without a row, and for craft no row fits, water stops them as the ground does and breaks those that are fast. A script can give a single craft its own with `Control.Set_Water_Contact`.',
+    rows: [
+      [
+        '<Water_Contact Does="Float">',
+        '`Crash` is as on the ground. `Bounce` throws a craft back up. `Slow` lets it fly on under water, but slower. `Stop` holds it where it came down, and `Float` lets it glide out: both then lie on the water, go up and down with waves, and take off when they point up. With `Nothing` they fly through it as through air.'
+      ],
+      [
+        'Types="Shuttle, Transport"',
+        'The craft the row is for: parts of names of types, or of categories such as `Bomber`. All of them when left out.'
+      ],
+      [
+        'Deadly="0.5"',
+        'The speed into the water at which a craft is lost, as a share of its top speed, and 0 for never. A flat way in counts less than a steep one. Without it that of the `<Ground>` counts, and for `Slow` and `Nothing` no speed is deadly.'
+      ],
+      ['Steep="35"', 'A craft that comes down steeper than this is lost, in degrees from the water. Not for `Crash`.'],
+      [
+        'Damage="0.1"',
+        'The share of its hull and shield a craft loses each time it touches the water. Not for `Crash`, where the speed decides.'
+      ],
+      ['Damage_A_Second="0.02"', 'The same for every second it is in the water, such as in acid.'],
+      [
+        'Slows="1.2"',
+        'How quickly it gets slower in the water, from 0 to 20: with 1 it keeps about a third of its speed after a second. For `Bounce` the share of its speed it loses at once.'
+      ],
+      ['Least="0.3"', 'The share of its top speed it always keeps in the water. For `Slow`, `Stop` and `Float`.'],
+      ['Depth="1"', 'For `Stop` and `Float`: how deep its lowest point lies in the water, in units. Below 0 it lies that high over it.'],
+      [
+        'Push="4"',
+        'For `Stop` and `Float`: how hard the water lifts it to where it lies. For `Bounce`: how hard it is thrown back, 0 for along the water and 1 for as steep as it came.'
+      ],
+      ['Tilt="1"', 'For `Stop` and `Float`: how far it leans with the waves, from 0 to 1.'],
+      ['Drift="12"', 'For `Stop` and `Float`: how fast the slopes of waves carry it along, in units a second. 0 when left out.'],
+      [
+        'Shots="No"',
+        'Shots and missiles fly through the water, down to its bed. It counts for all of them, so one row with it is enough. They end at the water when it is left out. Wrecks always end there.'
+      ]
+    ]
+  },
+  {
     name: 'Ground_Look',
     intro: 'How a battle in space over land looks and sounds. It goes in the file of `Data/XML/Grounds` that your mode names, beside the maps. Light, sky, weather, water, plants and animals are those of the map. Everything has a value of its own, so you only write what you want to change.',
     rows: [
@@ -976,6 +1048,11 @@ export const CALLBACKS = [
         'On_Course_Flown(unit)',
         'Computer pilots came to the end of a course you gave them with `Control.Set_Course`. `unit` is their craft or squadron, and a squadron is told once, when its first craft is there.'
       ],
+      [
+        'On_Water_Touched(unit, person, speed, position)',
+        'A craft touched the water in a battle over land. `person` is who flies it, as in `On_Flight_Key`, or nil for a computer pilot, and `speed` is how fast it came. It is told once until the craft has left the water for half a second, also when the craft is lost by it. To see whether one has landed, ask `Ground.Is_On_Water` a little later.'
+      ],
+      ['On_Water_Left(unit, person)', 'It is clear of the water again. Not told for a craft that is lost.'],
       [
         'On_Gate_Passed(name, craft, person, time, forward)',
         'A craft or ship came through a gate of `Gates.Set`. `person` is who flies it, as in `On_Flight_Key`, or nil for a computer pilot. `time` is the moment in seconds of the battle, more exact than a step of it: compare it with others, or with `Battle.Get_Time()`. `forward` is true when the craft flew the way the gate faces, or into a ball. Of a squadron only the leader counts.'
@@ -1866,6 +1943,11 @@ export const OBJECTS = [
       ],
       ['Get_Pace(unit)', 'The `Speed` and `Turning` it was given, and the `Seconds` that are left of them, or nil when it flies as usual.'],
       [
+        'Set_Water_Contact(units, values)',
+        'What water does to a craft or squadron over land, or to each in a list of them, whoever flies it: a name such as `"Float"`, or a table with the values of a `<Water_Contact>`, such as `{ Does = "Float", Deadly = 0.5 }`. It counts until you call it with `false`, which gives back what the map says. `"Crash"` is as on the ground.'
+      ],
+      ['Get_Water_Contact(unit)', 'The same table as it is now, or nil when water is like ground to it.'],
+      [
         'Put(craft, position, facing, pitch, speed, options)',
         'Puts a craft, squadron or ship of a battle in space somewhere else at once, whoever flies it: to the other end of a wormhole, for example, or back into a formation. The others of a squadron keep their places beside its leader. The angles are in degrees. Without `facing` and `speed` it keeps its own, and without `pitch` it flies level. `{ Safe = 2 }` keeps it from harm for so many seconds, whatever it does. Says whether it is there: a lost craft, or one in hyperspace, is not. The flight through a `Gates` gate in between does not count.'
       ],
@@ -1934,6 +2016,28 @@ export const OBJECTS = [
     }
   },
   {
+    name: 'Runs',
+    needs: 'Direct_Control',
+    intro:
+      'Writes down how a craft or ship flies and shows it again later, in this battle or another, as a see-through craft that nothing touches: a training flight to follow, the patrol a scout flew before it was lost, or the best run through a canyon to fly against. A run is kept on the computer of the person who flew it, also when they joined, and that of a computer pilot on the one whose page runs the battle. So everyone sees only runs of their own, and the runs of your mode are kept apart from those of others.',
+    rows: [
+      [
+        'Record(unit)',
+        'Writes down from now on where a craft, squadron or ship is and how it is turned, for up to 20 minutes. Of a squadron its first craft counts. Calling it again begins anew.'
+      ],
+      ['Get_Time(unit)', 'How many seconds have been recorded, or nil when it is not recorded.'],
+      [
+        'Keep(name, unit, options)',
+        'Ends the recording and keeps it under this name, up to 60 letters, in place of an older run. With `{ If_Shorter = true }` the older one stays when it took no longer. This works for a craft that was just lost too, if it was recorded until then. False when it was not recorded, or for longer than the 20 minutes. Each computer keeps up to 50 runs of a mode, and of all modes together as much as about three hours of flight. When there is no room for another, the console says so.'
+      ],
+      [
+        'Show(name, options)',
+        'The run is flown again from now on and is gone at its end. Each player sees the one their computer has, and nothing when it has none. `Type` is a type of the game or an `.alo` file to show in place of the craft that flew it, `Opacity` how much of it is seen, from 0 to 1 (0.4), and with `Player` only this player sees it.'
+      ],
+      ['Hide(name)', 'Takes it away before its end.']
+    ]
+  },
+  {
     name: 'Pilot',
     needs: 'Direct_Control',
     intro:
@@ -1978,6 +2082,17 @@ export const OBJECTS = [
     rows: [
       ['Is_On()', 'Whether this battle is fought over land.'],
       ['Get_Height(position)', 'How high the land is there, or the water over it.'],
+      [
+        'Set_Water_Level(height, seconds)',
+        'The water of the map rises or sinks to this height, counted as `Get_Height` does, within so many seconds, for a tide, a flood or rising lava. Without `seconds` it is there at once. Land it covers is under water for craft and shots too. What stands there stays, and a wet edge of `<Shore>` stays where the map has it. Under water the picture is as clear as above it.'
+      ],
+      ['Get_Water_Level()', 'How high it is now, without waves. Nil for a map without water.'],
+      [
+        'Set_Waves(heights, seconds)',
+        'Makes the `<Waves>` of this map higher or lower within so many seconds. `heights` is a share of those in the file, such as 2 for twice as high and 0 for flat water, or a list with the height of each. How long they are, where they run and how fast stays as in the file.'
+      ],
+      ['Get_Waves()', 'A list with the height each wave has now. Empty without `<Waves>`.'],
+      ['Is_On_Water(unit)', 'Whether a craft touches the water or lies on it. Of a squadron its first craft counts.'],
       ['Get_Time_Of_Day()', 'The name of the time of day your `<Times>` chose, such as `Night`. Nil when the map keeps its own light.'],
       ['Get_Markers(name)', 'The places your map has marked, in the order of its file: everything in it whose type has this name, or this text as its hint in the map editor, in capitals or not. Each has `Name`, the type, `Position` and `Facing` in degrees. An empty list when there are none.'],
       ['Find_Building(options)', 'The name of a building of the land battles of this game: the first with one of the land models in the list `Models` (without `.alo`), or else one with the text `Like` in its name. Buildings of the faction of `Player` come first. Nil when there is none.'],
@@ -3029,6 +3144,69 @@ function On_Battle_Start()
 	if tower then
 		Ground.Set_Guns(tower, { Reach = 1500, Damage = 5 })
 	end
+end`
+  },
+  'ground-water': {
+    title: 'Data/XML/Grounds/My_Grounds.xml',
+    code: `<Grounds Spread="2" Height="2">
+	<Ground Map="My_Coast">
+		<Waves Solid="Yes" Foam="1" Wind="0.5" Calm_Depth="8" Full_Depth="40">
+			<Wave Height="12" Length="420" Direction="20" Sharpness="0.5" />
+			<Wave Height="5" Length="240" Direction="65" />
+		</Waves>
+		<Water_Contact Types="Shuttle, Transport" Does="Float" Deadly="0.5" Steep="35" />
+		<Water_Contact Types="Bomber" Does="Bounce" Damage="0.1" />
+	</Ground>
+</Grounds>`
+  },
+  'ground-water-script': {
+    title: 'Data/Scripts/Modes/My_Rescue.lua',
+    code: `-- The tide comes in, and a shuttle that lies on the water by the wreck takes its crew on board
+local wreck = Create_Position(2400, -600, 0)
+local shuttles = {}
+
+function On_Battle_Start()
+	if Ground.Get_Water_Level() then
+		Ground.Set_Water_Level(Ground.Get_Water_Level() + 30, 240)
+		Ground.Set_Waves(1.5, 240)
+	end
+end
+
+function On_Water_Touched(unit, person, speed, position)
+	if unit.Get_Distance(wreck) < 400 then
+		shuttles[unit] = Battle.Get_Time()
+	end
+end
+
+function On_Water_Left(unit)
+	shuttles[unit] = nil
+end
+
+function On_Update()
+	for unit, since in pairs(shuttles) do
+		if Ground.Is_On_Water(unit) and Battle.Get_Time() > since + 5 then
+			shuttles[unit] = nil
+			Battle.Message("The crew is on board")
+		end
+	end
+end`
+  },
+  'kept-runs': {
+    title: 'Data/Scripts/Modes/My_Patrol.lua',
+    code: `-- Shows each pilot the patrol they flew last time, and keeps the new one when they are back at the station
+function On_Battle_Start()
+	Gates.Set("Station", Create_Position(0, 0, 0), { Radius = 600 })
+	Runs.Show("Last patrol", { Opacity = 0.3 })
+end
+
+function On_Gate_Passed(name, craft, person)
+	if not person then
+		return
+	end
+	if (Runs.Get_Time(craft) or 0) > 60 then
+		Runs.Keep("Last patrol", craft)
+	end
+	Runs.Record(craft)
 end`
   },
   'true-sizes': {

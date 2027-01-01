@@ -22,6 +22,7 @@ import { onLastHardpoint } from './shipcourse.js';
 import { defended, harmTo, sparesHull } from './shipdefense.js';
 import { simRandom } from './simrandom.js';
 import { SpaceDirector } from './spacefleet.js';
+import { WaterWatch } from './watercontact.js';
 import { ownText } from '../ownlabels.js';
 
 const DOGFIGHT = 4;
@@ -199,6 +200,19 @@ export class ShooterBattle extends CraftCommander {
     this.records.step(seconds);
     this.gatesStep(seconds);
     this.controlRules.courses.step(craft => this.game.scripts?.modes?.courseFlown(craft));
+    this.waterStep();
+  }
+
+  // Tells the mode's scripts of craft that touch water or leave it.
+  waterStep() {
+    const { ground } = this.world,
+      modes = this.game.scripts?.modes;
+    if (!ground || ground.water === null || !modes?.hearsOf('On_Water_Touched', 'On_Water_Left')) return;
+    (this.waterWatch ||= new WaterWatch()).step(
+      this.world,
+      craft => this.personIn(craft),
+      (...told) => modes.onWater(...told)
+    );
   }
 
   gatesStep(seconds) {

@@ -4,6 +4,8 @@
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { unitById } from './battleids.js';
 import { BattleScene } from './battlescene.js';
+import { RUN_KINDS } from './keptruns.js';
+import { RunView } from './runview.js';
 import { SCENE_KINDS } from './scenedata.js';
 import { valueName } from './scriptdisplay.js';
 import { ownLine } from '../ownlabels.js';
@@ -31,6 +33,7 @@ class ModeDisplay {
     this.values = new Map();
     this.markers = [];
     this.scene = null; // what scripts change in the picture itself
+    this.runs = null; // and the runs they record and show (keptruns.js)
     this.root = document.createElement('div');
     this.root.className = 'mode-hud';
     document.getElementById('hud').appendChild(this.root);
@@ -48,12 +51,16 @@ class ModeDisplay {
     this.markers = [];
     const wanted = new Set(),
       viewer = viewerOf(this.game);
-    const parts = elements.filter(({ kind, player }) => SCENE_KINDS.includes(kind) && (player === undefined || player === viewer));
-    if (parts.length) this.scene ||= new BattleScene(this.game);
+    const partsOf = kinds => elements.filter(({ kind, player }) => kinds.includes(kind) && (player === undefined || player === viewer)),
+      parts = partsOf(SCENE_KINDS),
+      runs = partsOf(RUN_KINDS);
+    if (parts.length || runs.length) this.scene ||= new BattleScene(this.game);
     this.scene?.show(parts);
+    if (runs.length) this.runs ||= new RunView(this.scene);
+    this.runs?.show(runs);
     for (const element of elements) {
       if (element.player !== undefined && element.player !== viewer) continue;
-      if (SCENE_KINDS.includes(element.kind)) continue;
+      if (SCENE_KINDS.includes(element.kind) || RUN_KINDS.includes(element.kind)) continue;
       if (element.kind === 'value') this.values.set(valueName(element.id), element.value ?? element.text);
       if (element.kind === 'value') continue;
       if (element.kind === 'marker') this.markers.push(element);
@@ -140,6 +147,7 @@ class ModeDisplay {
 
   frame() {
     this.scene?.frame();
+    this.runs?.frame(this.scene.clock);
     this.makeRoom();
     const camera = this.game.camera || this.game.renderer?.camera;
     if (!camera) return;
@@ -156,6 +164,7 @@ class ModeDisplay {
   }
 
   dispose() {
+    this.runs?.dispose();
     this.scene?.dispose();
     this.sizes.disconnect();
     this.root.remove();

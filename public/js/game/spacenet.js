@@ -585,6 +585,7 @@ export class SpaceNet extends SpaceHost {
     if (!this.started || !s) return;
     const passed = g.paused ? 0 : real * (g.speed || 1);
     this.crew.step(passed);
+    this.world.ground?.follow(this.world.time);
     this.world.ground?.site?.step(passed);
     this.sendFoot(s);
     this.boarding.update(passed);

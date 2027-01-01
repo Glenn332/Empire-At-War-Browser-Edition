@@ -258,7 +258,7 @@ export class SpaceDirector {
     this.w.altitude = (u, dt) => this.altitude(u, dt);
     this.w.keepOut = (u, dt) => {
       this.keepOut(u, dt);
-      this.s.computerCrashes?.step(u);
+      this.s.computerCrashes?.step(u, dt);
     };
     this.w.turnWeight = (u, turn, left, rate, dt) => this.turnWeight(u, turn, left, rate, dt);
     this.w.orderGate = (u, order) => this.orderGate(u, order);

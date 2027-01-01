@@ -67,7 +67,7 @@ class SceneLight {
 }
 
 // One effect or model.
-class SceneEffect {
+export class SceneEffect {
   constructor(scene, element) {
     Object.assign(this, { scene, element, way: new EffectWay(element.points) });
     this.key = JSON.stringify(element);

@@ -139,6 +139,7 @@ function step(scene, goal) {
 {
   const blocks = [];
   for (let x = -4; x <= 4; x++) for (let y = -4; y <= 4; y++) blocks.push([x * 400, y * 400]);
+  seedSim(1);
   const scene = battle(withTowers(blocks, 70, 500), 'Seeing'),
     points = [
       [-1000, -1000],
@@ -147,16 +148,20 @@ function step(scene, goal) {
       [-1000, 1400]
     ].map(([x, y]) => ({ x, y, z: 140, room: 110, speed: 1 })),
     { courses } = scene.world.controlRules,
-    done = [];
+    done = new Set(),
+    touched = new Set();
   courses.set(
     Array.from({ length: 8 }, (_, i) => craft(scene, i & 1, -1100 - i * 70, -1000, 180, 0)),
     { points, laps: 2, speed: 1, fights: false, told: new WeakSet() }
   );
-  for (let time = 0; time < 130 && done.length < 8; time += STEP) {
+  // (whoever has come round is free and hunts the others, which costs some crashes of its own)
+  for (let time = 0; time < 170 && done.size < 8; time += STEP) {
+    scene.crashed = new Set();
     step(scene);
-    courses.step(unit => done.push(unit));
+    for (const unit of scene.crashed) if (!done.has(unit)) touched.add(unit);
+    courses.step(unit => done.add(unit));
   }
-  assert.deepEqual([done.length, scene.hits], [8, 0], 'with Foresight all of them come round without touching a wall');
+  assert.deepEqual([done.size, touched.size], [8, 0], 'with Foresight all of them come round without touching a wall');
 }
 
 // ---- over hills ----

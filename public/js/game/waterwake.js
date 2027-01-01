@@ -237,6 +237,11 @@ export class WaterWake {
     this.finish();
   }
 
+  // A wake goes up and down with the waves under it.
+  onWater(x, y, z, age) {
+    return [x, y, this.heightAt ? this.heightAt(x, y) : z, age];
+  }
+
   // One point of a sheet: where its foot is, how old it is and how it was thrown.
   thrown({ x, y, z, cos, sin, speed, high, lead, lean, share, full, size, time, tall, way }, sheet, side) {
     const age = this.now - time,
@@ -247,7 +252,7 @@ export class WaterWake {
       part = clamp(1 - 0.8 * lean * side) * share * full,
       strong = 0.55 + 0.45 * share;
     return {
-      at: [x + cos * onward - sin * beside, y + sin * onward + cos * beside, z, age],
+      at: this.onWater(x + cos * onward - sin * beside, y + sin * onward + cos * beside, z, age),
       thrown: [-sin * side * sheet.out * strong, cos * side * sheet.out * strong, sheet.up * tall * strong, sheet.thick * part]
     };
   }
@@ -259,7 +264,7 @@ export class WaterWake {
       beside = side * (size * FOAM.beside + (FOAM.out * (1 - Math.exp(-0.7 * age))) / 0.7 + (swell(way * 0.11 + side * 9) - 0.5) * 2.5),
       back = size * 0.3 + high * lead;
     return {
-      at: [x - cos * back - sin * beside, y - sin * back + cos * beside, z, age],
+      at: this.onWater(x - cos * back - sin * beside, y - sin * back + cos * beside, z, age),
       thrown: [-sin, cos, ((side ? wide : size * wide) + more * age) * (1.6 * tall - 0.5), thick * share * full]
     };
   }

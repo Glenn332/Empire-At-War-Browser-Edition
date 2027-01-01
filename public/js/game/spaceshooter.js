@@ -49,6 +49,7 @@ import { PilotViews } from './pilotviews.js';
 import { crashShare, surfaceAt } from './crashes.js';
 import { boltSpeed } from './boltspeeds.js';
 import { crashOnGround, groundRules, meetGround, speedAfter, wayAfter } from './groundhits.js';
+import { contactOf, deadlyAt, isHeldByWater, touchWater } from './watercontact.js';
 import { pilotName } from './abilitytext.js';
 import { lockTimes } from './battleclouds.js';
 import { LockSight, needsLock } from './locksight.js';
@@ -889,10 +890,13 @@ export class SpaceShooter extends ShooterBattle {
 
   // The flown craft has flown into the ground, or into what stands on it (groundhits.js): it is left just off the surface
   // and its nose and course go on along it.
-  meetsGround(craft, x, y, z, top) {
+  meetsGround(craft, x, y, z, top, seconds) {
     const { ground } = this.world,
-      met = meetGround(ground, craft, craft, { x, y, z });
-    if (!met) return null;
+      contact = contactOf(this.world, craft, battleIdOf(this.game, craft)),
+      isSolid = !contact || contact.does === 'Crash',
+      meet = () => meetGround(ground, craft, craft, { x, y, z }),
+      met = isSolid ? meet() : ground.withoutWater(meet);
+    if (!met) return isSolid ? null : this.meetsWater(craft, contact, { x, y, z }, top, seconds);
     const speed = craft.speed,
       into = speed * met.into,
       way = wayAfter(_f.copy(X).applyQuaternion(this.q), met.normal, met.into < 0.42 ? 0.08 : 0.25);
@@ -900,8 +904,31 @@ export class SpaceShooter extends ShooterBattle {
     craft.speed = speedAfter(speed, met.into, top);
     this.sa = 0;
     this.vel.copy(_v).multiplyScalar(craft.speed);
-    const share = crashOnGround(crashShare(groundRules(this.control, ground), into, into / Math.max(1, top)), met);
+    const share = crashOnGround(crashShare(groundRules(this.control, ground, deadlyAt(ground, contact, craft, met)), into, into / Math.max(1, top)), met);
     if (share > 0 && (met.isDome || this.warnings.crash <= this.world.time)) this.hurtByCrash(craft, ((craft.maxHealth + craft.maxShield) * share) / Math.max(0.01, this.control.Fighter_Damage_Taken));
+    return met;
+  }
+
+  // Water that is no ground to it (watercontact.js).
+  meetsWater(craft, contact, at, top, seconds) {
+    const { world } = this,
+      way = _f.copy(X).applyQuaternion(this.q),
+      met = touchWater(world.ground, contact, craft, at, way, { speed: craft.speed, top: Math.max(1, top), seconds, time: world.time });
+    if (!met) return null;
+    if (met.way !== way) this.q.premultiply(_q.setFromUnitVectors(way, _v.copy(met.way))).normalize();
+    if (met.flat) {
+      _v.copy(Z).applyQuaternion(this.q);
+      _q2.identity().slerp(_q.setFromUnitVectors(_v, _l.copy(met.normal)), met.flat);
+      this.q.premultiply(_q2).normalize();
+    }
+    if (met.speed < craft.speed) this.sa = Math.min(this.sa, 0);
+    craft.speed = met.speed;
+    this.vel.copy(_f.copy(X).applyQuaternion(this.q)).multiplyScalar(craft.speed);
+    if (met.harm) {
+      const harm = ((craft.maxHealth + craft.maxShield) * met.harm) / Math.max(0.01, this.control.Fighter_Damage_Taken);
+      if (met.harm > 1) this.hurtByCrash(craft, harm);
+      else world.damage(craft, harm, { damageType: 'Damage_Default', attacker: this.chaserOf(craft), x: craft.x, y: craft.y, z: craft.z });
+    }
     return met;
   }
 
@@ -4161,7 +4188,12 @@ export class SpaceShooter extends ShooterBattle {
     }
     const top = u.maxSpeed * u.bonus.speed * u.mods.speed * (u.engineAlive() ? 1 : db.constants.num('Engines_Disabled_Speed_Modifier', 1));
     const dock = this.director.hangarOf(u.player.team),
-      lo = this.bayFlight.carrier || (dock && dock.inside(u.x, u.y, u.z, dock.F * 2)) ? 0 : u.minSpeed > 0 ? Math.min(u.minSpeed * u.mods.speed, top * 0.6) : top * 0.12;
+      lo =
+        this.bayFlight.carrier || (dock && dock.inside(u.x, u.y, u.z, dock.F * 2)) || isHeldByWater(u, w.time)
+          ? 0
+          : u.minSpeed > 0
+            ? Math.min(u.minSpeed * u.mods.speed, top * 0.6)
+            : top * 0.12;
     if (c.boost && this.boost > 0.02 && !this.boosting && this.boost > 0.15) this.boosting = true;
     if (!c.boost || this.boost <= 0.02) this.boosting = false;
     let want = lo + (top - lo) * this.throttle;
@@ -4216,7 +4248,7 @@ export class SpaceShooter extends ShooterBattle {
         if (u.dead) return;
       }
     } else this.bayFlight.finish(this.vel);
-    const onGround = w.ground && this.meetsGround(u, nx, ny, nz, top);
+    const onGround = w.ground && this.meetsGround(u, nx, ny, nz, top, dt);
     if (u.dead || !this.me) return;
     if (onGround) ({ x: nx, y: ny, z: nz } = onGround);
     const limits = craftLimits(w);

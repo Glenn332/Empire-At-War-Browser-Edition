@@ -352,6 +352,7 @@ export class GroundDust {
     puff.x += puff.alongX * seconds;
     puff.y += puff.alongY * seconds;
     puff.z += puff.rise * seconds;
+    if (puff.isFoam && this.ground.waves) puff.z = this.ground.waves.surfaceAt(puff.x, puff.y) + 0.4;
     if (puff.isFoam || puff.isSmoke) return;
     const slower = Math.exp(-seconds * (puff.isBit ? 0.6 : 1.9)),
       falls = puff.isBit || puff.ground.kind === 'water';

@@ -32,6 +32,8 @@ export class LowDust extends GroundDust {
     this.root = new Group().add(this.batch.mesh);
     this.wake = new WaterWake(this.root);
     this.wake.tint.setRGB(...this.water.color);
+    const { waves } = this.ground;
+    if (waves) this.wake.heightAt = (x, y) => waves.surfaceAt(x, y);
   }
 
   // It is never greener than the middle of its red and blue, or a yellow sun would make green smoke of it.
@@ -156,7 +158,7 @@ export class LowDust extends GroundDust {
   splash(unit, speed, strength, isOwn) {
     const { x, y, z } = unit.obj.position;
     if (this.kindAt(x, y).kind !== 'water') return false;
-    const surface = this.ground.surfaceAt(x, y),
+    const surface = (this.ground.waves || this.ground).surfaceAt(x, y),
       { heading, pitch = 0, roll = 0 } = unit;
     this.wake.follow(
       unit,

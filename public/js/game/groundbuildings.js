@@ -238,6 +238,15 @@ export class BuildingSite {
     if (this.isHost && unit) unit.invulnerable = isUp;
   }
 
+  // time: of the battle when it began, as another page can hear of it later
+  setWaves(heights, seconds, time) {
+    this.ground.waves?.setHeights(heights, seconds, time);
+  }
+
+  setWaterLevel(level, seconds, time) {
+    this.ground.movingWater()?.setLevel(level, seconds, time);
+  }
+
   showFight(fight) {
     this.ground.fight = fight;
   }
@@ -349,7 +358,20 @@ export class BuildingSite {
   }
 }
 
-const ACTS = { load: 'load', level: 'makeLevel', stand: 'stand', add: 'add', arm: 'arm', raise: 'raiseShield', weaken: 'weakenShield', lower: 'lowerShield', gone: 'remove', fight: 'showFight' };
+const ACTS = {
+  load: 'load',
+  level: 'makeLevel',
+  stand: 'stand',
+  add: 'add',
+  arm: 'arm',
+  raise: 'raiseShield',
+  weaken: 'weakenShield',
+  lower: 'lowerShield',
+  gone: 'remove',
+  fight: 'showFight',
+  waves: 'setWaves',
+  tide: 'setWaterLevel'
+};
 
 // The building site of a battle, made with the first thing a script does to its ground.
 export const siteOf = (world, options) => (world.ground.site ||= new BuildingSite(world, options));

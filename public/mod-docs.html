@@ -79,6 +79,7 @@
           <li><a href="#pilot-abilities">Abilities for pilots</a></li>
           <li><a href="#computer-pilots">Computer pilots</a></li>
           <li><a href="#moving-scenes">Moving scenes</a></li>
+          <li><a href="#kept-runs">Runs to fly against</a></li>
           <li><a href="#examples">Downloads</a></li>
           <li><a href="#good-to-know">Good to know</a></li>
         </ul>
@@ -708,6 +709,21 @@
             Hills and houses can be used as cover. With <code>Control.Set_Rule("Lock_Needs_Sight", 1)</code> a missile that needs a lock
             only gets one while its pilot, a person or the computer, has a clear line to the target.
           </p>
+          <p>
+            Water is flat, and craft crash into it, until you say something else. <code>&lt;Waves&gt;</code> gives a sea real waves, and
+            <code>&lt;Water_Contact&gt;</code> decides for each kind of craft whether it breaks on the water, bounces off, slows down, flies
+            on below or lands there:
+          </p>
+          <div data-snippet="ground-water"></div>
+          <p>
+            A script can raise the waves and the water itself, for a storm, a tide or a lake of lava that fills up, and is told when a craft
+            comes down on it:
+          </p>
+          <div data-snippet="ground-water-script"></div>
+          <p>
+            Computer pilots fly above the highest wave and do not land by themselves. Some way past the edge of the battle waves lie down,
+            so there are none on the horizon.
+          </p>
           <p>In multiplayer everyone gets the same land and the same buildings. Players do not have to download anything.</p>
           <h3>Clouds</h3>
           <p>
@@ -790,6 +806,19 @@
             on. A player who flew none sees the next shot longer. <code>All</code> shows every ship of the list at once. <code>Views</code> are the names to choose from,
             <code>Length</code> the seconds, and <code>Title</code> and <code>Detail</code> change the text. The camera keeps out of hulls and
             skips a ship that is gone.
+          </p>
+        </section>
+
+        <section id="kept-runs">
+          <h2>Runs to fly against</h2>
+          <p>
+            With <code>Runs</code> a script records how someone flies and shows it again later as a see-through craft, such as the last
+            patrol of each pilot:
+          </p>
+          <div data-snippet="kept-runs"></div>
+          <p>
+            Nothing hits the craft that is shown, and it harms nobody. In multiplayer every pilot has their own runs on their own computer.
+            What the host's script says reaches a player who joined a moment late, so their run begins a little after <code>Record</code>.
           </p>
         </section>
 

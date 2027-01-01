@@ -11,9 +11,13 @@ const SURE_LOSS = 1.01; // more than all a craft has
 
 const clamp = (value, least, most) => Math.min(most, Math.max(least, value));
 
+// Shots go through water where the mod says so (watercontact.js).
+const hitByShot = (ground, ...line) =>
+  ground.numbers.shotsPassWater ? ground.withoutWater(() => ground.hit(...line, null, true)) : ground.hit(...line, null, true);
+
 // Where along its way a shot meets the ground, or -1. struck: how far along it hits a unit, or -1 for none.
 export function groundInFront(ground, struck, x0, y0, z0, x1, y1, z1) {
-  const share = ground.hit(x0, y0, z0, x1, y1, z1, null, true);
+  const share = hitByShot(ground, x0, y0, z0, x1, y1, z1);
   return struck >= 0 && struck <= share ? -1 : share;
 }
 
@@ -24,7 +28,17 @@ export function isBehindGround(ground, target, targetZ, x, y, z) {
   const alongX = target.x - x,
     alongY = target.y - y,
     alongZ = targetZ - z;
-  return ground.hit(x + alongX * FROM_GUN, y + alongY * FROM_GUN, z + alongZ * FROM_GUN, x + alongX * TO_TARGET, y + alongY * TO_TARGET, z + alongZ * TO_TARGET, null, true) >= 0;
+  return (
+    hitByShot(
+      ground,
+      x + alongX * FROM_GUN,
+      y + alongY * FROM_GUN,
+      z + alongZ * FROM_GUN,
+      x + alongX * TO_TARGET,
+      y + alongY * TO_TARGET,
+      z + alongZ * TO_TARGET
+    ) >= 0
+  );
 }
 
 // The points of a hull a craft is felt out with, from its middle in its own directions: nose, tail, wing tips, top and
@@ -43,6 +57,9 @@ function hullOf(craft) {
   hulls.set(craft.type, points);
   return points;
 }
+
+// How far its lowest point is under its middle when it lies level.
+export const lowOf = craft => -hullOf(craft)[5][2];
 
 // The same points as the craft is turned now.
 const turned = Array.from({ length: 6 }, () => ({ x: 0, y: 0, z: 0 }));
@@ -65,6 +82,12 @@ function turnHull(craft, { heading, pitch = 0, roll = 0 }) {
     reach = Math.max(reach, Math.hypot(ahead, left, up));
   });
   return reach;
+}
+
+// How far its lowest point is under its middle as it flies now.
+export function lowestOf(craft) {
+  turnHull(craft, craft);
+  return -Math.min(...turned.map(({ z }) => z));
 }
 
 const facing = { x: 0, y: 0, z: 1 };
@@ -168,6 +191,7 @@ export function wayAfter(way, normal, off = 0.2) {
   return { x: x / long, y: y / long, z: z / long };
 }
 
-// The rules of a crash into the ground, for crashShare (crashes.js): a mode's own, but deadly at the ground's own speed.
-export const groundRules = (control, ground) => ({ Crash_Speed: ground.numbers.deadly, Crash_Fatal: control.Crash_Fatal });
+// The rules of a crash into the ground, for crashShare (crashes.js): a mode's own, but deadly at the ground's own speed, or
+// at that of the water there.
+export const groundRules = (control, ground, deadly = ground.numbers.deadly) => ({ Crash_Speed: deadly, Crash_Fatal: control.Crash_Fatal });
 export const crashOnGround = (share, { isDome }) => (isDome ? SURE_LOSS : share);

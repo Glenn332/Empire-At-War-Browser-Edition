@@ -13,6 +13,8 @@ import { readCountry } from './groundcountry.js';
 import { readPropFar } from './groundfar.js';
 import { readPropLooks } from './groundposes.js';
 import { readLanes } from './groundtraffic.js';
+import { readWaterContacts } from './watercontact.js';
+import { readWaves } from './waves.js';
 
 // The attributes of <Grounds>, or of one <Ground>, and the numbers of the ground they set: name, least, most.
 const NUMBERS = {
@@ -120,7 +122,9 @@ export function readGroundFile(text) {
       lights = readLights(row, lampNames),
       lanes = readLanes(row),
       looks = readPropLooks([row, root]),
-      far = readPropFar([row, root]);
+      far = readPropFar([row, root]),
+      waves = readWaves(row.child('Waves') || root.child('Waves')),
+      contacts = readWaterContacts([row, root]);
     return {
       map: mapFile(row.attrs.Map),
       name: row.attrs.Name || '',
@@ -129,7 +133,10 @@ export function readGroundFile(text) {
         ...numbersOf(row, shared),
         ...(lanes.length ? { lanes } : {}),
         ...(looks.length ? { looks } : {}),
-        ...(far.length ? { far } : {})
+        ...(far.length ? { far } : {}),
+        ...(waves ? { waves } : {}),
+        ...(contacts.rows.length ? { waterContacts: contacts.rows } : {}),
+        ...(contacts.shotsPass ? { shotsPassWater: true } : {})
       },
       ...(weathers ? { weathers } : {}),
       ...(times && lights.length ? { times, lights } : {}),

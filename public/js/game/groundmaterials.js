@@ -7,6 +7,7 @@ import { DEPTHS_GLSL } from './grounddepths.js';
 import { FOAM_GLSL } from './groundshore.js';
 import { SWAY_GLSL, swayValues } from './groundsway.js';
 import { WEATHER_GLSL } from './waterweather.js';
+import { wavesCode } from './waves.js';
 
 const lights = names => Object.fromEntries(names.map(name => [name, lighting[name]]));
 const DAYLIGHT = [
@@ -38,6 +39,15 @@ const WATER_VERTEX = `
   uniform mat4 mirror;
   varying vec3 vPlace; varying vec4 vMirror; varying float vDepth;
   void main() { vPlace = position; vDepth = depth; vMirror = mirror * vec4(position, 1.0); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+// (water with waves, or whose level moves: waves.js)
+const wavingVertex = waves => `
+  attribute float depth;
+  uniform mat4 mirror; uniform vec4 waveHigh, wavePhase; uniform float rise;
+  varying vec3 vPlace; varying vec4 vMirror; varying float vDepth;${waves}
+  void main() {
+    vDepth = depth + rise; vPlace = vec3(position.xy, position.z + rise + wavesAt(position.xy, vDepth)); vMirror = mirror * vec4(position.xy, position.z + rise, 1.0);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(vPlace, 1.0);
+  }`;
 // shore: how fast it gets deep, and one over the depth at which its edge has faded in
 const WATER_COMMON = `
   uniform vec2 shore;
@@ -55,11 +65,15 @@ const WATER_BED = `
     vec3 bed = mix(vec3(1.0), tint, 0.4 + 0.6 * deep) * (1.0 - 0.93 * deep) * (1.0 - mirrored(facing));
     gl_FragColor = vec4(mix(vec3(1.0), bed, covered()), 1.0);
   }`;
+// white water on the crests of waves, ragged by the ripples; the same in both languages
+export const crests = (sun = 'sunColor * max(sunDir.z, 0.0) * 0.5 + fogTint * 0.3', own = '') =>
+  `smoothstep(0.55, 0.95, sea.z + 0.35 * ripples.x + 0.2 * waves.y) * crestFoam * (${sun}) * covered(${own})`;
 // what its surface adds: what it mirrors, its own colour and the glitter of the sun
 // (hasFoam: with the foam of a <Shore>; hasWeather: with what a <Water_Weather> does)
-const waterTop = (hasFoam, hasWeather) => `
+// (waves: the text of wavesCode, with `crests`, the foam on them)
+const waterTop = (hasFoam, hasWeather, waves = '') => `
   uniform sampler2D bump, glass, own; uniform vec3 sheen, body, sunDir, sunColor; uniform vec4 wave; uniform float time, bend;
-  ${WATER_COMMON}${hasFoam ? FOAM_GLSL : ''}${hasWeather ? WEATHER_GLSL.functions : ''}
+  ${WATER_COMMON}${hasFoam ? FOAM_GLSL : ''}${hasWeather ? WEATHER_GLSL.functions : ''}${waves && `\n  uniform vec4 waveHigh, wavePhase;${waves}`}
   vec2 slide(vec4 ripple, float aside) {
     vec2 across = vec2(vPlace.x * cos(ripple.y) + vPlace.y * sin(ripple.y), vPlace.y * cos(ripple.y)) / ripple.x;
     return across + ripple.z * time * vec2(cos(ripple.w + aside), sin(ripple.w + aside));
@@ -68,15 +82,15 @@ const waterTop = (hasFoam, hasWeather) => `
   void main() {
     vec3 toEye = cameraPosition - vPlace; float away = length(toEye); toEye /= away;
     vec2 waves = slope(wave, -0.7853982, 0.7853982);
-    vec2 ripples = slope(vec4(wave.x * 0.21, wave.y + 0.9, wave.z * 2.3, wave.w + 0.5), -1.1, 0.8) / (1.0 + away * away / 810000.0);${hasWeather ? WEATHER_GLSL.waves : ''}
-    vec3 up = normalize(vec3(waves * 0.09 + ripples * 0.13, 1.0));
+    vec2 ripples = slope(vec4(wave.x * 0.21, wave.y + 0.9, wave.z * 2.3, wave.w + 0.5), -1.1, 0.8) / (1.0 + away * away / 810000.0);${hasWeather ? WEATHER_GLSL.waves : ''}${waves && '\n    vec3 sea = wavesSeen(vPlace.xy, vDepth, away);'}
+    vec3 up = normalize(vec3(waves * 0.09 + ripples * 0.13${waves && ' - sea.xy'}, 1.0));
     float share = mirrored(clamp(dot(up, toEye), 0.0, 1.0));
-    vec3 seen = texture2D(glass, clamp((vMirror.xy + (waves + ripples * 0.7) * bend) / vMirror.w, 0.002, 0.998)).rgb;${hasWeather ? WEATHER_GLSL.mirrors : ''}
+    ${waves && 'waves -= sea.xy * 3.0;'}vec3 seen = texture2D(glass, clamp((vMirror.xy + (waves + ripples * 0.7) * bend) / vMirror.w, 0.002, 0.998)).rgb;${hasWeather ? WEATHER_GLSL.mirrors : ''}
     float glint = max(dot(up, normalize(toEye + sunDir)), 0.0);
     // (no glitter where a hill stands before the sun: what is mirrored there is dark)
     vec3 glitter = sunColor * (pow(glint, 900.0) * 2.2 + pow(glint, 120.0) * 0.16) * smoothstep(0.12, 0.45, dot(seen, vec3(0.333)));
     vec3 depths = body * texture2D(own, slide(vec4(wave.x * 6.0, wave.yzw), 0.0)).rgb * deepness() * (1.0 - share);${hasWeather ? WEATHER_GLSL.adds : ''}
-    gl_FragColor = vec4((seen * sheen * share + depths + glitter) * covered()${hasFoam ? ' + foamAt(vDepth, waves) * (sunColor * max(sunDir.z, 0.0) * 0.5 + fogTint * 0.3) * clearTo(vPlace)' : ''}, 1.0);
+    gl_FragColor = vec4((seen * sheen * share + depths + glitter) * covered()${hasFoam ? ' + foamAt(vDepth, waves) * (sunColor * max(sunDir.z, 0.0) * 0.5 + fogTint * 0.3) * clearTo(vPlace)' : ''}${waves && ' + ' + crests()}, 1.0);
   }`;
 
 export function waterMaterials({ mirror, glass, shore, tint, sheen, body, bump, own, wave, bend, time, foam = 0, weather = null }) {
@@ -94,6 +108,23 @@ export function waterMaterials({ mirror, glass, shore, tint, sheen, body, bump, 
       THREE.OneFactor, THREE.OneFactor
     )
   };
+}
+
+// The same for water with waves, or whose level moves. values: of waterMaterials; movers: { high, phase, rise } of the waves now
+export function wavingMaterials(values, waves, { high, phase, rise }) {
+  const { bed, top } = waterMaterials(values),
+    code = wavesCode(waves, false) + `\n  const float crestFoam = ${(waves.row.foam || 0).toFixed(3)};`,
+    vertexShader = wavingVertex(code),
+    uniforms = { waveHigh: { value: high }, wavePhase: { value: phase }, rise };
+  for (const material of [bed, top]) {
+    Object.assign(material, { vertexShader, side: THREE.DoubleSide });
+    Object.assign(material.uniforms, uniforms);
+    material.userData.waves = waves;
+  }
+  bed.name = 'groundWavingWaterBed';
+  top.name = values.weather ? 'groundWavingWaterTopInWeather' : 'groundWavingWaterTop';
+  top.fragmentShader = waterTop(values.foam > 0, !!values.weather, code);
+  return { bed, top };
 }
 
 // ---- grass ----
