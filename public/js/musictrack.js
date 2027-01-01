@@ -10,11 +10,13 @@ export function playsMusicInContext() {
   return /Mac/i.test(globalThis.navigator?.platform || '');
 }
 
-// One song played through the audio context: source -> fadeGain -> levelGain -> speakers. The two gains keep a fade
-// going while the player moves the volume. The file waits here undecoded until there is a context to play it.
+// One song played through the audio context: source -> fadeGain -> levelGain -> output (the game's way out to the
+// speakers, or the speakers themselves when it gives none). The two gains keep a fade going while the player moves
+// the volume. The file waits here undecoded until there is a context to play it.
 export class MusicTrack {
-  constructor({ level, fadeIn = 0, held = () => false, onended, onerror }) {
+  constructor({ level, fadeIn = 0, held = () => false, onended, onerror, output = () => null }) {
     this.webAudio = true;
+    this.output = output;
     this.currentLevel = level;
     this.fadeIn = fadeIn;
     this.held = held;
@@ -74,7 +76,7 @@ export class MusicTrack {
     this.fadeGain = context.createGain();
     this.levelGain = context.createGain();
     this.fadeGain.connect(this.levelGain);
-    this.levelGain.connect(context.destination);
+    this.levelGain.connect(this.output() || context.destination);
     this.volume = this.currentLevel();
     this.fadeGain.gain.setValueAtTime(this.fadeIn > 0 ? 0 : 1, now);
     if (this.fadeIn > 0) this.fadeGain.gain.linearRampToValueAtTime(1, now + this.fadeIn);
