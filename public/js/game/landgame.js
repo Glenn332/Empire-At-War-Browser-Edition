@@ -2467,6 +2467,8 @@ export class LandGame {
                 const src = o.material;
                 o.material = src.clone();
                 if (src.uniforms?.map) o.material.uniforms.map.value = src.uniforms.map.value;
+                // (a copy of these would be sent also without any layers)
+                if (src.uniforms?.hazeLayers) o.material.uniforms.hazeLayers = src.uniforms.hazeLayers;
                 o.material.depthTest = false;
                 o.material.depthWrite = false;
               }
