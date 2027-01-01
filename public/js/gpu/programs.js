@@ -1028,7 +1028,7 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f ${colors ? 
   ${map ? 'o.vUv = (mat3x3f(D.uv0.xyz, D.uv1.xyz, D.uv2.xyz) * vec3f(i.uv, 1.0)).xy;' : 'o.vUv = vec2f(0.0);'}
   var mv = vec4f(i.position, 1.0);
   ${instanced ? 'mv = mat4x4f(i.im0, i.im1, i.im2, i.im3) * mv;' : ''}
-  mv = P.view * D.model * mv;
+  mv = D.modelView * mv;
   o.pos = glDepth(P.proj * mv);
   return o;
 }
@@ -1060,7 +1060,6 @@ const basic = {
     instance: instanced ? [['instanceMatrix', 16, 8]] : []
   }),
   layout: texBinding(0),
-  modelView: false,
   textures: m => [m.map],
   params(m, f, o) {
     col3(f, o, m.color);

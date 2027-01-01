@@ -114,16 +114,17 @@ const inNumbers = value =>
         .toArray()
         .map(part => part.toFixed(6))
         .join(', ')})`;
-const waving = (code, { uniforms, userData: { waves } }, fixed) =>
-  (wavesCode(waves, true) + `\nconst crestFoam = ${waves.row.foam.toFixed(3)};` + code)
+const wavesOf = ({ userData: { waves } }) => wavesCode(waves, true) + `\nconst crestFoam = ${waves.row.foam.toFixed(3)};`;
+const waving = (code, material, fixed) =>
+  (wavesOf(material) + code)
     .replace(/ {2}o\.vPlace = [^}]*return o;/, LIFTS)
-    .replace(new RegExp(`\\bD\\.(${fixed.join('|')})\\b`, 'g'), (_, name) => inNumbers(uniforms[name].value));
+    .replace(new RegExp(`\\bD\\.(${fixed.join('|')})\\b`, 'g'), (_, name) => inNumbers(material.uniforms[name].value));
 const wavingSpec = (spec, name, fixed) => ({
   ...spec,
   name,
   match: named(name),
   params: [...spec.params.filter(([param]) => !fixed.includes(param)), ...MOVERS],
-  variant: material => waving('', material, []) + fixed.map(param => material.uniforms[param] && inNumbers(material.uniforms[param].value)),
+  variant: material => wavesOf(material) + fixed.map(param => material.uniforms[param] && inNumbers(material.uniforms[param].value)),
   code: material => {
     const hasFoam = !!material.uniforms.foam,
       { code } = name.includes('Top') ? waterTopSpec(name, hasFoam, name.endsWith('InWeather'), true) : spec;

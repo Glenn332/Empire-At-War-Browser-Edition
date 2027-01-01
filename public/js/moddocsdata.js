@@ -637,7 +637,7 @@ export const TAGS = [
       ['<Air Haze="1" Streaks="1">', 'Haze that hangs in the air and streams past a pilot, and thin streaks at high speed and in a boost. The numbers are how thick each is, from 0 to 4. Without the row there is neither. Haze that lies over the land in layers goes in it too, see `<Layer>` below: a row with layers has only those, unless it gives these numbers. So does one with `<Mist>`.'],
       ['<Land_Sky Clouds="1" Glow="1">', 'The sky of the map for eyes low over the land: its clouds get finer shapes and are lit from the side of the sun, and the sun stands where the light comes from. Their colours, how many there are and how fast they drift are those of the map. `Clouds` is how thick they are and `Glow` how strong the sun is, from 0 to 2. A sky that is one painted picture stays as it is, and weather with a `Sky` covers it. The clouds that craft fly through are `<Clouds>`.'],
       ['<Low_Dust>', 'Finer dust and spray under craft that fly low, in place of the plain kind: water in sheets of drops with thin mist, earth over grass, thrown up behind the engines, thin where it would hide your own craft, and a few bits that go past the cockpit. An example is `<Low_Dust />`.'],
-      ['<Low_Dust Engines="Yes" />', 'The same by what the engines of a craft are: dust rises where each of them blows, more and higher for strong ones, with grains of the ground in it, bright by day and dark by night. Over water each craft leaves a wake as wide as its engines, with spray that is flung up and falls as drops. Water with `<Waves>` has this wake also without `Engines`.'],
+      ['<Low_Dust Engines="Yes" />', 'The same by what the engines of a craft are: dust rises where each of them blows, more and higher for strong ones, with grains of the ground in it, bright by day and dark by night. Over water each craft leaves a wake as wide as its engines, with spray that is flung up and falls as drops. Water with `<Waves>` has this wake also without `Engines`. Where a script moves the level of water that had no `<Waves>`, a plain `<Low_Dust />` keeps its own wake.'],
       ['<Depths From="0" To="-600">', 'Another haze and shade further down, for a city with deep streets: warm above the roofs and cold below. Above the height `From` everything is as it was, and below `To` only the new colours are left. Leave out one of them to change only the other. Where the low ground is open to the horizon, take colours near those of the sky, or its edge stands out. An example is `<Depths From="0" To="-600" Haze="0.05 0.14 0.16" Shade="0.1 0.22 0.25" />`.'],
       ['Haze="0.05 0.14 0.16"', 'In `<Depths>`: the colour of the haze down there, as red, green and blue.'],
       [
@@ -725,7 +725,10 @@ export const TAGS = [
     intro:
       'Lamps, glowing plants and fires that light the ground about them, the grass and low plants on it, and the air. Each `<Lamp>` is a row in a `<Ground_Look>` for lamps of one kind, and they stand still. A map can have hundreds: together they cost about as much as one. Their light does not reach walls, trees or craft, and it goes through what stands in its way. Plants take their light as they are put on the land, so they keep it when a script changes the daylight or a lamp is lost. A ground that is not drawn (`Drawn="No"` on a `Made` map) has only the glow in the air.',
     rows: [
-      ['Types="My_Mushroom My_Lantern"', 'The types of the map that are such lamps, each where it stands. A wreck gives no light.'],
+      [
+        'Types="My_Mushroom My_Lantern"',
+        'The types of the map that are such lamps, each where it stands. A wreck gives no light. When two rows name the same type, the first counts.'
+      ],
       [
         '<Place>-2702, 1883, 64</Place>',
         'In a `<Lamp>`, with or without `Types`: a lamp at this place, in the units of the battle. The third number is its height. When left out it is as high over the ground as `Height` says.'

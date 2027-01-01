@@ -197,9 +197,11 @@ for (const weather of [null, new Vector2(0.5, 1)]) {
   for (const part of ['bed', 'top']) {
     assert(!/wavesAt|rise/.test(still[part].vertexShader), 'water without waves is drawn as before');
     const [family, ...others] = familiesOf(drawn[part]),
+      key = family.key(drawn[part], false),
       code = family.code(drawn[part], false),
       block = new Float32Array(64);
     assert.equal(others.length, 0);
+    assert(key.includes('fn wavesAt'), 'other waves are another program');
     assert(code.includes('fn wavesAt') && drawn[part].vertexShader.includes('float wavesAt'));
     for (const name of code.match(/\bD\.\w+/g)) assert(new RegExp(`struct Draw \\{[^}]*\\b${name.slice(2)}:`).test(code), name);
     family.params(drawn[part], block, 0);
