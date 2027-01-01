@@ -98,12 +98,13 @@ for (const movie of [intro, short]) {
   assert(data?.length > 44);
   overrides.set(moviePath(movie), data.subarray(0, 44));
 }
+const cleared = [];
 const game = {
   paused: false,
   audio: {
     stopMusic: () => audio.push(['stop']),
     play: name => audio.push(['sfx', name]),
-    speech: { replace: name => audio.push(['speech', name]) },
+    speech: { replace: name => audio.push(['speech', name]), clear: notify => cleared.push(notify) },
     setPlaylist: files => audio.push(['music', files])
   }
 };
@@ -225,6 +226,21 @@ movies.update(100, false);
 assert(clock.IsFinished());
 assert(!movies.pausesMode && movies.canvas.hidden, 'Natural completion releases the mode-pause request');
 assert.equal(clockCrawl.disposed, 1, 'Natural movie completion disposes its crawl');
+assert.deepEqual(cleared, [], 'A movie that finishes on its own leaves its spoken lines alone');
+{
+  audio.length = 0;
+  const skipped = movies.play('Clock_Test');
+  await settle();
+  movies.update(0.1, false);
+  assert.deepEqual(audio.filter(([kind]) => kind === 'speech'), [['speech', 'Speech_First']]);
+  movies.stop();
+  assert.deepEqual(cleared, [false], 'Skipping a movie clears the speech it queued');
+  movies.play('Clock_Test');
+  await settle();
+  movies.stop();
+  assert.deepEqual(cleared, [false], 'A movie that queued no speech clears nothing when stopped');
+  void skipped;
+}
 define('Missing_File', 'Data/Art/Movies/Missing_Test.bik', '<Pause_Game_While_Playing>True</Pause_Game_While_Playing>');
 const unavailable = movies.play('Missing_File');
 await settle();
