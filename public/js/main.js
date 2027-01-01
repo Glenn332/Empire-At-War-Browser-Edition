@@ -22,7 +22,7 @@ import { inApp } from './platform.js';
 import { colorizes } from './game/teamcolor.js';
 import { setTacticalRules, setSkirmishRules } from './game/tacticalrules.js';
 import { provideBonus } from './game/bonusmissions.js';
-import { linkedParent, authoredMapOwner, ensureMissionPlayers, reportLinkedVictory } from './game/linktactical.js';
+import { linkedParent, authoredMapOwner, keepDefendersVersion, ensureMissionPlayers, reportLinkedVictory } from './game/linktactical.js';
 import { StoryFlags } from './game/storyflags.js';
 import { missionAudio } from './game/tacticalmission.js';
 import { mpBattleParent } from './game/galacticmpbattle.js';
@@ -410,6 +410,7 @@ class Game {
     // (before the map is read, which can have some of them on it)
     useMadeTypes([...(this.setup.campaign?.galaxy?.madeTypes || []), ...(spaceShooter ? await typeCopiesOf(this.setup) : [])]);
     let map = await loadMap(mapFile, { teams: teamFactions.length, instant: !!this.setup.instant, packed: this.setup.dynamicMap });
+    keepDefendersVersion(this.setup, map);
     if (spaceShooter && ground) map = await layGround(map, ground);
     ensureMissionPlayers(this.setup, map);
     startEnvironment(map, this.setup);

@@ -5,7 +5,7 @@ import { followRevealCheat } from './reveal.js';
 import { TacticalMarker } from './tacticalobjects.js';
 import { colorizes } from './teamcolor.js';
 import { setTacticalRules } from './tacticalrules.js';
-import { linkedParent, reportLinkedVictory, authoredMapOwner, ensureMissionPlayers, missionMapActor, alliedTeam } from './linktactical.js';
+import { linkedParent, reportLinkedVictory, authoredMapOwner, keepDefendersVersion, ensureMissionPlayers, missionMapActor, alliedTeam } from './linktactical.js';
 import { mpBattleParent } from './galacticmpbattle.js';
 
 import * as THREE from 'three';
@@ -238,6 +238,8 @@ const iconOf = t => {
 
 // A unit of the Neutral player (a story map's bystanders, such as Thyferra's Field Commander) is no enemy: its HUD
 // marks take the Neutral faction's own colour, as the original draws a neutral owner, not the enemy red.
+// A building that is not one of the structures, such as a mission's palace: it has no way to move.
+const isStanding = type => (type._isStanding ??= ![...beh(type)].some(name => /LOCOMOTOR/.test(name)));
 const neutralOwned = (world, unit) => unit.side === world.wild && !unit.squad?.native;
 const BOMBARDMENT_BARRED = new THREE.Color(0xff0000),
   BOMBARDMENT_ALLOWED = new THREE.Color(0x00ff00);
@@ -1006,6 +1008,7 @@ export class LandGame {
     else document.body.classList.add('attract', 'hud-hidden');
     P('Loading map', 0);
     const map = (this.map = await loadMap(setup.mapFile));
+    keepDefendersVersion(setup, map);
     ensureMissionPlayers(setup, map);
     startEnvironment(map, setup);
     if (!setup.attract && (await showLoadScreen({ setup, map, land: true }))) hideSplash();
@@ -3357,7 +3360,7 @@ export class LandGame {
       return true;
     };
     const issue = (foe, g, mode = '', twice = false) => {
-      const attack = foe && !w.ally(foe.side, this.me) && !foe.dead;
+      const attack = this.canAttack(foe);
       // A double right-click on the ground sends every squad at its own top speed, not the group's shared pace.
       twice = twice && !attack && !mode && !!g;
       let spoke = false;
@@ -3674,7 +3677,7 @@ export class LandGame {
     if (!squad || squad.dead) return false;
     for (const h of this.iconHits || []) if (h.u?.squad === squad && Math.abs(sx - h.x) <= h.r && Math.abs(sy - h.y) <= h.r) return true;
     for (const u of squad.members || [])
-      if (!u.dead && u.seen !== false && !u.inside && !u.structure && this.standHit(u, sx, sy) < 1) return true;
+      if (!u.dead && u.seen !== false && !u.inside && !u.scriptHidden && !u.structure && this.standHit(u, sx, sy) < 1) return true;
     return false;
   }
 
@@ -3685,9 +3688,12 @@ export class LandGame {
       H = innerHeight;
     let best = null,
       bd = 1;
-    const boxedBuilding = u => u.structure && u.inst && u.inst.box && !u.inst.box.isEmpty() && u.holder;
+    // what a script has hidden is not under the mouse either: the senator of Bothawui's mission, out of sight until his
+    // palace falls
+    const isShown = u => u.seen !== false && !u.inside && !u.dead && !u.scriptHidden;
+    const boxedBuilding = u => (u.structure || isStanding(u.type)) && u.inst && u.inst.box && !u.inst.box.isEmpty() && u.holder;
     for (const u of this.world.units) {
-      if (u.seen === false || u.inside || u.dead || (u.untargetable && u.squad.selectable === false)) continue;
+      if (!isShown(u) || (u.untargetable && u.squad.selectable === false)) continue;
       if (boxedBuilding(u)) continue;
       const score = this.standHit(u, sx, sy);
       if (score < bd) {
@@ -3699,7 +3705,7 @@ export class LandGame {
       area = Infinity;
     for (const u of this.world.units) {
       if (u.untargetable && u.squad.selectable === false) continue;
-      if (u.seen === false || u.inside || u.dead || u.structure || !u.inView || !u.inst || !u.inst.box || u.inst.box.isEmpty()) continue;
+      if (!isShown(u) || u.structure || boxedBuilding(u) || !u.inView || !u.inst || !u.inst.box || u.inst.box.isEmpty()) continue;
       const b = u.inst.box,
         m = u.holder.matrixWorld;
       let x0 = Infinity,
@@ -3742,11 +3748,14 @@ export class LandGame {
     let near = null,
       nd = Infinity;
     for (const u of this.world.units) {
-      if (u.seen === false || u.inside || u.dead || !boxedBuilding(u)) continue;
-      inv.copy(u.holder.matrixWorld).invert();
-      const r = ray.ray.copy(r0).applyMatrix4(inv);
-      if (!r.intersectBox(u.inst.box, hit)) continue;
-      const d = hit.applyMatrix4(u.holder.matrixWorld).distanceTo(r0.origin);
+      if (!isShown(u) || !boxedBuilding(u)) continue;
+      let d;
+      if (this.world.meshOf(u)) d = this.distanceAlong(r0, u);
+      else {
+        inv.copy(u.holder.matrixWorld).invert();
+        const r = ray.ray.copy(r0).applyMatrix4(inv);
+        d = r.intersectBox(u.inst.box, hit) ? hit.applyMatrix4(u.holder.matrixWorld).distanceTo(r0.origin) : Infinity;
+      }
       if (d < nd) {
         nd = d;
         near = u;
@@ -3757,9 +3766,33 @@ export class LandGame {
     const g = this.groundAt(sx, sy);
     if (g)
       for (const u of this.world.units)
-        if (u.structure && !u.dead && u.seen !== false && !boxedBuilding(u) && Math.hypot(u.x - g.x, u.y - g.y) < u.hitRadius * 2.2)
+        if (u.structure && isShown(u) && !boxedBuilding(u) && Math.hypot(u.x - g.x, u.y - g.y) < u.hitRadius * 2.2)
           return u;
     return best;
+  }
+
+  // How far along a line a building's collision shape is met, Infinity when the line misses it. As in the original game
+  // the pointer is on a building only where it is on the building itself: the box around one can hold a good deal of
+  // open ground.
+  distanceAlong({ origin, direction }, u) {
+    const size = u.inst.box.getSize((this.pickSize ||= new THREE.Vector3())).length() * u.holder.scale.x,
+      reach = Math.hypot(u.x - origin.x, u.y - origin.y, u.z - origin.z) + size,
+      share = this.world.meshStrike(
+        u,
+        origin.x,
+        origin.y,
+        origin.z,
+        origin.x + direction.x * reach,
+        origin.y + direction.y * reach,
+        origin.z + direction.z * reach
+      );
+    return share >= 0 ? share * reach : Infinity;
+  }
+
+  // Whether an attack order can be given on this unit: an enemy's, and one that shots can hit. Neutral people and
+  // houses are not.
+  canAttack(u) {
+    return !!u && !u.dead && this.world.enemy({ side: this.me }, u) && u.type.bool('Collidable_By_Projectile_Living');
   }
 
   // Battlefront replaces skirmish mining and unit production with income and
@@ -5862,7 +5895,7 @@ export class LandGame {
           placing: ui.placing,
           pad: () => m.inside && !this.menus?.open && ui.openPadUnder(h, m.x, m.y),
           garrison: hu && ui.canLeave(hu) ? 'out' : hu && w.ally(hu.side, this.me) && ui.canEnter(hu) ? 'in' : null,
-          hover: !h ? null : h.side === this.me ? 'own' : h.side >= 0 && !w.ally(h.side, this.me) ? 'enemy' : 'other',
+          hover: !h ? null : h.side === this.me ? 'own' : this.canAttack(ui.hoverMember || h.members?.[0]) ? 'enemy' : 'other',
           act: sel.length > 0,
           attack: sel.length > 0,
           force: !!(k && (k.has('ControlLeft') || k.has('ControlRight')))

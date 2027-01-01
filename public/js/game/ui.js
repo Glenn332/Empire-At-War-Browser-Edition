@@ -24,6 +24,7 @@ const ORDER_KEYS = [
   ['WAYPOINT', 'waypoint']
 ];
 import { Pointers, tacticalPointer } from './pointers.js';
+import { PointerLine, pointedByShape } from './pointershape.js';
 import { Radar } from './radar.js';
 import { DoubleClick } from './doubleclick.js';
 import { showHand, formation, slotAt, stretched, laidOut, WHEEL_TURN } from './placehand.js';
@@ -419,7 +420,7 @@ export class UI {
       const movers = this.mine().filter(s => !s.dead && (s.isSquad || s.isMobile)),
         g = this.r.pickGround(m.x, m.y),
         h = this.pick(m.x, m.y);
-      if (globalThis.lineMove !== false && movers.length > 1 && g && !(h && h.player.id >= 0 && h.player.team !== this.player.team))
+      if (globalThis.lineMove !== false && movers.length > 1 && g && !this.canAttack(h))
         this.moveDrag = { sx: m.x, sy: m.y, a: { x: g.x, y: g.y }, movers, on: false, perm: 0, ghosts: [] };
       else if (movers.length === 1 && !movers[0].isSquad && g) {
         const own = h && (h.squad || h);
@@ -517,7 +518,7 @@ export class UI {
       if (md.on) {
         this.pendingCommand = null;
         const h = md.single ? this.pick(e.clientX, e.clientY) : null;
-        if (h && !h.dead && h.player.id >= 0 && h.player.team !== this.player.team && !h.isPad) this.commandAt(e.clientX, e.clientY, false);
+        if (!h?.dead && this.canAttack(h)) this.commandAt(e.clientX, e.clientY, false);
         else this.finishMoveDrag(md, e.ctrlKey);
         return;
       }
@@ -1463,23 +1464,43 @@ export class UI {
       }
     }
     if (best) return best;
+    const line = this.pointerLine(x, y);
+    let nearest = null,
+      nearestDistance = Infinity,
+      nearestScore = Infinity;
     for (const s of all) {
-      if (!this.sees(s)) continue;
+      if (s.scriptHidden || !this.sees(s)) continue;
       this.screenOf(s, p);
       if (p.behind) continue;
       const r = this.screenRadius(s);
       let d = Math.hypot(p.x - x, p.y - y);
-      if (d > r) {
+      const inCircle = d <= r,
+        byShape = inCircle && pointedByShape(s, r),
+        distance = byShape ? line.distanceTo(this.world, s) : Infinity;
+      if (!inCircle || (byShape && distance === Infinity)) {
         if (d > r * 4 || s.isSquad || !s.hpDriven || !this.hardpointAt(s, x, y, 26)) continue;
-        d = r;
+        d = Math.min(d, r);
       }
       const score = d / r + r * 0.002;
-      if (score < bd) {
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        nearestScore = score;
+        nearest = s;
+      } else if (distance === Infinity && score < bd) {
         bd = score;
         best = s;
       }
     }
-    return best;
+    return nearestScore < bd ? nearest : best;
+  }
+
+  pointerLine(x, y) {
+    return (this.line ||= new PointerLine()).aim(this.r.camera, x, y, this.r.width, this.r.height);
+  }
+
+  // Whether an attack order can be given on this object: an enemy's, and one that shots can hit.
+  canAttack(s) {
+    return !!s && !s.isPad && s.player.id >= 0 && s.player.team !== this.player.team && (s.isSquad || s.targetableUnit);
   }
 
   // An ability aimed for units that are not selected (the Death Star II's superlaser switch).
@@ -1531,7 +1552,7 @@ export class UI {
     if (!mine.length) return true;
     const voice = this.voiceOf(mine);
     const hit = this.systemUnder(this.hover, x, y) || this.pick(x, y);
-    const hostile = hit && hit.player.id >= 0 && hit.player.team !== this.player.team && !hit.isPad;
+    const hostile = this.canAttack(hit);
     if (this.armed === 'attack') {
       if (!hostile) {
         this.game.message(ownText('Select an enemy to attack'), 'bad');
@@ -1630,13 +1651,15 @@ export class UI {
   // Whether the cursor is still on this object by the tests pick() uses: its icon, its screen circle, or for a
   // ship with hardpoints a hardpoint or the spread of its hardpoints.
   stillUnder(s, x, y) {
-    if (!s || s.dead || !this.sees(s) || hiddenInJump(s)) return false;
+    if (!s || s.dead || s.scriptHidden || !this.sees(s) || hiddenInJump(s)) return false;
     if (s._iconFrame === this.overlayFrame) {
       const h = s._iconSize / 2 + 2;
       if (Math.abs(x - s._iconX) <= h && Math.abs(y - s._iconY) <= h) return true;
     }
     const p = this.screenOf(s, (this._still ||= {}));
-    if (!p.behind && Math.hypot(p.x - x, p.y - y) <= this.screenRadius(s)) return true;
+    const radius = this.screenRadius(s);
+    if (!p.behind && Math.hypot(p.x - x, p.y - y) <= radius)
+      if (!pointedByShape(s, radius) || this.pointerLine(x, y).distanceTo(this.world, s) < Infinity) return true;
     return !s.isSquad && !!s.hpDriven && (!!this.hardpointAt(s, x, y, 26) || this.amongHardpoints(s, x, y));
   }
 
@@ -1724,7 +1747,7 @@ export class UI {
     if (!mine.length) return;
     const hit = this.systemUnder(this.hover, x, y) || this.pick(x, y) || (this.hover && !this.hover.dead ? this.hover : null);
     const voice = this.voiceOf(mine);
-    if (hit && hit.player.team !== this.player.team && hit.player.id >= 0 && !hit.isPad) {
+    if (this.canAttack(hit)) {
       const hp = this.hardpointAt(hit, x, y);
       this.game.command({ c: 'attack', u: ids(mine), t: hit.id, hp: hp && hit.hardpoints ? hit.hardpoints.indexOf(hp) : -1 });
       this.pingTarget(hit, hp, '#ff5a4d');
@@ -1935,7 +1958,7 @@ export class UI {
           armed: this.armed,
           placing: this.placing,
           pad: () => !!h?.isPad && this.world.buildOptions(h, this.player).length > 0,
-          hover: !h ? null : h.player === this.player ? 'own' : h.player.id >= 0 && h.player.team !== this.player.team ? 'enemy' : 'other',
+          hover: !h ? null : h.player === this.player ? 'own' : this.canAttack(h) ? 'enemy' : 'other',
           act: sel.length > 0,
           attack: sel.some(s => s.hasWeapons || (s.isSquad && s.fighters.some(f => !f.dead && f.hasWeapons))),
           force: k.has('ControlLeft') || k.has('ControlRight')

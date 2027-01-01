@@ -36,6 +36,7 @@ import { placeSpecialWeapons, specialWeaponSource } from './superweapon.js';
 import { InstantRules } from './instantrules.js';
 import { campaignBattle } from './spacecampaignworker.js';
 import { addBattlePilots } from './battlepilots.js';
+import { keepDefendersVersion } from './linktactical.js';
 import { addPortals } from './portalrules.js';
 import { layGround } from './battlegrounds.js';
 
@@ -172,6 +173,8 @@ async function setUp(m, events) {
   let map = m.map
     ? { ...m.map, objects: m.map.objects.map(o => ({ ...o, type: db.type(o.type) })).filter(o => o.type) }
     : await loadMap(m.mapFile);
+  // the same objects as on the page, which are matched by their place in the list
+  keepDefendersVersion(m.setup, map);
   if (m.pilot && m.setup.ground) map = await layGround(map, m.setup.ground);
   lap('map');
   const names = startModels(m);

@@ -175,6 +175,8 @@ export function linkedTacticalSetup(game, request) {
       g.players.filter(q => q.ai && !/human/i.test(q.ai)).map(q => [String(q.faction).toUpperCase(), q.ai])
     ),
     linkedTactical: { ...request },
+    // (missing in battles saved before this rule: their saved objects are numbered by the whole map)
+    onlyDefendersVersion: true,
     tacticalStoryPlot: request.plot,
     campaign: {
       planet: p.index,
@@ -480,6 +482,23 @@ export function missionMapActor(setup, object) {
       (setup.mode === 'land' && beh.has('WALK_LOCOMOTOR')))
   );
 }
+// Some mission maps hold one version of the mission for each faction that can own the planet, such as the corruption
+// missions with an Empire and a Rebel station, each with its own guards. Only the defender's version is played, as in
+// the original game: what the other planet owners have on the map is left out. Markers, objects marked as always there
+// and factions that cannot own planets stay.
+export function keepDefendersVersion(setup, map) {
+  if (!setup?.onlyDefendersVersion || !map.hasFactionVersions) return;
+  const sides = [setup.linkedTactical.attacker, setup.linkedTactical.defender].map(key);
+  map.objects = map.objects.filter(object => {
+    const owner = authoredMapOwner(setup, object);
+    return !owner || sides.includes(key(owner)) || !db.faction(owner).bool('Can_Control_Planets') || isAlwaysOnMap(object.type);
+  });
+}
+const isAlwaysOnMap = type =>
+  !type.bool('Is_Branched_Map_Discardable', true) ||
+  type.bool('Is_Marker') ||
+  type.behaviors().has('MARKER') ||
+  type.list('LandBehavior').some(name => key(name) === 'MARKER');
 // The team a mission faction fights beside: the first side one of the two lists as an ally (the faction's Allies)
 // while neither lists the other as an enemy. -1 when it stands alone.
 export function alliedTeam(teamFactions, owner) {
