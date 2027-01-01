@@ -84,6 +84,16 @@ function showFrame(el, p, i) {
   for (const f of frameWatchers) f(el);
 }
 
+// Writes the CSS cursor only when it changes: rewriting it makes macOS Chrome set the hardware cursor again,
+// which flickers. The value read back is kept too (the browser rewrites url() strings).
+const written = new WeakMap();
+function setCursor(el, css) {
+  const last = written.get(el);
+  if (el.style.cursor === css || (last && last.css === css && el.style.cursor === last.read)) return;
+  el.style.cursor = css;
+  written.set(el, { css, read: el.style.cursor });
+}
+
 export class Pointers {
   constructor(el) {
     this.el = el;
@@ -97,7 +107,7 @@ export class Pointers {
     clearInterval(this.timer);
     this.timer = null;
     if (!name) {
-      this.el.style.cursor = '';
+      setCursor(this.el, '');
       showFrame(this.el, null);
       return;
     }
@@ -109,17 +119,17 @@ export class Pointers {
   }
   show(p) {
     if (!p) {
-      this.el.style.cursor = '';
+      setCursor(this.el, '');
       showFrame(this.el, null);
       return;
     }
     let i = 0;
-    this.el.style.cursor = p.frames[0];
+    setCursor(this.el, p.frames[0]);
     showFrame(this.el, p, 0);
     if (p.frames.length > 1)
       this.timer = setInterval(() => {
         i = (i + 1) % p.frames.length;
-        this.el.style.cursor = p.frames[i];
+        setCursor(this.el, p.frames[i]);
         showFrame(this.el, p, i);
       }, p.delay);
   }
