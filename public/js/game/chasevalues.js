@@ -1,6 +1,7 @@
 // How the view from behind a fighter moves, how wide it sees and how far off it is, as a mode's script sets it
-// (Control.Set_Chase_Camera), for all craft or for one type. A value left out stays as the view has it without a script. chasecamera.js moves the view by them; this is a file
-// of its own because the battle can run in a worker, which draws nothing.
+// (Control.Set_Chase_Camera), for all craft or for one type. A value left out stays as the view has it without a script.
+// chasecamera.js moves the view by them. This is a file of its own because the battle can run in a worker, which draws
+// nothing.
 
 // Every value as [least, most]. Angles are degrees, shares are of 1, speeds units a second.
 export const CHASE_VALUES = {
@@ -13,8 +14,8 @@ export const CHASE_VALUES = {
   Trail_Speed: [0, 3],
   Trail_From: [0, 5000],
   Trail_To: [1, 5000],
-  // in a turn with the stick all the way over: how far it leans in, and slides to the inside or along with a climb, as shares
-  // of its distance
+  // in a turn with the stick all the way over: how far it leans in, and slides to the inside or along with a climb, as
+  // shares of its distance
   Lean: [-45, 45],
   Slide: [-1, 1],
   Slide_Climb: [-1, 1],

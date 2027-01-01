@@ -5427,13 +5427,16 @@ export class SpaceShooter extends ShooterBattle {
         cam.position.y += (Math.random() - 0.5) * k;
         cam.position.z += (Math.random() - 0.5) * k;
       }
-      if (chase) this.chase.slide(cam.position, _q, D, dt, chase, this.ctl, behind);
+      // (it rests while the craft cannot turn, and while the pilot looks elsewhere)
+      const steers = !chase || this.lift || this.cam.lookYaw || this.cam.lookPitch || this.isHeld ? 0 : 1 - this.focusK,
+        yaw = this.ctl.yaw * steers;
+      if (chase) this.chase.slide(cam.position, _q, D, dt, chase, { yaw, pitch: this.ctl.pitch * steers }, behind);
       this.bayFlight.constrainCamera(u, cam.position);
       cam.up.copy(_u);
       _v.set(u.x, u.y, u.z).addScaledVector(_f, S * 18).addScaledVector(_u, Hh * 0.62);
       if (chase?.Look_Ahead) _v.copy(X).applyQuaternion(_q).multiplyScalar(chase.Look_Ahead).add(u);
       cam.lookAt(_v);
-      if (chase) cam.rotateZ(this.chase.leanInto(this.ctl.yaw, dt, chase, behind));
+      if (chase) cam.rotateZ(this.chase.leanInto(yaw, dt, chase, behind));
       const top = u.maxSpeed || 1;
       const inCockpit = 68 + this.pull * 12 + clamp(u.speed / top, 0, 1.8) * 3;
       fov = chase

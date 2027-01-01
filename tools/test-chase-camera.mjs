@@ -203,6 +203,29 @@ const _step = new THREE.Quaternion(),
   near(bank, 0, 0.001, 'rolled by hand');
 }
 
+// ---- lean and slide rest while the craft is held, and while the pilot looks round or at a target ----
+{
+  const resting = {
+    held: shooter => shooter.controlRules.orders.rows.set(5, { held: true }),
+    looking: shooter => (shooter.cam.lookYaw = 0.8),
+    focus: shooter => {
+      shooter.target = { x: 9000, y: 0, z: 0, dead: false };
+      shooter.pad.focus = true;
+    }
+  };
+  for (const [what, begin] of Object.entries(resting)) {
+    const { shooter } = flying(MOVES);
+    shooter.me.id = 5;
+    shooter.game = {};
+    shooter.ctl.yaw = shooter.ctl.pitch = 1;
+    for (let i = 0; i < 120; i++) shooter.camera(1 / 60);
+    assert.ok(shooter.chase.lean < -0.1 && shooter.chase.slideSide > 0.9, 'in a turn');
+    begin(shooter);
+    for (let i = 0; i < 180; i++) shooter.camera(1 / 60);
+    for (const value of ['lean', 'slideSide', 'slideUp']) near(shooter.chase[value], 0, 0.002, `${what}, ${value}`);
+  }
+}
+
 // ---- the lens and the place behind the craft ----
 {
   const PLACE = {

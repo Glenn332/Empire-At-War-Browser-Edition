@@ -1,5 +1,6 @@
 // Moves the view from behind a fighter by the values of a mode's script (chasevalues.js): it comes round after the craft,
-// leans and slides into a turn, and widens and draws back with speed. Only the picture moves: craft and guns go by the real turn.
+// leans and slides into a turn, and widens and draws back with speed. Only the picture moves: craft and guns go by the
+// real turn.
 import * as THREE from 'three';
 
 const DEGREE = Math.PI / 180;
@@ -39,7 +40,8 @@ export class ChaseCamera {
 
   reset(target) {
     this.was.copy(target);
-    this.lean = this.leanPace = this.slideSide = this.slideUp = this.boosted = this.boostPace = this.gain = this.gaining = this.since = 0;
+    this.lean = this.leanPace = this.slideSide = this.slideUp = 0;
+    this.boosted = this.boostPace = this.gain = this.gaining = this.since = 0;
     this.speed = null;
   }
 
