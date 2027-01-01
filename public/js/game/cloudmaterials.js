@@ -198,15 +198,20 @@ const LAY = `
     vec4 cloud = texture2D(low, vAt * 0.5 + 0.5 - 0.5 / vec2(textureSize(low, 0)));
     if (cloud.g < 0.006) discard;
     vec3 ray = ahead.xyz + right.xyz * vAt.x + up.xyz * vAt.y; float rayLength = length(ray);
-    float from = exp2(cloud.b * 10.5) * 16.0, to = max(exp2(cloud.a * 10.5) * 16.0, from + 60.0), middle = 0.5 * (from + to), here = mix(from, to, vLayer);
-    float shown = 1.0 - pow(1.0 - min(cloud.g, 0.995), mode.y);
+    float from = exp2(cloud.b * 10.5) * 16.0, to = max(exp2(cloud.a * 10.5) * 16.0, from + 60.0), middle = 0.5 * (from + to);
+    float noise = mode.y < 1.0 ? fract(52.9829189 * fract(dot(gl_FragCoord.xy + vLayer * 97.0, vec2(0.06711056, 0.00583715)))) - 0.5 : 0.0;
+    // (at one depth for the whole screen, a layer would end at a hard line on a hill that stands in the cloud. Spread over the
+    // way to the next one they fade out there, and each lies as deep as the cloud before it is thick, so that as much of the
+    // cloud shows before the hill as where that depth is known: smoothstep there, its inverse here)
+    float full = min(cloud.g, 0.995), before = (1.0 - pow(1.0 - full, clamp(vLayer + noise * mode.y, 0.0, 1.0))) / full;
+    float here = mix(from, to, 0.5 - sin(asin(clamp(1.0 - 2.0 * before, -1.0, 1.0)) / 3.0));
+    float shown = 1.0 - pow(1.0 - full, mode.y);
     float clear = fogRange.y > 0.0 ? clamp((fogRange.y - middle * rayLength * mode.w) / max(1.0, fogRange.y - fogRange.x), 0.0, 1.0) : 1.0;
     vec3 color = mix(dim, bright, cloud.r) + glare * pow(clamp(dot(ray / rayLength, sun.xyz), 0.0, 1.0), 10.0) * (1.0 - 0.75 * cloud.g) * cloud.r;
     vec2 off = (eye + ray * middle).xy - flash.xy;
     color += flash.w * exp(-dot(off, off) / (flash.z * flash.z)) * (0.4 + 0.6 * (1.0 - cloud.r));
     shown *= smoothstep(0.0, 0.25, clear);
     // (each layer is rounded to a step of the screen's colours, and a thin one would vanish at a hard edge: noise of one step spreads that)
-    float noise = mode.y < 1.0 ? fract(52.9829189 * fract(dot(gl_FragCoord.xy + vLayer * 97.0, vec2(0.06711056, 0.00583715)))) - 0.5 : 0.0;
     gl_FragColor = vec4(mix(fogTint, color, clear) * shown + noise / 255.0, shown);
     vec4 deep = projectionMatrix * vec4(0.0, 0.0, -here, 1.0); gl_FragDepth = clamp(deep.z / deep.w * 0.5 + 0.5, 0.0, 1.0);
   }`;

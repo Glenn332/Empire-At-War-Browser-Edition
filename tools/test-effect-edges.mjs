@@ -11,7 +11,7 @@ import { HullMarks } from '../public/js/game/hullmarks.js';
 import { hangOn, nozzlesNow } from '../public/js/game/movingnozzles.js';
 import { addPortals, portalOf, portalRowOf } from '../public/js/game/portalrules.js';
 import { PortalView } from '../public/js/game/portalview.js';
-import { WaterWake } from '../public/js/game/waterwake.js';
+import { WaterWake, washBy } from '../public/js/game/waterwake.js';
 import { WingVapor } from '../public/js/game/wingvapor.js';
 
 const effectsOf = rows =>
@@ -124,7 +124,15 @@ function play({ flames, vapor, wake, cards, blasts, marks, effects }, units, fra
       wake.follow(
         unit,
         { x: unit.x + frame * 3, y: unit.y, z: 0 },
-        { heading: unit.heading, speed: unit.speed || 0, high: 10, lean: 0, share: 1, size: unit.visualRadius, isOwn: false }
+        {
+          heading: unit.heading,
+          speed: unit.speed || 0,
+          high: 10,
+          lean: 0,
+          share: 1,
+          wash: { half: 3, mid: 0, back: 0, ...washBy(1) },
+          isOwn: false
+        }
       );
       if (frame === 3) blasts.begin(unit, { x: 1, y: 0, z: 0 }, unit);
       if (frame === 4) marks.struck(units, unit.x, unit.y, 0, 'PROTON_TORPEDO');

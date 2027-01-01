@@ -145,7 +145,7 @@ export class GroundView {
     if (ground.clouds) this.clouds = new GroundClouds(renderer, ground.clouds);
     await Promise.all([props.load(), this.clouds?.load()]);
     if (this.isGone) return this.letGo();
-    this.dust = new (this.look.lowDust ? LowDust : GroundDust)(ground, colors, daylight());
+    this.dust = new (this.look.lowDust ? LowDust : GroundDust)(ground, colors, daylight(), renderer.camera);
     if (ground.numbers.craftFall) this.falls = new GroundFalls(ground, { sprites: renderer.sprites, dust: this.dust });
     if (this.look.air)
       this.air = new GroundAir(
@@ -254,8 +254,11 @@ export class GroundView {
     this.joinProps();
     this.drawSkyAtlas(drawer);
     this.clouds?.draw(drawer);
-    const { renderer, water } = this;
-    water.reflect(drawer, renderer.camera, renderer.skyFar || 0, this.world.units, (eye, craft) => this.drawMirrored(drawer, eye, craft));
+    const { renderer, water, dust } = this,
+      { units } = this.world,
+      eye = renderer.camera.position,
+      seen = dust?.hides ? units.filter(unit => !dust.hides(unit, eye)) : units;
+    water.reflect(drawer, renderer.camera, renderer.skyFar || 0, seen, (eye, craft) => this.drawMirrored(drawer, eye, craft));
   }
 
   drawMirrored(drawer, eye, craft) {

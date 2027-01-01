@@ -1,13 +1,14 @@
 // The <Waves> of plain water under a battle over land, and its level (waves.js): off without the row, one height for the
 // picture, for craft and for shots, the same on a page that hears of a change later, calm in the shallows.
 import assert from 'node:assert/strict';
-import { Matrix4, Texture, Vector2, Vector3, Vector4 } from 'three';
+import { Matrix4, Scene, Texture, Vector2, Vector3, Vector4 } from 'three';
 import { BuildingSite } from '../public/js/game/groundbuildings.js';
 import { FlightGround } from '../public/js/game/flightground.js';
 import { readGroundFile } from '../public/js/game/groundfiles.js';
 import { groundInFront } from '../public/js/game/groundhits.js';
 import { waterMaterials, wavingMaterials } from '../public/js/game/groundmaterials.js';
 import { groundObject } from '../public/js/game/groundscript.js';
+import { WaterWake, washBy } from '../public/js/game/waterwake.js';
 import { families } from '../public/js/gpu/programs.js';
 
 const near = (value, wanted, room, what) => assert(Math.abs(value - wanted) <= room, `${what}: ${value} is about ${wanted}`);
@@ -204,5 +205,21 @@ for (const weather of [null, new Vector2(0.5, 1)]) {
     const numbers = text => text.match(/wavesAt[^{]*\{ return ([^;]*);/)[1].match(/\d+\.\d+/g);
     assert.deepEqual(numbers(code), numbers(drawn[part].vertexShader), 'the same waves in both');
   }
+}
+
+// What a craft low over it throws up starts from the waves, not from the level of still water.
+for (const isWaving of [true, false]) {
+  const craft = { id: 1 },
+    wake = new WaterWake(new Scene()),
+    wash = { half: 3, mid: 0, back: 0, ...washBy(1) };
+  if (isWaving) wake.heightAt = risen;
+  for (let i = 0; i < 20; i++) {
+    wake.follow(craft, { x: 2300 + i * 8, y: 300, z: -50 }, { heading: 0, speed: 200, high: 10, lean: 0, share: 1, wash, isOwn: true });
+    wake.step(0.04);
+  }
+  assert(wake.count > 20);
+  for (const places of wake.arrays.slice(0, 2))
+    for (let i = 0; i < wake.count * 4; i += 4)
+      near(places[i + 2], isWaving ? risen(places[i], places[i + 1]) : -50, 0.01, 'the foot of the spray');
 }
 console.log('waves ok');
