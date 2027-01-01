@@ -25,6 +25,7 @@ const strategic = new Set([
   'dialog',
   'choice',
   'result',
+  'advisorHints',
   'autosaved',
   'popcaps',
   'battleModes',
@@ -159,6 +160,7 @@ function strategicOrder(command) {
     );
   if (command.c === 'tutorialInput')
     return isGalaxyInput(command.name) || (command.name === 'corruption_info' && Number.isSafeInteger(command.p));
+  if (command.c === 'advisorHints') return typeof command.on === 'boolean';
   if (command.c === 'ui') return text(command.name);
   if (command.c === 'build') return text(command.type) && Number.isSafeInteger(command.p);
   if (command.c === 'move' || command.c === 'embark')

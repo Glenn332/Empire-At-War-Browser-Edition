@@ -6,6 +6,7 @@ import { CampaignPublisher, CampaignSubscriber, changes } from './campaignstream
 import { announceAutosave } from './galacticautosave.js';
 import { applyStoryView, storyView, presentCampaignEvent } from './campaignview.js';
 import { snapshot, withMultiplayer } from './savegame.js';
+import { keepAdvisorState, saveAdvisorState } from './advisorhints.js';
 
 const copy = value => JSON.parse(JSON.stringify(value));
 
@@ -68,7 +69,7 @@ function battleState(battle) {
 
 // Keep references held by selections, drag operations and loaded models. A full
 // refresh must never turn a stale selection into an order for a different unit.
-function reconcileGalaxy(game, snapshot) {
+function reconcileGalaxy(game, snapshot, previousSnapshot) {
   const galaxy = game.galaxy;
   const records = new Map();
   const fleets = new Map();
@@ -85,7 +86,9 @@ function reconcileGalaxy(game, snapshot) {
     planet.orbitalStructures.forEach(remember);
   }
   const { log, displayFilters } = galaxy;
+  const restoreAdvisorState = keepAdvisorState(galaxy.players, snapshot.players, previousSnapshot?.players);
   applyGalaxy(galaxy, structuredClone(snapshot));
+  restoreAdvisorState();
   galaxy.log = log;
   galaxy.displayFilters = displayFilters;
   const reuse = (previous, next) => {
@@ -224,6 +227,7 @@ export class CampaignReplica {
       pending.reader = new CampaignSubscriber(() => {}, save => {
         save.galaxy.view = this.game.viewSnap(this.game.view.x, this.game.view.y);
         save.summary.factions = [this.game.me];
+        saveAdvisorState(this.game.galaxy.players, save.galaxy.players, this.game.me);
         resolve(withMultiplayer(this.game, save));
       });
       this.lock.tx(0, { k: 'campaignSaveRequest', id, name });
@@ -244,7 +248,7 @@ export class CampaignReplica {
     for (const field of ['scriptPauses', 'controlsLocked', 'planetSelectionLocked', 'scrollLocked', 'fleetCombine', 'shipRules']) game[field] = state[field];
     state.players.forEach((player, index) => Object.assign(game.setup.players[index], player));
     game.localFaction = game.me = db.faction(game.setup.players[game.localPid]?.faction)?.name || game.me;
-    if (state.galaxy !== previous?.common.galaxy) reconcileGalaxy(game, state.galaxy);
+    if (state.galaxy !== previous?.common.galaxy) reconcileGalaxy(game, state.galaxy, previous?.common.galaxy);
     if (personal.story !== previous?.personal.story) applyStoryView(game, personal.story, name => db.type(name));
     for (const event of personal.events) {
       if (event.id <= this.lastEvent) continue;

@@ -24,6 +24,7 @@ import { placeStartingForce } from './galaxy.js';
 import { announceAutosave } from './galacticautosave.js';
 import { shareOf } from './modshare.js';
 import { ownText } from '../ownlabels.js';
+import { setAdvisorHints } from './advisorhints.js';
 
 export const GTICK = 1 / 30;
 const key = x => String(x || '').toUpperCase();
@@ -422,6 +423,13 @@ export function runCommand(game, faction, cmd) {
     case 'select':
       game.storySelect?.(game.actingPid, cmd.p | 0);
       return {};
+    case 'advisorHints': {
+      // players who share a faction share its saved setting, so there each keeps the choice to themselves
+      const sharing = (game.setup.players || []).filter(other => other.human && !other.left && key(other.faction) === key(faction));
+      const player = g.players.find(other => key(other.faction) === key(faction));
+      if (player && sharing.length === 1) setAdvisorHints(player, !!cmd.on);
+      return {};
+    }
     case 'zoom':
       game.storyZoom?.(game.actingPid, cmd.p | 0, !!cmd.out);
       return {};
