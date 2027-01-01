@@ -1,3 +1,4 @@
+import { showPlayers } from './campaignview.js';
 import { db } from '../gamedata.js';
 import { simRandom } from './simrandom.js';
 import { placeStartingForce } from './galaxy.js';
@@ -73,10 +74,9 @@ export function stepHeroRespawns(game) {
           game.fleetView?.(fleet);
           game.battles?.arrive(fleet, q.index);
         }
-        if (entry.owner === game.me) {
-          game.audio?.play(type.str('SFXEvent_Hero_Respawned') || child.str('SFXEvent_Hero_Respawned'));
-          game.heroRespawned?.(q, g.fleets.find(f => f.units.includes(record)) || null);
-        }
+        const fleet = g.fleets.find(f => f.units.includes(record));
+        showPlayers(game, entry.owner, 'sound', type.str('SFXEvent_Hero_Respawned') || child.str('SFXEvent_Hero_Respawned'));
+        showPlayers(game, entry.owner, 'heroReturned', q.index, entry.owner, fleet ? fleet.slot ?? 0 : null);
         game.ai?.freeStores?.get(key(entry.owner))?.add(record);
         game.story && (game.story.objectCache = null);
         game.ai?.invalidate();

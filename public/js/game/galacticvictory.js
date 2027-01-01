@@ -1,3 +1,4 @@
+import { showPlayers } from './campaignview.js';
 import { db } from '../gamedata.js';
 import { isHumanFaction } from './galaxy.js';
 import { scheduleHeroRespawn, stepHeroRespawns } from './galacticherorespawn.js';
@@ -255,8 +256,11 @@ export class GalacticVictory {
         if (!planets.length) return false;
         const share = Math.fround(planets.filter(p => key(targetOwner(p)) === key(owner)).length / planets.length),
           met = share >= Math.fround(r.value);
-        if (!met && this.announcing && key(owner) === key(this.game.me))
-          this.game.galacticLog?.message(
+        if (!met && this.announcing)
+          showPlayers(
+            this.game,
+            owner,
+            'log',
             String(db.t('TEXT_GALACTIC_PERCENTAGE_CONTROL'))
               .replace(/%[-+0-9.]*[fd]/, () => (share * 100).toFixed(0))
               .replace(/%[-+0-9.]*[fd]/, () => (r.value * 100).toFixed(0))

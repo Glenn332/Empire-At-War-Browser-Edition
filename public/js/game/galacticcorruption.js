@@ -1,3 +1,4 @@
+import { showPlayers } from './campaignview.js';
 import { panelSide, offerPanel } from './panelside.js';
 import { simRandom } from './simrandom.js';
 import { db } from '../gamedata.js';
@@ -219,28 +220,6 @@ const holds = (record, types) => {
   return types.some(x => members.includes(key(x.name)));
 };
 
-export function playHologram(game, speechName, hologram) {
-  const speech = game.audio?.speech,
-    record = speech?.replace?.(speechName);
-  if (!record) return;
-  if (hologram) game.movies?.play(hologram);
-  const id = 'TEXT_SPEECH_' + record.name;
-  const offStart = speech.on('start', r => {
-      if (r !== record || !r.textId) return;
-      game.screenText?.show({ id, textId: r.textId, duration: -1 });
-    }),
-    end = r => {
-      if (r !== record) return;
-      offStart();
-      offDone();
-      offStory();
-      game.screenText?.show({ id, remove: true });
-      if (hologram) game.movies?.stop?.();
-    },
-    offDone = speech.on('done', end),
-    offStory = speech.on('storydone', end);
-}
-
 export function requirements(game, player, choice) {
   const g = game.galaxy;
   const credits = choice.cost <= 0 || choice.cost <= player.credits;
@@ -352,9 +331,9 @@ function begin(game, player, planet, type, choice = null) {
   startCorruption(game, planet, type, 5);
   (player.corruptionMissions ||= Array(8).fill(0))[type]++;
   const c = choice || choiceOfType(planet.type, type);
-  if (c?.successSpeech && same(player.faction, game.me) && planet.showCorruptionHologram !== false)
-    playHologram(game, c.successSpeech, c.successHologram);
-  if (same(player.faction, game.me)) game.notify?.(String(db.t('TEXT_CORRUPTION_BEGIN')).replace('%s', planetName(planet)), player.faction);
+  if (c?.successSpeech && planet.showCorruptionHologram !== false)
+    showPlayers(game, player.faction, 'hologram', c.successSpeech, c.successHologram);
+  showPlayers(game, player.faction, 'notice', String(db.t('TEXT_CORRUPTION_BEGIN')).replace('%s', planetName(planet)), player.faction);
 }
 
 const planetName = p => db.t(p.type.str('Text_ID')) || p.name;
@@ -378,7 +357,7 @@ function queueMission(game, actor, planet, choice) {
     corruption: { type: choice.type, planet: planet.index }
   };
   game.pendingLinkedTactical = request;
-  if (choice.commencing && same(actor.owner, game.me)) game.audio?.speech?.replace?.(choice.commencing);
+  if (choice.commencing) showPlayers(game, actor.owner, 'speech', choice.commencing);
 }
 
 export function missionResult(game, request, won) {
@@ -392,8 +371,8 @@ export function missionResult(game, request, won) {
     begin(game, player, planet, type, choice);
     game.story?.signalCorruption?.('STORY_CORRUPTION_TACTICAL_COMPLETE', planet, type);
   } else {
-    if (choice?.failureSpeech && same(player.faction, game.me) && planet.showCorruptionHologram !== false)
-      playHologram(game, choice.failureSpeech, choice.failureHologram);
+    if (choice?.failureSpeech && planet.showCorruptionHologram !== false)
+      showPlayers(game, player.faction, 'hologram', choice.failureSpeech, choice.failureHologram);
     game.story?.signalCorruption?.('STORY_CORRUPTION_TACTICAL_FAILED', planet, type);
   }
 }
@@ -417,13 +396,12 @@ export function activateRemoval(game, actor, planet, ability) {
   );
   const time = ability.num('Corruption_Removal_Time_In_Secs', 10);
   if (!player || (cost > 0 && player.credits < cost)) {
-    if (same(actor.owner, game.me)) game.audio?.play('GUI_Bad_Sound');
+    showPlayers(game, actor.owner, 'sound', 'GUI_Bad_Sound');
     return false;
   }
   if (!startRemoval(game, planet, time > 0 ? time : 10)) return false;
   if (cost > 0) adjustCredits(g, player.faction, -cost);
-  if (same(actor.owner, game.me))
-    game.notify?.(String(db.t('TEXT_REMOVE_CORRUPTION_BEGIN')).replace('%s', planetName(planet)), actor.owner);
+  showPlayers(game, actor.owner, 'notice', String(db.t('TEXT_REMOVE_CORRUPTION_BEGIN')).replace('%s', planetName(planet)), actor.owner);
   game.story?.abilityLanded?.(planet, actor);
   return true;
 }
@@ -435,8 +413,8 @@ export function activateSiphon(game, actor, planet, ability, type = actor.type) 
   if (!owner || !main(owner) || !main(actor.owner) || allied(actor.owner, owner) || planet.destroyed || planet.background) return false;
   if (planet.creditSiphonOwner && planet.creditSiphonOwner !== -1) return false;
   if (vigilant(planet, actor)) {
-    if (same(actor.owner, game.me)) game.notify?.(db.t('TEXT_SIPHON_FAILURE_VIGILANCE'), actor.owner);
-    else if (same(owner, game.me)) game.notify?.(db.t('TEXT_SIPHON_PREVENTED_VIGILANCE'), owner);
+    showPlayers(game, actor.owner, 'notice', db.t('TEXT_SIPHON_FAILURE_VIGILANCE'), actor.owner);
+    showPlayers(game, owner, 'notice', db.t('TEXT_SIPHON_PREVENTED_VIGILANCE'), owner);
     scheduleHeroRespawn(game, actor.record || actor, planet, actor.owner, null, 0, true);
     game.story?.despawn?.(actor);
     return false;
@@ -453,6 +431,6 @@ export function activateSiphon(game, actor, planet, ability, type = actor.type) 
   planet.creditSiphonEnd = (g.time || 0) + cycles * db.constants.num('Fiscal_Cycle_Time_In_Secs', 45);
   game.story?.abilityLanded?.(planet, actor);
   scheduleHeroRespawn(game, actor.record || actor, planet, actor.owner, null, abilityRespawnTime(ability), true);
-  if (same(actor.owner, game.me)) game.notify?.(String(db.t('TEXT_SIPHON_BEGIN')).replace('%s', planetName(planet)).trim(), owner);
+  showPlayers(game, actor.owner, 'notice', String(db.t('TEXT_SIPHON_BEGIN')).replace('%s', planetName(planet)).trim(), owner);
   return true;
 }

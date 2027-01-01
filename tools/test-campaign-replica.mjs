@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { openGame } from './megfs.mjs';
-import { CampaignEvents } from '../public/js/game/campaignview.js';
+import { CampaignEvents, showPlayers } from '../public/js/game/campaignview.js';
 
 const archive = openGame(fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url)), []);
 globalThis.fetch = async input => {
@@ -94,6 +94,55 @@ try {
   client.galaxy.time = 5000;
   await publish(62000);
   assert.equal(client.galaxy.time, 60);
+
+  // What the host shows a side reaches that side's players, and the host itself only when it plays that side.
+  const heard = games.map(() => []);
+  games.forEach((game, seat) => {
+    game.audio = { play: name => heard[seat].push(name) };
+    game.planetDestroyed = planet => heard[seat].push('destroyed ' + planet.index);
+  });
+  showPlayers(host, 'Empire', 'sound', 'for the client');
+  showPlayers(host, 'Rebel', 'sound', 'for the host');
+  showPlayers(host, null, 'sound', 'for everyone');
+  Object.assign(host, { me: 'Empire', localFaction: 'Rebel', localAudio: host.audio, audio: { play() {} } });
+  showPlayers(host, 'Rebel', 'sound', 'during an order of the client');
+  Object.assign(host, { me: 'Rebel', audio: host.localAudio });
+
+  // A queued unit stays the same object, so a click on it can still be turned into an order.
+  const index = galaxy.planets.findIndex(planet => !planet.background);
+  const queue = galaxy.planets[index].production.space;
+  const type = unit.type;
+  queue.push({ type, owner: 'Empire', total: 10, left: 1 }, { type, owner: 'Empire', total: 10, left: 10 });
+  // Where a player put a unit in the slots of a planet stays that player's own.
+  unit.guiIndex = 4;
+  galaxy.fleets[0].units[0].guiIndex = 1;
+  await publish(62500);
+  assert.deepEqual(heard[1], ['for the client', 'for everyone']);
+  assert.deepEqual(heard[0], ['for the host', 'for everyone', 'during an order of the client']);
+  assert.equal(client.galaxy.fleets[0].units[0].guiIndex, 4);
+  const second = client.galaxy.planets[index].production.space[1];
+  queue.shift();
+  queue[0].left = 9;
+  galaxy.planets[index].destroyed = true;
+  // A fleet in hyperspace flies on between two updates, and follows the host without a jump.
+  const flying = galaxy.fleets[0];
+  const [from, to] = [[0, 0, 0], [1000, 0, 0]];
+  flying.leg = { a: 0, b: 1, from, to, dir: [1, 0, 0], speed: 2, t: 10 };
+  flying.pos = [20, 0, 0];
+  await publish(63000);
+  assert.equal(client.galaxy.planets[index].production.space[0], second);
+  assert.equal(heard[1].at(-1), 'destroyed ' + index);
+  const shown = client.galaxy.fleets[0];
+  replica.glide(6);
+  assert.equal(shown.pos[0], 32);
+  flying.leg.t = 13;
+  await publish(63500);
+  assert.equal(shown.pos[0], 32);
+  replica.glide(1);
+  assert(shown.pos[0] > 32 && shown.pos[0] < 34, 'the client takes back a small lead gradually');
+  flying.leg.t = 300;
+  await publish(64000);
+  assert.equal(shown.leg.t, 300);
   console.log('Host state, client input, identity, fog and full refresh passed');
 } finally {
   for (const game of games) game.net.lock.close();
