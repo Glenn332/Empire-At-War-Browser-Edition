@@ -525,11 +525,13 @@ export class GroundProps {
         4
       ),
       isLarge = part.isTree && part.far.index.count > MOST_LEAVES * 3,
+      // (false for a tree whose largest piece alone has more triangles than that: it keeps them all)
+      simple = isLarge && (part.simple ??= this.simpler(part.far, largestPieces)),
       steps = [
         [part.geometry, -Infinity, THINS[1]],
-        [part.far, THINS[1], isLarge ? SIMPLER_FROM : limit]
+        [part.far, THINS[1], simple ? SIMPLER_FROM : limit]
       ];
-    if (isLarge) steps.push([(part.simple ??= this.simpler(part.far, largestPieces)), SIMPLER_FROM, limit]);
+    if (simple) steps.push([simple, SIMPLER_FROM, limit]);
     for (const [geometry, near, reach] of steps) {
       if (near >= limit) continue;
       const mesh = this.meshOf({ ...part, matrix: ONE_PLACE, own, isPlant: true }, geometry, things, cell);
@@ -684,7 +686,7 @@ export class GroundProps {
     this.joined?.dispose();
     for (const kind of this.kinds.values()) {
       for (const { geometry, far, simple, material } of kind?.leaves || [])
-        for (const made of [geometry, far, simple, material]) made?.dispose();
+        for (const made of [geometry, far, simple, material]) if (made) made.dispose();
       for (const part of kind?.parts || []) {
         part.base.dispose();
         part.geometry.dispose();

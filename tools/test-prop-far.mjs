@@ -258,4 +258,66 @@ const read = xml => {
   assert.equal(cutOut(leaves), null, 'nor what glows');
 }
 
+// ---- a tree of one large piece has no simpler shape: it keeps its own far off, and the battle can be left ----
+{
+  const ball = new THREE.SphereGeometry(20, 40, 40);
+  ball.computeBoundingBox();
+  const material = new THREE.MeshBasicMaterial(),
+    far = ball.clone(),
+    own = {
+      base: ball.clone(),
+      geometry: ball.clone(),
+      material,
+      matrix: new THREE.Matrix4(),
+      tall: 400,
+      isGrass: false,
+      isPlant: false,
+      far: null
+    },
+    gone = [],
+    ground = {
+      version: 1,
+      city: null,
+      numbers: {},
+      things: [
+        {
+          type: { name: 'Big_Tree' },
+          model: 'Big_Tree.ALO',
+          state: 0,
+          look: null,
+          x: 800,
+          y: 800,
+          z: 0,
+          scale: 1,
+          matrix: new THREE.Matrix4().toArray()
+        }
+      ]
+    },
+    props = new GroundProps(ground, { isInSnow: () => false, lookAt: () => [1, 1, 1, 1], lampsAt: () => [1, 1, 1] });
+  far.computeBoundingBox();
+  assert.ok(far.index.count / 3 > 2400, 'more triangles than a tree far off may have');
+  far.addEventListener('dispose', () => gone.push('far'));
+  material.addEventListener('dispose', () => gone.push('material'));
+  props.kinds.set(kindKey('Big_Tree.ALO'), {
+    parts: [own],
+    leaves: [{ geometry: ball, far, material, color: null, isTree: true }],
+    isTree: true,
+    isFlower: false
+  });
+  props.follow();
+  const drawn = [...props.tiles.values()].flatMap(tile => tile.drawn).filter(({ near, reach }) => reach > near);
+  assert.deepEqual(
+    drawn.map(({ near, reach }) => [near === -Infinity, Number.isFinite(reach)]),
+    [
+      [true, true],
+      [false, true]
+    ],
+    'near by with all its leaves, from there on with its own'
+  );
+  assert.equal(drawn[0].reach, drawn[1].near);
+  assert.ok(drawn[1].reach > 3400, 'seen past where others have their simpler shape');
+  props.dispose();
+  assert.deepEqual(gone, ['far', 'material'], 'and all of it is freed');
+}
+
 console.log('prop far ok');
