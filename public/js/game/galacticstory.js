@@ -463,6 +463,33 @@ export class GalacticStoryHost extends StoryPlots {
     else this.unwarmed = true;
   }
 
+  // What a script holds of an effect it hung on a planet.
+  attachedEffect(effect) {
+    const planet = this.planet(this.game.galaxy.planets[effect.planet]);
+    return {
+      __wrap: true,
+      __name: 'GameObject',
+      __effect: effect,
+      Is_Valid: () => !effect.ended,
+      Despawn: () => effect.end(),
+      Get_Type: () => this.type(effect.type),
+      Get_Owner: () => planet.Get_Owner(),
+      Get_Position: () => planet.Get_Position(),
+      __missing: this.absent('Effect')
+    };
+  }
+
+  // The effect of a saved game hangs on its planet again; one that ends by itself is over by then.
+  restoredEffect({ id, p, t, b, ended }) {
+    const restored = (this.restoredEffects ||= new Map());
+    if (!restored.has(id)) {
+      const gone = { type: db.type(t), planet: p, ended: true, end() {} },
+        effect = ended ? null : this.game.attachParticle?.(this.game.galaxy.planets[p], t, b);
+      restored.set(id, this.attachedEffect(effect || gone));
+    }
+    return restored.get(id);
+  }
+
   startPlot(plot) {
     for (const p of [plot, ...[...this.plots.values()].filter(q => q.parent === plot)])
       if (p?.scriptName && !p.instance) {
@@ -1616,18 +1643,7 @@ export class GalacticStoryHost extends StoryPlots {
         },
         Attach_Particle_Effect: (type, bone) => {
           const effect = this.game.attachParticle?.(p, type?.__name ?? type, typeof bone === 'string' ? bone : null);
-          return (
-            effect && {
-              __wrap: true,
-              __name: 'GameObject',
-              Is_Valid: () => !effect.ended,
-              Despawn: () => effect.end(),
-              Get_Type: () => this.type(effect.type),
-              Get_Owner: () => wrapper.Get_Owner(),
-              Get_Position: () => wrapper.Get_Position(),
-              __missing: this.absent('Effect')
-            }
-          );
+          return effect && this.attachedEffect(effect);
         },
         __missing: this.absent('Planet')
       };

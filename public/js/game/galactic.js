@@ -999,6 +999,7 @@ export class GalacticGame {
     const shown = (this.attachedEffects ||= new Map()),
       id = (this.lastAttachedEffect = (this.lastAttachedEffect || 0) + 1);
     const effect = {
+      id,
       type,
       planet: p.index,
       bone,

@@ -67,4 +67,20 @@ applyStoryView(guest, storyView(host, 0), () => null);
 host.attachedEffects.clear();
 applyStoryView(guest, storyView(host, 0), () => null);
 assert.deepEqual(shown, [['start', 'b', 'Haze'], ['end', 'b', 'Haze']]);
+// The effect a script holds comes back with a saved game: once, however often the script refers to it.
+const { GalacticStoryHost } = await import('../public/js/game/galacticstory.js');
+const hungAgain = [],
+  story = Object.assign(Object.create(GalacticStoryHost.prototype), {
+    planet: () => ({}),
+    game: { galaxy: { planets: ['a', 'b'] }, attachParticle: (planet, type) => (hungAgain.push([planet, type]), { ended: false, end() { this.ended = true; } }) }
+  });
+const saved = { id: 7, p: 1, t: 'Haze', b: null, ended: false },
+  back = story.restoredEffect(saved);
+assert.equal(story.restoredEffect(saved), back);
+assert.deepEqual(hungAgain, [['b', 'Haze']]);
+assert.ok(back.Is_Valid());
+back.Despawn();
+assert.ok(!back.Is_Valid());
+assert.ok(!story.restoredEffect({ ...saved, id: 8, ended: true }).Is_Valid());
+assert.equal(hungAgain.length, 1);
 console.log('ok');
