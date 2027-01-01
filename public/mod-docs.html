@@ -79,6 +79,7 @@
           <li><a href="#pilot-abilities">Abilities for pilots</a></li>
           <li><a href="#computer-pilots">Computer pilots</a></li>
           <li><a href="#cruising">Crossing a large battle</a></li>
+          <li><a href="#chase-camera">The view from behind a craft</a></li>
           <li><a href="#moving-scenes">Moving scenes</a></li>
           <li><a href="#kept-runs">Runs to fly against</a></li>
           <li><a href="#examples">Downloads</a></li>
@@ -841,6 +842,20 @@
             A craft that a pilot flies down from a battle in space to the one on the ground does not cruise there. Its pickup, the help with
             the aim and the size of its boost are the usual ones there, and the boost comes back at the same rate at any throttle and starts
             again when 15 % are there.
+          </p>
+        </section>
+
+        <section id="chase-camera">
+          <h2>The view from behind a craft</h2>
+          <p>
+            A battle script can change how the camera behind a fighter moves, how wide it sees and how far off it is, so that a turn feels
+            light or heavy and a small craft looks as large as you like. It is one table for all craft, and a smaller one for a type that
+            needs something else:
+          </p>
+          <div data-snippet="chase-camera"></div>
+          <p>
+            The values are listed under <a href="#objects">Control</a>. What you leave out stays as the game has it. A player who joins sees
+            the same, and craft fly and aim as before.
           </p>
         </section>
 

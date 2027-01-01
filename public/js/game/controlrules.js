@@ -4,6 +4,7 @@
 // the host of a multiplayer battle runs the script; the other pages get the same rows over the network.
 
 import { db } from '../gamedata.js';
+import { CHASE_VALUES, ChaseValues } from './chasevalues.js';
 import { cruiseShareOf } from './craftcruise.js';
 import { CraftNumbers, ownNumbersOf } from './craftnumbers.js';
 import { CraftOrders, keepRearm } from './craftorders.js';
@@ -233,6 +234,8 @@ export class ControlRules {
     this.waits = new Map();
     // hull, speed, guns and more of types of craft, instead of their game's
     this.craft = new CraftNumbers();
+    // the view from behind a craft, instead of the usual one
+    this.chase = new ChaseValues();
     // what single craft may and may not do
     this.orders = new CraftOrders(() => this.version++);
     // where computer pilots hide, and what they keep out of; only where the battle runs
@@ -319,6 +322,11 @@ export class ControlRules {
     this.version++;
   }
 
+  setChaseCamera(type, values) {
+    this.chase.set(type, values);
+    this.version++;
+  }
+
   setPilotNames(player, names) {
     this.pilotNames.set(player, names.slice(0, MOST_PILOT_NAMES).map(name => String(name).slice(0, 40)));
   }
@@ -361,6 +369,7 @@ export class ControlRules {
       X: [...this.closed],
       R: [...this.repairs],
       N: this.craft.netRows(),
+      C: this.chase.netRows(),
       W: [...this.waits],
       O: this.orders.netRows()
     };
@@ -375,6 +384,7 @@ export class ControlRules {
     this.closed = new Set(Array.isArray(rows.X) ? rows.X.filter(seat => SEATS.includes(seat)) : []);
     this.repairs = new Map((Array.isArray(rows.R) ? rows.R : []).filter(row => Array.isArray(row) && Number.isInteger(row[0])).slice(0, MOST_REPAIR_SHIPS).map(([id, values]) => [id, repairsFrom(values)]));
     this.craft.takeNet(rows.N);
+    this.chase.takeNet(rows.C);
     this.orders.takeNet(rows.O);
     this.waits = new Map((Array.isArray(rows.W) ? rows.W : []).filter(row => Array.isArray(row) && Number.isInteger(row[0]) && Number.isFinite(row[1])).slice(0, 16));
     this.version++;
@@ -504,6 +514,12 @@ export function controlObject(scripts) {
     Get_Craft: type => {
       const known = craftTypeOf(scripts, type, 'Control.Get_Craft');
       return { ...ownNumbersOf(known), ...rules().craft.ofType(known) };
+    },
+    // the view from behind a craft people fly (chasecamera.js), for all or for one type; false for the usual one
+    Set_Chase_Camera: (values, type) => {
+      const given = values && typeof values === 'object' ? values : {};
+      for (const name of Object.keys(given)) numberFor(name, given[nameIn(Object.keys(CHASE_VALUES), name, 'value of the camera')]);
+      rules().setChaseCamera(type === undefined || type === null ? '' : craftTypeOf(scripts, type, 'Control.Set_Chase_Camera').name, given);
     },
     // what stands still until it is let go, whoever flies it
     Hold: (units, on) => {
