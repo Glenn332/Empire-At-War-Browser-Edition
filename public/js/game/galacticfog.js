@@ -280,14 +280,16 @@ function advance(g, state, viewer, elapsedFrames) {
   const scouts = scouting(g, viewer);
   const qualified = [],
     adjacent = neighbours(g),
-    limit = 30 * db.constants.num('Planet_Reveal_Delay_Time', 0.5);
+    limit = 30 * db.constants.num('Planet_Reveal_Delay_Time', 0.5),
+    // the map shows everything to this page's player only, not to the other human factions
+    seesAll = g.observer && state === g.visibility;
   for (const p of g.planets) {
     const v = (state.planets[p.index] ||= { discovered: !!p.storyRevealed, revealFrames: 0, rememberedOwner: null });
     if (p.background) {
       v.discovered = true;
       continue;
     }
-    if (g.observer) {
+    if (seesAll) {
       v.discovered = true;
     }
     const corrupted = (p.currentCorruption ?? -1) !== -1 && !!faction?.bool('Benefits_From_Corruption');
@@ -301,7 +303,7 @@ function advance(g, state, viewer, elapsedFrames) {
       v.discovered = true;
       qualified.push(p.index);
     }
-    let mask = (g.observer || friendly(targetController(p), viewer) ? VIS.ALL : baseline) | scouts.masks[p.index];
+    let mask = (seesAll || friendly(targetController(p), viewer) ? VIS.ALL : baseline) | scouts.masks[p.index];
     for (const m of p.visibilityModifiers || []) if (same(m.owner, viewer) && (m.expires == null || m.expires > g.time)) mask |= m.mask;
     if (corrupted) mask |= VIS.ALL;
     if (v.mask & VIS.OWNER && !(mask & VIS.OWNER)) v.rememberedOwner = controller(p);

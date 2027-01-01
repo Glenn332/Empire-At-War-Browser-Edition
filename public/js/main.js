@@ -12,7 +12,8 @@ import { typeCopiesOf } from './game/typecopies.js';
 import { forceRows, landOverlordRow, pilotRows } from './game/battlefrontsettings.js';
 import { skySettings } from './game/skysettings.js';
 import { tacticalIntro } from './game/tacticalintro.js';
-import { cheatsAllowed, applyBattlePopulation } from './game/cheats.js';
+import { cheatsAllowed, startBattleCheats, restoreGodUnits, spaceOwners } from './game/cheats.js';
+import { followRevealCheat } from './game/reveal.js';
 import { TacticalMarker } from './game/tacticalobjects.js';
 import { initCursorLock } from './cursorlock.js';
 import { initSoftCursor } from './softcursor.js';
@@ -686,7 +687,7 @@ class Game {
     world.viewer = human;
     world.fog = this.setup.fog !== false;
     world.cheats = cheatsAllowed(this.setup, !!this.setup.net);
-    applyBattlePopulation(world, this.setup.popFree, faction => world.players.filter(p => p.factionName?.toUpperCase() === faction));
+    startBattleCheats(world, this.setup, this.setup.restore?.battle, spaceOwners(world));
 
     world.skirmish = !this.setup.attract && !this.setup.benchmark && !this.setup.campaign && !this.setup.instant && !this.setup.emptyBattle;
     world.campaign = !!this.setup.campaign;
@@ -785,6 +786,8 @@ class Game {
           x = loaded.refs.get(e) || null;
         return n === undefined ? x : x?.fighters?.[+n] || null;
       });
+    if (loaded) restoreGodUnits(world, this.setup.restore.battle, this.savedThing);
+    followRevealCheat(this);
     if (loaded && this.retreat && this.setup.restore.battle.retreat)
       this.retreat.restore(this.setup.restore.battle.retreat, this.savedThing);
     if (loaded) this.loadedSave = { save: this.setup.restore, refs: loaded.refs };

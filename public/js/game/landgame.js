@@ -1,6 +1,7 @@
 import { battleEra } from './battleera.js';
 import { tacticalIntro } from './tacticalintro.js';
-import { cheatsAllowed, applyBattlePopulation } from './cheats.js';
+import { cheatsAllowed, startBattleCheats, battleCheatRecord, battleCheatResult, restoreGodUnits, landOwners } from './cheats.js';
+import { followRevealCheat } from './reveal.js';
 import { TacticalMarker } from './tacticalobjects.js';
 import { colorizes } from './teamcolor.js';
 import { setTacticalRules } from './tacticalrules.js';
@@ -1085,7 +1086,8 @@ export class LandGame {
     world.fowOn = setup.fog !== false;
     world.cheats = cheatsAllowed(setup, !!setup.net);
     if (setup.orbitalRTS) this.orbitalRTS = new OrbitalRTS(this);
-    applyBattlePopulation(world, setup.popFree, faction => this.factions.flatMap((f, side) => (String(f).toUpperCase() === faction ? [side] : [])));
+    startBattleCheats(world, setup, setup.restore?.battle, landOwners(this.factions));
+    followRevealCheat(this);
     useMadeTypes(setup.campaign?.galaxy?.madeTypes);
     await addModScripts(setup, 'land');
     world.hullFollowsMainGun = !!setup.battleRules?.hullFollowsMainGun;
@@ -1929,6 +1931,7 @@ export class LandGame {
           r && r.present ? { type: r.type ? r.type.name : '', interval: r1(r.interval), readyAt: r1(r.running ? w.time + r.interval : r.readyAt), countdownStart: r1(r.running ? w.time : r.countdownStart) } : null
         ),
         credits: w.credits.map(Math.round),
+        cheats: battleCheatRecord(w, landOwners(this.factions), squad => (live.includes(squad) ? live.indexOf(squad) : null)),
         ready: w.ready.map(l => l.map(t => t.name)),
         // capture points a script made during the battle (the EaW-X field base pads) are not on the map, so a load makes
         // them again before the points and sites, which are kept by their place in the list, are restored
@@ -2406,6 +2409,7 @@ export class LandGame {
         garrison.entries[index].out = groups.map(group => group.map(squadIndex => squads[squadIndex]).filter(Boolean)).filter(group => group.length);
       });
     }
+    restoreGodUnits(w, b, index => squads[index]);
     this.say(ownText('Loaded: {name}', { name: this.setup.restore.name }));
     const groups = (b.groups || [])
       .map(([n, list]) => [n, list.map(i => squads[i]).filter(q => q && !q.dead)])
@@ -5548,6 +5552,7 @@ export class LandGame {
         );
       if (this.campaignOutcome && this.world.tacticalSessions) this.campaignOutcome.credits = this.tacticalCredits();
       if (this.campaignOutcome) this.campaignOutcome.globalValues = plainGlobalValues(this.scripts?.host?.values);
+      if (this.campaignOutcome) this.campaignOutcome.cheats = battleCheatResult(this.world, landOwners(this.factions));
       if (this.campaignOutcome && this.world.powerOverrides) this.campaignOutcome.powers = this.world.powerOverrides;
       if (this.campaignOutcome && this.tacticalStory?.galaxyRewards?.length) this.campaignOutcome.galaxyRewards = this.tacticalStory.galaxyRewards.slice();
       if (this.campaignOutcome && this.world.builtUpgrades?.length) this.campaignOutcome.upgradesBuilt = this.world.builtUpgrades.slice();

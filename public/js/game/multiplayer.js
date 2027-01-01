@@ -1627,8 +1627,10 @@ async function openStaging(args) {
         groundAutoResolve: o.groundAutoResolve ?? false,
         randomEvents: o.randomEvents ?? true,
         battleModes: o.battleModes || {},
-        landPopCap: o.landPopCap ?? 0,
-        spacePopCap: o.spacePopCap ?? 0
+        // (the pop caps can change during the campaign: the galaxy has the latest)
+        landPopCap: snap.galaxy.landPopCap || 0,
+        spacePopCap: snap.galaxy.spacePopCap || 0,
+        cheats: base.cheats === true
       });
     } else {
       const knownMap = isDynamic(base.mapFile)

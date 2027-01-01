@@ -1,6 +1,7 @@
 import * as THREE from '../vendor/three/build/three.module.js';
 import { luaTrace } from './lua.js';
 import { leaveTo } from './leaveguard.js';
+import { reveal } from './game/reveal.js';
 
 const KEEP = 1000;
 const KEEP_MAX = 100000;
@@ -153,45 +154,6 @@ function baseOf(p, mode, g) {
 function multiplayer() {
   const g = globalThis.game;
   return !!(g && (g.net || (g.setup && g.setup.net)));
-}
-
-const revealed = new WeakSet();
-
-export function reveal(g, on) {
-  if (!g) return;
-  if (g.galaxy && g.zoomOut) {
-    if (on && !g.galaxy.observer) {
-      g.galaxy.observer = true;
-      revealed.add(g.galaxy);
-    } else if (!on && revealed.has(g.galaxy)) {
-      revealed.delete(g.galaxy);
-      if (!g.observer) g.galaxy.observer = false;
-    }
-    return;
-  }
-  if (g.lookAt) {
-    if (on && !g.reveal) {
-      g.reveal = true;
-      revealed.add(g);
-      g.hudTimer = 0;
-    } else if (!on && revealed.has(g)) {
-      revealed.delete(g);
-      g.reveal = false;
-      g.hudTimer = 0;
-    }
-    return;
-  }
-  const w = g.world;
-  if (!w || w.reveal === undefined) return;
-  if (on && !w.reveal) {
-    w.reveal = true;
-    revealed.add(w);
-    w.updateVisibility();
-  } else if (!on && revealed.has(w)) {
-    revealed.delete(w);
-    w.reveal = false;
-    w.updateVisibility();
-  }
 }
 
 let following = null;
@@ -348,7 +310,7 @@ class AIDebug {
       this.status();
     }
     if (mp && this.visible) this.show_(false);
-    if (this.cfg.reveals) reveal(globalThis.game, on);
+    if (this.cfg.reveals) reveal(globalThis.game, on, 'log');
     if (this.cfg.onSync) this.cfg.onSync(on);
   }
   clear() {

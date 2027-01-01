@@ -9,6 +9,7 @@ import { snapshotGalaxy } from './galaxy.js';
 import { plainGlobalValues } from './globalvalues.js';
 import { plainGalaxyRewards, plainPowers } from './battlepowers.js';
 import { rosterUnitIds } from './battleunits.js';
+import { checkedBattleCheats } from './cheats.js';
 import { ownText } from '../ownlabels.js';
 
 const key = x => String(x || '').toUpperCase();
@@ -175,6 +176,7 @@ export function checkedResult(galaxy, b, r, part = null) {
     out.storyDelayed = r.storyDelayed
       .flatMap(d => (d?.type === 'STORY_MISSION_LOST' && typeof d.name === 'string' ? [{ type: d.type, name: d.name.slice(0, 128) }] : []))
       .slice(0, 16);
+  if (b.setup.cheats === true) out.cheats = checkedBattleCheats(r.cheats, [...sides, ...list(cb.defender?.allies).map(ally => ally.faction)]);
   if (Array.isArray(r.upgradesBuilt))
     out.upgradesBuilt = r.upgradesBuilt
       .flatMap(u => {

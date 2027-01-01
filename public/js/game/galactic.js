@@ -3,7 +3,8 @@ import { useMadeTypes } from './madetypes.js';
 import { foughtBattle } from './battlereport.js';
 import { provideBonus } from './bonusmissions.js';
 import { expansion } from '../edition.js';
-import { topUpGalacticCredits, battlePopulationFree } from './cheats.js';
+import { topUpGalacticCredits, galaxyCheatRecord, cheatsAllowed, takeBattleCheats } from './cheats.js';
+import { followRevealCheat } from './reveal.js';
 import { refreshModEffects } from '../d3d9/material.js';
 import { ridesFlagship } from './campaignbattle.js';
 import { readLinkedTactical, tacticalMapLoad, takeStoryMap } from './linktactical.js';
@@ -428,6 +429,8 @@ export class GalacticGame {
     const g = (this.galaxy = startingGalaxy(data, camp));
     if (this.setup.restore) applyGalaxy(g, this.setup.restore);
     else if (this.setup.campaignSettings) applyCampaignSettings(g, this.setup.campaignSettings, camp.str('Starting_Active_Player'));
+    // a multiplayer game started without cheats drops the ones its save had on
+    if (!cheatsAllowed(this.setup, !!this.setup.net)) g.cheatFlags = null;
     if (!this.setup.restore && this.setup.storyBonus) g.storyBonus = this.setup.storyBonus;
     // a bonus mission's own plots and scripts, in place before the story loads
     await provideBonus(g.storyBonus);
@@ -448,6 +451,7 @@ export class GalacticGame {
     };
     this.victory = new GalacticVictory(this);
     this.me = this.setup.net ? this.localFaction : db.faction(g.active)?.name || g.players[0]?.faction;
+    followRevealCheat(this);
     stepVisibility(g, this.me);
     this.filters = g.displayFilters || 0;
 
@@ -3457,6 +3461,12 @@ export class GalacticGame {
     return out;
   }
 
+  // before its credits: the cheat that lifts the credit cap may have been turned on there
+  takeBattleCheats(result) {
+    takeBattleCheats(this.galaxy, result.cheats);
+    followRevealCheat(this);
+  }
+
   applyTacticalCredits(r) {
     for (const [id, t] of Object.entries(r.credits || {})) {
       const player = this.galaxy.players.find(p => String(p.faction).toUpperCase() === id);
@@ -3640,7 +3650,7 @@ export class GalacticGame {
       mapFile: storyMap || pl.type.str('Space_Tactical_Map').trim(),
       credits: 0,
       popCap: g.spacePopCap || 0,
-      popFree: battlePopulationFree(g),
+      activeCheats: galaxyCheatRecord(g),
       fog,
       teamFactions: [b.attacker, b.defender],
       players: this.battlePlayers(b, myTeam),
@@ -3723,6 +3733,7 @@ export class GalacticGame {
         const list = (host.upgrades ||= []);
         if (!list.some(x => (x.type ?? x) === u.type && x.owner === u.owner)) list.push({ type: u.type, owner: u.owner });
       }
+    this.takeBattleCheats(r);
     if (r.credits) this.applyTacticalCredits(r);
     if (r.mode !== 'land') this.victory.superweaponBattle(r);
     this.victory.tacticalDeaths(r);
@@ -4051,7 +4062,7 @@ export class GalacticGame {
       mapFile: storyMap || pl.type.str('Land_Tactical_Map').trim(),
       credits: 0,
       popCap: g.landPopCap || 0,
-      popFree: battlePopulationFree(g),
+      activeCheats: galaxyCheatRecord(g),
       fog,
       teamFactions: [b.attacker, b.defender],
       players: this.battlePlayers(b, myTeam),

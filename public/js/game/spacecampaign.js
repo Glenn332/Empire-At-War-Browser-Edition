@@ -9,6 +9,7 @@ import { isTacticalSuperweapon } from './tacticalsuperweapon.js';
 import { sideBeaten, battleResult, spaceVictoryRelevant } from './campaignbattle.js';
 import { isHeld, leftBehind } from './shipcontrol.js';
 import { stepLateFleets } from './latefleets.js';
+import { battleCheatResult, spaceOwners } from './cheats.js';
 import { plainGlobalValues } from './globalvalues.js';
 import { resolveTactical, spaceRosters } from './tacticalautoresolve.js';
 
@@ -298,6 +299,7 @@ export function campaignOutcome(game, team, type) {
     sides: game.setup.teamFactions.slice(),
     victoryType: type,
     globalValues: plainGlobalValues(game.scripts?.values),
+    cheats: battleCheatResult(game.world, spaceOwners(game.world)),
     ...(game.world.powerOverrides ? { powers: game.world.powerOverrides } : {}),
     ...(game.tacticalStory?.galaxyRewards?.length ? { galaxyRewards: game.tacticalStory.galaxyRewards.slice() } : {})
   };

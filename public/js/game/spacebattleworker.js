@@ -21,7 +21,7 @@ import { scriptTypes } from './storyart.js';
 import { wreckPieces, wreckScripts } from './scriptobjects.js';
 import { loadALA, animName } from '../ala.js';
 import { findFiles } from '../vfs.js';
-import { applyBattlePopulation } from './cheats.js';
+import { startBattleCheats, restoreGodUnits, spaceOwners } from './cheats.js';
 import { loadPrioritySets } from './priorities.js';
 import { SpaceRecorder } from './spacerecord.js';
 import { plain, keeper, hookBattle, stepRecord, guard, send, applyDirect } from './spacebattlehooks.js';
@@ -245,7 +245,7 @@ async function setUp(m, events) {
     if (p.upgrades) for (const u of p.upgrades) pl.upgrades.add(u);
   }
   w.viewer = w.players.find(p => p.human) || null;
-  applyBattlePopulation(w, m.setup?.popFree, faction => w.players.filter(p => p.factionName?.toUpperCase() === faction));
+  startBattleCheats(w, m.setup, m.save.battle, spaceOwners(w));
   w.specialWeaponSource = specialWeaponSource(map.objects);
   if (w.skirmish) placeSpecialWeapons(w, map.objects);
   for (const f of m.fields) w.fields.push(f);
@@ -284,6 +284,7 @@ async function setUp(m, events) {
       x = refs.get(e) || null;
     return n === undefined ? x : x?.fighters?.[+n] || null;
   };
+  restoreGodUnits(w, m.save.battle, thing);
   const ids = [];
   for (const [r, pid] of m.pids) {
     const x = thing(r);

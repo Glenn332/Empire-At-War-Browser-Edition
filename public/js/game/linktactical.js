@@ -12,7 +12,7 @@ import { orbitBombingRun } from './galacticautoresolve.js';
 import { takeBattleGlobalValues } from './globalvalues.js';
 import { campaignPowers, campaignFog, campaignReinforcementsOff, replayGalaxyRewards, takeBattlePowers } from './battlepowers.js';
 import { shipOwner } from './galacticowner.js';
-import { battlePopulationFree } from './cheats.js';
+import { galaxyCheatRecord } from './cheats.js';
 const key = s => String(s || '').toUpperCase();
 const integer = (s, d = 0) => (s === undefined || s === '' ? d : parseInt(s, 10) || 0);
 export function readLinkedTactical(game, params) {
@@ -165,7 +165,7 @@ export function linkedTacticalSetup(game, request) {
     mapFile: request.map,
     credits: 0,
     popCap: 0,
-    popFree: battlePopulationFree(g),
+    activeCheats: galaxyCheatRecord(g),
     fog,
     preBuilt: false,
     teamFactions,
@@ -298,6 +298,7 @@ export function finishLinkedTactical(game, session, result) {
     takeBattleGlobalValues(game.story, result.globalValues);
     takeBattlePowers(game.galaxy.players, result.powers);
     replayGalaxyRewards(game.story, result.galaxyRewards);
+    game.takeBattleCheats?.(result);
     if (result.credits) game.applyTacticalCredits?.(result);
     game.battle = null;
     missionResult(game, request, winner === 0);
@@ -320,6 +321,7 @@ export function finishLinkedTactical(game, session, result) {
   takeBattleGlobalValues(game.story, result.globalValues);
   takeBattlePowers(game.galaxy.players, result.powers);
   replayGalaxyRewards(game.story, result.galaxyRewards);
+  game.takeBattleCheats?.(result);
   if (result.credits) game.applyTacticalCredits?.(result);
   const alive = new Set(result.alive || []),
     marked = new Set(result.markedDead || []);

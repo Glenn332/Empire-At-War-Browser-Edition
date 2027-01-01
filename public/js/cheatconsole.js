@@ -1,32 +1,38 @@
 // The "cheats" console command: reads what was typed, checks the game takes cheats, and sends the order the
 // mode's own way (game/cheats.js runs it). Single player always; multiplayer only when the host turned Cheats on.
-import { addCommand, reveal } from './aidebug.js';
+import { addCommand } from './aidebug.js';
+import { reveal } from './game/reveal.js';
 import { db } from './gamedata.js';
 import { cheatsAllowed } from './game/cheats.js';
 
 const FIND_LIMIT = 25;
 
+// the switches a galaxy or battle already has on: from its save, or from the galaxy or battle before it
+function startingSwitches(game) {
+  const galactic = modeOf(game) === 'galactic',
+    flags = (galactic ? game.galaxy : game.world)?.cheatFlags,
+    owner = galactic ? String(game.localFaction ?? game.me).toUpperCase() : game.lookAt ? game.me : game.human;
+  const isOn = name => !!flags?.[name].has(owner);
+  return {
+    unlimitedcredits: isOn('unlimitedCredits'),
+    instantbuild: isOn('instantBuild'),
+    godmodeall: isOn('godOwners'),
+    reveal: isOn('revealed'),
+    unlimitedpopcap: !!flags?.unlimitedPopulation,
+    unlimitedgalacticpopcap: !!flags?.unlimitedGalacticPopulation,
+    teleportfleets: isOn('teleportFleets'),
+    // the same two switches turned on for this player only
+    'unlimitedpopcap me': isOn('population'),
+    'unlimitedgalacticpopcap me': isOn('galacticPopulation'),
+    godIds: new Set([...(flags?.godUnits || [])].map(unit => unit.id))
+  };
+}
+
 // what the console remembers per game, to say which way a switch went (space battles run on another thread)
 const switchesByGame = new WeakMap();
 const switchesOf = game => {
   let switches = switchesByGame.get(game);
-  if (!switches)
-    switchesByGame.set(
-      game,
-      (switches = {
-        unlimitedcredits: false,
-        instantbuild: false,
-        godmodeall: false,
-        reveal: false,
-        unlimitedpopcap: false,
-        unlimitedgalacticpopcap: false,
-        teleportfleets: false,
-        // the same two switches turned on for this player only
-        'unlimitedpopcap me': false,
-        'unlimitedgalacticpopcap me': false,
-        godIds: new Set()
-      })
-    );
+  if (!switches) switchesByGame.set(game, (switches = startingSwitches(game)));
   return switches;
 };
 
@@ -109,7 +115,8 @@ const SWITCH_ORDERS = {
   godmodeall: 'godall',
   unlimitedpopcap: 'population',
   unlimitedgalacticpopcap: 'galacticpopulation',
-  teleportfleets: 'teleport'
+  teleportfleets: 'teleport',
+  reveal: 'reveal'
 };
 
 const CHEATS = [
@@ -136,6 +143,7 @@ const CHEATS = [
 
 function printHelp(print, game) {
   print('cheats <cheat> [...]  (the switches flip when on or off is left out)');
+  print('What you switch on stays on between the galaxy and its battles, and in saved games.');
   for (const [usage, help] of CHEATS) print('  ' + usage.padEnd(34) + help);
   if (!game || !modeOf(game)) print('Start a battle or a campaign to use them.');
   else if (!cheatsAllowed(game.setup, isNetworked(game)))
@@ -186,8 +194,9 @@ function runCheat(args, print) {
       if (name === 'godmodeall' && !battle) return print('godmodeall is for battles');
       if ((name === 'unlimitedgalacticpopcap' || name === 'teleportfleets') && battle) return print(name + ' is for the galaxy');
       switches[key] = on;
-      if (name === 'reveal') reveal(game, on);
-      else sendCheat(game, mode, { k: SWITCH_ORDERS[name], on, ...(me ? { me: true } : {}) });
+      // (the galaxy lifts its own fog once the order has run)
+      if (name === 'reveal' && battle) reveal(game, on, 'cheat');
+      sendCheat(game, mode, { k: SWITCH_ORDERS[name], on, ...(me ? { me: true } : {}) });
       if (!name.endsWith('popcap')) return print(name + ' ' + (on ? 'on' : 'off'));
       if (me) return print(name + ' ' + (on ? 'on' : 'off') + ' for you' + (!on && switches[name] ? ' (still on for every side)' : ''));
       return print(name + ' ' + (on ? 'on' : 'off') + ' for every side' + (!on && switches[name + ' me'] ? ' (still on for you)' : ''));
@@ -241,7 +250,7 @@ function runCheat(args, print) {
   print('unknown cheat "' + name + '", "cheats" lists them');
 }
 
-const SWITCHES = new Set([...Object.keys(SWITCH_ORDERS), 'reveal', 'godmode']);
+const SWITCHES = new Set([...Object.keys(SWITCH_ORDERS), 'godmode']);
 
 // Tab completion: the cheat, then on/off, max, or a unit type the battle (or the galaxy) can take
 function completeCheat(args) {

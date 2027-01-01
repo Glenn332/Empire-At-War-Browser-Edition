@@ -1,4 +1,5 @@
 import { snapshotGalaxy, applyGalaxy, stampIds } from './galaxy.js';
+import { followRevealCheat } from './reveal.js';
 import { db } from '../gamedata.js';
 import { stepVisibility } from './galacticfog.js';
 import { CampaignPublisher, CampaignSubscriber, changes } from './campaignstream.js';
@@ -107,6 +108,7 @@ function reconcileGalaxy(game, snapshot) {
     planet.orbitalStructures = planet.orbitalStructures.map(restore);
   }
   for (const record of records.values()) record.dead = true;
+  followRevealCheat(game);
   stepVisibility(galaxy, game.me);
   game.syncFleetViews();
 }

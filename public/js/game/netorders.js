@@ -1,6 +1,6 @@
 // Validate wire orders before queuing them. Ownership, prices and other live game rules
 // are checked when the order runs, after the preceding orders have changed the world.
-const switches = new Set(['unlimited', 'build', 'population']);
+const switches = new Set(['unlimited', 'build', 'population', 'reveal']);
 const selection = new Set(['move', 'attack', 'guard', 'stop', 'face', 'ability', 'auto', 'garrison', 'ungarrison', 'superweapon']);
 const strategic = new Set([
   'move',

@@ -1,4 +1,5 @@
 import { matchesSnapshot } from './matchdata.js';
+import { battleCheatRecord, spaceOwners } from './cheats.js';
 import { db } from '../gamedata.js';
 import { buildListFor, spaceHealthMultiplier } from './sim.js';
 import { useAbility, refreshMods } from './abilities.js';
@@ -343,6 +344,7 @@ function spaceSnapshot(game, name) {
       ...(w.sharedStarts ? { sharedStarts: true } : {}),
       speed: game.speed,
       camera: { x: r1(R.rig.x), y: r1(R.rig.y), dist: r1(R.rig.dist), yaw: +R.rig.yaw.toFixed(3), pitch: +R.rig.pitch.toFixed(3) },
+      cheats: battleCheatRecord(w, spaceOwners(w), ref),
       teams: w.teams.map(t => ({ upgrades: [...t.upgrades], defeated: !!t.defeated })),
       players: w.players.map(p => ({
         credits: Math.round(p.credits),

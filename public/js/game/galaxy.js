@@ -1,4 +1,5 @@
 import { db, ObjType, loadFileList } from '../gamedata.js';
+import { galaxyCheatRecord, galaxyCheatFlags } from './cheats.js';
 import { useMadeTypes } from './madetypes.js';
 import { fetchText } from '../vfs.js';
 import { parseXML } from '../xml.js';
@@ -446,6 +447,7 @@ export function snapshotGalaxy(g, { projection = false } = {}) {
     ...(g.landPopCap ? { landPopCap: g.landPopCap } : {}),
     ...(g.spacePopCap ? { spacePopCap: g.spacePopCap } : {}),
     ...(g.storyFogOff ? { storyFogOff: true } : {}),
+    cheats: galaxyCheatRecord(g) || undefined,
     aiPathfinders: !!g.aiPathfinders,
     ...(g.diplomacy ? { diplomacy: { ...g.diplomacy } } : {}),
     visibility: g.visibility
@@ -634,6 +636,7 @@ export function applyGalaxy(g, s) {
   g.battleModes = { ...s.battleModes };
   g.landPopCap = s.landPopCap | 0;
   g.spacePopCap = s.spacePopCap | 0;
+  g.cheatFlags = galaxyCheatFlags(s.cheats);
   if (s.storyFogOff) g.storyFogOff = true;
   else delete g.storyFogOff;
   if (Object.hasOwn(s, 'aiPathfinders')) g.aiPathfinders = !!s.aiPathfinders;
