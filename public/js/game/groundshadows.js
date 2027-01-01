@@ -132,7 +132,10 @@ export class GroundShadows {
       twin.matrixAutoUpdate = twin.frustumCulled = twin.visible = false;
       const { center } = mesh.boundingSphere || mesh.geometry.boundingSphere,
         cell = this.cellOf(Math.floor(center.x / CELL), Math.floor(center.y / CELL));
-      if (this.joined || (mat !== this.plain && twin.instanceMatrix.gpuStays && mesh.geometry.attributes.instanceTint?.gpuStays))
+      if (
+        this.joined ||
+        (this.props.hasBlocks && mat !== this.plain && twin.instanceMatrix.gpuStays && mesh.geometry.attributes.instanceTint?.gpuStays)
+      )
         cell.block.add(twin);
       else {
         cell.loose.add(twin);

@@ -1,7 +1,7 @@
 // How a battle over land looks and sounds, from the <Ground_Look> of its file in Data/XML/Grounds. groundview.js draws it.
 // Everything has a value of its own, so a file without one looks as it should.
 //
-//   <Ground_Look Haze="2500, 19000" Sun="1.3" Dimmest="0.56" Water_Setting="Detailed_Water">
+//   <Ground_Look Haze="2500, 19000" Sun="1.3" Dimmest="0.56" Water_Setting="Detailed_Water" Many_Props="Yes">
 //     <Low_Flight Over="Dust" Event="..." Volume="0.75" />    a sound of flying low over: Dust, Snow, Water
 //     <Air Haze="1" Streaks="1" />                         haze and streaks that a pilot flies through (groundair.js)
 //       <Layer Height="120" Spread="95" ... />              in it: haze that lies at a height (hazelayers.js)
@@ -46,6 +46,7 @@ const PLAIN = {
   sun: 1.3,
   dimmest: 0.56,
   waterSetting: '',
+  manyProps: false, // the solid things of each tile are drawn as one block (groundprops.js)
   lowFlight: {},
   air: null,
   hazeLayers: [],
@@ -73,6 +74,7 @@ export function readGroundLook(node) {
   look.sun = Math.min(BRIGHTEST, number(node, 'Sun', PLAIN.sun));
   look.dimmest = Math.min(1, number(node, 'Dimmest', PLAIN.dimmest));
   look.waterSetting = file(node, 'Water_Setting');
+  look.manyProps = isYes(node.attrs.Many_Props);
   for (const row of node.all('Low_Flight')) {
     const over = LOW_FLIGHT_OVER.find(kind => kind.toLowerCase() === file(row, 'Over').toLowerCase());
     if (over && file(row, 'Event')) look.lowFlight[over] = { event: file(row, 'Event'), volume: Math.min(1, number(row, 'Volume', 0.75)) };

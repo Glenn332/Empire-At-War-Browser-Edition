@@ -633,6 +633,10 @@ export const TAGS = [
       ['Sun="1.3"', 'How strong the sun of the map is.'],
       ['Dimmest="0.56"', 'The least light in the shade, from 0 to 1, so that dark maps can be flown over.'],
       ['Water_Setting="Detailed_Water"', 'The name of a setting of your mode with `Scope="Personal"`. When a player turns it off, water mirrors less sharply, every other frame and without craft.'],
+      [
+        'Many_Props="Yes"',
+        'For a land with very many props, such as a city of thousands of buildings: in WebGPU the solid ones that stand near each other go to the graphics card in one go, which saves the page much work in every frame. After a jump to a part of the map nobody has seen yet, the first frame there takes longer. Without it each kind of prop is sent on its own, and the picture is the same.'
+      ],
       ['<Low_Flight Over Event Volume>', 'The sound a player hears when flying low and fast over `Dust`, `Snow` or `Water`: an event of `SFXEvents` that loops, and how loud it is at the most. `Dust` also counts for ground without a row.'],
       ['<Air Haze="1" Streaks="1">', 'Haze that hangs in the air and streams past a pilot, and thin streaks at high speed and in a boost. The numbers are how thick each is, from 0 to 4. Without the row there is neither. Haze that lies over the land in layers goes in it too, see `<Layer>` below: a row with layers has only those, unless it gives these numbers. So does one with `<Mist>`.'],
       ['<Land_Sky Clouds="1" Glow="1">', 'The sky of the map for eyes low over the land: its clouds get finer shapes and are lit from the side of the sun, and the sun stands where the light comes from. Their colours, how many there are and how fast they drift are those of the map. `Clouds` is how thick they are and `Glow` how strong the sun is, from 0 to 2. A sky that is one painted picture stays as it is, and weather with a `Sky` covers it. The clouds that craft fly through are `<Clouds>`.'],

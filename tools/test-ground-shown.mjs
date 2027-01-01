@@ -56,8 +56,10 @@ for (let x = -12000; x < 12000; x += 500)
       scale: 1,
       matrix: new THREE.Matrix4().makeTranslation(x, y, 0).toArray()
     });
+const colors = { isInSnow: () => false, lookAt: () => [1, 1, 1, 1] },
+  propsOf = (ground, inBlocks) => new GroundProps(ground, colors, undefined, null, false, inBlocks);
 const ground = { version: 1, city: null, numbers: file.grounds[0].numbers, things },
-  props = new GroundProps(ground, { isInSnow: () => false, lookAt: () => [1, 1, 1, 1] });
+  props = propsOf(ground, true);
 for (const [model, label] of [
   ['My_Tower.ALO', 'near'],
   ['My_Tower_Mid.ALO', 'mid'],
@@ -208,7 +210,7 @@ props.dispose();
   const { numbers } = readGroundFile(
       '<Grounds><Ground Map="MY_MAP"><Prop_Far Type="My_Tower" Model="My_Tower_Mid" From="1600" Shadow="Yes" /></Ground></Grounds>'
     ).grounds[0],
-    again = new GroundProps({ ...ground, numbers, version: 1 }, { isInSnow: () => false, lookAt: () => [1, 1, 1, 1] });
+    again = propsOf({ ...ground, numbers, version: 1 }, true);
   for (const [key, kind] of props.kinds) again.kinds.set(key, kind);
   again.follow();
   const casts = new GroundShadows(
@@ -232,6 +234,41 @@ props.dispose();
   }
   casts.dispose();
   again.dispose();
+}
+
+// ---- without Many_Props nothing is drawn as a block, and everything still stands and throws its shadow ----
+{
+  const shownWith = inBlocks => {
+    const some = propsOf({ ...ground, things, version: 1 }, inBlocks);
+    for (const [key, kind] of props.kinds) some.kinds.set(key, kind);
+    some.follow();
+    const casts = new GroundShadows(
+        { heightAt: () => 0, halfX: 12000, halfY: 12000, pastBattle: () => 0, isMade: true },
+        { pieces: [] },
+        some
+      ),
+      seen = [];
+    let blocks = 0;
+    for (const x of [-4000, 0, 2300]) {
+      view.position.set(x, 0, 200);
+      view.lookAt(x + 100, 0, 200);
+      some.show(view.position);
+      casts.aim(map, view);
+      for (const list of [some.root.gpuShown, casts.staticRoot.gpuShown]) {
+        blocks += list.filter(one => one.gpuBlock).length;
+        const meshes = list.flatMap(one => (one.gpuBlock ? one.children.filter(mesh => mesh.visible) : one.gpuBall ? one.gpuShown : [one]));
+        seen.push(meshes.map(mesh => `${mesh.count} at ${[...mesh.instanceMatrix.array.slice(12, 14)]} ${nameOf(mesh)}`).sort());
+      }
+    }
+    casts.dispose();
+    some.dispose();
+    return { blocks, seen };
+  };
+  const inBlocks = shownWith(true),
+    plain = shownWith(false);
+  assert.ok(inBlocks.blocks > 0, 'a map that asks for it has blocks');
+  assert.equal(plain.blocks, 0, 'one that does not has none');
+  assert.deepEqual(plain.seen, inBlocks.seen, 'and both show the same');
 }
 
 // ---- what goes into the block of a tile: solid things that write and test depth, and nothing else ----

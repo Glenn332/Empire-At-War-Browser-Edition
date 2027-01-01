@@ -156,7 +156,8 @@ export class GroundProps {
   // moves(model): whether things of that model are drawn one by one elsewhere (groundlife.js)
   // plants: a <Plants> (groundleaves.js), or null for plants as they are in the game
   // joins: whether what is alike is drawn at once for all tiles (groundjoined.js), as is best for WebGL
-  constructor(ground, colors, moves = () => false, plants = null, joins = false) {
+  // inBlocks: whether the solid things of a tile are drawn as one block there (groundlook.js, Many_Props)
+  constructor(ground, colors, moves = () => false, plants = null, joins = false, inBlocks = false) {
     this.ground = ground;
     this.colors = colors;
     this.plants = plants;
@@ -166,6 +167,7 @@ export class GroundProps {
     this.root.gpuShown = [];
     this.joined = joins ? new Joined() : null;
     this.inView = joins ? new CellsInView() : null;
+    this.hasBlocks = joins || inBlocks;
     if (joins) this.root.add(this.joined.root);
     this.kinds = new Map(); // by model file and damaged state: its parts, or null
     this.warned = new Set(); // types whose <Prop_Far> was warned of
@@ -575,7 +577,7 @@ export class GroundProps {
     mesh.visible = false;
     mesh.userData.isPlant = part.isPlant;
     const { transparent, depthWrite, depthTest } = part.material;
-    if (!part.isPlant && !transparent && depthWrite && depthTest && geometry.attributes.instanceTint) {
+    if (this.hasBlocks && !part.isPlant && !transparent && depthWrite && depthTest && geometry.attributes.instanceTint) {
       cell.block.add(mesh);
       // (so that its shaders are made while the battle loads)
       this.joined?.drawOf(mesh);

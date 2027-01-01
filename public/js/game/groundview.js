@@ -98,7 +98,7 @@ export class GroundView {
     this.sky = new GroundSky(renderer, look.sky);
     this.water = new GroundWater(ground, isWaterDetailed, look.shore?.foam, look.waterWeather);
     this.life = new GroundLife(ground, renderer.fxParticles);
-    this.props = new GroundProps(ground, this.colors, model => this.life.moves(model), look.plants, !renderer.gpu);
+    this.props = new GroundProps(ground, this.colors, model => this.life.moves(model), look.plants, !renderer.gpu, look.manyProps);
     this.sway = look.plants ? new GroundSway(ground, look.plants) : null;
     this.foot = look.footShade ? new FootShade(ground, look.footShade) : null;
     this.blots = new GroundBlots(ground);
