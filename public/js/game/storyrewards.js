@@ -11,6 +11,7 @@ import { relation } from './galacticrelation.js';
 import { STORY_PARAM } from './storyenums.js';
 import { startRandomStory } from './randomstory.js';
 import { setRetreatDisabled } from './retreat.js';
+import { playForPlayers } from './storynetmovies.js';
 
 const key = s =>
   String(s || '')
@@ -154,6 +155,10 @@ export function galacticStoryReward(host, e) {
       if (!game.moviesDisabled) {
         const name = String(p[0] || ''),
           done = (wait = 0) => (host.moviesPlaying ||= []).push({ name, at: (host.serviceTime || 0) + wait });
+        if (game.net) {
+          playForPlayers(host, 'storyMovie', name).ends.then(at => (host.moviesPlaying ||= []).push({ name, at }));
+          return true;
+        }
         if (!game.playStoryMovie?.(name, () => done())) done(1 / 30);
       }
       return true;
@@ -302,5 +307,9 @@ export function galacticStoryReward(host, e) {
 
 export function storyMoviesDone(host) {
   const list = host?.moviesPlaying;
-  while (list?.length && list[0].at <= (host.serviceTime || 0) + 1e-9) host.signal('STORY_MOVIE_DONE', list.shift().name);
+  if (!list?.length) return;
+  const now = (host.serviceTime || 0) + 1e-9,
+    ended = list.filter(movie => movie.at <= now);
+  host.moviesPlaying = list.filter(movie => movie.at > now);
+  for (const { name } of ended) host.signal('STORY_MOVIE_DONE', name);
 }

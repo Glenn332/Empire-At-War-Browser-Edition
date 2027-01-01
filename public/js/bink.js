@@ -225,13 +225,15 @@ export class BinkPlayer {
       if (!(n >= chunk && n < chunk + this.chunk) && !(next >= 0 && n >= next && n < next + this.chunk)) this.frames.delete(n);
   }
   loadSound({ rate, channels, samples }) {
-    const out = this.audioOut?.(),
-      context = out?.context;
-    if (!samples || !context || !this.playing) return;
+    const context = this.audioOut?.()?.context;
+    if (!samples || !this.playing) return;
     const data = new Float32Array(samples),
       length = Math.floor(data.length / channels);
     if (!length) return;
-    const buffer = context.createBuffer(channels, length, rate);
+    // (kept for the player's first click where the browser holds sound back until then)
+    const buffer = context
+      ? context.createBuffer(channels, length, rate)
+      : new AudioBuffer({ numberOfChannels: channels, length, sampleRate: rate });
     for (let c = 0; c < channels; c++) {
       const channel = buffer.getChannelData(c);
       for (let i = 0; i < length; i++) channel[i] = data[i * channels + c];
@@ -244,6 +246,11 @@ export class BinkPlayer {
     const out = this.audioOut?.(),
       context = out?.context;
     if (!this.sound || !context || !out.destination || this.paused) return;
+    // a sound started now would only begin when the browser lets the context run, and then from the wrong place
+    if (context.state === 'suspended') {
+      context.addEventListener('statechange', () => this.playing && this.started && this.startSound(), { once: true });
+      return;
+    }
     const source = context.createBufferSource(),
       gain = context.createGain(),
       length = this.header.frames / NATIVE_BINK_FPS;

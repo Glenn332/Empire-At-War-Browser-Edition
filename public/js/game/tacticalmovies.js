@@ -38,21 +38,22 @@ export class TacticalMovies {
       }
     });
   }
-  play(name, { loop = false, skippable = false, pause = false } = {}) {
+  // `holdsGame` false: the game goes on behind the movie, whatever the movie's own flag says (multiplayer).
+  play(name, { loop = false, skippable = false, pause = false, holdsGame = true } = {}) {
     this.stop();
     const generation = this.generation;
     this.active = true;
     // a story's START_MOVIE stops the battle while it plays, whatever the movie's own flag says
     this.forcePause = pause;
+    this.holdsGame = holdsGame;
     this.pausesMode = pause;
     this.skippable = skippable;
     if (skippable && !this.skipKey) {
       this.skipKey = e => {
         if (!this.active || !this.skippable || (e.code !== 'Escape' && e.code !== 'Space')) return;
-        if (yes(this.movie?.val('Cannot_Skip'))) return;
+        if (!this.skip()) return;
         e.preventDefault();
         e.stopPropagation();
-        this.stop();
       };
       addEventListener('keydown', this.skipKey, true);
     }
@@ -68,7 +69,7 @@ export class TacticalMovies {
         return;
       }
       this.movie = movie;
-      this.pausesMode = this.forcePause || yes(movie.val('Pause_Game_While_Playing'));
+      this.pausesMode = this.forcePause || (this.holdsGame && yes(movie.val('Pause_Game_While_Playing')));
       if (yes(movie.val('Halt_Game_Music'))) this.game.audio?.stopMusic();
       if (movie.val('Text_Crawl_Name')) {
         const crawl = await this.createCrawl(movie.val('Text_Crawl_Name')).catch(error => {
@@ -93,7 +94,7 @@ export class TacticalMovies {
         }
         this.credits = credits;
       }
-      const buffer = await fetchBinary(movie.val('Movie_File'));
+      const buffer = await fetchBinary(movie.val('Movie_File'), { keep: false });
       if (generation !== this.generation) return;
       if (!buffer) {
         this.finish();
@@ -208,6 +209,12 @@ export class TacticalMovies {
     this.movie = null;
     this.canvas.hidden = true;
     done?.();
+  }
+  // Ends the movie for the player, and tells whether it let itself be skipped.
+  skip() {
+    if (!this.active || !this.skippable || yes(this.movie?.val('Cannot_Skip'))) return false;
+    this.stop();
+    return true;
   }
   stop() {
     this.generation++;

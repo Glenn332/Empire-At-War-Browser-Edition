@@ -74,6 +74,7 @@ import { texturesReady, eachTextureReady, loadTexture, textureBytes, dxtSupporte
 import { loadParticles } from './particles.js';
 import { Advisor } from './game/advisor.js';
 import { FrontEnd } from './game/frontend.js';
+import { playStartupMovies } from './game/startupmovies.js';
 import { InstantBattle, placeInstantBattle, shipsOf, pickName, leftOutOfInstant } from './game/instantbattle.js';
 import { openInstantBattle } from './game/instantmenu.js';
 import { emptyBattleSetup, openModeSetup } from './game/modesetup.js';
@@ -4066,6 +4067,8 @@ async function boot() {
     launch(staged0);
     return;
   }
+  if (window.parent === window && !params.has('nomenu') && !sessionStorage.getItem(MENU_NOTICE))
+    await playStartupMovies(audio).catch(error => console.warn('startup movies', error));
   await mainMenu();
   const notice = sessionStorage.getItem(MENU_NOTICE);
   sessionStorage.removeItem(MENU_NOTICE);

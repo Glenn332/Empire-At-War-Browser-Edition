@@ -56,6 +56,9 @@ export function presentCampaignEvent(game, kind, args) {
     case 'speech': return game.audio?.speech?.replace(...args);
     case 'movie': return game.movies?.play(...args);
     case 'stopMovie': return game.movies?.stop();
+    case 'storyMovie': return game.playStoryMovie?.(...args);
+    case 'scriptMovie': return game.playScriptMovie?.(...args);
+    case 'stopScriptMovie': return game.storyMovie?.stop();
     case 'message': return game.message?.(...args);
     case 'sound': return game.audio?.play(...args);
     case 'locate': return game.galacticLog?.locate(...args);

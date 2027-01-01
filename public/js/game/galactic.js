@@ -4797,16 +4797,16 @@ export class GalacticGame {
   }
 
   playScriptMovie(name, skippable = false) {
-    // Local playback time must never decide when a multiplayer script resumes.
-    if (this.net) return null;
     this.storyMovie ||= new TacticalMovies(this, { missing: new Map() });
     this.storyMovie.canvas.style.zIndex = '70';
-    return this.storyMovie.play(name, { skippable });
+    // one START_MOVIE over another: the story waits for the one that is now on screen
+    this.storyMovie.onFinish = null;
+    return this.storyMovie.play(name, { skippable, holdsGame: !this.net });
   }
   playStoryMovie(name, done) {
-    if (!this.playScriptMovie(name, true)) return false;
+    this.playScriptMovie(name, true);
     this.storyMovie.onFinish = () => {
-      done();
+      done?.();
       if (!this.over) startStrategicMusic(this);
     };
     return true;

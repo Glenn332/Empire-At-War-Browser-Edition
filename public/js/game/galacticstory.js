@@ -44,6 +44,7 @@ import { startRemoval, clearSiphon } from './galacticcorruption.js';
 import { installPersistence, saveStory, restoreStory } from './galacticstorysave.js';
 import { playScriptMusic, startStrategicMusic } from './galacticmusic.js';
 import { galacticStoryReward } from './storyrewards.js';
+import { playForPlayers, stopForPlayers } from './storynetmovies.js';
 import { aidebug as D, who, group, nameOf } from '../aidebug.js';
 import { flashSpawned, tutorialFx } from './tutorialrewards.js';
 import { planetCreditValue, planetMaxStarbase, planetMaxGroundSlots, planetRevealed } from './planetstats.js';
@@ -1161,17 +1162,21 @@ export class GalacticStoryHost extends StoryPlots {
       const text = db.t(String(name));
       this.present(() => game.message?.(text), 'message', [text]);
     });
-    vm.global('Play_Bink_Movie', name =>
-      game.playScriptMovie?.(name) ?? {
-        __wrap: true,
-        __name: 'BinkMovieBlockStatus',
-        Is_Valid: () => true,
-        IsFinished: () => true,
-        Result: () => true
-      }
-    );
+    vm.global('Play_Bink_Movie', name => {
+      if (game.net) return playForPlayers(this, 'scriptMovie', String(name)).status;
+      return (
+        game.playScriptMovie?.(name) ?? {
+          __wrap: true,
+          __name: 'BinkMovieBlockStatus',
+          Is_Valid: () => true,
+          IsFinished: () => true,
+          Result: () => true
+        }
+      );
+    });
     vm.global('Stop_Bink_Movie', () => {
-      game.storyMovie?.stop();
+      if (game.net) stopForPlayers(this);
+      else game.storyMovie?.stop();
     });
     vm.global('Play_Music', name => {
       playScriptMusic(game, name);
