@@ -3,7 +3,8 @@
 // starts the battle: the script asks and that screen decides. It is back if the script has an error or asks for it. The
 // button of the mode's page in the pause menu (Pause_Menu="Yes") opens the same script, for the settings of the player.
 import { releaseCanvas } from '../canvasrelease.js';
-import { padScreen } from '../padview.js';
+import { inputState } from '../inputmethod.js';
+import { gamePad, padScreen } from '../padview.js';
 import { loadMapPreview, mapHeader, mapTitle } from '../ted.js';
 import { controlModes, modeSetup, settingsOf, settingText, storeSetting } from './gamemodes.js';
 import { absent, PageCanvas } from './pagecanvas.js';
@@ -193,7 +194,8 @@ export class SetupScreen extends PageCanvas {
       Problem: room.problem() || undefined,
       Is_Hot_Join: !!room.isHotJoin?.(),
       Invite: room.invite,
-      Has_Pad: this.held.length > 0,
+      // (the controller drawn on the screen for touch is none)
+      Has_Pad: this.ownsPad ? !!gamePad() && inputState.method !== 'touch' : this.held.length > 0,
       Pointer: this.pointer.area || undefined
     };
   }

@@ -182,7 +182,7 @@ export function readGameModes(text) {
       deployScreen: node.val('Deploy_Screen').trim(),
       // the script that draws the screen where a battle is set up (setupscreen.js)
       setupScreen: node.val('Setup_Screen').trim(),
-      // and whether the controller is all for that script, and no longer moves the pointer there
+      // and whether that script has the controller to itself, which moves no pointer there then
       setupReadsPad: yes(node.child('Setup_Screen')?.attrs.Reads_Controller),
       // the script that draws the scoreboard and the choice of the next map, or null (scorescreen.js)
       scoreScreen: readScoreScreen(node),

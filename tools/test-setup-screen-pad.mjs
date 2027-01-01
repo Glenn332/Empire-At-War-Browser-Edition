@@ -125,6 +125,7 @@ Object.defineProperty(globalThis, 'navigator', { value: { getGamepads: () => pad
 
 const { SetupScreen } = await import('../public/js/game/setupscreen.js');
 const { padTest } = await import('../public/js/padinput.js');
+const { inputState } = await import('../public/js/inputmethod.js');
 const { openPadKeyboard, closePadKeyboard } = await import('../public/js/padkeyboard.js');
 const { default: trap } = await import('../public/js/pointertrap.js');
 
@@ -184,7 +185,9 @@ function open({ attribute = ' Reads_Controller="Yes"', code = WITH_KEYS, isPadFi
     hold(pad, button, false);
     for (let i = 0; i < 4; i++) frame();
   };
-  return { screen, gets, frame, press, pad, close, start: () => (frame(), (gets.length = sent.length = 0)) };
+  const hasPad = () =>
+    screen.scripts.vm.run('assert(Setup_Screen.Get_State().Has_Pad)', 'check', screen.scripts.running.get('MINE')) === null;
+  return { screen, hasPad, gets, frame, press, pad, close, start: () => (frame(), (gets.length = sent.length = 0)) };
 }
 
 for (const isPadFirst of [true, false]) {
@@ -200,6 +203,17 @@ for (const isPadFirst of [true, false]) {
     [['On_Key Pad_A', 'On_Key Pad_Menu', 'On_Key Pad_Down'], []],
     `one press, one button, no click and no key: ${order}`
   );
+  assert(one.hasPad(), `the script knows there is a controller: ${order}`);
+  inputState.method = 'touch';
+  inputState.virtual = padOf(-1, 'On-screen controller');
+  one.frame();
+  assert(!one.hasPad(), 'the one drawn for touch is none');
+  inputState.method = 'pad';
+  pads = [];
+  one.frame();
+  assert(!one.hasPad(), 'and none when it is pulled out');
+  pads = [one.pad];
+  one.frame();
   one.gets.length = 0;
   one.pad.axes[1] = 1;
   for (let i = 0; i < 20; i++) one.frame();
@@ -291,6 +305,7 @@ for (const isPadFirst of [true, false]) {
   const plain = open({ isPadFirst, attribute: '' });
   plain.start();
   plain.press(A);
+  assert(plain.hasPad());
   assert.deepEqual([plain.gets.toSorted(), padTest.state.mode], [['On_Key Pad_A', 'On_Press All'], 'menu'], `as it was: ${order}`);
   plain.close();
 }
