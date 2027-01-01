@@ -53,6 +53,7 @@ const BLAST = { near: 0.7, most: 60 }; // and a blast, by its size
 const DOME_FALLS = 160;
 const SUN_BLOCKED_TO = 20000;
 const PICTURE = 256; // dots along each side of the ground's picture on the radar
+const RESTS = 1; // seconds the water has to stand still before that is made again: making it takes too long for each frame
 
 const still = group => (group.updateMatrixWorld = () => {});
 const daylight = () => ['r', 'g', 'b'].map(part => Math.min(1.15, lighting.ambient.value[part] + lighting.sunColor.value[part] * 0.55));
@@ -117,6 +118,9 @@ export class GroundView {
     this.weather = null;
     this.shadows = null;
     this.picture = null;
+    this.picturedWater = null; // how high the water is in it,
+    this.restsAt = null; // where it was last seen
+    this.restsFrom = 0; // and since when it has been there
     this.fight = null;
     this.fightAsked = null; // the ground.fight it was made for
     this.mirrored = new THREE.Scene(); // what the water mirrors, put together each time
@@ -179,7 +183,7 @@ export class GroundView {
     const { isDrawn } = ground.numbers;
     this.mesh.root.visible = isDrawn;
     this.shadows = new GroundShadows(ground, isDrawn ? this.mesh : { pieces: [] }, props);
-    this.picture = pictureOf(ground);
+    this.drawPicture();
     still(this.mesh.root);
     still(props.root);
     this.root.add(this.mesh.root, props.root, this.water.root, life.root, this.blots.root, this.shields.root, this.dust.root);
@@ -217,8 +221,7 @@ export class GroundView {
       eye = renderer.camera.position;
     if (this.mesh.followLevels()) {
       this.water.followLevels();
-      releaseCanvas(this.picture);
-      this.picture = pictureOf(this.ground);
+      this.drawPicture();
     }
     this.props.follow();
     this.foot?.follow();
@@ -226,6 +229,7 @@ export class GroundView {
     this.props.show(eye);
     this.mesh.step(seconds);
     this.ground.follow(world.time);
+    this.pictureWater(world.time);
     this.water.step(seconds);
     this.sky.step(seconds);
     this.weather.step(seconds, world.time, renderer.camera);
@@ -252,6 +256,21 @@ export class GroundView {
     this.lamps?.step(eye);
     this.clouds?.step(world.time, (this.weather.lightning.light?.strength || 0) * this.flashes(), this.mesh);
     this.shadows.followMovers(renderer.shadowsOn ? this.movers() : []);
+  }
+
+  drawPicture() {
+    releaseCanvas(this.picture);
+    this.picture = pictureOf(this.ground);
+    this.picturedWater = this.ground.water;
+  }
+
+  // Once water that a script moves has come to rest, the radar shows its new shore.
+  pictureWater(time) {
+    const { water } = this.ground;
+    if (water !== this.restsAt) {
+      this.restsAt = water;
+      this.restsFrom = time;
+    } else if (water !== this.picturedWater && time - this.restsFrom >= RESTS) this.drawPicture();
   }
 
   movers() {

@@ -17,6 +17,7 @@ import { chancesFrom, findPlaces, isLevel } from '../public/js/game/groundfight.
 import { daylightAround, GroundSky } from '../public/js/game/groundlight.js';
 import { readDepths, setDepths } from '../public/js/game/grounddepths.js';
 import { readGroundLook } from '../public/js/game/groundlook.js';
+import { GroundView } from '../public/js/game/groundview.js';
 import { airMaterial, blotMaterial, domeMaterial, grassMaterial, puffMaterial, waterMaterials } from '../public/js/game/groundmaterials.js';
 import { largestPieces, seenFrom, simplerIndex } from '../public/js/game/groundprops.js';
 import { GroundShadows } from '../public/js/game/groundshadows.js';
@@ -235,6 +236,54 @@ const lake = landOf((x, y) => Math.hypot(x - 1000, y - 1000) / 10 - 40, { mode: 
 assert(pieces.length > 0);
 for (const { position, depth } of pieces)
   for (let corner = 0; corner < depth.length; corner++) close(depth[corner], lake.water - lake.heightAt(position[corner * 3] + 1e-6, position[corner * 3 + 1] + 1e-6), 0.05);
+
+// ---- the radar's picture of it ----
+{
+  const wasDocument = globalThis.document,
+    sea = landOf(x => x / 10 - 100, { mode: 1, on: true, level: 0 }),
+    view = Object.assign(Object.create(GroundView.prototype), { ground: sea, picture: null, restsAt: null }),
+    made = [];
+  globalThis.document = {
+    createElement: () => {
+      const canvas = {
+        getContext: () => ({
+          createImageData: (width, height) => ({ data: new Uint8ClampedArray(width * height * 4) }),
+          putImageData: ({ data }) => (canvas.wet = data.reduce((sum, value, i) => sum + (i % 4 === 1 && value === 60), 0))
+        })
+      };
+      made.push(canvas);
+      return canvas;
+    }
+  };
+  const run = (from, to) => {
+    for (let time = from; time < to; time += 0.05) {
+      sea.follow(time);
+      view.pictureWater(time);
+    }
+    return made.length;
+  };
+  view.drawPicture();
+  assert.equal(run(0, 5), 1, 'water that stays needs no other');
+  sea.movingWater().setLevel(50, 10, 5);
+  assert.equal(run(5, 15), 1, 'none while it rises');
+  assert.equal(run(15, 30), 2, 'one when it has come to rest');
+  assert(made[1].wet > made[0].wet * 1.15 && view.picture === made[1], 'with its new shore');
+  assert.equal(made[0].width, 0, 'and the old one is given back');
+  // one made on the way, as on a page that joins then, is not the last
+  sea.movingWater().setLevel(0, 10, 30);
+  run(30, 35);
+  view.drawPicture();
+  assert.equal(run(35, 60), 4);
+  assert.equal(made[3].wet, made[0].wet);
+  // nor does a script that moves it by itself, step by step, have one made for each
+  for (let time = 60; time < 64; time += 0.2) {
+    sea.movingWater().setLevel((time - 60) * 10, 0, time);
+    run(time, time + 0.2);
+  }
+  assert.equal(made.length, 4);
+  assert.equal(run(64, 70), 5);
+  globalThis.document = wasDocument;
+}
 
 // ---- shapes from far off ----
 assert(seenFrom(5) < seenFrom(30) && seenFrom(30) < seenFrom(200));

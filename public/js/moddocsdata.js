@@ -2178,7 +2178,7 @@ export const OBJECTS = [
       ['Get_Height(position)', 'How high the land is there, or the water over it.'],
       [
         'Set_Water_Level(height, seconds)',
-        'The water of the map rises or sinks to this height, counted as `Get_Height` does, within so many seconds, for a tide, a flood or rising lava. Without `seconds` it is there at once. Land it covers is under water for craft and shots too. What stands there stays, and a wet edge of `<Shore>` stays where the map has it. Under water the picture is as clear as above it.'
+        'The water of the map rises or sinks to this height, counted as `Get_Height` does, within so many seconds, for a tide, a flood or rising lava. Without `seconds` it is there at once. Land it covers is under water for craft and shots too. What stands there stays, and a wet edge of `<Shore>`, the `<Mist>` and the glow of `<Lamp>` rows stay where the map has them. The radar shows the new shore once the water is at rest. Under water the picture is as clear as above it.'
       ],
       ['Get_Water_Level()', 'How high it is now, without waves. Nil for a map without water.'],
       [
