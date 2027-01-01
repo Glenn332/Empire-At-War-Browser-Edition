@@ -2075,6 +2075,10 @@ export const OBJECTS = [
       rows: [
         ['Hull, Shield, Shield_Refill', 'Its strength, and the shield points that come back each second.'],
         ['Speed, Turning', 'Its speed at full throttle, and the degrees it turns each second.'],
+        [
+          'Pickup',
+          'The seconds from its slowest to its full speed, from 0.2 to 60. In a boost it needs little more than half of them, and to slow down half as many again. A computer pilot gains speed by it and brakes as before. Without it a craft goes by what its game gives it.'
+        ],
         ['Cruise', 'How many times that speed it cruises at, up to 3, in place of the rule `Cruise_Speed`. 1: it does not cruise. Counts only while that rule is above 1.'],
         ['Gun_Damage, Gun_Delay, Gun_Range', 'What one bolt does to another craft, whatever its armor, the seconds between two shots, and how far they go. Against ships the armor of the game counts.'],
         ['Linked', 'How many bolts leave together, up to 4.'],
@@ -3315,11 +3319,20 @@ end`
 	Control.Set_Rule("Cruise_Fastest", 600)
 	if Ground.Is_On() then
 		-- over land ways are shorter and bend more, so it builds up sooner and holds through harder turns
-		Control.Set_Rule("Cruise_Build", 2)
+		Control.Set_Rule("Cruise_Build", 1)
 		Control.Set_Rule("Cruise_Turn", 0.85)
 	end
 	Control.Set_Craft("Y-Wing_Squadron", { Cruise = 1.5 })
 	Control.Set_Craft("TIE_Bomber_Squadron", { Cruise = 1 })
+end`
+  },
+  'craft-handling': {
+    title: 'Data/Scripts/Modes/My_Mode.lua',
+    code: `function On_Battle_Start()
+	-- a light craft is at full speed soon, a heavy one takes its time
+	Control.Set_Craft("TIE_Interceptor_Squadron", { Speed = 235, Pickup = 1.9 })
+	Control.Set_Craft("Rebel_X-Wing_Squadron", { Speed = 180, Pickup = 2.6 })
+	Control.Set_Craft("TIE_Bomber_Squadron", { Speed = 159, Pickup = 3.8 })
 end`
   },
   'kept-runs': {

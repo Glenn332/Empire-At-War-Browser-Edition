@@ -36,6 +36,7 @@ import { battlefrontResolveAllowed, refusalText } from './battlefrontresolve.js'
 import { GunHeat } from './gunheat.js';
 import { Cruise, cruiseShareOf, cruiseSpeedOf, tellCruise } from './craftcruise.js';
 import { cruisingOf } from './pilotcruise.js';
+import { enginesOf } from './craftpickup.js';
 import { craftLimits, isNearLimits } from './craftlimits.js';
 import { fly, takeRearms, WEAPONS } from './craftorders.js';
 import { recordRow } from './pilotrecords.js';
@@ -4225,10 +4226,16 @@ export class SpaceShooter extends ShooterBattle {
     want = Math.max(want, cruising);
     if (this.orbitLink && !this.drifting) want *= this.orbitLink.craft.descentSpeedFactor;
     const acc = clamp(F.thrust || u.accel || 0, top * FTHRUST.accel, top * FTHRUST.most),
-      up = Math.max(acc * (this.boosting ? FTHRUST.boost : 1), this.cruise.gain),
+      engines = enginesOf(u, { range: top - lo, wanted: want, isBoosting: this.boosting }) || {
+        up: acc * (this.boosting ? FTHRUST.boost : 1),
+        down: acc * FTHRUST.brake,
+        close: FTHRUST.close,
+        ramp: this.boosting ? FTHRUST.boostRamp : FTHRUST.ramp
+      },
+      up = Math.max(engines.up, this.cruise.gain),
       gap = want - u.speed,
-      push = clamp(gap / FTHRUST.close, -acc * FTHRUST.brake, up),
-      jerk = up / (this.boosting ? FTHRUST.boostRamp : FTHRUST.ramp);
+      push = clamp(gap / engines.close, -engines.down, up),
+      jerk = up / engines.ramp;
     this.sa += clamp(push - this.sa, -jerk * dt, jerk * dt);
     const before = u.speed,
       sp = before + this.sa * dt;

@@ -795,6 +795,16 @@
           </p>
         </section>
 
+        <section id="craft-handling">
+          <h2>Light and heavy craft</h2>
+          <p>
+            How a craft feels in the hand is more than its top speed. With <code>Pickup</code> you say in seconds how long it takes from its
+            slowest to its full speed, so that a light craft leaps and a bomber has to be flown with some foresight:
+          </p>
+          <div data-snippet="craft-handling"></div>
+          <p>The seconds are the same whatever speed a craft has. Somebody at the controls and a computer pilot both go by them.</p>
+        </section>
+
         <section id="cruising">
           <h2>Crossing a large battle</h2>
           <p>
@@ -806,7 +816,8 @@
           <p>
             The other numbers are under <a href="#rules">Rules of direct control</a>, each with a name that begins with
             <code>Cruise_</code>. The game writes nothing on the screen about it. A HUD of yours finds <code>Cruise</code> and
-            <code>Cruise_Speed</code> in <code>Flight.Get_State()</code>, and a battle script asks <code>Control.Get_Cruise</code>.
+            <code>Cruise_Speed</code> in <code>Flight.Get_State()</code>, and a battle script asks <code>Control.Get_Cruise</code>. A craft
+            with a long <code>Pickup</code> follows the seconds of <code>Cruise_Build</code> a little later.
           </p>
         </section>
 
