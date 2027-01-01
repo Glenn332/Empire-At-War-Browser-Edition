@@ -2126,7 +2126,7 @@ export const OBJECTS = [
       ],
       [
         'Show(name, options)',
-        'The run is flown again from now on and is gone at its end. Each player sees the one their computer has, and nothing when it has none. `Type` is a type of the game or an `.alo` file to show in place of the craft that flew it, `Opacity` how much of it is seen, from 0 to 1 (0.4), and with `Player` only this player sees it.'
+        'The run is flown again from now on and is gone at its end. Each player sees the one their computer has, and nothing when it has none. `Type` is a type of the game or an `.alo` file to show in place of the craft that flew it, `Opacity` how much of it is seen, from 0 to 1 (0.4), and with `Player` only this player sees it. Its glowing parts do not follow `Opacity`: they stay bright, even at 0.'
       ],
       ['Hide(name)', 'Takes it away before its end.']
     ]

@@ -12,14 +12,31 @@ class RunCraft extends SceneEffect {
   constructor(scene, element, run) {
     super(scene, { ...element, seconds: run.seconds, points: [[0, 0, 0]], file: element.file || modelFileOf(run.type, 'Runs.Show') });
     this.run = run;
+    this.own = []; // its own materials
   }
 
   async load() {
     await super.load();
     const thin = 1 - this.element.opacity;
-    this.root?.traverse(({ material }) => {
-      for (const one of [material].flat()) if (one?.uniforms?.dissolve) one.uniforms.dissolve.value = thin;
+    // (models that look the same share their materials: how far it can be seen through is its own, all else stays shared)
+    this.root?.traverse(part => {
+      const { material } = part;
+      if (!material?.uniforms?.dissolve) return;
+      const own = material.clone();
+      own.uniforms = { ...material.uniforms, dissolve: { value: thin } };
+      own.userData = material.userData;
+      part.material = own;
+      this.own.push(own);
     });
+  }
+
+  // (what it shares with others stays)
+  end() {
+    this.isGone = true;
+    this.stop();
+    this.root?.removeFromParent();
+    for (const material of this.own) material.dispose();
+    this.own = [];
   }
 
   pose(time) {
