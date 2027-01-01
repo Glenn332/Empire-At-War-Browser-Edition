@@ -133,6 +133,9 @@ export class Shot {
     this.track = null;
     this.look = null;
     this.hitDone = false;
+    this.leaving = null; // the shot as it is to be drawn first, at its gun, until that has been done
+    this.framesWaited = 0;
+    this.seenLate = false; // whether it was out of sight when it could first have been drawn
     store.id[row] = made.id;
     store.x[row] = made.x;
     store.y[row] = made.y;

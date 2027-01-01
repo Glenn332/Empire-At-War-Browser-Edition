@@ -118,6 +118,7 @@ export function mergeGeometries(meshes, relatives) {
     indexCount += mesh.geometry.index.count;
   }
   const merged = new THREE.BufferGeometry();
+  merged.userData.castsNothing = first.userData.castsNothing;
   for (const name of names)
     merged.setAttribute(
       name,
@@ -228,6 +229,11 @@ export class LandInstances {
   // mirror take both sides: a single-sided roof still casts its shadow, and the mirror cuts models open at the water.
   bothSides(on) {
     for (const p of this.list) p.im.outsideOnly = !on && !this.allSides;
+  }
+
+  // Leaves out what casts no shadow, such as grass, while the shadows are drawn.
+  onlyCasters(on) {
+    for (const p of this.list) if (p.src.userData.castsNothing) p.im.visible = !on && p.im.count > 0;
   }
 
   readyAll() {

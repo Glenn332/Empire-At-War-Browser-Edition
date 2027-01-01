@@ -1,8 +1,10 @@
+import { hasShadowVolume } from '../alo.js';
 import { stepScriptedShips } from './shipcontrol.js';
 import { battleEra, spaceLoadout } from './battleera.js';
 import { placeAddedBones } from './addedbones.js';
 import { revealApplies } from './fogreveal.js';
 import { absorb, recharge, sharesOf, strengthen } from './shieldsides.js';
+import { addEffect, addScriptedWreck, isEffectType, stepScriptObjects } from './scriptobjects.js';
 import { leaveWreck, stepWrecks, stopShot, wreckBlocks, wreckStrike } from './wrecks.js';
 import { groundInFront, isBehindGround, isOnGround } from './groundhits.js';
 import {
@@ -512,7 +514,7 @@ const shadowModels = new WeakMap();
 const castsShadow = m => {
   if (!m) return false;
   let v = shadowModels.get(m);
-  if (v === undefined) shadowModels.set(m, (v = !!m.meshes?.some(x => x.subs?.some(s => /shadowvolume/i.test(s.material?.shader || '')))));
+  if (v === undefined) shadowModels.set(m, (v = hasShadowVolume(m)));
   return v;
 };
 // A point given in a unit's own frame (forward, left, up) placed in the world where the drawn model has it: leaned
@@ -542,6 +544,9 @@ export function placeOnUnit(unit, forward, left, up, out, heading = unit.heading
   out.z = (origin.z || 0) + up;
   return out;
 }
+
+const _toTarget = { x: 0, y: 0, z: 0 },
+  _aimed = { x: 0, y: 0, z: 0 };
 
 const unitDirection = (x, y, z) => {
   const length = Math.hypot(x, y, z) || 1;
@@ -818,6 +823,8 @@ class Hardpoint {
     this.local = { x: 0, y: 0, z: 0 };
     this.fireLocal = [];
     this.turretPivot = null;
+    // how the battle last told a page that only draws it that this turret stands (spacemirror.js)
+    this.toldAim = null;
     // the yaw and pitch a player's craft holds this turret at (craftturrets.js)
     this.heldAim = null;
     this.randomBetweenBones = def.bool('Randomize_Between_Fire_Bones', true);
@@ -1118,7 +1125,8 @@ export class Unit {
     this.construction = undefined;
     this.heal = undefined;
     this.heals = undefined;
-    this.padOwner = undefined;
+    // a build pad that arrives as a player's own unit (a pod bought at a station and deployed) is theirs from the start
+    this.padOwner = this.isPad && player?.id >= 0 ? player : undefined;
     this.capAff = undefined;
     this.influences = undefined;
     this.fieldTimer = undefined;
@@ -1737,21 +1745,21 @@ export class Unit {
     return proxy.points;
   }
 
-  // A hardpoint whose attached model turns on its Turret_Bone_Name (and lifts its Barrel_Bone_Name): where the turret
-  // turns and the barrels lift, in the unit's own frame, so its shots leave the barrels where the turret holds them.
-  // Only fire bones that ride the turret bone turn with it, and only those riding the barrel bone lift.
+  // A hardpoint with Is_Turret whose attached model turns on its Turret_Bone_Name (and lifts its Barrel_Bone_Name):
+  // where the turret turns and the barrels lift, in the unit's own frame, so its shots leave the barrels where the
+  // turret holds them. Only fire bones that ride the turret bone turn with it, and only those riding the barrel bone
+  // lift.
   findTurretPivot(hp, attachBone, fireBones) {
     hp.turretPivot = null;
     const def = hp.def,
       turretBone = hp.model.bone(def.str('Turret_Bone_Name'));
-    if (!turretBone || !fireBones.length) return;
-    const ride = bone => fireBones.every(fireBone => {
+    if (hp.turret < 0 || !turretBone) return;
+    const ride = bone => fireBones.length > 0 && fireBones.every(fireBone => {
       for (let node = fireBone; node; node = node.parent) if (node === bone) return true;
       return false;
     });
-    if (!ride(turretBone)) return;
     const barrelBone = hp.model.bone(def.str('Barrel_Bone_Name')),
-      liftBone = barrelBone && barrelBone !== turretBone ? barrelBone : turretBone;
+      liftBone = barrelBone || turretBone;
     const root = hp.model.root;
     root.updateMatrixWorld(true);
     const attachMatrix = this.modelMatrix(attachBone, new THREE.Matrix4()),
@@ -1761,7 +1769,9 @@ export class Unit {
       attach = attachMatrix.elements;
     // (the turret turns on its own up axis; the barrels lift on the attached model's sideways axis, as drawn)
     const turnAxis = unitDirection(-turret[9], turret[8], turret[10]),
-      liftAxis = unitDirection(attach[1], -attach[0], -attach[2]);
+      liftAxis = unitDirection(attach[1], -attach[0], -attach[2]),
+      aim = unitDirection(-turret[1], turret[0], turret[2]);
+    const offset = def.list('Turret_Rotation_Offset').map(value => (parseFloat(value) || 0) * DEG);
     hp.turretPivot = {
       x: -turret[13] * this.scale,
       y: turret[12] * this.scale,
@@ -1769,68 +1779,80 @@ export class Unit {
       axisX: turnAxis.x,
       axisY: turnAxis.y,
       axisZ: turnAxis.z,
-      lifts: ride(liftBone),
+      turns: ride(turretBone),
+      lifts: !!barrelBone && ride(barrelBone),
+      hasBarrel: !!barrelBone,
       liftX: -lift[13] * this.scale,
       liftY: lift[12] * this.scale,
       liftZ: lift[14] * this.scale,
       liftAxisX: liftAxis.x,
       liftAxisY: liftAxis.y,
       liftAxisZ: liftAxis.z,
-      yawLimit: (Math.min(360, def.num('Turret_Rotate_Extent_Degrees', 360)) * DEG) / 2,
-      pitchLimit: (Math.min(180, def.num('Turret_Elevate_Extent_Degrees', 60)) * DEG) / 2,
-      speed: (def.num('Turret_Rotate_Speed', 3) || 3) * LOGIC_FPS * DEG,
-      yaw: 0,
-      pitch: 0,
-      stepped: false
+      aimX: aim.x,
+      aimY: aim.y,
+      aimZ: aim.z,
+      // (the travel goes this far to each side of the rest pose)
+      yawLimit: def.num('Turret_Rotate_Extent_Degrees', 180) * DEG,
+      pitchLimit: def.num('Turret_Elevate_Extent_Degrees', 90) * DEG,
+      speed: def.num('Turret_Rotate_Speed', 1) * LOGIC_FPS * DEG,
+      restYaw: offset[2] || 0,
+      restPitch: -(offset[1] || 0),
+      yaw: offset[2] || 0,
+      pitch: 0
     };
     this.hasTurretHardpoints = true;
+    // (the battle tells it only when it changes, which can be before the model is here)
+    if (hp.toldAim) Object.assign(hp.turretPivot, hp.toldAim);
   }
 
   // Turret hardpoints turn toward their target, and their barrels lift to it, at Turret_Rotate_Speed and within their
-  // rotate and elevate extents; with no target they turn back to rest. The drawn turrets follow this.
+  // rotate and elevate extents; with no target they turn back to rest. The angles are those of the bone the turret is
+  // mounted on, so a turret under the hull or on its side turns and lifts toward the target too. The drawn turrets
+  // follow this.
   turnTurretHardpoints(dt) {
     for (const hp of this.hardpoints) {
       const pivot = hp.turretPivot;
-      if (!pivot) continue;
-      const target = hp.alive && hp.target && !hp.target.dead ? hp.target : null;
-      let wantYaw = 0,
-        wantPitch = 0;
+      if (!pivot || !hp.alive) continue;
+      const target = hp.target && !hp.target.dead ? hp.target : null;
+      let wantYaw = pivot.restYaw,
+        wantPitch = pivot.restPitch;
       if (target) {
-        const c = Math.cos(this.heading),
-          s = Math.sin(this.heading),
-          dx = target.x - this.x,
-          dy = target.y - this.y;
-        let ax = c * dx + s * dy,
-          ay = c * dy - s * dx,
-          dz = target.z - this.z;
-        // A pitched or banked hull (a captained ship in Battlefront mode) turns its turrets in its own frame: undo the
-        // pitch, then the bank, as placeOnUnit applies them the other way round.
-        if (this.pitch) {
-          const cp = Math.cos(this.pitch),
-            sp = Math.sin(this.pitch),
-            f = ax * cp + dz * sp;
-          dz = dz * cp - ax * sp;
-          ax = f;
-        }
-        if (this.roll) {
-          const cr = Math.cos(this.roll),
-            sr = Math.sin(this.roll),
-            l = ay * cr - dz * sr;
-          dz = ay * sr + dz * cr;
-          ay = l;
-        }
-        wantYaw = wrapAngle(Math.atan2(ay, ax) - hp.facing);
-        wantPitch = Math.atan2(dz - hp.local.z, Math.max(1, Math.hypot(ax, ay)));
+        const mount = hp.attach,
+          toTarget = unitIn(this, target.x - this.x, target.y - this.y, (target.z || 0) - (this.z || 0), _toTarget),
+          x = toTarget.x - mount.ox,
+          y = toTarget.y - mount.oy,
+          z = toTarget.z - mount.oz,
+          side = x * mount.xx + y * mount.xy + z * mount.xz,
+          back = x * mount.yx + y * mount.yy + z * mount.yz,
+          up = x * mount.zx + y * mount.zy + z * mount.zz;
+        wantYaw = wrapAngle(Math.atan2(back, side) + Math.PI / 2);
+        wantPitch = Math.atan2(up, Math.hypot(side, back));
+        if (pivot.yawLimit > 0 && pivot.yawLimit < Math.PI) wantYaw = wrapAngle(clamp(wantYaw, -pivot.yawLimit, pivot.yawLimit) + pivot.restYaw);
+        if (pivot.pitchLimit > 0 && pivot.pitchLimit < Math.PI) wantPitch = clamp(wantPitch, -pivot.pitchLimit, pivot.pitchLimit) + pivot.restPitch;
       }
-      if (pivot.yawLimit < Math.PI) wantYaw = Math.max(-pivot.yawLimit, Math.min(pivot.yawLimit, wantYaw));
-      wantPitch = Math.max(-pivot.pitchLimit, Math.min(pivot.pitchLimit, wantPitch));
-      let turn = wantYaw - pivot.yaw;
-      if (pivot.yawLimit >= Math.PI) turn = wrapAngle(turn);
-      const most = pivot.speed * dt;
-      pivot.yaw += Math.max(-most, Math.min(most, turn));
-      pivot.pitch += Math.max(-most, Math.min(most, wantPitch - pivot.pitch));
-      pivot.stepped = true;
+      // (a turret turns two steps for every step its barrels lift, as in the original game)
+      const most = pivot.speed * dt,
+        turn = wrapAngle(wantYaw - pivot.yaw);
+      if (turn) pivot.yaw = wrapAngle(pivot.yaw + clamp(turn, -2 * most, 2 * most));
+      if (pivot.hasBarrel) pivot.pitch += clamp(wantPitch - pivot.pitch, -most, most);
     }
+  }
+
+  // Whether a turret hardpoint has turned far enough to fire: its turret points within Fire_Cone_Width of the target.
+  // Any other hardpoint has nothing to turn.
+  isTurretAimed(hp, target) {
+    const pivot = hp.turretPivot;
+    if (!pivot) return true;
+    const aim = _aimed;
+    aim.x = pivot.aimX;
+    aim.y = pivot.aimY;
+    aim.z = pivot.aimZ;
+    if (pivot.yaw) rotateAbout(aim, 0, 0, 0, pivot.axisX, pivot.axisY, pivot.axisZ, pivot.yaw);
+    const toTarget = unitIn(this, target.x - this.x, target.y - this.y, (target.z || 0) - (this.z || 0), _toTarget),
+      x = toTarget.x - pivot.x,
+      y = toTarget.y - pivot.y,
+      z = toTarget.z - pivot.z;
+    return aim.x * x + aim.y * y + aim.z * z >= Math.cos(hp.coneWidth * DEG) * Math.hypot(x, y, z);
   }
 
   // A fire point of a turret hardpoint where the turret holds it now: lifted with the barrels, then turned with the
@@ -1843,7 +1865,7 @@ export class Unit {
     out.z = local.z;
     if (pivot.lifts && pivot.pitch)
       rotateAbout(out, pivot.liftX, pivot.liftY, pivot.liftZ, pivot.liftAxisX, pivot.liftAxisY, pivot.liftAxisZ, pivot.pitch);
-    if (pivot.yaw) rotateAbout(out, pivot.x, pivot.y, pivot.z, pivot.axisX, pivot.axisY, pivot.axisZ, pivot.yaw);
+    if (pivot.turns && pivot.yaw) rotateAbout(out, pivot.x, pivot.y, pivot.z, pivot.axisX, pivot.axisY, pivot.axisZ, pivot.yaw);
     return out;
   }
 
@@ -1852,8 +1874,19 @@ export class Unit {
       model = this.model;
     if (!model) return;
     const bone = model.bone(def.str('Attachment_Bone')) || model.bone(def.str('Collision_Mesh'));
-    const fireA = model.bone(def.str('Fire_Bone_A')),
-      fireB = model.bone(def.str('Fire_Bone_B'));
+    const attach = getModelData(def.str('Model_To_Attach'));
+    if (attach && bone)
+      hp.model = buildModel(attach, {
+        teamColor:
+          this.player && this.player.id >= 0
+            ? unitTeamColor(this.world.colorize !== false, this.type, this.player.factionName, this.player.color)
+            : null,
+        ...this.world.modelOpts
+      });
+    // The attached model's own fire bones come before bones of the same name in the hull.
+    const firesFromAttached = !!hp.model?.boneByName.has(def.str('Fire_Bone_A').trim().toUpperCase()),
+      fireA = firesFromAttached ? undefined : model.bone(def.str('Fire_Bone_A')),
+      fireB = firesFromAttached ? undefined : model.bone(def.str('Fire_Bone_B'));
     const anchor = bone || fireA;
     if (anchor) hp.local = this.localOf(anchor);
     for (const fb of [fireA, fireB]) if (fb) hp.fireLocal.push(this.localOf(fb));
@@ -1882,7 +1915,6 @@ export class Unit {
     }
     if (anchor) hp.attach = frameOf(this.modelMatrix(anchor, _m1).elements, this.scale, null);
     hp.bone = bone;
-    const attach = getModelData(def.str('Model_To_Attach'));
     const partColl = attach && bone ? collisionOf(attach) : null;
     if (partColl) {
       const at = this.modelMatrix(bone, new THREE.Matrix4()),
@@ -1894,13 +1926,6 @@ export class Unit {
       (this.hpColl ||= []).push({ hp, coll: partColl, inv: at.invert().elements, r });
     }
     if (attach && bone) {
-      hp.model = buildModel(attach, {
-        teamColor:
-          this.player && this.player.id >= 0
-            ? unitTeamColor(this.world.colorize !== false, this.type, this.player.factionName, this.player.color)
-            : null,
-        ...this.world.modelOpts
-      });
       const own = fireA ? [] : [def.str('Fire_Bone_A'), def.str('Fire_Bone_B')].map(n => n && hp.model.bone(n)).filter(Boolean);
       if (own.length) {
         const at = this.modelMatrix(bone, _m2),
@@ -3511,6 +3536,11 @@ export class World {
     }
   }
 
+  // An effect type a script places, or hangs on a unit (host), by a bone of it if one is named.
+  scriptEffect(type, player, at, host = null, bone = '') {
+    return addEffect(this, type, player, at, nextId++, host, bone);
+  }
+
   // A finished upgrade is a game object owned by the buyer. Mods hang a Lua_Script on it
   // (Get_Type, Get_Owner, Despawn) to spawn units or grant effects, so it has to exist for scripts.
   upgradeObject(p, type, at = null) {
@@ -4007,6 +4037,7 @@ export class World {
       spin ? boom : '',
       size
     );
+    if (this.scripts) addScriptedWreck(this, u, ct, nextId++, spin);
     if (u.player && u.player.id >= 0 && !u.underConstruction) {
       u.player.stats.lost++;
       if (u.player.human && !u.isFighter && this.time - (this.lastLossVoice ?? -99) > 8) {
@@ -4036,7 +4067,8 @@ export class World {
     if (u.padOf) {
       const pad = u.padOf;
       pad.padChild = null;
-      pad.padOwner = null;
+      // a pad that cannot be captured stays with its player, or nobody could ever build on it again
+      pad.padOwner = !pad.capture && pad.player.id >= 0 ? pad.player : null;
       if (pad.capture) pad.capture.progress = 0;
       // Destroy_When_Child_Dies (the mining asteroid under an extractor): the pad goes with its building and
       // comes back after its Tactical_Respawn_Time_In_Secs, not at once.
@@ -4209,6 +4241,7 @@ export class World {
     }
     if (this.wrecks?.length) stepWrecks(this);
     this.ground?.follow?.(this.time);
+    if (this.scriptObjects?.length) stepScriptObjects(this);
     this.ground?.site?.step(dt);
     this.updateProjectiles(dt);
     times.shots += performance.now() - at;
@@ -6413,6 +6446,7 @@ export class World {
   fireHardpoint(unit, hardpoint, cone = false) {
     const { x, y, z } = this.firePoint(unit, hardpoint, _firePoint);
     const target = hardpoint.target;
+    if (cone && !unit.isTurretAimed(hardpoint, target) && !this.overDeck?.(unit)) return false;
     if (this.ground && !unit.isFighter && isBehindGround(this.ground, target, rangedTargetHeight(target) || 0, x, y, z)) return false;
     const targetPart = hardpoint.targetHp || (cone && target.hpDriven ? this.hardpointInArc(target, unit, hardpoint) : null);
     const options = { range: this.flightRange(unit, hardpoint, target), damage: hardpoint.projDamage };

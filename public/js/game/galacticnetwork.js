@@ -1,4 +1,5 @@
 import { db } from '../gamedata.js';
+import { offLaneReach } from './fleetreach.js';
 import { planetRevealed } from './planetstats.js';
 import { STATUS } from './airoute.js';
 const INF = 0xffffffff,
@@ -6,7 +7,7 @@ const INF = 0xffffffff,
   edgeCache = new WeakMap();
 function edges(g) {
   const n = g.planets.length,
-    radius = db.constants.num('MaximumFleetMovementDistance', 100);
+    radius = offLaneReach();
   let e = edgeCache.get(g);
   if (
     e &&

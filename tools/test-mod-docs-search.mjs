@@ -15,6 +15,7 @@ const places = [
   ...rows(docs.PLAYER_FUNCTIONS, "The original's functions › A player", 'player.'),
   ...rows(docs.FONT_FACES, 'Use your own fonts'),
   ...rows(docs.BAR_TAGS, 'A command bar per faction'),
+  ...rows(docs.PILOT_TAGS, 'Pilots for Battlefront'),
   ...docs.RULE_GROUPS.flatMap(group => rows(Object.entries(group.rules), 'Rules of direct control › ' + group.title))
 ];
 const index = createIndex(places);

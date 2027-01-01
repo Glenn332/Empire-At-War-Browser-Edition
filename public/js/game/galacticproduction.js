@@ -1,6 +1,6 @@
 import { db } from '../gamedata.js';
 import { baseOf, isRetired, madeVersion } from './madetypes.js';
-import { galacticPopulationLifted, UNLIMITED_POPULATION } from './cheats.js';
+import { galacticPopulationLifted, galacticBuildsInstantly, UNLIMITED_POPULATION } from './cheats.js';
 import { techFactor } from './planetabilities.js';
 import { forceKind, placeStartingForce, isHumanFaction } from './galaxy.js';
 import { planetAllowsCompany } from './invasion.js';
@@ -304,18 +304,21 @@ function discount(type, context, price) {
   if (!context.length) return 1;
   const categories = type.categories(),
     groups = new Map(),
-    name = ruleName(type);
+    name = ruleName(type),
+    // a type without any category is not one of All either
+    ofCategory = category => (category === 'ALL' ? categories.size > 0 : categories.has(category));
   let cap = 0.999999;
   for (const a of context) {
     if (a.price !== price) continue;
     const explicit = a.types.includes(name);
     const category =
-      a.categories.some(c => c === 'ALL' || categories.has(c)) &&
+      a.categories.some(ofCategory) &&
       !a.excludedTypes.includes(name) &&
-      !a.excludedCategories.some(c => c === 'ALL' || categories.has(c));
+      !a.excludedCategories.some(ofCategory);
     if (!explicit && !category) continue;
     if (a.wide) cap = Math.min(cap, 0.99);
-    groups.set(a.category, Math.max(groups.get(a.category) || 0, a.amount));
+    // the best of a stacking category counts, and that is a penalty when the category holds nothing else
+    groups.set(a.category, Math.max(groups.get(a.category) ?? -Infinity, a.amount));
   }
   return (
     1 -
@@ -719,7 +722,7 @@ enemyInOrbit(g, p, q.owner)
     for (const list of Object.values(p.production)) {
       const q = list[0];
       if (!q) continue;
-      const next = g.cheatFlags && g.cheatFlags.instantBuild.has(q.owner) ? 0 : Math.max(0, q.left - seconds);
+      const next = galacticBuildsInstantly(g, q.owner) ? 0 : Math.max(0, q.left - seconds);
       if (q.payg) {
         const amount = q.total > 0 ? ((q.left - next) / q.total) * q.cost : q.cost - (q.paid || 0);
         if (amount > (playerOf(g, q.owner)?.credits ?? 0)) continue;

@@ -2,6 +2,7 @@ import { spaceTickets, ticketPosition } from './battlefronttickets.js';
 import { iconUrl } from '../icons.js';
 import { unitTypeOf } from './hangar.js';
 import { ownLine, ownText } from '../ownlabels.js';
+import { BUTTON, padKey } from '../padlayouts.js';
 
 const FONT = 'Bahnschrift, "DIN Alternate", Rajdhani, "Segoe UI", system-ui, sans-serif';
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -238,7 +239,7 @@ export function refreshDeploy(ss, all) {
   if (e.isHangar) {
     const types = [...new Set(e.H.slots.filter(x => x.type).map(x => x.type))],
       icon = e.type && iconUrl(e.type.str('Icon_Name'));
-    ss.infoEl.innerHTML = `${icon ? `<img src="${icon}">` : '<div class="ss-noimg"></div>'}<div style="flex:1;min-width:0"><div class="ss-iname">${ownText('Hangar')}</div><div class="ss-irole">${ownText('Pilot · {ready} of {count} pads ready', { ready: e.ready, count: e.H.slots.length })}</div><div class="ss-tip">${ownText('You start on foot at the crew door. Walk to any parked fighter or bomber and press {key} to take off.', { key: ss.pad.active ? 'A' : 'E' })}<br>${ownText('Parked here:')} ${esc(types.map(t => t.name.replace(/_/g, ' ')).join(', ') || '-')}</div></div>`;
+    ss.infoEl.innerHTML = `${icon ? `<img src="${icon}">` : '<div class="ss-noimg"></div>'}<div style="flex:1;min-width:0"><div class="ss-iname">${ownText('Hangar')}</div><div class="ss-irole">${ownText('Pilot · {ready} of {count} pads ready', { ready: e.ready, count: e.H.slots.length })}</div><div class="ss-tip">${ownText('You start on foot at the crew door. Walk to any parked fighter or bomber and press {key} to take off.', { key: ss.pad.active ? padKey('foot', BUTTON.A) : 'E' })}<br>${ownText('Parked here:')} ${esc(types.map(t => t.name.replace(/_/g, ' ')).join(', ') || '-')}</div></div>`;
     return;
   }
   if (e.isSeat) {

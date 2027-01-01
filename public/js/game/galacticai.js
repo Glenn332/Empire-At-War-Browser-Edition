@@ -1,4 +1,5 @@
 import { db } from '../gamedata.js';
+import { offLaneReach } from './fleetreach.js';
 import { baseOf } from './madetypes.js';
 import { fetchText } from '../vfs.js';
 import { parseXML } from '../xml.js';
@@ -200,7 +201,7 @@ function targetDependent(brain, name) {
   return result;
 }
 export function galacticNeighbours(galaxy) {
-  const radius = db.constants.num('MaximumFleetMovementDistance', 100),
+  const radius = offLaneReach(),
     routes = new Set();
   for (const r of galaxy.routes) routes.add(Math.min(r.a, r.b) + ':' + Math.max(r.a, r.b));
   const out = galaxy.planets.map(() => []);
@@ -693,7 +694,7 @@ export class GalacticMind extends Reason {
         space = nearby[2] === 'SPACE',
         owner = c.player.faction,
         den = view.aggregate(owner, true, space) + view.aggregate(owner, false, space),
-        radius = db.constants.num('MaximumFleetMovementDistance', 100),
+        radius = offLaneReach(),
         a = +(params.find(([n]) => key(n) === 'PARAMETER_ATTENUATOR')?.[1] ?? 1);
       let sum = 0;
       for (const { planet: other } of this.ai.neighbours[p?.index] || [])
@@ -812,7 +813,7 @@ export class GalacticMind extends Reason {
     if (flag) return +host?.flags.get(flag[1]) || 0;
     if (name === 'VARIABLE_TARGET.ISCONNECTEDTO') {
       if (!p) return 0;
-      const radius = db.constants.num('MaximumFleetMovementDistance', 100);
+      const radius = offLaneReach();
       let best = 0;
       for (const { planet: other, route, distance } of this.ai.neighbours[p.index]) {
         if (!types.includes(key(other.name)) && !factions.includes(key(other.owner))) continue;
@@ -1248,7 +1249,7 @@ export class GalacticAI {
       old = cache.get(id);
     if (old && old.sig === sig) return old.value;
     const n = g.planets.length,
-      reach = db.constants.num('MaximumFleetMovementDistance', 100),
+      reach = offLaneReach(),
       factor = db.constants.num('TradeRouteMovementFactor', 1) || 1;
     const own = g.planets.map(p => !p.background && !!p.owner && relation(me, p.owner) === 0),
       routes = new Set();

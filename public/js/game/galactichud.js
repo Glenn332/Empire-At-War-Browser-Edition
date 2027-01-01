@@ -7,6 +7,7 @@ import { displayIncome, intelligence } from './galacticfog.js';
 import { playerIncome, fiscalCycleSeconds, cyclePipLevel, cycleNumber, incomeBreakdown, planetBreakdown } from './galacticeconomy.js';
 import { orders } from './galacticnet.js';
 import { surfaceReachable } from './galacticpolitics.js';
+import { greyedOut } from './cheats.js';
 import {
   availableUnits,
   productionBlock,
@@ -610,8 +611,7 @@ export class GalacticBar extends CommandBar {
     const context = p ? productionContext(g, p, game.me) : [];
     const queueRoom = (p?.production?.[this.tab]?.length || 0) < db.constants.num('Max_Build_Queue', 5);
     this.optionCount = options.length;
-    const layout = this.layoutSlots(options),
-      disabled = n => !!player?.disabledTypes?.some(d => String(d).toUpperCase() === String(n).toUpperCase());
+    const layout = this.layoutSlots(options);
     const pad = this.tab === 'space' ? 1 : 0;
     this.slots.forEach((b, i) => {
       const t = (b._type = layout[i]);
@@ -635,7 +635,7 @@ export class GalacticBar extends CommandBar {
         'icon',
         t.str('Icon_Name') || db.type(t.list('Company_Units')[0] || t.list('Squadron_Units')[0])?.str('Icon_Name')
       );
-      b._barDisabled = !!why || disabled(t.name);
+      b._barDisabled = !!why || greyedOut(g, player, t.name);
       b.classList.toggle('dis', b._barDisabled || !!game.scriptUI?.scriptDisabled(b.dataset.control));
       const bright = queueRoom && t.num('Population_Value', 0) <= Math.max(0, popCap - popUsed),
         v = bright ? 255 : 128,

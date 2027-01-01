@@ -3,7 +3,8 @@ import { useMadeTypes } from './madetypes.js';
 import { foughtBattle } from './battlereport.js';
 import { provideBonus } from './bonusmissions.js';
 import { expansion } from '../edition.js';
-import { topUpGalacticCredits, battlePopulationFree } from './cheats.js';
+import { topUpGalacticCredits, galaxyCheatRecord, cheatsAllowed, takeBattleCheats } from './cheats.js';
+import { followRevealCheat } from './reveal.js';
 import { refreshModEffects } from '../d3d9/material.js';
 import { ridesFlagship } from './campaignbattle.js';
 import { readLinkedTactical, tacticalMapLoad, takeStoryMap } from './linktactical.js';
@@ -428,6 +429,8 @@ export class GalacticGame {
     const g = (this.galaxy = startingGalaxy(data, camp));
     if (this.setup.restore) applyGalaxy(g, this.setup.restore);
     else if (this.setup.campaignSettings) applyCampaignSettings(g, this.setup.campaignSettings, camp.str('Starting_Active_Player'));
+    // a multiplayer game started without cheats drops the ones its save had on
+    if (!cheatsAllowed(this.setup, !!this.setup.net)) g.cheatFlags = null;
     if (!this.setup.restore && this.setup.storyBonus) g.storyBonus = this.setup.storyBonus;
     // a bonus mission's own plots and scripts, in place before the story loads
     await provideBonus(g.storyBonus);
@@ -448,6 +451,7 @@ export class GalacticGame {
     };
     this.victory = new GalacticVictory(this);
     this.me = this.setup.net ? this.localFaction : db.faction(g.active)?.name || g.players[0]?.faction;
+    followRevealCheat(this);
     stepVisibility(g, this.me);
     this.filters = g.displayFilters || 0;
 
@@ -817,6 +821,7 @@ export class GalacticGame {
       players,
       humanTypes,
       singlePlayerCampaign: true,
+      options: { ...rest.options, ...request.options },
       difficulty: request.difficulty || rest.difficulty,
       ...(request.startingTechLevel !== undefined ? { startingTechLevel: request.startingTechLevel } : {}),
       seed: (Math.imul((rest.seed >>> 0) ^ 0x27d4eb2d, 33) + 0x165667b1) >>> 0
@@ -991,10 +996,33 @@ export class GalacticGame {
       if (files[i]) (this.modelProxyEffects ||= []).push(new ModelProxyEffect(manager, files[i], inst, proxy));
     });
   }
-  async attachParticle(p, name, bone) {
+  // Gives the effect as an object at once, { ended, end() }; one without Particle_Lifetime_Frames stays until it is ended.
+  attachParticle(p, name, bone) {
     const type = db.type(String(name || '')),
       file = type?.str('Galactic_Model_Name');
-    if (!file || this.over || !(await loadParticles(file))) return;
+    if (!file || this.over) return null;
+    const shown = (this.attachedEffects ||= new Map()),
+      id = (this.lastAttachedEffect = (this.lastAttachedEffect || 0) + 1);
+    const effect = {
+      id,
+      type,
+      planet: p.index,
+      bone,
+      ended: false,
+      handle: null,
+      end() {
+        this.ended = true;
+        this.handle?.stop();
+        shown.delete(id);
+      }
+    };
+    shown.set(id, effect);
+    this.playAttached(effect, file, p, bone).catch(error => console.warn('Attached effect', name, error));
+    return effect;
+  }
+  async playAttached(effect, file, p, bone) {
+    const { type } = effect;
+    if (!(await loadParticles(file)) || this.over || effect.ended) return;
     const scene = type.bool('In_Background')
       ? this.backgroundScene
       : type.bool('In_Midground')
@@ -1008,11 +1036,11 @@ export class GalacticGame {
       manager = new ParticleManager(scene);
       managers.set(scene, manager);
     }
-    const end = (this.galaxy.time || 0) + type.num('Particle_Lifetime_Frames', 0) / LOGIC_FPS,
+    const frames = type.num('Particle_Lifetime_Frames', 0),
+      end = frames > 0 ? (this.galaxy.time || 0) + frames / LOGIC_FPS : Infinity,
       at = new THREE.Vector3();
-    let handle = null;
-    handle = manager.spawn(file, frame => {
-      if ((this.galaxy.time || 0) >= end && handle?.emitting) handle.stop();
+    effect.handle = manager.spawn(file, frame => {
+      if (!effect.ended && (this.galaxy.time || 0) >= end) effect.end();
       const root = this.planetViews[p.index]?.inst?.root,
         b = bone && this.planetViews[p.index]?.inst?.boneByName.get(String(bone).toUpperCase());
       if (b) b.getWorldPosition(at);
@@ -3434,6 +3462,12 @@ export class GalacticGame {
     return out;
   }
 
+  // before its credits: the cheat that lifts the credit cap may have been turned on there
+  takeBattleCheats(result) {
+    takeBattleCheats(this.galaxy, result.cheats);
+    followRevealCheat(this);
+  }
+
   applyTacticalCredits(r) {
     for (const [id, t] of Object.entries(r.credits || {})) {
       const player = this.galaxy.players.find(p => String(p.faction).toUpperCase() === id);
@@ -3617,7 +3651,7 @@ export class GalacticGame {
       mapFile: storyMap || pl.type.str('Space_Tactical_Map').trim(),
       credits: 0,
       popCap: g.spacePopCap || 0,
-      popFree: battlePopulationFree(g),
+      activeCheats: galaxyCheatRecord(g),
       fog,
       teamFactions: [b.attacker, b.defender],
       players: this.battlePlayers(b, myTeam),
@@ -3700,6 +3734,7 @@ export class GalacticGame {
         const list = (host.upgrades ||= []);
         if (!list.some(x => (x.type ?? x) === u.type && x.owner === u.owner)) list.push({ type: u.type, owner: u.owner });
       }
+    this.takeBattleCheats(r);
     if (r.credits) this.applyTacticalCredits(r);
     if (r.mode !== 'land') this.victory.superweaponBattle(r);
     this.victory.tacticalDeaths(r);
@@ -4028,7 +4063,7 @@ export class GalacticGame {
       mapFile: storyMap || pl.type.str('Land_Tactical_Map').trim(),
       credits: 0,
       popCap: g.landPopCap || 0,
-      popFree: battlePopulationFree(g),
+      activeCheats: galaxyCheatRecord(g),
       fog,
       teamFactions: [b.attacker, b.defender],
       players: this.battlePlayers(b, myTeam),
@@ -4797,16 +4832,16 @@ export class GalacticGame {
   }
 
   playScriptMovie(name, skippable = false) {
-    // Local playback time must never decide when a multiplayer script resumes.
-    if (this.net) return null;
     this.storyMovie ||= new TacticalMovies(this, { missing: new Map() });
     this.storyMovie.canvas.style.zIndex = '70';
-    return this.storyMovie.play(name, { skippable });
+    // one START_MOVIE over another: the story waits for the one that is now on screen
+    this.storyMovie.onFinish = null;
+    return this.storyMovie.play(name, { skippable, holdsGame: !this.net });
   }
   playStoryMovie(name, done) {
-    if (!this.playScriptMovie(name, true)) return false;
+    this.playScriptMovie(name, true);
     this.storyMovie.onFinish = () => {
-      done();
+      done?.();
       if (!this.over) startStrategicMusic(this);
     };
     return true;
@@ -5032,6 +5067,7 @@ export class GalacticGame {
       const pv = this.planetViews[i];
       if (!pv?.inst) continue;
       let state = !intelligence(this.galaxy, this.galaxy.planets[i])?.discovered ? 2 : this.view.zoom > 0 || this.view.dir > 0 ? 1 : 0;
+      pv.inst.root.visible = !this.galaxy.planets[i].modelHidden;
       if (state && !pv.inst.alts?.[state]?.length) state = 0;
       if (pv.alt !== state) {
         pv.alt = state;

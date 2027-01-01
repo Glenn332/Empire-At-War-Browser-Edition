@@ -58,13 +58,13 @@ const fragmentWith = (layer, finish = null) => `
   uniform vec4 glowAt[8], glowTint[8], occAt[16];
   uniform vec3 sunDir, sunColor, fillDir, fillColor, fillDir2, fillColor2, ambient, fogTint; uniform vec2 fogRange;
   ${DEPTHS_GLSL}
-  uniform highp sampler2DShadow shadowMap; uniform mat4 shadowMatrix; uniform float shadowOn, shadowTexel; uniform vec3 shadowTint;${finish ? `\n  ${finish.declared}` : ''}
+  uniform highp sampler2DShadow shadowMap; uniform mat4 shadowMatrix; uniform float shadowOn, shadowTexel, shadowBias; uniform vec3 shadowTint;${finish ? `\n  ${finish.declared}` : ''}
   // (what is in shadow is multiplied by the map's shadow colour, as in the original game)
   float sunlit(vec3 wp) {
     if (shadowOn < 0.5) return 1.0;
     vec3 p = (shadowMatrix * vec4(wp + vec3(0.0, 0.0, 1.5), 1.0)).xyz;
     if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) return 1.0;
-    float d = p.z - 0.0015, o = shadowTexel * 1.3, s = texture(shadowMap, vec3(p.xy, d));
+    float d = p.z - shadowBias, o = shadowTexel * 1.3, s = texture(shadowMap, vec3(p.xy, d));
     s += texture(shadowMap, vec3(p.xy + vec2(-o, -o), d)) + texture(shadowMap, vec3(p.xy + vec2(o, -o), d)) + texture(shadowMap, vec3(p.xy + vec2(-o, o), d)) + texture(shadowMap, vec3(p.xy + vec2(o, o), d));
     vec2 e = min(p.xy, 1.0 - p.xy);
     return mix(1.0, s / 5.0, smoothstep(0.0, 0.05, min(e.x, e.y)));
@@ -745,7 +745,8 @@ export async function groundMaterial(t, used, fog, side, detail = null, finish =
       shadowMatrix: lighting.shadowMatrix,
       shadowOn: lighting.shadowOn,
       shadowTint: lighting.shadowTint,
-      shadowTexel: lighting.shadowTexel
+      shadowTexel: lighting.shadowTexel,
+      shadowBias: lighting.shadowBias
     }
   });
 }

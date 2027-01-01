@@ -789,12 +789,10 @@ export class SpaceMirror {
       if (u.isFighter && this.netOwn?.has(u)) continue;
       hp.target = H[o + 3] >= 0 ? this.byW.get(H[o + 3]) || null : null;
       takeHeldAim(u, hp, H[o + 2], H[o + 5], H[o + 6]);
-      const pivot = hp.turretPivot;
-      if (pivot) {
-        pivot.yaw = H[o + 5];
-        pivot.pitch = H[o + 6];
-        pivot.stepped = true;
-      }
+      const told = (hp.toldAim ||= { yaw: 0, pitch: 0 });
+      told.yaw = H[o + 5];
+      told.pitch = H[o + 6];
+      if (hp.turretPivot) Object.assign(hp.turretPivot, told);
     }
     if (m.beams || w.beams.length)
       w.beams = (m.beams || []).flatMap(entry => {
@@ -933,6 +931,9 @@ export class SpaceMirror {
           b: f.b,
           missile: f.missile,
           shownFrom: f.shownFrom || null,
+          sx: f.gun?.[0],
+          sy: f.gun?.[1],
+          sz: f.gun?.[2],
           fuse: f.fuse,
           from: f.from || 0,
           age: 0,
@@ -941,7 +942,10 @@ export class SpaceMirror {
           fxSeen: 0,
           style: null,
           track: null,
-          look: null
+          look: null,
+          leaving: null,
+          framesWaited: 0,
+          seenLate: false
         });
     }
     const S = m.shots,

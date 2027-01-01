@@ -1,10 +1,11 @@
 import { battleEra } from './battleera.js';
 import { tacticalIntro } from './tacticalintro.js';
-import { cheatsAllowed, applyBattlePopulation } from './cheats.js';
+import { cheatsAllowed, startBattleCheats, battleCheatRecord, battleCheatResult, restoreGodUnits, landOwners } from './cheats.js';
+import { followRevealCheat } from './reveal.js';
 import { TacticalMarker } from './tacticalobjects.js';
 import { colorizes } from './teamcolor.js';
 import { setTacticalRules } from './tacticalrules.js';
-import { linkedParent, reportLinkedVictory, authoredMapOwner, ensureMissionPlayers, missionMapActor, alliedTeam } from './linktactical.js';
+import { linkedParent, reportLinkedVictory, authoredMapOwner, keepDefendersVersion, ensureMissionPlayers, missionMapActor, alliedTeam } from './linktactical.js';
 import { mpBattleParent } from './galacticmpbattle.js';
 
 import * as THREE from 'three';
@@ -15,7 +16,7 @@ import { BattleEditor, editsBattle } from './battleeditor.js';
 import { applyMapAI, loadMap, startEnvironment } from '../ted.js';
 import { loadModel, lighting, throughCloud, setPlanetEnvironment, setWind, depthMaterial, programSources, planetClock } from '../model.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
-import { loadALO } from '../alo.js';
+import { hasShadowVolume, loadALO } from '../alo.js';
 import { iconUrl, iconCanvasRect, iconAtlas, atlasIcon } from '../icons.js';
 import { renderSkyAtlas, clearSkyAtlas } from '../skyreflect.js';
 import { refreshModEffects } from '../d3d9/material.js';
@@ -92,7 +93,7 @@ import { TacticalStoryHost } from './tacticalstory.js';
 import { stepTacticalSpeech, releaseTacticalSpeech } from './tacticalspeech.js';
 import { fetchText } from '../vfs.js';
 import { gfx, pixelRatio, shadowSize, shadowReach, gammaOn, frameCap, menuFrameCap, FrameGate } from '../gfx.js';
-import { fitShadowToView } from './shadowfit.js';
+import { fitShadowToView, shadowBiasFor } from './shadowfit.js';
 import { tickGarrisons, adoptGarrisons, applyMapGarrison } from './landgarrison.js';
 import { PostFX } from './post.js';
 import { photoMode } from './photoslot.js';
@@ -186,7 +187,8 @@ import { openDialog } from './dialogs.js';
 
 import { showLoadScreen, endLoadScreen, showLoadWait } from './loadscreen.js';
 import { showSplash, hideSplash } from '../splash.js';
-import { pressed, held, groupKey, bothButtonsRotate, keysOf, keyName, edgePan, mouseBind, scrollScale, fastScrollFactor } from './keybinds.js';
+import { RightButtonScroll } from './rightscroll.js';
+import { pressed, held, groupKey, bothButtonsRotate, rightButtonScroll, keysOf, keyName, edgePan, mouseBind, scrollScale, fastScrollFactor } from './keybinds.js';
 import { drawGroupBadge } from './controlgroups.js';
 import { beaconType } from './beacons.js';
 import { SpectatorView } from './spectator.js';
@@ -236,7 +238,11 @@ const iconOf = t => {
 
 // A unit of the Neutral player (a story map's bystanders, such as Thyferra's Field Commander) is no enemy: its HUD
 // marks take the Neutral faction's own colour, as the original draws a neutral owner, not the enemy red.
+// A building that is not one of the structures, such as a mission's palace: it has no way to move.
+const isStanding = type => (type._isStanding ??= ![...beh(type)].some(name => /LOCOMOTOR/.test(name)));
 const neutralOwned = (world, unit) => unit.side === world.wild && !unit.squad?.native;
+const BOMBARDMENT_BARRED = new THREE.Color(0xff0000),
+  BOMBARDMENT_ALLOWED = new THREE.Color(0x00ff00);
 let neutralColor = null;
 const neutralFactionColor = () =>
   (neutralColor ??= (() => {
@@ -1002,6 +1008,7 @@ export class LandGame {
     else document.body.classList.add('attract', 'hud-hidden');
     P('Loading map', 0);
     const map = (this.map = await loadMap(setup.mapFile));
+    keepDefendersVersion(setup, map);
     ensureMissionPlayers(setup, map);
     startEnvironment(map, setup);
     if (!setup.attract && (await showLoadScreen({ setup, map, land: true }))) hideSplash();
@@ -1082,7 +1089,8 @@ export class LandGame {
     world.fowOn = setup.fog !== false;
     world.cheats = cheatsAllowed(setup, !!setup.net);
     if (setup.orbitalRTS) this.orbitalRTS = new OrbitalRTS(this);
-    applyBattlePopulation(world, setup.popFree, faction => this.factions.flatMap((f, side) => (String(f).toUpperCase() === faction ? [side] : [])));
+    startBattleCheats(world, setup, setup.restore?.battle, landOwners(this.factions));
+    followRevealCheat(this);
     useMadeTypes(setup.campaign?.galaxy?.madeTypes);
     await addModScripts(setup, 'land');
     world.hullFollowsMainGun = !!setup.battleRules?.hullFollowsMainGun;
@@ -1755,7 +1763,7 @@ export class LandGame {
         placeRotation(grp, o.rot);
         grp.scale.setScalar(o.type.num('Scale_Factor', 1) * (o.scale || 1));
         this.scene.add(grp);
-        grp.userData.casts = true;
+        this.castPropShadow(grp, inst);
         {
           const ghost = inst.meshByName.get('STEALTH');
           if (ghost) ghost.visible = false;
@@ -1785,6 +1793,12 @@ export class LandGame {
       }
     }
     return entry;
+  }
+
+  // Grass, bushes and the like have no shadow volume: they cast no shadow, drawn by themselves or in a batch.
+  castPropShadow(group, { model }) {
+    group.userData.casts = hasShadowVolume(model);
+    if (!group.userData.casts) group.traverse(({ geometry }) => geometry && (geometry.userData.castsNothing = true));
   }
 
   // The script object of a map prop. A prop with a hint gets one as the map is placed; any other gets one when a
@@ -1926,6 +1940,7 @@ export class LandGame {
           r && r.present ? { type: r.type ? r.type.name : '', interval: r1(r.interval), readyAt: r1(r.running ? w.time + r.interval : r.readyAt), countdownStart: r1(r.running ? w.time : r.countdownStart) } : null
         ),
         credits: w.credits.map(Math.round),
+        cheats: battleCheatRecord(w, landOwners(this.factions), squad => (live.includes(squad) ? live.indexOf(squad) : null)),
         ready: w.ready.map(l => l.map(t => t.name)),
         // capture points a script made during the battle (the EaW-X field base pads) are not on the map, so a load makes
         // them again before the points and sites, which are kept by their place in the list, are restored
@@ -2403,6 +2418,7 @@ export class LandGame {
         garrison.entries[index].out = groups.map(group => group.map(squadIndex => squads[squadIndex]).filter(Boolean)).filter(group => group.length);
       });
     }
+    restoreGodUnits(w, b, index => squads[index]);
     this.say(ownText('Loaded: {name}', { name: this.setup.restore.name }));
     const groups = (b.groups || [])
       .map(([n, list]) => [n, list.map(i => squads[i]).filter(q => q && !q.dead)])
@@ -2813,7 +2829,7 @@ export class LandGame {
       marks = (this.moveMarks ||= []);
     let A = null;
     const squads =
-      dn && dn[2] === 2 && !ui.placing && !ui.armed && globalThis.lineMove !== false ? ui.movers().filter(q => q.members.length) : [];
+      dn && dn[2] === 2 && !ui.placing && !ui.armed && !rightButtonScroll() && globalThis.lineMove !== false ? ui.movers().filter(q => q.members.length) : [];
     const on = squads.length > 1 && Math.hypot(m.x - dn[0], m.y - dn[1]) > 5;
     if (on) {
       const a = this.groundAt(dn[0], dn[1]),
@@ -3313,6 +3329,13 @@ export class LandGame {
         this.tiltDrag = this.ctrlTurn;
         this.down = null;
       }
+      if (!(e.buttons & 2)) this.rightScroll.stop();
+      const scrolled = this.rightScroll.move(e.clientX, e.clientY);
+      if (scrolled) {
+        this.down = null;
+        this.following = null;
+        this.touchView(-scrolled.x, -scrolled.y, 0);
+      }
       const tilting = this.turnDrag === 'tilt' && e.buttons & this.tiltDrag[2];
       // a plain middle drag moves the camera the way the mouse goes
       if (this.midPan && e.buttons & 4 && !tilting && (e.movementX || e.movementY)) {
@@ -3329,6 +3352,7 @@ export class LandGame {
     };
     const rightTwice = new DoubleClick();
     const midTwice = new DoubleClick();
+    const rightScroll = (this.rightScroll = new RightButtonScroll());
     // A right click on the minimap (or a click there with a move order armed) sends the selection to that spot of the map,
     // the way a right click on the ground does.
     this.mapOrder = (x, y, mode = '', twice = false) => {
@@ -3344,7 +3368,7 @@ export class LandGame {
       return true;
     };
     const issue = (foe, g, mode = '', twice = false) => {
-      const attack = foe && !w.ally(foe.side, this.me) && !foe.dead;
+      const attack = this.canAttack(foe);
       // A double right-click on the ground sends every squad at its own top speed, not the group's shared pace.
       twice = twice && !attack && !mode && !!g;
       let spoke = false;
@@ -3453,10 +3477,13 @@ export class LandGame {
       }
       if (bothButtonsRotate() && (e.buttons & 3) === 3 && !ui.placing) {
         this.turnDrag = true;
+        rightScroll.stop();
         this.down = null;
         return;
       }
       this.down = [e.clientX, e.clientY, e.button];
+      if (e.button === 2 && rightButtonScroll() && !orbit && !ui.placing && !ui.armed && !ui.aiming && !this.scrollLocked)
+        rightScroll.press(e.clientX, e.clientY, innerWidth, innerHeight);
     });
     addEventListener('mouseup', e => {
       if (this.setupDrag) {
@@ -3464,6 +3491,7 @@ export class LandGame {
         return;
       }
       if (e.button === 1) this.midPan = false;
+      if (e.button === 2) rightScroll.stop();
       if (this.controlsLocked) {
         this.down = null;
         return;
@@ -3657,7 +3685,7 @@ export class LandGame {
     if (!squad || squad.dead) return false;
     for (const h of this.iconHits || []) if (h.u?.squad === squad && Math.abs(sx - h.x) <= h.r && Math.abs(sy - h.y) <= h.r) return true;
     for (const u of squad.members || [])
-      if (!u.dead && u.seen !== false && !u.inside && !u.structure && this.standHit(u, sx, sy) < 1) return true;
+      if (!u.dead && u.seen !== false && !u.inside && !u.scriptHidden && !u.structure && this.standHit(u, sx, sy) < 1) return true;
     return false;
   }
 
@@ -3668,9 +3696,12 @@ export class LandGame {
       H = innerHeight;
     let best = null,
       bd = 1;
-    const boxedBuilding = u => u.structure && u.inst && u.inst.box && !u.inst.box.isEmpty() && u.holder;
+    // what a script has hidden is not under the mouse either: the senator of Bothawui's mission, out of sight until his
+    // palace falls
+    const isShown = u => u.seen !== false && !u.inside && !u.dead && !u.scriptHidden;
+    const boxedBuilding = u => (u.structure || isStanding(u.type)) && u.inst && u.inst.box && !u.inst.box.isEmpty() && u.holder;
     for (const u of this.world.units) {
-      if (u.seen === false || u.inside || u.dead || (u.untargetable && u.squad.selectable === false)) continue;
+      if (!isShown(u) || (u.untargetable && u.squad.selectable === false)) continue;
       if (boxedBuilding(u)) continue;
       const score = this.standHit(u, sx, sy);
       if (score < bd) {
@@ -3682,7 +3713,7 @@ export class LandGame {
       area = Infinity;
     for (const u of this.world.units) {
       if (u.untargetable && u.squad.selectable === false) continue;
-      if (u.seen === false || u.inside || u.dead || u.structure || !u.inView || !u.inst || !u.inst.box || u.inst.box.isEmpty()) continue;
+      if (!isShown(u) || u.structure || boxedBuilding(u) || !u.inView || !u.inst || !u.inst.box || u.inst.box.isEmpty()) continue;
       const b = u.inst.box,
         m = u.holder.matrixWorld;
       let x0 = Infinity,
@@ -3725,11 +3756,14 @@ export class LandGame {
     let near = null,
       nd = Infinity;
     for (const u of this.world.units) {
-      if (u.seen === false || u.inside || u.dead || !boxedBuilding(u)) continue;
-      inv.copy(u.holder.matrixWorld).invert();
-      const r = ray.ray.copy(r0).applyMatrix4(inv);
-      if (!r.intersectBox(u.inst.box, hit)) continue;
-      const d = hit.applyMatrix4(u.holder.matrixWorld).distanceTo(r0.origin);
+      if (!isShown(u) || !boxedBuilding(u)) continue;
+      let d;
+      if (this.world.meshOf(u)) d = this.distanceAlong(r0, u);
+      else {
+        inv.copy(u.holder.matrixWorld).invert();
+        const r = ray.ray.copy(r0).applyMatrix4(inv);
+        d = r.intersectBox(u.inst.box, hit) ? hit.applyMatrix4(u.holder.matrixWorld).distanceTo(r0.origin) : Infinity;
+      }
       if (d < nd) {
         nd = d;
         near = u;
@@ -3740,9 +3774,33 @@ export class LandGame {
     const g = this.groundAt(sx, sy);
     if (g)
       for (const u of this.world.units)
-        if (u.structure && !u.dead && u.seen !== false && !boxedBuilding(u) && Math.hypot(u.x - g.x, u.y - g.y) < u.hitRadius * 2.2)
+        if (u.structure && isShown(u) && !boxedBuilding(u) && Math.hypot(u.x - g.x, u.y - g.y) < u.hitRadius * 2.2)
           return u;
     return best;
+  }
+
+  // How far along a line a building's collision shape is met, Infinity when the line misses it. As in the original game
+  // the pointer is on a building only where it is on the building itself: the box around one can hold a good deal of
+  // open ground.
+  distanceAlong({ origin, direction }, u) {
+    const size = u.inst.box.getSize((this.pickSize ||= new THREE.Vector3())).length() * u.holder.scale.x,
+      reach = Math.hypot(u.x - origin.x, u.y - origin.y, u.z - origin.z) + size,
+      share = this.world.meshStrike(
+        u,
+        origin.x,
+        origin.y,
+        origin.z,
+        origin.x + direction.x * reach,
+        origin.y + direction.y * reach,
+        origin.z + direction.z * reach
+      );
+    return share >= 0 ? share * reach : Infinity;
+  }
+
+  // Whether an attack order can be given on this unit: an enemy's, and one that shots can hit. Neutral people and
+  // houses are not.
+  canAttack(u) {
+    return !!u && !u.dead && this.world.enemy({ side: this.me }, u) && u.type.bool('Collidable_By_Projectile_Living');
   }
 
   // Battlefront replaces skirmish mining and unit production with income and
@@ -5051,7 +5109,9 @@ export class LandGame {
       cam.updateProjectionMatrix();
       cam.updateMatrixWorld();
       if (!box) fitShadowToView(this.camera, cam, cx, cy, z0, half);
+      lighting.shadowBias.value = shadowBiasFor(cam, S.size);
       this.batches?.bothSides(true);
+      this.batches?.onlyCasters(true);
       const hidden = [],
         L = cam.layers,
         swapped = (this.depthSwaps ||= []);
@@ -5122,6 +5182,7 @@ export class LandGame {
       } finally {
         this.shooter?.shadowPass(false);
         this.batches?.bothSides(false);
+        this.batches?.onlyCasters(false);
         for (let i = 0; i < swapped.length; i += 2) swapped[i].material = swapped[i + 1];
         swapped.length = 0;
       }
@@ -5535,6 +5596,7 @@ export class LandGame {
         );
       if (this.campaignOutcome && this.world.tacticalSessions) this.campaignOutcome.credits = this.tacticalCredits();
       if (this.campaignOutcome) this.campaignOutcome.globalValues = plainGlobalValues(this.scripts?.host?.values);
+      if (this.campaignOutcome) this.campaignOutcome.cheats = battleCheatResult(this.world, landOwners(this.factions));
       if (this.campaignOutcome && this.world.powerOverrides) this.campaignOutcome.powers = this.world.powerOverrides;
       if (this.campaignOutcome && this.tacticalStory?.galaxyRewards?.length) this.campaignOutcome.galaxyRewards = this.tacticalStory.galaxyRewards.slice();
       if (this.campaignOutcome && this.world.builtUpgrades?.length) this.campaignOutcome.upgradesBuilt = this.world.builtUpgrades.slice();
@@ -5706,7 +5768,8 @@ export class LandGame {
       me = this.me;
     const R = (this.selRings ||= (() => {
       const f = db.faction(this.factions[me]);
-      return f ? new SelectionRings(scene, f, true, (x, y) => heightAt(this.terrain, x, y)) : null;
+      const playerColor = this.setup?.net ? this.world.colors[me] : null;
+      return f ? new SelectionRings(scene, f, true, (x, y) => heightAt(this.terrain, x, y), playerColor) : null;
     })());
     if (R) {
       R.begin();
@@ -5836,14 +5899,14 @@ export class LandGame {
         tacticalPointer({
           land: true,
           turning: !!this.turnDrag,
-          scrolling: !!this.midPan,
+          scrolling: !!this.midPan || !!this.rightScroll?.on,
           direct: this.direct ? (this.direct.members.some(m => w.directBears(m, this.direct.direct?.target)) ? 'in' : 'out') : null,
           box: dn && dn[2] === 0 && !ui.placing && !ui.armed && Math.hypot(m.x - dn[0], m.y - dn[1]) > 5,
           armed: ui.armed,
           placing: ui.placing,
           pad: () => m.inside && !this.menus?.open && ui.openPadUnder(h, m.x, m.y),
           garrison: hu && ui.canLeave(hu) ? 'out' : hu && w.ally(hu.side, this.me) && ui.canEnter(hu) ? 'in' : null,
-          hover: !h ? null : h.side === this.me ? 'own' : h.side >= 0 && !w.ally(h.side, this.me) ? 'enemy' : 'other',
+          hover: !h ? null : h.side === this.me ? 'own' : this.canAttack(ui.hoverMember || h.members?.[0]) ? 'enemy' : 'other',
           act: sel.length > 0,
           attack: sel.length > 0,
           force: !!(k && (k.has('ControlLeft') || k.has('ControlRight')))
@@ -5868,7 +5931,7 @@ export class LandGame {
         const b = B.batch(F.str('Bombardment_Shadow_Blob_Material_Name').trim().toUpperCase(), false, true);
         B.begin();
         if (b && g) {
-          b.mesh.material.color.set(ui.orbitalWhy(g) ? 0xff0000 : 0x00ff00);
+          b.setColor(ui.orbitalWhy(g) ? BOMBARDMENT_BARRED : BOMBARDMENT_ALLOWED);
           b.add(g.x, g.y, heightAt(this.terrain, g.x, g.y) + 0.6, 2 * F.num('Bombardment_Blob_Size', 200), 0);
         }
         B.end();

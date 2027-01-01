@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { SPREAD, RETICLE, CFG_KEY, loadCfg, updateSpread, scatterShot } from './infantryaim.js';
 import { lockMouse } from '../rawmouse.js';
 import { gamePad } from '../padview.js';
+import { BUTTON, isPadMoved, padKey, padText } from '../padlayouts.js';
 import { db, spawnList } from '../gamedata.js';
 import { heightAt } from './terrain.js';
+import { StructureShape } from './structureshape.js';
 import { buildsFor, costOf, inCategory, isUpgrade, missingFor, isHeroCompany, animReady, animClip, turretWalker, airborne } from './land.js';
 import { AnimState } from '../ala.js';
 import { setParticleDepth } from '../particles.js';
@@ -272,21 +274,21 @@ function usePalette(safe) {
 }
 const SOLDIER_ROLES = new Set(['trooper', 'rocket', 'scout', 'heavy']);
 // The controller's buttons for the actions the screen names.
-const PAD_NAMES = {
-  SHOOTER_ENTER: 'X',
-  SHOOTER_SPRINT: 'L3',
-  SHOOTER_CROUCH: 'B',
-  SHOOTER_JUMP: 'A',
-  SHOOTER_DODGE: 'RB',
-  SHOOTER_GRENADE: 'LB',
-  SHOOTER_SCORES: 'View',
-  SHOOTER_SETTINGS: 'Menu',
-  SHOOTER_MAP: 'D-pad down',
-  DIRECT_VIEW: 'Y',
-  SHOOTER_ABILITY_1: 'D-pad up',
-  SHOOTER_ABILITY_2: 'D-pad left',
-  SHOOTER_ABILITY_3: 'D-pad right',
-  SHOOTER_OVERLORD: 'View + A'
+const PAD_BUTTONS = {
+  SHOOTER_ENTER: [BUTTON.X],
+  SHOOTER_SPRINT: [BUTTON.L3],
+  SHOOTER_CROUCH: [BUTTON.B],
+  SHOOTER_JUMP: [BUTTON.A],
+  SHOOTER_DODGE: [BUTTON.RB],
+  SHOOTER_GRENADE: [BUTTON.LB],
+  SHOOTER_SCORES: [BUTTON.VIEW],
+  SHOOTER_SETTINGS: [BUTTON.MENU],
+  SHOOTER_MAP: [BUTTON.DOWN],
+  DIRECT_VIEW: [BUTTON.Y],
+  SHOOTER_ABILITY_1: [BUTTON.UP],
+  SHOOTER_ABILITY_2: [BUTTON.LEFT],
+  SHOOTER_ABILITY_3: [BUTTON.RIGHT],
+  SHOOTER_OVERLORD: [BUTTON.VIEW, BUTTON.A]
 };
 const PAD = { dead: 0.16, look: 2.8, adsLook: 0.5, assist: 0.45, cone: 0.07, trigger: 0.4 };
 
@@ -620,6 +622,7 @@ export class Shooter {
     this.pendingDummies = [];
     this.singles = new WeakSet();
     this.firstOf = new WeakMap();
+    this.shapes = new WeakMap(); // unit -> StructureShape
     this.rocks = null;
     this.rocksClosed = false;
     this.closedCells = null;
@@ -3784,6 +3787,12 @@ export class Shooter {
     return this.state === 'alive' || this.waves?.inRoom() ? 'own' : 'deploy';
   }
 
+  // Which of the player's button layouts the controller has while Battlefront reads it itself.
+  padLayoutId() {
+    if (this.link?.inSpace && !this.link.maps.open) return this.link.space?.spaceShooter?.padLayoutId();
+    return 'land';
+  }
+
   // The tactical view's own buttons over those of a battle from above; true for one it took.
   padCommand(button, hasModifier) {
     if (this.link?.inSpace && !this.link.maps.open) return !!this.link.space?.spaceShooter?.padCommand(button, hasModifier);
@@ -3938,22 +3947,24 @@ export class Shooter {
   showControls(closeAfter) {
     this.hintEl?.close?.();
     const K = id => keyName(keysOf(id)[0] || null),
+      pad = text => padText('land', text),
+      abilities = [BUTTON.UP, BUTTON.LEFT, BUTTON.RIGHT],
       E = document.createElement('div');
     E.className = 'sh-hints';
     const rows = [
       [ownText('Move'), `${K('SCROLL_UP')} ${K('SCROLL_LEFT')} ${K('SCROLL_DOWN')} ${K('SCROLL_RIGHT')}`, ownText('Left stick')],
-      [ownText('Look, fire, aim'), ownText('Mouse, left and right button'), ownText('Right stick, RT, LT')],
-      [ownText('Sprint, crouch, jump'), `${K('SHOOTER_SPRINT')}, ${K('SHOOTER_CROUCH')}, ${K('SHOOTER_JUMP')}`, 'L3, B, A'],
-      [ownText('Dodge'), K('SHOOTER_DODGE'), 'RB'],
+      [ownText('Look, fire, aim'), ownText('Mouse, left and right button'), pad('Right stick, RT, LT')],
+      [ownText('Sprint, crouch, jump'), `${K('SHOOTER_SPRINT')}, ${K('SHOOTER_CROUCH')}, ${K('SHOOTER_JUMP')}`, pad('L3, B, A')],
+      [ownText('Dodge'), K('SHOOTER_DODGE'), pad('RB')],
       [ownText('Scope in / out'), ownText('Wheel up / down while aiming'), ''],
-      [ownText('Thermal detonator'), ownText('hold {key}', { key: K('SHOOTER_GRENADE') }), ownText('hold LB')],
+      [ownText('Thermal detonator'), ownText('hold {key}', { key: K('SHOOTER_GRENADE') }), pad('hold LB')],
       [ownText('Reload / cell swap'), K('SHOOTER_RELOAD'), ownText('automatic when empty or overheated')],
-      [ownText('Enter or leave'), K('SHOOTER_ENTER'), 'X'],
-      [ownText('Abilities'), `${K('SHOOTER_ABILITY_1')} ${K('SHOOTER_ABILITY_2')} ${K('SHOOTER_ABILITY_3')}`, ownText('D-pad')],
-      [ownText('View, map, scores'), `${K('DIRECT_VIEW')}, ${K('SHOOTER_MAP')}, ${K('SHOOTER_SCORES')}`, ownText('Y, D-pad down, View')],
-      [ownText('Settings'), K('SHOOTER_SETTINGS'), ownText('Menu (hold: game menu)')],
+      [ownText('Enter or leave'), K('SHOOTER_ENTER'), pad('X')],
+      [ownText('Abilities'), `${K('SHOOTER_ABILITY_1')} ${K('SHOOTER_ABILITY_2')} ${K('SHOOTER_ABILITY_3')}`, isPadMoved('land', abilities) ? abilities.map(button => padKey('land', button)).join(', ') : ownText('D-pad')],
+      [ownText('View, map, scores'), `${K('DIRECT_VIEW')}, ${K('SHOOTER_MAP')}, ${K('SHOOTER_SCORES')}`, pad('Y, D-pad down, View')],
+      [ownText('Settings'), K('SHOOTER_SETTINGS'), pad('Menu (hold: game menu)')],
       [ownText('Show controls'), K('SHOOTER_CONTROLS'), '-'],
-      ...(this.ov?.on ? [[ownText('Tactical view'), ownText('{key}, scroll out', { key: K('SHOOTER_OVERLORD') }), ownText('View + A; there R3 takes a unit')]] : [])
+      ...(this.ov?.on ? [[ownText('Tactical view'), ownText('{key}, scroll out', { key: K('SHOOTER_OVERLORD') }), `${pad('View + A')}; ${ownText('there {key} takes a unit', { key: padKey('battle', BUTTON.R3) })}`]] : [])
     ];
     E.innerHTML = `<div class="sh-hints-t">${ownText('Controls')}</div><table></table><div class="sh-hints-k">${ownText('Click or press any key to close')}</div>`;
     const t = E.querySelector('table');
@@ -5253,7 +5264,7 @@ export class Shooter {
 
   // The key of an action, or its button while the player uses a controller.
   keyText(id) {
-    if (this.padActive && PAD_NAMES[id]) return PAD_NAMES[id];
+    if (this.padActive && PAD_BUTTONS[id]) return PAD_BUTTONS[id].map(button => padKey('land', button)).join(' + ');
     return keyName(keysOf(id)[0] || null);
   }
 
@@ -5849,14 +5860,19 @@ export class Shooter {
     const solids = [];
     for (const p of g.props || []) if (!p.clutter && !p.scriptHidden && p.grp && p.grp.parent === g.scene) solids.push(p.grp);
     const props = solids.length,
-      domes = new Map();
+      domes = new Map(),
+      shaped = new Set();
     for (const u of w.units)
       if (u.structure && !u.dead && !u.gone && !u.squad?.craft && u.holder && u.holder.visible !== false && !(u.speed > 0)) {
         solids.push(u.holder);
         if (u.dome?.meshes) domes.set(u.holder, u.dome.meshes);
+        if (u.hitRadius > 0 && this.shapeOf(u)) shaped.add(u.holder);
       }
     // wrecks of vehicles and crashed craft: walls like rocks, with a top a soldier can climb if it is low enough
-    const wrecks = solids.length;
+    const wrecks = solids.length,
+      // walls for shots: buildings and turrets are left out, a shot meets their models themselves (shapeOf)
+      shotTop = new Float32Array(W * W).fill(-Infinity),
+      shotLow = new Float32Array(W * W).fill(Infinity);
     for (const h of this.wreckBodies ? this.wreckBodies.holders() : []) solids.push(h);
     let n = 0;
     const cache = (this.rockCache ||= new WeakMap());
@@ -5869,10 +5885,14 @@ export class Shooter {
         cache.set(grp, c);
       }
       if (c.any) any = true;
+      const stopsShots = !shaped.has(grp);
       for (let q = 0; q < c.k.length; q++) {
         const k = c.k[q];
         if (c.hi[q] > a[k]) a[k] = c.hi[q];
         if (c.lo[q] < lo[k]) lo[k] = c.lo[q];
+        if (!stopsShots) continue;
+        if (c.hi[q] > shotTop[k]) shotTop[k] = c.hi[q];
+        if (c.lo[q] < shotLow[k]) shotLow[k] = c.lo[q];
       }
       for (let q = 0; q < (c.sk ? c.sk.length : 0); q++) if (c.sz[q] > top[c.sk[q]]) top[c.sk[q]] = c.sz[q];
     }
@@ -5886,6 +5906,7 @@ export class Shooter {
         a[k] = -Infinity;
         lo[k] = Infinity;
       }
+      if (shotTop[k] < g0 + 3) shotTop[k] = -Infinity;
     }
     if (!this.liftedOver) {
       this.liftedOver = true;
@@ -5893,7 +5914,7 @@ export class Shooter {
     }
     if (!this.rocks) this.homes.clear();
     this.closeRocks(a, lo, W, C);
-    this.rocks = any ? { cell: C, w: W, a, lo } : null;
+    this.rocks = any ? { cell: C, w: W, a, lo, shotTop, shotLow } : null;
     this.rocksDirty = false;
   }
 
@@ -6396,14 +6417,24 @@ export class Shooter {
     return null;
   }
 
-  solidAt(x, y, z) {
+  // Whether a rock, a wreck or a building is there; without the buildings for a shot, which meets their models themselves.
+  solidAt(x, y, z, forShot = false) {
     const R = this.rocks;
     if (!R || x < 0 || y < 0) return false;
     const i = Math.floor(x / R.cell),
       j = Math.floor(y / R.cell);
     if (i >= R.w || j >= R.w) return false;
     const k = j * R.w + i;
-    return z < R.a[k] && z > R.lo[k] - 1;
+    return forShot ? z < R.shotTop[k] && z > R.shotLow[k] - 1 : z < R.a[k] && z > R.lo[k] - 1;
+  }
+
+  // The shape shots meet on a building or turret, or null for anything else (a landed craft moves as a unit does).
+  shapeOf(unit) {
+    if (!unit.structure || unit.speed > 0 || unit.squad?.craft || !unit.holder) return null;
+    let shape = this.shapes.get(unit);
+    if (!shape) this.shapes.set(unit, (shape = new StructureShape(unit)));
+    if (!shape.count) shape.refresh(this.world.time);
+    return shape.count ? shape : null;
   }
 
   rockAt(x, y) {
@@ -6414,7 +6445,7 @@ export class Shooter {
     return i < R.w && j < R.w ? R.a[j * R.w + i] : -Infinity;
   }
 
-  rockCut(s, x0, y0, z0, x1, y1, z1) {
+  rockCut(s, x0, y0, z0, x1, y1, z1, forShot = false) {
     if (!this.rocks) return -1;
     const f0 = s.from,
       f = f0 && f0.inside && f0.inside.x !== undefined ? f0.inside : f0 && f0 === this.body && this.post ? this.post : f0,
@@ -6429,7 +6460,7 @@ export class Shooter {
         y = y0 + (y1 - y0) * k;
       if (f && Math.abs(x - f.x) < fr && Math.abs(y - f.y) < fr && Math.hypot(x - f.x, y - f.y) < fr) continue;
       if (t && Math.abs(x - t.x) < tr && Math.abs(y - t.y) < tr && Math.hypot(x - t.x, y - t.y) < tr) continue;
-      if (this.solidAt(x, y, z0 + (z1 - z0) * k)) return k;
+      if (this.solidAt(x, y, z0 + (z1 - z0) * k, forShot)) return k;
     }
     return -1;
   }
@@ -9057,6 +9088,15 @@ export class Shooter {
       hit = null;
     for (const u of w.units) {
       if (u.dead || u.inside || u === skip || u === post || (ride && u.squad === ride) || (gq && u.squad === gq) || !(u.hitRadius > 0) || u.holder?.visible === false) continue;
+      const shape = this.shapeOf(u);
+      if (shape) {
+        const at = shape.strike(w.time, o.x, o.y, o.z, o.x + d.x * best, o.y + d.y * best, o.z + d.z * best);
+        if (at >= 0) {
+          best *= at;
+          hit = u;
+        }
+        continue;
+      }
       const tall = soldier(u) ? this.heightOf(u) : 0,
         r = u.structure ? u.hitRadius * 0.8 : Math.max(u.hitRadius, 3),
         cx = u.x - o.x,

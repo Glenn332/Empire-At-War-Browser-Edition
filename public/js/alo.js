@@ -97,6 +97,9 @@ function parseGeometry(r, c, posOnly = false, dead = false) {
   return g;
 }
 
+// Whether a model was made to cast a shadow: in the original game only one with a shadow volume mesh does.
+export const hasShadowVolume = model => !!model?.meshes?.some(mesh => mesh.subs?.some(sub => /shadowvolume/i.test(sub.material?.shader || '')));
+
 // Shadow volume meshes are never drawn. Only those of a collision mesh are read, and only their positions (as hit
 // shapes or a collision hull); the others keep their counts but no arrays. The other vertex streams, most of a ship's
 // vertex data (about half a large battle's model memory), are never kept.

@@ -2676,6 +2676,13 @@ export const BAR_TAGS = [
   ['<CommandBarComponent Name="...">', 'A part of the bar, written as in `CommandBarComponents.xml`. It takes the place of the part with the same name.']
 ];
 
+export const PILOT_TAGS = [
+  ['<Faction>', 'The faction the pilot is for, or a list of them with commas or spaces between. The names are the ones in the `<Faction Name="...">` of your factions XML.'],
+  ['<Unit>', 'A soldier of your mod to use: its model, its animations, and the colour and sound of its weapon. Name the soldier itself, which has a `<Land_Model_Name>`, and not its squad or company.'],
+  ['<Land_Model_Name>', 'A model from `Data/Art/Models`, for a pilot that is no unit. With a `<Unit>` too, the model takes the place of that of the unit and the weapon stays.'],
+  ['<Land_Model_Anim_Override_Name>', 'The model whose animations it uses, when it has none of its own. Needed are an idle and a move animation, such as `RI_INFANTRY_IDLE_00.ala` for `RI_INFANTRY.ALO`.']
+];
+
 // [tag, what it is, where it is seen]
 export const BAR_TEXTURES = [
   ['Texture_Skirmish', 'The background of the bar', 'Battles in space and on land, also those of Galactic Conquest'],
@@ -2913,6 +2920,33 @@ export const SNIPPETS = {
 		<Galactic_Model_Name>chiss_galactic_controls.alo</Galactic_Model_Name>
 	</CommandBar>
 </CommandBars>`
+  },
+  'pilot-list': {
+    title: 'Data/XML/BattlefrontPilotFiles.xml',
+    file: 'BattlefrontPilotFiles.xml',
+    code: `<?xml version="1.0"?>
+<Battlefront_Pilot_Files>
+	<File>Battlefront_Pilots.xml</File>
+</Battlefront_Pilot_Files>`
+  },
+  'pilot-xml': {
+    title: 'Data/XML/Battlefront_Pilots.xml',
+    file: 'Battlefront_Pilots.xml',
+    code: `<?xml version="1.0"?>
+<Battlefront_Pilots>
+	<!-- a soldier of the mod -->
+	<Battlefront_Pilot Name="Republic_Pilot">
+		<Faction>Republic</Faction>
+		<Unit>Clone_Trooper</Unit>
+	</Battlefront_Pilot>
+
+	<!-- a model that is no unit, with the animations of another -->
+	<Battlefront_Pilot Name="Rebel_Pilot">
+		<Faction>Rebel, Hutts</Faction>
+		<Land_Model_Name>my_pilot.alo</Land_Model_Name>
+		<Land_Model_Anim_Override_Name>ri_infantry.alo</Land_Model_Anim_Override_Name>
+	</Battlefront_Pilot>
+</Battlefront_Pilots>`
   },
   'change-control': {
     title: 'Data/Scripts/Modes/Battlefront_Control.lua (a part)',

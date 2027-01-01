@@ -44,12 +44,14 @@ import { startRemoval, clearSiphon } from './galacticcorruption.js';
 import { installPersistence, saveStory, restoreStory } from './galacticstorysave.js';
 import { playScriptMusic, startStrategicMusic } from './galacticmusic.js';
 import { galacticStoryReward } from './storyrewards.js';
+import { playForPlayers, stopForPlayers } from './storynetmovies.js';
 import { aidebug as D, who, group, nameOf } from '../aidebug.js';
 import { flashSpawned, tutorialFx } from './tutorialrewards.js';
 import { planetCreditValue, planetMaxStarbase, planetMaxGroundSlots, planetRevealed } from './planetstats.js';
 import { generatedPlotSave, restoreGeneratedPlot } from './randomstory.js';
 import { changeGalacticOwner, shipOwner } from './galacticowner.js';
 import { GalaxyScripts } from './galaxyscripts.js';
+import { carriedOptions } from './campaignsettings.js';
 import { typeFacts } from './typescripts.js';
 
 const SIDE_LIVE = new Set([
@@ -460,6 +462,33 @@ export class GalacticStoryHost extends StoryPlots {
     if (!this.game.setup?.restore) this.techPending = true;
     if (warm) await this.warm();
     else this.unwarmed = true;
+  }
+
+  // What a script holds of an effect it hung on a planet.
+  attachedEffect(effect) {
+    const planet = this.planet(this.game.galaxy.planets[effect.planet]);
+    return {
+      __wrap: true,
+      __name: 'GameObject',
+      __effect: effect,
+      Is_Valid: () => !effect.ended,
+      Despawn: () => effect.end(),
+      Get_Type: () => this.type(effect.type),
+      Get_Owner: () => planet.Get_Owner(),
+      Get_Position: () => planet.Get_Position(),
+      __missing: this.absent('Effect')
+    };
+  }
+
+  // The effect of a saved game hangs on its planet again; one that ends by itself is over by then.
+  restoredEffect({ id, p, t, b, ended }) {
+    const restored = (this.restoredEffects ||= new Map());
+    if (!restored.has(id)) {
+      const gone = { type: db.type(t), planet: p, ended: true, end() {} },
+        effect = ended ? null : this.game.attachParticle?.(this.game.galaxy.planets[p], t, b);
+      restored.set(id, this.attachedEffect(effect || gone));
+    }
+    return restored.get(id);
   }
 
   startPlot(plot) {
@@ -1161,17 +1190,21 @@ export class GalacticStoryHost extends StoryPlots {
       const text = db.t(String(name));
       this.present(() => game.message?.(text), 'message', [text]);
     });
-    vm.global('Play_Bink_Movie', name =>
-      game.playScriptMovie?.(name) ?? {
-        __wrap: true,
-        __name: 'BinkMovieBlockStatus',
-        Is_Valid: () => true,
-        IsFinished: () => true,
-        Result: () => true
-      }
-    );
+    vm.global('Play_Bink_Movie', name => {
+      if (game.net) return playForPlayers(this, 'scriptMovie', String(name)).status;
+      return (
+        game.playScriptMovie?.(name) ?? {
+          __wrap: true,
+          __name: 'BinkMovieBlockStatus',
+          Is_Valid: () => true,
+          IsFinished: () => true,
+          Result: () => true
+        }
+      );
+    });
     vm.global('Stop_Bink_Movie', () => {
-      game.storyMovie?.stop();
+      if (game.net) stopForPlayers(this);
+      else game.storyMovie?.stop();
     });
     vm.global('Play_Music', name => {
       playScriptMusic(game, name);
@@ -1605,8 +1638,13 @@ export class GalacticStoryHost extends StoryPlots {
             if (D.on) this.dbg('changes', owner.__faction, nameOf(p) + ' given to ' + owner.__faction + (old ? ' (was ' + old + ')' : ''));
           }
         },
+        // takes the planet's model off the map; its name and its lanes stay, as in the original game
+        Hide: hidden => {
+          p.modelHidden = hidden !== false;
+        },
         Attach_Particle_Effect: (type, bone) => {
-          this.game.attachParticle?.(p, type?.__name ?? type, typeof bone === 'string' ? bone : null);
+          const effect = this.game.attachParticle?.(p, type?.__name ?? type, typeof bone === 'string' ? bone : null);
+          return effect && this.attachedEffect(effect);
         },
         __missing: this.absent('Planet')
       };
@@ -2937,10 +2975,7 @@ export class GalacticStoryHost extends StoryPlots {
           campaign: p[0],
           faction: faction?.name,
           difficulty: ['easy', 'medium', 'hard'][+p[2]] || 'medium',
-          options: {
-            groundAutoResolve: !!game.galaxy?.groundAutoResolve,
-            ...(game.galaxy?.randomEvents !== undefined ? { randomEvents: !!game.galaxy.randomEvents } : {})
-          },
+          options: carriedOptions(game.galaxy),
           ...(p[3] != null && p[3] !== '' && +p[3] >= 0 && +p[3] < 6 ? { startingTechLevel: +p[3] } : {})
         };
         break;
@@ -3080,9 +3115,10 @@ export class GalacticStoryHost extends StoryPlots {
       const definitions = vm.call(inst.env, 'Base_Definitions');
       if (!definitions.ok && !definitions.missing) throw new Error(definitions.error);
       if (inst.objectWrapper) vm.set(inst.env, 'Object', inst.objectWrapper);
+      // as in the original game the script hears of the start before its own loop runs for the first time
       for (const [name, args] of inst.initialCallbacks || []) {
-        const fn = vm.ref(inst.env, name);
-        if (fn) inst.events.push({ fn, params: args, release: true });
+        const heard = vm.call(inst.env, name, ...args);
+        if (!heard.ok && !heard.missing) throw new Error(heard.error);
       }
       inst.thread = vm.thread(inst.env, 'main');
       inst.rate = Math.max(1 / 30, +vm.read(inst.env, 'ServiceRate') || 0.2);

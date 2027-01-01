@@ -176,9 +176,21 @@ export class ObjType {
   ownCategories() {
     return (this._own ||= new Set(this.list('CategoryMask').map(s => s.toUpperCase())));
   }
+  // A company or squadron is of the categories of the units in it, whatever its own CategoryMask says: a platoon
+  // without a mask whose soldiers are Infantry | Clone is both, as in the original game.
+  statedCategories(seen = new Set()) {
+    seen.add(this);
+    for (const list of ['Squadron_Units', 'Company_Units']) {
+      const members = this.list(list)
+        .map(name => db.type(name))
+        .filter(member => member && !seen.has(member));
+      if (members.length) return new Set(members.flatMap(member => [...member.statedCategories(new Set(seen))]));
+    }
+    return new Set(this.ownCategories());
+  }
   categories() {
     if (!this._cat) {
-      const own = new Set(this.ownCategories());
+      const own = this.statedCategories();
       if (categoryMasks) {
         let m = 0n;
         for (const n of own) m |= categoryMasks.get(n) ?? 0n;

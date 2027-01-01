@@ -18,9 +18,10 @@ import { preloadModels, modelSettled } from '../model.js';
 import { restoreEntityTypes, buildsAside } from './artpreload.js';
 import { keepPositionsOnly } from '../alo.js';
 import { scriptTypes } from './storyart.js';
+import { wreckPieces, wreckScripts } from './scriptobjects.js';
 import { loadALA, animName } from '../ala.js';
 import { findFiles } from '../vfs.js';
-import { applyBattlePopulation } from './cheats.js';
+import { startBattleCheats, restoreGodUnits, spaceOwners } from './cheats.js';
 import { loadPrioritySets } from './priorities.js';
 import { SpaceRecorder } from './spacerecord.js';
 import { plain, keeper, hookBattle, stepRecord, guard, send, applyDirect } from './spacebattlehooks.js';
@@ -35,6 +36,7 @@ import { placeSpecialWeapons, specialWeaponSource } from './superweapon.js';
 import { InstantRules } from './instantrules.js';
 import { campaignBattle } from './spacecampaignworker.js';
 import { addBattlePilots } from './battlepilots.js';
+import { keepDefendersVersion } from './linktactical.js';
 import { addPortals } from './portalrules.js';
 import { layGround } from './battlegrounds.js';
 
@@ -171,6 +173,8 @@ async function setUp(m, events) {
   let map = m.map
     ? { ...m.map, objects: m.map.objects.map(o => ({ ...o, type: db.type(o.type) })).filter(o => o.type) }
     : await loadMap(m.mapFile);
+  // the same objects as on the page, which are matched by their place in the list
+  keepDefendersVersion(m.setup, map);
   if (m.pilot && m.setup.ground) map = await layGround(map, m.setup.ground);
   lap('map');
   const names = startModels(m);
@@ -244,7 +248,7 @@ async function setUp(m, events) {
     if (p.upgrades) for (const u of p.upgrades) pl.upgrades.add(u);
   }
   w.viewer = w.players.find(p => p.human) || null;
-  applyBattlePopulation(w, m.setup?.popFree, faction => w.players.filter(p => p.factionName?.toUpperCase() === faction));
+  startBattleCheats(w, m.setup, m.save.battle, spaceOwners(w));
   w.specialWeaponSource = specialWeaponSource(map.objects);
   if (w.skirmish) placeSpecialWeapons(w, map.objects);
   for (const f of m.fields) w.fields.push(f);
@@ -283,6 +287,7 @@ async function setUp(m, events) {
       x = refs.get(e) || null;
     return n === undefined ? x : x?.fighters?.[+n] || null;
   };
+  restoreGodUnits(w, m.save.battle, thing);
   const ids = [];
   for (const [r, pid] of m.pids) {
     const x = thing(r);
@@ -392,10 +397,18 @@ async function minds(w, m, map, events, thing, refs) {
       });
   if (scripts && fixed) {
     const named = new Set(),
+      wrecks = new Set(),
       known = new Set();
-    for (const e of [...w.units, ...(w.squads || [])]) if (e.type) named.add(e.type.str('Lua_Script').trim());
-    const more = new Set();
-    for (const t of await scriptTypes([...named]).catch(() => [])) modelsForType(t, null, more, known, buildsAside(t, m.net));
+    for (const e of [...w.units, ...(w.squads || [])])
+      if (e.type) {
+        named.add(e.type.str('Lua_Script').trim());
+        for (const name of wreckScripts(e.type)) wrecks.add(name);
+      }
+    const more = new Set(),
+      made = await scriptTypes([...named]).catch(() => []),
+      pieces = wreckPieces(await scriptTypes([...wrecks]).catch(() => []));
+    scripts.readAhead(pieces);
+    for (const t of new Set([...made, ...pieces])) modelsForType(t, null, more, known, buildsAside(t, m.net));
     await preloadModels([...more].filter(Boolean)).catch(() => null);
   }
   const artFor = artLoader(w, fixed, !!m.net);

@@ -53,9 +53,9 @@ assert.equal(galacticLight([0, 0, 90], [0, 235, 90], 0.4, 0.5).intensity, 0.45, 
 const environment = planetEnvironment({
   ambient: [0.1, 0.2, 0.3],
   lights: [
-    { dir: [1, 0, 0], nativeDir: [0, -1, 0], color: [0.2, 0.3, 0.4], specular: [0.4, 0.6, 0.8], intensity: 0.25 },
-    { nativeDir: [1, 0, 0], color: [0.1, 0.2, 0.3] },
-    { nativeDir: [0, 0, 1], color: [0.3, 0.2, 0.1] }
+    { dir: [0, -1, 0], color: [0.2, 0.3, 0.4], specular: [0.4, 0.6, 0.8], intensity: 0.25 },
+    { dir: [1, 0, 0], color: [0.1, 0.2, 0.3] },
+    { dir: [0, 0, 1], color: [0.3, 0.2, 0.1] }
   ]
 });
 assert.deepEqual(

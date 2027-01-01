@@ -310,7 +310,9 @@ assert(page('fonts.js').includes('includes_credit_symbol') && docs.SNIPPETS['fon
 const { parseCommandBars, componentTextures } = await import('../public/js/game/barskins.js');
 const tagOf = ([code]) => code.match(/^<(\w+)/)[1];
 const barTags = [...docs.BAR_TAGS.map(tagOf).filter(tag => tag !== 'Texture_'), ...docs.BAR_TEXTURES.map(([tag]) => tag)];
-same(barTags, [...found(source('barskins.js'), /tag: '(\w+)'/g), ...found(source('barskins.js'), /\bnode\s*\.(?:all|val)\('(\w+)'\)/g)], 'the tags of a command bar');
+const entryTags = found(source('factionentries.js'), /\bnode\s*\.all\('(\w+)'\)/g);
+const readTags = file => found(source(file), /\bnode\s*\.(?:all|val)\('(\w+)'\)/g);
+same(barTags, [...found(source('barskins.js'), /\{ control: '\w+', tag: '(\w+)'/g), ...entryTags, ...readTags('barskins.js')], 'the tags of a command bar');
 const [criminals] = parseCommandBars(docs.SNIPPETS['bar-xml'].code, 'the example');
 assert.deepEqual(criminals.factions, ['HUTTS', 'BLACK_SUN', 'PYKES']);
 assert.equal(criminals.faceplateFaction, 'UNDERWORLD');
@@ -326,6 +328,14 @@ same(
   ['CommandBarFiles.xml', ...listedFiles, ...new Set(componentTextures(criminals.components)), ...[criminals, chiss].flatMap(bar => [...bar.models.values(), ...bar.faceplates.values(), bar.radarScan, bar.reinforcements].filter(Boolean))],
   'the files of the example'
 );
+
+// ---- the pilots of factions in Battlefront ----
+const { parseBattlefrontPilots } = await import('../public/js/game/battlefrontpilots.js');
+same(docs.PILOT_TAGS.map(tagOf), [...entryTags, ...readTags('battlefrontpilots.js')], 'the tags of a pilot');
+const examplePilots = parseBattlefrontPilots(docs.SNIPPETS['pilot-xml'].code, 'the example');
+assert.deepEqual(examplePilots.map(pilot => pilot.factions), [['REPUBLIC'], ['REBEL', 'HUTTS']]);
+assert(examplePilots.every(pilot => pilot.unit || pilot.model));
+same(found(docs.SNIPPETS['pilot-list'].code, /<File>([^<]+)</g), [docs.SNIPPETS['pilot-xml'].file], 'the listed pilots');
 
 // ---- the examples ----
 const example = file => here('../public/example-mods/' + file);

@@ -5,6 +5,7 @@ import { abilityDetails, abilityKind, activatedAbilities, baseOf, isMade, isReti
 import { abilityText } from './abilitytext.js';
 import { strategicPower } from './galacticforces.js';
 import { spaceHullHealth } from './sim.js';
+import { greyedOut } from './cheats.js';
 import { availableUnits, productionContext, productionCost, productionTime, structureRequirements } from './galacticproduction.js';
 
 const key = name => String(name ?? '').trim().toUpperCase();
@@ -72,13 +73,13 @@ function buildable(galaxy, player, kind) {
 }
 
 // Whether a player has what it takes to know a type: its tech level, and no lock or missing research.
-function known(player, type) {
+function known(galaxy, player, type) {
   const name = key(baseOf(type).name);
   return (
     affiliated(type, player.faction) &&
     type.num('Tech_Level', 0) <= player.tech &&
     !holds(player.lockedTypes, name) &&
-    !holds(player.disabledTypes, name) &&
+    !greyedOut(galaxy, player, name) &&
     (!type.bool('Build_Initially_Locked') || holds(player.unlockedTypes, name))
   );
 }
@@ -173,9 +174,9 @@ export function typesObject(host) {
     Is_Locked: (type, player) => {
       const own = playerOf(player),
         name = typeOf(type) && key(baseOf(typeOf(type)).name);
-      return !!own && !!name && (holds(own.lockedTypes, name) || holds(own.disabledTypes, name));
+      return !!own && !!name && (holds(own.lockedTypes, name) || greyedOut(game.galaxy, own, name));
     },
-    Is_Known: (type, player) => !!typeOf(type) && !!playerOf(player) && known(playerOf(player), typeOf(type)),
+    Is_Known: (type, player) => !!typeOf(type) && !!playerOf(player) && known(game.galaxy, playerOf(player), typeOf(type)),
     Is_Obtainable: (type, player) => !!typeOf(type) && !!player?.__faction && obtainable(player.__faction, typeOf(type)),
     Needs_Structures: type => !!typeOf(type) && structureRequirements(typeOf(type)).length > 0,
     Get_Cost: (type, planet) => quote(type, planet, productionCost),

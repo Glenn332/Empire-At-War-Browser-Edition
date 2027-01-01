@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { revealApplies } from './fogreveal.js';
-import { CLOUD_GLSL, setPlanetEnvironment, lighting, getModelData, buildModel, updateBillboards, planetClock, programSources } from '../model.js';
-import { refreshModEffects } from '../d3d9/material.js';
+import { CLOUD_GLSL, setPlanetEnvironment, lighting, getModelData, buildModel, loadModel, updateBillboards, planetClock, programSources, gameEffectMaterial, passMaterials } from '../model.js';
+import { refreshModEffects, loadModEffect, modEffectNow } from '../d3d9/material.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
 import { inApp } from '../platform.js';
 import { diag } from '../diag.js';
@@ -14,13 +14,13 @@ import { getALA, animName, AnimState } from '../ala.js';
 import { loadTexture, whiteTexture, loadTextureCanvas } from '../dds.js';
 import { fetchText, fetchBinary } from '../vfs.js';
 import { parseXML } from '../xml.js';
-import { gfx, pixelRatio, shadowSize, shadowReach, gammaOn } from '../gfx.js';
+import { gfx, pixelRatio, shadowSize, shadowReach, gammaOn, SHADOW_BIAS } from '../gfx.js';
 import { cinematicOpacity } from './tacticalcameradata.js';
 import { fogOpacity } from './fogfade.js';
 import { dimSky } from './mapskies.js';
 import { Instances, mulInto } from './instances.js';
 import { fitShadowToView } from './shadowfit.js';
-import { ShotModels, atItsGun, shotEffectFrame, startShotIdle } from './shotmodels.js';
+import { ShotModels, atItsGun, shotEffectFrame, startShotIdle, waitsForFlash } from './shotmodels.js';
 import { LaserBatch } from './laser.js';
 import { TractorBeams } from './tractorbeam.js';
 import { SuperLaserBeams } from './superlaserbeam.js';
@@ -352,8 +352,19 @@ function blobMaterial(texture, color, mode, masked) {
   } else if (mode === 'OPAQUE') mat.transparent = false;
   return mat;
 }
+// A blob material whose shader is a mod's own, drawn with that shader: a material for each of its passes. The game hands
+// it the material's textures and, as the vertex colour, the blob's colour.
+function blobEffectMaterials(effect, texture, mask) {
+  const textures = mask ? { Texture0: mask, Texture1: texture } : { Texture0: texture };
+  const materials = passMaterials(gameEffectMaterial(effect, textures, 'NU2C'));
+  for (const material of materials) {
+    material.transparent = true; // (so the passes stay together, in their order)
+    material.side = THREE.DoubleSide;
+  }
+  return materials;
+}
 class RingBatch {
-  constructor(max, texture, color, mask = null, ground = null, grid = RING_GRID, mode = 'ALPHA', lift = GROUND_MARK_LIFT) {
+  constructor(max, texture, color, { mask = null, ground = null, grid = RING_GRID, mode = 'ALPHA', lift = GROUND_MARK_LIFT, effect = null } = {}) {
     this.max = max;
     this.lift = lift;
     this.ground = ground;
@@ -362,55 +373,65 @@ class RingBatch {
     this.points = (grid + 1) * (grid + 1);
     this.tris = grid * grid * 2;
     const geo = ground ? this.drapedGeometry(max) : new THREE.PlaneGeometry(1, 1);
-    const mat = blobMaterial(texture, color, mode, !!mask);
-    if (ground) {
-      mat.polygonOffset = true;
-      mat.polygonOffsetFactor = -1;
-      mat.polygonOffsetUnits = -4;
-    }
-    if (mask) {
-      mat.stencilWrite = true;
-      mat.stencilRef = 1;
-      mat.stencilFunc = THREE.NotEqualStencilFunc;
-    }
-    this.mesh = new THREE.InstancedMesh(geo, mat, max);
-    this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = 4;
-    this.mesh.count = 0;
-    this.mask = null;
-    if (mask) {
-      const cut = new THREE.ShaderMaterial({
-        uniforms: { map: { value: mask } },
-        vertexShader:
-          'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(position, 1.0); }',
-        fragmentShader:
-          'uniform sampler2D map; varying vec2 vUv; void main() { if (texture2D(map, vUv).a <= 0.5) discard; gl_FragColor = vec4(0.0); }',
-        transparent: true,
-        colorWrite: false,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        stencilWrite: true,
-        stencilRef: 1,
-        stencilFunc: THREE.AlwaysStencilFunc,
-        stencilZPass: THREE.ReplaceStencilOp
-      });
-      if (ground) {
-        cut.polygonOffset = true;
-        cut.polygonOffsetFactor = -1;
-        cut.polygonOffsetUnits = -4;
+    let materials;
+    if (effect) {
+      geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 4), 4));
+      materials = blobEffectMaterials(effect, texture, mask);
+    } else {
+      const mat = blobMaterial(texture, color, mode, !!mask);
+      materials = [mat];
+      if (mask) {
+        mat.stencilWrite = true;
+        mat.stencilRef = 1;
+        mat.stencilFunc = THREE.NotEqualStencilFunc;
+        materials.unshift(this.cutMaterial(mask));
       }
-      this.mask = new THREE.InstancedMesh(geo, cut, max);
-      this.mask.frustumCulled = false;
-      this.mask.renderOrder = 3;
-      this.mask.count = 0;
     }
+    // the mask (or the effect's earlier passes) first, the ring itself last
+    this.layers = materials.map((material, k) => {
+      if (ground) {
+        material.polygonOffset = true;
+        material.polygonOffsetFactor = -1;
+        material.polygonOffsetUnits = -4;
+      }
+      const mesh = new THREE.InstancedMesh(geo, material, max);
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 4 - (materials.length - 1 - k) / Math.max(1, materials.length - 1);
+      if (ground) mesh.setMatrixAt(0, _ringM.identity());
+      mesh.count = 0;
+      return mesh;
+    });
+    if (effect) this.setColor(color);
     this.n = 0;
-    if (ground)
-      for (const m of [this.mesh, this.mask])
-        if (m) {
-          m.setMatrixAt(0, _ringM.identity());
-          m.count = 0;
-        }
+  }
+  setColor(color) {
+    if (this.color?.equals(color)) return;
+    this.color = color.clone();
+    const geometry = this.layers[0].geometry,
+      colors = geometry.attributes.color;
+    if (!colors) {
+      this.layers.at(-1).material.color.copy(color);
+      return;
+    }
+    for (let i = 0; i < colors.count; i++) colors.setXYZW(i, color.r, color.g, color.b, 1);
+    colors.needsUpdate = true;
+  }
+  cutMaterial(mask) {
+    return new THREE.ShaderMaterial({
+      uniforms: { map: { value: mask } },
+      vertexShader:
+        'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(position, 1.0); }',
+      fragmentShader:
+        'uniform sampler2D map; varying vec2 vUv; void main() { if (texture2D(map, vUv).a <= 0.5) discard; gl_FragColor = vec4(0.0); }',
+      transparent: true,
+      colorWrite: false,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      stencilWrite: true,
+      stencilRef: 1,
+      stencilFunc: THREE.AlwaysStencilFunc,
+      stencilZPass: THREE.ReplaceStencilOp
+    });
   }
   drapedGeometry(max) {
     const geo = new THREE.BufferGeometry(),
@@ -454,7 +475,7 @@ class RingBatch {
   add(x, y, z, size, heading) {
     if (this.n >= this.max || this.textures.some(t => t.userData.pending)) return;
     if (this.ground) {
-      const P = this.mesh.geometry.attributes.position.array,
+      const P = this.layers[0].geometry.attributes.position.array,
         G = this.G,
         c = Math.cos(heading) * size,
         s = Math.sin(heading) * size;
@@ -474,12 +495,12 @@ class RingBatch {
     }
     _ringQ.setFromAxisAngle(_ringZ, heading);
     _ringM.compose(_ringP.set(x, y, z), _ringQ, _ringS.set(size, size, 1));
-    if (this.mask) this.mask.setMatrixAt(this.n, _ringM);
-    this.mesh.setMatrixAt(this.n++, _ringM);
+    for (const layer of this.layers) layer.setMatrixAt(this.n, _ringM);
+    this.n++;
   }
   end() {
     if (this.ground) {
-      const geo = this.mesh.geometry,
+      const geo = this.layers[0].geometry,
         pos = geo.attributes.position;
       geo.setDrawRange(0, this.n * this.tris * 3);
       if (this.n) {
@@ -487,19 +508,10 @@ class RingBatch {
         pos.addUpdateRange(0, this.n * this.points * 3);
         pos.needsUpdate = true;
       }
-      this.mesh.count = this.n ? 1 : 0;
-      this.mesh.instanceMatrix.needsUpdate = true;
-      if (this.mask) {
-        this.mask.count = this.mesh.count;
-        this.mask.instanceMatrix.needsUpdate = true;
-      }
-      return;
     }
-    this.mesh.count = this.n;
-    this.mesh.instanceMatrix.needsUpdate = true;
-    if (this.mask) {
-      this.mask.count = this.n;
-      this.mask.instanceMatrix.needsUpdate = true;
+    for (const layer of this.layers) {
+      layer.count = this.ground ? Math.min(1, this.n) : this.n;
+      layer.instanceMatrix.needsUpdate = true;
     }
   }
 }
@@ -603,7 +615,8 @@ function neutralRing(name) {
 }
 
 export class SelectionRings {
-  constructor(scene, faction, land, ground = null) {
+  // playerColor: in a multiplayer battle the marks take the player's colour in place of the faction's Selection_Blob_RGBA
+  constructor(scene, faction, land, ground = null, playerColor = null) {
     this.scene = scene;
     this.batches = new Map();
     this.ground = ground;
@@ -616,7 +629,7 @@ export class SelectionRings {
       .split(',')
       .map(v => parseFloat(v) / 255);
     // the picture is drawn without color conversion, so the faction's RGBA goes in as it is
-    this.color = rgba.length >= 3 && rgba.every(Number.isFinite) ? new THREE.Color(rgba[0], rgba[1], rgba[2]) : new THREE.Color(1, 1, 1);
+    this.color = playerColor ? playerColor.clone() : rgba.length >= 3 && rgba.every(Number.isFinite) ? new THREE.Color(rgba[0], rgba[1], rgba[2]) : new THREE.Color(1, 1, 1);
     // Set by the battle editor, where teams are not tied to factions: every ring is drawn in its owner's team colour.
     this.tintFor = null;
   }
@@ -635,14 +648,15 @@ export class SelectionRings {
       big ? 64 : own || team ? 1024 : 256,
       team ? neutralRing(m.ring) : tex(m.ring),
       team ? tint.clone().lerp(new THREE.Color(1, 1, 1), 0.2) : tint || (own ? this.color : new THREE.Color(1, 1, 1)),
-      m.mask ? tex(m.mask) : null,
-      this.ground,
-      big ? RING_GRID_BIG : RING_GRID,
-      m.mode,
-      GROUND_MARK_LIFT
+      {
+        mask: m.mask ? tex(m.mask) : null,
+        ground: this.ground,
+        grid: big ? RING_GRID_BIG : RING_GRID,
+        mode: m.mode,
+        effect: m.shader ? modEffectNow(m.shader, gfx.shader | 0) : null
+      }
     );
-    this.scene.add(b.mesh);
-    if (b.mask) this.scene.add(b.mask);
+    this.scene.add(...b.layers);
     this.batches.set(key, b);
     return b;
   }
@@ -695,14 +709,18 @@ export async function loadBlobMaterials() {
     for (const top of parseXML(txt).children)
       for (const m of top.children) {
         const name = m.attrs.name || m.attrs.Name;
-        const masked = /stencilmasked/i.test(m.val('Shader_Name')) && m.val('Texture_Name_2');
+        const shader = m.val('Shader_Name').trim(),
+          masked = shader && m.val('Texture_Name_2');
         if (name)
           blobMaterials.set(name.toUpperCase(), {
             ring: masked || m.val('Texture_Name'),
             mask: masked ? m.val('Texture_Name') : '',
+            shader,
             mode: m.val('Render_Mode').trim().toUpperCase() || 'MODULATE'
           });
       }
+  const shaders = new Set([...blobMaterials.values()].map(material => material.shader).filter(Boolean));
+  await Promise.all([...shaders].map(shader => loadModEffect(shader, gfx.shader | 0)));
   return blobMaterials;
 }
 
@@ -1174,6 +1192,7 @@ export class Renderer {
       lighting.shadowTexel.value = 1 / size;
     }
     lighting.shadowOn.value = 1;
+    lighting.shadowBias.value = SHADOW_BIAS;
     const cam = sh.camera;
     if (this.groundView) this.groundView.shadows.aim(sh, this.camera);
     else this.aimShadows(world, cam);
@@ -1227,9 +1246,9 @@ export class Renderer {
     r.setRenderTarget(null);
   }
 
-  setSelectionArt(faction) {
+  setSelectionArt(faction, playerColor = null) {
     if (!blobMaterials) return;
-    const rings = new SelectionRings(this.scene, faction, false);
+    const rings = new SelectionRings(this.scene, faction, false, null, playerColor);
     this.rings = rings.ok ? rings : null;
   }
 
@@ -1264,12 +1283,12 @@ export class Renderer {
     this.post.setBloom(env.bloom);
     const [sun, f1, f2] = env.lights;
     const n = v => new THREE.Vector3(...v).normalize();
-    lighting.sunDir.value.copy(n(sun.nativeDir || sun.dir));
+    lighting.sunDir.value.copy(n(sun.dir));
     lighting.sunColor.value.setRGB(...sun.color.map(c => c * 2));
     lighting.sunSpecular.value.setRGB(...(sun.specular || [1, 1, 1]).map(c => c * 2 * (sun.intensity ?? 0.5)));
-    lighting.fillDir.value.copy(n(f1.nativeDir || f1.dir));
+    lighting.fillDir.value.copy(n(f1.dir));
     lighting.fillColor.value.setRGB(...f1.color.map(c => c * 2));
-    lighting.fillDir2.value.copy(n(f2.nativeDir || f2.dir));
+    lighting.fillDir2.value.copy(n(f2.dir));
     lighting.fillColor2.value.setRGB(...f2.color.map(c => c * 2));
     lighting.fillWrap.value = 1;
     lighting.ambient.value.setRGB(...env.ambient.map(c => c * 2));
@@ -1796,9 +1815,8 @@ export class Renderer {
     };
   }
 
-  startShotFx(shot, look) {
-    const handles = [],
-      leaving = atItsGun(shot);
+  startShotFx(shot, look, leaving = atItsGun(shot)) {
+    const handles = [];
     for (const proxy of look.proxies) {
       let handle = null;
       handle = this.fxParticles.spawn(proxy.name, frame => shotEffectFrame(frame, handle?.stepped ? shot : leaving, proxy, look), { basis: proxy.basis });
@@ -1935,6 +1953,44 @@ export class Renderer {
     );
   }
 
+  // The effect of a script's object: it plays until endScriptEffect, on the unit it hangs on (`host`) or where it stands.
+  scriptEffect(id, file, at, scale, host = null, bone = '') {
+    const fx = this.fxParticles,
+      playing = (this.scriptEffects ||= new Map()),
+      local = host ? attachmentLocal(host, bone ? [bone] : null) : null,
+      effect = { handle: null };
+    playing.set(id, effect);
+    const start = () => {
+      if (playing.get(id) !== effect || fx.systems.length >= 450) return;
+      const state = fx.state(file);
+      if (state === 'loading') setTimeout(start, ABILITY_FX_RETRY_MS);
+      if (state === 'missing') this.scriptEffectModel(effect, file, host || at, scale);
+      if (state !== 'ready') return;
+      effect.handle = fx.spawn(file, frame => {
+        placeAttached(frame, host || at, local);
+        frame.scale = scale;
+      });
+    };
+    start();
+  }
+  // An effect type can have a model with meshes in place of a particle file.
+  async scriptEffectModel(effect, file, at, scale) {
+    const model = await loadModel(file).catch(() => null);
+    if (!model || effect.ended) return;
+    effect.model = model.root;
+    effect.model.position.set(at.x, at.y, at.z || 0);
+    effect.model.scale.setScalar(scale);
+    this.scene.add(effect.model);
+  }
+  endScriptEffect(id) {
+    const effect = this.scriptEffects?.get(id);
+    if (!effect) return;
+    effect.ended = true;
+    effect.handle?.stop();
+    if (effect.model) this.scene.remove(effect.model);
+    this.scriptEffects.delete(id);
+  }
+
   abilityFx(u, abilityIndex, file, boneNames = null, requestedAt = performance.now()) {
     const fx = this.fxParticles,
       ability = u && !u.dead && u.abilities ? u.abilities[abilityIndex] : null;
@@ -2045,7 +2101,7 @@ export class Renderer {
       one = null;
     for (const t of u.turrets) {
       // A turret the battle turns itself is drawn where the battle holds it, so shots leave its barrels.
-      const held = t.hp ? t.hp.heldAim || (t.hp.turretPivot && t.hp.turretPivot.stepped ? t.hp.turretPivot : null) : u.turretAim?.held ? u.turretAim : null;
+      const held = t.hp ? t.hp.heldAim || t.hp.turretPivot : u.turretAim?.held ? u.turretAim : null;
       if (held) {
         if (Math.abs(held.yaw - t.yaw) < 0.0005 && Math.abs(held.pitch - t.pitch) < 0.0005) continue;
         t.yaw = held.yaw;
@@ -2245,7 +2301,9 @@ export class Renderer {
     const laser = (p, inv) => {
       if (effects?.shot(p, inv)) return;
       const L = LaserBatch.lookOf(effects ? effects.lookOf(p) : p.def);
-      (L.kite ? kites : pills).add(p.x, p.y, p.z, p.vx * inv, p.vy * inv, p.vz * inv, p.length, p.width, L);
+      const drawn = p.fxs === null && !p.def._shotModel ? atItsGun(p) : p;
+      if (drawn !== p) p.fxs = NO_FX;
+      (L.kite ? kites : pills).add(drawn.x, drawn.y, drawn.z, p.vx * inv, p.vy * inv, p.vz * inv, p.length, p.width, L);
     };
     const lit = world && extraFxOn() ? (this.boltFeed ||= new BoltFeed()) : null,
       hulls = (this.hullList ||= []),
@@ -2291,7 +2349,11 @@ export class Renderer {
       const stamp = ++this.shotStamp;
       for (const p of world.projectiles) {
         p.fxSeen = stamp;
-        if (p.hidden) continue;
+        if (p.hidden) {
+          p.seenLate = true;
+          p.leaving = null;
+          continue;
+        }
         const P = p.def;
         if (lit && hulls.length && _frustum.containsPoint(_boltAt.set(p.x, p.y, p.z))) {
           const reach = (p.missile ? SPACE_BOLT.missile : SPACE_BOLT.radius) * zk;
@@ -2331,6 +2393,7 @@ export class Renderer {
         if (!(P._cr ??= P.num('Projectile_Custom_Render', 0)) && !(P._sm ??= P.str('Space_Model_Name'))) continue;
         const inv = p.speed > 0 ? 1 / p.speed : 0;
         const look = this.shotModels.lookOf(p.def);
+        if (!look && P._shotModel) p.seenLate = true; // (its model is still loading)
         effects?.gunFlash(p, inv, sp, lit);
         if (look && effects?.isThin(p, look)) {
           p.fxs = NO_FX;
@@ -2340,11 +2403,15 @@ export class Renderer {
         const hidden = !!effects && p.missile && effects.missile(p, sp, look);
         if (look) {
           if (p.fxs === null) {
+            p.leaving = atItsGun(p);
             startShotIdle(p, p.def, look);
-            p.fxs = look.proxies.length ? this.startShotFx(p, look) : NO_FX;
+            p.fxs = look.proxies.length ? this.startShotFx(p, look, p.leaving) : NO_FX;
           }
+          if (p.leaving !== null && p.leaving !== p && waitsForFlash(p, this.fxParticles)) continue;
+          const drawn = p.leaving || p;
+          p.leaving = null;
           const parts = this.shotModels.partsAt(look, p);
-          if (parts.length && !hidden) this.shotModels.add(parts, p.def._shotModel.scale, p.x, p.y, p.z, p.vx * inv, p.vy * inv, p.vz * inv);
+          if (parts.length && !hidden) this.shotModels.add(parts, p.def._shotModel.scale, drawn.x, drawn.y, drawn.z, p.vx * inv, p.vy * inv, p.vz * inv);
         } else if (p.missile && p.def.num('Projectile_Custom_Render', 0) > 0) {
           laser(p, inv);
         } else if (p.missile) {
@@ -2365,8 +2432,9 @@ export class Renderer {
           const k = used.get(c.hi) || 0;
           if (k >= cap) continue;
           used.set(c.hi, k + 1);
-          const p = c.p,
-            t = effects?.styles ? effects.tintOf(p) : boltTint(p.def, p.r, p.g, p.b);
+          const p = c.p;
+          if (p.leaving) continue;
+          const t = effects?.styles ? effects.tintOf(p) : boltTint(p.def, p.r, p.g, p.b);
           lit.add(p.x, p.y, p.z, c.reach, t[0], t[1], t[2], SPACE_BOLT.power / Math.sqrt(zk), 1, c.prio);
           if (++n >= lit.slots) break;
         }

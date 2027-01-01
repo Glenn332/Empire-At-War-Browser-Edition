@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { openGame } from './megfs.mjs';
+import { parseXML } from '../public/js/xml.js';
 const mod = process.argv.indexOf('--mod');
 const archive = openGame(fileURLToPath(new URL('../../Star Wars Empire at War', import.meta.url)), mod >= 0 ? [process.argv[mod + 1]] : []);
 globalThis.fetch = async input => {
@@ -98,6 +99,47 @@ assert(!availableUnits(g, p.index, owner, 'space').some(t => t.bool('Cinematic_O
 const grammar = new ObjType('SpaceUnit', 'TEST_REQUIREMENTS');
 grammar.props.set('required_special_structures', ['A | B, C|D E']);
 assert.deepEqual(structureRequirements(grammar), [['A', 'B'], ['C', 'D'], ['E']]);
+{
+  // a platoon without a CategoryMask is of the categories of its soldiers, for price and time reductions too
+  const define = (tag, name, values) => {
+    const type = new ObjType(tag, name);
+    for (const [key, value] of Object.entries(values)) type.props.set(key.toLowerCase(), [value]);
+    db.types.set(name, type);
+    return type;
+  };
+  define('GroundInfantry', 'TEST_SOLDIER', { CategoryMask: 'Infantry | AntiVehicle' });
+  const platoon = define('GroundCompany', 'TEST_PLATOON', {
+    CategoryMask: 'Vehicle',
+    Company_Units: 'TEST_SOLDIER, TEST_SOLDIER',
+    Build_Cost_Credits: '300',
+    Build_Time_Seconds: '20'
+  });
+  assert(platoon.categories().has('INFANTRY') && platoon.categories().has('ANTIVEHICLE'), 'A platoon has the categories of its soldiers');
+  assert(!platoon.categories().has('VEHICLE'), 'and not the ones of its own mask');
+  const facility = (name, price, time, category = 'AntiVehicle') => {
+    const type = define('SpecialStructure', name, {});
+    const ability = (kind, amount) =>
+      `<Reduce_Production_${kind}_Ability><Applicable_Unit_Categories>${category}</Applicable_Unit_Categories>` +
+      `<${kind}_Reduction_Percentage>${amount}</${kind}_Reduction_Percentage><Stacking_Category>50</Stacking_Category></Reduce_Production_${kind}_Ability>`;
+    type.subs.set('abilities', parseXML(`<Abilities>${ability('Price', price)}${ability('Time', time)}</Abilities>`).children);
+    return { type, owner };
+  };
+  const planet = { ...p, currentCorruption: -1, station: null, garrison: [], orbitalStructures: [], groundStructures: [] },
+    galaxy = { ...g, planets: [planet], fleets: [] };
+  const fullTime = productionTime(galaxy, planet, owner, platoon);
+  assert.equal(productionCost(galaxy, planet, owner, platoon), 300);
+  planet.groundStructures = [facility('TEST_CHEAP_AND_SLOW', 0.5, -1)];
+  assert.equal(productionCost(galaxy, planet, owner, platoon), 150, 'A reduction for a category reaches the platoon');
+  assert.equal(productionTime(galaxy, planet, owner, platoon), fullTime * 2, 'A time penalty counts');
+  planet.groundStructures.push(facility('TEST_FAST', 0.25, 0.25));
+  assert.equal(productionCost(galaxy, planet, owner, platoon), 150, 'The best price of a stacking category counts');
+  assert.equal(productionTime(galaxy, planet, owner, platoon), fullTime * 0.75, 'The best time of a stacking category counts');
+  const unmarked = define('SpecialStructure', 'TEST_UNMARKED', { Build_Cost_Credits: '300' });
+  planet.groundStructures = [facility('TEST_DEFICIT', -1, 0, 'All')];
+  assert.equal(productionCost(galaxy, planet, owner, platoon), 600, 'A price penalty for All counts');
+  assert.equal(productionCost(galaxy, planet, owner, unmarked), 300, 'What has no category is not one of All');
+  for (const name of ['TEST_SOLDIER', 'TEST_PLATOON', 'TEST_CHEAP_AND_SLOW', 'TEST_FAST', 'TEST_UNMARKED', 'TEST_DEFICIT']) db.types.delete(name);
+}
 if (mod < 0) {
   const discounts = G(),
     target = discounts.planets.find(p => p.owner === owner),

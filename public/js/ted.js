@@ -210,8 +210,9 @@ function utf16(r, start, size) {
   return s;
 }
 
-function lightDir(zAngle, tilt) {
-  return [Math.cos(tilt) * Math.cos(zAngle), Math.cos(tilt) * Math.sin(zAngle), Math.sin(tilt)];
+// The way to a light of a map, from its two angles, as in the original game.
+export function lightDir(zAngle, tilt) {
+  return [Math.cos(tilt) * Math.sin(zAngle), -Math.cos(tilt) * Math.cos(zAngle), Math.sin(tilt)];
 }
 
 function parseEnvironment(r, c) {
@@ -246,8 +247,7 @@ function parseEnvironment(r, c) {
       color: color.map(x => x * intensity),
       dir: lightDir(yaw, pitch),
       intensity,
-      specular: i === 0 ? v3(3) || [1, 1, 1] : [1, 1, 1],
-      nativeDir: [Math.sin(yaw) * Math.cos(pitch), -Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch)]
+      specular: i === 0 ? v3(3) || [1, 1, 1] : [1, 1, 1]
     });
   }
   for (const s of strings) if (db.type(s)?.has('Space_Model_Name')) env.skydomes.push(db.type(s));
@@ -268,6 +268,8 @@ const OUTSIDE_MAP = 256;
 
 const mapTerrains = ['Temperate', 'Arctic', 'Desert', 'Forest', 'Swamp', 'Volcanic', 'Urban', 'Space'];
 
+const FACTION_VERSIONS_MAP = 3;
+
 export function parseTED(buffer) {
   const r = new ChunkReader(buffer);
   const map = {
@@ -283,13 +285,16 @@ export function parseTED(buffer) {
     playMax: null,
     // the map's own setting for how a skirmish starts: at the numbered team markers, or, when it is off or missing,
     // with what the map gives each faction
-    teamStarts: false
+    teamStarts: false,
+    // one map that holds a version of the mission for each faction that can own the planet (the corruption missions)
+    hasFactionVersions: false
   };
   const visit = (start, end, depth) => {
     for (const c of r.chunks(start, end)) {
       if (depth === 0 && c.type === 0 && !c.container) {
         for (const k of r.minis(c)) {
-          if (k.type === 6 && k.size === 4) map.terrainType = mapTerrains[r.dv.getUint32(k.start, true)] ?? mapTerrains[0];
+          if (k.type === 5 && k.size === 4) map.hasFactionVersions = r.dv.getInt32(k.start, true) === FACTION_VERSIONS_MAP;
+          else if (k.type === 6 && k.size === 4) map.terrainType = mapTerrains[r.dv.getUint32(k.start, true)] ?? mapTerrains[0];
           else if (k.type === 8) map.textId = utf16(r, k.start, k.size);
           else if (k.type === 9) map.planet = utf16(r, k.start, k.size);
           else if (k.type === 0x12 && k.size >= 1) map.teamStarts = r.dv.getUint8(k.start) !== 0;

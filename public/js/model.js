@@ -1,8 +1,8 @@
 import { diag } from './diag.js';
 import * as THREE from '../vendor/three/build/three.module.js';
-import { forgetOldModels, loadALO } from './alo.js';
+import { forgetOldModels, hasShadowVolume, loadALO } from './alo.js';
 import { loadTexture, whiteTexture, blackTexture, capCopy, capClone } from './dds.js';
-import { gfx } from './gfx.js';
+import { gfx, SHADOW_BIAS } from './gfx.js';
 import { planetVertex, planetFragment } from './planetshader.js';
 import { effectInfo, effectLOD, selectEffectTechnique } from './fxo.js';
 import { fetchBinary } from './vfs.js';
@@ -11,6 +11,7 @@ import { env as gpuEnv } from './gpu/env.js';
 import { skyAtlas } from './skyreflect.js';
 import { DEPTHS_GLSL } from './game/grounddepths.js';
 import { HAZE_LAYER_ROWS } from './game/hazelayers.js';
+import { SHOT_LIGHT_GLSL } from './shotlight.js';
 import { CHANGING_VALUES, loadModEffect, modEffectNow, effectUniforms } from './d3d9/material.js';
 
 const noShadow = new THREE.DepthTexture(1, 1);
@@ -32,6 +33,7 @@ export const lighting = {
   shadowMatrix: { value: new THREE.Matrix4() },
   shadowOn: { value: 0 },
   shadowTexel: { value: 1 / 2048 },
+  shadowBias: { value: SHADOW_BIAS },
   shadowTint: { value: new THREE.Color(-1, -1, -1) },
   fogTint: { value: new THREE.Color(0.8, 0.8, 0.8) },
   fogRange: { value: new THREE.Vector2(0, 0) },
@@ -307,13 +309,14 @@ float fillTerm(vec3 n, vec3 d) {
 #ifndef UNLIT
 uniform highp sampler2DShadow shadowMap;
 uniform mat4 shadowMatrix;
-uniform float shadowOn, shadowTexel;
+uniform float shadowOn, shadowTexel, shadowBias;
 uniform vec3 shadowTint;
+${SHOT_LIGHT_GLSL}
 float sunlit(vec3 wp, vec3 n) {
   if (shadowOn < 0.5) return 1.0;
   vec3 p = (shadowMatrix * vec4(wp + n * 3.0, 1.0)).xyz;
   if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) return 1.0;
-  float d = p.z - 0.0012, o = shadowTexel * 1.4;
+  float d = p.z - shadowBias, o = shadowTexel * 1.4;
   float s = texture(shadowMap, vec3(p.xy, d)) * 2.0;
   s += texture(shadowMap, vec3(p.xy + vec2(-o, -o), d));
   s += texture(shadowMap, vec3(p.xy + vec2(o, -o), d));
@@ -437,9 +440,12 @@ void main() {
   #if defined(BUMP) || defined(SPECGLOW) || defined(REFLECT)
   vec4 nt = texture2D(normalMap, vUv);
   #endif
+  // (the sun and its highlight take the normal map's vector at the length it is stored, as in the original game)
+  vec3 storedNormal = n;
   #ifdef BUMP
   vec3 tn = nt.xyz * 2.0 - 1.0;
-  n = normalize(tn.x * normalize(vTangent) + tn.y * normalize(vBinormal) + tn.z * n);
+  storedNormal = tn.x * normalize(vTangent) + tn.y * normalize(vBinormal) + tn.z * n;
+  n = normalize(storedNormal);
   gloss = nt.a;
   #endif
   #ifdef GLOSS
@@ -457,22 +463,26 @@ void main() {
     n = normalize(n + (ou * (h - hu) + ov * (h - hv)) * 2.6);
     albedo *= 0.62 + 0.76 * h;
     albedo *= mix(vec3(1.0, 0.96, 0.9), vec3(0.9, 0.96, 1.04), dNoise(q * 0.35));
+    storedNormal = n;
   }
   #endif
-  if (!gl_FrontFacing) n = -n;
+  if (!gl_FrontFacing) {
+    n = -n;
+    storedNormal = -storedNormal;
+  }
   vec3 gn = normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0);
   #ifdef DETAIL
   gn = n;
   #endif
   float shadowLit = sunlit(vWorldPos, normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0));
   #ifdef SELF_SHADOW
-  if (shadowOn > 0.5) shadowLit = min(shadowLit, smoothstep(-0.05, 0.05, dot(normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0), sunDir)));
+  if (shadowOn > 0.5) shadowLit = min(shadowLit, smoothstep(-0.05, 0.0, dot(normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0), sunDir)));
   #endif
   bool mapShadow = shadowTint.x >= 0.0;
   vec4 own = placeShade(vTint, tint);
   float sun = (mapShadow && own.w < 0.5 ? 1.0 : mix(mix(0.38, 0.12, own.w), 1.0, shadowLit)) * own.x;
   #ifdef BUMP
-  float sunTerm = max(dot(n, sunDir), 0.0);
+  float sunTerm = clamp(dot(storedNormal, sunDir), 0.0, 1.0);
   #else
   float sunTerm = fillTerm(gn, sunDir);
   #endif
@@ -485,15 +495,16 @@ void main() {
     float bl = length(bd), br = bl / boltAt[i].w;
     if (br < 1.0) boltSum += boltTint[i].rgb * boltTint[i].a * (1.0 - br) * (1.0 - br) * (0.3 + 0.7 * max(dot(gn, bd / max(bl, 0.001)), 0.0));
   }
-  light += min(boltSum, vec3(1.4));
+  light += limitShotLight(min(boltSum, vec3(1.4)), light);
   vec3 v = normalize(cameraPosition - vWorldPos);
-  float sp = pow(max(dot(n, normalize(sunDir + v)), 0.0), 16.0) * sun * own.z;
+  float highlight = clamp(dot(storedNormal, normalize(sunDir + v)), 0.0, 1.0);
+  float sp = pow(highlight, 16.0) * sun * own.z;
   vec4 ls = objectTint(tint) * objectTint(vTint);
   #ifdef NATIVE_MESH_GLOSS_EMISSIVE
   vec3 col = albedo * emissive * 2.0;
   #elif defined(SPECGLOW)
   vec4 st = texture2D(glossMap, vUv);
-  float sh = pow(max(dot(n, normalize(sunDir + v)), 1e-4), st.a * 32.0) * sun * own.z;
+  float sh = pow(max(highlight, 1e-4), st.a * 32.0) * sun * own.z;
   vec3 col = albedo * hullLight(diffuse * light * ls.rgb, own.w) + sunSpecular * st.rgb * sh + emissive * nt.a;
   #else
   vec3 col = albedo * (2.0 * emissive + hullLight(diffuse * light * ls.rgb, own.w)) + specular * sunSpecular * sp * gloss;
@@ -1141,6 +1152,7 @@ function applyModEffect(m, compiled, params, format, teamColor, planet = false) 
     shadowMatrix: lighting.shadowMatrix,
     shadowOn: lighting.shadowOn,
     shadowTexel: lighting.shadowTexel,
+    shadowBias: lighting.shadowBias,
     shadowTint: lighting.shadowTint,
     ...(ours.boneMatrices ? { boneMatrices: ours.boneMatrices } : {}),
     ...(ours.boneTex ? { boneTex: ours.boneTex } : {}),
@@ -1164,6 +1176,7 @@ function applyModEffect(m, compiled, params, format, teamColor, planet = false) 
     hazeLayers: lighting.hazeLayers,
     ambient: lighting.ambient,
     sunDir: lights.sunDir,
+    sunColor: lights.sunColor,
     fillDir: lights.fillDir,
     fillDir2: lights.fillDir2
   };
@@ -1197,14 +1210,16 @@ export function gameEffectMaterial(compiled, params, format = 'NU2') {
   return m;
 }
 
+// A material and those of its effect's further passes, in the order they are drawn.
+export const passMaterials = material => [material, ...(extraPassMaterials.get(material) || [])];
+
 // What draws one surface of a model that stands by itself (a cockpit's): a material for each pass, and the values its
 // shader reads. These can change while it is drawn when the shader is a mod's own. Load its effect first (loadEffectsOf).
 export function surfaceMaterials({ shader, params }, format) {
-  const compiled = modEffectNow(shader, gfx.shader | 0),
-    all = material => [material, ...(extraPassMaterials.get(material) || [])];
-  if (!compiled || compiled.skinned) return { materials: all(makeMaterial({ shader, params }, format, null)), values: null };
+  const compiled = modEffectNow(shader, gfx.shader | 0);
+  if (!compiled || compiled.skinned) return { materials: passMaterials(makeMaterial({ shader, params }, format, null)), values: null };
   const values = { ...params, [CHANGING_VALUES]: true },
-    materials = all(gameEffectMaterial(compiled, values, format));
+    materials = passMaterials(gameEffectMaterial(compiled, values, format));
   for (const material of materials)
     material.side = (compiled.renderStates.get(RS.cullMode) ?? 1) === 1 ? THREE.DoubleSide : THREE.FrontSide;
   return { materials, values };
@@ -1732,7 +1747,10 @@ export function dropPrebuilt() {
   prebuilt.clear();
 }
 
-const HEADLESS = new THREE.MeshBasicMaterial();
+const HEADLESS = new THREE.MeshBasicMaterial(),
+  HEADLESS_SEE_THROUGH = new THREE.MeshBasicMaterial({ transparent: true });
+// mesh -> { bones, boneMap }, for the meshes whose corners are moved by bones of their own
+export const skinOfMesh = new WeakMap();
 const seeThrough = shader => shader === 'meshshield.fx' || (shader !== 'planet.fx' && (ADDITIVE.test(shader) || ALPHA.test(shader)));
 
 // The detail level a mesh is made for, from the digit after _LOD in its name (more is finer); null for a mesh without one.
@@ -1778,7 +1796,7 @@ export function buildModel(model, { teamColor = null, showHidden = false, alt = 
 
   const drawnLevel = highestDetailLevel(model.meshes);
   const tmpBox = new THREE.Box3();
-  const selfShadow = model.meshes.some(mesh => mesh.subs.some(sub => /shadowvolume/i.test(sub.material?.shader || '')));
+  const selfShadow = hasShadowVolume(model);
   const hasAlt = new Set(
     alt
       ? model.meshes
@@ -1815,7 +1833,8 @@ export function buildModel(model, { teamColor = null, showHidden = false, alt = 
       if (SKIP.test(sub.material.shader)) continue;
       const geo = makeGeometry(model, sub.geometry);
       if (headless) {
-        const obj = new PartMesh(geo, HEADLESS);
+        const obj = new PartMesh(geo, seeThrough(sub.material.shader) ? HEADLESS_SEE_THROUGH : HEADLESS);
+        if (skinnedMesh && sub.geometry.boneMap) skinOfMesh.set(obj, { bones: inst.bones, boneMap: sub.geometry.boneMap });
         group.add(obj);
         any = true;
         if (!mesh.hidden && !seeThrough(sub.material.shader)) {
@@ -1829,6 +1848,7 @@ export function buildModel(model, { teamColor = null, showHidden = false, alt = 
       if (obj.material.defines.SKINNED && sub.geometry.boneMap) {
         const skin = { mesh: obj, boneMap: sub.geometry.boneMap, mats: null };
         inst.skins.push(skin);
+        skinOfMesh.set(obj, { bones: inst.bones, boneMap: sub.geometry.boneMap });
         obj.onBeforeRender = () => {
           obj.material.uniforms.boneMatrices.value = skin.mats || IDENTITY_BONES;
           obj.material.uniformsNeedUpdate = true;

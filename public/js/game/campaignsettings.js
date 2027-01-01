@@ -66,6 +66,17 @@ export function applyGroundAutoResolve(g, setup) {
   else if (!setup.restore.battleModes && (setup.shooter || setup.spaceShooter)) g.battleModes = battlefrontOf(setup);
 }
 
+// The choices of the options screen as a running galaxy has them, for a campaign its story loads next: a mod whose menu
+// conquest only picks the real one would otherwise start that one without them.
+export function carriedOptions(galaxy) {
+  return {
+    groundAutoResolve: !!galaxy?.groundAutoResolve,
+    ...(galaxy?.randomEvents !== undefined ? { randomEvents: !!galaxy.randomEvents } : {}),
+    battleModes: { ...galaxy?.battleModes },
+    ...Object.fromEntries(POP_ROWS.map(row => [row.key, galaxy?.[row.key] || 0]))
+  };
+}
+
 // Pop cap overrides for the battles a galactic conquest fights. 0 keeps the game's own caps (the faction's space cap,
 // the planet's ground force limit). Space uses the skirmish lobby's scale; ground caps start near 10, so land gets
 // finer steps.

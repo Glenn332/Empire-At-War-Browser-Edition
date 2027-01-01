@@ -12,7 +12,8 @@ import { typeCopiesOf } from './game/typecopies.js';
 import { forceRows, landOverlordRow, pilotRows } from './game/battlefrontsettings.js';
 import { skySettings } from './game/skysettings.js';
 import { tacticalIntro } from './game/tacticalintro.js';
-import { cheatsAllowed, applyBattlePopulation } from './game/cheats.js';
+import { cheatsAllowed, startBattleCheats, restoreGodUnits, spaceOwners } from './game/cheats.js';
+import { followRevealCheat } from './game/reveal.js';
 import { TacticalMarker } from './game/tacticalobjects.js';
 import { initCursorLock } from './cursorlock.js';
 import { initSoftCursor } from './softcursor.js';
@@ -21,7 +22,7 @@ import { inApp } from './platform.js';
 import { colorizes } from './game/teamcolor.js';
 import { setTacticalRules, setSkirmishRules } from './game/tacticalrules.js';
 import { provideBonus } from './game/bonusmissions.js';
-import { linkedParent, authoredMapOwner, ensureMissionPlayers, reportLinkedVictory } from './game/linktactical.js';
+import { linkedParent, authoredMapOwner, keepDefendersVersion, ensureMissionPlayers, reportLinkedVictory } from './game/linktactical.js';
 import { StoryFlags } from './game/storyflags.js';
 import { missionAudio } from './game/tacticalmission.js';
 import { mpBattleParent } from './game/galacticmpbattle.js';
@@ -42,6 +43,7 @@ import { loadALA, animName } from './ala.js';
 import { loadIcons, iconUrl } from './icons.js';
 import { Audio } from './audio.js';
 import { Renderer, loadBlobMaterials } from './game/render.js';
+import { gunOf } from './game/shotmodels.js';
 import { loadTacticalCamera, loadTacticalCameraData } from './game/tacticalcameradata.js';
 import { World, Player, Team, modelsForType, buildListFor, isUpgradeType, resetEntityIds, isBuildPadType, isSquadronType, placeMapShip } from './game/sim.js';
 import { UnitPoses } from './game/unitposes.js';
@@ -73,6 +75,8 @@ import { texturesReady, eachTextureReady, loadTexture, textureBytes, dxtSupporte
 import { loadParticles } from './particles.js';
 import { Advisor } from './game/advisor.js';
 import { FrontEnd } from './game/frontend.js';
+import { playStartupMovies } from './game/startupmovies.js';
+import { wreckPieces, wreckScripts } from './game/scriptobjects.js';
 import { InstantBattle, placeInstantBattle, shipsOf, pickName, leftOutOfInstant } from './game/instantbattle.js';
 import { openInstantBattle } from './game/instantmenu.js';
 import { emptyBattleSetup, openModeSetup } from './game/modesetup.js';
@@ -157,6 +161,7 @@ import { stepDualFlash, tutorialFx, tutorialReward } from './game/tutorialreward
 import { openRetryDialog } from './game/retrydialog.js';
 import { PALETTE as SLOT_COLORS, MAX_SLOTS } from './game/slotrows.js';
 import { leaveTo, guardLeaving } from './leaveguard.js';
+import { loadBattlefrontPilots } from './game/battlefrontpilots.js';
 import { Beacons, beaconType } from './game/beacons.js';
 import { SpectatorView } from './game/spectator.js';
 import { switchTarget } from './game/switchsides.js';
@@ -405,6 +410,7 @@ class Game {
     // (before the map is read, which can have some of them on it)
     useMadeTypes([...(this.setup.campaign?.galaxy?.madeTypes || []), ...(spaceShooter ? await typeCopiesOf(this.setup) : [])]);
     let map = await loadMap(mapFile, { teams: teamFactions.length, instant: !!this.setup.instant, packed: this.setup.dynamicMap });
+    keepDefendersVersion(this.setup, map);
     if (spaceShooter && ground) map = await layGround(map, ground);
     ensureMissionPlayers(this.setup, map);
     startEnvironment(map, this.setup);
@@ -471,6 +477,9 @@ class Game {
     for (const o of map.objects) modelsForType(startAreas.typeFor(o) || o.type, factions, names, seen, isPad(o.type) ? null : later);
     if (this.setup.attract)
       for (const t of await scriptTypes(map.objects.map(o => o.type.str('Lua_Script').trim()))) modelsForType(t, null, names, seen, null);
+    // a wreck's script runs the moment a ship dies, so what it creates cannot wait for the art that streams in later
+    this.wreckPieces = wreckPieces(await scriptTypes([...new Set([...seen].flatMap(wreckScripts))]));
+    for (const t of this.wreckPieces) modelsForType(t, null, names, seen, null);
     const tacticalWeapons = [...seen].filter(isTacticalSuperweapon),
       superweaponAssets = new Set();
     if (tacticalWeapons.length)
@@ -621,6 +630,7 @@ class Game {
         .then(h => {
           this.scripts = h;
           world.scripts = h;
+          h?.readAhead(this.wreckPieces);
           if (h && new URLSearchParams(location.search).has('noplans')) h.plansOff = true;
           if (h && !this.setup.net) h.budgetMs = 4;
         })
@@ -679,7 +689,7 @@ class Game {
     world.viewer = human;
     world.fog = this.setup.fog !== false;
     world.cheats = cheatsAllowed(this.setup, !!this.setup.net);
-    applyBattlePopulation(world, this.setup.popFree, faction => world.players.filter(p => p.factionName?.toUpperCase() === faction));
+    startBattleCheats(world, this.setup, this.setup.restore?.battle, spaceOwners(world));
 
     world.skirmish = !this.setup.attract && !this.setup.benchmark && !this.setup.campaign && !this.setup.instant && !this.setup.emptyBattle;
     world.campaign = !!this.setup.campaign;
@@ -778,6 +788,8 @@ class Game {
           x = loaded.refs.get(e) || null;
         return n === undefined ? x : x?.fighters?.[+n] || null;
       });
+    if (loaded) restoreGodUnits(world, this.setup.restore.battle, this.savedThing);
+    followRevealCheat(this);
     if (loaded && this.retreat && this.setup.restore.battle.retreat)
       this.retreat.restore(this.setup.restore.battle.retreat, this.savedThing);
     if (loaded) this.loadedSave = { save: this.setup.restore, refs: loaded.refs };
@@ -806,7 +818,7 @@ class Game {
     await loadGameFonts();
     await loadDialogs().catch(() => null);
     this.losses = new Map();
-    this.renderer.setSelectionArt(human.faction);
+    this.renderer.setSelectionArt(human.faction, this.setup.net ? human.color : null);
     this.hudAssets = globalThis.headlessHost
       ? null
       : await loadHudAssets(human.factionName).catch(e => {
@@ -2607,12 +2619,13 @@ class Game {
     }
     for (const p of w.projectiles) {
       if (p.cx === undefined) {
-        // (a shot told to be seen leaving its gun is drawn from there on, others after their first step)
-        const from = p.shownFrom || p;
+        // (a shot is drawn from its gun on, though it has flown its first step by now)
+        const gun = gunOf(p),
+          from = gun || p;
         p.px = from.x;
         p.py = from.y;
         p.pz = from.z;
-        p.pa = p.shownFrom ? 0 : p.age;
+        p.pa = gun ? 0 : p.age;
       } else {
         p.px = p.cx;
         p.py = p.cy;
@@ -2936,6 +2949,7 @@ async function boot() {
   }
   try {
     await loadGameData(progress);
+    await loadBattlefrontPilots().catch(error => console.warn(`Battlefront pilots: ${error.message}`));
     new Pointers(document.documentElement).set('POINTER_NORMAL');
     progress('Loading interface', 1);
     await loadIcons();
@@ -4064,6 +4078,8 @@ async function boot() {
     launch(staged0);
     return;
   }
+  if (window.parent === window && !params.has('nomenu') && !sessionStorage.getItem(MENU_NOTICE))
+    await playStartupMovies(audio).catch(error => console.warn('startup movies', error));
   await mainMenu();
   const notice = sessionStorage.getItem(MENU_NOTICE);
   sessionStorage.removeItem(MENU_NOTICE);

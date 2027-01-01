@@ -23,7 +23,7 @@ function saveable(g) {
     s &&
     !g.over &&
     !g.noSave &&
-    !g.galaxy?.observer &&
+    !(g.galaxy && g.observer) &&
     !g.net &&
     !s.attract &&
     !s.benchmark &&

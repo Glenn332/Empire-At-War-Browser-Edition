@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SHADOW_BIAS } from '../gfx.js';
 
 const CORNERS = [
   [-1, -1],
@@ -61,4 +62,17 @@ export function fitShadowToView(view, light, cx, cy, z0, cap, { margin = 0.06, l
   light.bottom = y0;
   light.top = y1;
   light.updateProjectionMatrix();
+}
+
+// In dots of the shadow map: with the light from above, and how many more the further it comes from the side.
+const BIAS_DOTS = 1;
+const BIAS_SIDEWAYS_DOTS = 2.5;
+
+// The least distance that keeps ground from shading itself: a few dots of the shadow map, however deep the map is. With a
+// share of its depth instead, low things would lose their shadows as the map covers more land.
+export function shadowBiasFor(light, size) {
+  const dot = Math.max(light.right - light.left, light.top - light.bottom) / size,
+    { x, y, z } = local.set(0, 0, 1).transformDirection(light.matrixWorld),
+    sideways = Math.hypot(x, y) / Math.max(z, 0.01);
+  return Math.min(SHADOW_BIAS, (dot * (BIAS_DOTS + BIAS_SIDEWAYS_DOTS * sideways)) / (light.far - light.near));
 }

@@ -12,7 +12,8 @@ import { loadTextureCanvas } from '../dds.js';
 import { buildCost, buildTime, isUpgradeType, isSquadronType, isCompanyType, companySpaceUnits, spacePop, reinforcePop, hiddenInJump, directState } from './sim.js';
 import { ids } from './commands.js';
 import { CommandBar } from './hud.js';
-import { pressed, held, groupKey, withKey, bothButtonsRotate, keysOf, keyName, edgePan, mouseBind, scrollScale, fastScrollFactor } from './keybinds.js';
+import { RightButtonScroll } from './rightscroll.js';
+import { pressed, held, groupKey, withKey, bothButtonsRotate, rightButtonScroll, keysOf, keyName, edgePan, mouseBind, scrollScale, fastScrollFactor } from './keybinds.js';
 import { ControlGroups, drawGroupBadge } from './controlgroups.js';
 
 const ORDER_KEYS = [
@@ -23,6 +24,7 @@ const ORDER_KEYS = [
   ['WAYPOINT', 'waypoint']
 ];
 import { Pointers, tacticalPointer } from './pointers.js';
+import { PointerLine, pointedByShape } from './pointershape.js';
 import { Radar } from './radar.js';
 import { DoubleClick } from './doubleclick.js';
 import { showHand, formation, slotAt, stretched, laidOut, WHEEL_TURN } from './placehand.js';
@@ -224,6 +226,7 @@ export class UI {
     this.midTwice = new DoubleClick();
     this.lastAlert = -100;
     this.placing = null;
+    this.rightScroll = new RightButtonScroll();
     this.reinSig = null;
     this.lateFleetHud = null;
     this.bar = game.hudAssets ? new CommandBar(game, this, game.hudAssets) : null;
@@ -337,6 +340,12 @@ export class UI {
     rig.yaw += turn;
   }
 
+  // Moves the camera the way the mouse goes, for the middle drag and the right drag.
+  panCamera(mouseX, mouseY) {
+    const scale = (this.r.rig.dist / this.r.height) * 1.1;
+    this.r.rig.pan(mouseX * scale, -mouseY * scale);
+  }
+
   mouseDown(e) {
     if (this.game.controlsLocked) return;
     this.game.audio.unlock();
@@ -360,6 +369,7 @@ export class UI {
       this.drag = null;
       this.pendingCommand = null;
       this.endMoveDrag();
+      this.rightScroll.stop();
       this.turnDrag = { x: m.x };
       return;
     }
@@ -402,10 +412,15 @@ export class UI {
         return;
       }
       this.pendingCommand = { x: m.x, y: m.y, ctrl: e.ctrlKey, shift: e.shiftKey || e.altKey, fast: this.rightTwice.hit(m.x, m.y) };
+      // With the option on, a right drag scrolls and so cannot lay out a line or a heading too.
+      if (rightButtonScroll() && !orbit && !this.game.scrollLocked) {
+        this.rightScroll.press(m.x, m.y, this.r.width, this.r.height);
+        return;
+      }
       const movers = this.mine().filter(s => !s.dead && (s.isSquad || s.isMobile)),
         g = this.r.pickGround(m.x, m.y),
         h = this.pick(m.x, m.y);
-      if (globalThis.lineMove !== false && movers.length > 1 && g && !(h && h.player.id >= 0 && h.player.team !== this.player.team))
+      if (globalThis.lineMove !== false && movers.length > 1 && g && !this.canAttack(h))
         this.moveDrag = { sx: m.x, sy: m.y, a: { x: g.x, y: g.y }, movers, on: false, perm: 0, ghosts: [] };
       else if (movers.length === 1 && !movers[0].isSquad && g) {
         const own = h && (h.squad || h);
@@ -445,11 +460,15 @@ export class UI {
       return;
     }
     if (this.panDrag) {
-      const k = (this.r.rig.dist / this.r.height) * 1.1;
-      // the middle drag moves the camera the way the mouse goes
-      this.r.rig.pan((e.clientX - this.panDrag.x) * k, -(e.clientY - this.panDrag.y) * k);
+      this.panCamera(e.clientX - this.panDrag.x, e.clientY - this.panDrag.y);
       this.panDrag.x = e.clientX;
       this.panDrag.y = e.clientY;
+    }
+    if (!(e.buttons & 2)) this.rightScroll.stop();
+    const scrolled = this.rightScroll.move(e.clientX, e.clientY);
+    if (scrolled) {
+      this.pendingCommand = null;
+      this.panCamera(scrolled.x, scrolled.y);
     }
     if (
       this.ctrlTurn &&
@@ -487,6 +506,7 @@ export class UI {
       return;
     }
     if (e.button === 1) this.panDrag = null;
+    if (e.button === 2) this.rightScroll.stop();
     if (e.button === this.ctrlTurn?.button) this.ctrlTurn = null;
     if (this.turnDrag?.tilt ? e.button === this.turnDrag.button : (e.button === 0 || e.button === 2) && this.turnDrag) {
       this.turnDrag = null;
@@ -498,7 +518,7 @@ export class UI {
       if (md.on) {
         this.pendingCommand = null;
         const h = md.single ? this.pick(e.clientX, e.clientY) : null;
-        if (h && !h.dead && h.player.id >= 0 && h.player.team !== this.player.team && !h.isPad) this.commandAt(e.clientX, e.clientY, false);
+        if (!h?.dead && this.canAttack(h)) this.commandAt(e.clientX, e.clientY, false);
         else this.finishMoveDrag(md, e.ctrlKey);
         return;
       }
@@ -1444,23 +1464,43 @@ export class UI {
       }
     }
     if (best) return best;
+    const line = this.pointerLine(x, y);
+    let nearest = null,
+      nearestDistance = Infinity,
+      nearestScore = Infinity;
     for (const s of all) {
-      if (!this.sees(s)) continue;
+      if (s.scriptHidden || !this.sees(s)) continue;
       this.screenOf(s, p);
       if (p.behind) continue;
       const r = this.screenRadius(s);
       let d = Math.hypot(p.x - x, p.y - y);
-      if (d > r) {
+      const inCircle = d <= r,
+        byShape = inCircle && pointedByShape(s, r),
+        distance = byShape ? line.distanceTo(this.world, s) : Infinity;
+      if (!inCircle || (byShape && distance === Infinity)) {
         if (d > r * 4 || s.isSquad || !s.hpDriven || !this.hardpointAt(s, x, y, 26)) continue;
-        d = r;
+        d = Math.min(d, r);
       }
       const score = d / r + r * 0.002;
-      if (score < bd) {
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        nearestScore = score;
+        nearest = s;
+      } else if (distance === Infinity && score < bd) {
         bd = score;
         best = s;
       }
     }
-    return best;
+    return nearestScore < bd ? nearest : best;
+  }
+
+  pointerLine(x, y) {
+    return (this.line ||= new PointerLine()).aim(this.r.camera, x, y, this.r.width, this.r.height);
+  }
+
+  // Whether an attack order can be given on this object: an enemy's, and one that shots can hit.
+  canAttack(s) {
+    return !!s && !s.isPad && s.player.id >= 0 && s.player.team !== this.player.team && (s.isSquad || s.targetableUnit);
   }
 
   // An ability aimed for units that are not selected (the Death Star II's superlaser switch).
@@ -1512,7 +1552,7 @@ export class UI {
     if (!mine.length) return true;
     const voice = this.voiceOf(mine);
     const hit = this.systemUnder(this.hover, x, y) || this.pick(x, y);
-    const hostile = hit && hit.player.id >= 0 && hit.player.team !== this.player.team && !hit.isPad;
+    const hostile = this.canAttack(hit);
     if (this.armed === 'attack') {
       if (!hostile) {
         this.game.message(ownText('Select an enemy to attack'), 'bad');
@@ -1611,13 +1651,15 @@ export class UI {
   // Whether the cursor is still on this object by the tests pick() uses: its icon, its screen circle, or for a
   // ship with hardpoints a hardpoint or the spread of its hardpoints.
   stillUnder(s, x, y) {
-    if (!s || s.dead || !this.sees(s) || hiddenInJump(s)) return false;
+    if (!s || s.dead || s.scriptHidden || !this.sees(s) || hiddenInJump(s)) return false;
     if (s._iconFrame === this.overlayFrame) {
       const h = s._iconSize / 2 + 2;
       if (Math.abs(x - s._iconX) <= h && Math.abs(y - s._iconY) <= h) return true;
     }
     const p = this.screenOf(s, (this._still ||= {}));
-    if (!p.behind && Math.hypot(p.x - x, p.y - y) <= this.screenRadius(s)) return true;
+    const radius = this.screenRadius(s);
+    if (!p.behind && Math.hypot(p.x - x, p.y - y) <= radius)
+      if (!pointedByShape(s, radius) || this.pointerLine(x, y).distanceTo(this.world, s) < Infinity) return true;
     return !s.isSquad && !!s.hpDriven && (!!this.hardpointAt(s, x, y, 26) || this.amongHardpoints(s, x, y));
   }
 
@@ -1705,7 +1747,7 @@ export class UI {
     if (!mine.length) return;
     const hit = this.systemUnder(this.hover, x, y) || this.pick(x, y) || (this.hover && !this.hover.dead ? this.hover : null);
     const voice = this.voiceOf(mine);
-    if (hit && hit.player.team !== this.player.team && hit.player.id >= 0 && !hit.isPad) {
+    if (this.canAttack(hit)) {
       const hp = this.hardpointAt(hit, x, y);
       this.game.command({ c: 'attack', u: ids(mine), t: hit.id, hp: hp && hit.hardpoints ? hit.hardpoints.indexOf(hp) : -1 });
       this.pingTarget(hit, hp, '#ff5a4d');
@@ -1866,7 +1908,7 @@ export class UI {
     }
     (this.arcView ||= new ArcView(this.r.scene)).update(this.direct ? this.world.directArcs(this.direct, (this.arcs ||= [])) : NO_ARCS);
     const f = this.following;
-    if (f && (f.dead || (f.isSquad && !f.fighters.length) || px || py || this.panDrag)) this.following = null;
+    if (f && (f.dead || (f.isSquad && !f.fighters.length) || px || py || this.panDrag || this.rightScroll.on)) this.following = null;
     if (this.track?.on && this.following !== f) this.endTrack();
     else if (f && this.following) {
       const c = this.track?.on ? this.track.focus(f) : f;
@@ -1910,13 +1952,13 @@ export class UI {
       pointers.set(
         tacticalPointer({
           turning: !!this.turnDrag,
-          scrolling: !!this.panDrag,
+          scrolling: !!this.panDrag || this.rightScroll.on,
           direct: this.direct ? (this.world.directBears(this.direct, this.direct.direct?.target) ? 'in' : 'out') : null,
           box: this.drag?.box,
           armed: this.armed,
           placing: this.placing,
           pad: () => !!h?.isPad && this.world.buildOptions(h, this.player).length > 0,
-          hover: !h ? null : h.player === this.player ? 'own' : h.player.id >= 0 && h.player.team !== this.player.team ? 'enemy' : 'other',
+          hover: !h ? null : h.player === this.player ? 'own' : this.canAttack(h) ? 'enemy' : 'other',
           act: sel.length > 0,
           attack: sel.some(s => s.hasWeapons || (s.isSquad && s.fighters.some(f => !f.dead && f.hasWeapons))),
           force: k.has('ControlLeft') || k.has('ControlRight')

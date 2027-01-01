@@ -1,4 +1,4 @@
-// Controllers and flight sticks: what the D-pad goes to, what Battlefront sees of a controller, and how the axes, hats
+// Controllers and flight sticks: what the D-pad goes to, what Battlefront sees of a controller, the player's own buttons, and how the axes, hats
 // and buttons of a flight stick and throttle reach the craft.
 import assert from 'node:assert/strict';
 
@@ -9,6 +9,7 @@ Object.defineProperty(globalThis, 'navigator', { value: { getGamepads: () => con
 
 const { nearestThatWay } = await import('../public/js/padinput.js');
 const { gamePad } = await import('../public/js/padview.js');
+const { BUTTON, PAD_LAYOUTS, assignPadButton, givePadButton, isPadButtonAwaited, listenForPadButton, padKey, padLayout, padText, resetPadLayout } = await import('../public/js/padlayouts.js');
 const { FlightStick, assignControl, controlName, flightLayout, hatQuarter, invertAxis, isFlightDevice, resetFlightLayout } = await import('../public/js/flightstick.js');
 
 const HAT_AT_REST = 3.2857;
@@ -27,6 +28,37 @@ const press = (from, index, isDown = true) => (from.buttons[index] = { pressed: 
 }
 
 assert.equal(gamePad(), null, 'no controller, none for Battlefront');
+
+// the player's own buttons: two swap, each part of the game has its own, and the texts name them
+{
+  const isWhole = id => assert.deepEqual([...padLayout(id)].sort((a, b) => a - b), Object.values(BUTTON));
+  assignPadButton('land', BUTTON.A, BUTTON.X);
+  assert.equal(padKey('land', BUTTON.A), 'X');
+  assert.equal(padKey('land', BUTTON.X), 'A');
+  assert.equal(padKey('fighter', BUTTON.A), 'A');
+  assert.equal(padText('land', 'View + A'), 'View + X');
+  assert.equal(padText('land', 'L3, B, A'), 'L3, B, X');
+  assignPadButton('land', BUTTON.A, BUTTON.B);
+  isWhole('land');
+  assert.deepEqual([BUTTON.A, BUTTON.B, BUTTON.X].map(button => padKey('land', button)), ['B', 'X', 'A']);
+  assert.deepEqual(JSON.parse(kept.get('swr-controller-buttons')).land, [...padLayout('land')]);
+  assignPadButton('fighter', BUTTON.UP, BUTTON.R3);
+  assert.equal(padText('fighter', 'View + D-pad'), 'View + R3 / D-pad left / D-pad right / D-pad down');
+  assert.equal(padText('fighter', 'Next subsystem'), 'Next subsystem');
+  resetPadLayout('land');
+  assert.equal(padKey('land', BUTTON.A), 'A');
+  assert.equal(padKey('fighter', BUTTON.UP), 'R3', 'the other parts keep theirs');
+  resetPadLayout();
+  assert.equal(padKey('fighter', BUTTON.UP), 'D-pad up');
+  assert.equal(kept.has('swr-controller-buttons'), false);
+  for (const { id, rows } of PAD_LAYOUTS) assert.equal(new Set(rows.map(([usual]) => usual)).size, rows.length, id + ' names a button once');
+  let given = null;
+  const stop = listenForPadButton(button => (given = button));
+  givePadButton(BUTTON.RB);
+  assert.equal(given, BUTTON.RB);
+  assert.equal(isPadButtonAwaited(), false);
+  stop();
+}
 
 // a hat reported as an axis: eighths clockwise from up, outside -1 to 1 when let go
 assert.equal(hatQuarter(-1), 0);

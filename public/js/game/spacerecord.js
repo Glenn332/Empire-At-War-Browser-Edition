@@ -406,6 +406,7 @@ export class SpaceRecorder {
       b: p.b,
       missile: !!p.missile,
       shownFrom: p.shownFrom || undefined,
+      gun: p.sx === undefined ? undefined : [p.sx, p.sy, p.sz || 0],
       fuse: p.fuse,
       from: p.from ? p.from.id : 0
     });

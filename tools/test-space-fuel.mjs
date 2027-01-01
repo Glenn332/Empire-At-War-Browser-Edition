@@ -44,16 +44,24 @@ const objects = placements.map(placement => {
 const dock = objects.find(unit => unit.type.name === 'Empire_Dock_Destroyable');
 const target = objects.find(unit => unit.type === container && Math.abs(unit.x - 443) < 1);
 const ship = world.spawn(corvette, rebel, 1100, -3200);
+const width = 1920, height = 1080;
+const camera = new THREE.PerspectiveCamera(50, width / height, 1, 100000);
+camera.up.set(0, 0, 1);
+camera.position.set(516, -3567, 1800);
+camera.lookAt(target.x, target.y, target.z);
+camera.updateMatrixWorld();
+const onScreen = (x, y, z, point = {}) => {
+  const spot = new THREE.Vector3(x, y, z).project(camera);
+  return Object.assign(point, { x: (spot.x + 1) / 2 * width, y: (1 - spot.y) / 2 * height, behind: spot.z > 1 });
+};
 const controls = Object.assign(Object.create(UI.prototype), {
   world, player: rebel, selection: [ship], overlayFrame: 1,
   game: { command: command => execute(world, rebel, command) },
-  r: {
-    camera: { position: { x: 516, y: -3567, z: 1800 }, fov: 50 }, height: 1080,
-    project: (x, y, z, point) => Object.assign(point, { x: x / 2, y: y / 2 })
-  },
+  r: { camera, width, height, project: onScreen },
   voiceOf() {}, pingTarget() {}, sayAttack() {}
 });
-controls.commandAt(target.x / 2, target.y / 2, false);
+const click = onScreen(target.x, target.y, target.z);
+controls.commandAt(click.x, click.y, false);
 assert.equal(ship.order.target?.id, target.id, 'a direct order can target the fuel beside the dock');
 for (let i = 0; i < 300 && !target.dead; i++) world.update(1 / 30);
 assert.ok(target.dead, 'corvette fire hits the raised containers');

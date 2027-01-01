@@ -9,6 +9,9 @@ import * as THREE from 'three';
 const { UI } = await import('../public/js/game/ui.js');
 const { LandUI } = await import('../public/js/game/landhud.js');
 const { LandGame } = await import('../public/js/game/landgame.js');
+const { World } = await import('../public/js/game/sim.js');
+const { LandWorld } = await import('../public/js/game/land.js');
+const { solidOfTriangles } = await import('../public/js/game/collmesh.js');
 const { tacticalPointer, pointerFrameName, Pointers } = await import('../public/js/game/pointers.js');
 
 // animated pointer frame names
@@ -151,6 +154,72 @@ const spacePointer = (ui, h) =>
   assert.equal(ui.hover, null, 'a squad that walked off the cursor is no longer hovered');
 }
 
+// ---- what the attack pointer shows over ----
+const typeWith = (tags = {}) => ({ str: tag => tags[tag] || '', list: tag => (tags[tag] ? [tags[tag]] : []), bool: tag => tags[tag] === 'Yes' });
+{
+  const ui = spaceUI(() => null),
+    neutral = { id: -1, team: { id: -1 } };
+  assert.ok(ui.canAttack({ player: foe, targetableUnit: true }));
+  assert.ok(ui.canAttack({ player: foe, isSquad: true }));
+  assert.ok(!ui.canAttack({ player: foe, targetableUnit: false }), 'nothing shots pass through');
+  assert.ok(!ui.canAttack({ player: neutral, targetableUnit: true }), 'nothing neutral');
+  assert.ok(!ui.canAttack({ player: foe, targetableUnit: true, isPad: true }));
+  assert.ok(!ui.canAttack({ player: me, targetableUnit: true }));
+  assert.ok(!ui.canAttack(null));
+}
+{
+  // a long frame seen from above: the circle around it takes in the open space beside it
+  const camera = new THREE.PerspectiveCamera(50, 1, 1, 10000);
+  camera.position.set(0, 0, 1000);
+  camera.updateMatrixWorld();
+  camera.updateProjectionMatrix();
+  const frame = { id: 20, player: foe, x: 0, y: 0, z: 0, heading: -Math.PI / 2, scale: 1, visualRadius: 300, targetableUnit: true };
+  frame.coll = solidOfTriangles([
+    [-300, -20, 0, 300, -20, 0, 300, 20, 0],
+    [-300, -20, 0, 300, 20, 0, -300, 20, 0]
+  ]);
+  const at = (x, y) => {
+    const p = new THREE.Vector3(x, y, 0).project(camera);
+    return [(p.x * 0.5 + 0.5) * 800, (0.5 - p.y * 0.5) * 800];
+  };
+  const ui = Object.create(UI.prototype);
+  Object.assign(ui, {
+    player: me,
+    overlayFrame: 1,
+    r: { camera, width: 800, height: 800, project: (x, y, z, out) => Object.assign(out, { x: at(x, y)[0], y: at(x, y)[1], behind: false }) },
+    world: { meshStep: World.prototype.meshStep, selectablesInto: () => [frame] },
+    sees: () => true
+  });
+  assert.equal(ui.pick(...at(200, 0)), frame, 'on the frame');
+  assert.equal(ui.pick(...at(0, 150)), null, 'in the circle around it but beside the frame');
+  assert.ok(ui.stillUnder(frame, ...at(200, 0)));
+  assert.ok(!ui.stillUnder(frame, ...at(0, 150)));
+  frame.scriptHidden = true;
+  assert.equal(ui.pick(...at(200, 0)), null, 'hidden by a script');
+}
+{
+  const camera = new THREE.PerspectiveCamera(55, 1, 5, 40000);
+  camera.position.set(0, -300, 300);
+  camera.up.set(0, 0, 1);
+  camera.lookAt(0, 0, 0);
+  camera.updateMatrixWorld();
+  camera.updateProjectionMatrix();
+  const soldier = { x: 0, y: 0, z: 0, aimZ: 6, body: 4, squad: { members: [] }, side: 1, type: typeWith({ Collidable_By_Projectile_Living: 'Yes' }) },
+    world = { units: [soldier], team: [0, 1, 2], wild: 2, ally: LandWorld.prototype.ally, enemy: LandWorld.prototype.enemy };
+  const game = Object.create(LandGame.prototype);
+  Object.assign(game, { camera, iconHits: [], me: 0, world, groundAt: () => null });
+  const p = new THREE.Vector3(0, 0, 6).project(camera),
+    spot = [((p.x + 1) / 2) * innerWidth, ((1 - p.y) / 2) * innerHeight];
+  assert.equal(game.unitAt(...spot), soldier);
+  assert.ok(game.canAttack(soldier));
+  assert.ok(!game.canAttack({ ...soldier, side: world.wild }), 'neutral people');
+  assert.ok(game.canAttack({ ...soldier, side: world.wild, squad: { native: true } }), 'hostile natives');
+  assert.ok(!game.canAttack({ ...soldier, type: typeWith() }), 'nothing shots pass through');
+  assert.ok(!game.canAttack({ ...soldier, side: 0 }));
+  soldier.scriptHidden = true;
+  assert.equal(game.unitAt(...spot), null, 'hidden by a script');
+}
+
 // ---- an empty build pad shows the build pointer ----
 {
   const over = extra => tacticalPointer({ hover: 'other', act: true, attack: true, pad: () => true, ...extra });
@@ -217,5 +286,5 @@ const spacePointer = (ui, h) =>
 }
 
 console.log(
-  'PASS: space and land hover hold while the mouse rests on an enemy, pointer frames named by their number, loaded pointers set at once, build pointer over an empty pad'
+  'PASS: space and land hover hold while the mouse rests on an enemy, pointer frames named by their number, loaded pointers set at once, build pointer over an empty pad, attack pointer only over enemies shots can hit'
 );

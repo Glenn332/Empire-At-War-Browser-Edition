@@ -51,6 +51,9 @@ export function shadowSize() {
   return [512, 1024, 2048, 4096][Math.max(0, Math.min(3, gfx.shadow | 0))];
 }
 
+// How far behind the shadow map, as a share of its depth, a surface may lie and still be lit: nothing shades itself.
+export const SHADOW_BIAS = 0.0012;
+
 export const SHADOW_RANGE_MAX = 8;
 export function shadowReach() {
   return Math.max(1, Math.min(SHADOW_RANGE_MAX, +gfx.shadowRange || OWN.shadowRange));

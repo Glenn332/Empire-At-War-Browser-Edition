@@ -121,6 +121,10 @@ function describeObject(host, o) {
   if (o.__plotRef) return { k: 'plot', n: o.__plotRef.name, o: o.__plotRef.owner };
   if (o.__eventRef) return { k: 'ev', n: o.__eventRef.plot.name, o: o.__eventRef.plot.owner, e: o.__eventRef.name };
   if (o.__planet) return { k: 'pl', i: o.__planet.index };
+  if (o.__effect) {
+    const { id, type, planet, bone, ended } = o.__effect;
+    return { k: 'fx', id, p: planet, t: type.name, b: bone, ended: ended || type.num('Particle_Lifetime_Frames', 0) > 0 };
+  }
   if (o.__object) {
     const object = o.__object,
       record = object.record || object,
@@ -245,6 +249,8 @@ function resolveObject(host, d) {
       return host.planningTarget(g.planets[d.i]);
     case 'pl':
       return host.planet(g.planets[d.i]);
+    case 'fx':
+      return host.restoredEffect(d);
     case 'ty':
       return host.type(db.type(d.n));
     case 'hp':

@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { keysOf, keyName } from './keybinds.js';
 import { ownText } from '../ownlabels.js';
+import { BUTTON, padKey, padLayoutChanges, padText } from '../padlayouts.js';
 
 const OV = {
   pullStep: 0.34,
@@ -321,14 +322,15 @@ export class SpaceOverlord {
     const L = this.lastLeft,
       t = this.picked() || this.hover || (this.takeable(L) ? L : null);
     if (t) this.takeOver(t);
-    else this.ss.say('Select one of your ships, then press R3', '#eef3f8', 2);
+    else this.ss.say(ownText('Select one of your ships, then press {key}', { key: padKey('battle', BUTTON.R3) }), '#eef3f8', 2);
   }
 
   banners(pad) {
-    if (this.padBanner === pad) return;
-    this.padBanner = pad;
+    const shown = pad ? padLayoutChanges() : -1;
+    if (this.bannerOf === shown) return;
+    this.bannerOf = shown;
     this.banner.innerHTML = pad
-      ? `<b>${ownText('Overlord')}</b><span>${ownText('Order your ships')}</span><i>|</i><span><kbd>R3</kbd>${ownText('Take selected')}</span><i>|</i><span><kbd>LB + Menu</kbd>${ownText('Ship list')}</span>`
+      ? `<b>${ownText('Overlord')}</b><span>${ownText('Order your ships')}</span><i>|</i><span><kbd>${padKey('battle', BUTTON.R3)}</kbd>${ownText('Take selected')}</span><i>|</i><span><kbd>${padText('battle', 'LB + Menu')}</kbd>${ownText('Ship list')}</span>`
       : `<b>${ownText('Overlord')}</b><span>${ownText('Order your ships')}</span><i>|</i><span>${ownText('Scroll in on a ship to take it')}</span><i>|</i><span><kbd>${html(this.key())}</kbd>${ownText('Take selected')}</span><i>|</i><span><kbd>Enter</kbd>${ownText('Ship list')}</span>`;
   }
 

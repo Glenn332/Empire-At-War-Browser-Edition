@@ -5,6 +5,7 @@
 import { fetchBinary, fetchBaseFile } from '../vfs.js';
 import { decodeShader, fourcc } from './shadercode.js';
 import { DEPTHS_GLSL } from '../game/grounddepths.js';
+import { SHOT_LIGHT_GLSL, SHOT_LIGHT_WGSL } from '../shotlight.js';
 import {
   ParameterShape,
   ParameterType,
@@ -252,8 +253,8 @@ function compilePass(effect, pass, shader) {
     effect,
     blend: blendOf(states, name),
     depthWrite: states.has(RenderState.zWriteEnable) ? !!states.get(RenderState.zWriteEnable) : null,
-    // (particles are not shaded by the scene's shadows and bolt lights)
-    lit: !/skydome|nebula|^prim/.test(name),
+    // (particles and the marks under units are not shaded by the scene's shadows and bolt lights)
+    lit: !/skydome|nebula|^prim|^blob/.test(name),
     skinned: !!vertex.palette,
     vertex,
     pixel,
@@ -366,7 +367,7 @@ function samplerBinding(effect, sampler, constant) {
 
 // A fixed-function stage: its registers (vertex: the three lights as direction, diffuse and specular, the ambient,
 // the five material values; pixel: the texture factor), then the inputs of the expressions the pass sets its
-// material, ambient or texture factor with (run in the shader: they may read the object's light scale).
+// material, ambient, texture transforms or texture factor with (run in the shader: they may read the object's light scale).
 const FIXED_LIGHTS = 0, FIXED_AMBIENT = 9, FIXED_MATERIAL = 10, FIXED_VERTEX_REGISTERS = 15;
 const FIXED_FACTOR = 0, FIXED_PIXEL_REGISTERS = 1;
 const RENDER_AMBIENT = 139, RENDER_TEXTURE_FACTOR = 60;
@@ -388,7 +389,7 @@ function fixedPlan(effect, fixed, stage) {
     samplersUsed: new Map(),
     registerCount: 1
   };
-  const belongs = stage === 'vertex' ? x => x.kind === 'material' || x.number === RENDER_AMBIENT : x => x.kind === 'render' && x.number === RENDER_TEXTURE_FACTOR;
+  const belongs = stage === 'vertex' ? x => x.kind === 'material' || x.kind === 'textureTransform' || (x.kind === 'render' && x.number === RENDER_AMBIENT) : x => x.kind === 'render' && x.number === RENDER_TEXTURE_FACTOR;
   let base = stage === 'vertex' ? FIXED_VERTEX_REGISTERS : FIXED_PIXEL_REGISTERS;
   for (const expression of fixed.expressions.filter(belongs)) {
     const program = readConstantProgram(expression.words);
@@ -569,7 +570,7 @@ export function constantTables(compiled, params, teamColor, lighting, clock) {
     plan,
     table: tables[plan.stage],
     inputs: plan.constantProgram ? new Float32Array(Math.max(4, plan.constantProgram.inputComponents)) : null,
-    usesTime: [...plan.cpu, ...plan.constantProgramInputs].some(entry =>
+    usesTime: [...plan.cpu, ...plan.constantProgramInputs, ...plan.expressions.flatMap(expression => expression.inputs)].some(entry =>
       /^(TIME|CLOUD_TEX_[UV]|WIND_BEND_VECTOR|MAP_WETNESS)$/.test(entry.semantic)
     )
   }));
@@ -1012,11 +1013,15 @@ function fixedStage(compiled, plan, language, perDraw, array, varyingsRead) {
   const wgsl = language === 'wgsl';
   const register = n => `${array}[${n}]`;
   const lines = [];
-  const outputs = new Map();
+  const outputs = new Map(),
+    textureTransforms = new Map();
   plan.expressions.forEach((expression, e) => {
     const code = constantProgramCode(expression.program, wgsl, LANGUAGES[language], n => perDraw.names.get(`e${e}i${n}`) || register(expression.inputBase + n), `sw_e${e}_`);
     lines.push(...code.lines);
-    if (code.outputs.has(0)) outputs.set(expression.kind === 'material' ? 'm' + expression.number : 'r' + expression.number, code.outputs.get(0));
+    if (expression.kind === 'textureTransform') {
+      const registers = [0, 1, 2, 3].map(n => code.outputs.get(n) || (wgsl ? 'vec4f(0.0)' : 'vec4(0.0)'));
+      textureTransforms.set(expression.number, registers);
+    } else if (code.outputs.has(0)) outputs.set(expression.kind === 'material' ? 'm' + expression.number : 'r' + expression.number, code.outputs.get(0));
   });
   const varying = name => {
     varyingsRead.add(name);
@@ -1027,7 +1032,8 @@ function fixedStage(compiled, plan, language, perDraw, array, varyingsRead) {
     const values = {
       light: (i, part) => register(FIXED_LIGHTS + i * 3 + parts[part]),
       ambient: outputs.get('r' + RENDER_AMBIENT) || register(FIXED_AMBIENT),
-      material: n => outputs.get('m' + n) || register(FIXED_MATERIAL + n)
+      material: n => outputs.get('m' + n) || register(FIXED_MATERIAL + n),
+      textureTransform: n => textureTransforms.get(n) || null
     };
     lines.push(...fixedVertexLines(plan.fixed, values, wgsl, 'sw_hasVertexColor'));
   } else {
@@ -1090,14 +1096,17 @@ function sceneLightLines(wgsl) {
       'let sw_n = select(-sw_face, sw_face, dot(sw_face, P.cameraPosition - v.worldPos) >= 0.0);',
       'let sw_lit = sunlit(v.worldPos, sw_n);',
       'if (P.shadowTint.x >= 0.0) { sw_color = vec4f(sw_color.rgb * mix(P.shadowTint, vec3f(1.0), sw_lit), sw_color.a); } else { sw_color = vec4f(sw_color.rgb * mix(0.62, 1.0, sw_lit), sw_color.a); }',
-      'sw_color = vec4f(sw_color.rgb + boltLight(v.worldPos, sw_n) * max(sw_color.rgb, vec3f(0.05)), sw_color.a);'
+      'let sw_sceneLight = P.ambient + P.sunColor * max(dot(sw_n, P.sunDir), 0.0) * sw_lit;',
+      'let sw_shotLight = limitShotLight(boltLight(v.worldPos, sw_n), sw_sceneLight);',
+      'sw_color = vec4f(sw_color.rgb + sw_shotLight * max(sw_color.rgb, vec3f(0.05)), sw_color.a);'
     ];
   return [
     'vec3 sw_face = normalize(cross(dFdx(sw_in_worldPos), dFdy(sw_in_worldPos)));',
     'vec3 sw_n = dot(sw_face, cameraPosition - sw_in_worldPos) >= 0.0 ? sw_face : -sw_face;',
     'float sw_lit = sunlit(sw_in_worldPos, sw_n);',
     'sw_color.rgb *= shadowTint.x >= 0.0 ? mix(shadowTint, vec3(1.0), sw_lit) : vec3(mix(0.62, 1.0, sw_lit));',
-    'sw_color.rgb += boltLight(sw_in_worldPos, sw_n) * max(sw_color.rgb, vec3(0.05));'
+    'vec3 sw_sceneLight = ambient + sunColor * max(dot(sw_n, sunDir), 0.0) * sw_lit;',
+    'sw_color.rgb += limitShotLight(boltLight(sw_in_worldPos, sw_n), sw_sceneLight) * max(sw_color.rgb, vec3(0.05));'
   ];
 }
 
@@ -1205,10 +1214,12 @@ uniform vec2 fogRange;
 ${DEPTHS_GLSL}
 uniform highp sampler2DShadow shadowMap;
 uniform mat4 shadowMatrix;
-uniform float shadowOn, shadowTexel;
+uniform float shadowOn, shadowTexel, shadowBias;
 uniform vec3 shadowTint;
+uniform vec3 sunDir, sunColor, ambient;
 uniform vec4 boltAt[16], boltTint[16];
 uniform float boltN;
+${SHOT_LIGHT_GLSL}
 float bayer2(vec2 a) { a = floor(a); return fract(a.x / 2.0 + a.y * a.y * 0.75); }
 float bayer4(vec2 a) { return bayer2(0.5 * a) * 0.25 + bayer2(a); }
 vec3 tinted(vec3 c, vec4 t) { return t.a < 0.0 ? c : mix(c, t.rgb, t.a); }
@@ -1217,7 +1228,7 @@ float sunlit(vec3 wp, vec3 n) {
   if (shadowOn < 0.5) return 1.0;
   vec3 p = (shadowMatrix * vec4(wp + n * 3.0, 1.0)).xyz;
   if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) return 1.0;
-  float d = p.z - 0.0012, o = shadowTexel * 1.4;
+  float d = p.z - shadowBias, o = shadowTexel * 1.4;
   float s = texture(shadowMap, vec3(p.xy, d)) * 2.0;
   s += texture(shadowMap, vec3(p.xy + vec2(-o, -o), d));
   s += texture(shadowMap, vec3(p.xy + vec2(o, -o), d));
@@ -1501,7 +1512,7 @@ fn sunlit(wp: vec3f, n: vec3f) -> f32 {
   if (P.shadowOn < 0.5) { return 1.0; }
   let p = (P.shadowMatrix * vec4f(wp + n * 3.0, 1.0)).xyz;
   if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) { return 1.0; }
-  let d = p.z - 0.0012; let o = P.shadowTexel * 1.4;
+  let d = p.z - P.shadowBias; let o = P.shadowTexel * 1.4;
   var s = textureSampleCompareLevel(shadowMap, shadowS, p.xy, d) * 2.0;
   s += textureSampleCompareLevel(shadowMap, shadowS, p.xy + vec2f(-o, -o), d);
   s += textureSampleCompareLevel(shadowMap, shadowS, p.xy + vec2f(o, -o), d);
@@ -1511,6 +1522,7 @@ fn sunlit(wp: vec3f, n: vec3f) -> f32 {
   let e = min(p.xy, 1.0 - p.xy);
   return mix(1.0, s, smoothstep(0.0, 0.06, min(e.x, e.y)));
 }
+${SHOT_LIGHT_WGSL}
 fn boltLight(wp: vec3f, n: vec3f) -> vec3f {
   var sum = vec3f(0.0);
   for (var bi = 0; bi < 16; bi++) {

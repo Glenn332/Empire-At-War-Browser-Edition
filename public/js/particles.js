@@ -639,6 +639,7 @@ class Handle {
     this.dead = false;
     this.gone = false;
     this.stepped = false; // whether it has given off its first particles
+    this.shownAt = Infinity; // the round of the thread that brings those to the picture
     this.visible = true;
     this.f = { x: 0, y: 0, z: 0, rot: 0, roll: 0, scale: 1, vx: 0, vy: 0, bright: 1, dx: 0, dy: 0, dz: 0, lr: 0, ll: 0, lt: 0 };
   }
@@ -755,6 +756,11 @@ export class ParticleManager {
   // Whether an effect has had time to put out its first particles (they are worked out in a thread of their own).
   hasStarted(system) {
     return system.gone || (this.rounds || 0) - system.madeAt >= FIRST_ROUNDS;
+  }
+
+  // Whether the first particles of an effect are in the picture.
+  isShown(system) {
+    return system.gone || (this.rounds || 0) >= system.shownAt;
   }
 
   state(name) {
@@ -929,7 +935,12 @@ export class ParticleManager {
         [frames.buffer, ...free]
       );
       // (an effect gives off its first particles in the first step that takes time)
-      if (this.owedDt > 0) for (const h of list) h.stepped = true;
+      if (this.owedDt > 0)
+        for (const h of list)
+          if (!h.stepped) {
+            h.stepped = true;
+            h.shownAt = (this.rounds || 0) + 1;
+          }
       this.owedDt = 0;
       this.fresh = false;
     }

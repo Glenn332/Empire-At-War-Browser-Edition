@@ -1,4 +1,6 @@
 import { db, ObjType, loadFileList } from '../gamedata.js';
+import { offLaneReach } from './fleetreach.js';
+import { galaxyCheatRecord, galaxyCheatFlags } from './cheats.js';
 import { useMadeTypes } from './madetypes.js';
 import { fetchText } from '../vfs.js';
 import { parseXML } from '../xml.js';
@@ -298,7 +300,7 @@ export function startingGalaxy(data, campaign) {
       advisorHintIndex: 0,
       advisorHintFrame: 90
     }));
-  const reach = db.constants.num('MaximumFleetMovementDistance', 100);
+  const reach = offLaneReach();
   const links = planets.map(() => []);
   const dist = (a, b) => Math.hypot(a.pos[0] - b.pos[0], a.pos[1] - b.pos[1], a.pos[2] - b.pos[2]);
   for (let i = 0; i < planets.length; i++)
@@ -446,6 +448,7 @@ export function snapshotGalaxy(g, { projection = false } = {}) {
     ...(g.landPopCap ? { landPopCap: g.landPopCap } : {}),
     ...(g.spacePopCap ? { spacePopCap: g.spacePopCap } : {}),
     ...(g.storyFogOff ? { storyFogOff: true } : {}),
+    cheats: galaxyCheatRecord(g) || undefined,
     aiPathfinders: !!g.aiPathfinders,
     ...(g.diplomacy ? { diplomacy: { ...g.diplomacy } } : {}),
     visibility: g.visibility
@@ -495,6 +498,7 @@ export function snapshotGalaxy(g, { projection = false } = {}) {
       owner: p.owner,
       revealed: !!p.revealed,
       restricted: !!p.restricted,
+      ...(p.modelHidden ? { modelHidden: true } : {}),
       ...(p.storyRevealed !== undefined ? { storyRevealed: !!p.storyRevealed } : {}),
       marketRestricted: !!p.marketRestricted,
       invasionEnabled: p.invasionEnabled !== false,
@@ -633,6 +637,7 @@ export function applyGalaxy(g, s) {
   g.battleModes = { ...s.battleModes };
   g.landPopCap = s.landPopCap | 0;
   g.spacePopCap = s.spacePopCap | 0;
+  g.cheatFlags = galaxyCheatFlags(s.cheats);
   if (s.storyFogOff) g.storyFogOff = true;
   else delete g.storyFogOff;
   if (Object.hasOwn(s, 'aiPathfinders')) g.aiPathfinders = !!s.aiPathfinders;
@@ -704,6 +709,7 @@ export function applyGalaxy(g, s) {
     });
     p.revealed = !!sp.revealed;
     p.restricted = !!sp.restricted;
+    p.modelHidden = !!sp.modelHidden;
     if (sp.storyRevealed !== undefined) p.storyRevealed = !!sp.storyRevealed;
     else delete p.storyRevealed;
     p.marketRestricted = !!sp.marketRestricted;

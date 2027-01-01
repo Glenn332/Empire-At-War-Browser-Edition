@@ -1,5 +1,6 @@
 // A campaign that is asked for by name and is not in the game data is refused: no other campaign starts in its place, the
-// running galaxy goes on, and the event that asked for it can ask again.
+// running galaxy goes on, and the event that asked for it can ask again. A campaign that is there starts with the options
+// the player chose for this one.
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { openGame } from './megfs.mjs';
@@ -19,6 +20,7 @@ const { db, loadGameData } = await import('../public/js/gamedata.js');
 await loadGameData();
 const { loadCampaignData, startingGalaxy, findCampaign, campaignFromAddress, missingCampaignText } = await import('../public/js/game/galaxy.js');
 const { GalacticStoryHost } = await import('../public/js/game/galacticstory.js');
+const { applyGroundAutoResolve } = await import('../public/js/game/campaignsettings.js');
 const { GalacticGame } = await import('../public/js/game/galactic.js');
 const data = await loadCampaignData(),
   MISSING = 'Sandbox_Equal_Footing_Missing';
@@ -91,11 +93,30 @@ request('', 'STORY_AI_NOTIFICATION');
 assert.equal(notices.length, 3, 'an empty name does not start the default campaign');
 assert.deepEqual(disposed, [], 'the galaxy goes on');
 
+// a mod's menu conquest loads the chosen one: what the player set in the options screen goes along
+applyGroundAutoResolve(galaxy, { options: { groundAutoResolve: true, landPopCap: 40, spacePopCap: 500, battleModes: { space: true } } });
 game.onLoadCampaign = setup => started.push(setup);
 const accepted = request('Sandbox_Equal_Footing_Rebel', 'STORY_AI_NOTIFICATION');
 assert.equal(started[0].campaign, 'Sandbox_Equal_Footing_Rebel');
 assert.equal(started[0].faction, 'Rebel');
 assert.equal(accepted.completed, true);
+const next = startingGalaxy(data, findCampaign(data, started[0].campaign));
+applyGroundAutoResolve(next, started[0]);
+assert.equal(next.spacePopCap, 500, 'the space cap');
+assert.equal(next.landPopCap, 40, 'the land cap');
+assert.equal(next.groundAutoResolve, true);
+assert.equal(next.battleModes.space, true, 'Battlefront');
+
+// the same in multiplayer, where caps changed during play replace those the game was started with
+let nextTogether = null;
+const together = Object.assign(Object.create(GalacticGame.prototype), {
+  data,
+  setup: { net: { me: 0 }, players: [], seed: 1, options: { spacePopCap: 300, hotjoin: true } },
+  loadNextCampaign: setup => (nextTogether = setup)
+});
+together.onLoadCampaign(started[0]);
+assert.equal(nextTogether.options.spacePopCap, 500);
+assert.equal(nextTogether.options.hotjoin, true, 'the other options stay');
 
 const direct = Object.assign(Object.create(GalacticGame.prototype), { setup: { campaign: MISSING }, progress() {} });
 globalThis.document ??= { getElementById: () => ({ classList: { add() {}, remove() {} }, style: {} }), querySelector: () => null };
