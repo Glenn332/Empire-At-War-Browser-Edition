@@ -5,7 +5,7 @@ import { FOAM_WGSL } from '../game/groundshore.js';
 import { THINS } from '../game/groundleaves.js';
 import { SWAY_WGSL, swayBlock } from '../game/groundsway.js';
 import { WEATHER_WGSL } from '../game/waterweather.js';
-import { behindWave, crests } from '../game/groundmaterials.js';
+import { behindWave, crestsCode } from '../game/groundmaterials.js';
 import { wavesCode } from '../game/waves.js';
 import { families, finishedTerrain, simple } from './programs.js';
 
@@ -77,7 +77,7 @@ fn slide(place: vec3f, ripple: vec4f, aside: f32) -> vec2f {
 }
 fn slope(place: vec3f, ripple: vec4f, one: f32, other: f32) -> vec2f {
   return (textureSample(bumpT, bumpS, slide(place, ripple, one)).xy + textureSample(bumpT, bumpS, slide(place, ripple, other)).xy - 1.0) * 2.0;
-}
+}${hasWaves ? crestsCode(true) : ''}
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
   let away = distance(P.cameraPosition, v.vPlace); let toEye = (P.cameraPosition - v.vPlace) / away; let wave = D.wave;
   ${hasWeather || hasWaves ? 'var' : 'let'} waves = slope(v.vPlace, wave, -0.7853982, 0.7853982);
@@ -88,7 +88,7 @@ fn slope(place: vec3f, ripple: vec4f, one: f32, other: f32) -> vec2f {
   let glint = max(dot(up, normalize(toEye + P.sunDir)), 0.0);
   ${hasWeather ? 'var' : 'let'} glitter = P.sunColor * (pow(glint, 900.0) * 2.2 + pow(glint, 120.0) * 0.16) * smoothstep(0.12, 0.45, dot(seen, vec3f(0.333)));
   ${hasWeather ? 'var' : 'let'} depths = D.body * textureSample(ownT, ownS, slide(v.vPlace, vec4f(wave.x * 6.0, wave.yzw), 0.0)).rgb * deepness(v) * (1.0 - share);${hasWeather ? WEATHER_WGSL.adds : ''}
-  return vec4f((seen * D.sheen * share + depths + glitter) * covered(v)${hasFoam ? ' + foamAt(v.vPlace, v.vDepth, waves) * (P.sunColor * max(P.sunDir.z, 0.0) * 0.5 + P.fogTint * 0.3) * leftAt(v.vPlace)' : ''}${hasWaves ? ' + ' + crests('P.sunColor * max(P.sunDir.z, 0.0) * 0.5 + P.fogTint * 0.3', 'v', 'v.vPlace, ') : ''}, 1.0);
+  return vec4f((seen * D.sheen * share + depths + glitter) * covered(v)${hasFoam ? ' + foamAt(v.vPlace, v.vDepth, waves) * (P.sunColor * max(P.sunDir.z, 0.0) * 0.5 + P.fogTint * 0.3) * leftAt(v.vPlace)' : ''}${hasWaves ? ' + foamOn(v.vPlace, sea.z, ripples.y, away) * crestFoam * (P.sunColor * max(P.sunDir.z, 0.0) * 0.5 + P.fogTint * 0.3) * covered(v)' : ''}, 1.0);
 }`
 });
 const waterTop = simple(waterTopSpec('groundWaterTop', false)),

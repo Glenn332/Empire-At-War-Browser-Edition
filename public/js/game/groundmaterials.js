@@ -70,13 +70,24 @@ const WATER_BED = `
     vec3 bed = mix(vec3(1.0), tint, 0.4 + 0.6 * deep) * (1.0 - 0.93 * deep) * (1.0 - mirrored(facing));
     gl_FragColor = vec4(mix(vec3(1.0), bed, covered()), 1.0);
   }`;
-// white water on the crests of waves, torn by a slow pattern and the ripples: far off, where neither is seen, a little of it is
-// left. The same in both languages. own: the corners' numbers, place: where it is, as the language wants them
-export const crests = (sun = 'sunColor * max(sunDir.z, 0.0) * 0.5 + fogTint * 0.3', own = '', place = '') =>
-  `smoothstep(0.45, 1.0, sea.z) * smoothstep(0.0, 0.9, slope(${place}vec4${own && 'f'}(wave.x * 0.4, wave.y + 2.1, wave.z * 0.5, wave.w), -0.4, 0.9).x + 0.9 * ripples.y + 0.45 * smoothstep(0.45, 1.0, sea.z) - 0.2) * crestFoam * (${sun}) * covered(${own})`;
+// White water on the crests of waves, as text in both languages: foamOn(crest, rough, away), of how near the crest it is (0 to 1),
+// the ripples there and how far the eye is. Far off flecks are enough. Close by it is in sheets that are thin at their edges and let
+// the water through, made of a web of bubbles and streaks.
+export const crestsCode = isWgsl => {
+  const value = isWgsl ? 'let' : 'float',
+    slopeAt = (size, turn, speed, one, other) =>
+      `slope(${isWgsl ? 'place, vec4f' : 'vec4'}(wave.x * ${size}, wave.y + ${turn}, wave.z * ${speed}, wave.w), ${one}, ${other}).x`;
+  return `
+${isWgsl ? 'fn foamOn(place: vec3f, crest: f32, rough: f32, away: f32) -> f32 {\n  let wave = D.wave;' : 'float foamOn(float crest, float rough, float away) {'}
+  ${value} top = smoothstep(0.45, 1.0, crest); ${value} flecks = ${slopeAt('0.4', '2.1', '0.5', '-0.4', '0.9')};
+  ${value} sheet = smoothstep(-0.25, 1.15, 0.75 * ${slopeAt('1.3', '0.4', '0.4', '0.2', '1.7')} + 0.5 * flecks + 1.15 * top - 0.75);
+  ${value} web = 1.0 - smoothstep(0.02, 0.6, abs(0.9 * ${slopeAt('0.11', '0.6', '3.0', '0.3', '2.2')} + 0.8 * ${slopeAt('0.043', '1.3', '5.0', '-0.5', '1.4')} + 0.35 * flecks + 0.3 * rough));
+  return top * mix(sheet * (0.14 + 0.6 * web + 0.35 * sheet), smoothstep(0.0, 0.9, flecks + 0.9 * rough + 0.45 * top - 0.2), smoothstep(200.0, 800.0, away));
+}`;
+};
 // what its surface adds: what it mirrors, its own colour and the glitter of the sun
 // (hasFoam: with the foam of a <Shore>; hasWeather: with what a <Water_Weather> does)
-// (waves: the text of wavesCode, with `crests`, the foam on them)
+// (waves: the text of wavesCode, with crestFoam, how much foam is on them)
 const waterTop = (hasFoam, hasWeather, waves = '') => `
   uniform sampler2D bump, glass, own; uniform vec3 sheen, body, sunDir, sunColor; uniform vec4 wave; uniform float time, bend;
   ${WATER_COMMON}${hasFoam ? FOAM_GLSL : ''}${hasWeather ? WEATHER_GLSL.functions : ''}${waves && `\n  uniform vec4 waveHigh, wavePhase;${waves}`}
@@ -84,7 +95,7 @@ const waterTop = (hasFoam, hasWeather, waves = '') => `
     vec2 across = vec2(vPlace.x * cos(ripple.y) + vPlace.y * sin(ripple.y), vPlace.y * cos(ripple.y)) / ripple.x;
     return across + ripple.z * time * vec2(cos(ripple.w + aside), sin(ripple.w + aside));
   }
-  vec2 slope(vec4 ripple, float one, float other) { return (texture2D(bump, slide(ripple, one)).xy + texture2D(bump, slide(ripple, other)).xy - 1.0) * 2.0; }
+  vec2 slope(vec4 ripple, float one, float other) { return (texture2D(bump, slide(ripple, one)).xy + texture2D(bump, slide(ripple, other)).xy - 1.0) * 2.0; }${waves && crestsCode(false)}
   void main() {
     vec3 toEye = cameraPosition - vPlace; float away = length(toEye); toEye /= away;
     vec2 waves = slope(wave, -0.7853982, 0.7853982);
@@ -96,7 +107,7 @@ const waterTop = (hasFoam, hasWeather, waves = '') => `
     // (no glitter where a hill stands before the sun: what is mirrored there is dark)
     vec3 glitter = sunColor * (pow(glint, 900.0) * 2.2 + pow(glint, 120.0) * 0.16) * smoothstep(0.12, 0.45, dot(seen, vec3(0.333)));
     vec3 depths = body * texture2D(own, slide(vec4(wave.x * 6.0, wave.yzw), 0.0)).rgb * deepness() * (1.0 - share);${hasWeather ? WEATHER_GLSL.adds : ''}
-    gl_FragColor = vec4((seen * sheen * share + depths + glitter) * covered()${hasFoam ? ' + foamAt(vDepth, waves) * (sunColor * max(sunDir.z, 0.0) * 0.5 + fogTint * 0.3) * leftAt(vPlace)' : ''}${waves && ' + ' + crests()}, 1.0);
+    gl_FragColor = vec4((seen * sheen * share + depths + glitter) * covered()${hasFoam ? ' + foamAt(vDepth, waves) * (sunColor * max(sunDir.z, 0.0) * 0.5 + fogTint * 0.3) * leftAt(vPlace)' : ''}${waves && ' + foamOn(sea.z, ripples.y, away) * crestFoam * (sunColor * max(sunDir.z, 0.0) * 0.5 + fogTint * 0.3) * covered()'}, 1.0);
   }`;
 
 export function waterMaterials({ mirror, glass, shore, tint, sheen, body, bump, own, wave, bend, time, foam = 0, weather = null }) {
