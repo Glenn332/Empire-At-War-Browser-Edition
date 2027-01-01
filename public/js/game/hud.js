@@ -604,6 +604,7 @@ export class CommandBar {
     this.scale = Math.min(innerHeight / 768, innerWidth / 1024);
     this.build();
     this.makePadMenu();
+    this.makeSellButton();
     this.resize();
     this.onResize = () => this.resize();
     addEventListener('resize', this.onResize);
@@ -623,6 +624,7 @@ export class CommandBar {
     this.offLanguage?.();
     for (const off of this.windowWheelOffs || []) off();
     this.padMenu?.root.remove();
+    this.sellButton?.remove();
     if (this.light) {
       this.light.dead = true;
       this.light.player.dispose();
@@ -1561,7 +1563,7 @@ export class CommandBar {
     ui.addHeld?.();
     const sel = ui.selection.filter(s => !s.dead);
     const menu = sel.length === 1 && sel[0].player === p && !!ui.padOf?.(sel[0]);
-    const units = menu
+    const units = menu || this.sellableBuilder()
       ? []
       : // a lone builder shows what it builds, even one that can move (a mod station anchored by an ability)
         sel.filter(s => s.isSquad || s.sellable || ((s.isMobile || !s.isPad) && !(sel.length === 1 && this.listedBuildOptions(s).length)));
@@ -1607,6 +1609,15 @@ export class CommandBar {
       this.buildBar?.set(cols, 12 - skip, this.buildScroll);
     }
     return { mode: 'build', items, columns };
+  }
+
+  // A lone selected building of the player that can be sold and also builds or researches something (a mining
+  // facility, every production building of some mods). The bar lists what it offers, so its Sell button floats
+  // beside it, as in the original game.
+  sellableBuilder() {
+    const selection = this.ui.selection.filter(selected => !selected.dead),
+      building = selection.length === 1 ? selection[0] : null;
+    return building?.sellable && building.player === this.player && this.world.buildOptions(building, this.player).length ? building : null;
   }
 
   // what a builder lists on the bar: not what still needs something first, nor an upgrade already owned
@@ -2027,6 +2038,36 @@ export class CommandBar {
     }
   }
 
+  makeSellButton() {
+    document.getElementById('sellbutton')?.remove();
+    const component = this.comp('tactical_sell'),
+      button = (this.sellButton = el('', this.root.parentNode));
+    button.id = 'sellbutton';
+    button.hidden = true;
+    button.style.setProperty('--blank', css(this.tex('tactical_sell', 'Icon_Texture_Name')));
+    button.style.setProperty('--over', css(this.tex('tactical_sell', 'Mouse_Over_Texture_Name')));
+    button.onmouseenter = () => this.game.audio.play(component?.val('Mouse_Over_SFX') || '');
+    button.onclick = () => {
+      const building = this.sellableBuilder();
+      if (!building) return;
+      this.game.audio.play(component?.val('Click_SFX') || 'GUI_Button_Press_2_SFX');
+      this.ui.useAbility('SELL', [building]);
+    };
+  }
+
+  updateSellButton() {
+    const button = this.sellButton;
+    if (!button) return;
+    const building = this.sellableBuilder(),
+      at = building && this.ui.screenOf(building);
+    button.hidden = !at || at.behind;
+    if (button.hidden) return;
+    const label = `${db.t('TEXT_BUTTON_SELL') || ownText('Sell')} ${db.t(building.type.str('Text_ID')) || building.type.name.replace(/_/g, ' ')} ($ ${building.members[0].sellFor})`;
+    if (button.textContent !== label) button.textContent = label;
+    button.title = db.t('TEXT_TOOLTIP_SELL_STRUCTURE') || ownText('Sell the current structure');
+    button.style.transform = `translate(${at.x}px, ${at.y}px) scale(${this.scale}) translate(8px, -18px)`;
+  }
+
   // the build pad whose options float beside it: a lone selected pad of the player's side, empty, in space or on land
   menuPad() {
     const ui = this.ui,
@@ -2083,6 +2124,7 @@ export class CommandBar {
 
   refresh() {
     this.updatePadMenu();
+    this.updateSellButton();
     const p = this.player,
       w = this.world,
       ui = this.ui,

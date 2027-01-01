@@ -1165,6 +1165,31 @@ body:not(.original-hud) .heroframe {
 #padmenu .padb.off .cost {
   color: rgba(128, 128, 128, 0.9);
 }
+#sellbutton {
+  position: fixed;
+  left: 0;
+  top: 0;
+  padding: 5px 10px;
+  transform-origin: 0 0;
+  background: var(--blank) center/100% 100% no-repeat;
+  cursor: pointer;
+  white-space: nowrap;
+  z-index: 5;
+  font:
+    600 9px/1 'EmpireAtWar',
+    'Trebuchet MS',
+    sans-serif;
+  color: rgb(255, 212, 11);
+  text-shadow:
+    0 0 2px #000,
+    0 1px 1px #000;
+}
+#sellbutton[hidden] {
+  display: none;
+}
+#sellbutton:hover {
+  background-image: var(--over);
+}
 .hslot.on {
   display: block;
 }

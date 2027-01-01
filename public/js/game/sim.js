@@ -1121,7 +1121,8 @@ export class Unit {
     this.construction = undefined;
     this.heal = undefined;
     this.heals = undefined;
-    this.padOwner = undefined;
+    // a build pad that arrives as a player's own unit (a pod bought at a station and deployed) is theirs from the start
+    this.padOwner = this.isPad && player?.id >= 0 ? player : undefined;
     this.capAff = undefined;
     this.influences = undefined;
     this.fieldTimer = undefined;
@@ -4050,7 +4051,8 @@ export class World {
     if (u.padOf) {
       const pad = u.padOf;
       pad.padChild = null;
-      pad.padOwner = null;
+      // a pad that cannot be captured stays with its player, or nobody could ever build on it again
+      pad.padOwner = !pad.capture && pad.player.id >= 0 ? pad.player : null;
       if (pad.capture) pad.capture.progress = 0;
       // Destroy_When_Child_Dies (the mining asteroid under an extractor): the pad goes with its building and
       // comes back after its Tactical_Respawn_Time_In_Secs, not at once.

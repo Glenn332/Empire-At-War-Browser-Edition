@@ -1134,7 +1134,7 @@ const GROUPS = [
       [
         'Turrets and build pads',
         D,
-        'pads are captured and built on, turrets fire, bacta tanks and repair stations heal, sensor nodes see; what stands on a pad can be sold again from the bar own Sell button for the credits its type gives back'
+        'pads are captured and built on, turrets fire, bacta tanks and repair stations heal, sensor nodes see; what stands on a pad can be sold again from the bar own Sell button for the credits its type gives back; a building that can be sold and also builds something lists what it builds on the bar and has its Sell button beside it, as in the original game; a build pad a player buys and deploys is theirs from the start'
       ],
       [
         'Buildings and base layout',

@@ -289,6 +289,7 @@ function spaceSnapshot(game, name) {
       if (u.noOpportunity) o.nof = 1;
       if (u.limbo) o.limbo = 1;
       if (u.padOwner) o.owner = u.padOwner.id;
+      else if (u.padOwner === null && u.player?.id >= 0) o.owner = -1;
       if (u.capture && (u.capture.progress > 0 || u.capture.by))
         o.cap = { progress: r1(u.capture.progress), by: u.capture.by ? u.capture.by.id : -1 };
       const q = queues(u);
@@ -578,7 +579,7 @@ export function restore(game, save) {
       u.player = P(o.p);
       u.buildList = buildListFor(u.type, u.player.factionName);
     }
-    if (o.owner !== undefined) u.padOwner = P(o.owner);
+    if (o.owner !== undefined) u.padOwner = o.owner < 0 ? null : P(o.owner);
     if (o.cap && u.capture) {
       u.capture.progress = o.cap.progress;
       u.capture.by = P(o.cap.by);
