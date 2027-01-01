@@ -1496,12 +1496,6 @@ function reportVisibility(prototype) {
   prototype.drawnBy = null;
   prototype.reportsChanges = true;
 }
-// A part is shown while its bone and every bone above it are.
-export function boneShown(bone, root) {
-  for (; bone && bone !== root; bone = bone.parent) if (!bone.visible) return false;
-  return true;
-}
-
 export class PartNode extends THREE.Object3D {}
 export class PartGroup extends THREE.Group {}
 export class PartMesh extends THREE.Mesh {

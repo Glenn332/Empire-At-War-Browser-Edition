@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { boneShown } from '../model.js';
 
 export function placeGalacticModel(root, planet) {
   root.position.set(...planet.pos);
@@ -19,12 +18,30 @@ export function placeGalacticEmitter(frame, root, position) {
   frame.vx = frame.vy = 0;
 }
 
-// An effect on a model's bone plays only while the bone is shown: the Death Star planets carry their superlaser on
-// bones that are hidden at rest and in the idle clip, and that only the attack clips show.
-export function placeModelProxy(frame, model, proxy, position) {
-  proxy.bone.getWorldPosition(position);
-  placeGalacticEmitter(frame, model.root, position);
-  return boneShown(proxy.bone, model.root);
+// An effect on a model's bone runs only while that bone is shown: it starts when the bone appears and stops giving off
+// particles when the bone is hidden. The Death Star planets carry their superlaser on bones that are hidden at rest and
+// in the idle clip, and that only the attack clips show.
+export class ModelProxyEffect {
+  constructor(manager, file, model, proxy) {
+    this.manager = manager;
+    this.file = file;
+    this.model = model;
+    this.proxy = proxy;
+    this.system = null;
+    this.position = new THREE.Vector3();
+  }
+  update() {
+    const shown = this.proxy.bone.visible;
+    if (shown && !this.system) this.system = this.manager.spawn(this.file, frame => this.place(frame));
+    else if (!shown && this.system) {
+      this.system.release();
+      this.system = null;
+    }
+  }
+  place(frame) {
+    this.proxy.bone.getWorldPosition(this.position);
+    placeGalacticEmitter(frame, this.model.root, this.position);
+  }
 }
 
 // The midground scenes hold soft glows, chiefly the haze around each corrupted planet. Zoomed into a planet its sprites

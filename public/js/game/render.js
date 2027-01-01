@@ -1,16 +1,6 @@
 import * as THREE from 'three';
 import { revealApplies } from './fogreveal.js';
-import {
-  CLOUD_GLSL,
-  setPlanetEnvironment,
-  lighting,
-  getModelData,
-  buildModel,
-  boneShown,
-  updateBillboards,
-  planetClock,
-  programSources
-} from '../model.js';
+import { CLOUD_GLSL, setPlanetEnvironment, lighting, getModelData, buildModel, updateBillboards, planetClock, programSources } from '../model.js';
 import { refreshModEffects } from '../d3d9/material.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
 import { inApp } from '../platform.js';
@@ -46,6 +36,10 @@ import { releaseCanvas } from '../canvasrelease.js';
 const DEG = Math.PI / 180;
 const NO_FX = [];
 const NO_INSTANCING = typeof location !== 'undefined' && new URLSearchParams(location.search).get('instancing') === '0';
+const boneShown = (b, root) => {
+  for (; b && b !== root; b = b.parent) if (!b.visible) return false;
+  return true;
+};
 
 function canvasTexture(size, draw) {
   const cv = document.createElement('canvas');
