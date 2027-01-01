@@ -16,12 +16,11 @@ export function enginesOf({ numbers, speed }, { range, wanted, isBoosting }) {
   return { up: most, down: most, close, ramp: close * RAMP };
 }
 
-// The thrust a craft without a person gains speed with, evenly, where `own` is what its game gives it: also sooner when it
-// wants more than its full speed, as in a boost. It keeps its own brakes, for its pilot counts on them before a bend or a
-// wall. A cruise may build up faster (pilotcruise.js).
-export function thrustOf(craft, wanted, own) {
-  const { numbers, fstate, maxSpeed, minSpeed } = craft;
-  if (!numbers?.Pickup || wanted <= craft.speed) return own;
+// The thrust a craft without a person gains speed with, evenly, and sooner when it wants more than its full speed, as in a
+// boost; 0 without the number. It keeps its own brakes, for its pilot counts on them before a bend or a wall. A cruise may
+// build up faster (pilotcruise.js).
+export function pickupOf({ numbers, fstate, maxSpeed, minSpeed }, wanted) {
+  if (!numbers?.Pickup) return 0;
   const even = (maxSpeed - minSpeed) / numbers.Pickup;
   return Math.max(wanted > maxSpeed ? even * BOOST : even, fstate.cruise?.gain || 0);
 }

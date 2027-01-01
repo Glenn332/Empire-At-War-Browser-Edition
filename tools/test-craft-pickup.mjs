@@ -104,7 +104,23 @@ for (const Pickup of [1, 2, 4, 12]) {
   const row = new Float64Array(F.STRIDE);
   unit.numbers = { Pickup: 3 };
   moves.packOne(unit, { x: 9000, y: 0, z: 0, speed: TOP, turn: 1 }, row);
-  near(row[F.THRUST], 50, 0.01, 'and a pilot who looks ahead knows it');
+  near(row[F.PICKUP], 50, 0.01, 'and a pilot who looks ahead knows it');
+
+  // a ship in its way while it still gains speed: it brakes as one without the number
+  const ship = { id: 9, x: 500, y: 500, z: 0, cull: [500, 500, 0, 800, 400, 400], lookBox: [-4000, -90, -90, 4000, 90, 90] };
+  Object.assign(world, { obstacles: [ship], obstacleGrid: new Map([[0, [ship]]]) });
+  const [usual, slow] = [null, { Pickup: 12 }].map(numbers => {
+    Object.assign(unit, { numbers, x: 200, y: 500, z: 0, heading: 0, pitch: 0, speed: 150, fstate: {} });
+    const speeds = [];
+    for (let i = 0; i < 4; i++) {
+      moves.request(unit, 5000, 500, 0, 0, TOP, SLOWEST, 1, false, true, NaN);
+      moves.run(TICK);
+      speeds.push(unit.speed);
+    }
+    return speeds;
+  });
+  near(usual.at(-1), 150 - 400 * 4 * TICK, 0.01, 'by the brakes of its game');
+  assert.deepEqual(slow, usual);
 }
 
 // ---- what a script may give, and a player who joined ----
