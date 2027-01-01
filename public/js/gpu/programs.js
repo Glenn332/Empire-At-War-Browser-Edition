@@ -284,19 +284,20 @@ fn placeShade(t: vec4f, s: vec4f) -> vec4f { return select(select(vec4f(1.0, 1.0
 fn cutAway(t: vec4f, at: vec3f) -> bool { return t.a < -4.0 && dot(at.xy, t.xy) < t.z; }
 fn haze(at: vec3f) -> f32 { return select(1.0, clamp((P.fogRange.y - distance(P.cameraPosition, at)) / max(1.0, P.fogRange.y - P.fogRange.x), 0.0, 1.0), P.fogRange.y > 0.0); }
 `);
+  // (a depth twin of what is cut out of its picture, as leaves are, is cut out too)
   if (depthOnly) {
-    if (!on('UNLIT')) {
+    if (!on('UNLIT') || (depth && on('ALPHA'))) {
       L.push(`
 @fragment fn fs(v: VOut) {
-  ${!depth && on('ALPHA') ? 'let base = textureSample(mapT, mapS, v.vUv);' : ''}
+  ${on('ALPHA') ? 'let base = textureSample(mapT, mapS, v.vUv);' : ''}
   ${
-    fades
+    fades && !on('UNLIT')
       ? `let fc = v.pos.xy;
   if (D.ghost > 0.5 && glMod(floor(fc.x) + floor(fc.y), 2.0) < 1.0) { discard; }
   if (D.dissolve > 0.0 && bayer4(fc) < D.dissolve) { discard; }`
       : ''
   }
-  ${!depth && on('ALPHA') ? 'if (base.a * D.opacity <= D.alphaRef) { discard; }' : ''}
+  ${on('ALPHA') ? 'if (base.a * D.opacity <= D.alphaRef) { discard; }' : ''}
 }`);
     }
     return L.join('');
@@ -304,6 +305,7 @@ fn haze(at: vec3f) -> f32 { return select(1.0, clamp((P.fogRange.y - distance(P.
   if (depth) {
     L.push(`
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
+  ${on('ALPHA') ? 'if (textureSample(mapT, mapS, v.vUv).a * D.opacity <= D.alphaRef) { discard; }' : ''}
   ${
     on('UNLIT') || !fades
       ? ''
@@ -516,7 +518,7 @@ const model = {
   fades: hasFades,
   depthFragment(m) {
     const D = m.defines || {};
-    return !D.UNLIT;
+    return !D.UNLIT || (!!D.ALPHA && m.fragmentShader === env.programSources.DEPTH_FRAG);
   },
   key(m, instanced, opts) {
     const D = m.defines || {},

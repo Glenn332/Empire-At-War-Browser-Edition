@@ -6,6 +6,7 @@ import { FAR_LIMITS, farStepsFor, readPropFar } from '../public/js/game/groundfa
 import { readGroundFile } from '../public/js/game/groundfiles.js';
 import { GroundShadows } from '../public/js/game/groundshadows.js';
 import { GroundProps, cutOut, kindKey } from '../public/js/game/groundprops.js';
+import { depthMaterial, programSources } from '../public/js/model.js';
 
 const read = xml => {
   const warnings = [],
@@ -243,6 +244,14 @@ const read = xml => {
   assert.ok(hard.uniforms.alphaRef.value > 0.1 && leaves.uniforms.alphaRef.value === 0.1, 'the leaves of the near model stay as they are');
   assert.equal(hard.uniforms.map, leaves.uniforms.map, 'with the same pictures and light');
   assert.ok(hard.userData.depthOk && !leaves.userData.depthOk, 'and can throw a shadow');
+  // (in both renderers that shadow has the holes of the picture)
+  const own = new THREE.ShaderMaterial({ vertexShader: programSources.VERT, defines: { ALPHA: 1 }, uniforms: hard.uniforms }),
+    twin = (Object.assign(own.userData, { depthOk: true }), depthMaterial(own));
+  assert.deepEqual(
+    [twin.defines.ALPHA, twin.uniforms.alphaRef.value, twin.uniforms.map],
+    [1, hard.uniforms.alphaRef.value, hard.uniforms.map]
+  );
+  assert.match(twin.fragmentShader, /#ifdef ALPHA\s+if \(texture2D\(map, vUv\)\.a \* opacity <= alphaRef\) discard;/);
   leaves.defines = { ALPHA: 1, WIND_TREE: 1 };
   Object.assign(leaves.uniforms, { time: { value: 0 }, bendScale: { value: 1 } });
   const still = cutOut(leaves);
