@@ -5496,7 +5496,11 @@ export class SpaceShooter extends ShooterBattle {
         this.cam.ready = true;
       } else if (chase?.Follow !== undefined)
         // (by the time the craft was turned for, or it would shake in a turn when frames and steps do not fall together)
-        this.chase.follow(this.cam.q, _q, looksAway ? dt : (this.turnedFor ?? dt), chase, { speed: u.speed, isBoosting: this.boosting, isDrifting: this.drifting });
+        this.chase.follow(this.cam.q, _q, looksAway ? dt : (this.turnedFor ?? dt), chase, {
+          speed: u.speed,
+          isBoosting: this.boosting,
+          isDrifting: this.drifting
+        });
       else {
         this.cam.q.slerp(_q, 1 - Math.exp(-dt * (this.drifting ? 5 : 9)));
         this.chase.was.copy(_q);

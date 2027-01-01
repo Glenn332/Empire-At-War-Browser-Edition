@@ -101,6 +101,9 @@ near(angle, 45, 0.1, 'and the view is as it was');
 near(far, FAR, 0.2, 'from as far off');
 
 // (a boost begun widens it by 3 degrees at the pace of 11 a second: half a degree in the first frame)
-assert.ok(most.angle < 0.6 && most.far < 0.5, `no jump on the way: ${most.angle.toFixed(3)} degrees and ${most.far.toFixed(3)} in one frame`);
+assert.ok(
+  most.angle < 0.6 && most.far < 0.5,
+  `no jump on the way: ${most.angle.toFixed(3)} degrees and ${most.far.toFixed(3)} in one frame`
+);
 
 console.log('cruise and camera ok');

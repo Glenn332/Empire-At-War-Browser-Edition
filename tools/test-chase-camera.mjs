@@ -163,7 +163,10 @@ for (const frames of [[1000 / 144], [1000 / 60], [11, 23, 16, 9, 31, 14], [70, 1
     performance.now = clock;
   }
   near(Math.max(...seen), 0.9 / 8 / DEGREE, 0.02, `frames of ${frames.map(Math.round)} ms: trailed by as much`);
-  assert.ok(Math.max(...seen) - Math.min(...seen) < 0.01, `and it does not shake (${(Math.max(...seen) - Math.min(...seen)).toFixed(3)} degrees)`);
+  assert.ok(
+    Math.max(...seen) - Math.min(...seen) < 0.01,
+    `and it does not shake (${(Math.max(...seen) - Math.min(...seen)).toFixed(3)} degrees)`
+  );
 }
 
 // ---- never further behind than it may be, more at speed, and less quickly in a boost ----
