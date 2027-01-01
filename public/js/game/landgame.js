@@ -238,6 +238,8 @@ const iconOf = t => {
 // A unit of the Neutral player (a story map's bystanders, such as Thyferra's Field Commander) is no enemy: its HUD
 // marks take the Neutral faction's own colour, as the original draws a neutral owner, not the enemy red.
 const neutralOwned = (world, unit) => unit.side === world.wild && !unit.squad?.native;
+const BOMBARDMENT_BARRED = new THREE.Color(0xff0000),
+  BOMBARDMENT_ALLOWED = new THREE.Color(0x00ff00);
 let neutralColor = null;
 const neutralFactionColor = () =>
   (neutralColor ??= (() => {
@@ -5717,7 +5719,8 @@ export class LandGame {
       me = this.me;
     const R = (this.selRings ||= (() => {
       const f = db.faction(this.factions[me]);
-      return f ? new SelectionRings(scene, f, true, (x, y) => heightAt(this.terrain, x, y)) : null;
+      const playerColor = this.setup?.net ? this.world.colors[me] : null;
+      return f ? new SelectionRings(scene, f, true, (x, y) => heightAt(this.terrain, x, y), playerColor) : null;
     })());
     if (R) {
       R.begin();
@@ -5879,7 +5882,7 @@ export class LandGame {
         const b = B.batch(F.str('Bombardment_Shadow_Blob_Material_Name').trim().toUpperCase(), false, true);
         B.begin();
         if (b && g) {
-          b.mesh.material.color.set(ui.orbitalWhy(g) ? 0xff0000 : 0x00ff00);
+          b.setColor(ui.orbitalWhy(g) ? BOMBARDMENT_BARRED : BOMBARDMENT_ALLOWED);
           b.add(g.x, g.y, heightAt(this.terrain, g.x, g.y) + 0.6, 2 * F.num('Bombardment_Blob_Size', 200), 0);
         }
         B.end();

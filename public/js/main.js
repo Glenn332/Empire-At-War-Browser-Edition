@@ -808,7 +808,7 @@ class Game {
     await loadGameFonts();
     await loadDialogs().catch(() => null);
     this.losses = new Map();
-    this.renderer.setSelectionArt(human.faction);
+    this.renderer.setSelectionArt(human.faction, this.setup.net ? human.color : null);
     this.hudAssets = globalThis.headlessHost
       ? null
       : await loadHudAssets(human.factionName).catch(e => {

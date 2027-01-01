@@ -22,10 +22,14 @@ const ARG = { diffuse: 0, current: 1, texture: 2, factor: 3, specular: 4, temp: 
 // D3DTSS_TCI_* (the high bits of TexCoordIndex)
 const CAMERA_NORMAL = 0x10000, CAMERA_POSITION = 0x20000, CAMERA_REFLECTION = 0x30000, SPHERE_MAP = 0x40000;
 
+// D3DTRANSFORMSTATETYPE: the first stage's texture transform (the state's index is the stage)
+const TEXTURE_TRANSFORM = 16;
+
 const floatOf = word => new Float32Array(new Uint32Array([word]).buffer)[0];
 
 // The state of the pass as D3D9 holds it after the pass is set: D3D9's defaults under the pass's plain values.
-// Values the pass sets by an expression (material colours, ambient, texture factor) are listed in `expressions`.
+// Values the pass sets by an expression (material colours, ambient, texture factor, a stage's texture transform) are
+// listed in `expressions`.
 export function readFixedState(effect, pass) {
   const state = {
     lighting: true, specularEnable: false, localViewer: true, colorVertex: true,
@@ -45,6 +49,8 @@ export function readFixedState(effect, pass) {
     if (s.source === StateSource.expression) {
       if (info.kind === 'material' || (info.kind === 'render' && (info.number === RS.ambient || info.number === RS.textureFactor)))
         state.expressions.push({ kind: info.kind, number: info.number, words: s.expression });
+      else if (info.kind === 'transform' && info.number === TEXTURE_TRANSFORM && s.index < 8)
+        state.expressions.push({ kind: 'textureTransform', number: s.index, words: s.expression });
       continue;
     }
     if (info.kind === 'texture') {
@@ -112,8 +118,12 @@ export function readsTexture(stage) {
   );
 }
 
+// Coordinates turned by a texture transform: each register of the matrix gives one of the new coordinates.
+const transformed = (coordinates, registers, vec4) => `${vec4}(${registers.map(register => `dot(${coordinates}, ${register})`).join(', ')})`;
+
 // The vertex pipeline. values: { light(i, part) for part 'direction' (towards the light, world space) | 'diffuse' |
-// 'specular', ambient, material(n) (0 diffuse, 1 ambient, 2 specular, 3 emissive, 4 power: vec4 expressions) }.
+// 'specular', ambient, material(n) (0 diffuse, 1 ambient, 2 specular, 3 emissive, 4 power: vec4 expressions),
+// textureTransform(n): stage n's as four vec4 expressions or null }.
 // Writes oPos, oD0, oD1 and oT<n> (n under the stage count) as the translated vertex shaders do.
 // `hasColor` is a bool expression: whether the vertex has a colour.
 export function fixedVertexLines(state, values, wgsl, hasColor) {
@@ -177,7 +187,8 @@ export function fixedVertexLines(state, values, wgsl, hasColor) {
     else if (generation === CAMERA_REFLECTION || generation === SPHERE_MAP)
       c = `${vec4}(reflect(normalize(sw_ffWorld.xyz - ${camera}), sw_ffNormal), 1.0)`;
     else c = set === 0 ? `${vec4}(${uv}, 1.0, 0.0)` : `${vec4}(0.0, 0.0, 0.0, 1.0)`;
-    lines.push(`oT${n} = ${c};`);
+    const transform = stage.transformFlags ? values.textureTransform(n) : null;
+    lines.push(`oT${n} = ${transform ? transformed(c, transform, vec4) : c};`);
   }
   return lines;
 }

@@ -253,8 +253,8 @@ function compilePass(effect, pass, shader) {
     effect,
     blend: blendOf(states, name),
     depthWrite: states.has(RenderState.zWriteEnable) ? !!states.get(RenderState.zWriteEnable) : null,
-    // (particles are not shaded by the scene's shadows and bolt lights)
-    lit: !/skydome|nebula|^prim/.test(name),
+    // (particles and the marks under units are not shaded by the scene's shadows and bolt lights)
+    lit: !/skydome|nebula|^prim|^blob/.test(name),
     skinned: !!vertex.palette,
     vertex,
     pixel,
@@ -367,7 +367,7 @@ function samplerBinding(effect, sampler, constant) {
 
 // A fixed-function stage: its registers (vertex: the three lights as direction, diffuse and specular, the ambient,
 // the five material values; pixel: the texture factor), then the inputs of the expressions the pass sets its
-// material, ambient or texture factor with (run in the shader: they may read the object's light scale).
+// material, ambient, texture transforms or texture factor with (run in the shader: they may read the object's light scale).
 const FIXED_LIGHTS = 0, FIXED_AMBIENT = 9, FIXED_MATERIAL = 10, FIXED_VERTEX_REGISTERS = 15;
 const FIXED_FACTOR = 0, FIXED_PIXEL_REGISTERS = 1;
 const RENDER_AMBIENT = 139, RENDER_TEXTURE_FACTOR = 60;
@@ -389,7 +389,7 @@ function fixedPlan(effect, fixed, stage) {
     samplersUsed: new Map(),
     registerCount: 1
   };
-  const belongs = stage === 'vertex' ? x => x.kind === 'material' || x.number === RENDER_AMBIENT : x => x.kind === 'render' && x.number === RENDER_TEXTURE_FACTOR;
+  const belongs = stage === 'vertex' ? x => x.kind === 'material' || x.kind === 'textureTransform' || (x.kind === 'render' && x.number === RENDER_AMBIENT) : x => x.kind === 'render' && x.number === RENDER_TEXTURE_FACTOR;
   let base = stage === 'vertex' ? FIXED_VERTEX_REGISTERS : FIXED_PIXEL_REGISTERS;
   for (const expression of fixed.expressions.filter(belongs)) {
     const program = readConstantProgram(expression.words);
@@ -570,7 +570,7 @@ export function constantTables(compiled, params, teamColor, lighting, clock) {
     plan,
     table: tables[plan.stage],
     inputs: plan.constantProgram ? new Float32Array(Math.max(4, plan.constantProgram.inputComponents)) : null,
-    usesTime: [...plan.cpu, ...plan.constantProgramInputs].some(entry =>
+    usesTime: [...plan.cpu, ...plan.constantProgramInputs, ...plan.expressions.flatMap(expression => expression.inputs)].some(entry =>
       /^(TIME|CLOUD_TEX_[UV]|WIND_BEND_VECTOR|MAP_WETNESS)$/.test(entry.semantic)
     )
   }));
@@ -1013,11 +1013,15 @@ function fixedStage(compiled, plan, language, perDraw, array, varyingsRead) {
   const wgsl = language === 'wgsl';
   const register = n => `${array}[${n}]`;
   const lines = [];
-  const outputs = new Map();
+  const outputs = new Map(),
+    textureTransforms = new Map();
   plan.expressions.forEach((expression, e) => {
     const code = constantProgramCode(expression.program, wgsl, LANGUAGES[language], n => perDraw.names.get(`e${e}i${n}`) || register(expression.inputBase + n), `sw_e${e}_`);
     lines.push(...code.lines);
-    if (code.outputs.has(0)) outputs.set(expression.kind === 'material' ? 'm' + expression.number : 'r' + expression.number, code.outputs.get(0));
+    if (expression.kind === 'textureTransform') {
+      const registers = [0, 1, 2, 3].map(n => code.outputs.get(n) || (wgsl ? 'vec4f(0.0)' : 'vec4(0.0)'));
+      textureTransforms.set(expression.number, registers);
+    } else if (code.outputs.has(0)) outputs.set(expression.kind === 'material' ? 'm' + expression.number : 'r' + expression.number, code.outputs.get(0));
   });
   const varying = name => {
     varyingsRead.add(name);
@@ -1028,7 +1032,8 @@ function fixedStage(compiled, plan, language, perDraw, array, varyingsRead) {
     const values = {
       light: (i, part) => register(FIXED_LIGHTS + i * 3 + parts[part]),
       ambient: outputs.get('r' + RENDER_AMBIENT) || register(FIXED_AMBIENT),
-      material: n => outputs.get('m' + n) || register(FIXED_MATERIAL + n)
+      material: n => outputs.get('m' + n) || register(FIXED_MATERIAL + n),
+      textureTransform: n => textureTransforms.get(n) || null
     };
     lines.push(...fixedVertexLines(plan.fixed, values, wgsl, 'sw_hasVertexColor'));
   } else {

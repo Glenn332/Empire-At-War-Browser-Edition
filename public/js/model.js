@@ -1179,14 +1179,16 @@ export function gameEffectMaterial(compiled, params, format = 'NU2') {
   return m;
 }
 
+// A material and those of its effect's further passes, in the order they are drawn.
+export const passMaterials = material => [material, ...(extraPassMaterials.get(material) || [])];
+
 // What draws one surface of a model that stands by itself (a cockpit's): a material for each pass, and the values its
 // shader reads. These can change while it is drawn when the shader is a mod's own. Load its effect first (loadEffectsOf).
 export function surfaceMaterials({ shader, params }, format) {
-  const compiled = modEffectNow(shader, gfx.shader | 0),
-    all = material => [material, ...(extraPassMaterials.get(material) || [])];
-  if (!compiled || compiled.skinned) return { materials: all(makeMaterial({ shader, params }, format, null)), values: null };
+  const compiled = modEffectNow(shader, gfx.shader | 0);
+  if (!compiled || compiled.skinned) return { materials: passMaterials(makeMaterial({ shader, params }, format, null)), values: null };
   const values = { ...params, [CHANGING_VALUES]: true },
-    materials = all(gameEffectMaterial(compiled, values, format));
+    materials = passMaterials(gameEffectMaterial(compiled, values, format));
   for (const material of materials)
     material.side = (compiled.renderStates.get(RS.cullMode) ?? 1) === 1 ? THREE.DoubleSide : THREE.FrontSide;
   return { materials, values };

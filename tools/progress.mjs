@@ -108,7 +108,7 @@ const GROUPS = [
         'all stock Planet techniques are re-written by hand to match the original FXO effects: DX9 sph_t3, DX8ATI sph_t2 with clamped vertex specular and its positive cloud-alpha city term, and fixed-function t0 with inverse-transpose normals, material lighting and unscrolled texture stages. Detail1 falls through to t0 because the effects contain no DX8 technique. The FXO annotations select the first supported technique within the requested detail. Full material parameter keys prevent shared surface textures from aliasing cloud, atmosphere, specular and city values. Reference screenshots of the original base game and mods cover varied sampled normals, cloud scroll, nonuniform rotated world matrices, geometric specular and two fill lights; they match exactly. Replacement shaders a mod ships are not run as they are; see Compiled shaders'
       ],
       ['Fog of war: grid tiles, regrow, reinforcement overlay', D, "the original has no 'explored' shade; fog grows back after 6 s"],
-      ['Selection rings with stencil masking', D, 'rings of neighbouring units join into one outline, as the material defines'],
+      ['Selection rings with stencil masking', D, 'rings of neighbouring units join into one outline, as the material defines; a ring material with its own effect draws with that effect and its moving textures, in the colour of the faction or of the player in multiplayer'],
       ['Wrecks with break-up animations', D],
       [
         'Engine glows',
