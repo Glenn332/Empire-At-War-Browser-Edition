@@ -1,3 +1,4 @@
+import { Onlookers } from './onlookers.js';
 import '../detmath.js';
 // before anything that reads files: it links this thread to the mods the player added
 import './workeroverlay.js';
@@ -199,8 +200,8 @@ async function setUp(m, events) {
     carrierFighters: m.setup?.carrierFighters,
     battleRules: m.setup?.battleRules,
     scene: new THREE.Scene(),
-    fx: events ? keeper('fx', events) : nothing,
-    audio: events ? keeper('audio', events) : nothing,
+    fx: events ? keeper('fx', events, () => w?.audience ?? null) : nothing,
+    audio: events ? keeper('audio', events, () => w?.audience ?? null) : nothing,
     map
   });
   if (w.battleRules?.squadronPiloting) {
@@ -531,6 +532,7 @@ async function run(m) {
   // In multiplayer the first human is another peer for all but one page, so the page names its player. Scripts keep
   // game.human, which every peer agrees on.
   if (!m.observer && m.viewer !== null && m.viewer !== undefined) w.viewer = w.players.find(p => p.id === m.viewer) || w.viewer;
+  if (m.net) w.onlookers = new Onlookers(w);
   events.splice(0, events.length, ...events.filter(([to, name]) => to === 'world' && name === 'bring'));
   const told = w.onEvent;
   let pilots = null;

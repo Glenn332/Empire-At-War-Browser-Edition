@@ -27,11 +27,18 @@ export function plain(v, depth = 0, seen = new Set()) {
   return o;
 }
 
-export function keeper(to, events) {
+// What starts for some may end for all, and a line for a player names that player.
+const forAll = name => name === 'playFor' || name.startsWith('end') || name.startsWith('stop');
+
+// audience: who a call is for when that is not everyone (World.audience), as a fourth part of the event
+export function keeper(to, events, audience = () => null) {
   const call =
     name =>
     (...args) => {
-      events.push([to, name, args.map(a => plain(a))]);
+      const event = [to, name, args.map(a => plain(a))],
+        sides = audience();
+      if (sides !== null && !forAll(name)) event.push(sides);
+      events.push(event);
     };
   const p = new Proxy({}, { get: (t, k) => (typeof k === 'string' ? call(k) : undefined) });
   kept.add(p);

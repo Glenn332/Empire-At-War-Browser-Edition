@@ -1266,6 +1266,7 @@ export class ScriptHost {
       },
       Play_SFX_Event: name => {
         const owner = lead(e) ? lead(e).player : null;
+        w.forEveryone?.();
         if (w.audio.playAt && owner && !self.localizedSFX) w.audio.playAt(owner, String(name || ''), e.x, e.y, lead(e) || e);
         else w.audio.play(String(name || ''), e.x, e.y);
       },
@@ -1383,6 +1384,7 @@ export class ScriptHost {
       Play_Cinematic_Engine_Flyby: () => {
         const t = lead(e)?.type || e.type,
           sfx = t?.str('SFXEvent_Engine_Cinematic_Focus_Loop') || t?.str('SFXEvent_Fire_Cinematic') || '';
+        w.forEveryone?.();
         if (sfx.trim()) w.audio.play(sfx.trim(), e.x, e.y);
       },
       Enable_Dynamic_LOD: on => {

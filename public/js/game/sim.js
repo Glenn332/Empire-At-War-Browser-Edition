@@ -2614,6 +2614,10 @@ export class World {
     this.winner = null;
     this.fog = true;
     this.reveal = false;
+    // In a multiplayer battle this machine runs for the others: their eyes (onlookers.js), and who the next effect or
+    // sound is for. An effect everyone gets, whatever the fog hides, clears it first.
+    this.onlookers = null;
+    this.audience = null;
     this.fogTimer = 0;
     this.solid = [];
     this.fighterMoves = new FighterMoves(this);
@@ -2948,7 +2952,7 @@ export class World {
       if (!foe(o) || (o.x - u.x) ** 2 + (o.y - u.y) ** 2 > (s.reach + o.hitRadius) ** 2) continue;
       this.damage(o, s.dps * dt, { damageType: 'Damage_Default', attacker: u.player, shields: false, quiet: true });
       if (!o.dead && simRandom() < dt * 6)
-        this.fx.hit(o.x + rand(-1, 1) * o.hitRadius * 0.6, o.y + rand(-1, 1) * o.hitRadius * 0.6, o.z + o.height * 0.3, 8);
+        this.forEveryone().fx.hit(o.x + rand(-1, 1) * o.hitRadius * 0.6, o.y + rand(-1, 1) * o.hitRadius * 0.6, o.z + o.height * 0.3, 8);
     }
   }
 
@@ -3590,7 +3594,7 @@ export class World {
     for (const h of st.hardpoints) h.health = h.maxHealth * Math.max(frac, 0.5);
     st.health = st.maxHealth * Math.max(frac, 0.5);
     if (main) p.station = st;
-    this.fx.flash(st.x, st.y, st.z, st.visualRadius * 2.5, 0x99ccff);
+    this.forEveryone().fx.flash(st.x, st.y, st.z, st.visualRadius * 2.5, 0x99ccff);
     this.onEvent('stationUpgraded', { player: p, station: st, old });
     this.recountPop();
   }
@@ -3670,6 +3674,7 @@ export class World {
       const v = this.viewer;
       const from = attacker.player || attacker;
       if (v && (target.player?.team === v.team || from.team === v.team)) this.lastViewerCombat = this.time;
+      if (this.onlookers) for (const side of [target.player?.team, from.team]) if (side) side.lastCombat = this.time;
     }
     target.lastAttacker = attacker;
     const alerts = (this.lastBaseAlert ||= new Map()),
@@ -3677,8 +3682,9 @@ export class World {
     if (target.isStation && team.players.some(p => p.human) && this.time - (alerts.get(team) ?? -99) > 30) {
       alerts.set(team, this.time);
       const v = this.viewer,
-        hearer = v && v.team === team ? v : team.players.find(p => p.human);
-      this.audio.playFor(hearer, target.player.faction.str('SFXEvent_Space_Base_Under_Attack_Announcement'));
+        alarm = target.player.faction.str('SFXEvent_Space_Base_Under_Attack_Announcement');
+      if (this.onlookers) for (const player of team.players) player.human && this.audio.playFor(player, alarm);
+      else this.audio.playFor(v && v.team === team ? v : team.players.find(p => p.human), alarm);
       this.onEvent('baseAttacked', { unit: target });
     }
     if (shields && target.maxShield > 0 && this.inIonStorm(target)) {
@@ -3931,7 +3937,7 @@ export class World {
       const got = n * (p.adjust ? p.adjust.credit : 1);
       this.addCredits(p, got);
       p.bounty += n;
-      if (p === this.viewer) this.fx.floatText(at.x, at.y, at.z + at.height, '+' + n);
+      if (this.showsPlayer(p)) this.fx.floatText(at.x, at.y, at.z + at.height, '+' + n);
     }
   }
 
@@ -4461,7 +4467,7 @@ export class World {
       inc.timer += dt;
       if (inc.timer >= inc.interval) {
         inc.timer -= inc.interval;
-        if (this.viewer && this.viewer.team === u.player.team) this.fx.floatText(u.x, u.y, u.z + u.height, '+' + Math.round(v));
+        if (this.showsSide(u.player.team)) this.fx.floatText(u.x, u.y, u.z + u.height, '+' + Math.round(v));
       }
     }
     if (u.capture) this.updateCapture(u, dt);
@@ -5132,25 +5138,33 @@ export class World {
       for (const s of this.squads) for (const f of s.fighters) f.seenBy |= b;
     }
     this.markViewCells();
-    for (const p of this.projectiles) if (!p.dead) p.hidden = this.shotHidden(p);
+    if (this.onlookers) {
+      this.onlookers.refresh();
+      for (const view of this.onlookers.views) view.cells = this.markCells(view.player, view.cells, view.points);
+    }
+    for (const p of this.projectiles) if (!p.dead) this.hideShot(p);
   }
 
-  viewGrid() {
+  viewGrid(g) {
     const C = this.fowCell,
       x0 = Math.floor(this.min.x / C) - 1,
       y0 = Math.floor(this.min.y / C) - 1,
       w = Math.floor(this.max.x / C) + 2 - x0,
       h = Math.floor(this.max.y / C) + 2 - y0;
-    const g = this.viewCells;
     if (g && g.x0 === x0 && g.y0 === y0 && g.w === w && g.h === h) return g;
-    return (this.viewCells = { x0, y0, w, h, at: new Float64Array(w * h).fill(-Infinity) });
+    return { x0, y0, w, h, at: new Float64Array(w * h).fill(-Infinity) };
   }
 
   markViewCells() {
-    const v = this.viewer;
-    if (!v || !this.fog) return;
+    if (this.viewer && this.fog) this.viewCells = this.markCells(this.viewer, this.viewCells);
+  }
+
+  // What the side of `v` has in sight, on its grid `cells`. `points` keeps what another side than the viewer's last saw
+  // of the capture points, by unit.
+  markCells(v, cells, points = null) {
+    if (!this.fog) return cells;
     const C = this.fowCell,
-      g = this.viewGrid(),
+      g = this.viewGrid(cells),
       at = g.at,
       now = this.time,
       mark = (x, y, r) => {
@@ -5181,9 +5195,13 @@ export class World {
       const cx = Math.floor(u.x / C) - g.x0,
         cy = Math.floor(u.y / C) - g.y0,
         sees = this.fogLifted & v.bit ? true : cx >= 0 && cy >= 0 && cx < g.w && cy < g.h && at[cy * g.w + cx] === now;
-      u.viewSees = sees;
-      if (sees) u.viewOwner = captureOwner(u);
+      if (points) points.set(u, { sees, owner: sees ? captureOwner(u) : points.get(u)?.owner });
+      else {
+        u.viewSees = sees;
+        if (sees) u.viewOwner = captureOwner(u);
+      }
     }
+    return g;
   }
 
   // The owner the viewer is shown for a capture point: the real one when its own side holds it, it is in sight,
@@ -5209,15 +5227,23 @@ export class World {
   // Whether a sound made at (x, y) by `player` reaches the viewer: its own side's sounds always do, others only out
   // of the fog, as the original's fogged objects make no sound.
   audible(x, y, player) {
-    const v = this.viewer;
-    if (!this.fog || !v || this.reveal) return true;
-    if (player && player.team === v.team) return true;
-    return !this.viewFogged(x, y);
+    const own = this.audibleTo(this.viewer, this.viewCells, x, y, player);
+    return this.onlookers ? this.onlookers.choose(own, view => this.audibleTo(view.player, view.cells, x, y, player)) : own;
   }
 
+  audibleTo(viewer, cells, x, y, player) {
+    if (!this.fog || !viewer || this.reveal) return true;
+    if (player && player.team === viewer.team) return true;
+    return !this.foggedFor(viewer, cells, x, y);
+  }
+
+  // In a battle run for other players too, fog hides a place only when nobody sees it.
   viewFogged(x, y) {
-    const v = this.viewer,
-      g = this.viewCells;
+    const own = this.foggedFor(this.viewer, this.viewCells, x, y);
+    return this.onlookers ? !this.onlookers.choose(!own, view => !this.foggedFor(view.player, view.cells, x, y)) : own;
+  }
+
+  foggedFor(v, g, x, y) {
     if (!this.fog || !v || this.reveal || this.fogLifted & v.bit || !g) return false;
     const cx = Math.floor(x / this.fowCell) - g.x0,
       cy = Math.floor(y / this.fowCell) - g.y0;
@@ -5226,15 +5252,49 @@ export class World {
   }
 
   viewerSees(e) {
-    return !this.fog || !this.viewer || this.reveal || this.canSee(this.viewer, e);
+    const own = !this.fog || !this.viewer || this.reveal || this.canSee(this.viewer, e);
+    return this.onlookers ? this.onlookers.choose(own, view => !this.fog || this.reveal || this.canSee(view.player, e)) : own;
   }
 
-  shotHidden(p) {
+  // For an effect everyone gets, also where the fog hides it.
+  forEveryone() {
+    this.audience = null;
+    return this;
+  }
+
+  // For what only one player is shown, such as the credits for a kill.
+  showsPlayer(player) {
+    if (!this.onlookers) return player === this.viewer;
+    this.audience = { player: player.id };
+    return player === this.viewer || this.onlookers.has(player);
+  }
+
+  // For what only one side is shown, such as its income.
+  showsSide(team) {
+    const own = !!this.viewer && this.viewer.team === team;
+    return this.onlookers ? this.onlookers.choose(own, view => view.team === team) : own;
+  }
+
+  // For what becomes of a shot, which is not shown to a side the fog hides the shot from.
+  showsShot(shot) {
+    return this.onlookers ? this.onlookers.choose(!shot.hidden, view => !(shot.hiddenTeams & view.player.bit)) : !shot.hidden;
+  }
+
+  hideShot(shot) {
+    shot.hidden = this.shotHiddenFrom(shot, this.viewer, this.viewCells);
+    if (!this.onlookers) return;
+    shot.hiddenTeams = this.onlookers.views.reduce(
+      (bits, view) => (this.shotHiddenFrom(shot, view.player, view.cells) ? bits | view.player.bit : bits),
+      shot.hidden ? this.viewer.bit : 0
+    );
+  }
+
+  shotHiddenFrom(p, viewer, cells) {
     const P = p.def,
       hides = (P._hideFogged ??= P.behaviors().has('HIDE_WHEN_FOGGED'));
-    if (!hides || !this.viewer) return false;
-    if (p.owner && p.owner.team === this.viewer.team && (P._reveals ??= P.behaviors().has('REVEAL'))) return false;
-    return this.viewFogged(p.x, p.y);
+    if (!hides || !viewer) return false;
+    if (p.owner && p.owner.team === viewer.team && (P._reveals ??= P.behaviors().has('REVEAL'))) return false;
+    return this.foggedFor(viewer, cells, p.x, p.y);
   }
 
   tacticalPop(t) {
@@ -6631,7 +6691,7 @@ export class World {
     // Shot numbers follow appearance order so the battle view receives every new shot.
     projectile.id = ++shotIds;
     const shot = this.addShot(projectile);
-    shot.hidden = this.shotHidden(shot);
+    this.hideShot(shot);
     const { def } = projectile,
       { x, y, z } = projectile.shownFrom || projectile;
     const effect = (def._made ??= particleFile(def.str('Projectile_Object_Creation_Particle')));
@@ -7301,14 +7361,14 @@ export class World {
     )
       keep = false;
     if (keep && p.fuse && p.age + 1e-8 >= p.fuse) keep = false;
-    if (!keep && p.fuse && !p.hidden) {
+    if (!keep && p.fuse && this.showsShot(p)) {
       const explosion = particleFile(p.def.list('Death_Explosions')[0]);
       if (explosion) this.fx.explosion(p.x, p.y, p.z, p.blastRange, false, explosion);
       const sound = p.def.str('Death_SFXEvent_Start_Die');
       if (sound && this.audible(p.x, p.y, p.owner)) this.audio.play(sound, p.x, p.y, undefined, p.z);
     }
     if (!keep && p.reach !== undefined && !p.hitDone) {
-      if (p.end && !p.hidden) {
+      if (p.end && this.showsShot(p)) {
         this.fx.hit(p.x, p.y, p.z, 8, p.end, p.fx.endDetail);
         if (p.fx.sound && this.audible(p.x, p.y, p.owner)) this.audio.play(p.fx.sound, p.x, p.y, undefined, p.z);
       }

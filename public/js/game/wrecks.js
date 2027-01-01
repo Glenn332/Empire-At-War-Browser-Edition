@@ -249,7 +249,7 @@ export function stopShot(world, shot, x0, y0, z0, along) {
   const x = x0 + (shot.x - x0) * along,
     y = y0 + (shot.y - y0) * along,
     z = z0 + (shot.z - z0) * along;
-  if (!shot.hidden && !world.viewFogged(x, y)) world.fx.hit(x, y, z, FLASH_SIZE, shot.fx?.hit || shot.end);
+  if ((world.showsShot ? world.showsShot(shot) : !shot.hidden) && !world.viewFogged(x, y)) world.fx.hit(x, y, z, FLASH_SIZE, shot.fx?.hit || shot.end);
   shot.hitDone = true;
 }
 

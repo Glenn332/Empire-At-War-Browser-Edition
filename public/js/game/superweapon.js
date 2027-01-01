@@ -81,6 +81,7 @@ export class SpecialWeapon {
       const aim = t.isSquad ? t.fighters[0] : t;
       w.launch(this.proj, this, aim, null, this.x, this.y, this.z, this.proj.str('Damage_Type'), new Map());
       const sfx = this.type.str('SFXEvent_Fire');
+      w.forEveryone?.();
       if (sfx) w.audio.play(sfx, this.x, this.y);
       this.left--;
       this.nextAt += this.delay;
@@ -94,6 +95,7 @@ export class SpecialWeapon {
     const mine = h.team === this.player.team;
     const list = h.faction.raw((mine ? 'SFXEvent_HUD_Special_Weapon_' : 'SFXEvent_HUD_Enemy_Special_Weapon_') + what) || [];
     const ev = String(list[this.action] || '').trim();
+    w.forEveryone?.();
     return ev ? !!w.audio.play(ev) : false;
   }
 

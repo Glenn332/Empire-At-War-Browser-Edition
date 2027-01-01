@@ -1,3 +1,4 @@
+import { isFor } from './onlookers.js';
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { madeTypes } from './madetypes.js';
 import { db } from '../gamedata.js';
@@ -599,7 +600,9 @@ export class SpaceMirror {
     });
     const st = m.state;
     if (st) {
-      if (st[0] !== null) w.lastViewerCombat = st[0];
+      w.sidedFog = !!st[8];
+      const combat = st[8] ? st[8][w.teams.indexOf(w.viewer?.team)] : st[0];
+      if (combat !== null && combat !== undefined) w.lastViewerCombat = combat;
       w.reveals = st[1]
         .map(([ti, x, y, r, until, playerOnly]) => ({ playerOnly: playerOnly ?? undefined, team: w.teams[ti], x, y, r, until: until < 0 ? Infinity : until }))
         .filter(r => r.team);
@@ -659,7 +662,8 @@ export class SpaceMirror {
     }
     const fx = w.fx,
       audio = w.audio;
-    for (const [to, name, args] of m.events) {
+    for (const [to, name, args, audience] of m.events) {
+      if (!isFor(audience, w.viewer)) continue;
       const a = args.map(x => this.back(x)),
         target =
           to === 'fx'
@@ -799,10 +803,11 @@ export class SpaceMirror {
         const beam = beamFromMessage(this.byW, entry);
         return beam ? [beam] : [];
       });
-    for (const [wid, child, a, b] of m.pads || []) {
+    for (const [wid, child, a, b, side] of m.pads || []) {
       const e = this.byW.get(wid);
       if (!e || e.dead) continue;
       if (child === -5) {
+        if (side !== undefined && side !== w.viewer?.bit) continue;
         e.viewSees = a === 1;
         e.viewOwner = b >= 0 ? w.players.find(p => p.id === b) || null : null;
         continue;
@@ -960,7 +965,7 @@ export class SpaceMirror {
       p.vy = S[o + 5];
       p.vz = S[o + 6];
       p.age = S[o + 7];
-      p.hidden = S[o + 8] > 0 && !seeAll;
+      p.hidden = (w.sidedFog ? (S[o + 8] & (w.viewer?.bit || 0)) !== 0 : S[o + 8] > 0) && !seeAll;
       now.push(p);
     }
     if (this.shots.size > now.length * 2 + 1024) {

@@ -210,7 +210,9 @@ export class SpaceRecorder {
       w.players.map(p => [p.id, p.manualStart, p.manualSpan]),
       w.storyBlips?.size
         ? [...w.storyBlips].map(([name, b]) => [name, b.obj && !b.obj.dead ? b.obj.id : -1, b.x ?? null, b.y ?? null, b.until ?? null])
-        : null
+        : null,
+      // for the music of every side, and the sign that what the fog hides is told apart by side
+      w.onlookers ? w.teams.map(team => team.lastCombat ?? null) : null
     ];
   }
 
@@ -353,7 +355,12 @@ export class SpaceRecorder {
         pads.push([u.id, u.padChild && !u.padChild.dead ? u.padChild.id : -1, u.padOwner ? u.padOwner.id : u.padOwner === null ? -2 : -3]);
       if (u.construction) pads.push([u.id, -4, u.construction.left, u.construction.total]);
       // What this page's viewer last saw of a capture point (see World.markViewCells).
-      if (u.capture && u.viewSees !== undefined) pads.push([u.id, -5, u.viewSees ? 1 : 0, u.viewOwner ? u.viewOwner.id : -1]);
+      if (!u.capture) continue;
+      if (u.viewSees !== undefined) pads.push([u.id, -5, u.viewSees ? 1 : 0, u.viewOwner ? u.viewOwner.id : -1, ...(w.onlookers ? [w.viewer?.bit ?? 0] : [])]);
+      for (const view of w.onlookers?.views || []) {
+        const seen = view.points.get(u);
+        if (seen) pads.push([u.id, -5, seen.sees ? 1 : 0, seen.owner ? seen.owner.id : -1, view.player.bit]);
+      }
     }
     this.players = w.players
       .filter(p => p.id >= 0)
@@ -415,7 +422,8 @@ export class SpaceRecorder {
   // The battle's shots straight from their rows of numbers (see shots.js). Shots are numbered as they are made and
   // listed in that order, so one numbered above the newest written so far is new to the page.
   writeShotRows(store, rows, ps, S) {
-    const newestBefore = this.newestShot;
+    const newestBefore = this.newestShot,
+      sided = !!this.world.onlookers;
     let o = 0;
     for (let i = 0; i < ps.length; i++) {
       const row = rows[i],
@@ -432,7 +440,7 @@ export class SpaceRecorder {
       S[o + 5] = store.vy[row];
       S[o + 6] = store.vz[row];
       S[o + 7] = store.age[row] || 0;
-      S[o + 8] = store.hidden[row];
+      S[o + 8] = sided ? store.hiddenTeams[row] : store.hidden[row];
       o += SHOT;
     }
   }
@@ -454,7 +462,7 @@ export class SpaceRecorder {
       S[o + 5] = p.vy;
       S[o + 6] = p.vz;
       S[o + 7] = p.age || 0;
-      S[o + 8] = p.hidden ? 1 : 0;
+      S[o + 8] = this.world.onlookers ? p.hiddenTeams || 0 : p.hidden ? 1 : 0;
       o += SHOT;
     }
     if (this.known.size > ps.length * 2 + 4096) {
