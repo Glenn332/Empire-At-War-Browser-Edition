@@ -521,11 +521,19 @@ export class GroundProps {
     return tile;
   }
 
+  lookOfLeaves({ x, y }, { color, isTree }) {
+    const [one, ...own] = ownLook({ x, y }, this.colors.lookAt(x, y), color, isTree);
+    // (a tree is too high for the light of lamps at its foot)
+    if (isTree) return [one, ...own];
+    const times = this.colors.lampsAt(x, y);
+    return [one, ...own.map((value, i) => value * times[i])];
+  }
+
   // The leaves or the wood of a fuller plant: with those added to it near by, with its own further off, and a tree of many far
   // off with its largest alone.
   addLeaves(tile, part, things, cell, limit = tile.reach) {
     const own = new THREE.InstancedBufferAttribute(
-        Float32Array.from(things.flatMap(thing => ownLook(thing, this.colors.lookAt(thing.x, thing.y), part.color, part.isTree))),
+        Float32Array.from(things.flatMap(thing => this.lookOfLeaves(thing, part))),
         4
       ),
       isLarge = part.isTree && part.far.index.count > MOST_LEAVES * 3,
@@ -558,7 +566,7 @@ export class GroundProps {
     geometry.setIndex(source.index);
     geometry.boundingBox = source.boundingBox;
     geometry.userData.from = source;
-    if (part.isGrass) geometry.setAttribute('ground', new THREE.InstancedBufferAttribute(Float32Array.from(things.flatMap(thing => this.colors.lookAt(thing.x, thing.y))), 4));
+    if (part.isGrass) geometry.setAttribute('ground', new THREE.InstancedBufferAttribute(Float32Array.from(things.flatMap(thing => this.colors.lookOfGrass(thing.x, thing.y))), 4));
     else if (part.own) geometry.setAttribute('own', part.own);
     // (the materials of models take a tint for each)
     else

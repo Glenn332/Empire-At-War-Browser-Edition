@@ -254,6 +254,27 @@ export function airMaterial() {
   });
 }
 
+// The light of a lamp in the air about it (groundlamps.js), drawn from the same numbers: round, and it only adds.
+const GLOW_FRAGMENT = `
+  varying vec2 vAt; varying vec4 vTint; varying vec3 vPlace;
+  ${HAZE}
+  void main() {
+    float soft = clamp(1.0 - dot(vAt, vAt), 0.0, 1.0);
+    gl_FragColor = vec4(vTint.rgb * vTint.a * soft * soft * soft * leftAt(vPlace), 1.0);
+  }`;
+
+export function glowMaterial() {
+  const material = airMaterial();
+  Object.assign(material, {
+    name: 'groundGlow',
+    fragmentShader: GLOW_FRAGMENT,
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneFactor
+  });
+  return material;
+}
+
 // ---- the plain shadow under a craft, where shadows are off ----
 
 const BLOT_VERTEX = `

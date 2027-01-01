@@ -469,7 +469,7 @@ export const TAGS = [
       ['<Time Value="3" Name="Night">', 'The time of day for this value of the setting. `<Light>` and your scripts use the name.'],
       [
         '<Lamps Names="Windows Signs">',
-        'Up to 16 groups of lamps on your maps, with names of your own. A compiled shader (`.fxo`) of your models gets their brightness as sixteen numbers in this order, in a constant `float4 lamps[4]` with the semantic `MAP_LAMPS`, and draws each lamp as bright as its group.'
+        'Up to 16 groups of lamps on your maps, with names of your own. A compiled shader (`.fxo`) of your models gets their brightness as sixteen numbers in this order, in a constant `float4 lamps[4]` with the semantic `MAP_LAMPS`, and draws each lamp as bright as its group. A `<Lamp>` that lights the ground can be in such a group too.'
       ],
       [
         '<Light Time="Night">',
@@ -717,6 +717,30 @@ export const TAGS = [
       ['Deep="50"', 'How much lower the ground is where they are as thick as they get. 50 when left out.'],
       ['Size="250"', 'How large a wisp is: about its length from the middle to an end. 250 when left out.'],
       ['Drift="8"', 'How fast they drift, in units a second. 8 when left out, and with 0 they stand still.']
+    ]
+  },
+  {
+    name: 'Lamp',
+    intro:
+      'Lamps, glowing plants and fires that light the ground about them, the grass and low plants on it, and the air. Each `<Lamp>` is a row in a `<Ground_Look>` for lamps of one kind, and they stand still. A map can have hundreds: together they cost about as much as one. Their light does not reach walls, trees or craft, and it goes through what stands in its way. Plants take their light as they are put on the land, so they keep it when a script changes the daylight or a lamp is lost. A ground that is not drawn (`Drawn="No"` on a `Made` map) has only the glow in the air.',
+    rows: [
+      ['Types="My_Mushroom My_Lantern"', 'The types of the map that are such lamps, each where it stands. A wreck gives no light.'],
+      [
+        '<Place>-2702, 1883, 64</Place>',
+        'In a `<Lamp>`, with or without `Types`: a lamp at this place, in the units of the battle. The third number is its height. When left out it is as high over the ground as `Height` says.'
+      ],
+      ['Color="1 0.62 0.3"', 'The colour of its light, as red, green and blue from 0 to 1.'],
+      ['Reach="200"', 'How far its light goes, up to 3,000 units. Small pools of light are finest on a map whose lamps are not far apart.'],
+      ['Height="8"', 'How high the light is over the foot of the thing. 0 when left out.'],
+      [
+        'Bright="1"',
+        'How bright it is on the ground and on plants, from 0 to 10. 1 when left out, about as light as a clear day close to it. Give a lamp on a deck or a bridge 0, or it lights the ground under it.'
+      ],
+      ['Air="0.5"', 'How bright the glow in the air about it is, from 0 to 10. 0.5 when left out, and with 0 there is none. It is gone from 3,200 units away.'],
+      [
+        'Group="Plants"',
+        'Its group in `<Lamps Names="Plants">`. `Lamps="Plants:0.1"` in the `<Light>` of a time of day then makes it weaker by day. Without a group it is always as bright as it was made.'
+      ]
     ]
   },
   {

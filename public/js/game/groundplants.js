@@ -223,6 +223,7 @@ export class GroundColors {
     this.isSnow = this.layers.map(layer => SNOW.test(layer?.texture || ''));
     this.hasSnow = this.isSnow.some(Boolean);
     this.colors = [];
+    this.lamps = null; // GroundLamps, which light what stands here (groundview.js)
   }
 
   async load() {
@@ -253,6 +254,20 @@ export class GroundColors {
     const { layers, shades } = this.ground.far,
       corner = this.cornerAt(x, y);
     return [...(this.colors[layers[corner]] || BARE_GROUND), Math.min(1, shades[corner] / 254)];
+  }
+
+  // How many times as light it is there for the lamps, in red, green and blue.
+  lampsAt(x, y) {
+    return this.lamps?.onPlant(x, y) || [1, 1, 1];
+  }
+
+  // The look of the ground a blade of grass takes its light from: in that of the lamps too.
+  lookOfGrass(x, y) {
+    const look = this.lookAt(x, y);
+    if (!this.lamps) return look;
+    const times = this.lampsAt(x, y),
+      mean = (times[0] + times[1] + times[2]) / 3;
+    return [...times.map((value, i) => (look[i] * value) / mean), look[3] * mean];
   }
 
   // Whether a place lies in snow, or is a bare patch with that all round it.

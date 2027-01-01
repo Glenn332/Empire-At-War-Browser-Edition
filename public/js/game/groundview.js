@@ -13,6 +13,7 @@
 //   groundpictures.js  the ground's pictures, larger   landsky.js      a sky for eyes low over the land
 //   groundair.js       haze and streaks in the air  groundfalls.js     craft that fall as they burn
 //   groundclouds.js    clouds that craft fly through   groundshore.js  wet ground and foam along the water
+//   groundlamps.js     the light of lamps on the ground and in the air
 //   waterweather.js    what rain, snow and dust do to water
 import * as THREE from 'three';
 import { releaseCanvas } from '../canvasrelease.js';
@@ -26,6 +27,7 @@ import { GroundDust } from './grounddust.js';
 import { LowDust } from './lowdust.js';
 import { GroundFalls } from './groundfalls.js';
 import { GroundFight } from './groundfight.js';
+import { GroundLamps } from './groundlamps.js';
 import { GroundLife, GroundMarks } from './groundlife.js';
 import { GroundSky, cloudedShare, hazeLayersOf, setGroundLight } from './groundlight.js';
 import { finishValues } from './groundfinish.js';
@@ -107,6 +109,7 @@ export class GroundView {
     this.falls = null;
     this.air = null;
     this.mist = null;
+    this.lamps = null;
     this.traffic = null;
     this.clouds = null;
     this.marks = null;
@@ -138,6 +141,7 @@ export class GroundView {
     this.isCovered = !!setting?.cover;
     this.cloudedShare = cloudedShare(setting, this.look);
     this.hazeFrom = lighting.fogRange.value.x;
+    if (this.look.lamps) this.lamps = colors.lamps = new GroundLamps(ground, this.look.lamps, setting);
     const tables = await loadLandTables().catch(() => null);
     [this.mesh] = await Promise.all([
       GroundMesh.load(ground, this.look, pictures => this.finish(pictures)),
@@ -176,7 +180,7 @@ export class GroundView {
     still(this.mesh.root);
     still(props.root);
     this.root.add(this.mesh.root, props.root, this.water.root, life.root, this.blots.root, this.shields.root, this.dust.root);
-    for (const part of [this.air, this.mist]) if (part) this.root.add(part.root);
+    for (const part of [this.air, this.mist, this.lamps]) if (part) this.root.add(part.root);
     if (this.traffic) this.root.add(this.traffic.root);
     this.root.updateMatrixWorld(true);
     renderer.scene.add(this.root);
@@ -190,10 +194,10 @@ export class GroundView {
   // What a mod has laid over the ground, which is painted with `pictures`, or null. Only plain water wets its shore: lava and
   // ice do not.
   finish(pictures) {
-    const { foot, ground } = this,
+    const { foot, lamps, ground } = this,
       { shore, cliffs } = this.look,
       water = ground.map.terrain.water?.mode === 1 ? ground.water : null;
-    return foot || cliffs || (shore?.wet && water !== null) ? finishValues({ foot, shore, water, cliffs, pictures }) : null;
+    return foot || lamps || cliffs || (shore?.wet && water !== null) ? finishValues({ foot, lamps, shore, water, cliffs, pictures }) : null;
   }
 
   // ---- each frame ----
@@ -215,6 +219,7 @@ export class GroundView {
     }
     this.props.follow();
     this.foot?.follow();
+    this.lamps?.follow();
     this.props.show(eye);
     this.mesh.step(seconds);
     this.ground.follow(world.time);
@@ -241,6 +246,7 @@ export class GroundView {
     this.dust.step(seconds, eye);
     this.air?.step(this.pilot(), this.isBoosting(), eye);
     this.mist?.step(world.time, eye);
+    this.lamps?.step(eye);
     this.clouds?.step(world.time, (this.weather.lightning.light?.strength || 0) * this.flashes(), this.mesh);
     this.shadows.followMovers(renderer.shadowsOn ? this.movers() : []);
   }
@@ -374,6 +380,7 @@ export class GroundView {
       this.dust,
       this.air,
       this.mist,
+      this.lamps,
       this.clouds,
       this.traffic,
       this.shields,

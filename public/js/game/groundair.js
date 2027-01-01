@@ -25,7 +25,7 @@ const around = (place, eye, box) => ((((place * box - eye) % box) + box) % box) 
 
 // Soft sheets that face the eye, each drawn out along a way: `most` of them at the most.
 export class AirSheets {
-  constructor(most) {
+  constructor(most, material = airMaterial()) {
     const geometry = (this.geometry = new THREE.InstancedBufferGeometry());
     geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
     geometry.setIndex([0, 1, 2, 0, 2, 3]);
@@ -34,7 +34,7 @@ export class AirSheets {
       geometry.setAttribute(name, attribute);
       return attribute;
     });
-    this.root = new THREE.Mesh(geometry, airMaterial());
+    this.root = new THREE.Mesh(geometry, material);
     this.root.frustumCulled = this.root.matrixAutoUpdate = false;
     this.root.renderOrder = 5;
     this.count = 0;

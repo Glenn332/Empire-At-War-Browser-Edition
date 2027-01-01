@@ -83,7 +83,7 @@ assert.ok(
   finished.fragmentShader.includes(declared) && finished.fragmentShader.includes(relief) && finished.fragmentShader.includes(applied)
 );
 assert.equal(
-  finished.fragmentShader.replace(`\n  ${declared}`, '').replace(relief, '').replace(applied, ''),
+  finished.fragmentShader.replace(`\n  ${declared}`, '').replace(relief, '').replace(applied, '').replace('vec3 shade =', 'c *=').replace('\n    c *= shade;', ''),
   plain.fragmentShader,
   'without the row the ground is drawn as before'
 );
@@ -99,14 +99,16 @@ assert.equal(familyOf(finished).name, 'finished terrain');
 const { declared: declaredThere, applied: appliedThere, read } = FINISH_WGSL;
 assert.equal(
   textOf(finished)
-    .replace(', finish: vec4f, strata: vec4f, rocky: vec4f', '')
+    .replace(', finish: vec4f, strata: vec4f, rocky: vec4f, lampAt: vec4f', '')
     .replace(`\n${declaredThere}`, '')
     .replace(`\n  ${read}`, '')
-    .replace(appliedThere, ''),
+    .replace(appliedThere, '')
+    .replace('let shade =', 'c *=')
+    .replace('\n  c *= shade;', ''),
   textOf(plain),
   'and there too'
 );
 assert.notEqual(familyOf(finished).key(finished), familyOf(plain).key(plain));
-assert.equal(familyOf(finished).textures(finished).at(-1), foot.texture);
-assert.equal(familyOf(finished).block.size, familyOf(plain).block.size + 48);
+assert.equal(familyOf(finished).textures(finished).at(-2), foot.texture);
+assert.equal(familyOf(finished).block.size, familyOf(plain).block.size + 64);
 console.log('ground foot ok');

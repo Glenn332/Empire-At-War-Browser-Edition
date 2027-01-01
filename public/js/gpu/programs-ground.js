@@ -351,9 +351,10 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(
 }`
 });
 
-const air = simple({
-  name: 'groundAir',
-  match: named('groundAir'),
+// (the haze, and the light of a lamp in the air, which only adds)
+const sheet = (name, color) => ({
+  name,
+  match: named(name),
   soft: true,
   vertex: () => [['position', 3, 0]],
   perInstance: [
@@ -378,10 +379,20 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vAt: vec2f, @location(
   return o;
 }
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
-  let soft = clamp(1.0 - dot(v.vAt, v.vAt), 0.0, 1.0); let rag = 0.8 + 0.2 * sin(v.vAt.x * 5.0 + v.vPlace.x) * sin(v.vAt.y * 4.0 + v.vPlace.y);
-  return vec4f(inHaze(v.vTint.rgb, v.vPlace, clearTo(v.vPlace)), v.vTint.a * soft * soft * rag * softFade(v.pos, v.vView));
+  let soft = clamp(1.0 - dot(v.vAt, v.vAt), 0.0, 1.0);
+  ${color}
 }`
 });
+const air = simple(
+    sheet(
+      'groundAir',
+      `let rag = 0.8 + 0.2 * sin(v.vAt.x * 5.0 + v.vPlace.x) * sin(v.vAt.y * 4.0 + v.vPlace.y);
+  return vec4f(inHaze(v.vTint.rgb, v.vPlace, clearTo(v.vPlace)), v.vTint.a * soft * soft * rag * softFade(v.pos, v.vView));`
+    )
+  ),
+  glow = simple(
+    sheet('groundGlow', 'return vec4f(v.vTint.rgb * v.vTint.a * soft * soft * soft * leftAt(v.vPlace) * softFade(v.pos, v.vView), 1.0);')
+  );
 
 const blot = simple({
   name: 'groundBlot',
@@ -463,6 +474,7 @@ families.push(
   leaves,
   puff,
   air,
+  glow,
   blot,
   dome,
   finishedTerrain(FINISH_WGSL)

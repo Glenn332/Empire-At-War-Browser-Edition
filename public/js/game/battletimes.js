@@ -30,7 +30,7 @@ function lampsOf(text, names) {
   return lamps;
 }
 
-// The rows <Light> of a <Ground>: { time, environment (a light of the map file), haze ([from, to] or null), lamps, depths,
+// The rows <Light> of a <Ground>: { time, environment (a light of the map file), haze ([from, to] or null), lamps, lampNames, depths,
 // hazeLayers (those of its <Air>, null without one) }.
 export function readLights(node, lampNames) {
   const rows = node.all('Light').map(row => {
@@ -41,6 +41,7 @@ export function readLights(node, lampNames) {
       environment: (attrs.Environment || time).trim(),
       haze: hazeOf(attrs.Haze),
       lamps: lampsOf(attrs.Lamps, lampNames),
+      lampNames,
       depths: readDepths(row.child('Depths')),
       hazeLayers: row.child('Air') ? readHazeLayers(row.child('Air')) : null
     };
@@ -58,10 +59,10 @@ export function lightFor({ times, lights }, settings, chance) {
 }
 
 // The light of the map file that a <Light> names, with the haze, its layers, the lamps and depths of its row.
-export function environmentOf({ environments = [], environment }, { environment: name, haze, lamps, depths, hazeLayers }) {
+export function environmentOf({ environments = [], environment }, { environment: name, haze, lamps, lampNames, depths, hazeLayers }) {
   const found = environments.find(other => isSame(other.name, name));
   if (!found) console.warn(`Grounds: the map has no light called ${name}`);
-  return { ...(found || environment), haze, lamps, depths, hazeLayers };
+  return { ...(found || environment), haze, lamps, lampNames, depths, hazeLayers };
 }
 
 // What scripts are told: the name of the time of day, or nothing.

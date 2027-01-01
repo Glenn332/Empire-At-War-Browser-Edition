@@ -33,12 +33,13 @@ assert.deepEqual(site.times, {
   ]
 });
 assert.deepEqual(site.lights, [
-  { time: 'Day', environment: 'Day', haze: null, lamps: [1, 1], depths: null, hazeLayers: null },
+  { time: 'Day', environment: 'Day', haze: null, lamps: [1, 1], lampNames: ['Windows', 'Signs'], depths: null, hazeLayers: null },
   {
     time: 'Night',
     environment: 'Late',
     haze: [1500, 9000],
     lamps: [1, 0.5],
+    lampNames: ['Windows', 'Signs'],
     depths: { from: 0, to: -600, haze: null, shade: [0.1, 0.2, 0.3] },
     hazeLayers: null
   }

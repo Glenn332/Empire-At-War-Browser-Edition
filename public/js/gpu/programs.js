@@ -724,7 +724,7 @@ const terrainCode = (isDetailed, finish = null) =>
   PASS_WGSL +
   `
 struct Draw { model: mat4x4f, modelView: mat4x4f }
-struct Terrain { texU: array<vec4f, ${TERRAIN_SLOTS}>, texV: array<vec4f, ${TERRAIN_SLOTS}>, matDiffuse: array<vec4f, ${TERRAIN_SLOTS}>, matSpecular: array<vec4f, ${TERRAIN_SLOTS}>, cloudAt: vec4f, side: vec4f, glowAt: array<vec4f, 8>, glowTint: array<vec4f, 8>, occAt: array<vec4f, 16>, lit: vec4f${finish ? ', finish: vec4f, strata: vec4f, rocky: vec4f' : ''} }
+struct Terrain { texU: array<vec4f, ${TERRAIN_SLOTS}>, texV: array<vec4f, ${TERRAIN_SLOTS}>, matDiffuse: array<vec4f, ${TERRAIN_SLOTS}>, matSpecular: array<vec4f, ${TERRAIN_SLOTS}>, cloudAt: vec4f, side: vec4f, glowAt: array<vec4f, 8>, glowTint: array<vec4f, 8>, occAt: array<vec4f, 16>, lit: vec4f${finish ? ', finish: vec4f, strata: vec4f, rocky: vec4f, lampAt: vec4f' : ''} }
 @group(1) @binding(0) var mapT: texture_2d_array<f32>;
 @group(1) @binding(1) var mapS: sampler;
 @group(1) @binding(2) var bumpT: texture_2d_array<f32>;
@@ -785,7 +785,7 @@ ${isDetailed ? DETAILED_LAYER_WGSL : TERRAIN_LAYER}
     if (w.z > 0.004) { c += layer(Ly.z) * w.z; }
     if (w.w > 0.004) { c += layer(Ly.w) * w.w; }
   }
-  c *= cl * mix(max(P.shadowTint, vec3f(0.0)), vec3f(1.0), sunlit(vWorld));${finish?.applied || ''}
+  ${finish ? 'let shade ' : 'c *'}= cl * mix(max(P.shadowTint, vec3f(0.0)), vec3f(1.0), sunlit(vWorld));${finish ? '\n  c *= shade;' : ''}${finish?.applied || ''}
   var glow = vec3f(0.0);
   let glowN = i32(T.lit.x);
   if (glowN > 0) {
@@ -874,20 +874,20 @@ const terrain = {
   params() {}
 };
 
-// The ground with a finish: { declared, read, applied } in WGSL, one more texture and twelve more numbers.
+// The ground with a finish: { declared, read, applied } in WGSL, two more textures and sixteen more numbers.
 export const finishedTerrain = finish => ({
   ...terrain,
   name: 'finished terrain',
   match: m => isGround(m) && !!m.uniforms.finish,
   key: m => (m.uniforms.detailed ? 'terrain|finished|detailed' : 'terrain|finished'),
   code: m => terrainCode(!!m.uniforms.detailed, finish),
-  layout: [...terrain.layout.slice(0, 8), ...texBinding(9), terrain.layout[8]],
-  textures: m => [...terrain.textures(m), m.uniforms.foot.value],
+  layout: [...terrain.layout.slice(0, 8), ...texBinding(9), ...texBinding(11), terrain.layout[8]],
+  textures: m => [...terrain.textures(m), m.uniforms.foot.value, m.uniforms.lampLight.value],
   block: {
-    size: terrain.block.size + 48,
+    size: terrain.block.size + 64,
     fill(m, f) {
       terrain.block.fill(m, f);
-      ['finish', 'strata', 'rocky'].forEach((name, i) => vec4(f, terrain.block.size / 4 + 4 * i, m.uniforms[name].value));
+      ['finish', 'strata', 'rocky', 'lampAt'].forEach((name, i) => vec4(f, terrain.block.size / 4 + 4 * i, m.uniforms[name].value));
     }
   }
 });

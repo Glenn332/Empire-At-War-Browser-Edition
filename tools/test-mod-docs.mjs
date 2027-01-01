@@ -174,6 +174,7 @@ const [groundLook] = (
   source('landsky.js') +
   source('hazelayers.js') +
   source('hollowmist.js') +
+  source('groundlamps.js') +
   source('groundlook.js')
 ).split('// The look in a file');
 const groundFiles =

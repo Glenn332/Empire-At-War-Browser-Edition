@@ -29,6 +29,7 @@ import { readCliffs } from './groundcliffs.js';
 import { readDepths } from './grounddepths.js';
 import { readGroundDetail } from './grounddetail.js';
 import { readFootShade } from './groundfoot.js';
+import { readGroundLamps } from './groundlamps.js';
 import { readPlants } from './groundleaves.js';
 import { readSharperPictures } from './groundpictures.js';
 import { readShore } from './groundshore.js';
@@ -49,6 +50,7 @@ const PLAIN = {
   air: null,
   hazeLayers: [],
   mist: null,
+  lamps: null,
   lowDust: false,
   depths: null,
   cliffs: null,
@@ -85,6 +87,7 @@ export function readGroundLook(node) {
     if (haze || streaks) look.air = { haze, streaks };
   }
   look.sky = readLandSky(node.child('Land_Sky'));
+  look.lamps = readGroundLamps(node);
   look.lowDust = !!node.child('Low_Dust');
   look.depths = readDepths(node.child('Depths'));
   look.detail = readGroundDetail(node.child('Ground_Detail'));

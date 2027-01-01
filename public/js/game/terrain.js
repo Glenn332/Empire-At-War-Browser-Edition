@@ -93,7 +93,7 @@ ${layer}
       if (w.z > 0.004) c += layer(vLayers.z) * w.z;
       if (w.w > 0.004) c += layer(vLayers.w) * w.w;
     }
-    c *= texture(clouds, (vWorld.xy + cloudAt.xy) / cloudAt.z).rgb * mix(max(shadowTint, vec3(0.0)), vec3(1.0), sunlit(vWorld));${finish?.applied || ''}
+    ${finish ? 'vec3 shade ' : 'c *'}= texture(clouds, (vWorld.xy + cloudAt.xy) / cloudAt.z).rgb * mix(max(shadowTint, vec3(0.0)), vec3(1.0), sunlit(vWorld));${finish ? '\n    c *= shade;' : ''}${finish?.applied || ''}
     vec3 glow = vec3(0.0);
     for (int i = 0; i < 8; i++) {
       vec4 G = glowAt[i];
