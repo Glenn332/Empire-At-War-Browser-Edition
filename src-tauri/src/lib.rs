@@ -185,6 +185,16 @@ fn mime(p: &str) -> &'static str {
     }
 }
 
+/// For a file that is not bundled, Tauri hands out a page in its place. The type it reports does not
+/// tell them apart: every kind of file it does not know, such as .lua, counts as a page too.
+fn stands_in_for_missing(relative: &str, bytes: &[u8]) -> bool {
+    const PAGE_START: &[u8] = b"<!doctype html";
+    !relative.to_lowercase().ends_with(".html")
+        && bytes
+            .get(..PAGE_START.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(PAGE_START))
+}
+
 fn send(code: u16, body: Vec<u8>, kind: &str, extra: &[(&str, &str)]) -> Response<Vec<u8>> {
     let mut r = Response::builder()
         .status(code)
@@ -972,9 +982,7 @@ impl Server {
                 None => app
                     .asset_resolver()
                     .get(rel.clone())
-                    .filter(|a| {
-                        !a.mime_type.contains("html") || rel.to_lowercase().ends_with(".html")
-                    })
+                    .filter(|asset| !stands_in_for_missing(&rel, &asset.bytes))
                     .map(|a| a.bytes.to_vec()),
             });
         let Some(bytes) = bytes else {
@@ -1238,6 +1246,46 @@ fn mark_fullscreen(h: isize, on: bool) {
                 let _ = list.MarkFullscreenWindow(HWND(h as _), on);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod bundled_file_tests {
+    use super::*;
+
+    fn public_file(relative: &str) -> Vec<u8> {
+        let public = Path::new(env!("CARGO_MANIFEST_DIR")).join("../public");
+        std::fs::read(public.join(relative)).unwrap()
+    }
+
+    #[test]
+    fn files_of_the_shipped_mods_are_served() {
+        let index: Vec<serde_json::Value> =
+            serde_json::from_slice(&public_file("mods/embedded.json")).unwrap();
+        let mut scripts = 0;
+        for shipped in &index {
+            for file in shipped["files"].as_array().unwrap() {
+                let relative = format!(
+                    "mods/{}/{}",
+                    shipped["id"].as_str().unwrap(),
+                    file.as_str().unwrap()
+                );
+                assert!(
+                    !stands_in_for_missing(&relative, &public_file(&relative)),
+                    "{relative}"
+                );
+                scripts += usize::from(relative.ends_with(".lua"));
+            }
+        }
+        assert!(scripts > 0);
+    }
+
+    #[test]
+    fn a_page_in_place_of_a_missing_file_is_refused() {
+        let page = public_file("index.html");
+        assert!(stands_in_for_missing("js/missing.js", &page));
+        assert!(stands_in_for_missing("mods/sandbox/Missing.lua", &page));
+        assert!(!stands_in_for_missing("index.html", &page));
     }
 }
 
