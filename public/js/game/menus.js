@@ -29,6 +29,7 @@ import { FLIGHT_ACTIONS } from './flightkeys.js';
 import { hardwareMouse, setHardwareMouse } from '../softcursor.js';
 import { EXTRA_FX_NAME, EXTRA_FX_TIP, extraFxOn, setExtraFx } from './extrafx.js';
 import { windowSizes, pickWindowSize } from '../windowsize.js';
+import { LOSS_GROUPS } from '../audio.js';
 import {
   ACTIONS,
   MAX_KEYS,
@@ -101,6 +102,34 @@ const TWEAK_PAGES = [
           { id: 'IDC_TWEAK_PARTICLE_COUNT', label: 'Particle limit', ...PARTICLE_CAP, show: value => value.toLocaleString('en-US') },
           { id: 'IDC_TWEAK_RECORD_BATTLES', input: 'optRecordBattles', label: 'Record space skirmishes for bug reports' },
           { id: 'IDC_TWEAK_DISCORD', input: 'optDiscord', label: 'Show what you are playing on Discord', app: true }
+        ]
+      }
+    ]
+  },
+  {
+    name: 'Announcements',
+    groups: [
+      {
+        // While the switch is on, each kind ticked here is announced at most once in the seconds chosen (audio.js
+        // hardpointLost); the kinds left unticked are always announced. Ten rows fill the panel: the slider goes second
+        // so that a check box is the lowest row.
+        title: 'Hardpoint losses',
+        settings: [
+          { id: 'IDC_TWEAK_LOSS_LIMIT', input: 'optQuietLoss', label: 'Limit repeated hardpoint-loss announcements' },
+          {
+            id: 'IDC_TWEAK_LOSS_SECONDS',
+            input: 'optQuietLossSeconds',
+            label: 'Seconds between them',
+            min: 5,
+            max: 60,
+            step: 5,
+            show: value => `${value} s`
+          },
+          ...LOSS_GROUPS.map(group => ({
+            id: 'IDC_TWEAK_LOSS_' + group.id.toUpperCase(),
+            input: 'optQuietLoss_' + group.id,
+            label: group.label
+          }))
         ]
       }
     ]
