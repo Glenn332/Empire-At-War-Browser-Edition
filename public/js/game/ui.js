@@ -565,7 +565,7 @@ export class UI {
           const p = this.screenOf(s);
           if (!p.behind && p.x >= 0 && p.x <= this.r.width && p.y >= 0 && p.y <= this.r.height) same.push(s);
         }
-        this.select(same, false);
+        this.select(same, d.shift);
       } else if (!hit) this.select([], d.shift);
       else if (this.canSelect(hit)) this.select([hit], d.shift);
       this.lastClick = { t: now, type: hit ? hit.type : null };
