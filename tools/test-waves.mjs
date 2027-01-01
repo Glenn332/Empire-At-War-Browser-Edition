@@ -194,8 +194,12 @@ for (const weather of [null, new Vector2(0.5, 1)]) {
   const movers = { high: new Vector4(11, 12, 0, 0), phase: new Vector4(1, 2, 0, 0), rise: { value: 7 } },
     drawn = wavingMaterials(looks(weather), sea.waves, movers),
     still = waterMaterials(looks(weather));
-  for (const part of ['bed', 'top']) {
-    assert(!/wavesAt|rise/.test(still[part].vertexShader), 'water without waves is drawn as before');
+  assert(
+    !still.hides && drawn.hides.depthWrite && !drawn.hides.colorWrite && !drawn.top.depthWrite,
+    'only a mark no one sees hides what is behind a wave'
+  );
+  for (const part of ['hides', 'bed', 'top']) {
+    assert(!/wavesAt|rise/.test(still[part]?.vertexShader), 'water without waves is drawn as before');
     const [family, ...others] = familiesOf(drawn[part]),
       key = family.key(drawn[part], false),
       code = family.code(drawn[part], false),
@@ -206,6 +210,12 @@ for (const weather of [null, new Vector2(0.5, 1)]) {
     for (const name of code.match(/\bD\.\w+/g)) assert(new RegExp(`struct Draw \\{[^}]*\\b${name.slice(2)}:`).test(code), name);
     family.params(drawn[part], block, 0);
     for (const value of [11, 12, 7]) assert(block.includes(value), 'what moves them reaches WebGPU');
+    for (const text of [code, drawn[part].vertexShader])
+      assert.equal(
+        /lace - (P\.)?cameraPosition\) \* 0\.004, 1\.0\)/.test(text),
+        part === 'hides',
+        'which lies a little farther from the eye'
+      );
     const numbers = text => text.match(/wavesAt[^{]*\{ return ([^;]*);/)[1].match(/\d+\.\d+/g);
     assert.deepEqual(numbers(code), numbers(drawn[part].vertexShader), 'the same waves in both');
   }

@@ -263,8 +263,8 @@ export class GroundWater {
     if (this.materials.length && !!this.movers === !!waves) return;
     for (const material of this.materials) material.dispose();
     this.movers = waves && { high: new THREE.Vector4(), phase: new THREE.Vector4(), rise: { value: 0 } };
-    const { bed, top } = waves ? wavingMaterials(this.looks, waves, this.movers) : waterMaterials(this.looks);
-    this.materials = [bed, top];
+    const { hides, bed, top } = waves ? wavingMaterials(this.looks, waves, this.movers) : waterMaterials(this.looks);
+    this.materials = hides ? [hides, bed, top] : [bed, top];
   }
 
   layPieces() {

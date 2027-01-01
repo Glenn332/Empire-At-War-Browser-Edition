@@ -43,14 +43,16 @@ const WATER_VERTEX = `
   varying vec3 vPlace; varying vec4 vMirror; varying float vDepth;
   void main() { vPlace = position; vDepth = depth; vMirror = mirror * vec4(position, 1.0); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 // (water with waves, or whose level moves: waves.js)
-const wavingVertex = waves => `
+const wavingVertex = (waves, place = 'vPlace') => `
   attribute float depth;
   uniform mat4 mirror; uniform vec4 waveHigh, wavePhase; uniform float rise;
   varying vec3 vPlace; varying vec4 vMirror; varying float vDepth;${waves}
   void main() {
     vDepth = depth + rise; vPlace = vec3(position.xy, position.z + rise + wavesAt(position.xy, vDepth)); vMirror = mirror * vec4(position.xy, position.z + rise, 1.0);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(vPlace, 1.0);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(${place}, 1.0);
   }`;
+// what hides the water behind a wave: at the same spot of the picture, and a little farther from the eye than the wave itself
+export const behindWave = (place, eye) => `${place} + (${place} - ${eye}) * 0.004`;
 // shore: how fast it gets deep, and one over the depth at which its edge has faded in
 const WATER_COMMON = `
   uniform vec2 shore;
@@ -68,9 +70,10 @@ const WATER_BED = `
     vec3 bed = mix(vec3(1.0), tint, 0.4 + 0.6 * deep) * (1.0 - 0.93 * deep) * (1.0 - mirrored(facing));
     gl_FragColor = vec4(mix(vec3(1.0), bed, covered()), 1.0);
   }`;
-// white water on the crests of waves, ragged by the ripples; the same in both languages
-export const crests = (sun = 'sunColor * max(sunDir.z, 0.0) * 0.5 + fogTint * 0.3', own = '') =>
-  `smoothstep(0.55, 0.95, sea.z + 0.35 * ripples.x + 0.2 * waves.y) * crestFoam * (${sun}) * covered(${own})`;
+// white water on the crests of waves, torn by a slow pattern and the ripples: far off, where neither is seen, a little of it is
+// left. The same in both languages. own: the corners' numbers, place: where it is, as the language wants them
+export const crests = (sun = 'sunColor * max(sunDir.z, 0.0) * 0.5 + fogTint * 0.3', own = '', place = '') =>
+  `smoothstep(0.45, 1.0, sea.z) * smoothstep(0.0, 0.9, slope(${place}vec4${own && 'f'}(wave.x * 0.4, wave.y + 2.1, wave.z * 0.5, wave.w), -0.4, 0.9).x + 0.9 * ripples.y + 0.45 * smoothstep(0.45, 1.0, sea.z) - 0.2) * crestFoam * (${sun}) * covered(${own})`;
 // what its surface adds: what it mirrors, its own colour and the glitter of the sun
 // (hasFoam: with the foam of a <Shore>; hasWeather: with what a <Water_Weather> does)
 // (waves: the text of wavesCode, with `crests`, the foam on them)
@@ -113,7 +116,8 @@ export function waterMaterials({ mirror, glass, shore, tint, sheen, body, bump, 
   };
 }
 
-// The same for water with waves, or whose level moves. values: of waterMaterials; movers: { high, phase, rise } of the waves now
+// The same for water with waves, or whose level moves. values: of waterMaterials; movers: { high, phase, rise } of the waves now.
+// hides: drawn before them and not seen, or what lies behind a wave would add its light to the wave
 export function wavingMaterials(values, waves, { high, phase, rise }) {
   const { bed, top } = waterMaterials(values),
     code = wavesCode(waves, false) + `\n  const float crestFoam = ${(waves.row.foam || 0).toFixed(3)};`,
@@ -124,10 +128,20 @@ export function wavingMaterials(values, waves, { high, phase, rise }) {
     Object.assign(material.uniforms, uniforms);
     material.userData.waves = waves;
   }
+  const hides = new THREE.ShaderMaterial({
+    name: 'groundWavingWaterHides',
+    vertexShader: wavingVertex(code, behindWave('vPlace', 'cameraPosition')),
+    fragmentShader: 'void main() { gl_FragColor = vec4(0.0); }',
+    uniforms: bed.uniforms,
+    side: THREE.DoubleSide,
+    transparent: true, // (to be drawn among the rest of the water)
+    colorWrite: false
+  });
+  hides.userData.waves = waves;
   bed.name = 'groundWavingWaterBed';
   top.name = values.weather ? 'groundWavingWaterTopInWeather' : 'groundWavingWaterTop';
   top.fragmentShader = waterTop(values.foam > 0, !!values.weather, code);
-  return { bed, top };
+  return { hides, bed, top };
 }
 
 // ---- grass ----
