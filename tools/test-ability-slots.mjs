@@ -67,6 +67,12 @@ if (r2.type) {
   p.owner = 'Empire';
   p.abilitiesRestricted = true;
   assert.equal(S.slotFor(g, r2, p, 'Rebel'), null, 'RESTRICT_ALL_ABILITIES');
+  p.abilitiesRestricted = false;
+  // the story switches the ability by the unit that has it, not by the company it travels in
+  g.galaxy.players[0].abilityOverrides = { 'DROID_R2D2|R2D2_SLICER': true };
+  assert.equal(S.slotFor(g, r2, p, 'Rebel'), null, 'switched off by the story');
+  g.galaxy.players[0].abilityOverrides = { 'DROID_R2D2|R2D2_SLICER': false };
+  assert.equal(S.slotFor(g, r2, p, 'Rebel')?.code, 1, 'switched on again by the story');
 }
 {
   const saboteur = rec('Underworld_Saboteur_Team', 'Underworld');

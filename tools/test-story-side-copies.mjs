@@ -155,6 +155,16 @@ const k = x => String(x || '').toUpperCase();
   assert.equal(host.hasSide('REBEL'), false);
 }
 
+const linesOf = (host, side) => host.storyGoals.find(goal => goal.tag === 'summary' && goal.audience === side).entries;
+function rewriteBriefing(host, side, text, ...params) {
+  const plot = [...host.plots.values()].find(candidate => candidate.events.has('BRIEFING'));
+  host.asSide(side, () => {
+    const briefing = host.eventWrapperOf(plot, plot.events.get('BRIEFING'));
+    briefing.Clear_Dialog_Text();
+    briefing.Add_Dialog_Text(text, ...params);
+  });
+}
+
 async function play(me, clicker, singlePlayerCampaign = false) {
   const galaxy = startingGalaxy(data, data.campaigns.get('SANDBOX_EQUAL_FOOTING_EMPIRE'));
   galaxy.humans = ['REBEL', 'EMPIRE'];
@@ -211,6 +221,9 @@ async function play(me, clicker, singlePlayerCampaign = false) {
   assert.equal(reports[0].entries[0].text, 'EMPIRE');
   for (const side of ['REBEL', 'EMPIRE']) host.asSide(side, () => host.signal('STORY_AI_NOTIFICATION', 'BRIEFING'));
   assert.equal(host.storyGoals.filter(goal => goal.tag === 'summary').length, 2, 'one tagged report per faction');
+  rewriteBriefing(host, 'EMPIRE', 'TEXT_SEDITION', 25);
+  assert.deepEqual(linesOf(host, 'EMPIRE'), [{ text: 'TEXT_SEDITION', params: [25] }], 'the log shows the lines its script wrote last');
+  assert.equal(linesOf(host, 'REBEL')[0].text, 'REBEL', 'the log of the other player keeps its own lines');
 }
 
 const asEmpire = await play('Empire', 'EMPIRE');
@@ -338,6 +351,18 @@ assert.equal(mainAgain.plot.instance, mainAgain, 'the plot keeps its main script
 assert.deepEqual(pick(again), { EMPIRE: ['PICKED_FLAG|'], REBEL: ['PICKED_FLAG|'] }, 'the per-side values survive a save');
 again.asSide('EMPIRE', () => again.signal('STORY_AI_NOTIFICATION', 'BRIEFING'));
 assert.equal(again.storyGoals[0].entries[0].text, 'EMPIRE', 'restoring keeps the dialog text of each faction');
+for (const named of [true, false]) {
+  const goals = again.storyGoals;
+  // a save from before the log named its plot, with the lines the log had when it was added
+  if (!named) again.storyGoals = goals.map(goal => ({ ...goal, plot: undefined, plotOwner: undefined, entries: [] }));
+  const save = JSON.parse(JSON.stringify(saveStory(again)));
+  again.storyGoals = goals;
+  const loaded = new GalacticStoryHost(asEmpire.host.game, fengari, [LUA_PATH]);
+  await restoreStory(loaded, save);
+  assert.equal(linesOf(loaded, 'EMPIRE')[0].text, 'EMPIRE', 'a loaded log shows the lines of its event');
+  rewriteBriefing(loaded, 'EMPIRE', 'TEXT_AFTER_LOAD', 20);
+  assert.deepEqual(linesOf(loaded, 'EMPIRE'), [{ text: 'TEXT_AFTER_LOAD', params: [20] }], 'a loaded log still follows its script');
+}
 const textsBefore = asEmpire.texts.length;
 again.asSide('EMPIRE', () => again.signal('STORY_AI_NOTIFICATION', 'CLICKED'));
 assert.equal(asEmpire.texts.at(-1), 'TEXT_CLICK_EMPIRE', 'the restored copy still answers its side');

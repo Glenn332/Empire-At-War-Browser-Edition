@@ -307,8 +307,38 @@ export class StoryPlots {
   }
   dialogFor(event, side, writing = false) {
     if (!side) return event;
-    if (writing) return ((event.sideDialogs ||= {})[side] ||= { dialog: event.dialog, entries: [] });
+    if (writing) {
+      const dialogs = (event.sideDialogs ||= {});
+      if (!dialogs[side]) {
+        dialogs[side] = { dialog: event.dialog, entries: [] };
+        this.linkStoryGoals(event);
+      }
+      return dialogs[side];
+    }
     return event.sideDialogs?.[side] || event;
+  }
+  // The mission log shows the text an event has now, not the text it had when its goal was added: scripts keep a log
+  // up to date by writing that event's lines again. So a goal holds the very list of lines its event writes to.
+  // Called where an event gets another list: for a faction's own copy, and after a save is loaded.
+  linkStoryGoals(onlyEvent = null) {
+    for (const goal of this.storyGoals) {
+      const event = this.eventOfGoal(goal);
+      if (event && (!onlyEvent || event === onlyEvent)) goal.entries = this.dialogFor(event, key(goal.audience)).entries;
+    }
+  }
+  eventOfGoal(goal) {
+    const name = key(goal.eventName),
+      plots = [...this.plots.values()].filter(plot => plot.events.has(name));
+    if (goal.plot) return plots.find(plot => plot.name === goal.plot && plot.owner === goal.plotOwner)?.events.get(name);
+    // a save from before goals named their plot
+    const possible = plots
+      .map(plot => plot.events.get(name))
+      .filter(event => key(event.dialog) === key(goal.name) && event.chapter === goal.chapter && (!event.tag || event.tag === goal.tag));
+    return possible.length === 1 ? possible[0] : undefined;
+  }
+  // The battle thread hands its goals to the page, so the page has to hear of text that changed after that.
+  dialogTextChanged(entries) {
+    if (this.game.storyGoalTextChanged && this.storyGoals.some(goal => goal.entries === entries)) this.game.storyGoalTextChanged();
   }
   eventWrapperOf(plot, e) {
     const dialog = () => this.dialogFor(e, this.current?.side || this.sideContext, true);
@@ -341,9 +371,15 @@ export class StoryPlots {
         Set_Story_Dialog: value => {
           dialog().dialog = String(value);
         },
-        Add_Dialog_Text: (text, ...params) => dialog().entries.push({ text: String(text ?? ''), params }),
+        Add_Dialog_Text: (text, ...params) => {
+          const { entries } = dialog();
+          entries.push({ text: String(text ?? ''), params });
+          this.dialogTextChanged(entries);
+        },
         Clear_Dialog_Text: () => {
-          dialog().entries.length = 0;
+          const { entries } = dialog();
+          entries.length = 0;
+          this.dialogTextChanged(entries);
         },
         __missing: this.absent('StoryEvent')
       };
@@ -441,8 +477,10 @@ export class StoryPlots {
         chapter: e.chapter,
         tag: e.tag || `${dialog.dialog}_${e.chapter}`,
         variable: e.variable || '',
-        entries: dialog.entries.slice(),
+        entries: dialog.entries,
         popup: e.popup,
+        plot: e.plot?.name,
+        plotOwner: e.plot?.owner,
         eventName: e.name,
         completed: false,
         read: false,
@@ -494,7 +532,7 @@ export class StoryPlots {
       ...request,
       id: ++this.storyGoalId,
       name: dialog?.dialog || request.name,
-      entries: (dialog?.entries || request.entries).slice(),
+      entries: dialog?.entries || request.entries,
       completed: false,
       read: false
     }, side);
