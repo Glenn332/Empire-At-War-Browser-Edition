@@ -14,7 +14,7 @@ class FakeNode {
     this.to = [];
   }
 }
-const param = value => ({ value });
+const param = value => ({ value, setValueAtTime() {}, linearRampToValueAtTime() {} });
 class FakeContext {
   constructor() {
     this.state = 'running';
@@ -29,6 +29,11 @@ class FakeContext {
   createDynamicsCompressor() {
     const node = new FakeNode('compressor');
     for (const key of ['threshold', 'knee', 'ratio', 'attack', 'release']) node[key] = param(0);
+    return node;
+  }
+  createBufferSource() {
+    const node = new FakeNode('source');
+    node.start = node.stop = () => {};
     return node;
   }
   createMediaElementSource(el) {
@@ -86,6 +91,26 @@ globalThis.window = { AudioContext: FakeContext, Audio: FakeElement };
   assert.ok(audio.music, 'a music element was made');
   assert.equal(audio.music.node.to[0], audio.output, 'music goes into the limiter');
   audio.stopMusic();
+}
+
+// On a Mac the music plays through the audio context instead of an audio element (musictrack.js): that way goes
+// through the limiter too.
+{
+  const platform = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { value: { platform: 'MacIntel' }, configurable: true });
+  const audio = new Audio();
+  audio.unlock();
+  audio.playlist = ['Test_Battle_Music.mp3'];
+  audio.nextTrack();
+  const track = audio.music;
+  assert.ok(track?.webAudio, 'the music is a track in the audio context');
+  track.context = audio.ctx;
+  track.buffer = {};
+  track.play();
+  assert.equal(track.levelGain.to[0], audio.output, 'the track goes into the limiter');
+  audio.stopMusic();
+  if (platform) Object.defineProperty(globalThis, 'navigator', platform);
+  else delete globalThis.navigator;
 }
 
 // A browser without a compressor plays straight to the speakers, as before.

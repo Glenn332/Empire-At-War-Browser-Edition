@@ -1053,6 +1053,8 @@ export class Audio {
         level: () => this.musicLevel(),
         fadeIn: this.fadeIn,
         held: () => !!this.musicHeld,
+        // through the limiter, as the rest of the game's sound
+        output: () => this.output,
         onended: () => finish(track),
         onerror: () => skipFailed(track)
       }));
