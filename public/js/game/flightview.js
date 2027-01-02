@@ -243,9 +243,9 @@ export class FlightSight {
 
   // The key of one of the key settings, or of something a pilot can do.
   key(action) {
-    const { flightKeys } = this.shooter,
+    const { flightKeys, holdsHands } = this.shooter,
       [first] = keysOf(String(action).toUpperCase());
-    return flightKeys?.keyOf(action) || (first ? keyName(first) : standardKeyOf(action));
+    return flightKeys?.keyOf(action, holdsHands) || (first ? keyName(first) : standardKeyOf(action));
   }
 
   playSound(name) {

@@ -5,6 +5,7 @@ import * as THREE from '../public/vendor/three/build/three.module.js';
 import { AlternateBudget, AlternateFire } from '../public/js/game/alternatefire.js';
 import { ControlRules, RULES } from '../public/js/game/controlrules.js';
 import { FlightKeys, changeableLayouts, changeFlightKeys, readFlightKeys } from '../public/js/game/flightkeys.js';
+import { readHeadset } from '../public/js/game/headsetoptions.js';
 import { GunHeat } from '../public/js/game/gunheat.js';
 import { RepairShips } from '../public/js/game/repairships.js';
 import { UnitPoses } from '../public/js/game/unitposes.js';
@@ -167,6 +168,30 @@ buttons({ 0: true });
 buttons({ 4: false });
 buttons({ 0: false });
 assert.deepEqual(calls, ['+Level', '-Level'], 'a button ends what it began, though LB went first');
+
+// ---- buttons of the controllers of a VR headset ----
+const inHands = readFlightKeys(parseXML('<R><Flight_Keys><Group Name="Keys"><Key Label="Mouse" Text="Aim" /><Key Code="KeyE VR_B" Action="Nearest_Enemy Nearest_Enemy" /></Group><Group Name="Hands" Headset="Yes"><Key Label="Right grip" Text="Aim" /><Key Code="VR_A" Action="Boost" /><Key Code="VR_Grip_A" Action="Level" /><Key Code="VR_Grip_Stick_Up" Action="Wing_Attack" /></Group></Flight_Keys></R>').child('R').child('Flight_Keys'));
+assert(inHands.hasHands && inHands.hasHandStick && !inHands.hasPad && !keys.hasHands);
+const begun = [],
+  hold = (...names) => inHands.hands(new Set(names), code => begun.push('+' + code), code => begun.push('-' + code));
+hold('A');
+hold();
+hold('Left_Grip');
+hold('Left_Grip', 'A');
+hold('A');
+hold();
+hold('Left_Grip', 'Stick_Up');
+hold('Left_Grip');
+assert.deepEqual(begun, ['+ShiftLeft', '-ShiftLeft', '+Level', '-Level', '+Wing_Attack', '-Wing_Attack'], 'the grip chooses when a button goes down');
+assert(!inHands.rows.some(row => row.text === 'Aim' && row.group === 'Hands') && !inHands.handRows.some(row => row.group === 'Keys' && row.text === 'Aim'), 'each list leaves out the other one');
+assert.equal(inHands.handRows.filter(row => row.group === 'Hands').length, 4);
+assert.equal(inHands.keyOf('Boost', true), 'A');
+assert.notEqual(inHands.keyOf('Nearest_Enemy', true), inHands.keyOf('Nearest_Enemy'));
+
+const headset = xml => readHeadset(parseXML(`<R>${xml}</R>`).child('R').child('Headset'));
+assert.equal(headset(''), null);
+assert.deepEqual(headset('<Headset />'), { startsInside: true, hud: null, screen: { width: 2.2, distance: 1.7 } });
+assert.deepEqual(headset('<Headset HUD="Yes" HUD_Width="500" Start_View="Behind" Screen_Width="3" />'), { startsInside: false, hud: { width: 110, distance: 60 }, screen: { width: 3, distance: 1.7 } });
 
 // ---- keys whose work the script of the battle does ----
 {

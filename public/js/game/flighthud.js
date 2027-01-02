@@ -1,6 +1,6 @@
 // The HUD of a mod's own while a player flies a craft, for a mode with <Flight_HUD> (scripthud.js draws it). A script can
-// also have Draw_Scene(Pen), over the opening, scenes and the ending, and Draw_Arrival(Pen), over the ride through
-// hyperspace.
+// also have Draw_Scene(Pen), over the opening, scenes and the ending, Draw_Arrival(Pen), over the ride through
+// hyperspace, and Draw_Headset(Pen), in place of the rest for a player in a VR headset (headsetglass.js).
 import { flightObject } from './cockpitscreens.js';
 import { FlightMap } from './flightmap.js';
 import { FlightSight } from './flightview.js';
@@ -65,6 +65,12 @@ export class FlightHud extends ScriptHud {
   get isShown() {
     const { flying, kind, me } = this.shooter;
     return this.runs && flying && kind === 'fighter' && !me.dead;
+  }
+
+  draw(g, width, height) {
+    if (!this.shooter.r?.headset || !this.scripts.defines(this.script, 'Draw_Headset')) return super.draw(g, width, height);
+    this.fitTo(g, width, height);
+    this.run('Draw_Headset', this.pen);
   }
 
   // The battle's map in the corner, which is only there when the script asks for it.

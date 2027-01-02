@@ -56,6 +56,10 @@ export class ScoreScreen extends PageCanvas {
     return !!this.result;
   }
 
+  get isUp() {
+    return this.runs && this.canvas.style.display === 'block';
+  }
+
   get menuIsOpen() {
     return !!this.shooter.game.menus?.open;
   }
@@ -92,8 +96,13 @@ export class ScoreScreen extends PageCanvas {
 
   redraw() {
     if (!this.isOpen || this.next.disposed) return;
-    if (!this.menuIsOpen) this.drawWith('Draw_Result');
+    this.drawForHeadset();
     this.drawing = requestAnimationFrame(() => this.redraw());
+  }
+
+  // (a browser may not ask the window for frames while a VR headset is on, which then asks for the picture itself)
+  drawForHeadset() {
+    if (this.isOpen && !this.next.disposed && !this.menuIsOpen) this.drawWith('Draw_Result');
   }
 
   // Back to the screen of the game after an error of the script.
@@ -241,6 +250,7 @@ export class ScoreScreen extends PageCanvas {
       Vote: next.mine < 0 ? undefined : next.mine + 1,
       Is_Swapping: next.swap,
       Has_Pad: shooter.pad.active,
+      Is_In_Headset: !!shooter.r?.headset,
       Pointer: this.pointer.area || undefined
     };
   }

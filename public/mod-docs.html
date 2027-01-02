@@ -67,6 +67,7 @@
           <li><a href="#flight-hud">A HUD of your own</a></li>
           <li><a href="#ground-hud">A HUD of your own on land</a></li>
           <li><a href="#flight-keys">Keys of your own</a></li>
+          <li><a href="#headset">Your mode in a VR headset</a></li>
           <li><a href="#pilot-views">More cameras for pilots</a></li>
           <li><a href="#setup-screen">A setup screen of your own</a></li>
           <li><a href="#deploy-screen">A deploy screen of your own</a></li>
@@ -478,6 +479,40 @@
             <code>Ability_3</code>, <code>Ability_4</code>, <code>S_Foils</code>, <code>Hero_Ability</code>, <code>Power_Engines</code>, 
             <code>Power_Weapons</code>, <code>Power_Shields</code>, <code>Power_Balance</code>, <code>Chat</code>, <code>Land</code>, 
             <code>Change_Craft</code>, <code>Own_1</code>, <code>Own_2</code>, <code>Own_3</code>, <code>Own_4</code></p>
+        </section>
+
+        <section id="headset">
+          <h2>Your mode in a VR headset</h2>
+          <p>
+            Players can turn on VR in the Tweaks menu, under Interface. It is a test for space battles and Battlefront land battles, on the
+            website with a PC headset in Chrome. A space mode with <code>&lt;Direct_Control&gt;</code> is then there too, without a change:
+            the pilot sits in your <a href="#cockpits">cockpit</a>, whose live screens run as usual, and your
+            <a href="#deploy-screen">deploy screen</a> and <a href="#score-screen">scoreboard</a> stand in front of the player. A VR
+            controller points at their marked places and its trigger clicks.
+          </p>
+          <p>With <code>&lt;Headset&gt;</code> your HUD is there as well, and VR controllers can have buttons of your own:</p>
+          <div data-snippet="headset"></div>
+          <p>
+            The buttons are <code>VR_A</code>, <code>VR_B</code>, <code>VR_X</code>, <code>VR_Y</code>, <code>VR_Left_Trigger</code>,
+            <code>VR_Right_Trigger</code>, <code>VR_Left_Stick</code> (pressed) and <code>VR_Left_Grip</code>. With the left grip held there
+            are more: <code>VR_Grip_A</code> and so on, and the right stick pushed one way, <code>VR_Grip_Stick_Up</code>,
+            <code>VR_Grip_Stick_Down</code>, <code>VR_Grip_Stick_Left</code> and <code>VR_Grip_Stick_Right</code>. Some things stay as they
+            are: the sticks steer, roll and set the throttle, the right grip steers with that hand, the right stick pressed centres the view,
+            and Y held changes the craft. <code>Target_Ahead</code> takes what the nose points at, and turning round to look behind counts as
+            <code>Look_Behind</code>. Without any <code>VR_</code> code the controllers have the buttons of Battlefront.
+          </p>
+          <p>
+            The HUD is a picture fixed ahead of the craft, 1280 by 720 points, so the head can turn away from it. Places from
+            <code>View</code> lie on what they mark. Its edges are in view there: leave out what you draw along the edges of a window, such as
+            a red glow after a hit, when <code>Flight.Get_State().Is_In_Headset</code> is true. To draw something else in a headset, give the
+            script <code>Draw_Headset</code>:
+          </p>
+          <div data-snippet="headset-hud"></div>
+          <p>
+            VR controllers have no button for the menu, so do not ask a player in a headset to pause. A new battle begins outside VR, also the one
+            a player picks on the scoreboard, and they press <b>Enter VR</b> again. To try your mode without a headset, use a
+            WebXR emulator for your browser. In a squadron piloted from an ordinary battle, a headset shows the battle on its table.
+          </p>
         </section>
 
         <section id="pilot-views">

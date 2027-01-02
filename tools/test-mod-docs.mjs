@@ -180,6 +180,7 @@ const read = [
   ...found(parser, /(?:numberOf|amount)\(\w+, '([A-Z]\w+)'/g),
   ...found(flightKeys, /attrs\.([A-Z]\w+)/g),
   ...found(flightKeys, /all\('([A-Z]\w+)'/g),
+  ...found(source('headsetoptions.js'), /(?:attrs\.|within\(node, ')([A-Z]\w+)/g),
   ...found(effects, /^  ([A-Z]\w+): (?:node|\(\)) =>/gm),
   ...found(effects, /attrs\.([A-Z]\w+)/g),
   ...found(effects, /(?:child|all)\('([A-Z]\w+)'/g),
@@ -407,7 +408,7 @@ assert.deepEqual(
 );
 assert.deepEqual(modeOf(docs.SNIPPETS['space-fields'].code).spaceFields, { height: true, clouds: null, rocks: null });
 assert.deepEqual(Object.keys(modeOf(docs.SNIPPETS['space-fields-clouds'].code).spaceFields.clouds), ['Nebula', 'Ion_Storm']);
-for (const name of ['flight-keys', 'pilot-views']) assert(modeOf(docs.SNIPPETS[name].code).flightKeys, name);
+for (const name of ['flight-keys', 'pilot-views', 'headset']) assert(modeOf(docs.SNIPPETS[name].code).flightKeys, name);
 assert.equal(modeOf(docs.SNIPPETS['pilot-views'].code).pilotViews.length, 5);
 const menuModes = readGameModes(docs.SNIPPETS['main-menu'].code);
 assert.deepEqual(

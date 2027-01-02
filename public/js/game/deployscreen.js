@@ -119,6 +119,7 @@ export class DeployScreen extends PageCanvas {
       Is_Coming: buyer.isComing,
       Can_Retreat: !!shooter.game.setup?.campaign,
       Has_Pad: pad.active,
+      Is_In_Headset: !!shooter.r?.headset,
       Pointer: this.pointer.area || undefined
     };
   }

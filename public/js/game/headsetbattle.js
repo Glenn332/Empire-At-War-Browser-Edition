@@ -2,19 +2,24 @@
 // flies, from over their ship or on foot in a hangar, and otherwise as a model on a table. It only looks at the battle:
 // the game runs as on the screen, its frames asked for by the headset and its picture drawn once for each eye
 // (headsetsession.js). The glow, heat haze and lens flare over the whole picture, the HUD and the menus are not in it;
-// headsetmarks.js draws the few marks a pilot needs. It is played with a controller on the desk, or with the two in the
+// headsetmarks.js draws the few marks a pilot needs. What a mod draws is: its screens (headsetscreen.js) and, where it
+// asks for it, its HUD (headsetglass.js). It is played with a controller on the desk, or with the two in the
 // player's hands (headsethands.js).
 import * as THREE from 'three';
 import { headsetReady } from '../headset.js';
+import { HeadsetGlass } from './headsetglass.js';
 import { HeadsetHands } from './headsethands.js';
 import { HeadsetMarks } from './headsetmarks.js';
 import { HeadsetPage } from './headsetpage.js';
+import { HeadsetScreen } from './headsetscreen.js';
 import { HeadsetSession } from './headsetsession.js';
 import { TABLE, captainSeat, cockpitSeat, gunnerSeat, pilotSeat, projectEye, tableSeat } from './headsetview.js';
 import { FIGHTER, FOOT_EYE } from './spaceshooter.js';
 
 const MODEL_TURN = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
-const _ahead = new THREE.Vector3();
+const BEHIND = Math.cos(THREE.MathUtils.degToRad(100)); // how far a pilot turns to look behind
+const _ahead = new THREE.Vector3(),
+  _nose = new THREE.Vector3();
 const NEAREST = 250; // units of the battle on a metre of the table
 
 export class HeadsetBattle extends HeadsetSession {
@@ -37,6 +42,9 @@ export class HeadsetBattle extends HeadsetSession {
     this.table = { x: (minX + maxX) / 2, y: (minY + maxY) / 2, heading: rig.yaw + Math.PI, scale: widest };
     this.hands = new HeadsetHands(this);
     this.page = new HeadsetPage(this);
+    this.glass = new HeadsetGlass(this.view);
+    this.screen = new HeadsetScreen(this);
+    this.viewBefore = null; // whether the player had the cockpit on the screen
   }
 
   get bounds() {
@@ -49,10 +57,18 @@ export class HeadsetBattle extends HeadsetSession {
 
   began() {
     this.view.headset = this;
+    this.glass.begin(this.scene);
+    this.screen.begin(this.scene);
   }
 
   stopped() {
     this.view.headset = null;
+    this.glass.end();
+    this.screen.end();
+    if (this.viewBefore === null) return;
+    const { cockpit } = this.game.spaceShooter || {};
+    if (cockpit) cockpit.wanted = this.viewBefore;
+    this.viewBefore = null;
   }
 
   // Where the player is in the battle: 'fighter', 'ship', 'gun' or 'foot', or null at the table.
@@ -61,6 +77,13 @@ export class HeadsetBattle extends HeadsetSession {
     if (shooter?.state === 'foot') return shooter.foot ? 'foot' : null;
     if (shooter?.state === 'gun') return shooter.gun && !shooter.gun.ship.dead ? 'gun' : null;
     return shooter?.state === 'fly' && shooter.me && !shooter.me.dead ? shooter.kind : null;
+  }
+
+  // A mode can have its pilots start in the cockpit, whatever they have on the screen; from there they switch as usual.
+  takeView({ cockpit, headsetOptions }) {
+    if (!cockpit || !headsetOptions || this.viewBefore !== null) return;
+    this.viewBefore = cockpit.wanted;
+    cockpit.wanted = headsetOptions.startsInside;
   }
 
   // Before a step on foot: the player sees with their own eyes, and aims where the right hand points.
@@ -86,14 +109,23 @@ export class HeadsetBattle extends HeadsetSession {
     if (!pose) return;
     this.comeTo(post, pose);
     if (post !== 'foot') this.stoodOn = null;
-    this.readPad(!post);
-    if (!post) this.hands.dragTable();
+    if (shooter) this.takeView(shooter);
+    // (the sticks are for a page of a mod while one is up)
+    const hasPage = this.screen.look();
+    this.readPad(!post && !hasPage);
+    if (!post && !hasPage) this.hands.dragTable();
     this.sitDown(post, shooter, camera);
     this.placeHead(pose);
-    if (post === 'fighter') this.marks.forPilot(shooter, this.head);
+    const hud = post === 'fighter' && shooter.headsetOptions?.hud;
+    if (hud) this.glass.draw(shooter, this.seat, hud, camera);
+    else this.glass.hide();
+    if (hud) this.marks.hide();
+    else if (post === 'fighter') this.marks.forPilot(shooter, this.head);
     else if (post === 'ship') this.marks.forCaptain(shooter, this.head);
     else if (post) this.marks.hide();
     else this.marks.forTable(shooter?.state === 'deploy' ? shooter.pick : null, this.head);
+    if (shooter) this.lookBehind(shooter, post === 'fighter');
+    this.screen.place(this.seat, post, camera);
     this.hands.place(this.head, post);
     this.openEyes(camera, pose, post === 'fighter' ? camera.near : TABLE.nearest * this.seat.scale);
   }
@@ -110,6 +142,16 @@ export class HeadsetBattle extends HeadsetSession {
       const { place, heading, size } = shooter.gunSeat();
       gunnerSeat(this.seat, place, heading + this.viewTurn, size);
     }
+  }
+
+  // A pilot who turns round to look does what the key for it does, for battles that ask for that.
+  lookBehind(shooter, isFlying) {
+    _ahead.set(0, 0, -1).applyQuaternion(this.head.quaternion);
+    _nose.set(1, 0, 0).applyQuaternion(shooter.qShow);
+    const isBehind = isFlying && _ahead.dot(_nose) < BEHIND;
+    if (isBehind && !this.isBehind) shooter.hold('Look_Behind');
+    else if (!isBehind && this.isBehind) shooter.keys.delete('Look_Behind');
+    this.isBehind = isBehind;
   }
 
   // The pilot sits still on the craft: it is drawn as it is steered, without the lean into turns seen from behind.

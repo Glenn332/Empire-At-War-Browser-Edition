@@ -5,6 +5,7 @@ import { fetchText, shippedWith, simulationFiles } from '../vfs.js';
 import { embeddedOn } from '../embedded.js';
 import { parseXML } from '../xml.js';
 import { readFlightKeys } from './flightkeys.js';
+import { readHeadset } from './headsetoptions.js';
 import { readPilotViews } from './pilotviewrows.js';
 import { readBattleEffects, readBattleSounds, readStandIns, readVoices } from './battleeffects.js';
 import { combinedRules, readBattleRules, readMapRules } from './battlerules.js';
@@ -190,6 +191,8 @@ export function readGameModes(text) {
       briefings: readBriefings(node.child('Briefings'), plain),
       // the keys of its own for its pilots (flightkeys.js)
       flightKeys: readFlightKeys(node.child('Flight_Keys')),
+      // how it is seen in a VR headset (headsetoptions.js)
+      headset: readHeadset(node.child('Headset')),
       // more cameras for its pilots (pilotviewrows.js, pilotviews.js)
       pilotViews: readPilotViews(node.child('Pilot_Views')),
       // how shots, blasts, engines and jumps look up close (flighteffects.js)
@@ -370,7 +373,7 @@ export const withControlRules = setup => withRules(setup, 'control', setup.contr
 
 // The modes of a battle with something of their own for its players: `groundHud` on land, and in space `cockpits`,
 // `flightHud`, `deployScreen`, `flightKeys`, `battleEffects`, `battleMusic`, `trueSizes`, `mapObjects`, `skies`, `spaceSky`,
-// `spaceFields`, `typeCopies`, `computerPilots`, `pilotAbilities`, `madeSounds` or `voices`.
+// `spaceFields`, `typeCopies`, `computerPilots`, `pilotAbilities`, `madeSounds`, `headset` or `voices`.
 export async function modesWith(part, setup) {
   const chosen = new Set((await withControlRules(setup || {})).map(entry => entry.id));
   return (await gameModes()).filter(mode => mode.control && mode[part] && chosen.has(mode.id));

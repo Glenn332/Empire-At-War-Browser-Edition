@@ -13,7 +13,8 @@ const _inverse = new THREE.Quaternion(),
   _axes = new THREE.Quaternion(),
   _point = new THREE.Vector3(),
   _aim = new THREE.Vector3(),
-  _muzzle = new THREE.Vector3();
+  _muzzle = new THREE.Vector3(),
+  _gaze = new THREE.Vector3();
 const share = (value, most) => (most > 0 ? Math.min(1, Math.max(0, value / most)) : 0);
 
 const inCraft = vector => {
@@ -96,6 +97,9 @@ export function fieldState({ me, world }) {
   };
 }
 
+// The way a player in a VR headset looks; undefined without one.
+const gazeOf = ({ r }) => (r?.headset ? inCraft(_gaze.set(0, 0, -1).applyQuaternion(r.headset.head.quaternion)) : undefined);
+
 export function flightState(shooter, book) {
   const { me, ent, target, sq, score, offers, world } = shooter,
     top = me.maxSpeed * me.bonus.speed * me.mods.speed || 1;
@@ -111,6 +115,9 @@ export function flightState(shooter, book) {
     Is_Drifting: !!shooter.drifting,
     Is_Inside: !!shooter.cockpit?.isInside,
     Camera: shooter.views?.current?.name,
+    Is_In_Headset: !!shooter.r?.headset,
+    Holds_VR_Controllers: !!shooter.holdsHands,
+    Gaze: gazeOf(shooter),
     Is_Ionized: me.ionUntil > world.time,
     // seconds until countermeasures are ready again, and until the protection of a new craft ends
     Countermeasures: shooter.control.Countermeasures ? Math.max(0, shooter.cm || 0) : undefined,

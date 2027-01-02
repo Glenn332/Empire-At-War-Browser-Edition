@@ -14,6 +14,8 @@ const DRAWN_FROM = 0.03; // metres on the table a press moves before it draws a 
 const NEAR_LINE = Math.tan(THREE.MathUtils.degToRad(1.5)); // how far beside what it means a hand may point
 const NEAR_HANGAR = Math.tan(THREE.MathUtils.degToRad(3));
 const NEAR_HARDPOINT = Math.tan(THREE.MathUtils.degToRad(1));
+const STICK_PUSHED = 0.6;
+const OVER_SCREEN = 66; // the line is drawn after a page of a mod (headsetscreen.js)
 const SHAPE_FROM = 100; // size on the screen a ship is taken to have, so the line is measured against its shape
 
 const _to = new THREE.Vector3(),
@@ -48,13 +50,17 @@ export class HeadsetHands extends HeadsetControllers {
     if (post === 'ship') return this.fillCaptain(isLong);
     if (post === 'foot') return this.fillFoot();
     if (post !== 'gun') this.hold(BUTTON.A, right.isHeld(LOWER));
-    if (!post) return;
+    if (!post) {
+      if (this.battle.screen.page) this.fillPage();
+      return;
+    }
     if (post === 'gun') {
       usual.axes.fill(0); // (a gunner aims with the hand)
       this.hold(BUTTON.RT, this.onBoard === null && right.isHeld(TRIGGER), right.pull(TRIGGER));
       this.battle.viewTurn += this.stepTurn();
       return;
     }
+    if (this.hasStickButtons) usual.axes[2] = usual.axes[3] = 0;
     const tilt = this.tilt();
     if (tilt) {
       usual.axes[2] = tilt[0];
@@ -67,6 +73,43 @@ export class HeadsetHands extends HeadsetControllers {
     this.hold(BUTTON.X, left.isHeld(LOWER));
     this.hold(BUTTON.L3, left.isHeld(STICK));
     this.hold(BUTTON.RB, left.isUp(UPPER) && !isLong);
+  }
+
+  // A page of a mod has the other buttons too, as those of a usual controller.
+  fillPage() {
+    const { left, right } = this;
+    this.hold(BUTTON.B, right.isHeld(UPPER));
+    this.hold(BUTTON.X, left.isHeld(LOWER));
+    this.hold(BUTTON.Y, left.isHeld(UPPER));
+  }
+
+  // The buttons that are down in a fighter, for a mode with buttons of its own (flightkeys.js). Y counts when it is let
+  // go, as held down it is the way back to the table.
+  flightButtons() {
+    const { left, right } = this,
+      held = new Set();
+    for (const [hand, button, name] of [
+      [right, LOWER, 'A'],
+      [right, UPPER, 'B'],
+      [right, TRIGGER, 'Right_Trigger'],
+      [left, LOWER, 'X'],
+      [left, TRIGGER, 'Left_Trigger'],
+      [left, GRIP, 'Left_Grip'],
+      [left, STICK, 'Left_Stick']
+    ])
+      if (hand.isHeld(button)) held.add(name);
+    if (left.isUp(UPPER) && this.isShort(left, UPPER)) held.add('Y');
+    if (this.hasStickButtons) {
+      const [side, down] = right.stick;
+      if (Math.max(Math.abs(side), Math.abs(down)) > STICK_PUSHED)
+        held.add(Math.abs(side) > Math.abs(down) ? (side > 0 ? 'Stick_Right' : 'Stick_Left') : down > 0 ? 'Stick_Down' : 'Stick_Up');
+    }
+    return held;
+  }
+
+  // Whether the right stick is four buttons now, and does not steer.
+  get hasStickButtons() {
+    return !!this.shooter.layout?.hasHandStick && this.left.isHeld(GRIP);
   }
 
   // A captain steers with the left stick, or with the right hand while it is closed, and picks targets by pointing.
@@ -103,6 +146,8 @@ export class HeadsetHands extends HeadsetControllers {
     const { centre, seat } = this.battle;
     this.putHands();
     this.pointed = this.hardpoint = this.ground = null;
+    this.beam.renderOrder = 0;
+    if (this.battle.screen.page && this.right.aim) return this.useScreen();
     if (post === 'fighter' || !this.right.aim) {
       this.drawing = this.onBoard = null;
       this.board.place(null);
@@ -116,6 +161,21 @@ export class HeadsetHands extends HeadsetControllers {
     else this.command();
     this.board.draw();
     this.drawPointer(head);
+  }
+
+  // The right hand points at a page of a mod, its trigger presses and its stick is the wheel of the mouse.
+  useScreen() {
+    const { right } = this,
+      { screen, seat } = this.battle;
+    this.drawing = this.onBoard = null;
+    this.board.place(null);
+    this.drawLine();
+    this.onBoard = null;
+    const reach = screen.point(this.line);
+    if (right.isDown(TRIGGER) && screen.press()) right.shake(0.4, 30);
+    screen.wheel(right.stick[1]);
+    this.showBeam(reach ?? LINE_LENGTH * seat.scale);
+    this.beam.renderOrder = OVER_SCREEN;
   }
 
   // ---- pointing ----

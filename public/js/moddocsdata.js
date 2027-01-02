@@ -164,6 +164,7 @@ export const TAGS = [
       ['<Made_Sounds>', 'With `<Direct_Control>` in space: the file with sounds the game makes from tones and hiss, from `Data/XML/Made_Sounds` and without `.xml`. See Made_Sounds.'],
       ['<Flight_Keys>', 'With `<Direct_Control>` in space: keys and controller buttons of your own for flying a craft. See Keys of your own.'],
       ['<Pilot_Views>', 'With `<Direct_Control>` in space and `<Flight_Keys>`: more cameras for a pilot. See Pilot_Views.'],
+      ['<Headset>', 'With `<Direct_Control>` in space: how the mode is seen in a VR headset. See Headset.'],
       ['<Fronts>', '`Space Land` makes a battle on land and in space at the same time, like Planetary. The mode gets an entry among the battle types, and the script gets `Fronts`.'],
       ['<Tweaks_Page>', 'A page of settings in the Tweaks menu. A mode can have several.']
     ]
@@ -773,10 +774,23 @@ export const TAGS = [
         'On `<Flight_Keys>`: players can then give its actions other keys, on a page of this name in the keyboard settings. Buttons of a controller (`Pad_`) stay as they are. Modes with the same name share what a player chose.'
       ],
       ['<Group Name="...">', 'A column of the list of controls.'],
+      ['Headset="Yes"', 'On a `<Group>`: its lines without a `Code` are for VR controllers. The list shows a player with VR controllers only these and the keys with a `VR_` code, and everyone else the others.'],
       ['<Key Code="..." Action="...">', 'What a key or button does. Several codes with one action all do it; with as many actions each code gets its own. Leave `Code` out for a line that only tells players something, such as what the mouse does.'],
       ['Hold="0.6"', 'With the actions `Own_1` to `Own_4`, whose work your battle script does in `On_Flight_Key`: how many seconds the key is held until it counts, up to 5. Without it, it counts at once.'],
       ['Label', 'What the list shows as the key. Without it the names of the keys.'],
       ['Text', 'What the list says about it. Without it the usual words.']
+    ]
+  },
+  {
+    name: 'Headset',
+    intro: 'In a mode with `<Direct_Control>` in space: how it is seen in a VR headset. Players turn VR on themselves in the Tweaks menu. See Your mode in a VR headset.',
+    rows: [
+      ['HUD="Yes"', 'Your `<Flight_HUD>` is drawn in the headset, ahead of the craft. Without it the pilot sees the few marks the game draws for VR.'],
+      ['HUD_Width="80"', 'How wide the HUD is, in degrees from 40 to 110. It is 80 when left out.'],
+      ['HUD_Distance="60"', 'How far away the HUD seems to be, in metres from 1 to 200. It is 60 when left out. Marks lie on what they mark at any distance.'],
+      ['Start_View="Behind"', 'The pilot begins behind the craft. Otherwise a pilot in a headset begins in the cockpit, when the craft has one.'],
+      ['Screen_Width="2.2"', 'How wide the panel with your deploy screen, scoreboard and scenes is, in metres from 0.8 to 5. It is 2.2 when left out.'],
+      ['Screen_Distance="1.7"', 'How far that panel is from the player, in metres from 0.6 to 5. It is 1.7 when left out.']
     ]
   },
   {
@@ -977,6 +991,7 @@ export const CALLBACKS = [
       ['Draw_HUD(Pen)', 'Draw what moves with the view now: the reticle and the marks. Runs every frame, so keep it short.'],
       ['Draw_Scene(Pen)', 'Draw over the opening, a scene (`HUD.Show_Scene`) or the end of the battle. `View.Get_Scene` tells which. Without this function a scene has black bars and its title.'],
       ['Draw_Arrival(Pen)', 'Draw over the ride through hyperspace, when the rule `Ride_Arrival` is on. `View.Get_Arrival` tells how far it is.'],
+      ['Draw_Headset(Pen)', 'Draw the HUD of a player in a VR headset, in place of `Draw_HUD` and `Draw_Panels`. Runs every frame. Without this function those two are drawn there too. Only with `<Headset HUD="Yes" />`.'],
       ['Draw_Panels(Pen)', 'Draw the panels now. Runs 20 times a second onto a picture of its own that starts empty. All of them run on the computer of the pilot and have `Flight`, `View` and `Pen`, and nothing they can change the battle with. After an error the HUD of the game is back.']
     ]
   },
@@ -1193,6 +1208,8 @@ export const OBJECTS = [
         ['Name', 'The name of the craft.'],
         ['Speed, Top_Speed, Throttle, Boost, Is_Boosting', 'Its speed, its speed at full throttle, and from 0 to 1 the throttle and what is left of the boost.'],
         ['Is_Drifting, Is_Inside, Is_Ionized', 'Whether it slides with its engines cut, whether the pilot looks from the cockpit, and whether ion shots hold it.'],
+        ['Is_In_Headset, Holds_VR_Controllers', 'Whether the pilot wears a VR headset, and whether they hold its two controllers.'],
+        ['Gaze', 'Where the head of a pilot in a VR headset looks, as seen from the craft: `Right`, `Up` and `Ahead`, each from -1 to 1. Nil without a headset.'],
         ['Camera', 'The `Name` of the view of `<Pilot_Views>` the pilot looks from, or nil in the usual ones.'],
         ['Countermeasures, Protected', 'Seconds until countermeasures are ready again, and until the protection of a craft that just arrived ends. 0 when there is nothing to wait for. `Countermeasures` is nil when the rule turns them off.'],
         ['Power', 'How the power is split: `Engines`, `Weapons`, `Shields` (nil without shields) and `Most`, the most one of them can have. Nil when the rule `Power_Split` is off.'],
@@ -1271,7 +1288,7 @@ export const OBJECTS = [
       ['Get_Abilities()', 'Up to four abilities of the craft: `Name`, `Kind`, `Key`, `Is_Active` and `Wait` in seconds. Those of `<Pilot_Abilities>` also have `Status` (`On`, `Waiting`, `Blocked` or `Ready`), `Left` in seconds, and `Block`: what is in the way, such as `Lock a target`.'],
       ['Get_Threat()', 'What an ability of an enemy does to the craft now, by its `<Warning>`: `Name`, `Text`, `Way_Out`, `Color`, `Screen`, the `Seconds` left, `Distance` for a charge near it, and `From`, the place of who used it. `nil` when there is none.'],
       ['Get_Controls()', 'The list of controls: `Is_Open` and `Rows`, each with `Key`, `Text` and, with `<Flight_Keys>`, `Group`.'],
-      ['Get_Key(action)', 'The key a player has for an action, or nil: one of the key settings, such as `"DIRECT_VIEW"`, or one of `<Flight_Keys>`, such as `"Next_Hardpoint"`.'],
+      ['Get_Key(action)', 'The key a player has for an action, or nil: one of the key settings, such as `"DIRECT_VIEW"`, or one of `<Flight_Keys>`, such as `"Next_Hardpoint"`. A player with VR controllers gets the button of those, when the action has one.'],
       ['Has_Instruments(x, y)', 'Whether the instruments of the cockpit are at this point of the screen.']
     ],
     fields: {
@@ -1357,7 +1374,7 @@ export const OBJECTS = [
     intro: 'What the player can choose from, for a deploy screen of your own. The battle decides what is offered and who gets it, so a screen can only ask.',
     rows: [
       ['Get_Craft()', 'What there is to choose from, as a list. See below.'],
-      ['Get_State()', 'A table with `Selected` (a number in that list, or nil), `Points` to spend, `Score`, `Kills`, `Assists`, `Deaths`, `Reinforcements`, `Side` (the name of the faction), `Is_Coming` (a craft is on its way), `Can_Retreat`, `Has_Pad`, `Time` in seconds, and `Pointer`, the marked place under the mouse.'],
+      ['Get_State()', 'A table with `Selected` (a number in that list, or nil), `Points` to spend, `Score`, `Kills`, `Assists`, `Deaths`, `Reinforcements`, `Side` (the name of the faction), `Is_Coming` (a craft is on its way), `Can_Retreat`, `Has_Pad`, `Is_In_Headset`, `Time` in seconds, and `Pointer`, the marked place under the mouse.'],
       ['Get_Value(name)', 'A value your battle script gave with `HUD.Set_Value`, or nil.'],
       ['Select(number)', 'Chooses one of the list. Without a number nothing is chosen, as when the screen opens.'],
       ['Launch()', 'Asks for what is chosen. Nothing happens when the player cannot have it now.'],
@@ -1453,7 +1470,7 @@ export const OBJECTS = [
     intro: 'Who did what in the battle, and the choice of the next one, for a scoreboard of your own. In multiplayer everyone votes and the host decides, so on other computers a screen can only ask.',
     rows: [
       ['Get_Pilots()', 'Everyone on the board as a list, best score first. See below.'],
-      ['Get_State()', 'A table with `Is_Over`, `Is_Won`, `Is_Watching` for someone who only watches, `Time` in seconds, `Side` and `Enemy` (the names of the factions), `Mode` (the label `Mode_Name`), `Is_Multiplayer`, `Is_Host`, `Is_Host_Gone`, `Can_Choose` (false in Galactic Conquest, where the battle only leads back), `Left` (seconds until the next battle), `Vote` (the card the player chose, or nil), `Is_Swapping`, `Has_Pad` and `Pointer`, the marked place under the mouse.'],
+      ['Get_State()', 'A table with `Is_Over`, `Is_Won`, `Is_Watching` for someone who only watches, `Time` in seconds, `Side` and `Enemy` (the names of the factions), `Mode` (the label `Mode_Name`), `Is_Multiplayer`, `Is_Host`, `Is_Host_Gone`, `Can_Choose` (false in Galactic Conquest, where the battle only leads back), `Left` (seconds until the next battle), `Vote` (the card the player chose, or nil), `Is_Swapping`, `Has_Pad`, `Is_In_Headset` and `Pointer`, the marked place under the mouse.'],
       ['Get_Cards()', 'The three maps on offer, each with `Number`, `Map`, `Name`, `Votes` and `Setting`, its value of the setting that `Vary` names. Empty while they are looked up.'],
       ['Get_Value(name)', 'A value your battle script gave with `HUD.Set_Value`, or nil.'],
       ['Vote(number)', 'Votes for a map. When the time is up, the one with the most votes is played.'],
@@ -1753,7 +1770,7 @@ export const OBJECTS = [
     fields: {
       title: 'What Pilot.Get_State tells',
       rows: [
-        ['Is_Flying, Is_In_Scene, Has_Pad, Pauses', 'Whether they fly, watch a scene or use a controller, and how often they paused. Without a craft there are only these, `Shots`, `Hits` and `On_Target`.'],
+        ['Is_Flying, Is_In_Scene, Has_Pad, Is_In_Headset, Pauses', 'Whether they fly, watch a scene, use a controller or wear a VR headset, and how often they paused. Without a craft there are only these, `Shots`, `Hits` and `On_Target`.'],
         ['Unit, X, Y, Z, Facing, Throttle', 'Their craft, where it is, its direction in degrees, and the throttle from 0 to 1.'],
         ['Turned, Rolled, Boosted', 'How much they turned (`Left`, `Right`, `Up` and `Down`, in radians), rolled (`Left` and `Right`, in seconds) and boosted (in seconds) since the battle began. Compare two states to know what was done in between.'],
         ['Is_Levelling, S_Foils', 'Whether the craft levels itself out, and "Open", "Closed" or nil.'],
@@ -2562,6 +2579,42 @@ end`
 		<Key Code="Pad_LB_A" Action="Throttle_Step" />
 	</Group>
 </Flight_Keys>`
+  },
+  headset: {
+    title: 'In Data/XML/Modes/My_Mode.xml',
+    code: `<Cockpits>My_Cockpits</Cockpits>
+<Flight_HUD>Flight_HUD/My_HUD</Flight_HUD>
+<Headset HUD="Yes" Screen_Width="3" />
+<Flight_Keys>
+	<Group Name="Keyboard">
+		<Key Label="Mouse" Text="Pitch and yaw" />
+		<Key Code="KeyE" Action="Nearest_Enemy" />
+	</Group>
+	<Group Name="VR controllers" Headset="Yes">
+		<Key Label="Right grip (hold)" Text="Turn that hand: pitch and yaw" />
+		<Key Code="VR_Right_Trigger" Action="Fire" />
+		<Key Code="VR_Left_Trigger" Action="Second_Weapon" />
+		<Key Code="VR_Left_Stick" Action="Boost" />
+		<Key Code="VR_A" Action="Target_Ahead" />
+		<Key Code="VR_B" Action="Nearest_Enemy" />
+		<Key Code="VR_Y" Action="Change_View" />
+		<Key Code="VR_Grip_A" Action="Wing_Attack" />
+		<Key Code="VR_Grip_Stick_Up" Action="Next_Hardpoint" />
+	</Group>
+</Flight_Keys>`
+  },
+  'headset-hud': {
+    title: 'In Data/Scripts/Flight_HUD/My_HUD.lua',
+    code: `function Draw_Headset(Pen)
+	local state = Flight.Get_State()
+	Pen.Set_Font("Empire At War Bold", 20)
+	Pen.Set_Color("#8fe3ff")
+	Pen.Draw_Text(state.Name, Pen.Get_Width() / 2, Pen.Get_Height() * 0.8)
+	-- only for a pilot who looks ahead
+	if state.Gaze and state.Gaze.Ahead > 0.7 then
+		Pen.Draw_Text("Hull " .. math.floor(state.Hull * 100), Pen.Get_Width() / 2, Pen.Get_Height() * 0.85)
+	end
+end`
   },
   'own-key': {
     title: 'Data/Scripts/Modes/My_Mode.lua',

@@ -1,5 +1,6 @@
 // The keys and buttons of a mode's own for its pilots, from <Flight_Keys> in its XML. The battle knows its actions by the
 // keys it gives them itself, so a layout only says which key stands for which of those.
+import { ownText } from '../ownlabels.js';
 import { MAX_KEYS, keyName, keysOf } from './keybinds.js';
 
 // Every action as [the battle's own key or a name of its own, what the controls say]. A key that is held works until it
@@ -66,6 +67,14 @@ export const OWN_ACTIONS = Object.keys(FLIGHT_ACTIONS).filter(name => name.start
 const LONGEST_HOLD = 5; // seconds
 const BUTTONS = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'View', 'Menu', 'L3', 'R3', 'Up', 'Down', 'Left', 'Right'];
 const MODIFIER = BUTTONS.indexOf('LB');
+// the buttons of the two controllers of a VR headset; the right grip steers and the right stick pressed centres the view.
+// With the left grip held the right stick is four buttons more
+const HAND_BUTTONS = { A: 'A', B: 'B', X: 'X', Y: 'Y', Left_Trigger: 'Left trigger', Right_Trigger: 'Right trigger', Left_Grip: 'Left grip', Left_Stick: 'Left stick' };
+const HAND_STICK = { Stick_Up: 'Right stick up', Stick_Down: 'Right stick down', Stick_Left: 'Right stick left', Stick_Right: 'Right stick right' };
+const HAND_NAMES = { ...HAND_BUTTONS, ...HAND_STICK };
+const HAND_CODES = Object.keys(HAND_BUTTONS).flatMap(button => (button === 'Left_Grip' ? ['VR_Left_Grip'] : ['VR_' + button, 'VR_Grip_' + button])).concat(
+  Object.keys(HAND_STICK).map(way => 'VR_Grip_' + way)
+);
 const MOUSE_NAMES = { Mouse_Middle: 'Middle button', Wheel_Up: 'Wheel up', Wheel_Down: 'Wheel down' };
 // the names of the battle's own keys that the pilot can change in the key settings
 const SETTINGS = { Change_View: 'DIRECT_VIEW', Hide_HUD: 'TOGGLE_HUD', Show_Controls: 'SHOOTER_CONTROLS' };
@@ -73,7 +82,13 @@ const SETTINGS = { Change_View: 'DIRECT_VIEW', Hide_HUD: 'TOGGLE_HUD', Show_Cont
 const known = (names, name) => names.find(each => each.toLowerCase() === name.toLowerCase());
 const wordsOf = text => String(text || '').trim().split(/[\s,]+/).filter(Boolean);
 const flat = text => String(text || '').trim().slice(0, 60);
-const nameOf = code => MOUSE_NAMES[code] || (code.startsWith('Pad_') ? code.slice(4).replace(/^LB_/, 'LB + ') : keyName(code));
+const isHand = code => code.startsWith('VR_');
+const handName = code => {
+  const [, grip, button] = code.match(/^VR_(Grip_)?(.*)$/),
+    name = ownText(HAND_NAMES[button]);
+  return grip ? ownText('Left grip + {button}', { button: name }) : name;
+};
+const nameOf = code => MOUSE_NAMES[code] || (isHand(code) ? handName(code) : '') || (code.startsWith('Pad_') ? code.slice(4).replace(/^LB_/, 'LB + ') : keyName(code));
 
 // What players made of the layouts they may change, by the layout's name and then by action.
 const STORE = 'swr-flight-keys';
@@ -86,19 +101,24 @@ function stored() {
   }
 }
 const isPad = code => code.startsWith('Pad_');
+// those a player cannot change in the keyboard settings
+const isFixed = code => isPad(code) || isHand(code);
 
 export function readFlightKeys(node, warn = text => console.warn(text)) {
   if (!node) return null;
   const lines = [];
   for (const group of node.all('Group'))
     for (const key of group.all('Key')) {
+      // (a line without codes, such as what a stick does, is of the headset when its group says so)
+      const inHeadset = /^(yes|true|1)$/i.test(group.attrs.Headset || '');
       const actions = wordsOf(key.attrs.Action).map(name => known(Object.keys(FLIGHT_ACTIONS), name) || warn(`Flight_Keys: there is no action ${name}`)).filter(Boolean),
-        own = wordsOf(key.attrs.Code).map(code => known(Object.keys(MOUSE_NAMES), code) || known(BUTTONS.flatMap(button => ['Pad_' + button, 'Pad_LB_' + button]), code) || code);
+        own = wordsOf(key.attrs.Code).map(code => known(Object.keys(MOUSE_NAMES), code) || known(BUTTONS.flatMap(button => ['Pad_' + button, 'Pad_LB_' + button]), code) || known(HAND_CODES, code) || code);
       lines.push({
         group: flat(group.attrs.Name),
         label: flat(key.attrs.Label),
         text: flat(key.attrs.Text) || actions.map(name => FLIGHT_ACTIONS[name][1]).join(' / '),
         actions,
+        inHeadset,
         // how long a key of its own is held until it counts
         hold: Math.min(LONGEST_HOLD, Math.max(0, parseFloat(key.attrs.Hold) || 0)),
         // several keys for one action, or each key its own
@@ -118,8 +138,11 @@ export class FlightKeys {
     this.holds = new Map(lines.flatMap(({ actions, hold }) => actions.map(action => [action, hold])));
     this.arrange(changeAs ? stored()[changeAs] : null);
     this.hasPad = lines.some(line => line.codes.some(([code, action]) => action && isPad(code)));
+    this.hasHands = lines.some(line => line.codes.some(([code, action]) => action && isHand(code)));
+    this.hasHandStick = [...this.codes.keys()].some(code => code.startsWith('VR_Grip_Stick_'));
     // the action each button began, so letting LB go first does not leave it held
     this.pressed = new Map();
+    this.handled = new Map();
   }
 
   // The layout with the player's own keys in it, `changes` by action.
@@ -128,32 +151,36 @@ export class FlightKeys {
     this.changes = Object.fromEntries(
       Object.entries(changes || {})
         .filter(([action, codes]) => changeable.has(action) && Array.isArray(codes))
-        .map(([action, codes]) => [action, codes.filter(code => typeof code === 'string' && code && !isPad(code)).slice(0, MAX_KEYS)])
+        .map(([action, codes]) => [action, codes.filter(code => typeof code === 'string' && code && !isFixed(code)).slice(0, MAX_KEYS)])
     );
     const isChanged = action => Object.hasOwn(this.changes, action);
     this.codes = new Map();
     for (const { codes } of this.lines)
-      for (const [code, action] of codes) if (action && (isPad(code) || !isChanged(action))) this.codes.set(code, action);
+      for (const [code, action] of codes) if (action && (isFixed(code) || !isChanged(action))) this.codes.set(code, action);
     for (const [action, codes] of Object.entries(this.changes)) for (const code of codes) this.codes.set(code, action);
-    this.rows = this.lines
+    const rows = this.lines
       .filter(line => line.text)
-      .map(({ group, label, text, actions, codes }) => {
+      .map(({ group, label, text, actions, codes, inHeadset }) => {
         const names = codes.map(([code]) => nameOf(code)),
-          own = !codes.some(([code]) => isPad(code)) && actions.some(isChanged);
+          own = !codes.some(([code]) => isFixed(code)) && actions.some(isChanged);
         return {
           group,
           key: own ? actions.map(action => this.namesOf(action)).join(' / ') : label || names.join(' / '),
           text,
-          action: actions[0]
+          action: actions[0],
+          isOfHands: codes.some(([code]) => isHand(code)) || inHeadset
         };
       });
+    // the controls list has those of a VR headset in one, and the others without
+    this.rows = rows.filter(row => !row.isOfHands);
+    this.handRows = rows.filter(row => row.isOfHands);
   }
 
   // The actions a player may give other keys, with those the mode gives them.
   changeable() {
     const found = new Map();
     for (const { actions, codes, text, label } of this.lines) {
-      if (codes.some(([code]) => isPad(code))) continue;
+      if (codes.some(([code]) => isFixed(code))) continue;
       for (const action of actions) {
         const known = found.get(action) || {
           action,
@@ -182,10 +209,28 @@ export class FlightKeys {
     return action && FLIGHT_ACTIONS[action][0];
   }
 
-  keyOf(action) {
+  // inHands: of the controllers of a VR headset, where the layout has one.
+  keyOf(action, inHands = false) {
     const name = known(Object.keys(FLIGHT_ACTIONS), String(action)),
-      code = name && [...this.codes].find(([, own]) => own === name)?.[0];
+      codes = name ? [...this.codes].filter(([, own]) => own === name).map(([key]) => key) : [],
+      code = (inHands && codes.find(isHand)) || codes.find(key => !isHand(key));
     return code && nameOf(code);
+  }
+
+  // The same for the controllers of a VR headset: `held` has the names of the buttons that are down.
+  hands(held, press, release) {
+    for (const button of Object.keys(HAND_NAMES)) {
+      if (held.has(button) === this.handled.has(button)) continue;
+      if (held.has(button)) {
+        const code = (held.has('Left_Grip') && button !== 'Left_Grip' && this.of('VR_Grip_' + button)) || this.of('VR_' + button);
+        this.handled.set(button, code);
+        if (code) press(code);
+      } else {
+        const code = this.handled.get(button);
+        this.handled.delete(button);
+        if (code) release(code);
+      }
+    }
   }
 
   // Calls press and release for the buttons of a controller; held are those down now and was those before.
