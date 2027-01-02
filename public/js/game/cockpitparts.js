@@ -19,6 +19,10 @@ export const SOURCES = {
   S_Foils: ({ ent }) => ((ent?.abilities || []).some(({ def, active }) => def.kind === 'SPOILER_LOCK' && active) ? 0 : 1)
 };
 const TWO_WAYS = new Set(['Pitch', 'Yaw', 'Roll', 'Bank']);
+// A mouse mostly steers by a small part of a full turn, which would hardly be seen on a stick, so small turns show larger.
+// In a VR headset the stick stays in the hand that holds it.
+const STEERING = new Set(['Pitch', 'Yaw', 'Roll']);
+const shown = value => Math.sign(value) * Math.sqrt(Math.abs(value));
 
 // Where a bone is in the model, with those it hangs on.
 function boneFrame(bones, index) {
@@ -73,7 +77,8 @@ export class CockpitParts {
       // (a button goes in, away from the pilot)
       if (pushed) group.matrix.multiply(_step.makeTranslation(pushed, 0, 0));
       for (const move of moves) {
-        const goal = SOURCES[move.by](shooter);
+        const value = SOURCES[move.by](shooter),
+          goal = STEERING.has(move.by) && !shooter.r?.headset ? shown(value) : value;
         // (a ball that is upside down comes round the short way)
         if (move.now === null) move.now = goal;
         else {

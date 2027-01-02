@@ -1064,7 +1064,7 @@ export const TAGS = [
       ['Width="256", Height="256", Rate="10"', 'The size of the picture in points, and how often it is drawn in a second, up to 30.'],
       [
         '<Moving_Part Bone="STICK" By="Pitch">',
-        'A part that moves while the craft is flown: the meshes on this bone of the model, with their points measured from it. `By` is what it follows: `Pitch` (1 is nose up), `Yaw` and `Roll` (1 is right), all three from -1 to 1; `Throttle` and `Boost` from 0 to 1; `S_Foils`, 1 when open; `Bank`, how far the craft lies over, for a ball that stays level. A bone can have several, one for each axis.'
+        'A part that moves while the craft is flown: the meshes on this bone of the model, with their points measured from it. `By` is what it follows: `Pitch` (1 is nose up), `Yaw` and `Roll` (1 is right), all three from -1 to 1; `Throttle` and `Boost` from 0 to 1; `S_Foils`, 1 when open; `Bank`, how far the craft lies over, for a ball that stays level. Without a VR headset the small turns of a mouse show larger on `Pitch`, `Yaw` and `Roll`. A bone can have several, one for each axis.'
       ],
       ['Axis="Y"', 'The axis of the bone it turns about or slides along: `X`, `Y` or `Z`.'],
       [
@@ -1077,6 +1077,10 @@ export const TAGS = [
         'Cuts a part out of a model that has no bone for it. `Box` has two opposite corners, in the units of the model from the eye: ahead, left and up. Every shape that lies wholly inside goes on a new bone with this name, for `<Moving_Part>` and `<Control>`.'
       ],
       ['Pivot="0.41 0 -0.5"', 'Where the bone of the piece is, which the part turns about. The middle of the box when left out.'],
+      [
+        'From="My_Cockpit.alo", At="0.2 0 0", Texture="My_Metal.dds"',
+        'For a cockpit without such a part: `From` takes the piece out of another model, with `Box` and `Pivot` as they are there. `At` moves it ahead, left and up from that place, and `Texture` draws it with another picture, such as one of this cockpit. Several `<Piece>` lines with the same name make one part.'
+      ],
       [
         '<Control Bone="STICK" Use="Stick">',
         'A part that hands can use in a VR headset. `Use` is `Stick` or `Throttle`, which a closed grip takes hold of, or `Button`, which a finger presses.'
@@ -3022,6 +3026,9 @@ export const SNIPPETS = {
 	<Control Bone="STICK" Use="Stick" />
 	<Piece Name="BUTTON_1" Box="0.53 0.28 -0.13 0.55 0.3 -0.11" />
 	<Control Bone="BUTTON_1" Use="Button" Action="Power_Shields" Label="SHIELDS" Label_At="0 0.06 0" />
+	<Piece Name="THROTTLE" From="My_Other_Cockpit.alo" Box="0.14 0.4 -0.28 0.21 0.49 -0.18" At="0.2 0 0" />
+	<Moving_Part Bone="THROTTLE" By="Throttle" Axis="X" Slide="-0.05 0.04" Speed="30" />
+	<Control Bone="THROTTLE" Use="Throttle" Travel="0.09" />
 </Every_Cockpit>`
   },
   'cockpit-light': {

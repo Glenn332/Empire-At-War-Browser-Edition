@@ -131,7 +131,7 @@ export class HeadsetGround extends HeadsetSession {
     else if (post === 'vehicle') {
       const vehicle = shooter.seatOf(),
         size = Math.max(shooter.heightOfSeat(vehicle), vehicle.hitRadius * 2, shooter.seatBox.len * 2);
-      followSeat(seat, vehicle, vehicle.heading + this.viewTurn, { ...VEHICLE, size });
+      followSeat(seat, vehicle, this.headingOver(vehicle.heading), { ...VEHICLE, size });
     } else return; // (the fallen stay where they were)
     if (post !== 'vehicle' && post !== 'figure') return;
     const { origin, scale } = seat;

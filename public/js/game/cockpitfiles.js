@@ -67,14 +67,22 @@ function row(text, count) {
   return numbers.length === count && numbers.every(Number.isFinite) ? numbers : null;
 }
 
-// A part cut out of the model by the box it lies in (cockpitpieces.js). Box: two opposite corners.
+// A part cut out of the model by the box it lies in (cockpitpieces.js). Box: two opposite corners. From: another model the
+// part is taken from, for a cockpit that has none; At: how far from its place there, and Texture: what it is drawn with.
 function readPiece(node) {
   const corners = row(node.attrs.Box, 6),
     name = (node.attrs.Name || '').toUpperCase();
   if (!corners || !name) return null;
   const [from, to] = [corners.slice(0, 3), corners.slice(3)],
     box = { least: from.map((value, axis) => Math.min(value, to[axis])), most: from.map((value, axis) => Math.max(value, to[axis])) };
-  return { name, box, pivot: row(node.attrs.Pivot, 3) || box.least.map((value, axis) => (value + box.most[axis]) / 2) };
+  return {
+    name,
+    box,
+    pivot: row(node.attrs.Pivot, 3) || box.least.map((value, axis) => (value + box.most[axis]) / 2),
+    from: (node.attrs.From || '').trim(),
+    at: row(node.attrs.At, 3) || [0, 0, 0],
+    texture: (node.attrs.Texture || '').trim()
+  };
 }
 
 // What the hands of a player in a VR headset can use (cockpitcontrols.js).

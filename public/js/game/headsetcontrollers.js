@@ -3,6 +3,7 @@
 // in a usual controller, which goes the way of every other (see padinput.js). What the buttons mean is up to where the
 // player is: headsethands.js in a space battle, headsetsoldier.js in one on land.
 import * as THREE from 'three';
+import { headsetOption } from '../headsetsettings.js';
 import { BUTTON_COUNT } from '../padlayouts.js';
 import { gamePad } from '../padview.js';
 import { HeadsetBoard } from './headsetboard.js';
@@ -18,9 +19,9 @@ export const TRIGGER = 0,
 const PULLED = 0.5;
 const TWICE_WITHIN = 350; // milliseconds between two presses that belong together
 const HELD_AFTER = 600; // milliseconds a button is down before it counts as held
+const STICK_RESTS = 0.15;
 const STICK_OVER = 0.7;
 const STICK_BACK = 0.3;
-const VIEW_STEP = THREE.MathUtils.degToRad(30);
 const LINE_WIDTH = 0.0025; // metres
 export const LINE_LENGTH = 2.5;
 const COLORS = { hand: 0x66727f, top: 0x9fb4c8, line: 0x7fe0ff, aiming: 0xffd76a };
@@ -51,6 +52,7 @@ export class Hand {
     this.resting = []; // held since before the player went somewhere else: not until let go
     this.pressedAt = [];
     this.stick = [0, 0];
+    this.isClosed = false; // by a press of a button that stays down until the next one
   }
 
   read(source, frame, room) {
@@ -70,7 +72,17 @@ export class Hand {
     this.grip = (source?.gripSpace && frame.getPose(source.gripSpace, room)?.transform) || this.aim;
   }
 
+  // For a button that stays down from one press to the next.
+  latch(button, isLatched) {
+    const isHeld = !!this.held[button],
+      isPressed = isHeld && !this.isPushed;
+    this.isPushed = isHeld;
+    this.isClosed = isLatched && this.isClosed !== isPressed;
+    if (isLatched) this.held[button] = this.isClosed;
+  }
+
   rest() {
+    this.isClosed = false;
     this.resting = this.resting.length ? this.held.map((isHeld, button) => isHeld || this.resting[button]) : this.held;
     this.held = [];
     this.was = [];
@@ -94,6 +106,8 @@ export class Hand {
 
   // strength: from 0 to 1, for so many milliseconds.
   shake(strength, duration) {
+    strength *= headsetOption('vibration') / 100;
+    if (!strength) return;
     const pad = this.source?.gamepad,
       motor = pad?.hapticActuators?.[0];
     if (motor?.pulse) motor.pulse(strength, duration)?.catch?.(() => {});
@@ -158,15 +172,17 @@ export class HeadsetControllers {
     this.both = [this.left, this.right];
   }
 
-  // Before a frame of the battle: what the hands do. A controller that is the only one points and shoots.
+  // Before a frame of the battle: what the hands do. A controller that is the only one points and shoots. For a left-handed
+  // player the two change places, and `right` is the left hand.
   read(frame, room) {
     const sources = [...this.battle.session.inputSources].filter(
         ({ gamepad, targetRayMode }) => gamepad && targetRayMode === 'tracked-pointer'
       ),
-      right = sources.find(({ handedness }) => handedness === 'right') ?? (sources.length === 1 ? sources[0] : undefined);
+      [main, other] = headsetOption('mainHand') === 'left' ? ['left', 'right'] : ['right', 'left'],
+      right = sources.find(({ handedness }) => handedness === main) ?? (sources.length === 1 ? sources[0] : undefined);
     this.right.read(right, frame, room);
     this.left.read(
-      sources.find(source => source !== right && source.handedness === 'left'),
+      sources.find(source => source !== right && source.handedness === other),
       frame,
       room
     );
@@ -176,6 +192,7 @@ export class HeadsetControllers {
     this.usual.axes = [...this.left.stick, ...this.right.stick];
     if (this.right.isDown(STICK)) this.battle.isCentred = false;
     const { post } = this.battle;
+    this.right.latch(GRIP, headsetOption('gripStays') && (post === 'fighter' || post === 'ship'));
     if (post !== this.postBefore) for (const hand of this.both) hand.rest();
     this.postBefore = post;
     this.fillPad(post);
@@ -186,13 +203,19 @@ export class HeadsetControllers {
     Object.assign(this.usual.buttons[button], { pressed: isPressed, value });
   }
 
-  // How far the right stick turns the player now: a step at a time, which is easier on the stomach.
+  // How far the right stick turns the player now: a step at a time, which is easier on the stomach, or smoothly.
   stepTurn() {
     const [side] = this.right.source ? this.right.stick : [gamePad()?.axes[2] ?? 0];
+    const now = performance.now(),
+      seconds = Math.min(0.1, (now - (this.turnedAt ?? now)) / 1000);
+    this.turnedAt = now;
+    if (headsetOption('turning') === 'smooth')
+      return Math.abs(side) < STICK_RESTS ? 0 : -side * THREE.MathUtils.degToRad(headsetOption('turnSpeed')) * seconds;
     if (Math.abs(side) < STICK_BACK) this.isTurned = false;
     else if (!this.isTurned && Math.abs(side) > STICK_OVER) {
       this.isTurned = true;
-      return -Math.sign(side) * VIEW_STEP;
+      this.battle.comfort.blink();
+      return -Math.sign(side) * THREE.MathUtils.degToRad(headsetOption('turnStep'));
     }
     return 0;
   }
@@ -202,7 +225,7 @@ export class HeadsetControllers {
     const { right, battle } = this;
     if (!right.isHeld(GRIP) || !right.grip) return (this.steering = null);
     this.steering ??= new THREE.Quaternion().copy(right.grip.orientation);
-    return tiltOf(this.steering, right.grip.orientation, battle.centre);
+    return tiltOf(this.steering, right.grip.orientation, battle.centre, headsetOption('steering') / 100);
   }
 
   // Before the table is placed: the hands that hold it take it along.
@@ -243,7 +266,7 @@ export class HeadsetControllers {
   // Before the seat of this frame is known, from the one of the last.
   aimNow() {
     const { centre, seat } = this.battle;
-    if (this.right.aim) placeEye(this.right.aim, centre, seat, this.right.ray);
+    for (const { aim, ray } of this.both) if (aim) placeEye(aim, centre, seat, ray);
   }
 
   // The line from the right hand, and whether it ends on the board.

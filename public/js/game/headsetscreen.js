@@ -1,6 +1,7 @@
 // A screen in front of a player in a VR headset, for what a mod draws over the whole window: its deploy screen and its
 // scoreboard, which the right hand points at in place of the mouse, and the titles of its scenes.
 import * as THREE from 'three';
+import { headsetOption } from '../headsetsettings.js';
 import { drawOverlay, GLASS, pane, releasePane } from './headsetglass.js';
 import { USUAL_SCREEN } from './headsetoptions.js';
 
@@ -70,7 +71,7 @@ export class HeadsetScreen {
     if (!this.pane) return;
     const { mesh, canvas } = this.pane,
       { width, distance } = this.shooter.headsetOptions?.screen || USUAL_SCREEN,
-      across = width * seat.scale;
+      across = width * seat.scale * (headsetOption('panels') / 100);
     mesh.visible = true;
     mesh.position.set(0, 0, -distance * seat.scale).applyQuaternion(seat.turn).add(seat.origin);
     mesh.quaternion.copy(seat.turn);

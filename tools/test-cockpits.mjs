@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { CockpitParts } from '../public/js/game/cockpitparts.js';
 import { CockpitControls } from '../public/js/game/cockpitcontrols.js';
 import { CockpitPen } from '../public/js/game/cockpitpen.js';
-import { cutPieces } from '../public/js/game/cockpitpieces.js';
+import { addPieces, cutPieces } from '../public/js/game/cockpitpieces.js';
 import { CockpitScreens } from '../public/js/game/cockpitscreens.js';
 import { readGameModes } from '../public/js/game/gamemodes.js';
 import { loadFengari } from '../public/js/lua.js';
@@ -84,6 +84,13 @@ assert.deepEqual(
     [0.5, 3, 0]
   ]
 );
+const lean = () => parts.of(2).group.matrix.elements[8];
+flown.ctl.pitch = 0.25;
+for (let i = 0; i < 60; i++) parts.move(flown, 0.1);
+assert.ok(Math.abs(lean() - Math.sin(Math.PI / 36)) < 1e-3, 'a small turn of the mouse is seen on the stick');
+flown.r = { headset: {} };
+for (let i = 0; i < 60; i++) parts.move(flown, 0.1);
+assert.ok(Math.abs(lean() - Math.sin(Math.PI / 72)) < 1e-3, 'in a headset it stays with the hand');
 flown.me.roll = Math.PI * 0.99;
 for (let i = 0; i < 60; i++) parts.move(flown, 0.1);
 flown.me.roll = -Math.PI * 0.99;
@@ -107,6 +114,19 @@ assert.deepEqual(cutOut.bones.map(({ name }) => name), ['Root', 'STICK', 'KNOB']
 assert.deepEqual(cutOut.meshes.map(({ bone, subs }) => [bone, subs[0].geometry.nVerts]), [[0, 3], [1, 3], [2, 3]]);
 assert.equal(model.meshes[0].subs[0].geometry.indices.length, 9, 'the model itself stays whole');
 assert.equal(cutPieces(model, bare.pieces, () => true).meshes[0], model.meshes[0], 'a screen is left alone');
+// one from another model, where this one has none
+const [{ pieces: lent }] = readCockpits(`<Cockpits><Cockpit Name="Lent"><Model>F.alo</Model>
+  <Piece Name="Lever" From="D.alo" Box="0.9 1.9 -0.1 1.1 2.1 0.1" Pivot="1 2 0" At="0.5 0 -1" Texture="Own.dds" /><Piece Name="Lever" From="D.alo" Box="0.9 -0.1 -1 1.1 0.1 0" Pivot="1 2 0" At="0.5 0 -1" />
+  <Piece Name="Other" From="Lost.alo" Box="0 0 0 1 1 1" /></Cockpit></Cockpits>`).list,
+  empty = { bones: [{ name: 'Root', parent: -1 }], meshes: [] },
+  added = addPieces(empty, lent, name => (name === 'D.alo' ? model : null));
+assert.deepEqual(added.bones.map(({ name }) => name), ['Root', 'LEVER'], 'two lines of one name are one part');
+assert.deepEqual([added.bones[1].matrix[3], added.bones[1].matrix[7], added.bones[1].matrix[11]], [1.5, 2, -1]);
+assert.deepEqual(added.meshes.map(({ bone, subs }) => [bone, subs[0].geometry.nVerts, subs[0].material.params?.BaseTexture]).sort(), [[1, 3, 'Own.dds'], [1, 3, undefined]].sort());
+const other = addPieces({ bones: [{ name: 'LEVER', parent: -1, matrix: [1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0] }], meshes: [] }, lent.slice(0, 1), () => model),
+  place = other.meshes[0].subs[0].geometry.vertices.pos;
+assert.deepEqual([other.bones.length, +place[0].toFixed(3), +((place[1] + place[4]) / 2).toFixed(3)], [1, 0.5, 2], 'added to a part that is there, at its own place');
+assert.equal(empty.meshes.length + Object.keys(model.meshes[0].subs[0].material).length, 0, 'neither model changes');
 const quiet = console.warn;
 console.warn = text => assert.fail(text);
 const used = new CockpitParts(bare.parts, cutOut.bones, [...bare.controls, ...bare.pieces.map(({ name, isShared }) => ({ bone: name, isShared }))]);

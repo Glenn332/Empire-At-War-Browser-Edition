@@ -1186,6 +1186,8 @@ export class SpaceShooter extends ShooterBattle {
   keyUp(e) {
     this.keys.delete(e.code);
     if (this.flightKeys) this.keys.delete(this.flightKeys.of(e.code));
+    // (or letting Alt go opens the menu of the browser)
+    if (this.flying && this.layout?.of(e.code)) e.preventDefault();
     if (this.foot?.preparing && !held(this.keys, 'SHOOTER_GRENADE') && !this.pad.held[BTN.LB]) this.releaseThrow();
     if (this.flying && !this.typing(e) && e.code !== 'Escape') e.stopImmediatePropagation();
   }
@@ -5095,9 +5097,10 @@ export class SpaceShooter extends ShooterBattle {
       const free = this.keys.has('KeyC');
       const dx = this.mouse.dx,
         dy = this.mouse.dy * (CFG.invert ? -1 : 1);
+      const { side = 2.6, down = -1.2, up = 1.2 } = this.cockpit?.reach || {};
       if (free) {
-        this.cam.lookYaw = clamp(this.cam.lookYaw - dx * 0.004, -2.6, 2.6);
-        this.cam.lookPitch = clamp(this.cam.lookPitch - dy * 0.004, -1.2, 1.2);
+        this.cam.lookYaw = clamp(this.cam.lookYaw - dx * 0.004, -side, side);
+        this.cam.lookPitch = clamp(this.cam.lookPitch - dy * 0.004, down, up);
       } else {
         this.cam.lookYaw *= Math.exp(-real * 6);
         this.cam.lookPitch *= Math.exp(-real * 6);
@@ -5114,8 +5117,8 @@ export class SpaceShooter extends ShooterBattle {
         this.stick.x = clamp(this.stickShare(P.rx) * k, -1, 1);
         this.stick.y = clamp(this.stickShare(P.ry) * k * (CFG.invert ? -1 : 1), -1, 1);
       } else if (P.active && free) {
-        this.cam.lookYaw = clamp(this.cam.lookYaw - P.rx * real * PADC.look, -2.6, 2.6);
-        this.cam.lookPitch = clamp(this.cam.lookPitch - P.ry * real * PADC.lift, -1.2, 1.2);
+        this.cam.lookYaw = clamp(this.cam.lookYaw - P.rx * real * PADC.look, -side, side);
+        this.cam.lookPitch = clamp(this.cam.lookPitch - P.ry * real * PADC.lift, down, up);
       }
       const flightStick = this.flightStick.isActive ? this.flightStick : null;
       if (flightStick) {
