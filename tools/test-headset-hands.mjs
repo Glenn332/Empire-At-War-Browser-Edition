@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { pageOf } from '../public/js/game/headsetboard.js';
-import { Centre, TABLE, dragTable, overTable, placeEye, placeOnTable, newSeat, tableSeat, tiltOf } from '../public/js/game/headsetview.js';
+import { Centre, TABLE, captainSeat, dragTable, overTable, placeEye, placeOnTable, newSeat, tableSeat, tiltOf } from '../public/js/game/headsetview.js';
 
 const near = (actual, expected, what, within = 1e-6) =>
   assert.ok(Math.abs(actual - expected) < within, `${what}: ${actual} is not ${expected}`);
@@ -72,6 +72,15 @@ assert.ok(tiltOf(start, turned([0, 0, 1], -small), centre)[0] > 0.3, 'tilted to 
 assert.ok(tiltOf(start, turned([1, 0, 0], -small), centre)[1] > 0.3, 'its front down');
 near(tiltOf(start, turned([1, 0, 0], -small), centre)[0], 0, 'and not to the side');
 near(tiltOf(start, turned([0, 1, 0], 2), centre)[0], -1, 'never more than all the way');
+// A captain is behind and over the ship and looks along it, level; turned round, the seat is before the bow.
+captainSeat(seat, { x: 100, y: 200, z: 30 }, Math.PI / 2, 50);
+near(seat.origin.x, 100, 'in line with the ship');
+assert.ok(seat.origin.y < 150 && seat.origin.z > 50, 'behind and over the ship');
+placeEye({ position: centre.position, orientation: askew }, centre, seat, eye);
+const looks = new THREE.Vector3(0, 0, -1).applyQuaternion(eye.quaternion);
+near(looks.y, 1, 'along the ship');
+near(looks.z, 0, 'level');
+
 // The rows of the board over the left hand: what does not fit goes on with the next page.
 const many = { items: Array.from({ length: 14 }, (_, index) => index), rows: 2 };
 assert.deepEqual(pageOf({ items: [1, 2, 3] }, 4, 3), { shown: [1, 2, 3], page: 0, pages: 1 });

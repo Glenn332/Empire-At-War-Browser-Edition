@@ -2064,5 +2064,23 @@ export default {
   'Trigger: call them here. Hold and draw: which way they face. B: cancel.':
     'Grilletto: chiamale qui. Tieni premuto e traccia: la direzione. B: annulla.',
   'The board over the left VR controller: point at a picture and pull the trigger to build, to cancel, to use an ability or to take a reinforcement, then pull it over the table to call that in. Hold the left trigger to build five. Hold Y to hide the board.':
-    'Il pannello sopra il controller VR sinistro: punta un\'immagine e premi il grilletto per costruire, annullare, usare un\'abilità o prendere un rinforzo, poi premilo sul tavolo per chiamarlo. Tieni premuto il grilletto sinistro per costruirne cinque. Tieni premuto Y per nascondere il pannello.'
+    'Il pannello sopra il controller VR sinistro: punta un\'immagine e premi il grilletto per costruire, annullare, usare un\'abilità o prendere un rinforzo, poi premilo sul tavolo per chiamarlo. Tieni premuto il grilletto sinistro per costruirne cinque. Tieni premuto Y per nascondere il pannello.',
+  'Hull {percent}%': 'Scafo {percent}%',
+  'Shields {percent}%': 'Scudi {percent}%',
+  'Pull the trigger again to take it': 'Premi di nuovo il grilletto per prenderlo',
+  'Pull the trigger to choose it': 'Premi il grilletto per sceglierlo',
+  'Choose what to fly': 'Scegli cosa pilotare',
+  'Point at an enemy and pull the trigger to put the guns on it':
+    'Punta un nemico e premi il grilletto per dirigere i cannoni su di esso',
+  'Fleet': 'Flotta',
+  'Guns': 'Cannoni',
+  'Leave the seat': 'Lasciare il posto',
+  'Attack my target': 'Attaccare il mio bersaglio',
+  'Follow me': 'Seguitemi',
+  'Free to act': 'Liberi di agire',
+  'Turn guns to target': 'Ruotare i cannoni sul bersaglio',
+  'As the captain of a ship, point at an enemy or a part of it and pull the right trigger to put the guns on it. Left trigger: volley. Left stick: turn and speed, or hold the right grip and turn that hand. Right stick: turn the view. The board has the abilities, the fleet, the guns and the speed.':
+    'Come capitano di una nave, punta un nemico o una sua parte e premi il grilletto destro per dirigere i cannoni su di esso. Grilletto sinistro: salva. Levetta sinistra: virare e velocità, oppure tieni premuta la presa destra e ruota quella mano. Levetta destra: ruotare la vista. Il pannello contiene abilità, flotta, cannoni e velocità.',
+  'In a gunner seat the guns fire where the right hand points. Hold Y to go back to the table.':
+    'In una postazione di tiro i cannoni sparano dove punta la mano destra. Tieni premuto Y per tornare al tavolo.'
 };

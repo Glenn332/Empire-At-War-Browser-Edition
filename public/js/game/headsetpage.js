@@ -63,6 +63,10 @@ export class HeadsetPage {
       ownText(
         'In a fighter, the right trigger fires and the left one launches missiles. Hold the right grip and turn that hand to steer, or use the sticks. A: boost. B: target what you look at. X: countermeasures.'
       ),
+      ownText(
+        'As the captain of a ship, point at an enemy or a part of it and pull the right trigger to put the guns on it. Left trigger: volley. Left stick: turn and speed, or hold the right grip and turn that hand. Right stick: turn the view. The board has the abilities, the fleet, the guns and the speed.'
+      ),
+      ownText('In a gunner seat the guns fire where the right hand points. Hold Y to go back to the table.'),
       ownText('In a fighter, Y is the next enemy and, held, the way back to the table. Press the right stick to centre the view.')
     ])
       controls.append(element('li', '', line));
@@ -118,7 +122,7 @@ export class HeadsetPage {
       { game, layer, session } = battle,
       { perSecond, work, worst, late } = frameNumbers(this.frames);
     return [
-      `VR test, ${battle.isSeated ? 'flying' : 'table'}`,
+      `VR test, ${battle.post ?? 'table'}`,
       `frames a second: ${perSecond} (headset asks for ${session?.frameRate || 'unknown'}), late: ${late}%`,
       `page work a frame: ${work} ms, worst 1%: ${worst} ms`,
       `picture for both eyes: ${layer?.framebufferWidth} x ${layer?.framebufferHeight}`,

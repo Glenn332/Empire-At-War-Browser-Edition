@@ -2071,5 +2071,23 @@ export default {
   'Trigger: call them here. Hold and draw: which way they face. B: cancel.':
     'Gatillo: llamarlas aquí. Mantener y trazar: hacia dónde miran. B: cancelar.',
   'The board over the left VR controller: point at a picture and pull the trigger to build, to cancel, to use an ability or to take a reinforcement, then pull it over the table to call that in. Hold the left trigger to build five. Hold Y to hide the board.':
-    'El panel sobre el mando VR izquierdo: apunta a una imagen y aprieta el gatillo para construir, cancelar, usar una habilidad o tomar un refuerzo, y apriétalo luego sobre la mesa para llamarlo. Mantén el gatillo izquierdo para construir cinco. Mantén Y para ocultar el panel.'
+    'El panel sobre el mando VR izquierdo: apunta a una imagen y aprieta el gatillo para construir, cancelar, usar una habilidad o tomar un refuerzo, y apriétalo luego sobre la mesa para llamarlo. Mantén el gatillo izquierdo para construir cinco. Mantén Y para ocultar el panel.',
+  'Hull {percent}%': 'Casco {percent}%',
+  'Shields {percent}%': 'Escudos {percent}%',
+  'Pull the trigger again to take it': 'Aprieta otra vez el gatillo para tomarlo',
+  'Pull the trigger to choose it': 'Aprieta el gatillo para elegirlo',
+  'Choose what to fly': 'Elige qué pilotar',
+  'Point at an enemy and pull the trigger to put the guns on it':
+    'Apunta a un enemigo y aprieta el gatillo para dirigir los cañones hacia él',
+  'Fleet': 'Flota',
+  'Guns': 'Cañones',
+  'Leave the seat': 'Dejar el puesto',
+  'Attack my target': 'Atacar mi objetivo',
+  'Follow me': 'Seguidme',
+  'Free to act': 'Actuar libremente',
+  'Turn guns to target': 'Girar los cañones al objetivo',
+  'As the captain of a ship, point at an enemy or a part of it and pull the right trigger to put the guns on it. Left trigger: volley. Left stick: turn and speed, or hold the right grip and turn that hand. Right stick: turn the view. The board has the abilities, the fleet, the guns and the speed.':
+    'Como capitán de una nave, apunta a un enemigo o a una parte de él y aprieta el gatillo derecho para dirigir los cañones hacia él. Gatillo izquierdo: andanada. Stick izquierdo: girar y velocidad, o mantén el agarre derecho y gira esa mano. Stick derecho: girar la vista. El panel tiene las habilidades, la flota, los cañones y la velocidad.',
+  'In a gunner seat the guns fire where the right hand points. Hold Y to go back to the table.':
+    'En un puesto de artillero los cañones disparan hacia donde apunta la mano derecha. Mantén Y para volver a la mesa.'
 };

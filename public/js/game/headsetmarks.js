@@ -72,7 +72,8 @@ const CIRCLE_CORNERS = 64;
 const ORDER_SHOWN = 700; // milliseconds
 
 const _place = new THREE.Vector3(),
-  _ahead = new THREE.Vector3();
+  _ahead = new THREE.Vector3(),
+  _part = {};
 
 export class HeadsetMarks {
   constructor(scene, { minX, minY, maxX, maxY }) {
@@ -172,6 +173,17 @@ export class HeadsetMarks {
     this.show('target', _place.set(target.x, target.y, target.z || 0), head, FIGHTER.sizeOf(target) * 1.6);
     if (gun && target.player.team !== me.player.team)
       this.show('lead', FIGHTER.intercept(me.x, me.y, me.z, target, gun.speed, _place, target === tTrack.u ? tVel : null), head);
+  }
+
+  // The target of a captain, and the part of it the guns are on.
+  forCaptain({ target, sub }, head) {
+    this.hide();
+    if (!target || target.dead) return;
+    this.show('target', _place.set(target.x, target.y, target.z || 0), head, FIGHTER.sizeOf(target) * 1.6);
+    const part = target.hardpoints?.[sub];
+    if (!part?.alive) return;
+    part.worldPos(_part);
+    this.show('lead', _place.set(_part.x, _part.y, _part.z), head);
   }
 
   // pick: the craft or ship the player would fly next.

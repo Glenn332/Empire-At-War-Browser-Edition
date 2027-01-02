@@ -2076,5 +2076,23 @@ export default {
   'Trigger: call them here. Hold and draw: which way they face. B: cancel.':
     'Gâchette : les appeler ici. Maintenir et tracer : leur orientation. B : annuler.',
   'The board over the left VR controller: point at a picture and pull the trigger to build, to cancel, to use an ability or to take a reinforcement, then pull it over the table to call that in. Hold the left trigger to build five. Hold Y to hide the board.':
-    'Le tableau au-dessus du contrôleur VR gauche : visez une image et pressez la gâchette pour construire, annuler, utiliser une capacité ou prendre un renfort, puis pressez-la au-dessus de la table pour l\'appeler. Maintenez la gâchette gauche pour en construire cinq. Maintenez Y pour masquer le tableau.'
+    'Le tableau au-dessus du contrôleur VR gauche : visez une image et pressez la gâchette pour construire, annuler, utiliser une capacité ou prendre un renfort, puis pressez-la au-dessus de la table pour l\'appeler. Maintenez la gâchette gauche pour en construire cinq. Maintenez Y pour masquer le tableau.',
+  'Hull {percent}%': 'Coque {percent} %',
+  'Shields {percent}%': 'Boucliers {percent} %',
+  'Pull the trigger again to take it': 'Pressez encore la gâchette pour en prendre les commandes',
+  'Pull the trigger to choose it': 'Pressez la gâchette pour le choisir',
+  'Choose what to fly': 'Choisissez votre appareil',
+  'Point at an enemy and pull the trigger to put the guns on it':
+    'Visez un ennemi et pressez la gâchette pour pointer les canons dessus',
+  'Fleet': 'Flotte',
+  'Guns': 'Canons',
+  'Leave the seat': 'Quitter le poste',
+  'Attack my target': 'Attaquer ma cible',
+  'Follow me': 'Me suivre',
+  'Free to act': 'Libre d\'agir',
+  'Turn guns to target': 'Tourner les canons vers la cible',
+  'As the captain of a ship, point at an enemy or a part of it and pull the right trigger to put the guns on it. Left trigger: volley. Left stick: turn and speed, or hold the right grip and turn that hand. Right stick: turn the view. The board has the abilities, the fleet, the guns and the speed.':
+    'Aux commandes d\'un vaisseau, visez un ennemi ou une partie de celui-ci et pressez la gâchette droite pour pointer les canons dessus. Gâchette gauche : salve. Stick gauche : tourner et vitesse, ou maintenez la poignée droite et tournez cette main. Stick droit : tourner la vue. Le tableau contient les capacités, la flotte, les canons et la vitesse.',
+  'In a gunner seat the guns fire where the right hand points. Hold Y to go back to the table.':
+    'Au poste de tir, les canons tirent là où pointe la main droite. Maintenez Y pour revenir à la table.'
 };

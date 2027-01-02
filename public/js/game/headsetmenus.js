@@ -3,7 +3,9 @@
 // Battlefront the craft and ships to choose from. All of it goes the way of the buttons on the screen.
 import { ownLine, ownText } from '../ownlabels.js';
 import { iconNameFor } from './hud.js';
+import { STEP_NAMES } from './spaceshooter.js';
 import { buildCost, buildTime, isUpgradeType, spacePop } from './sim.js';
+import { SEAT_NAMES } from './spacegunner.js';
 import { abilityIconName, typeName } from './ui.js';
 
 const BUILD_ROWS = 3;
@@ -117,5 +119,107 @@ export function fleetMenu(game) {
     note: ownText('Units {pop} / {popCap}', { pop: player.pop, popCap: player.popCap }),
     info: placing ? ownLine(placing.why) || ownText('Trigger: call them here. Hold and draw: which way they face. B: cancel.') : '',
     sections: sections.filter(entry => entry?.items.length)
+  };
+}
+
+// ---- Battlefront ----
+
+const percent = (value, whole) => Math.round((100 * Math.max(0, value)) / Math.max(1, whole));
+
+const conditionOf = ship =>
+  inLine([
+    ownText('Hull {percent}%', { percent: Math.round(100 * ship.healthFrac) }),
+    ship.maxShield > 0 && ownText('Shields {percent}%', { percent: percent(ship.shield, ship.maxShield) })
+  ]);
+
+// The craft, ships and gunner seats the player can take, in the sections of the deploy screen.
+export function craftMenu(shooter) {
+  const { cands, pick } = shooter,
+    itemOf = craft => {
+      const isPick = craft === pick,
+        count = craft.isHangar ? craft.ready : 0;
+      return {
+        key: craft.id,
+        icon: craft.type && iconNameFor(craft.type),
+        label: craft.name || typeName(craft.type),
+        corner: count ? String(count) : '',
+        foot: `${Math.round(100 * shooter.healthOf(craft))}%`,
+        isChosen: isPick,
+        info: inLine([
+          craft.isHangar ? ownText('Hangar') : craft.name || typeName(craft.type),
+          isPick ? ownText('Pull the trigger again to take it') : ownText('Pull the trigger to choose it')
+        ]),
+        press: () => (isPick ? shooter.launch() : shooter.choose(craft, false))
+      };
+    };
+  return {
+    title: ownText('Choose what to fly'),
+    note: '',
+    info: shooter.waitWave ? ownText('Joining the next wave') : pick ? pick.name : '',
+    sections: shooter
+      .groups()
+      .map(([key, title]) => section(key, title, cands.filter(craft => shooter.groupOf(craft) === key).map(itemOf)))
+      .filter(({ items }) => items.length)
+  };
+}
+
+export function captainMenu(shooter) {
+  const { me, ent, target, sub, step } = shooter,
+    press = code => () => shooter.press(code, false),
+    button = (key, label, act, isChosen = false) => ({ key, label: ownText(label), isChosen, info: ownText(label), press: act }),
+    part = target?.hardpoints?.[sub];
+  return {
+    title: me.name || typeName(me.type),
+    note: conditionOf(me),
+    info:
+      target && !target.dead
+        ? inLine([target.name || typeName(target.type), part?.name, conditionOf(target)])
+        : ownText('Point at an enemy and pull the trigger to put the guns on it'),
+    sections: [
+      section(
+        'ability',
+        ownText('Abilities'),
+        (ent.abilities ?? []).map(({ def, active, cooldown }, index) => ({
+          key: def.kind,
+          icon: abilityIconName(def.kind, def.icon),
+          label: ownText(def.label),
+          foot: cooldown > 0 ? `${Math.ceil(cooldown)}s` : '',
+          isOff: cooldown > 0,
+          isChosen: active,
+          info: ownText(def.label),
+          press: () => shooter.ability(index)
+        }))
+      ),
+      section('fleet', ownText('Fleet'), [
+        button('attack', 'Attack my target', () => shooter.fleetOrder('attack')),
+        button('follow', 'Follow me', () => shooter.fleetOrder('follow')),
+        button('free', 'Free to act', () => shooter.fleetOrder('free'))
+      ]),
+      section('guns', ownText('Guns'), [
+        button('will', 'Fire at will', press('KeyF'), shooter.fireAtWill),
+        button('focus', 'Focus fire', press('Space'), shooter.focus),
+        button('helm', 'Turn guns to target', press('KeyB'), shooter.helm),
+        button('volley', 'Volley', press('KeyV'))
+      ]),
+      section(
+        'speed',
+        ownText('Speed'),
+        STEP_NAMES.map((name, index) => button(`speed${index}`, name, () => shooter.setStep(index), index === step))
+      )
+    ].filter(({ items }) => items.length)
+  };
+}
+
+export function gunnerMenu(shooter) {
+  const { ship, key, aimUnit } = shooter.gun;
+  return {
+    title: ownText(SEAT_NAMES[key]),
+    note: conditionOf(ship),
+    info: aimUnit ? inLine([aimUnit.name || typeName(aimUnit.type), conditionOf(aimUnit)]) : '',
+    sections: [
+      section('seat', ship.name || typeName(ship.type), [
+        { key: 'leave', label: ownText('Leave the seat'), info: ownText('Leave the seat'), press: () => shooter.leaveGun() }
+      ])
+    ]
   };
 }

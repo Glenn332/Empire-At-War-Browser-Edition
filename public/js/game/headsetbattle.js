@@ -13,10 +13,23 @@ import { BUTTON } from '../padlayouts.js';
 import { HeadsetHands } from './headsethands.js';
 import { HeadsetMarks } from './headsetmarks.js';
 import { HeadsetPage } from './headsetpage.js';
-import { Centre, TABLE, cockpitSeat, fovOver, newSeat, pilotSeat, placeEye, projectEye, tableSeat } from './headsetview.js';
+import {
+  Centre,
+  TABLE,
+  captainSeat,
+  cockpitSeat,
+  fovOver,
+  gunnerSeat,
+  newSeat,
+  pilotSeat,
+  placeEye,
+  projectEye,
+  tableSeat
+} from './headsetview.js';
 import { FIGHTER } from './spaceshooter.js';
 
 const MODEL_TURN = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
+const _ahead = new THREE.Vector3();
 const TABLE_MOVES = { slide: 0.7, turn: 1.2, zoom: 1.1, nearest: 250 }; // metres, radians and doublings a second, units a metre
 const DEAD_ZONE = 0.15;
 const CENTRE_AFTER = 700; // milliseconds the View button is held
@@ -44,13 +57,15 @@ export class HeadsetBattle {
     this.head = new THREE.Object3D();
     this.seat = newSeat();
     this.centre = new Centre();
-    this.isCentred = this.isSeated = false;
+    this.isCentred = false;
+    this.seated = null;
     this.viewButtonAt = 0;
     this.movedAt = 0;
     const { rig } = this.view,
       { minX, minY, maxX, maxY } = rig.bounds;
     this.widest = Math.max(maxX - minX, maxY - minY) / TABLE.width;
     this.table = { x: (minX + maxX) / 2, y: (minY + maxY) / 2, heading: rig.yaw + Math.PI, scale: this.widest };
+    this.viewTurn = 0; // how far a captain or gunner has turned the seat, in radians
     this.hands = new HeadsetHands(this);
     this.page = new HeadsetPage(this);
   }
@@ -94,7 +109,8 @@ export class HeadsetBattle {
     this.target = new THREE.WebGLRenderTarget(layer.framebufferWidth, layer.framebufferHeight, { stencilBuffer: true });
     this.marks = new HeadsetMarks(this.view.scene, this.view.rig.bounds);
     this.hands.begin(this.view.scene);
-    this.isCentred = this.isSeated = false;
+    this.isCentred = false;
+    this.seated = null;
     this.movedAt = performance.now();
     this.view.headset = this;
     if (document.pointerLockElement) document.exitPointerLock();
@@ -149,10 +165,11 @@ export class HeadsetBattle {
     if (ready >= 0) shooter.board(ready);
   }
 
-  // The pilot of the battle while the player flies a fighter, or null.
-  pilot() {
+  // Where the player is in the battle: 'fighter', 'ship' or 'gun', or null at the table.
+  get post() {
     const { spaceShooter: shooter } = this.game;
-    return shooter?.state === 'fly' && shooter.kind === 'fighter' && shooter.me && !shooter.me.dead ? shooter : null;
+    if (shooter?.state === 'gun') return shooter.gun && !shooter.gun.ship.dead ? 'gun' : null;
+    return shooter?.state === 'fly' && shooter.me && !shooter.me.dead ? shooter.kind : null;
   }
 
   // Puts the eyes where they are this frame, and the camera of the battle in the middle of the head. It sees all that
@@ -161,19 +178,22 @@ export class HeadsetBattle {
     this.eyes = [];
     const pose = this.frame?.getViewerPose(this.room);
     if (!pose) return;
-    const pilot = this.pilot();
-    if (!this.isCentred || (pilot && !this.isSeated)) this.centre.set(pose.transform);
+    const { post } = this,
+      { spaceShooter: shooter } = this.game;
+    if (!this.isCentred || (post && this.seated !== post)) this.centre.set(pose.transform);
+    if (this.seated !== post) this.viewTurn = 0;
     this.isCentred = true;
-    this.isSeated = !!pilot;
-    this.readPad(!pilot);
-    if (!pilot) this.hands.dragTable();
-    if (pilot) this.sitDown(pilot);
-    else tableSeat(this.seat, this.table);
+    this.seated = post;
+    this.readPad(!post);
+    if (!post) this.hands.dragTable();
+    this.sitDown(post, shooter);
     placeEye(pose.transform, this.centre, this.seat, this.head);
-    if (pilot) this.marks.forPilot(pilot, this.head);
-    else this.marks.forTable(this.game.spaceShooter?.state === 'deploy' ? this.game.spaceShooter.pick : null, this.head);
-    this.hands.place(this.head, !pilot);
-    const near = pilot ? camera.near : TABLE.nearest * this.seat.scale;
+    if (post === 'fighter') this.marks.forPilot(shooter, this.head);
+    else if (post === 'ship') this.marks.forCaptain(shooter, this.head);
+    else if (post === 'gun') this.marks.hide();
+    else this.marks.forTable(shooter?.state === 'deploy' ? shooter.pick : null, this.head);
+    this.hands.place(this.head, post);
+    const near = post === 'fighter' ? camera.near : TABLE.nearest * this.seat.scale;
     this.eyes = pose.views.map((view, index) => this.placeView(view, index, near, camera.far));
     this.lend(camera, near, pose.views);
   }
@@ -189,8 +209,21 @@ export class HeadsetBattle {
     return camera;
   }
 
+  sitDown(post, shooter) {
+    if (!post) tableSeat(this.seat, this.table);
+    else if (post === 'fighter') this.sitInFighter(shooter);
+    else if (post === 'ship') {
+      const { me, qShow } = shooter;
+      _ahead.set(1, 0, 0).applyQuaternion(qShow);
+      captainSeat(this.seat, me, Math.atan2(_ahead.y, _ahead.x) + this.viewTurn, FIGHTER.sizeOf(me));
+    } else {
+      const { place, heading, size } = shooter.gunSeat();
+      gunnerSeat(this.seat, place, heading + this.viewTurn, size);
+    }
+  }
+
   // The pilot sits still on the craft: it is drawn as it is steered, without the lean into turns seen from behind.
-  sitDown(shooter) {
+  sitInFighter(shooter) {
     const { me, qShow, cockpit } = shooter;
     shooter.aimScreen = null; // what is aimed at by looking is in the middle of the view
     if (cockpit?.isInside && cockpit.group) return cockpitSeat(this.seat, cockpit.eye, qShow, cockpit.group.scale.x);

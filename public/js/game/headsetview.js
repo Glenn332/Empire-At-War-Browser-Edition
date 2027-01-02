@@ -14,6 +14,9 @@ const TO_CAMERA = new THREE.Quaternion().setFromRotationMatrix(
 // steady to sit on. CRAFT_METRES is what that size is taken to be.
 const PILOT = { ahead: -0.16, up: 0.42 };
 const CRAFT_METRES = 8;
+// A captain stands behind and over the ship, which looks as large as CAPTAIN.metres for its size, and stays level.
+const CAPTAIN = { metres: 5, back: 1.15, up: 0.62 };
+const GUNNER_METRES = 12;
 // The table in front of a seated player, in metres from the eyes, and how wide the whole battlefield is on it.
 export const TABLE = { ahead: 1.15, down: 0.55, width: 1.8, nearest: 0.05 };
 const WIDER = 1.12; // how much more than the eyes see is kept for drawing, for eyes apart and turned outward
@@ -60,6 +63,24 @@ export function cockpitSeat(seat, eye, turn, scale) {
   seat.scale = scale;
   seat.origin.copy(eye);
   seat.turn.copy(turn).multiply(TO_CAMERA);
+}
+
+// heading: the way the captain looks, along which the ship is ahead.
+export function captainSeat(seat, ship, heading, size) {
+  seat.scale = size / CAPTAIN.metres;
+  seat.turn.setFromAxisAngle(SKY, heading).multiply(TO_CAMERA);
+  seat.origin.set(
+    ship.x - Math.cos(heading) * size * CAPTAIN.back,
+    ship.y - Math.sin(heading) * size * CAPTAIN.back,
+    (ship.z || 0) + size * CAPTAIN.up
+  );
+}
+
+// place: { x, y, z } of the seat on the ship.
+export function gunnerSeat(seat, place, heading, size) {
+  seat.scale = size / GUNNER_METRES;
+  seat.turn.setFromAxisAngle(SKY, heading).multiply(TO_CAMERA);
+  seat.origin.copy(place);
 }
 
 // table: { x, y } at the middle of the table, the heading the player looks along, and the scale.

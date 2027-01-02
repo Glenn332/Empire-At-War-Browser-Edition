@@ -143,7 +143,7 @@ const onlyKind = kind => {
   const name = ownText(kind);
   return ownText('Only {kind} on this craft', { kind: name === kind ? name.toLowerCase() : name });
 };
-const STEP_NAMES = ['REVERSE', 'ALL STOP', '1/4', '1/2', '3/4', 'FULL'];
+export const STEP_NAMES = ['REVERSE', 'ALL STOP', '1/4', '1/2', '3/4', 'FULL'];
 const EDGE = 700;
 const CALM = { turn: 0.7, every: 3.2, side: 0.5 };
 // What a ship counts for in the battle reports: the strength of a fleet and its biggest ship.
@@ -709,7 +709,7 @@ export class SpaceShooter extends ShooterBattle {
     this.sa = 0;
     this.typeCount = new Map();
     this.flightStick = new FlightStick();
-    this.pad = { on: false, active: false, gp: null, held: [], was: [], lx: 0, ly: 0, rx: 0, ry: 0, rt: false, step: false, tapAt: [0, 0, 0, 0], combo: false };
+    this.pad = { on: false, active: false, gp: null, held: [], was: [], lx: 0, ly: 0, rx: 0, ry: 0, lift: 0 /* by a hand in VR */, rt: false, step: false, tapAt: [0, 0, 0, 0], combo: false };
     this.handlers = [];
     this.ov = this.makeOverlord();
     this.buildDom();
@@ -2068,6 +2068,8 @@ export class SpaceShooter extends ShooterBattle {
 
   // where the seat's camera sits and which way it looks
   gunEye(out) {
+    const { sight } = this.gun; // (in a VR headset: where a hand is and the way it points)
+    if (sight && this.r.headset) return Object.assign(out, sight);
     const G = this.gun,
       u = G.ship,
       R = u.hitRadius || 100,
@@ -2083,6 +2085,19 @@ export class SpaceShooter extends ShooterBattle {
     out.fy = fy;
     out.fz = fz;
     return out;
+  }
+
+  // The seat itself, which a player in a VR headset looks round from.
+  gunSeat() {
+    const { ship, key } = this.gun,
+      size = ship.hitRadius || 100,
+      heading = ship.heading + SEAT_TURN[key],
+      out = size * (GUN.side - GUN.back);
+    return {
+      place: { x: ship.x + Math.cos(heading) * out, y: ship.y + Math.sin(heading) * out, z: (ship.z || 0) + size * GUN.up },
+      heading,
+      size
+    };
   }
 
   gunCamera() {
@@ -4554,7 +4569,7 @@ export class SpaceShooter extends ShooterBattle {
     if (!turnIn && !view && P.active && Math.abs(P.lx) > 0.2) turnIn = P.lx;
     if (!turnIn && this.flightStick.isActive) turnIn = this.flightStick.yaw || this.flightStick.roll;
     const rollIn = shift ? ad : view && Math.abs(P.lx) > 0.2 ? P.lx : 0,
-      pitchIn = (this.keys.has('KeyS') ? 1 : 0) - (this.keys.has('KeyW') ? 1 : 0) || (view ? -P.ly : 0);
+      pitchIn = (this.keys.has('KeyS') ? 1 : 0) - (this.keys.has('KeyW') ? 1 : 0) || (view ? -P.ly : P.lift);
     const T0 = this.target && !this.target.dead ? this.target : null;
     const slow = w.turnSlowdown(u),
       moving = clamp(Math.abs(this.sv) / Math.max(1, top * 0.5), 0, 1),

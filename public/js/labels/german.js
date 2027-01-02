@@ -2076,5 +2076,23 @@ export default {
   'Trigger: call them here. Hold and draw: which way they face. B: cancel.':
     'Abzug: hierher rufen. Halten und ziehen: Blickrichtung. B: abbrechen.',
   'The board over the left VR controller: point at a picture and pull the trigger to build, to cancel, to use an ability or to take a reinforcement, then pull it over the table to call that in. Hold the left trigger to build five. Hold Y to hide the board.':
-    'Die Tafel über dem linken VR-Controller: Zeigt auf ein Bild und drückt den Abzug, um zu bauen, abzubrechen, eine Fähigkeit einzusetzen oder eine Verstärkung zu nehmen, und drückt ihn dann über dem Tisch, um sie zu rufen. Linken Abzug halten: fünf bauen. Y halten: die Tafel ausblenden.'
+    'Die Tafel über dem linken VR-Controller: Zeigt auf ein Bild und drückt den Abzug, um zu bauen, abzubrechen, eine Fähigkeit einzusetzen oder eine Verstärkung zu nehmen, und drückt ihn dann über dem Tisch, um sie zu rufen. Linken Abzug halten: fünf bauen. Y halten: die Tafel ausblenden.',
+  'Hull {percent}%': 'Hülle {percent}%',
+  'Shields {percent}%': 'Schilde {percent}%',
+  'Pull the trigger again to take it': 'Abzug erneut drücken, um es zu übernehmen',
+  'Pull the trigger to choose it': 'Abzug drücken, um es auszuwählen',
+  'Choose what to fly': 'Wählt, was Ihr fliegt',
+  'Point at an enemy and pull the trigger to put the guns on it':
+    'Zeigt auf einen Gegner und drückt den Abzug, um die Geschütze darauf zu richten',
+  'Fleet': 'Flotte',
+  'Guns': 'Geschütze',
+  'Leave the seat': 'Platz verlassen',
+  'Attack my target': 'Mein Ziel angreifen',
+  'Follow me': 'Mir folgen',
+  'Free to act': 'Frei handeln',
+  'Turn guns to target': 'Geschütze zum Ziel drehen',
+  'As the captain of a ship, point at an enemy or a part of it and pull the right trigger to put the guns on it. Left trigger: volley. Left stick: turn and speed, or hold the right grip and turn that hand. Right stick: turn the view. The board has the abilities, the fleet, the guns and the speed.':
+    'Als Kapitän eines Schiffs zeigt Ihr auf einen Gegner oder einen Teil davon und drückt den rechten Abzug, um die Geschütze darauf zu richten. Linker Abzug: Salve. Linker Stick: drehen und Tempo, oder haltet die rechte Grifftaste und dreht diese Hand. Rechter Stick: Ansicht drehen. Auf der Tafel sind Fähigkeiten, Flotte, Geschütze und Tempo.',
+  'In a gunner seat the guns fire where the right hand points. Hold Y to go back to the table.':
+    'Im Geschützstand feuern die Geschütze dorthin, wohin die rechte Hand zeigt. Haltet Y, um zum Tisch zurückzukehren.'
 };
