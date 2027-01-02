@@ -1,7 +1,8 @@
 import { matchesSnapshot } from './matchdata.js';
 import { battleCheatRecord, spaceOwners } from './cheats.js';
 import { db } from '../gamedata.js';
-import { buildListFor, spaceHealthMultiplier } from './sim.js';
+import { buildListFor, spaceHealthMultiplier, spacePop } from './sim.js';
+import { flightsOf, joinFlights, standsForSquadron } from './singleunits.js';
 import { useAbility, refreshMods } from './abilities.js';
 import { BUILD } from '../build.js';
 import { expansion } from '../edition.js';
@@ -112,12 +113,14 @@ function nameUnits(campaign) {
 
 function spaceCampaign(game, ref) {
   const book = game.campaignBook,
-    gone = e => ({ dead: true, retreated: !!e.retreated });
+    gone = e => ({ dead: true, retreated: !!e.retreated || !!e.split?.some(flight => flight.retreated) }),
+    // a squadron whose fighters take orders alone is kept by the first of them that still flies
+    kept = e => (e.single ? ref(flightsOf(e)[0]) : !e.dead && ref(e)) || gone(e);
   return {
     setup: campaignSetup(game),
     destroyedBy: game.tacticalCampaign?.destroyedBy || null,
     book: {
-      entity: [...book.entity].map(([gid, e]) => [gid, (!e.dead && ref(e)) || gone(e)]),
+      entity: [...book.entity].map(([gid, e]) => [gid, kept(e)]),
       waiting: book.waiting.map(u => ({
         gid: u.gid,
         type: u.type.name,
@@ -130,7 +133,7 @@ function spaceCampaign(game, ref) {
       absent: book.absent.slice(),
       station: book.station ? (!book.station.dead && ref(book.station)) || gone(book.station) : null,
       orbital: [...(book.orbital || [])].map(([gid, e]) => [gid, e && ((!e.dead && ref(e)) || gone(e))]),
-      called: [...(book.called || new Map())].map(([team, list]) => [team, list.map(e => (!e.dead && ref(e)) || gone(e))])
+      called: [...(book.called || new Map())].map(([team, list]) => [team, list.map(kept)])
     }
   };
 }
@@ -268,9 +271,14 @@ function spaceSnapshot(game, name) {
       const c = ref(s.carrier);
       if (c) o.carrier = c;
     }
+    if (s.single) {
+      const flights = flightsOf(s);
+      o.single = s.fighters[0].member;
+      if (flights[0] === s) o.flights = flights.slice(1).map(ref);
+    }
     const ab = s.fighters[0] ? abilities(s.fighters[0]) : [];
     if (ab.length) o.ab = ab;
-    const carry = w.carriedBy ? w.carriedBy(s) : [];
+    const carry = w.carriedBy && standsForSquadron(s) ? w.carriedBy(s.partOf || s) : [];
     if (carry.length) o.carry = carry;
     return o;
   };
@@ -333,6 +341,7 @@ function spaceSnapshot(game, name) {
       teamFactions: setup.teamFactions.slice(),
       players,
       ...(setup.modes ? { modes: setup.modes } : {}),
+      ...(setup.singleUnits ? { singleUnits: true } : {}),
       ...(game.editor ? game.editor.setupForSave(players) : {})
     },
     mode: 'space',
@@ -616,7 +625,7 @@ export function restore(game, save) {
       return;
     }
     const first = o.squad ? o.f[0] : o;
-    const e = w.spawn(type, p, o.x, o.y, o.h, { unitEra: o.unitEra });
+    const e = w.spawn(type, p, o.x, o.y, o.h, { unitEra: o.unitEra, ...(o.single === undefined ? {} : { firstMember: o.single, flightSize: 1 }) });
     if (!e) {
       made.push(null);
       return;
@@ -687,6 +696,14 @@ export function restore(game, save) {
   w.units = w.units.filter(u => !u.dead);
   w.unitGridN = Infinity;
 
+  snap.entities.forEach((o, i) => {
+    if (o.single === undefined || !made[i]) return;
+    made[i].single = true;
+    made[i].pop = spacePop(made[i].type);
+    if (o.flights) made[i].replenish = made[i].findReplenish();
+    for (const flight of o.flights || []) if (refs.get(flight)) joinFlights(made[i], refs.get(flight));
+  });
+
   for (const [reference, marker] of mapMarkers(w)) refs.set(reference, marker);
   const get = r => (r ? refs.get(r) || null : null);
   const order = o => {
@@ -740,7 +757,7 @@ export function restore(game, save) {
       if (c && !c.isSquad) {
         e.carrier = c;
         const g = c.garrison.find(x => x.type === e.type) || c.garrison[0];
-        if (g) g.live.push(e);
+        if (g && standsForSquadron(e)) g.live.push(e);
       }
     } else {
       queues(e, o.q);

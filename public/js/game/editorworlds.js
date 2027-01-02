@@ -51,7 +51,8 @@ export function spaceEditorWorld(game) {
   const rebuild = (entity, owner, keep) => {
     const lead = entity.isSquad ? entity.fighters.find(fighter => !fighter.dead && fighter.health > 0) : entity;
     if (!owner || !lead || entity.dead) return null;
-    const made = world.spawn(entity.type, owner, lead.x, lead.y, lead.heading || 0, { unitEra: entity.unitEra });
+    const alone = entity.single ? { firstMember: lead.member, flightSize: 1 } : {};
+    const made = world.spawn(entity.type, owner, lead.x, lead.y, lead.heading || 0, { unitEra: entity.unitEra, ...alone });
     if (!made) return null;
     if (made.isSquad && keep) {
       const kept = entity.fighters.filter(fighter => !fighter.dead && fighter.health > 0);

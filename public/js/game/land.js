@@ -1146,7 +1146,7 @@ const landReveals = t => {
 const landingModel = (craft, variant) =>
   craft.str('Land_Model_Name') || (variant && variant !== craft ? variant.str('Land_Model_Name') : '');
 
-function companyMembers(type) {
+export function companyMembers(type) {
   return type.has('Company_Units')
     ? type
         .list('Company_Units')
@@ -1210,6 +1210,8 @@ export class LandWorld {
     this.shooter = null;
     // a mod's battle rule: a vehicle turns until its longest-ranged gun reaches (battlerules.js)
     this.hullFollowsMainGun = false;
+    // every soldier of a player takes orders alone (singleunits.js)
+    this.singleUnits = false;
     this.terrain = map.terrain;
     this.scene = scene;
     this.n = this.terrain.size;
@@ -4749,6 +4751,11 @@ export class LandWorld {
     unit.holder.position.set(unit.x, unit.y, unit.z);
   }
 
+  // Whether the soldiers of a side take orders one by one.
+  isSingleSide(side) {
+    return this.singleUnits && !!this.isHumanSide?.(side);
+  }
+
   async spawn(typeName, x, y, heading = 0, side = 0, saved = null, from = null, vehicleMembers = null, unitEra = null) {
     const type = db.type(typeName);
     // Older saves can contain spent projectiles in squad slots. Keep the slot empty without replaying the effect.
@@ -4768,7 +4775,7 @@ export class LandWorld {
     const lone = !saved && kinds.some(k => k !== kinds[0]) ? kinds.map(stand) : kinds.map(() => false);
     const pack = kinds.filter((k, n) => !lone[n]).length,
       alone = kinds.length - pack;
-    const solo = !!this.shooter && !saved && kinds.length > 1;
+    const solo = !saved && kinds.length > 1 && (!!this.shooter || this.isSingleSide(side));
     const max = saved ? 0 : solo ? 1 : type.num('Max_Squad_Size', 0),
       per = max > 0 ? max : Math.max(1, pack),
       sizes = saved || solo ? null : squadSizes(type, pack),

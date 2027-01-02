@@ -17,6 +17,7 @@ import { TURN } from './netgame.js';
 import { answerWorkerFile } from '../vfs.js';
 import { activeLanguage } from '../language.js';
 import { edition } from '../edition.js';
+import { joinFlights } from './singleunits.js';
 import { ownText } from '../ownlabels.js';
 
 const battleWorker = () => new Worker(new URL('./spacebattleworker.js', import.meta.url), { type: 'module' });
@@ -59,6 +60,8 @@ export class SpaceMirror {
     this.byW = new Map();
     this.toW = new WeakMap();
     this.shots = new Map();
+    // the first flight seen of each squadron that parted before this page joined
+    this.firstFlights = new Map();
     this.queue = [];
     // where the movement of the last record shown began, and how far apart records have been coming
     this.from = 0;
@@ -649,6 +652,24 @@ export class SpaceMirror {
     }
   }
 
+  // A fighter that left its squadron to take orders alone. A page that joined late may never have seen the squadron: it
+  // makes the fighter, and the first such flight stands for the squadron.
+  partFighter(row, type, owner) {
+    const world = this.world,
+      first = this.byW.get(row.partOf) || this.firstFlights.get(row.partOf),
+      fighter = this.byW.get(row.fighters[0]);
+    let flight;
+    if (fighter?.squad) flight = world.partFighter(fighter.squad, fighter);
+    else {
+      flight = world.spawn(type, owner, row.x, row.y, row.heading, { firstMember: row.member, flightSize: 1 });
+      if (!flight) return;
+      this.match(row.fighters[0], flight.fighters[0]);
+      joinFlights(first, flight);
+    }
+    if (!first) this.firstFlights.set(row.partOf, flight);
+    this.match(row.wid, flight);
+  }
+
   apply(m) {
     const w = this.world,
       st = this.stats;
@@ -662,6 +683,10 @@ export class SpaceMirror {
       const ty = spawnedType(w, s),
         owner = this.playerById(s.player, null);
       if (!ty || !owner || this.byW.has(s.wid)) continue;
+      if (s.partOf) {
+        this.partFighter(s, ty, owner);
+        continue;
+      }
       const en = w.spawn(ty, owner, s.x, s.y, s.heading, s.flight);
       if (!en) continue;
       this.match(s.wid, en);

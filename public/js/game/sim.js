@@ -85,6 +85,7 @@ import { CombatMods, MOD, SPACE, bonusSourceDefs, bonusTypeFits, bonusOwnerFits 
 import { powerOn } from './battlepowers.js';
 import { missileReach } from './battleweather.js';
 import { canAimAt } from './closedtargets.js';
+import { flightsOf, squadronLost, standsForSquadron } from './singleunits.js';
 export const spacePop = t =>
   t.has('Space_Override_Population_Value') ? t.num('Space_Override_Population_Value', 0) : t.num('Population_Value', 0);
 
@@ -120,7 +121,9 @@ const _seek = { p: null, best: null, bi: 0, bd: 0 },
   _nearCap = [],
   byGridAt = (a, b) => a.gridAt - b.gridAt;
 const LAUNCHES_PER_STEP = 2;
-const ESCORT_SPACING = 140;
+const ESCORT_SPACING = 140,
+  SINGLES_PER_ROW = 12,
+  SINGLES_SPACING = 45;
 const ESCORT_KEEP = 400;
 const ESCORT_EASE = 200;
 const NO_CATS = new Set();
@@ -2409,6 +2412,9 @@ export class Squad {
     this.held = undefined;
     this.aiWas = undefined;
     this.split = undefined;
+    // one fighter that takes orders alone, and the squadron it left (singleunits.js)
+    this.single = false;
+    this.partOf = null;
     this.wingLead = undefined;
     this.flight = undefined;
     this.scriptNoAI = undefined;
@@ -2470,42 +2476,42 @@ export class Squad {
     const end = Math.min(members.length, firstMember + memberLimit);
     this.reserveMembers = members.length - end;
     for (let index = firstMember; index < end; index++) this.launch(members[index], index, x, y, heading);
-    for (const f of this.fighters) {
-      const ab = f.type
-        .sub('Unit_Abilities_Data')
-        .flatMap(a => a.all('Unit_Ability'))
-        .find(a => a.val('Type').trim().toUpperCase() === 'REPLENISH_WINGMEN');
-      if (ab) {
-        this.replenish = {
-          leader: f,
-          every: ab.num('Recharge_Seconds', 60) || 60,
-          timer: ab.num('Recharge_Seconds', 60) || 60,
-          sfx: ab.val('SFXEvent_GUI_Unit_Ability_Activated').trim()
-        };
-        break;
-      }
-    }
+    this.replenish = this.findReplenish();
     this.size = end - firstMember || 1;
     if (memberLimit !== Infinity) {
       this.pop *= this.size / Math.max(1, members.length);
       this.replenish = undefined;
     }
     const f0 = this.fighters[0];
-    if (f0) {
-      const defs = f0.abilities.map(s => s.def);
-      const says = d => d.mods.size + d.node.children.length + (d.spec ? 1 : 0);
-      const team = db.type(type.str('Create_Team_Type'));
-      for (const d of [...parseAbilities(type), ...(team ? parseAbilities(team) : [])]) {
-        const i = defs.findIndex(x => x.kind === d.kind);
-        if (i < 0) defs.push(d);
-        else if (says(d) > says(defs[i])) defs[i] = d;
-      }
-      for (const f of this.fighters) attachAbilities(f, defs, f.passives.map(s => s.def));
-    }
+    if (f0) this.shareAbilities(f0.abilities.map(s => s.def));
     this.speed = f0 ? Math.min(...this.fighters.map(f => f.maxSpeed)) : 100;
     this.sizeClass = f0 ? f0.sizeClass : 'FIGHTER';
     this.selectable = true;
     this.isSquad = true;
+  }
+  // The leader who calls in new wingmen for the lost ones, and how often.
+  findReplenish() {
+    for (const f of this.fighters) {
+      const ab = f.type
+        .sub('Unit_Abilities_Data')
+        .flatMap(a => a.all('Unit_Ability'))
+        .find(a => a.val('Type').trim().toUpperCase() === 'REPLENISH_WINGMEN');
+      if (!ab) continue;
+      const every = ab.num('Recharge_Seconds', 60) || 60;
+      return { leader: f, every, timer: every, sfx: ab.val('SFXEvent_GUI_Unit_Ability_Activated').trim() };
+    }
+    return undefined;
+  }
+  // Every fighter gets the abilities of its leader and those of the squadron and its team.
+  shareAbilities(defs) {
+    const says = d => d.mods.size + d.node.children.length + (d.spec ? 1 : 0);
+    const team = db.type(this.type.str('Create_Team_Type'));
+    for (const d of [...parseAbilities(this.type), ...(team ? parseAbilities(team) : [])]) {
+      const i = defs.findIndex(x => x.kind === d.kind);
+      if (i < 0) defs.push(d);
+      else if (says(d) > says(defs[i])) defs[i] = d;
+    }
+    for (const f of this.fighters) attachAbilities(f, defs, f.passives.map(s => s.def));
   }
   get alive() {
     return !this.dead;
@@ -2551,13 +2557,16 @@ export class Squad {
 }
 
 export class World {
-  constructor({ scene, fx, audio, map, battleEra: era, carrierFighters = true, battleRules = null }) {
+  constructor({ scene, fx, audio, map, battleEra: era, carrierFighters = true, battleRules = null, singleUnits = false }) {
     this.scene = scene;
     this.fx = fx;
     this.audio = audio;
     this.map = map;
     this.battleEra = battleEra(era);
     this.carrierFighters = carrierFighters !== false;
+    // every fighter of a player takes orders alone (singleunits.js), and who hears of each one that leaves its squadron
+    this.singleUnits = !!singleUnits;
+    this.onParted = null;
     // how large ships and craft are in a mode with sizes of its own (truesizes.js)
     this.trueSizes = null;
     // how guns and jumps sound in a mode with rules of its own for it (battlesounds.js)
@@ -2656,21 +2665,10 @@ export class World {
     if (s.dead || s.fighters.length < 2) return out;
     const pop = s.pop / s.fighters.length;
     while (s.fighters.length > 1) {
-      const f = s.fighters.pop(),
-        q = new Squad(this, s.type, s.player, f.x, f.y, f.heading, true);
-      q.isBomber = s.isBomber;
-      q.fighters.push(f);
-      f.squad = q;
+      const f = s.fighters[s.fighters.length - 1],
+        q = this.detachFighter(s, f);
       if (!this.conquestFleet) f.member = 0;
-      f.slot = { x: 0, y: 0, z: f.slot ? f.slot.z : 0 };
-      q.stacked = s.stacked;
-      q.size = 1;
       q.pop = pop;
-      q.speed = f.maxSpeed;
-      q.sizeClass = f.sizeClass;
-      q.carrier = s.carrier;
-      q.noAI = s.noAI;
-      this.squads.push(q);
       out.push(q);
     }
     const f0 = s.fighters[0];
@@ -2686,6 +2684,60 @@ export class World {
     for (const q of out) if (s.order && s.order.kind !== 'idle') q.setOrder({ ...s.order });
     this.recountPop();
     return out;
+  }
+
+  // Takes a fighter out of its squadron into a new one it flies in alone.
+  detachFighter(s, f) {
+    const q = new Squad(this, s.type, s.player, f.x, f.y, f.heading, true);
+    s.fighters.splice(s.fighters.indexOf(f), 1);
+    q.isBomber = s.isBomber;
+    q.fighters.push(f);
+    f.squad = q;
+    f.slot = { x: 0, y: 0, z: f.slot ? f.slot.z : 0 };
+    q.stacked = s.stacked;
+    q.size = 1;
+    q.speed = f.maxSpeed;
+    q.sizeClass = f.sizeClass;
+    q.carrier = s.carrier;
+    q.noAI = s.noAI;
+    this.squads.push(q);
+    return q;
+  }
+
+  // The fighters of the players' squadrons leave them to take orders alone. Squadrons come in whole, so what made one
+  // can still give it its carrier and orders; they part at the start of the next step.
+  partSquadrons() {
+    for (const s of this.squads.slice()) {
+      if (s.dead || s.fighters.length < 2 || !s.player.human || s.pilot || s.direct || s.scriptSelectable === false) continue;
+      for (const f of s.fighters.slice(1)) this.partFighter(s, f);
+    }
+  }
+
+  // `s` is the squadron as it came: it keeps its first fighter and goes on standing for the others (flightsOf).
+  partFighter(s, f) {
+    const first = s.partOf || s,
+      q = this.detachFighter(s, f);
+    if (f.type !== s.fighters[0]?.type) q.shareAbilities(parseAbilities(f.type));
+    s.size = 1;
+    first.single = q.single = true;
+    q.partOf = first;
+    (first.split ||= []).push(q);
+    q.members = s.members;
+    q.pop = s.pop;
+    q.hyper = s.hyper;
+    q.selectable = s.selectable;
+    // the squadron's own script stays with its first flight
+    q.scripted = true;
+    if (s.order.kind !== 'idle') {
+      q.setOrder({ ...s.order });
+      s.order.wing?.squads.push(q);
+      s.order.force?.squads.push(q);
+    }
+    if (s.queue) q.queue = s.queue.slice();
+    q.alone = s.alone;
+    q.target = s.target;
+    this.onParted?.(q);
+    return q;
   }
 
   spawn(type, player, x, y, heading = 0, opts = {}) {
@@ -2807,7 +2859,7 @@ export class World {
     const list = this.bonusHolders;
     for (let i = 0; i < list.length; i++) {
       const h = list[i];
-      if (h.hosts ? h.hosts.size > 0 : !h.host || !h.host.dead) this.giveBonus(h, u);
+      if (h.hosts ? h.hosts.size > 0 : !h.host || !squadronLost(h.host)) this.giveBonus(h, u);
     }
   }
 
@@ -2849,7 +2901,7 @@ export class World {
       }
       if (h.hosts) h.hit.clear();
       else if (h.hit) h.hit = [];
-      if (h.hosts ? h.hosts.size > 0 : !h.host || !h.host.dead) for (const u of this.units) if (!u.dead) this.giveBonus(h, u);
+      if (h.hosts ? h.hosts.size > 0 : !h.host || !squadronLost(h.host)) for (const u of this.units) if (!u.dead) this.giveBonus(h, u);
     }
   }
 
@@ -2861,7 +2913,7 @@ export class World {
       if (h.hosts) {
         let lost = false;
         for (const o of h.hosts)
-          if (o.dead) {
+          if (squadronLost(o)) {
             h.hosts.delete(o);
             lost = true;
           }
@@ -2890,7 +2942,7 @@ export class World {
         list[k++] = h;
         continue;
       }
-      if (h.host && h.host.dead) {
+      if (h.host && squadronLost(h.host)) {
         for (const u of h.hit) {
           if (u.dead || !u.cmods) continue;
           let gone = false;
@@ -3058,7 +3110,7 @@ export class World {
     for (const p of this.players) if (!(p.popCap > 0)) p.popCap = p.popExtra;
     for (const p of this.players) if (p.popCapFixed > 0) p.popCap = p.popCapFixed;
     if (!this.campaign) for (const p of this.players) for (const t of p.reinforcements) p.pop += spacePop(t);
-    for (const s of this.squads) if (!s.dead && !s.carrier) s.player.pop += s.pop;
+    for (const s of this.squads) if (!s.dead && !s.carrier && standsForSquadron(s)) s.player.pop += s.pop;
     if (this.cheatFlags) liftSpacePopulationCaps(this);
   }
 
@@ -3089,6 +3141,7 @@ export class World {
       if (
         !s.dead &&
         s.player === player &&
+        standsForSquadron(s) &&
         ((s.type.upperName ||= s.type.name.toUpperCase()) === n || (s.teamOf && (s.teamOf.upperName ||= s.teamOf.name.toUpperCase()) === n))
       )
         c++;
@@ -4106,6 +4159,7 @@ export class World {
     this.stepAt = 0;
     this.time += dt;
     this.launches = 0;
+    if (this.singleUnits) this.partSquadrons();
     if (this.cheatFlags) topUpSpaceCredits(this);
     if (this.respawns.length) this.respawnDue();
     if (this.repairs && this.repairs.size) this.tickRepairs(dt);
@@ -8008,10 +8062,11 @@ export class World {
       return;
     }
     const rp = s.replenish;
-    if (rp && !rp.leader.dead && s.fighters.length < s.members.length) {
+    const flying = rp && (s.single ? flightsOf(s).flatMap(flight => flight.fighters) : s.fighters);
+    if (rp && !rp.leader.dead && flying.length < s.members.length) {
       if ((rp.timer -= dt) <= 0) {
         rp.timer = rp.every;
-        const have = new Set(s.fighters.map(f => f.member));
+        const have = new Set(flying.map(f => f.member));
         s.members.forEach((name, i) => {
           if (!have.has(i)) {
             const u = s.launch(name, i, rp.leader.x, rp.leader.y, rp.leader.heading);
@@ -8320,8 +8375,13 @@ export class World {
         if (q === s) index = count;
         count++;
       }
-    const side = (index - (count - 1) / 2) * ESCORT_SPACING,
-      back = -(sh.radius || 0) * 0.5,
+    // (fighters that take orders alone line up closer together, in several rows)
+    const perRow = s.single ? SINGLES_PER_ROW : count,
+      row = Math.floor(index / perRow),
+      inRow = Math.min(perRow, count - row * perRow),
+      spacing = s.single ? SINGLES_SPACING : ESCORT_SPACING,
+      side = ((index % perRow) - (inRow - 1) / 2) * spacing,
+      back = -(sh.radius || 0) * 0.5 - row * spacing,
       cos = Math.cos(sh.heading),
       sin = Math.sin(sh.heading);
     place.x = cos * back - sin * side;

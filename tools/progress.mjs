@@ -956,6 +956,11 @@ const GROUPS = [
         'when Fine_Tune_Occupied_Passability is on, only collision meshes block movement. The TED passability grid also applies on untextured layers. Together these keep raised walkways open, including the route to the Droid Works on Hypori. Props with Lua_Script run even without hints and Take_Damage removes destroyed props, so a droid crate opens once.'
       ],
       [
+        'Order each fighter and soldier on its own (tweak)',
+        D,
+        'our own addition, off by default (Tweaks, Unit orders): every fighter of a squadron and every soldier of a squad is a unit of its own that is selected and ordered alone, in space and land battles, on any mod. Computer forces keep whole squadrons and squads. Population, build limits, room in transports and bunkers and the losses after a battle count as for whole squadrons. In multiplayer the setting of the host counts for everyone; Battlefront is left as it is. Battles that start after the change use it, and a saved battle keeps the setting it was started with'
+      ],
+      [
         'Extra effects tweak for space and land battles',
         D,
         'our own extension, off by default (Tweaks: Extra effects in space and land battles): laser bolts, beams and blasts light the ships, units and ground around them in their colour (they only fill up what a surface lacks to full brightness, so a pale hull in the sun keeps its panel lines) (in space the sixteen bolts closest to the hulls on screen, at most a fair share per ship, wider and softer when zoomed out; on land the eight nearest the camera), in the WebGL and WebGPU model shaders, space explosions light the hulls next to them for a moment, land battles get the soft bloom of the shooter mode, and both get its light colour grade (a touch of sun colour, saturation, contrast and vignette). The shooter mode now lights units with its bolts as well as the ground. Measured: space frames cost the same with it on, land about 0.2 ms more for the bloom passes; off, nothing is spent'

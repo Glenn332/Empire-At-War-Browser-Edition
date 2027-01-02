@@ -199,6 +199,7 @@ async function setUp(m, events) {
     battleEra: m.setup?.battleEra,
     carrierFighters: m.setup?.carrierFighters,
     battleRules: m.setup?.battleRules,
+    singleUnits: m.setup?.singleUnits,
     scene: new THREE.Scene(),
     fx: events ? keeper('fx', events, () => w?.audience ?? null) : nothing,
     audio: events ? keeper('audio', events, () => w?.audience ?? null) : nothing,

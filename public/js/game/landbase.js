@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { revealApplies } from './fogreveal.js';
 import { categoryMask, db } from '../gamedata.js';
 import { loadModel } from '../model.js';
-import { isUpgrade, landUnit, landHealth, landModelName } from './land.js';
+import { companyMembers, isUpgrade, landUnit, landHealth, landModelName, squadSizes } from './land.js';
 import { FORCE, blast } from './landabilities.js';
 import { simRandom } from './simrandom.js';
 import { angleBetween, turnedTowards } from './turning.js';
@@ -1286,18 +1286,33 @@ function suits(host, unit, squad) {
   return joins && garrisonCategoriesMeet(host.type, boarder);
 }
 
+// How many soldiers the squads of a company usually have.
+function usualSquadSize(type) {
+  const members = companyMembers(type).length,
+    most = type.num('Max_Squad_Size', 0) || members,
+    squads = squadSizes(type, members)?.length || Math.ceil(members / most);
+  return Math.max(1, members / Math.max(1, squads));
+}
+
+// A soldier that takes orders alone (singleunits.js) fills its share of the room its squad would take.
+const shareOfSquad = ({ world, side, type, members }) => (members.length === 1 && world.isSingleSide?.(side) ? 1 / usualSquadSize(type) : 1);
+
+// Room is compared with this much slack, as shares such as a fifth do not add up exactly.
+export const ROUNDING = 1e-6;
+
 const garrisonValue = type => Math.max(1, type.num('Garrison_Value', 1));
 function squadSize(host, squad) {
   const team = garrisonTeam(squad);
-  if (team) return garrisonValue(team);
+  if (team) return garrisonValue(team) * shareOfSquad(squad);
   return Math.max(1, ...squad.members.filter(unit => suits(host, unit, squad)).map(unit => garrisonValue(unit.type)));
 }
 export const usedOf = host => host.holds.reduce((n, q) => n + (q.members.some(u => u.inside === host) ? squadSize(host, q) : 0), 0);
+const hasRoom = (host, squad) => squadSize(host, squad) <= host.slots - usedOf(host) + ROUNDING;
 
 export function canGarrison(world, squad, host) {
   if (!host || host.dead || !host.slots || !world.ally(host.side, squad.side)) return false;
   const fit = squad.members.filter(u => suits(host, u, squad));
-  return fit.length > 0 && squadSize(host, squad) <= host.slots - usedOf(host);
+  return fit.length > 0 && hasRoom(host, squad);
 }
 
 export function garrison(world, squad, host) {
@@ -1306,7 +1321,7 @@ export function garrison(world, squad, host) {
   if (!world.ally(host.side, squad.side)) return 'Not yours';
   const fit = squad.members.filter(u => suits(host, u, squad));
   if (!fit.length) return 'They do not fit inside';
-  if (squadSize(host, squad) > host.slots - usedOf(host)) return 'It is full';
+  if (!hasRoom(host, squad)) return 'It is full';
   let first = null;
   for (const u of squad.members) {
     const e = entrySpot(world, host, u);
@@ -1483,7 +1498,7 @@ function tickGarrisons(world) {
 export function putInside(world, q, host) {
   if (!host || host.dead || !host.slots) return false;
   const mult = db.constants.num('Garrisoned_Max_Attack_Distance_Multiplier', 1.5);
-  if (!q.members.some(u => u.inside === host) && squadSize(host, q) > host.slots - usedOf(host)) return false;
+  if (!q.members.some(u => u.inside === host) && !hasRoom(host, q)) return false;
   let any = false;
   let ports = host.ports - host.holds.reduce((a, s) => a + s.members.filter(u => u.gunner && u.inside === host).length, 0);
   for (const u of q.members) {

@@ -1,6 +1,6 @@
 import { UNIT, SHOT, POINT, ABILITY, SpaceRecorder } from './spacerecord.js';
 import { SpaceMirror } from './spacemirror.js';
-import { plain, stepRecord } from './spacebattlehooks.js';
+import { plain, spawnRow, stepRecord } from './spacebattlehooks.js';
 import { TacticalStream } from './tacticalstream.js';
 
 // Worker records can contain method calls. Only allow presentation calls over the wire.
@@ -121,12 +121,10 @@ export function orbitalView(game) {
   const spawn = world.spawn.bind(world);
   world.spawn = (...args) => {
     const entity = spawn(...args);
-    if (entity) spawns.push({
-      wid: entity.id, type: entity.type.name, player: entity.player.id, x: entity.x, y: entity.y,
-      heading: entity.heading || 0, fighters: entity.isSquad ? entity.fighters.map(fighter => fighter.id) : null
-    });
+    if (entity) spawns.push(spawnRow(entity));
     return entity;
   };
+  world.onParted = flight => spawns.push(spawnRow(flight));
   const onEvent = world.onEvent;
   world.onEvent = (kind, data) => {
     if (kind !== 'gameover') events.push(['world', 'onEvent', [kind, plain(data)]]);

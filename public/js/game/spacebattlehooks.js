@@ -84,6 +84,18 @@ export function send(post, message, transfer, said) {
   return post(message, transfer);
 }
 
+// What the page is told about a new unit. A fighter that left its squadron to take orders alone names the squadron.
+export const spawnRow = entity => ({
+  wid: entity.id,
+  type: entity.type.name,
+  player: entity.player.id,
+  x: entity.x,
+  y: entity.y,
+  heading: entity.heading || 0,
+  fighters: entity.isSquad ? entity.fighters.map(fighter => fighter.id) : null,
+  ...(entity.partOf ? { partOf: entity.partOf.id, member: entity.fighters[0].member } : {})
+});
+
 // rowOf: what the page is told about a new unit, if not the usual
 export function hookBattle(w, events, spawns, rowOf = () => null) {
   w.onEvent = (kind, data) => {
@@ -92,20 +104,10 @@ export function hookBattle(w, events, spawns, rowOf = () => null) {
   const spawn = w.spawn.bind(w);
   w.spawn = (...a) => {
     const en = spawn(...a);
-    if (en)
-      spawns.push(
-        rowOf(en) || {
-          wid: en.id,
-          type: en.type.name,
-          player: en.player.id,
-          x: en.x,
-          y: en.y,
-          heading: en.heading || 0,
-          fighters: en.isSquad ? en.fighters.map(f => f.id) : null
-        }
-      );
+    if (en) spawns.push(rowOf(en) || spawnRow(en));
     return en;
   };
+  w.onParted = flight => spawns.push(spawnRow(flight));
   const play = Unit.prototype.playAnim;
   Unit.prototype.playAnim = function (kind, opts) {
     if (this.world === w) events.push(['unit', 'playAnim', [{ $u: this.id }, kind, plain(opts)]]);

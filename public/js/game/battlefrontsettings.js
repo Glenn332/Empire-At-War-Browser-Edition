@@ -61,14 +61,16 @@ export function pilotSettings() {
 
 const within = (value, least, most, fallback) => (Number.isFinite(value) ? Math.min(most, Math.max(least, value)) : fallback);
 
-// What the host of a multiplayer game decides for the pages of the players who join. It goes with the setup.
+// What the host of a multiplayer game decides for the pages of the players who join. It goes with the setup, and with
+// that of a battle without Battlefront for singleUnits (singleunits.js).
 export function hostBattlefront() {
   const { speed, skill, overlord } = pilotSettings();
   return {
     fighterSpeed: within(speed, 0.5, 2, 1),
     pilotSkill: within(skill, 0, 1, 0.5),
     spaceOverlord: !!overlord,
-    landOverlord: !!globalThis[landOverlordRow.flag]
+    landOverlord: !!globalThis[landOverlordRow.flag],
+    singleUnits: globalThis.singleUnits === true
   };
 }
 

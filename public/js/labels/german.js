@@ -840,6 +840,9 @@ export default {
   'Land on a pad': 'Auf einem Landeplatz landen',
   'Land skirmish': 'Bodengefecht',
   'Land units move to get a clear shot': 'Bodeneinheiten suchen sich freies Schussfeld',
+  'Order each fighter and soldier on its own': 'Jäger und Soldaten einzeln befehligen',
+  'Each fighter of your squadrons and each soldier of your squads is selected and ordered alone, in space and land battles. Counts for battles that start after the change. In multiplayer the setting of the host counts for everyone. Not in Battlefront.':
+    'Jeder Jäger eurer Staffeln und jeder Soldat eurer Trupps wird in Weltraum- und Bodenschlachten einzeln ausgewählt und befehligt. Gilt für Schlachten, die nach der Änderung beginnen. Im Mehrspielermodus gilt die Einstellung des Gastgebers für alle. Nicht in Battlefront.',
   'Landed - pick any craft to fly again': 'Gelandet - wählt ein Schiff, um weiterzufliegen',
   Landing: 'Landung',
   'Landing unavailable': 'Landung nicht möglich',

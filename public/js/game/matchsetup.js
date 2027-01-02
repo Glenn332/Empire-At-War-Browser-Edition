@@ -103,13 +103,13 @@ export function battleSides(slots, hotjoin) {
   return { fighters, watchers, used };
 }
 
-function frontRules(st, land, craftScale, battlefront) {
+function frontRules(st, land, craftScale) {
   if (st.type === 'planetaryRTS')
     return { orbital: true, orbitalRTS: true, frontRules: st.rules, spaceMap: st.spaceMap, spaceWorker: false };
   if (planetaryType(st.type) && st.spaceMap)
-    return { shooter: true, orbital: true, spaceMap: st.spaceMap, controlRules: st.rules, craftScale, battlefront };
+    return { shooter: true, orbital: true, spaceMap: st.spaceMap, controlRules: st.rules, craftScale };
   if (!st.shooter) return {};
-  return { controlRules: st.rules, battlefront, ...(land ? { shooter: true } : { spaceShooter: true, craftScale }) };
+  return { controlRules: st.rules, ...(land ? { shooter: true } : { spaceShooter: true, craftScale }) };
 }
 
 export function battleMatch({ st, land, sides: { fighters, watchers, used }, hotjoin, craftScale, battlefront, spaceWorker }) {
@@ -124,7 +124,8 @@ export function battleMatch({ st, land, sides: { fighters, watchers, used }, hot
     teamFactions: used.map(team => st.teamFactions[team]),
     seed: newSeed(),
     spaceWorker,
-    ...frontRules(st, land, craftScale, battlefront),
+    battlefront,
+    ...frontRules(st, land, craftScale),
     // the host keeps the game open: players take the open seats while the battle runs
     ...(hotjoin ? { hotjoin: true } : {}),
     // the host lets every player use the console cheats

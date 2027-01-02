@@ -32,6 +32,7 @@ import { orbitalWanted, standaloneSpace } from './orbitlink.js';
 import { ForceRules } from './forcerules.js';
 import { ControlScreens } from './controlscreens.js';
 import { ControlRules } from './controlrules.js';
+import { chooseSingleUnits } from './singleunits.js';
 import { addModScripts, withControlRules, withFrontRules } from './gamemodes.js';
 import { useMadeTypes } from './madetypes.js';
 import { Shooter, shooterWanted } from './shooter.js';
@@ -68,6 +69,7 @@ import {
   addHouse,
   addWall,
   putInside,
+  ROUNDING,
   tickCapturables,
   usedOf,
   setupBombard,
@@ -1103,6 +1105,8 @@ export class LandGame {
     followRevealCheat(this);
     useMadeTypes(setup.campaign?.galaxy?.madeTypes);
     await addModScripts(setup, 'land');
+    chooseSingleUnits(setup, shooterWanted(setup) || !!setup.shooter);
+    world.singleUnits = !!setup.singleUnits;
     world.hullFollowsMainGun = !!setup.battleRules?.hullFollowsMainGun;
     if (orbitalWanted(setup)) setup.modes = await withFrontRules(setup);
     if (shooterWanted(setup)) {
@@ -1907,6 +1911,7 @@ export class LandGame {
         popCap: s.popCap,
         fog: s.fog,
         battleEra: s.battleEra,
+        ...(s.singleUnits ? { singleUnits: true } : {}),
         ...(s.spectate ? { spectate: true } : {}),
         teamFactions: s.teamFactions.slice(),
         players,
@@ -6113,7 +6118,7 @@ export class LandGame {
     const k = (c ? c.num('Scale', 1) : 0.5) * Math.min(innerHeight / 768, innerWidth / 1024),
       pw = Math.max(1, Math.round(off.naturalWidth * k)),
       ph = Math.max(1, Math.round(off.naturalHeight * k)),
-      used = usedOf(u),
+      used = Math.ceil(usedOf(u) - ROUNDING),
       n = u.slots;
     const onName = c?.val('Icon_Alternate_Texture_Name') || 'i_dialogue_radio_on.tga',
       offName = c?.val('Icon_Texture_Name') || 'i_dialogue_radio_off.tga',

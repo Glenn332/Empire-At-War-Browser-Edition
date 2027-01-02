@@ -89,6 +89,7 @@ import { nameArrival, noteArrival } from './game/reservechoice.js';
 import { decideGround, layGround } from './game/battlegrounds.js';
 import { startsByOwner } from './game/mapowners.js';
 import { StartAreas } from './game/mapstartareas.js';
+import { SINGLE_UNITS_KEY, chooseSingleUnits } from './game/singleunits.js';
 import { addModScripts, gameModes, modeSetup, modesWith, withChoices, withControlRules } from './game/gamemodes.js';
 import { BattleEditor, editsBattle } from './game/battleeditor.js';
 import { isDynamic, dynamicMaps, warmDynamicMaps, dynamicMapStation } from './game/dynamicmap.js';
@@ -422,6 +423,7 @@ class Game {
     if (spaceShooter) await this.changeSkies(map);
     await this.showLoading(map);
     await addModScripts(this.setup, 'space');
+    chooseSingleUnits(this.setup, !!spaceShooter);
     const forceRules = spaceShooter ? await ForceRules.of(this.setup) : null;
     const networkBattle = !!this.setup.net && !this.setup.orbitalSpace && !spaceShooter;
     const pilotThread = spaceShooter && this.wantsWorker() && (await wantsPilotThread(this.setup));
@@ -598,7 +600,8 @@ class Game {
       map,
       battleEra: this.setup.battleEra,
       carrierFighters: this.setup.carrierFighters,
-      battleRules: this.setup.battleRules
+      battleRules: this.setup.battleRules,
+      singleUnits: this.setup.singleUnits
     }));
     world.forceRules = forceRules;
     if (!this.workerMode && !spaceShooter) await addBattlePilots(world);
@@ -3700,6 +3703,23 @@ async function boot() {
       window.clearShots = box.checked;
       try {
         localStorage.setItem('swr-clear-shots', box.checked ? '1' : '0');
+      } catch {}
+    };
+  }
+  {
+    const box = $('optSingleUnits');
+    let on = false;
+    try {
+      on = localStorage.getItem(SINGLE_UNITS_KEY) === '1';
+    } catch {}
+    box.checked = on;
+    window.singleUnits = on;
+    box.parentElement.title =
+      ownText('Each fighter of your squadrons and each soldier of your squads is selected and ordered alone, in space and land battles. Counts for battles that start after the change. In multiplayer the setting of the host counts for everyone. Not in Battlefront.');
+    box.onchange = () => {
+      window.singleUnits = box.checked;
+      try {
+        localStorage.setItem(SINGLE_UNITS_KEY, box.checked ? '1' : '0');
       } catch {}
     };
   }

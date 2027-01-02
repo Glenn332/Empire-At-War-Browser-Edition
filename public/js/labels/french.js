@@ -842,6 +842,9 @@ export default {
   'Land on a pad': 'Posez-vous sur une plateforme',
   'Land skirmish': 'Escarmouche terrestre',
   'Land units move to get a clear shot': 'Les unités au sol cherchent une ligne de tir dégagée',
+  'Order each fighter and soldier on its own': 'Commander chaque chasseur et soldat séparément',
+  'Each fighter of your squadrons and each soldier of your squads is selected and ordered alone, in space and land battles. Counts for battles that start after the change. In multiplayer the setting of the host counts for everyone. Not in Battlefront.':
+    'Chaque chasseur de vos escadrons et chaque soldat de vos escouades se sélectionne et se commande seul, dans les batailles spatiales et terrestres. Vaut pour les batailles qui commencent après le changement. En multijoueur, le réglage de l’hôte vaut pour tous. Pas dans Battlefront.',
   'Landed - pick any craft to fly again': 'Atterri - choisissez un appareil pour repartir',
   Landing: 'Atterrissage',
   'Landing unavailable': 'Atterrissage impossible',

@@ -718,19 +718,21 @@ function wholeTeamLost(e) {
 // Space Battlefront mode flies a squadron's fighters as single-fighter flights (sim splitSquad: the squadron keeps
 // one fighter, the others go to the squads in `split`); the squadron lives while any of them does.
 const splitFighters = e => (e.split ? e.fighters.concat(...e.split.map(q => q.fighters)) : e.fighters);
+// (a squadron whose fighters take orders alone got away with any of them, as one that retreats together does)
+const gotAway = e => e.retreated || !!e.split?.some(flight => flight.partOf === e && flight.retreated);
 const splitAlive = e => e.reserveMembers > 0 || !e.dead || !!(e.split && e.split.some(q => !q.dead && q.fighters.some(f => !f.dead)));
 
 // fieldLost: a victory handed out by a story script. The loser's ships still on the field are lost with the battle
 // (the original game leaves none of them in orbit or at a neighbouring planet); ships that had retreated or were
 // still waiting as reinforcements are kept.
 export function battleResult(w, book, cb, winnerTeam, { fieldLost = false } = {}) {
-  const gone = (e, team) => fieldLost && team !== w.teams[winnerTeam] && !e.retreated;
+  const gone = (e, team) => fieldLost && team !== w.teams[winnerTeam] && !gotAway(e);
   const alive = book.absent.slice();
   const attackers = new Set((cb.attacker.units || []).map(u => u.gid));
   for (const [gid, e] of book.entity) {
     const team = w.teams[attackers.has(gid) ? cb.attacker.team : cb.defender.team],
       changedSides = !!team && w.teams.includes(e.player?.team) && !onSide(e.player, team);
-    if ((splitAlive(e) || e.retreated) && !changedSides && !w.parentModeDeaths?.has(e) && !(wholeTeamLost(e) && !e.retreated) && !gone(e, team)) alive.push(gid);
+    if ((splitAlive(e) || gotAway(e)) && !changedSides && !w.parentModeDeaths?.has(e) && !(wholeTeamLost(e) && !gotAway(e)) && !gone(e, team)) alive.push(gid);
   }
   const squadrons = new Map();
   for (const [gid, e] of book.entity) {
@@ -738,7 +740,7 @@ export function battleResult(w, book, cb, winnerTeam, { fieldLost = false } = {}
     const k = (attackers.has(gid) ? 'a:' : 'd:') + e.type.name;
     if (!squadrons.has(k)) squadrons.set(k, { nominal: e.members.length, count: 0, gids: [] });
     const group = squadrons.get(k);
-    group.count += e.retreated ? e.members.length : splitFighters(e).filter(f => !f.dead).length + (e.reserveMembers || 0);
+    group.count += gotAway(e) ? e.members.length : splitFighters(e).filter(f => !f.dead).length + (e.reserveMembers || 0);
     group.gids.push(gid);
   }
   const refill = db.constants.num('Squadron_Refill_Threshold', 0.5);
@@ -766,7 +768,7 @@ export function battleResult(w, book, cb, winnerTeam, { fieldLost = false } = {}
       const e = book.called && book.called.get(team) && book.called.get(team).find(x => x.type === u.type && !called.has(x));
       if (e) {
         called.set(e, true);
-        if ((splitAlive(e) || e.retreated) && !w.parentModeDeaths?.has(e) && !gone(e, t)) alive.push(u.gid);
+        if ((splitAlive(e) || gotAway(e)) && !w.parentModeDeaths?.has(e) && !gone(e, t)) alive.push(u.gid);
       }
     }
   }

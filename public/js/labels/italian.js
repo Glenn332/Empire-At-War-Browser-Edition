@@ -837,6 +837,9 @@ export default {
   'Land on a pad': 'Atterra su una piazzola',
   'Land skirmish': 'Schermaglia terrestre',
   'Land units move to get a clear shot': 'Le unità di terra cercano una linea di tiro libera',
+  'Order each fighter and soldier on its own': 'Comandare ogni caccia e soldato singolarmente',
+  'Each fighter of your squadrons and each soldier of your squads is selected and ordered alone, in space and land battles. Counts for battles that start after the change. In multiplayer the setting of the host counts for everyone. Not in Battlefront.':
+    'Ogni caccia delle tue squadriglie e ogni soldato delle tue squadre si seleziona e si comanda da solo, nelle battaglie spaziali e terrestri. Vale per le battaglie che iniziano dopo la modifica. In multigiocatore l’impostazione dell’host vale per tutti. Non in Battlefront.',
   'Landed - pick any craft to fly again': 'Atterrato - scegli un velivolo per ripartire',
   Landing: 'Atterraggio',
   'Landing unavailable': 'Atterraggio non disponibile',
