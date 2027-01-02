@@ -31,6 +31,7 @@ import { WreckView } from './wreckview.js';
 import { isJumping } from './groundarrival.js';
 import { isBehindPortal, isPartlyThrough, portalOf } from './portalrules.js';
 import { cutRemains, planeOf } from './portalview.js';
+import { CraftShade, MARK } from './craftshade.js';
 import { releaseRenderer } from '../rendererrelease.js';
 import { releaseCanvas } from '../canvasrelease.js';
 
@@ -808,6 +809,7 @@ export class Renderer {
     this.distantBattle = null;
     // the ground of a battle over land (groundview.js); null in every other battle
     this.groundView = null;
+    this.craftShade = null;
     // the VR headset the battle is seen in (headsetbattle.js); null on the screen
     this.headset = null;
     // the ship a scene looks at: its engines glow as soon as it is out of hyperspace, before it has come to rest
@@ -844,6 +846,7 @@ export class Renderer {
     this.fieldRocks?.dispose();
     this.fieldRocks = null;
     this.groundView = null;
+    this.craftShade = null;
     this.fxParticles?.dispose();
     this.instances?.jobs?.stop();
     this.post.resize(1, 1);
@@ -862,7 +865,10 @@ export class Renderer {
     this.overlay = null;
     this.ctx = null;
     this.dom?.remove();
-    if (keep && !this.menuOnly) return this.renderer;
+    if (keep && !this.menuOnly) {
+      this.gpu?.forget?.();
+      return this.renderer;
+    }
     if (this.gpu) this.gpu.dispose();
     else {
       releaseRenderer(this.renderer);
@@ -952,9 +958,8 @@ export class Renderer {
     });
   }
 
-  updateHaze(u, dt, modelOpacity = 1) {
-    // Inside a <Solid_Cloud> the cloud itself is what hides a craft. See-through as well, it would be lost to its pilot.
-    const isHazed = !!u.inNebula && !this.fieldClouds?.isOver(u);
+  // The tint of its own a unit is drawn with, and the hooks that give it to non-instanced meshes (craftshade.js too).
+  hazeOf(u) {
     let h = u.haze;
     if (!h) {
       const c = db.constants.list('Nebula_Effect_Color').map(Number);
@@ -966,29 +971,55 @@ export class Renderer {
         inside: false
       };
     }
-    if ((isHazed && !h.inside) || (modelOpacity < 1 && !u.fogFading)) {
-      u.obj.traverse(o => {
-        const m = o.material;
-        if (!o.isMesh || !m || !m.uniforms || !m.uniforms.tint || o.userData.hazed) return;
-        o.userData.hazed = true;
-        const before = o.onBeforeRender,
-          after = o.onAfterRender;
-        o.onBeforeRender = function (...a) {
-          before.apply(this, a);
-          if (h.color.w !== 0) {
-            this.material.uniforms.tint.value = h.color;
-            this.material.uniformsNeedUpdate = true;
-          }
-        };
-        o.onAfterRender = function (...a) {
-          after.apply(this, a);
-          if (h.color.w !== 0) {
-            this.material.uniforms.tint.value = NO_TINT;
-            this.material.uniformsNeedUpdate = true;
-          }
-        };
-      });
-    }
+    return h;
+  }
+
+  hookHaze(root, h) {
+    root.traverse(o => {
+      const m = o.material;
+      if (!o.isMesh || !m || !m.uniforms || !m.uniforms.tint || o.userData.hazed) return;
+      o.userData.hazed = true;
+      const before = o.onBeforeRender,
+        after = o.onAfterRender;
+      o.onBeforeRender = function (...a) {
+        before.apply(this, a);
+        if (h.color.w !== 0) {
+          this.material.uniforms.tint.value = h.color;
+          this.material.uniformsNeedUpdate = true;
+        }
+      };
+      o.onAfterRender = function (...a) {
+        after.apply(this, a);
+        if (h.color.w !== 0) {
+          this.material.uniforms.tint.value = NO_TINT;
+          this.material.uniformsNeedUpdate = true;
+        }
+      };
+    });
+  }
+
+  // Lights a craft by the shade and sky where it flies in a pilot battle over land (craftshade.js).
+  shadeCraft(u) {
+    const shade = this.craftShade,
+      now = shade.of(u);
+    if (!now && !u.haze) return;
+    const h = this.hazeOf(u);
+    if (now) {
+      if (shade.isNew(u)) this.hookHaze(u.obj, h);
+      h.color.copy(now);
+    } else h.color.w = 0;
+  }
+
+  // Whether a cloud or a fade still shows on it. Once both are gone its place lights it again.
+  isHazy({ haze, fogFading }) {
+    return !!haze && haze.color.w !== MARK && (haze.color.w !== 0 || haze.v > 0 || !!fogFading);
+  }
+
+  updateHaze(u, dt, modelOpacity = 1) {
+    // Inside a <Solid_Cloud> the cloud itself is what hides a craft. See-through as well, it would be lost to its pilot.
+    const isHazed = !!u.inNebula && !this.fieldClouds?.isOver(u);
+    const h = this.hazeOf(u);
+    if ((isHazed && !h.inside) || (modelOpacity < 1 && !u.fogFading)) this.hookHaze(u.obj, h);
     u.fogFading = modelOpacity < 1;
     h.inside = isHazed;
     const target = isHazed ? 1 : 0,
@@ -1284,6 +1315,8 @@ export class Renderer {
         // (cloning copies the textures; the copy draws the loaded ones)
         for (const [name, uniform] of Object.entries(src.uniforms)) if (uniform.value?.isTexture) o.material.uniforms[name].value = uniform.value;
         if (src.uniforms.time) o.material.uniforms.time = src.uniforms.time;
+        // (a copy of these would be sent also without any layers)
+        if (src.uniforms.hazeLayers) o.material.uniforms.hazeLayers = src.uniforms.hazeLayers;
         o.material.depthTest = false;
         o.material.depthWrite = false;
         o.frustumCulled = false;
@@ -1564,6 +1597,7 @@ export class Renderer {
   }
 
   deathClone(u, name, spin = false, vx = 0, vy = 0, vz = 0, boom = '', size = 0) {
+    this.deathSounds?.lost(u, { x: vx, y: vy, z: vz }, this.groundView?.kindAt);
     const type = (name && db.type(name)) || u.type,
       file = type.str('Space_Model_Name'),
       data = file && getModelData(file),
@@ -2133,6 +2167,7 @@ export class Renderer {
       c.age += dt;
       if (c.state) c.state.step(dt);
       const flying = !c.path || (c.path.fall ? c.path.fall.step(dt) : this.spinStep(c, dt));
+      if (!flying && c.path.fall) this.deathSounds?.down(c.unit, c.holder.position, c.path.way, this.groundView?.kindAt);
       if (c.wreck) {
         c.wreck.x = c.holder.position.x;
         c.wreck.y = c.holder.position.y;
@@ -2426,6 +2461,11 @@ export class Renderer {
       const fullSight = viewer && world.reveals.some(reveal => reveal.playerOnly === viewer.id);
       const frame = Math.floor(world.time * 30 + 1e-6);
       _frustum.setFromProjectionMatrix(_pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+      const craftShade =
+        this.groundView && this.flightEffects && this.groundView.look?.craftLight?.shade > 0
+          ? (this.craftShade ||= new CraftShade())
+          : null;
+      craftShade?.begin(world, dt || 0, cam.position, this.groundView);
       for (const u of world.units) {
         if (u.dead) continue;
         // (a transport this screen's player rides in, as the troop bay round them: see orbitdrops.js and orbitride.js)
@@ -2444,7 +2484,9 @@ export class Renderer {
         }
         if (u.obj.visible !== seen) u.obj.visible = seen;
         if (!seen) continue;
-        if (u.inNebula || u.haze || opacity < 1) this.updateHaze(u, dt, opacity);
+        if (u.inNebula || opacity < 1 || this.isHazy(u)) this.updateHaze(u, dt, opacity);
+        else if (craftShade && u.isFighter && !u.hyper) this.shadeCraft(u);
+        else if (u.haze?.color.w === MARK) u.haze.color.w = 0;
         if (u.modeProxies)
           for (const px of u.modeProxies)
             if (!px.on && u.modeOn(px.mode)) {

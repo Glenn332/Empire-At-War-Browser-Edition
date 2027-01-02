@@ -5,6 +5,7 @@ import { lighting } from '../model.js';
 import { loadParticles } from '../particles.js';
 import { lightningState, stepLightning } from './weatherlightning.js';
 import { weatherAt } from './groundtimes.js';
+import { fallingKind } from './waterweather.js';
 
 const CLEAR = { name: 'clear', level: 0, lightning: 0, fog: 0 };
 const ahead = new THREE.Vector3(),
@@ -18,6 +19,7 @@ export class GroundWeather {
   constructor({ environment, tables, particles, audio, flashes = () => 1 }) {
     const scenario = tables?.scenarios.get(String(environment?.weather || '').toUpperCase());
     this.phases = scenario?.phases.length ? scenario.phases : null;
+    this.kind = fallingKind(this.phases); // rain, snow or dust
     this.emitter = (this.phases && scenario.emitter) || '';
     this.sounds = tables?.weatherAudio;
     this.particles = particles;

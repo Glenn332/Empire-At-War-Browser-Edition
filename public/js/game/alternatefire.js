@@ -23,7 +23,7 @@ export class AlternateFire {
   // 'Ion' for a craft with ion guns, else 'Linked'; undefined when this craft has no such shot.
   get kind() {
     const { guns, gun2, control } = this.shooter;
-    if (gun2.length || !guns.length) return undefined;
+    if (gun2.length || !guns.length || !this.shooter.allows('Strong_Shot')) return undefined;
     if (control.Ion_Shot > 0 && guns.some(gun => gun.ion)) return 'Ion';
     return control.Linked_Shot > 0 ? 'Linked' : undefined;
   }
@@ -41,7 +41,14 @@ export class AlternateFire {
     const { kind, shooter } = this,
       { control } = shooter;
     this.wait = Math.max(0, this.wait - dt);
-    if (!kind) return;
+    if (!kind) {
+      // (one that was switched off while it charged does not fire later)
+      if (!shooter.allows('Strong_Shot')) {
+        this.isCharging = false;
+        this.charge = 0;
+      }
+      return;
+    }
     if (held && !this.isCharging && this.wait <= 0 && shooter.gunsReady) this.isCharging = true;
     if (!this.isCharging) return;
     if (held) {

@@ -80,7 +80,10 @@
           <li><a href="#battles-over-land">Battles over land</a></li>
           <li><a href="#pilot-abilities">Abilities for pilots</a></li>
           <li><a href="#computer-pilots">Computer pilots</a></li>
+          <li><a href="#cruising">Crossing a large battle</a></li>
+          <li><a href="#chase-camera">The view from behind a craft</a></li>
           <li><a href="#moving-scenes">Moving scenes</a></li>
+          <li><a href="#kept-runs">Runs to fly against</a></li>
           <li><a href="#examples">Downloads</a></li>
           <li><a href="#good-to-know">Good to know</a></li>
         </ul>
@@ -435,6 +438,8 @@
             Keep the parts of the game's HUD you do not want to draw yourself with <code>View.Keep_Part</code>. To show what only your rules
             know, such as a wave or a score, give it a name in the battle script with <code>HUD.Set_Value("Wave", 3)</code> and read it in the
             HUD script with <code>View.Get_Value("Wave")</code>. That works for every player of a multiplayer battle.
+            <code>Flight.Get_State()</code> gives the craft's place and heading (<code>X</code>, <code>Y</code>, <code>Z</code> and
+            <code>Heading</code>), and <code>View.Get_Height(x, y)</code> gives the ground height over land.
           </p>
           <p>
             The HUD is for craft, in the cockpit and from behind. Ships with a captain, people on foot and the screen where a player chooses a
@@ -556,6 +561,15 @@
             decides and the others get ready. On the page <code>&lt;Tweaks_Page Pause_Menu="Yes"&gt;</code> of your mode, the button in the
             pause menu opens it too, with <code>Is_Battle</code>: then a player can change their personal settings.
           </p>
+          <p>
+            With a controller the left stick moves the pointer on this screen, A presses with it and Menu is Escape, and your
+            <code>On_Key</code>
+            gets the same buttons too. If your script does all with the buttons itself, write
+            <code>&lt;Setup_Screen Reads_Controller="Yes"&gt;</code>. Then each press only reaches <code>On_Key</code>, and the right stick
+            <code>On_Wheel</code>. The controller no longer moves the pointer there, so the script must get to every row and button by
+            itself, and do something with <code>Pad_Menu</code>. B still leaves the screen when you did not use it. Without an
+            <code>On_Key</code> in the script this changes nothing.
+          </p>
           <p>If your script has an error, the screen of the game comes up in its place and the error is in the console.</p>
         </section>
 
@@ -569,7 +583,8 @@
           <div data-snippet="deploy-screen"></div>
           <p>
             What can be chosen comes from your battle script, with <code>Deploy.Set_Craft</code>, and the battle still takes the points and
-            keeps the limits. Mark what can be clicked with <code>Pen.Mark_Area</code> each time you draw. Enter launches what is chosen, unless
+            keeps the limits. Mark what can be clicked with <code>Pen.Mark_Area</code> each time you draw, and show a logo or other
+            picture file from <code>Data/Art/Textures</code> with <code>Pen.Draw_Picture</code>. Enter launches what is chosen, unless
             your script has <code>On_Key</code> to handle keys and controllers itself. Esc still opens the menu.
           </p>
           <p>
@@ -740,7 +755,8 @@
           <p>
             <code>&lt;Foot_Shade /&gt;</code> next to it darkens the ground at the foot of trees, rocks and buildings, where little light
             from the sky comes to it. A ground that is not drawn cannot show it. <code>&lt;Shore /&gt;</code> gives plain water a wet edge
-            and lines of foam that run in over the shallows.
+            and lines of foam that run in over the shallows. With <code>&lt;Water_Weather /&gt;</code> rain, snow and dust change the water
+            they fall on.
           </p>
           <p>
             <code>&lt;Cliffs /&gt;</code> gives steep rock buttresses, gullies and ledges in its light. Write another one in the
@@ -754,9 +770,14 @@
           <p>
             You can also make a land map just for such battles, with streets, caves, bridges and roofs to fly under. With
             <code>Made="Yes"</code> it is taken as you made it, and nothing is moved or added. With <code>Country="Yes"</code> the land goes
-            on past its edge as round the maps of the game. Your maps can have times of day as well: a light for each in the map file,
-            chosen by a setting of your mode like the weather, lamps that are bright only at night, and traffic that flies along its
-            streets:
+            on past its edge as round the maps of the game, or add a <code>&lt;Country&gt;</code> with <code>&lt;Region&gt;</code> rows to
+            choose the kinds of land, growth, textures and props outside any map yourself:
+          </p>
+          <div data-snippet="battle-ground-country"></div>
+          <p>
+            Your maps can have times of day as well: a light for each in the map file, chosen by a setting of your mode like the weather,
+            lamps that are bright only at night, traffic that flies along its streets, and lighter models for tall props in the distance
+            with <code>&lt;Prop_Far&gt;</code> (shadows and hits still use the near model):
           </p>
           <div data-snippet="made-ground"></div>
           <p>
@@ -777,6 +798,25 @@
             They line up before they fly in, slow down for bends and leave a way that turns out to be blocked. Flying this low costs some
             crashes, more of them in a narrow way. How often they use one is <code>&lt;Ways&gt;</code> in the levels of your computer
             pilots.
+          </p>
+          <p>
+            Hills and houses can be used as cover. With <code>Control.Set_Rule("Lock_Needs_Sight", 1)</code> a missile that needs a lock
+            only gets one while its pilot, a person or the computer, has a clear line to the target.
+          </p>
+          <p>
+            Water is flat, and craft crash into it, until you say something else. <code>&lt;Waves&gt;</code> gives a sea real waves, and
+            <code>&lt;Water_Contact&gt;</code> decides for each kind of craft whether it breaks on the water, bounces off, slows down, flies
+            on below or lands there:
+          </p>
+          <div data-snippet="ground-water"></div>
+          <p>
+            A script can raise the waves and the water itself, for a storm, a tide or a lake of lava that fills up, and is told when a craft
+            comes down on it:
+          </p>
+          <div data-snippet="ground-water-script"></div>
+          <p>
+            Computer pilots fly above the highest wave and do not land by themselves. Some way past the edge of the battle waves lie down,
+            so there are none on the horizon.
           </p>
           <p>In multiplayer everyone gets the same land and the same buildings. Players do not have to download anything.</p>
           <h3>Clouds</h3>
@@ -809,7 +849,8 @@
           </p>
           <p>
             A <code>&lt;Hero&gt;</code> row can name any squadron, not only a Hero. Its pilots use what you gave them with the key
-            <code>Hero_Ability</code>.
+            <code>Hero_Ability</code>. A <code>Blast</code> can give craft their own damage with <code>Damage_To_Craft</code> and
+            <code>Edge_Damage_To_Craft</code>, and uses <code>Damage</code> and <code>Edge_Damage</code> when left out.
           </p>
           <p>
             A <code>&lt;Look&gt;</code> of the kinds <code>Model</code>, <code>Hull</code>, <code>Band</code> and <code>Beam</code> draws a
@@ -838,6 +879,70 @@
           </p>
         </section>
 
+        <section id="craft-handling">
+          <h2>Light and heavy craft</h2>
+          <p>
+            How a craft feels in the hand is more than its top speed. With <code>Pickup</code> you say in seconds how long it takes from its
+            slowest to its full speed, so that a light craft leaps and a bomber has to be flown with some foresight:
+          </p>
+          <div data-snippet="craft-handling"></div>
+          <p>
+            The seconds are the same whatever speed a craft has. Somebody at the controls and a computer pilot both go by them. Below the
+            slowest speed, as out of a hangar or after a crash, a computer pilot's craft gains speed as its game has it.
+            <code>Boost_Size</code> is how much boost a craft holds. The rules that begin with <code>Boost_</code> say how fast it goes and
+            comes back. A drift uses the same store, so a craft that holds more can drift longer as well.
+          </p>
+        </section>
+
+        <section id="aim-help">
+          <h2>Help with the aim</h2>
+          <p>
+            A bolt goes where the marked target will be when the nose of the craft points nearly there. Your script says how near, up to
+            what distance, and whether an enemy craft counts that the pilot has not marked:
+          </p>
+          <div data-snippet="aim-help"></div>
+          <p>
+            With any of these three rules changed, a marked target that cloaks gets no help any more; without them it keeps it. A rule set
+            to its usual value counts as unchanged. Craft that are cloaked or hidden by the weather never count unmarked. A player who
+            switched the help off has none in any mode. In a mode for good shots, set <code>Aim_Help</code> to 0.
+          </p>
+        </section>
+
+        <section id="cruising">
+          <h2>Crossing a large battle</h2>
+          <p>
+            On a large map, craft can cruise: a pilot who holds full throttle and flies fairly straight slowly gains speed beyond the top
+            speed. A shot, a hit or a hard turn ends it, so fights stay as fast as they were. Computer pilots cruise as well, on their way
+            to a place or an enemy more than 2,600 units off, and the wing of a pilot goes along. It is off until your script says how fast:
+          </p>
+          <div data-snippet="cruising"></div>
+          <p>
+            The other numbers are under <a href="#rules">Rules of direct control</a>, each with a name that begins with
+            <code>Cruise_</code>. The game writes nothing on the screen about it. A HUD of yours finds <code>Cruise</code> and
+            <code>Cruise_Speed</code> in <code>Flight.Get_State()</code>, and a battle script asks <code>Control.Get_Cruise</code>. A craft
+            with a long <code>Pickup</code> follows the seconds of <code>Cruise_Build</code> a little later.
+          </p>
+          <p>
+            A craft that a pilot flies down from a battle in space to the one on the ground does not cruise there. Its pickup, the help with
+            the aim and the size of its boost are the usual ones there, and the boost comes back at the same rate at any throttle and starts
+            again when 15 % are there.
+          </p>
+        </section>
+
+        <section id="chase-camera">
+          <h2>The view from behind a craft</h2>
+          <p>
+            A battle script can change how the camera behind a fighter moves, how wide it sees and how far off it is, so that a turn feels
+            light or heavy and a small craft looks as large as you like. It is one table for all craft, and a smaller one for a type that
+            needs something else:
+          </p>
+          <div data-snippet="chase-camera"></div>
+          <p>
+            The values are listed under <a href="#objects">Control</a>. What you leave out stays as the game has it. A player who joins sees
+            the same, and craft fly and aim as before.
+          </p>
+        </section>
+
         <section id="moving-scenes">
           <h2>Moving scenes</h2>
           <p>
@@ -859,6 +964,19 @@
             on. A player who flew none sees the next shot longer. <code>All</code> shows every ship of the list at once. <code>Views</code> are the names to choose from,
             <code>Length</code> the seconds, and <code>Title</code> and <code>Detail</code> change the text. The camera keeps out of hulls and
             skips a ship that is gone.
+          </p>
+        </section>
+
+        <section id="kept-runs">
+          <h2>Runs to fly against</h2>
+          <p>
+            With <code>Runs</code> a script records how someone flies and shows it again later as a see-through craft, such as the last
+            patrol of each pilot:
+          </p>
+          <div data-snippet="kept-runs"></div>
+          <p>
+            Nothing hits the craft that is shown, and it harms nobody. In multiplayer every pilot has their own runs on their own computer.
+            What the host's script says reaches a player who joined a moment late, so their run begins a little after <code>Record</code>.
           </p>
         </section>
 

@@ -10,6 +10,7 @@ import { planetEnvironment } from './planetlighting.js';
 import { env as gpuEnv } from './gpu/env.js';
 import { skyAtlas } from './skyreflect.js';
 import { DEPTHS_GLSL } from './game/grounddepths.js';
+import { HAZE_LAYER_ROWS } from './game/hazelayers.js';
 import { SHOT_LIGHT_GLSL } from './shotlight.js';
 import { CHANGING_VALUES, loadModEffect, modEffectNow, effectUniforms } from './d3d9/material.js';
 
@@ -44,6 +45,7 @@ export const lighting = {
   depths: { value: new THREE.Vector2(0, 0) },
   deepHaze: { value: new THREE.Vector4(0, 0, 0, 0) },
   deepShade: { value: new THREE.Vector4(0, 0, 0, 0) },
+  hazeLayers: { value: new Float32Array(HAZE_LAYER_ROWS * 4) }, // (game/hazelayers.js)
   fowMap: {
     value: (() => {
       const t = new THREE.DataTexture(new Uint8Array([255]), 1, 1, THREE.RedFormat);
@@ -68,6 +70,9 @@ export const lighting = {
   // how wet the land is in the weather of a battle over it, 0 to 1, for effects that ask for it (MAP_WETNESS), or null
   wetness: { value: null }
 };
+// WebGL would send these numbers with every change of material. Nothing reads them before a map has layers, and setHazeLayers
+// turns it on then. (kept out of copies of the uniforms, or those would never send theirs)
+Object.defineProperty(lighting.hazeLayers, 'needsUpdate', { value: false, writable: true });
 export const boltLights = {
   boltAt: { value: Array.from({ length: 16 }, () => new THREE.Vector4()) },
   boltTint: { value: Array.from({ length: 16 }, () => new THREE.Vector4()) },
@@ -80,7 +85,10 @@ export function setWind({ heading, speed } = { heading: 0, speed: 0 }) {
   lighting.wind.value.set(Math.cos(angle) * speed, Math.sin(angle) * speed);
 }
 const lightingAtStart = Object.fromEntries(
-  Object.entries(lighting).map(([k, u]) => [k, u.value === null || u.value?.isTexture || typeof u.value !== 'object' ? u.value : u.value.clone()])
+  Object.entries(lighting).map(([k, u]) => [
+    k,
+    u.value === null || u.value?.isTexture || typeof u.value !== 'object' ? u.value : (u.value.clone?.() ?? u.value.slice())
+  ])
 );
 // The share of a place's look that comes through that cloud: in shaders, and for what is worked out here.
 export const CLOUD_GLSL = `uniform vec2 cloudRange;
@@ -93,6 +101,7 @@ export function resetLighting() {
   for (const [k, v] of Object.entries(lightingAtStart)) {
     const u = lighting[k];
     if (v === null || v?.isTexture || typeof v !== 'object') u.value = v;
+    else if (v instanceof Float32Array) u.value.set(v);
     else if (u.value?.constructor === v.constructor) u.value.copy(v);
     else u.value = v.clone();
   }
@@ -352,7 +361,11 @@ ${SKYDOME_GLSL}
 #endif
 varying vec4 vTint;
 vec3 tinted(vec3 c, vec4 t) { return t.a < 0.0 ? c : mix(c, t.rgb, t.a); }
-vec4 objectTint(vec4 t) { return t.a < 0.0 && t.a > -4.0 ? vec4(t.rgb, t.a + 2.0) : vec4(1.0); }
+vec4 objectTint(vec4 t) { return t.a < 0.0 && t.a > -2.5 ? vec4(t.rgb, t.a + 2.0) : vec4(1.0); }
+// (alpha -3: a craft over a land map, where it is: how much of the sun, of the sky and of the highlight it gets, game/craftshade.js)
+// (in full sun the light on it levels off toward white so a white hull is not burnt flat)
+vec3 hullLight(vec3 c, float own) { float p = max(max(c.r, c.g), max(c.b, 0.001)); return own > 0.5 && p > 0.7 ? c * ((0.7 + 0.35 * (1.0 - exp((0.7 - p) * 2.0))) / p) : c; }
+vec4 placeShade(vec4 t, vec4 s) { return t.a < -2.5 && t.a > -3.5 ? vec4(t.rgb, 1.0) : s.a < -2.5 && s.a > -3.5 ? vec4(s.rgb, 1.0) : vec4(1.0, 1.0, 1.0, 0.0); }
 varying vec2 vUv;
 varying vec3 vNormal, vTangent, vBinormal, vWorldPos;
 // (a tint below -4 is the plane a ship is cut at as it comes through a portal: game/portalview.js)
@@ -413,13 +426,13 @@ void main() {
   col *= oc.rgb;
   a *= oc.a;
   #ifdef NEBULA
-  gl_FragColor = vec4(albedo * vShade * opacity * glow * haze(vWorldPos), 1.0);
+  gl_FragColor = vec4(albedo * vShade * opacity * glow * haze(vWorldPos) * layersClear(vWorldPos), 1.0);
   #elif defined(NATIVE_MESH_ADDITIVE)
-  gl_FragColor = vec4(col * oc.a * opacity * glow * haze(vWorldPos), 1.0);
+  gl_FragColor = vec4(col * oc.a * opacity * glow * haze(vWorldPos) * layersClear(vWorldPos), 1.0);
   #elif defined(ADDITIVE)
-  gl_FragColor = vec4(col * a * opacity * glow * haze(vWorldPos), 1.0);
+  gl_FragColor = vec4(col * a * opacity * glow * haze(vWorldPos) * layersClear(vWorldPos), 1.0);
   #else
-  gl_FragColor = vec4(mix(hazeAt(vWorldPos), col, haze(vWorldPos)), a * opacity);
+  gl_FragColor = vec4(inHaze(col, vWorldPos, haze(vWorldPos)), a * opacity);
   #endif
 #else
   vec3 n = normalize(vNormal);
@@ -466,14 +479,15 @@ void main() {
   if (shadowOn > 0.5) shadowLit = min(shadowLit, smoothstep(-0.05, 0.0, dot(normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0), sunDir)));
   #endif
   bool mapShadow = shadowTint.x >= 0.0;
-  float sun = mapShadow ? 1.0 : mix(0.38, 1.0, shadowLit);
+  vec4 own = placeShade(vTint, tint);
+  float sun = (mapShadow && own.w < 0.5 ? 1.0 : mix(mix(0.38, 0.12, own.w), 1.0, shadowLit)) * own.x;
   #ifdef BUMP
   float sunTerm = clamp(dot(storedNormal, sunDir), 0.0, 1.0);
   #else
   float sunTerm = fillTerm(gn, sunDir);
   #endif
   float deepShare = shadeShare(vWorldPos);
-  vec3 light = mix(ambient, deepShade.rgb, deepShare) + (fillColor * fillTerm(gn, fillDir) + fillColor2 * fillTerm(gn, fillDir2)) * (1.0 - deepShare) + sunColor * sunTerm * sun;
+  vec3 light = (mix(ambient, deepShade.rgb, deepShare) + (fillColor * fillTerm(gn, fillDir) + fillColor2 * fillTerm(gn, fillDir2)) * (1.0 - deepShare)) * own.y + sunColor * sunTerm * sun;
   vec3 boltSum = vec3(0.0);
   for (int i = 0; i < 16; i++) {
     if (float(i) >= boltN) break;
@@ -484,19 +498,19 @@ void main() {
   light += limitShotLight(min(boltSum, vec3(1.4)), light);
   vec3 v = normalize(cameraPosition - vWorldPos);
   float highlight = clamp(dot(storedNormal, normalize(sunDir + v)), 0.0, 1.0);
-  float sp = pow(highlight, 16.0) * sun;
+  float sp = pow(highlight, 16.0) * sun * own.z;
   vec4 ls = objectTint(tint) * objectTint(vTint);
   #ifdef NATIVE_MESH_GLOSS_EMISSIVE
   vec3 col = albedo * emissive * 2.0;
   #elif defined(SPECGLOW)
   vec4 st = texture2D(glossMap, vUv);
-  float sh = pow(max(highlight, 1e-4), st.a * 32.0) * sun;
-  vec3 col = albedo * diffuse * light * ls.rgb + sunSpecular * st.rgb * sh + emissive * nt.a;
+  float sh = pow(max(highlight, 1e-4), st.a * 32.0) * sun * own.z;
+  vec3 col = albedo * hullLight(diffuse * light * ls.rgb, own.w) + sunSpecular * st.rgb * sh + emissive * nt.a;
   #else
-  vec3 col = albedo * (2.0 * emissive + diffuse * light * ls.rgb) + specular * sunSpecular * sp * gloss;
+  vec3 col = albedo * (2.0 * emissive + hullLight(diffuse * light * ls.rgb, own.w)) + specular * sunSpecular * sp * gloss;
   #endif
   #ifdef REFLECT
-  col += skyAt(reflect(-v, n)) * specular * nt.a;
+  col += skyAt(reflect(-v, n)) * specular * nt.a * own.y;
   #endif
   col = tinted(col, tint);
   col = tinted(col, vTint);
@@ -505,8 +519,10 @@ void main() {
   #ifdef FOW_DIM
   if (fowSide > 0.0) col *= mix(0.3, 1.0, texture2D(fowMap, vWorldPos.xy / fowSide).r);
   #endif
-  col = mix(hazeAt(vWorldPos), col, haze(vWorldPos));
-  if (mapShadow) col *= mix(vec3(1.0), mix(shadowTint, vec3(1.0), shadowLit), throughCloud(vWorldPos));
+  bool layered = hazeLayers[0].z > 0.5; // (layers of haze lie before the shadow on a thing)
+  if (!layered) col = inHaze(col, vWorldPos, haze(vWorldPos));
+  if (mapShadow && own.w < 0.5) col *= mix(vec3(1.0), mix(shadowTint, vec3(1.0), shadowLit), throughCloud(vWorldPos));
+  if (layered) col = inHaze(col, vWorldPos, haze(vWorldPos));
   #ifdef ALPHA
   if (base.a * opacity <= alphaRef) discard;
   gl_FragColor = vec4(col, base.a * opacity * ls.a);
@@ -725,9 +741,18 @@ const MAX_BONES = 24;
 const DEPTH_FRAG = `
 uniform float ghost;
 uniform float dissolve;
+#ifdef ALPHA
+uniform sampler2D map;
+uniform float opacity;
+uniform float alphaRef;
+varying vec2 vUv;
+#endif
 float bayer2(vec2 a) { a = floor(a); return fract(a.x / 2.0 + a.y * a.y * 0.75); }
 float bayer4(vec2 a) { return bayer2(0.5 * a) * 0.25 + bayer2(a); }
 void main() {
+#ifdef ALPHA
+  if (texture2D(map, vUv).a * opacity <= alphaRef) discard;
+#endif
 #ifndef UNLIT
   if (ghost > 0.5 && mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.0) < 1.0) discard;
   if (dissolve > 0.0 && bayer4(gl_FragCoord.xy) < dissolve) discard;
@@ -1081,6 +1106,15 @@ function applyEffectBlend(m, compiled) {
 // The materials a translated one draws its shadow with: our own program as it was before (much cheaper than the
 // effect, and its depth is the same).
 const depthSources = new WeakMap();
+// What throws the shadow of a material from here on, before an effect takes its place. It has the scene's own light: a clone
+// has copies of it, and a thing with a light of its own is never drawn from what the renderer keeps (gpu/renderer.js).
+export function depthSourceOf(m) {
+  const source = THREE.ShaderMaterial.prototype.clone.call(m),
+    { ghost, dissolve } = m.uniforms;
+  source.uniforms = { ...source.uniforms, ghost, dissolve };
+  for (const name in lighting) if (m.uniforms[name] === lighting[name]) source.uniforms[name] = lighting[name];
+  return source;
+}
 // The materials of an effect's further passes, drawn after the material's own (buildModel adds them as meshes).
 const extraPassMaterials = new WeakMap();
 
@@ -1110,11 +1144,7 @@ function applyModEffect(m, compiled, params, format, teamColor, planet = false) 
         return copy;
       })
     );
-  if (m.vertexShader === VERT && !m.defines.SKINNED && !depthSources.has(m)) {
-    const twin = THREE.ShaderMaterial.prototype.clone.call(m);
-    twin.uniforms = { ...twin.uniforms, ghost: ours.ghost, dissolve: ours.dissolve };
-    depthSources.set(m, twin);
-  }
+  if (m.vertexShader === VERT && !m.defines.SKINNED && !depthSources.has(m)) depthSources.set(m, depthSourceOf(m));
   const defaults = effectDefaults();
   m.uniforms = {
     ...defaults,
@@ -1145,6 +1175,7 @@ function applyModEffect(m, compiled, params, format, teamColor, planet = false) 
     depths: lighting.depths,
     deepHaze: lighting.deepHaze,
     deepShade: lighting.deepShade,
+    hazeLayers: lighting.hazeLayers,
     ambient: lighting.ambient,
     sunDir: lights.sunDir,
     sunColor: lights.sunColor,

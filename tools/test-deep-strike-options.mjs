@@ -53,6 +53,57 @@ near(harmTo({ isFighter: true, x: 1450, y: 0 }, ship), 0.4 * 0.575, 'guns halfwa
 near(harmTo({ isFighter: true, x: 5000, y: 0 }, ship), 0.4 * 0.15, 'guns on far craft');
 near(harmTo({ isFighter: false }, ship), 1, 'guns on ships');
 
+// ---- hardpoints a script opens that their files protect ----
+const shut = Object.assign(makeShip(), { targetableUnit: true }),
+  page = Object.assign(makeShip(), { targetableUnit: true });
+for (const one of [shut, page])
+  for (const part of one.hardpoints) Object.assign(part, { destroyable: false, canBeAimedAt: false, unit: one });
+const rules = ({ hardpoints }) => hardpoints.map(part => [part.destroyable, part.canBeAimedAt]),
+  tellPage = () => {
+    page.hardpoints.forEach((part, index) => takeHardpointState(part, stateOf(shut.hardpoints[index])));
+    assert.deepEqual([rules(page), page.hpDriven], [rules(shut), shut.hpDriven], 'the same on every page');
+  };
+setDefense(shut, { Strike_Hardpoints: [2] });
+assert.equal(shut.defense.goals.length, 0, 'protected');
+setDefense(shut, { Open_Hardpoints: [{ Number: 2, Health: 1500 }], Strike_Hardpoints: [2] });
+assert.deepEqual(rules(shut), [
+  [false, false],
+  [true, true]
+]);
+assert.deepEqual(
+  [shut.hardpoints[1].health, shut.hardpoints[1].maxHealth, shut.defense.goals.length, shut.hpDriven],
+  [1500, 1500, 1, true]
+);
+tellPage();
+setDefense(shut, { Targets: [1] });
+assert.equal(shut.hardpoints[1].canBeAimedAt, false, 'an open one can be closed for a while');
+tellPage();
+setDefense(shut, { Targets: true, Open_Hardpoints: { 1: 1, 2: 2 } });
+assert.deepEqual(
+  [rules(shut), shut.hardpoints[1].health],
+  [
+    [
+      [true, true],
+      [true, true]
+    ],
+    1500
+  ]
+);
+tellPage();
+setDefense(shut, { Targets: [1] });
+tellPage();
+setDefense(shut, { Open_Hardpoints: false });
+setDefense(shut, { Targets: true });
+assert.deepEqual(
+  rules(shut),
+  [
+    [false, false],
+    [false, false]
+  ],
+  'as its file says'
+);
+tellPage();
+
 // ---- targets a script closes for a while ----
 const closing = Object.assign(makeShip(), { targetableUnit: true });
 closing.hardpoints.push(hardpoint(0));

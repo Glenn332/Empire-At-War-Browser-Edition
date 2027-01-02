@@ -741,6 +741,7 @@ export default {
   'Hold the keys for this command together.': 'Maintenez ensemble les touches de cette commande.',
   'Hold the line': 'Tenez la ligne',
   'Hold the target in the sights to lock on': 'Gardez la cible dans le viseur pour la verrouiller',
+  'The target is behind cover': 'La cible est à couvert',
   Host: 'Hôte',
   "Host Game, then send the join code from the game's chat to your friends.":
     'Hébergez une partie, puis envoyez à vos amis le code affiché dans le chat.',

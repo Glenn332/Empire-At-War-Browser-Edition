@@ -80,6 +80,7 @@ export class DeployScreen extends PageCanvas {
       Get_State: () => this.state(),
       Get_Craft: () => shooter.cands.map((craft, index) => this.craft(craft, index)),
       Get_Value: name => shooter.game.modeDisplay?.values.get(String(name)),
+      Get_Record: () => shooter.ownRecord,
       Get_Setting: name => this.setting(name),
       Select: number => this.select(number),
       Launch: () => shooter.launch(),

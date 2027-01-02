@@ -34,6 +34,7 @@ export class ScoreScreen extends PageCanvas {
     this.toldAt = -Infinity;
     this.result = null;
     this.heldKey = false;
+    this.wasShown = false;
     this.drawing = 0;
     this.next = new NextBattle(shooter, mode, () => (this.drawnAt = -Infinity));
     this.canvas.style.cssText = LOOK + '310;pointer-events:none';
@@ -44,6 +45,8 @@ export class ScoreScreen extends PageCanvas {
     window.addEventListener('keydown', this.onKeyDown, true);
     window.addEventListener('keyup', this.onKeyUp, true);
     window.addEventListener('blur', this.onBlur);
+    this.onLeave = () => this.left();
+    window.addEventListener('pagehide', this.onLeave);
     this.start('Scoreboard', fengari, sources, () => ({ Score_Screen: this.object() }));
   }
 
@@ -82,6 +85,7 @@ export class ScoreScreen extends PageCanvas {
   // The battle is over. next goes on to the summary of the game, as after any battle.
   open(won, next) {
     if (this.isOpen) return;
+    this.wasShown = true;
     // the battle goes on behind the screen, but no longer counts
     this.result = { won, next, time: this.shooter.world.time, rows: this.tally?.rows(this.seats()), values: new Map(this.shooter.game.modeDisplay?.values) };
     this.shooter.endEl = this.canvas;
@@ -98,6 +102,13 @@ export class ScoreScreen extends PageCanvas {
     if (!this.isOpen || this.next.disposed) return;
     this.drawForHeadset();
     this.drawing = requestAnimationFrame(() => this.redraw());
+  }
+
+  // The player goes without having seen the result, once: the script can still keep what they did.
+  left() {
+    if (this.wasShown || !this.runs) return;
+    this.wasShown = true;
+    if (this.scripts.defines(this.script, 'On_Left')) this.call('On_Left', this.shooter.hasWon);
   }
 
   // (a browser may not ask the window for frames while a VR headset is on, which then asks for the picture itself)
@@ -122,12 +133,14 @@ export class ScoreScreen extends PageCanvas {
   }
 
   dispose() {
+    this.left();
     this.hide();
     this.next.dispose();
     releaseCanvas(this.canvas);
     window.removeEventListener('keydown', this.onKeyDown, true);
     window.removeEventListener('keyup', this.onKeyUp, true);
     window.removeEventListener('blur', this.onBlur);
+    window.removeEventListener('pagehide', this.onLeave);
   }
 
   // ---- keys ----
@@ -209,6 +222,7 @@ export class ScoreScreen extends PageCanvas {
       __name: 'Score_Screen',
       Get_State: () => this.state(),
       Get_Pilots: () => this.pilots(),
+      Get_Record: () => this.shooter.ownRecord,
       Get_Cards: () => next.cards.map((card, index) => ({ Number: index + 1, Map: card.map, Name: next.titleOf(card.map), Setting: card.setting, Votes: next.counts[index] || 0 })),
       Get_Value: name => (this.result?.values || game.modeDisplay?.values)?.get(String(name)),
       Vote: number => this.isOpen && next.vote(Math.round(number) - 1),

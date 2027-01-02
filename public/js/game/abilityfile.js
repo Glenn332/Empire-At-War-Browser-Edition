@@ -63,6 +63,7 @@ export const ABILITY_VALUES = {
   // Blast: the time until it goes off, and the ring that runs out from it
   Fuse: [1.5, 0, 30],
   Edge_Damage: [0, 0, 100000],
+  Edge_Damage_To_Craft: [0, 0, 100000],
   Radius: [400, 1, 20000],
   Wave_Speed: [450, 1, 20000]
 };
@@ -170,6 +171,8 @@ function readAbility(node, known) {
     info: info ?? base?.info ?? '',
     projectiles: projectile ? names(projectile) : base?.projectiles || [],
     values,
+    hasCraftDamage: isNumber(node.attrs.Damage_To_Craft) || !!base?.hasCraftDamage,
+    hasCraftEdge: isNumber(node.attrs.Edge_Damage_To_Craft) || !!base?.hasCraftEdge,
     least: Math.cos(values.Cone * DEGREES),
     ...flagsOf(node, FLAGS, base),
     sounds: rowsOf(node, 'Sound', readSound, base?.sounds),

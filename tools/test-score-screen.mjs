@@ -242,6 +242,28 @@ broken.open(false, 'after');
 assert.deepEqual([broken.runs, broken.isOpen, broken.shooter.endEl, broken.shooter.ended], [false, false, null, [[false, 'after']]], 'the screen of the game after an error');
 assert.equal(warnings.length, 1);
 
+// ---- a player who leaves before the end can still keep what they did ----
+const keeper = `function On_Left(is_won)
+  Score_Screen.Save('left', tostring(is_won) .. ' ' .. Score_Screen.Get_Record().Shots)
+end
+function Draw_Result(Pen) end`,
+  store = new Map();
+globalThis.localStorage = { getItem: name => store.get(name) ?? null, setItem: (name, text) => store.set(name, text) };
+const leaver = screenWith(keeper, Object.assign(battle(), { ownRecord: { Shots: 7 } }));
+leaver.dispose();
+assert.equal(leaver.object().Load('left'), 'nil 7');
+leaver.object().Save('left', undefined);
+leaver.dispose();
+assert.equal(leaver.object().Load('left'), undefined, 'once');
+const decided = screenWith(keeper, Object.assign(battle(), { ownRecord: { Shots: 8 }, hasWon: true }));
+decided.onLeave();
+assert.equal(decided.object().Load('left'), 'true 8', 'the page is closed after the battle was decided');
+decided.object().Save('left', undefined);
+const stayed = screenWith(keeper);
+stayed.open(true, null);
+stayed.dispose();
+assert.equal(stayed.object().Load('left'), undefined, 'not after the result');
+
 // ---- a page that joined shows what the host sent ----
 const own = battle();
 own.net = netOf('client');

@@ -19,6 +19,7 @@ import { GroundCity } from './groundcity.js';
 import { GroundTraffic } from './groundtraffic.js';
 import { drawnSolidOf } from './collmesh.js';
 import { clamp, eased, easedBetween, noise, shapeField } from './groundshape.js';
+import { Waves } from './waves.js';
 
 export const MAP_CELL = 20; // units between two corners of a land map
 
@@ -43,12 +44,17 @@ export const GROUND_NUMBERS = {
   craftFall: false, // whether craft shot down fall to the ground (groundfalls.js)
   isMade: false, // whether the map was made for such a battle and is taken as it is (groundmade.js)
   hasCountry: false, // whether open country goes on past the edge of a made map, as round other maps
+  country: null, // how the open country past the map is made (groundcountry.js), or null: the engine chooses
   isDrawn: true, // whether the ground is seen: a made map can have models of its own over it
   floor: null, // the height on the map that is height 0 of the battle, or null: its middling ground
   notSolid: [], // parts of names of things on a made map that craft and shots go through
   looks: [], // things that stand in a pose or a tint of their own (groundposes.js)
+  far: [], // lighter models and draw distances for props (groundfar.js)
   lanes: [], // along which things fly (groundtraffic.js)
   city: null, // how a city goes on past its map (groundcity.js), or null: the land beyond it is open country
+  waves: null, // how high plain water stands in waves (waves.js)
+  waterContacts: [], // what water does to craft that touch it (watercontact.js)
+  shotsPassWater: false, // whether shots fly through it
   ways: '' // the file with the ways through it (groundways.js)
 };
 
@@ -62,6 +68,7 @@ const PIECE = 150; // the longest piece of a line looked at at once
 const MOST_CELLS = 4000;
 const LEVEL_EDGE = 0.35;
 const ABOVE_WATER = 8;
+const SLOPE = 6; // units to either side between which the slope of a wave is taken
 
 // The lines of one axis: even over the battle and its margin, then further and further apart.
 function linesOver(half, { margin, cell, reach }) {
@@ -106,6 +113,8 @@ export class FlightGround {
     // the buildings a mode's script put on it (groundbuildings.js), and the fight it wants to be seen below (groundfight.js)
     this.site = null;
     this.fight = null;
+    this.waves = null;
+    this.isDry = false; // (see withoutWater)
     this.measure(map);
     this.city = this.numbers.city ? new GroundCity(this, this.numbers.city) : null;
     this.beyond = this.city
@@ -120,6 +129,7 @@ export class FlightGround {
     this.ways = null; // the ways computer pilots know through it (groundways.js)
     this.standing = new GroundThings(this, modelOf);
     this.traffic = modelOf && this.numbers.lanes.length ? new GroundTraffic(this.numbers.lanes, file => drawnSolidOf(modelOf(file))) : null;
+    if (this.numbers.waves && map.terrain.water?.mode === 1) this.waves = new Waves(this, this.numbers.waves);
   }
 
   // What stands on the ground: [{ type, model, x, y, z, heading, tilt, scale, isSolid, matrix }]
@@ -146,6 +156,8 @@ export class FlightGround {
     const sorted = Float32Array.from(terrain.heights).sort();
     this.base = numbers.floor ?? sorted[sorted.length >> 1];
     this.water = terrain.water?.mode ? this.fromMapHeight(terrain.water.level) : null;
+    // (`water` is its level now, which a script can move; `mapWater` that of the map)
+    this.mapWater = this.water;
     this.hasOpenWater = this.water !== null && !!terrain.water.on;
     const side = (terrain.size - 1) * MAP_CELL,
       low = this.fromMap(0, 0),
@@ -330,13 +342,29 @@ export class FlightGround {
 
   // How high the water is, where it lies over the ground, or -Infinity.
   waterAt(x, y) {
+    if (this.waves?.isSolid) return this.waves.drawnAt(x, y);
     return this.water !== null && this.water > this.heightAt(x, y) ? this.water : -Infinity;
+  }
+
+  // Moves the water on to this time of the battle.
+  follow(time) {
+    this.waves?.follow(time);
+  }
+
+  // What moves the water, made when a script first does.
+  movingWater() {
+    if (this.water === null || this.waves) return this.waves;
+    this.waves = new Waves(this, null);
+    // (the water as it stood may be in what was measured)
+    this.paths = null;
+    return this.waves;
   }
 
   // The ground, or the water over it.
   surfaceAt(x, y) {
     const height = this.heightAt(x, y);
-    return this.water !== null && this.water > height ? this.water : height;
+    if (this.water === null || this.water <= height) return height;
+    return this.waves?.isSolid ? Math.max(height, this.water + this.waves.drawnRiseAt(x, y)) : this.water;
   }
 
   normalAt(x, y, out) {
@@ -367,7 +395,7 @@ export class FlightGround {
     let sum = this.heightAt(x, y);
     for (let turn = 0; turn < 12; turn++)
       for (const share of [0.4, 0.8]) sum += this.heightAt(x + Math.cos((turn * Math.PI) / 6) * radius * share, y + Math.sin((turn * Math.PI) / 6) * radius * share);
-    return Math.max(sum / 25, this.water === null ? -Infinity : this.water + ABOVE_WATER);
+    return Math.max(sum / 25, this.water === null ? -Infinity : this.mapWater + ABOVE_WATER);
   }
 
   applyLevel(level, others) {
@@ -408,8 +436,11 @@ export class FlightGround {
       columns = Math.ceil((2 * outX) / PATH_CELL) + 1,
       rows = Math.ceil((2 * outY) / PATH_CELL) + 1,
       reach = Math.round(this.numbers.look / PATH_CELL),
-      heights = new Float32Array(columns * rows);
-    for (let row = 0, at = 0; row < rows; row++) for (let column = 0; column < columns; column++, at++) heights[at] = this.surfaceAt(column * PATH_CELL - outX, row * PATH_CELL - outY);
+      heights = new Float32Array(columns * rows),
+      // (water that moves is added when a height is asked for, so that the land is not measured again for it)
+      heightAt = (x, y) => (this.waves ? this.heightAt(x, y) : this.surfaceAt(x, y));
+    for (let row = 0, at = 0; row < rows; row++)
+      for (let column = 0; column < columns; column++, at++) heights[at] = heightAt(column * PATH_CELL - outX, row * PATH_CELL - outY);
     const raise = (x, y, height) => {
       const column = Math.floor((x + outX) / PATH_CELL),
         row = Math.floor((y + outY) / PATH_CELL);
@@ -431,6 +462,11 @@ export class FlightGround {
     return this.paths;
   }
 
+  // The highest that water with waves, or whose level moves, can stand. Where it is over all ground near, it is there.
+  get highestWater() {
+    return this.waves ? this.waves.highest : -Infinity;
+  }
+
   isKnown(x, y) {
     return Math.abs(x) < this.halfX + PATH_MARGIN - 200 && Math.abs(y) < this.halfY + PATH_MARGIN - 200;
   }
@@ -444,7 +480,10 @@ export class FlightGround {
       shareX = across - column,
       shareY = along - row,
       at = row * columns + column;
-    return (values[at] * (1 - shareX) + values[at + 1] * shareX) * (1 - shareY) + (values[at + columns] * (1 - shareX) + values[at + columns + 1] * shareX) * shareY;
+    const height =
+      (values[at] * (1 - shareX) + values[at + 1] * shareX) * (1 - shareY) +
+      (values[at + columns] * (1 - shareX) + values[at + columns + 1] * shareX) * shareY;
+    return Math.max(height, this.highestWater);
   }
 
   // The height a craft must stay above to be clear of everything near: hills, water, trees, buildings and domes. Things
@@ -463,7 +502,7 @@ export class FlightGround {
       // (each corner of the grid knows the next ones too)
       alongs = Math.max(1, Math.ceil(long / PATH_CELL)),
       asides = Math.max(1, Math.ceil(wide / PATH_CELL));
-    let highest = -Infinity;
+    let highest = this.highestWater;
     for (let i = 0; i <= alongs; i++)
       for (let k = 0; k <= asides; k++) {
         const along = ((2 * i) / alongs - 1) * long,
@@ -507,6 +546,15 @@ export class FlightGround {
   // building or a dome, or -1. outNormal gets the way the surface faces. forShots: buildings that are units of the battle
   // are left to the battle, which knows whose shots hit them.
   hit(x0, y0, z0, x1, y1, z1, outNormal = null, forShots = false) {
+    const first = this.hitSolid(x0, y0, z0, x1, y1, z1, outNormal, forShots),
+      share = this.domes.length ? this.hitDome(x0, y0, z0, x1, y1, z1, outNormal && met) : -1;
+    if (share < 0 || (first >= 0 && first <= share)) return first;
+    if (outNormal) copyTo(outNormal, met);
+    return share;
+  }
+
+  // The same without the domes, which light goes through.
+  hitSolid(x0, y0, z0, x1, y1, z1, outNormal = null, forShots = false) {
     let first = this.hitGround(x0, y0, z0, x1, y1, z1, outNormal);
     const take = share => {
       if (share < 0 || (first >= 0 && first <= share)) return;
@@ -515,7 +563,6 @@ export class FlightGround {
     };
     take(this.standing.hit(x0, y0, z0, x1, y1, z1, outNormal && met, forShots));
     if (this.traffic) take(this.traffic.hit(x0, y0, z0, x1, y1, z1, outNormal && met));
-    if (this.domes.length) take(this.hitDome(x0, y0, z0, x1, y1, z1, outNormal && met));
     return first;
   }
 
@@ -586,15 +633,39 @@ export class FlightGround {
       else row += dy > 0 ? 1 : -1;
       if (column < 0 || row < 0 || column > columns - 2 || row > rows - 2) break;
     }
-    return this.hitWater(z0, z1, found, outNormal);
+    return this.waves?.isSolid ? this.hitWaves(x0, y0, z0, x1, y1, z1, found, outNormal) : this.hitWater(z0, z1, found, outNormal);
   }
 
   hitWater(z0, z1, found, outNormal) {
-    if (this.water === null || Math.min(z0, z1) >= this.water) return found;
+    if (this.water === null || this.isDry || Math.min(z0, z1) >= this.water) return found;
     const share = z0 <= this.water ? 0 : (z0 - this.water) / (z0 - z1);
     if (found >= 0 && found <= share) return found;
     if (outNormal) facing(outNormal, 0, 0);
     return share;
+  }
+
+  hitWaves(x0, y0, z0, x1, y1, z1, found, outNormal) {
+    const share = this.isDry ? -1 : this.waves.hit(x0, y0, z0, x1, y1, z1);
+    if (share < 0 || (found >= 0 && found <= share)) return found;
+    if (outNormal) this.waterNormal(x0 + (x1 - x0) * share, y0 + (y1 - y0) * share, outNormal);
+    return share;
+  }
+
+  // The way the water faces.
+  waterNormal(x, y, out) {
+    if (!this.waves?.isSolid) return facing(out, 0, 0);
+    const at = (toX, toY) => this.water + this.waves.riseAt(x + toX, y + toY, this.water - this.heightAt(x + toX, y + toY));
+    return facing(out, (at(SLOPE, 0) - at(-SLOPE, 0)) / (2 * SLOPE), (at(0, SLOPE) - at(0, -SLOPE)) / (2 * SLOPE));
+  }
+
+  // What `work` gives where no line meets the water, only the ground under it and what stands there.
+  withoutWater(work) {
+    this.isDry = true;
+    try {
+      return work();
+    } finally {
+      this.isDry = false;
+    }
   }
 
   // ---- domes ----

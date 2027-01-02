@@ -6,6 +6,8 @@ import { AutoTurrets } from '../public/js/game/autoturrets.js';
 import { ControlRules } from '../public/js/game/controlrules.js';
 import { CraftOffers } from '../public/js/game/craftoffers.js';
 import { stepHidden } from '../public/js/game/hiddenhost.js';
+import { PilotRecords } from '../public/js/game/pilotrecords.js';
+import { Seating } from '../public/js/game/seating.js';
 import { RepairShips } from '../public/js/game/repairships.js';
 import { ShooterBattle } from '../public/js/game/shooterbattle.js';
 import { SpaceDirector } from '../public/js/game/spacefleet.js';
@@ -128,6 +130,8 @@ function battle() {
   director.s = pilot;
   pilot.offers = new CraftOffers(pilot);
   pilot.offers.set(mine, [{ Type: 'Dart', Turret: { Shot: 'Shot', Range: 600, Delay: 0.7, Damage: 9 } }]);
+  pilot.records = new PilotRecords(pilot);
+  pilot.seating = new Seating(pilot);
   pilot.repairShips = new RepairShips(pilot);
   pilot.autoTurrets = new AutoTurrets(pilot);
   return {

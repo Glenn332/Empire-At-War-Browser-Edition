@@ -1,6 +1,7 @@
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { env } from './env.js';
 import { DEPTHS_WGSL } from '../game/grounddepths.js';
+import { HAZE_LAYER_ROWS } from '../game/hazelayers.js';
 import { DETAILED_LAYER_WGSL } from '../game/grounddetail.js';
 import { MAX_TEXTURES } from '../d3d9/limits.js';
 import { SHOT_LIGHT_WGSL } from '../shotlight.js';
@@ -23,6 +24,7 @@ struct Pass {
   boltTint: array<vec4f, 16>,
   shadowTint: vec3f, _f: f32,
   depths: vec4f, deepHaze: vec4f, deepShade: vec4f,
+  hazeLayers: array<vec4f, ${HAZE_LAYER_ROWS}>,
 }
 @group(0) @binding(0) var<uniform> P: Pass;
 // (the share of a place's look that comes through cloud round the eye: throughCloud in model.js)
@@ -98,6 +100,7 @@ const LIGHTING_KEYS = [
   'depths',
   'deepHaze',
   'deepShade',
+  'hazeLayers',
   'fowMap',
   'fowSide'
 ];
@@ -276,23 +279,27 @@ struct VOut {
 fn bayer2(a0: vec2f) -> f32 { let a = floor(a0); return fract(a.x / 2.0 + a.y * a.y * 0.75); }
 fn bayer4(a: vec2f) -> f32 { return bayer2(0.5 * a) * 0.25 + bayer2(a); }
 fn tinted(c: vec3f, t: vec4f) -> vec3f { return select(mix(c, t.rgb, t.a), c, t.a < 0.0); }
-fn objectTint(t: vec4f) -> vec4f { return select(vec4f(1.0), vec4f(t.rgb, t.a + 2.0), t.a < 0.0 && t.a > -4.0); }
+fn objectTint(t: vec4f) -> vec4f { return select(vec4f(1.0), vec4f(t.rgb, t.a + 2.0), t.a < 0.0 && t.a > -2.5); }
+// (alpha -3: a craft over a land map, where it is: how much of the sun, of the sky and of the highlight it gets, game/craftshade.js)
+fn hullLight(c: vec3f, own: f32) -> vec3f { let p = max(max(c.r, c.g), max(c.b, 0.001)); return c * select(1.0, (0.7 + 0.35 * (1.0 - exp((0.7 - p) * 2.0))) / p, own > 0.5 && p > 0.7); }
+fn placeShade(t: vec4f, s: vec4f) -> vec4f { return select(select(vec4f(1.0, 1.0, 1.0, 0.0), vec4f(s.rgb, 1.0), s.a < -2.5 && s.a > -3.5), vec4f(t.rgb, 1.0), t.a < -2.5 && t.a > -3.5); }
 fn cutAway(t: vec4f, at: vec3f) -> bool { return t.a < -4.0 && dot(at.xy, t.xy) < t.z; }
 fn haze(at: vec3f) -> f32 { return select(1.0, clamp((P.fogRange.y - distance(P.cameraPosition, at)) / max(1.0, P.fogRange.y - P.fogRange.x), 0.0, 1.0), P.fogRange.y > 0.0); }
 `);
+  // (a depth twin of what is cut out of its picture, as leaves are, is cut out too)
   if (depthOnly) {
-    if (!on('UNLIT')) {
+    if (!on('UNLIT') || (depth && on('ALPHA'))) {
       L.push(`
 @fragment fn fs(v: VOut) {
-  ${!depth && on('ALPHA') ? 'let base = textureSample(mapT, mapS, v.vUv);' : ''}
+  ${on('ALPHA') ? 'let base = textureSample(mapT, mapS, v.vUv);' : ''}
   ${
-    fades
+    fades && !on('UNLIT')
       ? `let fc = v.pos.xy;
   if (D.ghost > 0.5 && glMod(floor(fc.x) + floor(fc.y), 2.0) < 1.0) { discard; }
   if (D.dissolve > 0.0 && bayer4(fc) < D.dissolve) { discard; }`
       : ''
   }
-  ${!depth && on('ALPHA') ? 'if (base.a * D.opacity <= D.alphaRef) { discard; }' : ''}
+  ${on('ALPHA') ? 'if (base.a * D.opacity <= D.alphaRef) { discard; }' : ''}
 }`);
     }
     return L.join('');
@@ -300,6 +307,7 @@ fn haze(at: vec3f) -> f32 { return select(1.0, clamp((P.fogRange.y - distance(P.
   if (depth) {
     L.push(`
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
+  ${on('ALPHA') ? 'if (textureSample(mapT, mapS, v.vUv).a * D.opacity <= D.alphaRef) { discard; }' : ''}
   ${
     on('UNLIT') || !fades
       ? ''
@@ -372,12 +380,12 @@ fn rock(p: vec3f) -> f32 {
   a *= oc.a;
   ${
     on('NEBULA')
-      ? 'return vec4f(albedo * v.vShade * D.opacity * D.glow * haze(v.vWorldPos), 1.0);'
+      ? 'return vec4f(albedo * v.vShade * D.opacity * D.glow * haze(v.vWorldPos) * layersClear(v.vWorldPos), 1.0);'
       : on('NATIVE_MESH_ADDITIVE')
-        ? 'return vec4f(col * oc.a * D.opacity * D.glow * haze(v.vWorldPos), 1.0);'
+        ? 'return vec4f(col * oc.a * D.opacity * D.glow * haze(v.vWorldPos) * layersClear(v.vWorldPos), 1.0);'
         : on('ADDITIVE')
-          ? 'return vec4f(col * a * D.opacity * D.glow * haze(v.vWorldPos), 1.0);'
-          : 'return vec4f(mix(hazeAt(v.vWorldPos), col, haze(v.vWorldPos)), a * D.opacity);'
+          ? 'return vec4f(col * a * D.opacity * D.glow * haze(v.vWorldPos) * layersClear(v.vWorldPos), 1.0);'
+          : 'return vec4f(inHaze(col, v.vWorldPos, haze(v.vWorldPos)), a * D.opacity);'
   }
 }`);
     return L.join('');
@@ -426,10 +434,11 @@ fn rock(p: vec3f) -> f32 {
   var shadowLit = sunlit(v.vWorldPos, normalize(v.vNormal) * select(-1.0, 1.0, front));
   ${on('SELF_SHADOW') ? 'if (P.shadowOn > 0.5) { shadowLit = min(shadowLit, smoothstep(-0.05, 0.0, dot(normalize(v.vNormal) * select(-1.0, 1.0, front), P.sunDir))); }' : ''}
   let mapShadow = P.shadowTint.x >= 0.0;
-  let sun = select(mix(0.38, 1.0, shadowLit), 1.0, mapShadow);
+  let own = placeShade(v.vTint, D.tint);
+  let sun = select(mix(mix(0.38, 0.12, own.w), 1.0, shadowLit), 1.0, mapShadow && own.w < 0.5) * own.x;
   let sunTerm = ${on('BUMP') ? 'clamp(dot(storedNormal, P.sunDir), 0.0, 1.0)' : 'fillTerm(gn, P.sunDir)'};
   let deepShare = shadeShare(v.vWorldPos);
-  var light = mix(P.ambient, P.deepShade.rgb, deepShare) + (P.fillColor * fillTerm(gn, P.fillDir) + P.fillColor2 * fillTerm(gn, P.fillDir2)) * (1.0 - deepShare) + P.sunColor * sunTerm * sun;
+  var light = (mix(P.ambient, P.deepShade.rgb, deepShare) + (P.fillColor * fillTerm(gn, P.fillDir) + P.fillColor2 * fillTerm(gn, P.fillDir2)) * (1.0 - deepShare)) * own.y + P.sunColor * sunTerm * sun;
   var boltSum = vec3f(0.0);
   for (var bi = 0; bi < 16; bi++) {
     if (f32(bi) >= P.boltN) { break; }
@@ -441,17 +450,17 @@ fn rock(p: vec3f) -> f32 {
   light += limitShotLight(min(boltSum, vec3f(1.4)), light);
   let vv = normalize(P.cameraPosition - v.vWorldPos);
   let highlight = clamp(dot(storedNormal, normalize(P.sunDir + vv)), 0.0, 1.0);
-  let sp = pow(highlight, 16.0) * sun;
+  let sp = pow(highlight, 16.0) * sun * own.z;
   let ls = objectTint(D.tint) * objectTint(v.vTint);
   ${
     on('NATIVE_MESH_GLOSS_EMISSIVE')
       ? 'var col = albedo * D.emissive * 2.0;'
       : on('SPECGLOW')
-        ? `let sh = pow(max(highlight, 1e-4), st.a * 32.0) * sun;
-  var col = albedo * D.diffuse * light * ls.rgb + P.sunSpecular * st.rgb * sh + D.emissive * nt.a;`
-        : 'var col = albedo * (2.0 * D.emissive + D.diffuse * light * ls.rgb) + D.specular * P.sunSpecular * sp * gloss;'
+        ? `let sh = pow(max(highlight, 1e-4), st.a * 32.0) * sun * own.z;
+  var col = albedo * hullLight(D.diffuse * light * ls.rgb, own.w) + P.sunSpecular * st.rgb * sh + D.emissive * nt.a;`
+        : 'var col = albedo * (2.0 * D.emissive + hullLight(D.diffuse * light * ls.rgb, own.w)) + D.specular * P.sunSpecular * sp * gloss;'
   }
-  ${on('REFLECT') ? 'col += skyAt(reflect(-vv, n)) * D.specular * nt.a;' : ''}
+  ${on('REFLECT') ? 'col += skyAt(reflect(-vv, n)) * D.specular * nt.a * own.y;' : ''}
   col = tinted(col, D.tint);
   col = tinted(col, v.vTint);
   ${
@@ -461,8 +470,10 @@ fn rock(p: vec3f) -> f32 {
       : ''
   }
   ${on('FOW_DIM') ? 'col *= seen;' : ''}
-  col = mix(hazeAt(v.vWorldPos), col, haze(v.vWorldPos));
-  if (mapShadow) { col *= mix(vec3f(1.0), mix(P.shadowTint, vec3f(1.0), shadowLit), throughCloud(v.vWorldPos)); }
+  let layered = P.hazeLayers[0].z > 0.5; // (layers of haze lie before the shadow on a thing)
+  if (!layered) { col = inHaze(col, v.vWorldPos, haze(v.vWorldPos)); }
+  if (mapShadow && own.w < 0.5) { col *= mix(vec3f(1.0), mix(P.shadowTint, vec3f(1.0), shadowLit), throughCloud(v.vWorldPos)); }
+  if (layered) { col = inHaze(col, v.vWorldPos, haze(v.vWorldPos)); }
   ${on('ALPHA') && !cutEarly ? cut : ''}
   return vec4f(col, ${on('ALPHA') ? 'base.a * ' : ''}D.opacity * ls.a);
 }`);
@@ -516,7 +527,7 @@ const model = {
   fades: hasFades,
   depthFragment(m) {
     const D = m.defines || {};
-    return !D.UNLIT;
+    return !D.UNLIT || (!!D.ALPHA && m.fragmentShader === env.programSources.DEPTH_FRAG);
   },
   key(m, instanced, opts) {
     const D = m.defines || {},
@@ -724,7 +735,7 @@ const terrainCode = (isDetailed, finish = null) =>
   PASS_WGSL +
   `
 struct Draw { model: mat4x4f, modelView: mat4x4f }
-struct Terrain { texU: array<vec4f, ${TERRAIN_SLOTS}>, texV: array<vec4f, ${TERRAIN_SLOTS}>, matDiffuse: array<vec4f, ${TERRAIN_SLOTS}>, matSpecular: array<vec4f, ${TERRAIN_SLOTS}>, cloudAt: vec4f, side: vec4f, glowAt: array<vec4f, 8>, glowTint: array<vec4f, 8>, occAt: array<vec4f, 16>, lit: vec4f${finish ? ', finish: vec4f, strata: vec4f, rocky: vec4f' : ''} }
+struct Terrain { texU: array<vec4f, ${TERRAIN_SLOTS}>, texV: array<vec4f, ${TERRAIN_SLOTS}>, matDiffuse: array<vec4f, ${TERRAIN_SLOTS}>, matSpecular: array<vec4f, ${TERRAIN_SLOTS}>, cloudAt: vec4f, side: vec4f, glowAt: array<vec4f, 8>, glowTint: array<vec4f, 8>, occAt: array<vec4f, 16>, lit: vec4f${finish ? ', finish: vec4f, strata: vec4f, rocky: vec4f, lampAt: vec4f' : ''} }
 @group(1) @binding(0) var mapT: texture_2d_array<f32>;
 @group(1) @binding(1) var mapS: sampler;
 @group(1) @binding(2) var bumpT: texture_2d_array<f32>;
@@ -785,7 +796,7 @@ ${isDetailed ? DETAILED_LAYER_WGSL : TERRAIN_LAYER}
     if (w.z > 0.004) { c += layer(Ly.z) * w.z; }
     if (w.w > 0.004) { c += layer(Ly.w) * w.w; }
   }
-  c *= cl * mix(max(P.shadowTint, vec3f(0.0)), vec3f(1.0), sunlit(vWorld));${finish?.applied || ''}
+  ${finish ? 'let shade ' : 'c *'}= cl * mix(max(P.shadowTint, vec3f(0.0)), vec3f(1.0), sunlit(vWorld));${finish ? '\n  c *= shade;' : ''}${finish?.applied || ''}
   var glow = vec3f(0.0);
   let glowN = i32(T.lit.x);
   if (glowN > 0) {
@@ -804,7 +815,7 @@ ${isDetailed ? DETAILED_LAYER_WGSL : TERRAIN_LAYER}
   }
   c = c * occ + glow * (vec3f(0.35) + c);
   let clear = select(1.0, clamp((P.fogRange.y - distance(P.cameraPosition, vWorld)) / max(1.0, P.fogRange.y - P.fogRange.x), 0.0, 1.0), P.fogRange.y > 0.0);
-  return vec4f(mix(hazeAt(vWorld), c * v.vShade * mix(0.3, 1.0, seen), clear), 1.0);
+  return vec4f(inHaze(c * v.vShade * mix(0.3, 1.0, seen), vWorld, clear), 1.0);
 }`;
 
 const isGround = m => m.isShaderMaterial && !!m.uniforms && !!m.uniforms.texU && !!m.uniforms.bump && !!m.uniforms.cloudAt;
@@ -874,20 +885,20 @@ const terrain = {
   params() {}
 };
 
-// The ground with a finish: { declared, read, applied } in WGSL, one more texture and twelve more numbers.
+// The ground with a finish: { declared, read, applied } in WGSL, two more textures and sixteen more numbers.
 export const finishedTerrain = finish => ({
   ...terrain,
   name: 'finished terrain',
   match: m => isGround(m) && !!m.uniforms.finish,
   key: m => (m.uniforms.detailed ? 'terrain|finished|detailed' : 'terrain|finished'),
   code: m => terrainCode(!!m.uniforms.detailed, finish),
-  layout: [...terrain.layout.slice(0, 8), ...texBinding(9), terrain.layout[8]],
-  textures: m => [...terrain.textures(m), m.uniforms.foot.value],
+  layout: [...terrain.layout.slice(0, 8), ...texBinding(9), ...texBinding(11), terrain.layout[8]],
+  textures: m => [...terrain.textures(m), m.uniforms.foot.value, m.uniforms.lampLight.value],
   block: {
-    size: terrain.block.size + 48,
+    size: terrain.block.size + 64,
     fill(m, f) {
       terrain.block.fill(m, f);
-      ['finish', 'strata', 'rocky'].forEach((name, i) => vec4(f, terrain.block.size / 4 + 4 * i, m.uniforms[name].value));
+      ['finish', 'strata', 'rocky', 'lampAt'].forEach((name, i) => vec4(f, terrain.block.size / 4 + 4 * i, m.uniforms[name].value));
     }
   }
 });
@@ -1118,6 +1129,8 @@ export function simple(spec) {
     textures: m => [...(spec.textures || []).map(t => m.uniforms[t] && m.uniforms[t].value), ...(spec.soft ? [env.softDepth] : [])],
     soft: spec.soft ? () => true : undefined,
     copiesScene: spec.copiesScene, // (scenepicture.js)
+    // (false: it has no use for a thing's place before the camera, which is another in every frame)
+    modelView: spec.modelView,
     params(m, f, base) {
       const U = m.uniforms;
       for (const [name, kind, k] of at) {
@@ -1294,7 +1307,7 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(
   // a closed cloud over all of it, as in terrain.js
   col = mix(col, D.cover.rgb * (0.78 + 0.34 * dot(c.rgb, vec3f(0.333)) * c.a), D.cover.a);
   // the map's fog toward the horizon (see SKY_HAZE in terrain.js)
-  if (P.fogRange.y > 0.0) { col = mix(col, P.fogTint, 1.0 - smoothstep(-0.02, 0.2, normalize(v.vDir).z)); }
+  if (P.fogRange.y > 0.0) { col = mix(inLayers(col, P.cameraPosition + normalize(v.vDir) * P.fogRange.y), P.fogTint, 1.0 - smoothstep(-0.02, 0.2, normalize(v.vDir).z)); }
   return vec4f(col, 1.0);
 }`
 });

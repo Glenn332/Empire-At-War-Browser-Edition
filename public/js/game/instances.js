@@ -491,7 +491,7 @@ export class Instances {
         tb = c.z;
         ta = c.w;
       }
-      const fading = ta < -1.001;
+      const fading = ta < -1.001 && ta > -2.5; // (-3: the light where a craft is, craftshade.js)
       const world = obj.matrixWorld;
       if (plane) {
         if (u.instMerges) {

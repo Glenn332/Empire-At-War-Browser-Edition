@@ -113,6 +113,8 @@ export class Shot {
     this.damageType = made.damageType;
     this.owner = made.owner;
     this.from = made.from;
+    this.person = made.person; // who fired it with their own hands, for what a mode counts (pilotrecords.js)
+    this.isSelfAimed = made.isSelfAimed; // by a turret that aims itself
     this.shields = made.shields;
     this.hull = made.hull;
     this.homing = made.homing;

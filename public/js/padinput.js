@@ -6,7 +6,7 @@ import trap, { drivePointer, drivenEvent } from './pointertrap.js';
 import touch from './touch.js';
 import { inputState, setInputMethod, sharePointerPlace, shareWantedMode, watchInputMethod } from './inputmethod.js';
 import { padSetting } from './padsettings.js';
-import { connectPadView, padView as view } from './padview.js';
+import { connectPadView, padScreen, padView as view } from './padview.js';
 import { BUTTON, BUTTON_COUNT, givePadButton, isPadButtonAwaited, padLayout } from './padlayouts.js';
 import { keysOf, scrollScale } from './game/keybinds.js';
 import { fastForwardToggle } from './game/galacticspeed.js';
@@ -154,11 +154,13 @@ function dialogOpen(game) {
 }
 
 // 'own': Battlefront reads the controller itself. 'deploy': so does its launch screen, but the right stick moves the
-// pointer. 'map': the galaxy or a battle from above. 'photo': photo mode. 'menu': everything else.
+// pointer. 'map': the galaxy or a battle from above. 'photo': photo mode. 'screen': a screen that has the controller to
+// itself. 'menu': everything else.
 function modeNow(game) {
   if (isInHeadset()) return 'own'; // (menus and the pointer are on a screen the player does not see)
   if (padKeyboardOpen()) return 'menu';
   if (photoMode.isOn) return photoMode.isClean ? 'photo-clean' : 'photo';
+  if (padScreen.shown?.isInFront) return 'screen';
   if (!game?.setup || game.setup.attract || dialogOpen(game)) return 'menu';
   if (document.querySelector('#loading:not(.hidden), #splash:not(.hidden)')) return 'menu';
   const shooter = game.shooter || game.spaceShooter;
@@ -364,15 +366,20 @@ function turnWheel(direction, held, onMap) {
   }
 }
 
-function wheelStep(push, real, every, held, onMap) {
+// Whether a stick or trigger held this far turns the wheel one notch now.
+function isNotchDue(push, real, every) {
   if (Math.abs(push) < 0.1) {
     state.wheelWait = 0;
-    return;
+    return false;
   }
   state.wheelWait -= real * Math.abs(push);
-  if (state.wheelWait > 0) return;
+  if (state.wheelWait > 0) return false;
   state.wheelWait = every;
-  turnWheel(Math.sign(push), held, onMap);
+  return true;
+}
+
+function wheelStep(push, real, every, held, onMap) {
+  if (isNotchDue(push, real, every)) turnWheel(Math.sign(push), held, onMap);
 }
 
 // ---- the modes ----
@@ -390,6 +397,12 @@ function menuStep(pad, axes, real, held, isDown, isUp) {
     if (padKeyboardOpen()) closePadKeyboard();
     else tapKey('Escape');
   }
+}
+
+// The pointer stays where it is: the script goes from one thing to the next by the buttons. The right stick scrolls.
+function screenStep(screen, axes, real, isDown) {
+  screen.padKeys(isDown, axes[0], axes[1]);
+  if (padScreen.shown === screen && isNotchDue(axes[3], real, SCROLL_EVERY)) screen.told('On_Wheel', Math.sign(axes[3]));
 }
 
 function openGameMenu(game) {
@@ -563,7 +576,7 @@ function changeMode(mode) {
   state.pointsInDeploy = false;
   // a button still down from the last screen does nothing in the next
   for (let button = 0; button < BUTTON_COUNT; button++) if (state.held[button]) state.taken.add(button);
-  if (mode === 'own' || mode === 'deploy' || isPhoto(mode)) drivePointer(false);
+  if (mode === 'own' || mode === 'deploy' || mode === 'screen' || isPhoto(mode)) drivePointer(false);
 }
 
 // The pointer keeps its place when the player goes from one page of a multiplayer game to the next.
@@ -629,6 +642,7 @@ function step(now) {
     return;
   }
   if (isPhoto(mode)) photoMode.pad(axes, held, button => pad.buttons[button]?.value || 0, isDown, real);
+  else if (mode === 'screen') screenStep(padScreen.shown, axes, real, isDown);
   else if (mode === 'menu') menuStep(pad, axes, real, held, isDown, isUp);
   else if (mode === 'map') mapStep(game, pad, axes, real, held, isDown, isUp);
   else {
@@ -643,7 +657,7 @@ function fillView(pad, axes) {
   view.vibrationActuator = padSetting('vibration') ? pad.vibrationActuator || null : null;
   for (let index = 0; index < 4; index++) view.axes[index] = axes[index];
   const isPointing = state.mode === 'deploy',
-    isElsewhere = state.mode === 'menu' || isPhoto(state.mode);
+    isElsewhere = state.mode === 'menu' || state.mode === 'screen' || isPhoto(state.mode);
   if (isPointing) view.axes[2] = view.axes[3] = 0;
   if (isPhoto(state.mode)) view.axes.fill(0);
   for (let button = 0; button < BUTTON_COUNT; button++) {

@@ -5,6 +5,7 @@
 //   <Depths From="0" To="-600" Haze="0.05 0.14 0.16" Shade="0.1 0.22 0.25" />
 
 import { colorOf } from './effectrows.js';
+import { HAZE_LAYERS_GLSL, HAZE_LAYERS_WGSL } from './hazelayers.js';
 
 const BRIGHTEST = 4; // times white
 
@@ -30,13 +31,18 @@ export function setDepths(lighting, depths) {
 }
 
 // hazeAt: the colour of the haze at a place. shadeShare: how far the light all round, all but that of the sun, has gone
-// over into deepShade there. The second is its twin for WebGPU.
+// over into deepShade there. inHaze: a colour at a place as it is seen from the eye, through the layers of haze too
+// (hazelayers.js); clear: how much of it the haze by distance leaves. The second is its twin for WebGPU.
 export const DEPTHS_GLSL = `
 uniform vec2 depths; uniform vec4 deepHaze, deepShade;
 float deepAt(vec3 place) { return clamp((depths.x - place.z) * depths.y, 0.0, 1.0); }
 vec3 hazeAt(vec3 place) { return mix(fogTint, deepHaze.rgb, deepHaze.a * deepAt(place)); }
-float shadeShare(vec3 place) { return deepShade.a * deepAt(place); }`;
+float shadeShare(vec3 place) { return deepShade.a * deepAt(place); }
+${HAZE_LAYERS_GLSL}
+vec3 inHaze(vec3 color, vec3 place, float clear) { return mix(hazeAt(place), inLayers(color, place), clear); }`;
 export const DEPTHS_WGSL = `
 fn deepAt(place: vec3f) -> f32 { return clamp((P.depths.x - place.z) * P.depths.y, 0.0, 1.0); }
 fn hazeAt(place: vec3f) -> vec3f { return mix(P.fogTint, P.deepHaze.rgb, P.deepHaze.a * deepAt(place)); }
-fn shadeShare(place: vec3f) -> f32 { return P.deepShade.a * deepAt(place); }`;
+fn shadeShare(place: vec3f) -> f32 { return P.deepShade.a * deepAt(place); }
+${HAZE_LAYERS_WGSL}
+fn inHaze(color: vec3f, place: vec3f, clear: f32) -> vec3f { return mix(hazeAt(place), inLayers(color, place), clear); }`;

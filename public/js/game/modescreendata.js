@@ -7,6 +7,8 @@
 //
 // The elements a table holds are its list part, so rows and lists nest.
 import { LuaRef } from '../lua.js';
+import { RUN_KINDS, cleanRun } from './keptruns.js';
+import { SCENE_KINDS, cleanScene } from './scenedata.js';
 
 const FRAMES = ['pane', 'rail', 'note', 'menu', 'window', 'bar', 'order'];
 const HOLDERS = ['row', 'chips', 'grid', 'list', 'card', 'links', 'swatches', 'crumbs', 'heading', 'entry', 'footer', 'line', 'columns', 'column', 'table'];
@@ -360,8 +362,10 @@ export function cleanScreen(data) {
   };
 }
 
-// A HUD element, or null for something that is none.
+// A HUD element, a part of the scene or a run, or null for something that is neither.
 export function cleanElement(element) {
+  if (SCENE_KINDS.includes(element?.kind)) return cleanScene(element);
+  if (RUN_KINDS.includes(element?.kind)) return cleanRun(element);
   if (!HUD_KINDS.includes(element?.kind) || ![element.x, element.y].every(Number.isFinite)) return null;
   const number = name => (Number.isFinite(element[name]) ? { [name]: element[name] } : {});
   return {

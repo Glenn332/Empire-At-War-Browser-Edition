@@ -390,6 +390,7 @@ if (station) {
 
 {
   const { SpaceShooter } = await import('../public/js/game/spaceshooter.js');
+  const { Cruise } = await import('../public/js/game/craftcruise.js');
   const { w: world, empire } = battle(2);
   const fighter = world.spawn(T('TIE_Fighter_Squadron'), empire, 0, 0).fighters[0];
   fighter.z = 2400;
@@ -398,7 +399,7 @@ if (station) {
   world.launch = () => true;
   const pilot = Object.assign(Object.create(SpaceShooter.prototype), {
     world, me: fighter, ctl: { fire: true }, energy: 1, stats: { shots: 0 }, cam: { shake: 0 },
-    q: new THREE.Quaternion(), r: {}, alternate: { step() {}, leavesOut: () => false }
+    q: new THREE.Quaternion(), r: {}, alternate: { step() {}, leavesOut: () => false }, cruise: new Cruise()
   });
   pilot.buildGuns();
   pilot.fighterGuns(fighter, DT);

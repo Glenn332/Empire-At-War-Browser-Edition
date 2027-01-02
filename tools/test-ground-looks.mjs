@@ -37,12 +37,21 @@ assert.deepEqual(
   [readGroundLook(null).sun, 2500, undefined, false, true, undefined],
   'one that stands alone'
 );
+const many = `<Ground_Look /><Ground_Look Lands="Urban" Many_Props="Yes" />
+  <Ground Map="My_City"><Ground_Look Many_Props="No" /></Ground><Ground Map="My_Wood"><Ground_Look Many_Props="Yes" /></Ground>`;
+assert.deepEqual(
+  [{ land: 'Desert' }, { land: 'Urban' }, { map: 'My_City', land: 'Urban' }, { map: 'My_Wood' }].map(
+    place => lookOf(many, place).manyProps
+  ),
+  [false, true, false, true],
+  'props are drawn in blocks only where a file says so'
+);
 assert.deepEqual(facts({}), [1.1, 900, 0.5, false, false, 'Howl'], 'a map that is not known');
 
 // Every attribute of every row, with nothing in it and with what does not belong there.
 const HIGHEST = 100000,
   ROWS = {
-    Ground_Look: ['Haze', 'Sun', 'Dimmest', 'Water_Setting', 'Lands', 'Alone'],
+    Ground_Look: ['Haze', 'Sun', 'Dimmest', 'Water_Setting', 'Many_Props', 'Lands', 'Alone'],
     Low_Flight: ['Over', 'Event', 'Volume'],
     Air: ['Haze', 'Streaks'],
     Depths: [],

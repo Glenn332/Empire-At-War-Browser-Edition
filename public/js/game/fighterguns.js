@@ -186,6 +186,7 @@ export class SelfAimedGuns {
     const options = {
       range: hardpoint.range,
       damage: hardpoint.projDamage,
+      isSelfAimed: true,
       shownFrom: this.lastPose.placed(place, elapsed),
       turret: turret && { index: unit.hardpoints.indexOf(hardpoint), barrel: hardpoint.fireIndex % turret.barrels.length, point: aim.point }
     };

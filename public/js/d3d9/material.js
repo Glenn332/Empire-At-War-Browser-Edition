@@ -1136,14 +1136,14 @@ function finishPixel(compiled, wgsl) {
   const { kind, source } = compiled.blend;
   if (kind === 'additive') {
     const strength = source === 5 ? ' * sw_color.a' : '';
-    const rgb = `sw_color.rgb${strength} * ${fade} * ${U}glow * haze(${worldPos})`;
+    const rgb = `sw_color.rgb${strength} * ${fade} * ${U}glow * haze(${worldPos}) * layersClear(${worldPos})`;
     lines.push(wgsl ? `return vec4f(${rgb}, 1.0);` : `gl_FragColor = vec4(${rgb}, 1.0);`);
     return lines;
   }
   if (compiled.lit) lines.push(...sceneLightLines(wgsl));
   lines.push(
     `sw_color = ${vec4}(tinted(tinted(sw_color.rgb, ${tint}), ${instanceTint}), sw_color.a);`,
-    `sw_color = ${vec4}(mix(hazeAt(${worldPos}), sw_color.rgb, haze(${worldPos})), sw_color.a);`
+    `sw_color = ${vec4}(inHaze(sw_color.rgb, ${worldPos}, haze(${worldPos})), sw_color.a);`
   );
   // (custom blends take the shader's colour as it is; alpha blends fade by their alpha, opaque ones by ours)
   const alpha = kind === 'custom' ? 'sw_color.a' : kind === 'alpha' ? `sw_color.a * ${fade}` : fade;
@@ -1200,7 +1200,8 @@ fn sw_cube(atlas: texture_2d<f32>, s: sampler, r: vec3f, level: f32) -> vec4f {
 `;
 
 const SHARED_GLSL = `
-vec4 objectTint(vec4 t) { return t.a < 0.0 && t.a > -4.0 ? vec4(t.rgb, t.a + 2.0) : vec4(1.0); }
+// (alpha -3: a craft over a land map, by how much light there is where it is, game/craftshade.js; a mod's shader has one light scale)
+vec4 objectTint(vec4 t) { return t.a < 0.0 && t.a > -4.0 ? (t.a < -2.5 ? vec4(vec3(0.5 * (t.r + t.g)), 1.0) : vec4(t.rgb, t.a + 2.0)) : vec4(1.0); }
 bool cutAway(vec4 t, vec3 at) { return t.a < -4.0 && dot(at.xy, t.xy) < t.z; }
 vec4 sw_fow(vec4 seen) { return vec4(vec3(mix(0.3, 1.0, seen.r)), 1.0); }
 vec4 sw_target(vec4 c, vec3 turn) { float edge = turn.z > 0.5 ? c.w : 1.0; return vec4(turn.x > 0.5 ? edge - c.x : c.x, turn.y > 0.5 ? edge - c.y : c.y, c.zw); }
@@ -1499,7 +1500,7 @@ fn sw_inverse(m: mat4x4f) -> mat4x4f {
 }
 `;
 const SUPPORT_WGSL = `
-fn objectTint(t: vec4f) -> vec4f { return select(vec4f(1.0), vec4f(t.rgb, t.a + 2.0), t.a < 0.0 && t.a > -4.0); }
+fn objectTint(t: vec4f) -> vec4f { return select(vec4f(1.0), select(vec4f(t.rgb, t.a + 2.0), vec4f(vec3f(0.5 * (t.r + t.g)), 1.0), t.a < -2.5), t.a < 0.0 && t.a > -4.0); }
 fn cutAway(t: vec4f, at: vec3f) -> bool { return t.a < -4.0 && dot(at.xy, t.xy) < t.z; }
 fn sw_fow(seen: vec4f) -> vec4f { return vec4f(vec3f(mix(0.3, 1.0, seen.r)), 1.0); }
 fn sw_target(c: vec4f, turn: vec3f) -> vec4f { let edge = select(1.0, c.w, turn.z > 0.5); return vec4f(select(c.x, edge - c.x, turn.x > 0.5), select(c.y, edge - c.y, turn.y > 0.5), c.zw); }

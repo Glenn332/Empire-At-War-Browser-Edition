@@ -31,4 +31,16 @@ for (let bits = 0; bits < 1 << flags.length; bits++) {
 
 const mirror = code({ ALPHA: 1, REFLECT: 1 }, null);
 assert.ok(mirror.indexOf('<= D.alphaRef') > mirror.lastIndexOf('skyAt('), 'a reflecting model tests after its reflection lookup');
+
+// The shadow of what is cut out has its holes too: a depth twin tests the picture, and only then.
+const model = families.find(f => f.name === 'model'),
+  twin = defines => new THREE.ShaderMaterial({ vertexShader: '// vert', fragmentShader: '// depth', defines, uniforms: {} });
+for (const own of [{}, { UNLIT: 1 }])
+  for (const depthOnly of [true, false]) {
+    const cut = model.code(twin({ ...own, ALPHA: 1 }), true, { depthOnly });
+    assert.equal(count(cut.slice(cut.indexOf('@fragment')), '<= D.alphaRef'), 1, 'its holes');
+    assert.ok(model.depthFragment(twin({ ...own, ALPHA: 1 })));
+    assert.ok(!model.code(twin(own), true, { depthOnly }).includes('<= D.alphaRef'), 'what is whole asks no picture');
+  }
+assert.ok(!model.depthFragment(twin({ UNLIT: 1 })));
 console.log('early cut-out: ok');

@@ -69,6 +69,8 @@ const { battleSnapshot } = await import('../public/js/game/spaceprobe.js');
 const { gameModes, modeSetup } = await import('../public/js/game/gamemodes.js');
 const { loadPrioritySets } = await import('../public/js/game/priorities.js');
 const { launchRules, spot } = await import('../public/js/game/remotepilot.js');
+const { controlObject } = await import('../public/js/game/controlrules.js');
+const { Seating } = await import('../public/js/game/seating.js');
 const { SpaceRecorder } = await import('../public/js/game/spacerecord.js');
 const { BattlefrontStream } = await import('../public/js/game/battlefrontstream.js');
 await loadPrioritySets();
@@ -169,6 +171,13 @@ class Pilot {
     if (message.k === 'ss-took' && message.ok) this.squad = battle.squads.find(squad => squad.id === message.id);
     if (message.k === 'ss-died' || message.k === 'ss-gone') this.squad = null;
     if (message.k === 'battleCorrection') this.revision = message.revision;
+    if (message.k === 'ss-record') this.record = message.r;
+    if (message.k === 'ss-rearm') this.rearms = [...(this.rearms || []), [message.id, message.n]];
+    if (message.k === 'ss-seat') {
+      this.seat = message.id;
+      tell({ k: 'ss-take', id: message.id }, this.peer);
+    }
+    if (message.k === 'ss-put') this.place = { x: message.p[0], y: message.p[1], z: message.p[2], heading: message.p[3] };
   }
 
   // Straight on at full speed, firing at an enemy now and then.
@@ -280,6 +289,7 @@ globalThis.onmessage({ data: { k: 'pilot', seats: structuredClone(players), name
 pilots.set(GUEST, guest);
 tell({ k: 'ss-ready' }, GUEST);
 const joinedAt = steps;
+battle.controlRules.set('Pilot_Records', 1);
 await until(() => steps > joinedAt + 300 && guest.fired > 5, 'the guest flies and fires');
 assert(guest.heard.has('battleState'), 'the guest is sent the battle');
 assert.notEqual(guest.squad, starter.squad);
@@ -287,6 +297,175 @@ await until(() => ages.own.size >= 3, 'the shots of the player who started the b
 assert.deepEqual([...ages.own].sort(), [0, 0.05, 0.1], 'at most a tenth of a second, and never into the future');
 assert.deepEqual([...ages.others], [0], "and nobody else's");
 battle.launch = launch;
+
+// ---- what each person did ----
+await until(() => guest.heard.has('ss-record') && starter.heard.has('ss-record'), 'each page hears of its own person');
+for (const pilot of [starter, guest]) {
+  const { Shots, Missiles, Craft } = pilot.record,
+    flown = Object.values(Craft);
+  assert(Shots + Missiles > 0 && flown.length > 0 && flown[0].Time > 0, JSON.stringify(pilot.record));
+}
+
+// ---- what a mode's script orders for single craft ----
+const { orders } = battle.controlRules,
+  idle = freshCraft(),
+  isWarship = unit => !unit.dead && !unit.isFighter && unit.isMobile && !unit.hyper && unit.speed > 1,
+  steaming = battle.units.find(isWarship);
+await until(() => alive(guest.squad) && alive(starter.squad), 'both fly');
+const held = [guest.squad, starter.squad, idle, ...(steaming ? [steaming] : [])],
+  unitOf = entity => (entity.isSquad ? alive(entity) : entity);
+for (const entity of held) {
+  orders.hold(entity, true);
+  for (const unit of entity.fighters || [entity]) unit.invulnerable = true;
+}
+const stood = held.map(unitOf).map(({ x, y, z }) => ({ x, y, z })),
+  before = steps,
+  fired = guest.fired;
+const heldUnits = held.map(unitOf);
+let shots = 0;
+battle.launch = function (...args) {
+  if (args[1].isFighter && heldUnits.includes(args[1])) shots++;
+  return launch.apply(this, args);
+};
+await until(() => steps > before + 90 && guest.fired > fired + 3, 'they are held for a while');
+heldUnits.forEach((unit, index) => {
+  const { x, y, z } = stood[index],
+    moved = Math.hypot(unit.x - x, unit.y - y, unit.z - z);
+  assert(!unit.dead && moved < 1, `${index} is held, but moved ${moved}`);
+  assert.equal(unit.speed, 0);
+});
+assert.equal(shots, 0, 'held craft do not fire, whatever a page sends');
+assert(guest.heard.has('battleCorrection'), 'the page that flies on is told where its craft is');
+for (const entity of held) orders.hold(entity, false);
+const letGo = steps;
+await until(() => steps > letGo + 90, 'they are let go');
+heldUnits.forEach((unit, index) => assert(Math.hypot(unit.x - stood[index].x, unit.y - stood[index].y) > 20, `${index} moves on`));
+assert.equal(orders.rows.size, 0);
+
+// guns that are switched off
+const gunners = heldUnits.filter(unit => unit.isFighter && !unit.dead);
+for (const entity of held) if (entity.isSquad) orders.setWeapons(entity, { Guns: false });
+shots = 0;
+const firedBefore = guest.fired;
+await until(() => alive(guest.squad) !== gunners[0] || guest.fired > firedBefore + 3, 'the guest pulls the trigger');
+assert.equal(shots, 0, 'no bolt leaves');
+for (const entity of held) if (entity.isSquad) orders.setWeapons(entity, { Guns: true });
+await until(() => alive(guest.squad) !== gunners[0] || shots > 0, 'and with guns they fire');
+
+// and the guns of ships and stations
+const crews = battle.units.filter(unit => !unit.dead && !unit.isFighter && unit.hardpoints?.length);
+let salvos = 0;
+battle.launch = function (...args) {
+  if (crews.includes(args[1])) salvos++;
+  return launch.apply(this, args);
+};
+await until(() => salvos > 5, 'ships fire');
+for (const unit of crews) orders.setWeapons(unit, { Guns: false, Missiles: false });
+salvos = 0;
+const silentAt = steps;
+await until(() => steps > silentAt + 150, 'they are silent');
+assert.equal(salvos, 0);
+for (const unit of crews) orders.setWeapons(unit, { Guns: true, Missiles: true });
+await until(() => salvos > 5, 'and fire again');
+battle.launch = launch;
+
+// the pace of a craft, against that of another of its kind of flying
+const calm = battle.squads
+  .filter(entity => !entity.dead && !entity.pilot && alive(entity) && entity.player.team === battle.teams[0])
+  .slice(0, 4);
+for (const entity of calm) orders.setPace(battle, entity, { Speed: 0.1, Seconds: 4 });
+const slowUntil = battle.time + 4;
+await until(() => battle.time > slowUntil - 0.7, 'they slow down');
+for (const entity of calm)
+  for (const unit of entity.fighters) if (!unit.dead) assert(unit.speed < unit.maxSpeed * 0.5, `${unit.speed} of ${unit.maxSpeed}`);
+await until(() => battle.time > slowUntil + 4, 'it ends');
+assert.equal(orders.rows.size, 0);
+assert(
+  calm.some(entity => entity.fighters.some(unit => !unit.dead && unit.speed > unit.maxSpeed * 0.5)),
+  'and they fly as usual'
+);
+
+// shields that go out for a while, and locks that break
+const { breakLocks, setShield } = await import('../public/js/game/battleevents.js'),
+  shielded = battle.units.filter(unit => !unit.dead && !unit.hyper && unit.maxShield > 0),
+  darkAt = battle.time;
+for (const unit of shielded) setShield(unit, 1, 8);
+await until(() => battle.time > darkAt + 6, 'they are out');
+for (const unit of shielded) if (!unit.dead) assert(unit.shieldBarDown && unit.shield < 1, `${unit.name}: ${unit.shield}`);
+await until(() => shielded.some(unit => !unit.dead && !unit.shieldBarDown && unit.shield > 1), 'they fill again');
+
+// a craft that is put somewhere else: the page flies on from there
+const { putCraft } = await import('../public/js/game/craftplace.js');
+await until(() => alive(guest.squad) && alive(starter.squad), 'both fly');
+const others = battle.squads.find(entity => !entity.dead && !entity.pilot && alive(entity) && !entity.fighters.some(unit => unit.hyper)),
+  moved = [guest.squad, starter.squad, others];
+moved.forEach((entity, index) => {
+  for (const unit of entity.fighters) unit.invulnerable = true;
+  assert(putCraft(battle, entity, { x: 1000 * index, y: 3000, z: 400, heading: 0, speed: 50 }));
+  orders.shelter(entity, battle.time + 1);
+  const lead = entity.fighters[0],
+    { health } = lead;
+  lead.invulnerable = undefined;
+  battle.damage(lead, 1e6, { damageType: 'Damage_Default' });
+  assert.equal(lead.health, health, 'nothing harms it for a while');
+  lead.invulnerable = true;
+});
+const putAt = steps;
+await until(() => steps > putAt + 15, 'they fly on');
+moved.forEach((entity, index) => {
+  const { x, y } = entity.fighters[0];
+  assert(Math.hypot(x - 1000 * index, y - 3000) < 150 + 20 * (steps - putAt), `${index} is at ${x}, ${y}`);
+});
+for (const entity of held) for (const unit of entity.fighters || [entity]) unit.invulnerable = undefined;
+battle.launch = launch;
+
+// ---- a new craft for somebody who was just shot down, or whose page says that the craft is lost ----
+await until(() => alive(guest.squad) && alive(starter.squad), 'both fly');
+const seated = [];
+let seating = null;
+const { step: seatStep } = Seating.prototype;
+Seating.prototype.step = function () {
+  seating = this;
+  seatStep.call(this);
+};
+await until(() => seating, 'the battle has it');
+breakLocks(seating.shooter.game, [battle.units[0]], {});
+assert(guest.heard.has('ss-unlock') && starter.heard.has('ss-unlock'), 'the pages break the locks');
+const { onEvent } = battle;
+battle.onEvent = (kind, data) => {
+  onEvent.call(battle, kind, data);
+  const person = kind === 'killed' ? data.unit.pilot?.peer : undefined;
+  if (person === undefined || seated.some(([other]) => other === person)) return;
+  const next = battle.spawn(data.unit.squad.type, data.unit.player, 0, -3000, 0);
+  assert(seating.ask(person, next));
+  controlObject({ world: battle, absent: () => () => undefined }).Rearm({ __entity: next }, -99);
+  seated.push([person, next]);
+};
+await until(() => alive(guest.squad) && alive(starter.squad), 'both fly');
+const old = new Map([starter, guest].map(({ peer, squad }) => [peer, alive(squad).id]));
+battle.kill(alive(guest.squad));
+battle.kill(alive(starter.squad));
+await until(() => seated.length === 2 && seated.every(([person, craft]) => pilots.get(person).seat === craft.id), 'both are told');
+await until(() => seated.every(([person, craft]) => alive(craft)?.pilot?.peer === person || !alive(craft)), 'and sit in it');
+for (const [person, { id }] of seated) {
+  const pilot = pilots.get(person),
+    [unit, number] = pilot.rearms.at(-1);
+  assert.equal(number, -99, 'with no missiles');
+  assert(id && unit);
+}
+// what the pages still say of the craft that is gone does nothing to the new one, once or again
+for (const [person, squad] of seated) {
+  const unit = squad.fighters[0],
+    { health, shield } = unit;
+  unit.invulnerable = true;
+  await until(() => unit.pilot?.peer === person, 'they fly it');
+  unit.invulnerable = undefined;
+  for (let i = 0; i < 2; i++) tell({ k: 'ss-do', u: old.get(person), a: 'hurt', d: 1e6 }, person);
+  assert(!unit.dead && unit.health === health && unit.shield === shield, `${person ? 'the guest' : 'the starter'} keeps the new craft`);
+  tell({ k: 'ss-do', u: unit.id, a: 'hurt', d: 1 }, person);
+  assert(unit.health + unit.shield < health + shield, 'and what they say of this one counts');
+}
+battle.onEvent = onEvent;
 const { squad } = guest;
 assert(stream?.stream.publisher.connections.has(GUEST));
 stream.corrections.set(GUEST, 2);

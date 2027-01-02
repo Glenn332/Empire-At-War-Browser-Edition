@@ -8,6 +8,7 @@ import { decidedByHost } from './battlefrontsettings.js';
 import { fitCraft } from './craftfit.js';
 import { NO_RULES } from './forcerules.js';
 import { rosterOf } from './fleetroster.js';
+import { cruisingOf } from './pilotcruise.js';
 import { simRandom } from './simrandom.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -258,7 +259,7 @@ export class SpaceDirector {
     this.w.altitude = (u, dt) => this.altitude(u, dt);
     this.w.keepOut = (u, dt) => {
       this.keepOut(u, dt);
-      this.s.computerCrashes?.step(u);
+      this.s.computerCrashes?.step(u, dt);
     };
     this.w.turnWeight = (u, turn, left, rate, dt) => this.turnWeight(u, turn, left, rate, dt);
     this.w.orderGate = (u, order) => this.orderGate(u, order);
@@ -1311,7 +1312,7 @@ export class SpaceDirector {
       py = lu.y + sn * sl[0] + ch * sl[1],
       ahead = Math.max(lu.speed, u.speed, 30) / Math.max(0.1, u.turnRate),
       behind = (px - u.x) * ch + (py - u.y) * sn,
-      v = clamp((lu.speed || 0) + clamp(behind * 1.2, -top * 0.5, top * 0.8), low * 0.6, top * 1.5),
+      v = clamp((lu.speed || 0) + clamp(behind * 1.2, -top * 0.5, top * 0.8), low * 0.6, Math.max(top * 1.5, cruisingOf(u))),
       out = (this.wOut ||= { x: 0, y: 0, z: 0, v: 0, k: 1, fire: null });
     out.x = px + ch * ahead;
     out.y = py + sn * ahead;

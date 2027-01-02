@@ -5,6 +5,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { battlefrontModes } from './battlefront-lua.mjs';
 import * as docs from '../public/js/moddocsdata.js';
+import { CHASE_VALUES } from '../public/js/game/chasevalues.js';
 import { ControlRules, POINTS, RULES, SEATS } from '../public/js/game/controlrules.js';
 
 const here = path => fileURLToPath(new URL(path, import.meta.url));
@@ -115,7 +116,21 @@ const planetPart = story.slice(story.indexOf('  planet(p) {'), story.indexOf('  
 for (const row of docs.PLANET_FUNCTIONS) assert(planetPart.includes(`${nameOf(row)}: `), 'planet.' + nameOf(row));
 
 // ---- what the game calls ----
-const callers = ['modehost.js', 'battleeditor.js', 'groundcommand.js', 'spacefleet.js', 'galaxyscripts.js', 'galacticstory.js', 'galactic.js', 'deployment.js', 'descriptionhost.js', 'menus.js'].map(source).join('\n');
+const callers = [
+  'modehost.js',
+  'watercontact.js',
+  'battleeditor.js',
+  'groundcommand.js',
+  'spacefleet.js',
+  'galaxyscripts.js',
+  'galacticstory.js',
+  'galactic.js',
+  'deployment.js',
+  'descriptionhost.js',
+  'menus.js'
+]
+  .map(source)
+  .join('\n');
 same(
   docs.CALLBACKS.flatMap(group => group.rows.map(nameOf)),
   [
@@ -127,7 +142,7 @@ same(
       /'(Draw_\w+)'/g
     ),
     ...found(source('cockpitscreens.js'), /'(Set_\w+)'/g),
-    ...found(source('deployscreen.js') + source('pagecanvas.js'), /'(On_[A-Z]\w+)'/g),
+    ...found(source('deployscreen.js') + source('pagecanvas.js') + source('scorescreen.js'), /'(On_[A-Z]\w+)'/g),
     ...found(callers, /'(On_[A-Z]\w+)'/g)
   ],
   'the callbacks'
@@ -156,16 +171,24 @@ const [groundLook] = (
   source('groundleaves.js') +
   source('groundpictures.js') +
   source('groundshore.js') +
+  source('waterweather.js') +
   source('landsky.js') +
+  source('hazelayers.js') +
+  source('hollowmist.js') +
+  source('groundlamps.js') +
   source('groundlook.js')
 ).split('// The look in a file');
 const groundFiles =
   source('groundfiles.js') +
   source('battleweather.js') +
   source('battletimes.js') +
+  source('groundcountry.js') +
   source('groundtraffic.js') +
   source('groundline.js') +
-  source('groundposes.js');
+  source('groundposes.js') +
+  source('groundfar.js') +
+  source('waves.js') +
+  source('watercontact.js');
 const clouds = source('battleclouds.js');
 const groundWays = source('groundways.js');
 const ruleReaders = ['battlerules.js', 'shieldsides.js'].map(source).join('\n');
@@ -222,6 +245,7 @@ const read = [
   ...found(groundFiles, /^  ([A-Z]\w+): \[/gm),
   ...found(groundFiles, /attrs\.([A-Z]\w+)/g),
   ...found(groundFiles, /(?:child|all)\('([A-Z]\w+)'/g),
+  ...found(groundFiles, /^  \['([A-Z]\w+)', '/gm),
   ...found(groundFiles.match(/const \{([^}]*)\} = node\?\.attrs/)[1], /([A-Z]\w+):/g),
   'Clouds',
   ...found(clouds, /(?:attrs\.|number\(')([A-Z]\w+)/g),
@@ -363,6 +387,25 @@ modes.call(control, 'On_Casualty', player, 'Soldier');
 modes.call(control, 'On_Update', 1);
 assert.equal(world.controlRules.get('Respawn_Delay'), 10);
 assert.equal(world.controlRules.allows('Vehicle'), false);
+const { db } = await import('../public/js/gamedata.js');
+db.type = name => ({ name });
+run('cruising', docs.SNIPPETS.cruising.code);
+run('chase-camera', docs.SNIPPETS['chase-camera'].code);
+assert.deepEqual(world.controlRules.chase.of({ type: { name: 'Y-Wing_Squadron' } }), {
+  ...world.controlRules.chase.all,
+  Lean: 3,
+  Bank: 0.3
+});
+same(
+  docs.OBJECTS.find(object => object.name === 'Control').fields[1].rows.flatMap(([names]) => names.split(', ')),
+  Object.keys(CHASE_VALUES),
+  'the values of the camera'
+);
+delete db.type;
+assert.deepEqual(
+  [world.controlRules.get('Cruise_Speed'), world.controlRules.craft.ofType({ name: 'TIE_Bomber_Squadron' })],
+  [2, { Cruise: 1 }]
+);
 // the part of the file shown is a part of the real one
 const real = readFileSync(here('../public/mods/battlefront/Data/Scripts/Modes/Battlefront_Control.lua'), 'utf8');
 for (const [, name, was] of docs.SNIPPETS['change-control'].code.matchAll(/(\w+) = [\d.]+,?\s+-- was ([\d.]+)/g)) assert(new RegExp(`${name} = ${was}\\b`).test(real), name);
@@ -375,6 +418,12 @@ const { readGameModes } = await import('../public/js/game/gamemodes.js');
 const { code: weatherFile } = docs.SNIPPETS['battle-ground-weather'],
   [firstGround] = readGroundFile(weatherFile).grounds;
 assert.deepEqual([firstGround.weathers.rows.length, firstGround.numbers.craftFall], [3, true]);
+const [{ numbers: coast }] = readGroundFile(docs.SNIPPETS['ground-water'].code).grounds;
+assert.deepEqual([coast.waves.waves.length, coast.waterContacts.map(row => row.contact.does).join()], [2, 'Float,Bounce']);
+const patrol = run('kept-runs', docs.SNIPPETS['kept-runs'].code);
+assert(host.vm.read(patrol.env, 'On_Gate_Passed'));
+const rescue = run('ground-water-script', docs.SNIPPETS['ground-water-script'].code);
+for (const name of ['On_Battle_Start', 'On_Water_Touched', 'On_Water_Left', 'On_Update']) assert(host.vm.read(rescue.env, name), name);
 assert.deepEqual(readGroundLook(parseXML(weatherFile).child('Grounds').child('Ground_Look')).air, { haze: 1, streaks: 1 });
 const modeOf = part =>
   readGameModes(`<Game_Modes><Game_Mode Name="My_Mode"><Direct_Control>Yes</Direct_Control>${part}</Game_Mode></Game_Modes>`)[0];
@@ -382,11 +431,21 @@ const landMode = modeOf(docs.SNIPPETS['battle-ground-mode'].code),
   asked = landMode.pages[0].groups[0].settings;
 const [madeGround] = readGroundFile(docs.SNIPPETS['made-ground'].code).grounds;
 assert(madeGround.numbers.isMade);
+const [countryGround] = readGroundFile(docs.SNIPPETS['battle-ground-country'].code).grounds;
+assert.equal(countryGround.numbers.hasCountry, true);
+assert.equal(countryGround.numbers.country.mountains, false);
 assert.deepEqual(
-  madeGround.lights.map(({ time, lamps, depths }) => [time, lamps, !!depths]),
+  countryGround.numbers.country.regions.map(({ land, share, trees, clearings }) => [land, share, trees, clearings]),
   [
-    ['Day', [0, 0.5], false],
-    ['Night', [1, 1], true]
+    ['wood', 3, 1, 0],
+    ['ridge', 1, null, null]
+  ]
+);
+assert.deepEqual(
+  madeGround.lights.map(({ time, lamps, depths, hazeLayers }) => [time, lamps, !!depths, hazeLayers?.length]),
+  [
+    ['Day', [0, 0.5], false, undefined],
+    ['Night', [1, 1], true, 2]
   ]
 );
 assert.deepEqual(

@@ -5,6 +5,7 @@ import { ScreenBook } from './modescreendata.js';
 
 const SCREEN_DEPTH = 20;
 const HUD_LIMIT = 200;
+const HUD_KINDS = ['text', 'bar', 'marker', 'unitbar', 'value'];
 const MOST_PARTS = 40;
 const FOR_PLAYER = '\n';
 export const asNumber = (value, fallback = 0) => (Number.isFinite(+value) ? +value : fallback);
@@ -81,11 +82,10 @@ export class ScriptDisplay {
         this.put(inst, { kind: 'value', id: own, text: number ? '' : String(value), x: 0, y: 0, ...(number ? { value: rounded(value) } : {}), ...more });
       },
       Remove: id => {
-        for (const kind of ['text', 'bar', 'marker', 'unitbar', 'value']) this.drop(inst, kind + ':' + id);
+        for (const kind of HUD_KINDS) this.drop(inst, kind + ':' + id);
       },
       Clear: () => {
-        if (inst.hud.size) this.hudChanged = true;
-        inst.hud.clear();
+        for (const [key, { kind }] of inst.hud) if (HUD_KINDS.includes(kind)) this.drop(inst, key);
       },
       ...more,
       __missing: this.absent('HUD')

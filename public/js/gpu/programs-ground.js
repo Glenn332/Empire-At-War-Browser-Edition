@@ -4,11 +4,15 @@ import { FINISH_WGSL } from '../game/groundfinish.js';
 import { FOAM_WGSL } from '../game/groundshore.js';
 import { THINS } from '../game/groundleaves.js';
 import { SWAY_WGSL, swayBlock } from '../game/groundsway.js';
+import { WEATHER_WGSL } from '../game/waterweather.js';
+import { behindWave, crestsCode } from '../game/groundmaterials.js';
+import { wavesCode } from '../game/waves.js';
 import { families, finishedTerrain, simple } from './programs.js';
 
 const named = name => material => material.isShaderMaterial && material.name === name;
 const CLEAR = `
 fn clearTo(place: vec3f) -> f32 { return select(1.0, clamp((P.fogRange.y - distance(P.cameraPosition, place)) / max(1.0, P.fogRange.y - P.fogRange.x), 0.0, 1.0), P.fogRange.y > 0.0); }
+fn leftAt(place: vec3f) -> f32 { return clearTo(place) * layersClear(place); }
 `;
 
 const WATER = `
@@ -20,7 +24,7 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vPlace: vec3f, @locati
   o.pos = glDepth(P.proj * D.modelView * vec4f(i.position, 1.0));
   return o;
 }
-fn covered(v: VOut) -> f32 { return smoothstep(0.0, 1.0, v.vDepth * D.shore.y) * clearTo(v.vPlace); }
+fn covered(v: VOut) -> f32 { return smoothstep(0.0, 1.0, v.vDepth * D.shore.y) * leftAt(v.vPlace); }
 fn mirrored(facing: f32) -> f32 { return 0.32 + 0.64 * pow(1.0 - facing, 3.0); }
 fn deepness(v: VOut) -> f32 { return 1.0 - exp(-1.3 * D.shore.x * max(v.vDepth, 0.0)); }
 `;
@@ -29,7 +33,7 @@ const waterVertex = () => [
   ['depth', 1, 1]
 ];
 
-const waterBed = simple({
+const waterBedSpec = {
   name: 'groundWaterBed',
   match: named('groundWaterBed'),
   params: [
@@ -44,10 +48,13 @@ const waterBed = simple({
   let bed = mix(vec3f(1.0), D.tint, 0.4 + 0.6 * deep) * (1.0 - 0.93 * deep) * (1.0 - mirrored(facing));
   return vec4f(mix(vec3f(1.0), bed, covered(v)), 1.0);
 }`
-});
+};
+const waterBed = simple(waterBedSpec);
 
-// (hasFoam: with the foam of a <Shore>)
-const waterTopSpec = (name, hasFoam) => ({
+// (hasFoam: with the foam of a <Shore>; hasWeather: with what a <Water_Weather> does. Both do not fit into one block, so there
+// how much foam a battle has is a number in the program)
+const foamOf = ({ uniforms }) => (uniforms.foam?.value || 0).toFixed(3);
+const waterTopSpec = (name, hasFoam, hasWeather = false, hasWaves = false) => ({
   name,
   match: named(name),
   params: [
@@ -58,33 +65,87 @@ const waterTopSpec = (name, hasFoam) => ({
     ['body', 'c3'],
     ['bend', 'f'],
     ['shore', 'v2'],
-    ...(hasFoam ? [['foam', 'f']] : [])
+    ...(hasWeather ? [['weather', 'v2']] : hasFoam ? [['foam', 'f']] : [])
   ],
+  ...(hasFoam && hasWeather && { variant: foamOf }),
   textures: ['bump', 'glass', 'own'],
   vertex: waterVertex,
-  code: () => `${CLEAR}${WATER}${hasFoam ? FOAM_WGSL : ''}
+  code: material => `${CLEAR}${WATER}${hasFoam ? (hasWeather ? FOAM_WGSL.replace('D.foam', foamOf(material)) : FOAM_WGSL) : ''}${hasWeather ? WEATHER_WGSL.functions : ''}
 fn slide(place: vec3f, ripple: vec4f, aside: f32) -> vec2f {
   let across = vec2f(place.x * cos(ripple.y) + place.y * sin(ripple.y), place.y * cos(ripple.y)) / ripple.x;
   return across + ripple.z * D.time * vec2f(cos(ripple.w + aside), sin(ripple.w + aside));
 }
 fn slope(place: vec3f, ripple: vec4f, one: f32, other: f32) -> vec2f {
   return (textureSample(bumpT, bumpS, slide(place, ripple, one)).xy + textureSample(bumpT, bumpS, slide(place, ripple, other)).xy - 1.0) * 2.0;
-}
+}${hasWaves ? crestsCode(true) : ''}
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
   let away = distance(P.cameraPosition, v.vPlace); let toEye = (P.cameraPosition - v.vPlace) / away; let wave = D.wave;
-  let waves = slope(v.vPlace, wave, -0.7853982, 0.7853982);
-  let ripples = slope(v.vPlace, vec4f(wave.x * 0.21, wave.y + 0.9, wave.z * 2.3, wave.w + 0.5), -1.1, 0.8) / (1.0 + away * away / 810000.0);
-  let up = normalize(vec3f(waves * 0.09 + ripples * 0.13, 1.0));
-  let share = mirrored(clamp(dot(up, toEye), 0.0, 1.0));
-  let seen = textureSample(glassT, glassS, clamp((v.vMirror.xy + (waves + ripples * 0.7) * D.bend) / v.vMirror.w, vec2f(0.002), vec2f(0.998))).rgb;
+  ${hasWeather || hasWaves ? 'var' : 'let'} waves = slope(v.vPlace, wave, -0.7853982, 0.7853982);
+  ${hasWeather ? 'var' : 'let'} ripples = slope(v.vPlace, vec4f(wave.x * 0.21, wave.y + 0.9, wave.z * 2.3, wave.w + 0.5), -1.1, 0.8) / (1.0 + away * away / 810000.0);${hasWeather ? WEATHER_WGSL.waves : ''}${hasWaves ? '\n  let sea = wavesSeen(v.vPlace.xy, v.vDepth, away);' : ''}
+  let up = normalize(vec3f(waves * 0.09 + ripples * 0.13${hasWaves ? ' - sea.xy' : ''}, 1.0));${hasWaves ? '\n  waves -= sea.xy * 3.0;' : ''}
+  ${hasWeather ? 'var' : 'let'} share = mirrored(clamp(dot(up, toEye), 0.0, 1.0));
+  ${hasWeather ? 'var' : 'let'} seen = textureSample(glassT, glassS, clamp((v.vMirror.xy + (waves + ripples * 0.7) * D.bend) / v.vMirror.w, vec2f(0.002), vec2f(0.998))).rgb;${hasWeather ? WEATHER_WGSL.mirrors : ''}
   let glint = max(dot(up, normalize(toEye + P.sunDir)), 0.0);
-  let glitter = P.sunColor * (pow(glint, 900.0) * 2.2 + pow(glint, 120.0) * 0.16) * smoothstep(0.12, 0.45, dot(seen, vec3f(0.333)));
-  let depths = D.body * textureSample(ownT, ownS, slide(v.vPlace, vec4f(wave.x * 6.0, wave.yzw), 0.0)).rgb * deepness(v) * (1.0 - share);
-  return vec4f((seen * D.sheen * share + depths + glitter) * covered(v)${hasFoam ? ' + foamAt(v.vPlace, v.vDepth, waves) * (P.sunColor * max(P.sunDir.z, 0.0) * 0.5 + P.fogTint * 0.3) * clearTo(v.vPlace)' : ''}, 1.0);
+  ${hasWeather ? 'var' : 'let'} glitter = P.sunColor * (pow(glint, 900.0) * 2.2 + pow(glint, 120.0) * 0.16) * smoothstep(0.12, 0.45, dot(seen, vec3f(0.333)));
+  ${hasWeather ? 'var' : 'let'} depths = D.body * textureSample(ownT, ownS, slide(v.vPlace, vec4f(wave.x * 6.0, wave.yzw), 0.0)).rgb * deepness(v) * (1.0 - share);${hasWeather ? WEATHER_WGSL.adds : ''}
+  return vec4f((seen * D.sheen * share + depths + glitter) * covered(v)${hasFoam ? ' + foamAt(v.vPlace, v.vDepth, waves) * (P.sunColor * max(P.sunDir.z, 0.0) * 0.5 + P.fogTint * 0.3) * leftAt(v.vPlace)' : ''}${hasWaves ? ' + foamOn(v.vPlace, sea.z, ripples.y, away) * crestFoam * (P.sunColor * max(P.sunDir.z, 0.0) * 0.5 + P.fogTint * 0.3) * covered(v)' : ''}, 1.0);
 }`
 });
 const waterTop = simple(waterTopSpec('groundWaterTop', false)),
-  foamingWaterTop = simple(waterTopSpec('groundFoamingWaterTop', true));
+  foamingWaterTop = simple(waterTopSpec('groundFoamingWaterTop', true)),
+  waterTopInWeather = simple(waterTopSpec('groundWaterTopInWeather', false, true)),
+  foamingWaterTopInWeather = simple(waterTopSpec('groundFoamingWaterTopInWeather', true, true));
+
+// Water with waves, or whose level moves (game/waves.js): the same, with its corners lifted. What moves it takes the room of
+// what stays as it is in a battle, which is numbers in the program.
+const MOVERS = [
+  ['rise', 'f'],
+  ['waveHigh', 'v4'],
+  ['wavePhase', 'v4']
+];
+const LIFTS = `  let deep = i.depth + D.rise; let flat = vec3f(i.position.xy, i.position.z + D.rise); let place = flat + vec3f(0.0, 0.0, wavesAt(flat.xy, deep));
+  o.vPlace = place; o.vDepth = deep; o.vMirror = D.mirror * vec4f(flat, 1.0);
+  o.pos = glDepth(P.proj * D.modelView * vec4f(place, 1.0));
+  return o;`;
+const inNumbers = value =>
+  typeof value === 'number'
+    ? value.toFixed(6)
+    : `vec${value.toArray().length}f(${value
+        .toArray()
+        .map(part => part.toFixed(6))
+        .join(', ')})`;
+const wavesOf = ({ userData: { waves } }) => wavesCode(waves, true) + `\nconst crestFoam = ${waves.row.foam.toFixed(3)};`;
+const waving = (code, material, fixed) =>
+  (wavesOf(material) + code)
+    .replace(/ {2}o\.vPlace = [^}]*return o;/, LIFTS)
+    .replace(new RegExp(`\\bD\\.(${fixed.join('|')})\\b`, 'g'), (_, name) => inNumbers(material.uniforms[name].value));
+const waterHidesSpec = {
+  ...waterBedSpec,
+  code: () => `${CLEAR}${WATER}
+@fragment fn fs(v: VOut) -> @location(0) vec4f { return vec4f(0.0); }`
+};
+const wavingSpec = (spec, name, fixed) => ({
+  ...spec,
+  name,
+  match: named(name),
+  params: [...spec.params.filter(([param]) => !fixed.includes(param)), ...MOVERS],
+  variant: material => wavesOf(material) + fixed.map(param => material.uniforms[param] && inNumbers(material.uniforms[param].value)),
+  code: material => {
+    const hasFoam = !!material.uniforms.foam,
+      { code } = name.includes('Top') ? waterTopSpec(name, hasFoam, name.endsWith('InWeather'), true) : spec;
+    const text = waving(
+      code(material),
+      material,
+      fixed.filter(param => material.uniforms[param])
+    );
+    return name.endsWith('Hides') ? text.replace('vec4f(place, 1.0)', `vec4f(${behindWave('place', 'P.cameraPosition')}, 1.0)`) : text;
+  }
+});
+const STAYS = ['wave', 'sheen', 'body', 'bend', 'shore', 'foam'],
+  wavingWaterBed = simple(wavingSpec(waterBedSpec, 'groundWavingWaterBed', ['tint', 'shore'])),
+  wavingWaterHides = simple(wavingSpec(waterHidesSpec, 'groundWavingWaterHides', ['tint', 'shore'])),
+  wavingWaterTop = simple(wavingSpec(waterTopSpec('', false), 'groundWavingWaterTop', STAYS)),
+  wavingWaterTopInWeather = simple(wavingSpec(waterTopSpec('', false, true), 'groundWavingWaterTopInWeather', STAYS));
 
 const sky = simple({
   name: 'groundSky',
@@ -127,7 +188,7 @@ fn wisps(at: vec2f, dx: vec2f, dy: vec2f) -> f32 {
     color = mix(color, cloud, clamp(smoothstep(0.42, 0.86, much) * smoothstep(0.02, 0.36, up) * 0.8 * D.look.x, 0.0, D.look.w));
   }
   color = mix(color, 1.0 - 0.2 * exp(4.0 - color * 5.0), step(vec3f(0.8), color));
-  if (P.fogRange.y > 0.0) { color = mix(color, P.fogTint + warm * power * near * 0.12, hazy); }
+  if (P.fogRange.y > 0.0) { color = mix(inLayers(color, P.cameraPosition + way * P.fogRange.y), P.fogTint + warm * power * near * 0.12, hazy); }
   return vec4f(color + (fract(sin(dot(v.pos.xy, vec2f(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0, 1.0);
 }`
 });
@@ -143,6 +204,7 @@ function swaying(spec) {
 
 const grassSpec = (name, move) => ({
   name,
+  modelView: false,
   match: named(name),
   params: [['bright', 'f']],
   textures: ['map'],
@@ -186,7 +248,7 @@ fn sunlit(place: vec3f) -> f32 {
   let deepShare = shadeShare(v.vPlace);
   let light = mix(P.ambient, P.deepShade.rgb, deepShare) + (P.fillColor * max(P.fillDir.z, 0.0) + P.fillColor2 * max(P.fillDir2.z, 0.0)) * (1.0 - deepShare) + P.sunColor * max(P.sunDir.z, 0.0);
   let color = mix(v.vGround.rgb, own, ownShare) * (0.78 + 0.34 * v.vUp) * light * mix(max(P.shadowTint, vec3f(0.0)), vec3f(1.0), sunlit(v.vPlace)) * v.vGround.a;
-  return vec4f(mix(hazeAt(v.vPlace), color, clearTo(v.vPlace)), alpha);
+  return vec4f(inHaze(color, v.vPlace, clearTo(v.vPlace)), alpha);
 }`
 });
 
@@ -197,6 +259,7 @@ const grass = simple(grassSpec('groundGrass', '')),
 
 const leaves = swaying({
   name: 'groundLeaves',
+  modelView: false,
   match: named('groundLeaves'),
   params: [
     ['look', 'v4'],
@@ -255,7 +318,7 @@ fn sunlit(place: vec3f) -> f32 {
   color *= D.emissive * 2.0 + D.diffuse * (soft * v.vLeaf.y * (1.0 - 0.45 * (1.0 - isLeaf) * exp(-v.vOwn.w * 0.25)) + P.sunColor * (0.09 * isLeaf + open * (sun * mix(1.0, v.vLeaf.y, 0.6) + through * vec3f(1.0, 1.1, 0.55))));
   let top = max(color.r, max(color.g, color.b)); let much = (top - min(color.r, min(color.g, color.b))) / max(top, 0.001);
   if (much > 0.44) { color = mix(color, mix(vec3f(dot(color, vec3f(0.3, 0.59, 0.11))), color, (0.44 + (much - 0.44) * 0.4) / much), isLeaf); }
-  return vec4f(mix(hazeAt(v.vPlace), color, clearTo(v.vPlace)), 1.0);
+  return vec4f(inHaze(color, v.vPlace, clearTo(v.vPlace)), 1.0);
 }`
 });
 
@@ -292,13 +355,14 @@ struct VOut { @builtin(position) pos: vec4f, @location(0) vUv: vec2f, @location(
 }
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
   let picture = textureSample(mapT, mapS, v.vUv);
-  return vec4f(mix(hazeAt(v.vPlace), v.vTint.rgb * picture.rgb, clearTo(v.vPlace)), v.vTint.a * picture.a * softFade(v.pos, v.vView));
+  return vec4f(inHaze(v.vTint.rgb * picture.rgb, v.vPlace, clearTo(v.vPlace)), v.vTint.a * picture.a * softFade(v.pos, v.vView));
 }`
 });
 
-const air = simple({
-  name: 'groundAir',
-  match: named('groundAir'),
+// (the haze, and the light of a lamp in the air, which only adds)
+const sheet = (name, color) => ({
+  name,
+  match: named(name),
   soft: true,
   vertex: () => [['position', 3, 0]],
   perInstance: [
@@ -308,25 +372,41 @@ const air = simple({
   ],
   code: () => `${CLEAR}
 struct VIn { @location(0) position: vec3f, @location(1) center: vec4f, @location(2) tint: vec4f, @location(3) way: vec4f }
-struct VOut { @builtin(position) pos: vec4f, @location(0) vAt: vec2f, @location(1) vTint: vec4f, @location(2) vPlace: vec3f, @location(3) vView: vec2f }
+struct VOut { @builtin(position) pos: vec4f, @location(0) vAt: vec2f, @location(1) vTint: vec4f, @location(2) vPlace: vec3f, @location(3) vView: vec2f, @location(4) vOver: f32 }
 @vertex fn vs(i: VIn) -> VOut {
   var o: VOut;
   o.vAt = i.position.xy; o.vTint = i.tint; o.vPlace = i.center.xyz;
   let seen = normalize(i.center.xyz - P.cameraPosition);
   var across = cross(i.way.xyz, seen);
-  across = normalize(select(vec3f(0.0, 0.0, 1.0), across, dot(across, across) > 1e-6));
+  let aside = select(vec3f(0.0, 0.0, 1.0), vec3f(1.0, 0.0, 0.0), abs(seen.z) > 0.5);
+  across = normalize(select(aside, across, dot(across, across) > 1e-6));
   let along = normalize(cross(seen, across));
   let drawn = 1.0 + (i.way.w - 1.0) * abs(dot(along, i.way.xyz));
-  let at = P.view * vec4f(i.center.xyz + (along * i.position.x * drawn + across * i.position.y) * i.center.w, 1.0);
+  let corner = along * i.position.x * drawn + across * i.position.y;
+  o.vOver = length(i.way.xyz) / i.center.w + dot(normalize(i.way.xyz), corner);
+  let at = P.view * vec4f(i.center.xyz + corner * i.center.w, 1.0);
   o.vView = vec2f(-at.z, i.center.w);
   o.pos = glDepth(P.proj * at);
   return o;
 }
 @fragment fn fs(v: VOut) -> @location(0) vec4f {
-  let soft = clamp(1.0 - dot(v.vAt, v.vAt), 0.0, 1.0); let rag = 0.8 + 0.2 * sin(v.vAt.x * 5.0 + v.vPlace.x) * sin(v.vAt.y * 4.0 + v.vPlace.y);
-  return vec4f(mix(hazeAt(v.vPlace), v.vTint.rgb, clearTo(v.vPlace)), v.vTint.a * soft * soft * rag * softFade(v.pos, v.vView));
+  let soft = clamp(1.0 - dot(v.vAt, v.vAt), 0.0, 1.0);
+  ${color}
 }`
 });
+const air = simple(
+    sheet(
+      'groundAir',
+      `let rag = 0.8 + 0.2 * sin(v.vAt.x * 5.0 + v.vPlace.x) * sin(v.vAt.y * 4.0 + v.vPlace.y);
+  return vec4f(inHaze(v.vTint.rgb, v.vPlace, clearTo(v.vPlace)), v.vTint.a * soft * soft * rag * softFade(v.pos, v.vView));`
+    )
+  ),
+  glow = simple(
+    sheet(
+      'groundGlow',
+      'return vec4f(v.vTint.rgb * v.vTint.a * soft * soft * soft * smoothstep(0.0, 0.6, v.vOver) * leftAt(v.vPlace) * softFade(v.pos, v.vView), 1.0);'
+    )
+  );
 
 const blot = simple({
   name: 'groundBlot',
@@ -388,9 +468,29 @@ fn ring(blow: vec4f, way: vec3f) -> f32 {
   let left = select(1.0, smoothstep(0.0, 0.08, front + web * 0.15), look.w > 0.0);
   let burning = select(0.0, exp(-front * front * 196.0), look.w > 0.0);
   let strong = (0.05 + 0.45 * rim + web * (0.10 + 0.35 * rim) + 0.5 * foot + hits * (0.55 + 0.6 * web)) * flicker * look.y * left + burning * look.y;
-  let color = mix(D.tint, vec3f(1.0), clamp(hits * 0.45 + burning * 0.6, 0.0, 0.8)) * strong * clearTo(v.vPlace);
-  return vec4f(color, min(0.55, strong * 0.35) * clearTo(v.vPlace));
+  let color = mix(D.tint, vec3f(1.0), clamp(hits * 0.45 + burning * 0.6, 0.0, 0.8)) * strong * leftAt(v.vPlace);
+  return vec4f(color, min(0.55, strong * 0.35) * leftAt(v.vPlace));
 }`
 });
 
-families.push(waterBed, waterTop, foamingWaterTop, sky, grass, swayingGrass, leaves, puff, air, blot, dome, finishedTerrain(FINISH_WGSL));
+families.push(
+  waterBed,
+  waterTop,
+  foamingWaterTop,
+  waterTopInWeather,
+  foamingWaterTopInWeather,
+  wavingWaterHides,
+  wavingWaterBed,
+  wavingWaterTop,
+  wavingWaterTopInWeather,
+  sky,
+  grass,
+  swayingGrass,
+  leaves,
+  puff,
+  air,
+  glow,
+  blot,
+  dome,
+  finishedTerrain(FINISH_WGSL)
+);

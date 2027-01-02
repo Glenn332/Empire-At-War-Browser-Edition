@@ -1,6 +1,7 @@
 // What the Lua script of a cockpit screen or a flight HUD draws with (see cockpitscreens.js and flighthud.js): a pen on
 // one canvas. Colours are text such as
 // '#ffb02e' or 'rgba(255, 90, 40, 0.6)'; places are in the canvas's own points, from its top left corner until Move.
+import { loadTextureCanvas } from '../dds.js';
 import { fontFamily } from '../fonts.js';
 import { drawIcon, iconAtlas, iconCanvasRect } from '../icons.js';
 import { listed } from './typescripts.js';
@@ -8,11 +9,41 @@ import { listed } from './typescripts.js';
 const MOST_NUMBERS = 4000;
 const LONGEST_TEXT = 120;
 const MOST_SAVED = 32;
+const MOST_PICTURES = 64;
 const FULL = Math.PI * 2;
 const FONTS = { FIXED: 'Consolas, monospace', GAME: null };
 const num = value => (Number.isFinite(value) ? value : 0);
 const size = value => Math.max(0, num(value));
 const colour = value => String(value).slice(0, 60);
+
+const pictures = new Map();
+let pictureLoader = loadTextureCanvas;
+
+// Lets tests swap how picture files are loaded, and drops any cached ones.
+export function setPictureLoader(loader = loadTextureCanvas) {
+  pictureLoader = loader;
+  pictures.clear();
+}
+
+function pictureOf(file) {
+  const name = String(file ?? '').trim();
+  if (!name || name.includes('..')) return null;
+  const key = name.toUpperCase();
+  if (pictures.has(key)) return pictures.get(key);
+  if (pictures.size >= MOST_PICTURES) return null;
+  pictures.set(key, 'loading');
+  Promise.resolve()
+    .then(() => pictureLoader(name))
+    .then(
+      image => {
+        if (pictures.get(key) === 'loading') pictures.set(key, image && image.width > 0 && image.height > 0 ? image : null);
+      },
+      () => {
+        if (pictures.get(key) === 'loading') pictures.set(key, null);
+      }
+    );
+  return 'loading';
+}
 
 // numbers one by one or in tables: Draw_Lines(0, 0, 10, 10) and Draw_Lines({0, 0, 10, 10}) are the same
 const flat = values => values.flatMap(value => (value && typeof value === 'object' ? listed(value) : [value])).slice(0, MOST_NUMBERS).map(num);
@@ -159,6 +190,17 @@ export class CockpitPen {
           wide = rect.w * fit,
           high = rect.h * fit;
         drawIcon(g, iconAtlas(), rect.x, rect.y, rect.w, rect.h, num(x) + (num(width) - wide) / 2, num(y) + (num(height) - high) / 2, wide, high);
+        return true;
+      },
+      // a picture file from Data/Art/Textures (PNG, WebP, JPG, DDS or TGA), as large as fits in the box; false when missing
+      Draw_Picture: (file, x, y, width, height) => {
+        const image = pictureOf(file);
+        if (!image) return false;
+        if (image === 'loading') return true;
+        const fit = Math.min(size(width) / image.width, size(height) / image.height),
+          wide = image.width * fit,
+          high = image.height * fit;
+        if (wide > 0 && high > 0) g.drawImage(image, num(x) + (num(width) - wide) / 2, num(y) + (num(height) - high) / 2, wide, high);
         return true;
       },
       Draw_Lines: (...points) => {

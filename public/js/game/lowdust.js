@@ -12,26 +12,31 @@ import { WaterWake } from './waterwake.js';
 const SPLASH = { share: 0.6, thick: 0.6, size: 0.34, more: 0.44, up: 1.02, fall: 62, life: 0.55, mist: 0.36, mistFall: 26 };
 const WATER = [0.98, 1.05, 1.09];
 // What rises off green ground is the earth between the blades: of the ground's own brightness, with this much of its green.
-const EARTH = [1.16, 0.98, 0.74],
+export const EARTH = [1.16, 0.98, 0.74],
   GREEN = 0.14;
-const BLOWN = { lean: 0.35, dragged: 95, more: 55, share: 0.6 }; // how far back the engines blow for the height, and how fast it falls behind, with its most as a share of the craft's speed
+export const BLOWN = { lean: 0.35, dragged: 95, more: 55, share: 0.6 }; // how far back the engines blow for the height, and how fast it falls behind, with its most as a share of the craft's speed
 // The same for the pilot's own craft, seen from close behind: begun under its middle, and half as fast to fall behind.
 const OWN = { ahead: 0.5, long: 1, aside: 0.9, share: 0.3 };
 // What goes past the cockpit: bits a second, over water and else; how far aside they come into view, and how many times that
 // ahead (never less than 23 degrees off the nose); half their width for the way to them; seconds
 const PAST = { water: 26, else: 18, aside: [12, 26], ahead: [1.5, 2.3], size: 0.015, life: 0.55 };
-const WAKES = 1600; // no wake is drawn further off than this
+export const WAKES = 1600; // no wake is drawn further off than this
 const FLECK = 0.009; // half the width of any bit seen from a cockpit, for the way to it
 
-const between = ([least, most]) => least + (most - least) * Math.random();
-const aside = () => Math.random() - 0.5;
+export const between = ([least, most]) => least + (most - least) * Math.random();
+export const aside = () => Math.random() - 0.5;
 
 export class LowDust extends GroundDust {
   constructor(...from) {
     super(...from);
     this.root = new Group().add(this.batch.mesh);
-    this.wake = new WaterWake(this.root);
+    this.wake = this.makeWake();
     this.wake.tint.setRGB(...this.water.color);
+  }
+
+  // (another for <Low_Dust Engines>: enginewash.js)
+  makeWake() {
+    return new WaterWake(this.root);
   }
 
   // It is never greener than the middle of its red and blue, or a yellow sun would make green smoke of it.
@@ -181,7 +186,7 @@ export class LowDust extends GroundDust {
     if (this.own) this.wake.own.set(...this.own.position, this.own.size);
     else this.wake.own.w = 0;
     this.wake.sun.set(...sunDir.value, 0.3 * Math.min(1, Math.max(r, g, b)));
-    this.wake.step(seconds);
+    this.wake.step(seconds, eye);
   }
 
   dispose() {

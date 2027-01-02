@@ -4,12 +4,17 @@
 import * as THREE from 'three';
 import { depthMaterial, lighting } from '../model.js';
 import { blotMaterial } from './groundmaterials.js';
+import { awayFrom } from './groundprops.js';
+import { Joined } from './groundjoined.js';
 
 // how far to each side the shadow map reaches, by its size in dots; its middle lies this share of that ahead of the eye
 const REACH = { 512: 700, 1024: 1100, 2048: 1600, 4096: 2200 },
   AHEAD = 0.6;
 const PAST_EDGE = 700; // ground further past the edge of the battle throws none: the map would cut them off in the open
+const CELL = 1600;
 const ROOM = 20;
+// What stands so far outside the map counts as in it, so that a cell at its edge is not gone through again for every step.
+const SPARE = 160;
 
 const middle = new THREE.Vector3(),
   toSun = new THREE.Vector3(),
@@ -20,44 +25,128 @@ export class GroundShadows {
     this.ground = ground;
     this.props = props;
     this.root = new THREE.Group();
+    this.staticRoot = new THREE.Group();
+    this.staticRoot.matrixAutoUpdate = false;
+    this.staticRoot.updateMatrixWorld = () => {};
+    this.staticRoot.gpuShown = [];
+    this.joined = props.joined ? new Joined() : null; // for WebGL, as the things themselves
+    if (this.joined) this.staticRoot.add(this.joined.root);
+    this.root.add(this.staticRoot);
+    this.terrain = []; // [mesh, twin] for the ground itself
     this.casters = new Map(); // what throws one: its twin in the shadow map
+    this.cells = new Map(); // by cell column and row: { key, block, loose, entries, ball, and what is shown of it, with how far the map and the eye may move before it is another }
+    this.casterCell = new Map();
     this.movers = new Map(); // and what moves: { twins: [[mesh, twin]] }, by its group
     this.plain = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide });
     this.half = REACH[2048];
     this.across = new THREE.Vector3(1, 0, 0);
     this.up = new THREE.Vector3(0, 1, 0);
+    this.shownAs = { across: new THREE.Vector3(), up: new THREE.Vector3(), half: 0, changes: -1 };
     this.changes = -1; // of the props
-    for (const { mesh } of land.pieces) if (this.isNearBattle(mesh.geometry.boundingSphere)) this.addCaster(mesh, new THREE.Mesh(mesh.geometry, this.plain));
+    for (const { mesh } of land.pieces) if (this.isNearBattle(mesh.geometry.boundingSphere)) this.addTerrain(mesh);
   }
 
   isNearBattle({ center, radius }) {
     return this.ground.pastBattle(center.x, center.y) - Math.min(radius, 900) * 0.7 <= PAST_EDGE;
   }
 
-  addCaster(mesh, twin) {
+  addTerrain(mesh) {
+    const twin = new THREE.Mesh(mesh.geometry, this.plain);
     twin.matrixAutoUpdate = twin.frustumCulled = twin.visible = false;
     this.casters.set(mesh, twin);
+    this.terrain.push([mesh, twin]);
     this.root.add(twin);
+  }
+
+  cellOf(column, row) {
+    const key = `${column}|${row}`;
+    let cell = this.cells.get(key);
+    if (!cell) {
+      const block = new THREE.Group();
+      block.gpuBlock = { version: 0, layout: 0, ball: new THREE.Sphere().makeEmpty() };
+      block.visible = false;
+      block.matrixAutoUpdate = false;
+      block.updateMatrixWorld = () => {};
+      if (!this.joined) this.staticRoot.add(block);
+      this.cells.set(
+        key,
+        (cell = {
+          key,
+          block,
+          loose: new Set(),
+          entries: new Map(),
+          ball: block.gpuBlock.ball,
+          shown: [],
+          at: new THREE.Vector3(),
+          eye: new THREE.Vector3(),
+          room: 0,
+          eyeRoom: 0,
+          seen: [],
+          share: 0.5 + (this.cells.size % 8) / 16
+        })
+      );
+    }
+    return cell;
+  }
+
+  refreshCell(cell) {
+    if (!cell.entries.size) {
+      cell.block.removeFromParent();
+      this.cells.delete(cell.key);
+      return;
+    }
+    cell.room = cell.eyeRoom = 0;
+    cell.ball.makeEmpty();
+    for (const mesh of cell.entries.keys()) {
+      const ball = mesh.boundingSphere || mesh.geometry.boundingSphere;
+      if (ball) cell.ball.union(ball);
+    }
+    cell.block.gpuBlock.layout++;
+    cell.block.gpuBlock.version++;
   }
 
   // The things on the ground change as buildings go up.
   followProps() {
     if (this.changes === this.props.changes) return;
     this.changes = this.props.changes;
-    const now = new Set(this.props.casters());
+    const now = new Set(this.props.casters()),
+      dirty = new Set();
     for (const [mesh, twin] of this.casters)
       if (mesh.isInstancedMesh && !now.has(mesh)) {
         this.casters.delete(mesh);
-        this.root.remove(twin);
+        twin.removeFromParent();
+        const cell = this.casterCell.get(mesh);
+        if (cell) {
+          this.casterCell.delete(mesh);
+          cell.entries.delete(mesh);
+          cell.loose.delete(twin);
+          dirty.add(cell);
+        }
       }
     for (const mesh of now) {
       const { material } = mesh;
       if (this.casters.has(mesh) || (material.transparent && material.depthWrite === false)) continue;
-      // (leaves keep the holes between them)
-      const twin = new THREE.InstancedMesh(mesh.geometry, depthMaterial(material) || this.plain, mesh.count);
+      const mat = depthMaterial(material) || this.plain,
+        twin = new THREE.InstancedMesh(mesh.geometry, mat, mesh.count);
       twin.instanceMatrix = mesh.instanceMatrix;
-      this.addCaster(mesh, twin);
+      twin.matrixAutoUpdate = twin.frustumCulled = twin.visible = false;
+      const { center } = mesh.boundingSphere || mesh.geometry.boundingSphere,
+        cell = this.cellOf(Math.floor(center.x / CELL), Math.floor(center.y / CELL));
+      if (
+        this.joined ||
+        (this.props.hasBlocks && mat !== this.plain && twin.instanceMatrix.gpuStays && mesh.geometry.attributes.instanceTint?.gpuStays)
+      )
+        cell.block.add(twin);
+      else {
+        cell.loose.add(twin);
+        this.staticRoot.add(twin);
+      }
+      this.casters.set(mesh, twin);
+      cell.entries.set(mesh, twin);
+      this.casterCell.set(mesh, cell);
+      dirty.add(cell);
     }
+    for (const cell of dirty) this.refreshCell(cell);
   }
 
   // Things that move: [{ obj, x, y, z, visualRadius }]
@@ -118,10 +207,88 @@ export class GroundShadows {
     camera.updateProjectionMatrix();
     this.across.setFromMatrixColumn(camera.matrixWorld, 0);
     this.up.setFromMatrixColumn(camera.matrixWorld, 1);
-    for (const [mesh, twin] of this.casters) {
+    for (const [mesh, twin] of this.terrain) {
       const { center, radius } = mesh.boundingSphere || mesh.geometry.boundingSphere;
       twin.visible = this.reaches(center.x, center.y, center.z, radius);
     }
+    this.showCells(view.position);
+  }
+
+  // Shows what throws a shadow into the map. A cell is gone through only when the map or the eye has moved so far that something
+  // of it can have changed.
+  showCells(eye) {
+    const as = this.shownAs,
+      // (the sun moved, or the map is another)
+      isNew = as.half !== this.half || as.across.distanceToSquared(this.across) > 1e-12 || as.up.distanceToSquared(this.up) > 1e-12;
+    let isOther = isNew || as.changes !== this.changes;
+    if (isNew) {
+      as.half = this.half;
+      as.across.copy(this.across);
+      as.up.copy(this.up);
+    }
+    as.changes = this.changes;
+    for (const cell of this.cells.values()) {
+      const isSame = Math.hypot(cell.eye.x - eye.x, cell.eye.y - eye.y) < cell.eyeRoom;
+      if (isSame && !isNew && cell.at.distanceToSquared(middle) < cell.room ** 2) continue;
+      if (!isSame) this.findSeen(cell, eye);
+      this.showCell(cell);
+      isOther = true;
+    }
+    if (!isOther) return;
+    const shown = [];
+    for (const cell of this.cells.values()) for (const one of cell.shown) shown.push(one);
+    this.staticRoot.gpuShown = shown;
+    this.joined?.gather([...this.cells.values()].flatMap(({ seen }) => seen.filter(({ twin }) => twin.visible).map(({ twin }) => twin)));
+  }
+
+  // Those of a cell that throw one with the eye there: of a prop with lighter models the one that is seen.
+  findSeen(cell, eye) {
+    cell.eye.copy(eye);
+    cell.eyeRoom = Infinity;
+    cell.seen = [];
+    for (const [mesh, twin] of cell.entries) {
+      const { throws } = mesh.userData;
+      let isSeen = true;
+      for (const place of throws ? [throws, throws.quarter] : []) {
+        if (!place) continue;
+        const away = awayFrom(place, eye);
+        cell.eyeRoom = Math.min(cell.eyeRoom, Math.abs(away - place.near), Math.abs(away - place.reach));
+        isSeen &&= away >= place.near && away < place.reach;
+      }
+      if (!isSeen) {
+        if (twin.visible && twin.parent === cell.block) cell.block.gpuBlock.version++;
+        twin.visible = false;
+        continue;
+      }
+      cell.seen.push({ twin, ball: mesh.boundingSphere || mesh.geometry.boundingSphere, isInBlock: twin.parent === cell.block });
+    }
+  }
+
+  showCell(cell) {
+    const shown = (cell.shown = []),
+      { center, radius } = cell.ball,
+      outside = this.outside(center.x, center.y, center.z),
+      isNear = outside < radius + SPARE,
+      isAll = outside < -radius, // (the whole cell is in the map)
+      // (of one at the edge those that are out are out by the spare room; not all such cells are asked in one frame)
+      room = SPARE * cell.share;
+    cell.room = Math.max(room, isAll ? -radius - outside : isNear ? 0 : outside - radius);
+    cell.at.copy(middle);
+    let anyBlock = false,
+      changed = false;
+    for (const { twin, ball, isInBlock } of cell.seen) {
+      const on = isNear && (isAll || this.outside(ball.center.x, ball.center.y, ball.center.z) < ball.radius + SPARE);
+      if (twin.visible !== on) {
+        twin.visible = on;
+        if (isInBlock) changed = true;
+      }
+      if (!on) continue;
+      if (isInBlock) anyBlock = true;
+      else shown.push(twin);
+    }
+    cell.block.visible = anyBlock;
+    if (anyBlock) shown.push(cell.block);
+    if (changed) cell.block.gpuBlock.version++;
   }
 
   place(camera, high) {
@@ -145,8 +312,13 @@ export class GroundShadows {
 
   // Whether something so wide at a place can throw a shadow into the map.
   reaches(x, y, z, radius) {
+    return this.outside(x, y, z) < radius;
+  }
+
+  // How far a place is outside the map, below 0 if it is in it.
+  outside(x, y, z) {
     look.set(x, y, z).sub(middle);
-    return Math.abs(look.dot(this.across)) < this.half + radius && Math.abs(look.dot(this.up)) < this.half + radius;
+    return Math.max(Math.abs(look.dot(this.across)), Math.abs(look.dot(this.up))) - this.half;
   }
 
   reachesUnit(unit) {
@@ -155,8 +327,13 @@ export class GroundShadows {
 
   dispose() {
     this.root.removeFromParent();
+    this.joined?.dispose();
     this.plain.dispose();
+    this.terrain.length = 0;
     this.casters.clear();
+    this.cells.clear();
+    this.casterCell.clear();
+    this.staticRoot.gpuShown = [];
     this.movers.clear();
   }
 }

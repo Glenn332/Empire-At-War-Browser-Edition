@@ -242,7 +242,7 @@ const Blast = {
   step(rules, mark) {
     const { world } = rules,
       skill = rules.skillOf(mark),
-      { Radius, Wave_Speed, Damage, Edge_Damage } = skill.values,
+      { Radius, Wave_Speed, Damage, Edge_Damage, Damage_To_Craft, Edge_Damage_To_Craft } = skill.values,
       [x, y, z] = mark.places,
       place = { x, y, z };
     if (mark.phase === 'Aim') {
@@ -256,7 +256,9 @@ const Blast = {
       const far = Math.max(0, gap(place, unit));
       if (far > reach) continue;
       mark.work.reached.add(unit);
-      hurt(rules, mark.user, unit, Damage + (Edge_Damage - Damage) * (far / Radius));
+      const center = unit.isFighter && skill.hasCraftDamage ? Damage_To_Craft : Damage,
+        edge = unit.isFighter && skill.hasCraftEdge ? Edge_Damage_To_Craft : Edge_Damage;
+      hurt(rules, mark.user, unit, center + (edge - center) * (far / Radius));
     }
   }
 };

@@ -423,7 +423,7 @@ export class FlightEffects {
     if (!engineFlames || !unit.isMobile || (isOwn && shooter.cockpit?.isInside)) return;
     // (over land water may mirror what is behind the camera)
     if (unit.isFighter && !isOwn && !this.world.ground && engineFlames.isBehind(unit)) return;
-    const asked = isOwn && { throttle: shooter.throttle, boost: shooter.boosting ? 1 : 0 };
+    const asked = isOwn && { throttle: shooter.throttle, boost: shooter.boosting ? 1 : shooter.cruising || 0 };
     const look = this.flameLook(unit.type),
       all = this.nozzlesOf(unit);
     let nozzles = this.lostEngines.working(unit, unit.isFighter ? nozzlesNow(all, unit) : all, look.fire);
@@ -486,7 +486,7 @@ export class FlightEffects {
   }
 
   boostOf() {
-    const wanted = this.shooter.boosting ? 1 : 0;
+    const wanted = this.shooter.boosting ? 1 : this.shooter.cruising || 0;
     this.boost += (wanted - this.boost) * Math.min(1, this.dt * 6);
     return this.boost;
   }

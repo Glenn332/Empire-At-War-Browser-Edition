@@ -254,6 +254,15 @@ export class FlightSight {
     this.shooter.sound(String(name || ''));
   }
 
+  // The height of the ground or the water over it, or undefined in space.
+  heightAt(x, y) {
+    const { ground } = this.shooter.world || {};
+    if (!ground?.surfaceAt) return undefined;
+    const atX = +x,
+      atY = +y;
+    return Number.isFinite(atX) && Number.isFinite(atY) ? ground.surfaceAt(atX, atY) : undefined;
+  }
+
   functions() {
     const { shooter } = this,
       reach = range => Math.min(FARTHEST, Math.max(0, +range || 0));
@@ -287,6 +296,7 @@ export class FlightSight {
       Get_Controls: () => this.controls(),
       Get_Key: action => this.key(action),
       Is_Over_Land: () => !!shooter.world.ground,
+      Get_Height: (x, y) => this.heightAt(x, y),
       Has_Instruments: (x, y) => this.hasInstruments(+x || 0, +y || 0)
     };
   }

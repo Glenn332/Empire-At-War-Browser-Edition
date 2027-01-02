@@ -8,6 +8,7 @@ import { buildingType, siteOf, sizeOf, timesFor } from './groundbuildings.js';
 import { setLeastHull } from './shipdefense.js';
 import { landModelName } from './landmodels.js';
 import { asNumber } from './scriptdisplay.js';
+import { isOnWater } from './watercontact.js';
 import { simRandom } from './simrandom.js';
 
 const DEGREES = Math.PI / 180;
@@ -252,6 +253,26 @@ export function groundObject(scripts) {
       if (ground().domes.some(dome => dome.id === id && dome.isUp && dome.strength !== share)) site().act('weaken', id, share);
     }),
     Show_Battle: overGround(showBattle),
+    // heights: a share of those in <Waves>, or a list with the height of each
+    Set_Waves: overGround((heights, seconds) => {
+      if (!ground().waves?.waves.length) return console.warn('Ground.Set_Waves needs <Waves> for this map');
+      const list =
+        heights && typeof heights === 'object' ? listOf(heights).map(height => asNumber(height)) : Math.max(0, asNumber(heights, 1));
+      site().act('waves', list, Math.max(0, asNumber(seconds)), world.time);
+    }),
+    Get_Waves: overGround(() => ground().waves?.waves.map(({ now }) => now) || []),
+    Set_Water_Level: overGround((height, seconds) => {
+      if (ground().water === null) return console.warn('Ground.Set_Water_Level: this map has no water');
+      site().act('tide', between(asNumber(height), -10000, 10000), Math.max(0, asNumber(seconds)), world.time);
+    }),
+    // a craft that touches the water, or lies on it
+    Is_On_Water: overGround(unit => {
+      const entity = unit?.__entity,
+        craft = entity?.isSquad ? entity.fighters.find(other => !other.dead) : entity;
+      if (!entity) throw new Error('Ground.Is_On_Water needs a craft or a squadron');
+      return !!craft && isOnWater(world, craft);
+    }),
+    Get_Water_Level: overGround(() => ground().water ?? undefined),
     __missing: scripts.absent('Ground')
   };
 }

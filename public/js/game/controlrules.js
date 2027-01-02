@@ -4,7 +4,15 @@
 // the host of a multiplayer battle runs the script; the other pages get the same rows over the network.
 
 import { db } from '../gamedata.js';
+import { CHASE_VALUES, ChaseValues } from './chasevalues.js';
+import { cruiseShareOf } from './craftcruise.js';
 import { CraftNumbers, ownNumbersOf } from './craftnumbers.js';
+import { CraftOrders, keepRearm } from './craftorders.js';
+import { putCraft } from './craftplace.js';
+import { sourceOf } from './battleevents.js';
+import { MOST_COURSE_POINTS, PilotCourses } from './pilotcourse.js';
+import { PilotRefuge } from './pilotrefuge.js';
+import { contactOf, contactValues } from './watercontact.js';
 
 // Every rule as [what holds when no script sets it, least, most]. Times are seconds, shares are of 1.
 export const RULES = {
@@ -51,6 +59,8 @@ export const RULES = {
   Crash_Credits_Chased: [0, 0, 1],
   // 1: on the scoreboard a squadron is one pilot, who is lost with the craft that leads it; 0: each craft is one
   Squadron_Pilots: [0, 0, 1],
+  // 1: what each person does with their own hands is counted for the mode's screens (pilotrecords.js)
+  Pilot_Records: [0, 0, 1],
   // a hit this many seconds before the loss of its target is an assist, worth these points (0: half of the kill's)
   Assist_Time: [5, 0, 60],
   Assist_Points: [0, 0, 10000],
@@ -76,6 +86,8 @@ export const RULES = {
   // the same for torpedoes of craft at ships, which always follow them
   Torpedo_Ship_Turning: [140, 1, 720],
   Torpedo_Ship_Speed: [0, 0, 5000],
+  // 1: a missile locks on only to what its pilot sees past hulls, rocks, the ground and what is built on it (locksight.js)
+  Lock_Needs_Sight: [0, 0, 1],
   // 0: ships with laser defence leave the missiles alone that craft fire at ships
   Shoot_Down_Missiles: [1, 0, 1],
   // 0: ships and stations do not mend themselves or each other by what the game gives them; the repair of craft stays
@@ -88,12 +100,39 @@ export const RULES = {
   Missile_Reload: [1, 0, 20],
   // 0: a pilot hears no sound when the own shots hit or destroy something
   Hit_Sounds: [1, 0, 1],
+  // help with the aim of people, who can switch it off: how many degrees off the nose the place to aim at may be for the
+  // bolts to go there (0: none), up to what distance (0: as far as the gun reaches), and how many degrees off it an enemy
+  // craft nobody marked may be to count as well (0: only the marked target does)
+  Aim_Help: [2.6, 0, 15],
+  Aim_Help_Reach: [0, 0, 20000],
+  Aim_Help_Unmarked: [0, 0, 15],
   Boost_Speed: [1.75, 1, 3],
   Boost_Drain: [0.34, 0, 10],
   Boost_Refill: [0.13, 0, 10],
+  // the share of that which comes back at full throttle
+  Boost_Refill_Throttle: [1, 0, 1],
+  // how full an emptied boost has to be to work again, with the key let go (0: it starts at 15 %, the key may be held)
+  Boost_Restart: [0, 0, 1],
+  // crossing a battle faster than craft fight (craftcruise.js): the cruising speed against the top speed (1: none), the
+  // most any craft cruises at in units a second (0: any), and the seconds it takes to get there and back
+  Cruise_Speed: [1, 1, 3],
+  Cruise_Fastest: [0, 0, 100000],
+  Cruise_Build: [4, 0.1, 600],
+  Cruise_Drop: [1.6, 0.1, 60],
+  // how hard a turn ends it, without and with a boost, as a share of the hardest (1: none does)
+  Cruise_Turn: [0.6, 0, 1],
+  Cruise_Boost_Turn: [0.75, 0, 1],
+  // how far a boost begun in a cruise goes past that speed (the host lets another player's craft fly four times its top speed)
+  Cruise_Boost: [1.2, 1, 1.3],
+  // seconds to wait for the next after a hit, after a shot of its own and after a turn
+  Cruise_Wait_Hit: [5, 0, 600],
+  Cruise_Wait_Fire: [3, 0, 600],
+  Cruise_Wait_Turn: [1.5, 0, 600],
   Countermeasure_Delay: [16, 0, 600],
   Volley_Delay: [22, 2, 600],
   Leave_Area_Time: [10, 1, 600],
+  // how far past the edge of the battle craft can fly (craftlimits.js)
+  Past_Edge: [0, 0, 20000],
   // how far above and below the middle of the battle pilots can fly
   Flight_Height: [3200, 500, 20000],
   // seconds without damage after a bought craft arrives, or until it fires
@@ -160,10 +199,11 @@ const MOST_REPAIR_SHIPS = 64;
 const MOST_PILOT_NAMES = 64;
 const MOST_SECTORS = 100;
 const SECTOR_REACH = 2200;
+const DEGREE = Math.PI / 180;
 
 const DEFAULTS = Object.fromEntries(Object.entries(RULES).map(([name, [value]]) => [name, value]));
 
-const nameIn = (names, name, what) => {
+export const nameIn = (names, name, what) => {
   const found = names.find(known => known.toLowerCase() === String(name).toLowerCase());
   if (!found) throw new Error(`${name} is no ${what} (${names.join(', ')})`);
   return found;
@@ -194,6 +234,14 @@ export class ControlRules {
     this.waits = new Map();
     // hull, speed, guns and more of types of craft, instead of their game's
     this.craft = new CraftNumbers();
+    // the view from behind a craft, instead of the usual one
+    this.chase = new ChaseValues();
+    // what single craft may and may not do
+    this.orders = new CraftOrders(() => this.version++);
+    // where computer pilots hide, and what they keep out of; only where the battle runs
+    this.refuge = new PilotRefuge();
+    // the courses they fly; the same
+    this.courses = new PilotCourses();
     // craft that are nobody on the scoreboard
     this.unlisted = new WeakSet();
     // what the computer pilots of a player are called on the scoreboard (scoretally.js); only where the battle runs
@@ -274,6 +322,11 @@ export class ControlRules {
     this.version++;
   }
 
+  setChaseCamera(type, values) {
+    this.chase.set(type, values);
+    this.version++;
+  }
+
   setPilotNames(player, names) {
     this.pilotNames.set(player, names.slice(0, MOST_PILOT_NAMES).map(name => String(name).slice(0, 40)));
   }
@@ -310,7 +363,16 @@ export class ControlRules {
   }
 
   netRows() {
-    return { V: this.values, P: this.points, X: [...this.closed], R: [...this.repairs], N: this.craft.netRows(), W: [...this.waits] };
+    return {
+      V: this.values,
+      P: this.points,
+      X: [...this.closed],
+      R: [...this.repairs],
+      N: this.craft.netRows(),
+      C: this.chase.netRows(),
+      W: [...this.waits],
+      O: this.orders.netRows()
+    };
   }
 
   takeNet(rows) {
@@ -322,6 +384,8 @@ export class ControlRules {
     this.closed = new Set(Array.isArray(rows.X) ? rows.X.filter(seat => SEATS.includes(seat)) : []);
     this.repairs = new Map((Array.isArray(rows.R) ? rows.R : []).filter(row => Array.isArray(row) && Number.isInteger(row[0])).slice(0, MOST_REPAIR_SHIPS).map(([id, values]) => [id, repairsFrom(values)]));
     this.craft.takeNet(rows.N);
+    this.chase.takeNet(rows.C);
+    this.orders.takeNet(rows.O);
     this.waits = new Map((Array.isArray(rows.W) ? rows.W : []).filter(row => Array.isArray(row) && Number.isInteger(row[0]) && Number.isFinite(row[1])).slice(0, 16));
     this.version++;
   }
@@ -330,6 +394,9 @@ export class ControlRules {
 export const NO_CONTROL = new ControlRules();
 
 export const controlRulesOf = world => world?.controlRules || NO_CONTROL;
+
+// Whether a mode gave people another help with the aim than the usual one.
+export const changesAimHelp = values => ['Aim_Help', 'Aim_Help_Reach', 'Aim_Help_Unmarked'].some(name => values[name] !== DEFAULTS[name]);
 
 // The units people play right now, as [unit or squadron, its owner's player index]; on land the vehicle they drive.
 function played({ land, game }) {
@@ -342,6 +409,45 @@ function played({ land, game }) {
     craft = [spaceShooter?.ent, ...[...(spaceShooter?.net?.remote?.values() || [])].map(pilot => pilot.ent)];
   return craft.filter(entity => entity && !entity.dead).map(entity => [entity, entity.player.id]);
 }
+
+function craftOf({ land }, value, call) {
+  const entity = land ? null : value?.__entity;
+  if (!Number.isInteger(entity?.id)) throw new Error(`${call} needs a craft, squadron or ship of a battle in space`);
+  return entity;
+}
+
+// One craft, squadron or ship, or a list of them.
+function unitsOf(scripts, value, call) {
+  const list = value && typeof value === 'object' && !value.__entity ? Object.values(value) : [value];
+  return list.map(unit => craftOf(scripts, unit, call));
+}
+
+// Whom a call for computer pilots is about: "All", the player of a side, or craft and squadrons.
+const pilotsOf = (scripts, value, call) =>
+  value === 'All' ? value : value?.__player ? { player: value.__player } : new Set(unitsOf(scripts, value, call));
+
+const secondsFrom = ({ world }, name, seconds) =>
+  seconds === undefined || seconds === null ? Infinity : world.time + Math.max(0, numberFor(name, seconds));
+
+function courseFrom(scripts, points, { Laps = 1, Radius = 150, Speed = 1, Fight = false }) {
+  const list = Object.values(points),
+    speedOf = value => within(numberFor('Speed', value), 0.2, 1.5),
+    roomOf = value => within(numberFor('Radius', value), 10, 5000);
+  if (list.length < 2 || list.length > MOST_COURSE_POINTS) throw new Error(`Control.Set_Course needs 2 to ${MOST_COURSE_POINTS} points`);
+  return {
+    laps: Math.max(0, Math.round(numberFor('Laps', Laps))),
+    speed: speedOf(Speed),
+    fights: Fight === true,
+    told: new WeakSet(),
+    points: list.map(point => {
+      const place = scripts.at(point?.Position ?? point);
+      if (!place) throw new Error('Control.Set_Course needs positions');
+      return { x: place.x, y: place.y, z: place.z || 0, room: roomOf(point.Radius ?? Radius), speed: speedOf(point.Speed ?? 1) };
+    })
+  };
+}
+
+const leadIdOf = entity => (entity.isSquad ? entity.fighters[0]?.id : entity.id);
 
 const NO_TALLY = { pilotsOf: () => [], spend: () => false, totalOf: () => ({ points: 0, kills: 0, deaths: 0 }) };
 
@@ -409,6 +515,96 @@ export function controlObject(scripts) {
       const known = craftTypeOf(scripts, type, 'Control.Get_Craft');
       return { ...ownNumbersOf(known), ...rules().craft.ofType(known) };
     },
+    // the view from behind a craft people fly (chasecamera.js), for all or for one type; false for the usual one
+    Set_Chase_Camera: (values, type) => {
+      const given = values && typeof values === 'object' ? values : {};
+      for (const name of Object.keys(given)) numberFor(name, given[nameIn(Object.keys(CHASE_VALUES), name, 'value of the camera')]);
+      rules().setChaseCamera(type === undefined || type === null ? '' : craftTypeOf(scripts, type, 'Control.Set_Chase_Camera').name, given);
+    },
+    // what stands still until it is let go, whoever flies it
+    Hold: (units, on) => {
+      for (const entity of unitsOf(scripts, units, 'Control.Hold')) rules().orders.hold(entity, on !== false);
+    },
+    Is_Held: unit => rules().orders.holds(leadIdOf(craftOf(scripts, unit, 'Control.Is_Held'))),
+    // which weapons they may use, whoever flies them: { Guns, Missiles, Lock, Strong_Shot, Countermeasures, Abilities }
+    Set_Weapons: (units, values) => {
+      for (const entity of unitsOf(scripts, units, 'Control.Set_Weapons'))
+        rules().orders.setWeapons(entity, values && typeof values === 'object' ? values : {});
+    },
+    Get_Weapons: unit => rules().orders.weaponsOf(leadIdOf(craftOf(scripts, unit, 'Control.Get_Weapons'))),
+    // how fast they fly for a while: { Speed, Turning, Seconds, Cruise }, false for as usual; Cruise: false for none;
+    // Boost: what the person who flies one gets of the boost, or loses below 0
+    Set_Pace: (units, values) => {
+      const given = values && typeof values === 'object' ? values : {};
+      for (const name of ['Speed', 'Turning', 'Seconds', 'Boost']) if (given[name] !== undefined) numberFor(name, given[name]);
+      const { Boost, ...pace } = given;
+      for (const entity of unitsOf(scripts, units, 'Control.Set_Pace')) {
+        if (values === false || Object.keys(pace).length) rules().orders.setPace(scripts.world, entity, values === false ? null : pace);
+        if (Boost) for (const { pilot } of entity.isSquad ? entity.fighters : [entity]) pilot?.addBoost?.(Boost);
+      }
+    },
+    // what water does to them over land: the name of a kind or a table of a <Water_Contact>, or false for what the map says
+    Set_Water_Contact: (units, values) => {
+      const given = typeof values === 'string' ? { Does: values } : values && typeof values === 'object' ? values : null;
+      for (const entity of unitsOf(scripts, units, 'Control.Set_Water_Contact')) rules().orders.setWater(entity, given);
+    },
+    Get_Water_Contact: unit => {
+      const entity = craftOf(scripts, unit, 'Control.Get_Water_Contact'),
+        craft = entity.isSquad ? entity.fighters[0] : entity,
+        contact = craft && contactOf(scripts.world, craft);
+      return contact ? contactValues(contact) : undefined;
+    },
+    // the same table, with the seconds left, or nil when it flies as usual
+    Get_Pace: unit => rules().orders.paceOf(leadIdOf(craftOf(scripts, unit, 'Control.Get_Pace')), scripts.world.time),
+    // how far a craft, or the first of a squadron, is into a cruise, 0 to 1
+    Get_Cruise: unit => {
+      const entity = craftOf(scripts, unit, 'Control.Get_Cruise');
+      return cruiseShareOf(entity.isSquad ? entity.fighters[0] : entity, scripts.world.time);
+    },
+    // puts a craft, squadron or ship somewhere else at once; facing and pitch in degrees, options: { Safe }
+    Put: (craft, where, facing, pitch, speed, options) => {
+      const entity = craftOf(scripts, craft, 'Control.Put'),
+        place = scripts.at(where),
+        given = (name, value) => (value === undefined || value === null ? undefined : numberFor(name, value)),
+        degrees = (name, value) => given(name, value) * DEGREE;
+      if (!place) throw new Error('Control.Put needs a position');
+      const heading = given('Facing', facing) === undefined ? undefined : degrees('Facing', facing),
+        isThere = putCraft(scripts.world, entity, {
+          x: place.x,
+          y: place.y,
+          z: place.z || 0,
+          heading,
+          pitch: given('Pitch', pitch) === undefined ? 0 : degrees('Pitch', pitch),
+          speed: given('Speed', speed)
+        });
+      if (isThere && options?.Safe > 0) rules().orders.shelter(entity, scripts.world.time + options.Safe);
+      return isThere;
+    },
+    // gives a person so many missiles, or takes them with a number below 0
+    Rearm: (units, number) => {
+      const amount = number === undefined ? 99 : numberFor('Control.Rearm', number);
+      for (const unit of unitsOf(scripts, units, 'Control.Rearm').flatMap(entity => (entity.isSquad ? entity.fighters : [entity]))) {
+        if (unit.pilot?.rearm) unit.pilot.rearm(amount);
+        else keepRearm(unit, amount);
+      }
+    },
+    // puts a person into a craft of their side, whatever they do now; person: the number On_Flight_Key gives
+    Seat: (person, craft) => {
+      const entity = craftOf(scripts, craft, 'Control.Seat'),
+        { seating } = scripts.game.spaceShooter || {};
+      return !!seating?.ask(numberFor('Control.Seat', person), entity.squad || entity);
+    },
+    // what a person has done with their own hands so far, with the rule Pilot_Records (pilotrecords.js)
+    Get_Record: person =>
+      rules().get('Pilot_Records') ? scripts.game.spaceShooter?.records?.rowOf(numberFor('Control.Get_Record', person)) : undefined,
+    // everyone in the battle, whether they fly or not: a list of { Person, Name, Player, Craft }
+    Get_People: () =>
+      (scripts.game.spaceShooter?.seating?.people() || []).map(({ person, name, player, craft }) => ({
+        Person: person,
+        Name: name,
+        Player: scripts.player(player),
+        Craft: craft ? scripts.wrap(craft.squad || craft) : undefined
+      })),
     // the computer pilots of a player on the scoreboard: as many as there are names
     Set_Pilot_Names: (player, names) => {
       if (!player?.__player) throw new Error('Control.Set_Pilot_Names needs a player of this battle');
@@ -445,6 +641,43 @@ export function controlObject(scripts) {
               stay: Stay_Within > 0 ? within(Stay_Within, 200, 20000) : 0
             }
       );
+    },
+    // computer pilots get behind something, seen from a unit, a position, "Sun" or { Facing, Height }; false: out again
+    Take_Cover: (pilots, from, seconds) => {
+      const { refuge } = rules();
+      if (pilots === false) return refuge.endCover();
+      refuge.takeCover(
+        pilotsOf(scripts, pilots, 'Control.Take_Cover'),
+        sourceOf(scripts, from, 'Control.Take_Cover'),
+        secondsFrom(scripts, 'Seconds', seconds)
+      );
+    },
+    // a region they keep out of, round a position or a unit it goes along with; without a place it is open again
+    Avoid: (name, where, radius, options) => {
+      const { refuge } = rules(),
+        { Pilots = 'All', Seconds } = options || {};
+      if (where === undefined || where === null || where === false) return refuge.avoid(String(name), null);
+      const place = scripts.of(where) || scripts.at(where);
+      if (!place) throw new Error('Control.Avoid needs a unit or a position');
+      refuge.avoid(String(name), {
+        who: pilotsOf(scripts, Pilots, 'Control.Avoid'),
+        where: place,
+        radius: within(numberFor('Radius', radius), 50, 100000),
+        until: secondsFrom(scripts, 'Seconds', Seconds)
+      });
+    },
+    // computer pilots fly past these points in turn; points: positions, or { Position, Radius, Speed }; false: they are free again
+    Set_Course: (pilots, points, options) => {
+      const craft = unitsOf(scripts, pilots, 'Control.Set_Course').flatMap(entity => (entity.isSquad ? entity.fighters : [entity])),
+        { courses } = rules();
+      if (!craft.every(({ isFighter }) => isFighter)) throw new Error('Control.Set_Course is for fighters and bombers');
+      if (points === false || points === undefined || points === null) return courses.set(craft, null);
+      courses.set(craft, courseFrom(scripts, points, options || {}));
+    },
+    // { Point, Lap, Distance }: the point a craft comes to next, or nil without a course
+    Get_Course: unit => {
+      const entity = craftOf(scripts, unit, 'Control.Get_Course');
+      return rules().courses.stateOf(entity.isSquad ? entity.fighters[0] : entity);
     },
     // how many of the people in the game are not in the battle yet, because their pages are still loading
     Get_Loading_Players: () => loadingPlayers(scripts.game),

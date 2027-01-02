@@ -3,6 +3,8 @@
 // starts the battle: the script asks and that screen decides. It is back if the script has an error or asks for it. The
 // button of the mode's page in the pause menu (Pause_Menu="Yes") opens the same script, for the settings of the player.
 import { releaseCanvas } from '../canvasrelease.js';
+import { inputState } from '../inputmethod.js';
+import { gamePad, padScreen } from '../padview.js';
 import { loadMapPreview, mapHeader, mapTitle } from '../ted.js';
 import { controlModes, modeSetup, settingsOf, settingText, storeSetting } from './gamemodes.js';
 import { absent, PageCanvas } from './pagecanvas.js';
@@ -50,6 +52,9 @@ export class SetupScreen extends PageCanvas {
     if (!this.runs) return;
     document.body.append(this.canvas);
     room.dialog.veil.style.visibility = 'hidden';
+    // (a script without On_Key has no use for the buttons: the pointer stays with the controller)
+    this.ownsPad = mode.setupReadsPad && this.scripts.defines(script, 'On_Key');
+    if (this.ownsPad) padScreen.shown = this;
     this.step();
   }
 
@@ -58,7 +63,7 @@ export class SetupScreen extends PageCanvas {
     if (this.disposed) return;
     if (!this.room.dialog.veil.isConnected) return this.dispose();
     this.drawWith('Draw_Setup');
-    if (!this.disposed) this.readPad();
+    if (!this.disposed && !this.ownsPad) this.readPad();
     if (!this.disposed) this.drawing = requestAnimationFrame(() => this.step());
   }
 
@@ -73,6 +78,7 @@ export class SetupScreen extends PageCanvas {
 
   dispose() {
     this.disposed = true;
+    if (padScreen.shown === this) padScreen.shown = null;
     cancelAnimationFrame(this.drawing);
     window.removeEventListener('keydown', this.onKeyDown, true);
     releaseCanvas(this.canvas);
@@ -94,6 +100,11 @@ export class SetupScreen extends PageCanvas {
     event.stopImmediatePropagation();
     if (this.key(event.code)) event.preventDefault();
     else if (event.code === 'Escape') this.leave();
+  }
+
+  // While something of the game lies over it, such as a question, the controller is for that.
+  get isInFront() {
+    return document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2) === this.canvas;
   }
 
   readPad() {
@@ -183,7 +194,8 @@ export class SetupScreen extends PageCanvas {
       Problem: room.problem() || undefined,
       Is_Hot_Join: !!room.isHotJoin?.(),
       Invite: room.invite,
-      Has_Pad: this.held.length > 0,
+      // (the controller drawn on the screen for touch is none)
+      Has_Pad: this.ownsPad ? !!gamePad() && inputState.method !== 'touch' : this.held.length > 0,
       Pointer: this.pointer.area || undefined
     };
   }

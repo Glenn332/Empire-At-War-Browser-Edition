@@ -1,11 +1,13 @@
 // How a battle over land looks and sounds, from the <Ground_Look> of its file in Data/XML/Grounds. groundview.js draws it.
 // Everything has a value of its own, so a file without one looks as it should.
 //
-//   <Ground_Look Haze="2500, 19000" Sun="1.3" Dimmest="0.56" Water_Setting="Detailed_Water">
+//   <Ground_Look Haze="2500, 19000" Sun="1.3" Dimmest="0.56" Water_Setting="Detailed_Water" Many_Props="Yes">
 //     <Low_Flight Over="Dust" Event="..." Volume="0.75" />    a sound of flying low over: Dust, Snow, Water
 //     <Air Haze="1" Streaks="1" />                         haze and streaks that a pilot flies through (groundair.js)
+//       <Layer Height="120" Spread="95" ... />              in it: haze that lies at a height (hazelayers.js)
+//       <Mist Thick="0.35" ... />                        and mist in hollows (hollowmist.js)
 //     <Land_Sky Clouds="1" Glow="1" />                    a sky for eyes low over the land (landsky.js)
-//     <Low_Dust />                                         finer dust and spray under low craft (lowdust.js)
+//     <Low_Dust Engines="Yes" />                         finer dust and spray under low craft (lowdust.js, enginewash.js)
 //     <Depths From="0" To="-600" Haze="0.05 0.14 0.16" />  another haze and shade further down (grounddepths.js)
 //     <Ground_Detail Close="1" Contrast="1.2" />         ground made to be flown over low (grounddetail.js)
 //     <Sharper_Pictures Most="1024" />                   its pictures are larger (groundpictures.js)
@@ -13,6 +15,8 @@
 //     <Cliffs Relief="1" Ledges="0.6" />                 steep rock has relief (groundcliffs.js)
 //     <Foot_Shade Strength="1" />                        the ground is darker at the foot of things (groundfoot.js)
 //     <Shore Wet="1" Foam="1" />                         wet ground and foam along the water (groundshore.js)
+//     <Craft_Light Shade="1" Least="0.3" />            how much shade the craft over it take (craftshade.js)
+//     <Water_Weather Rain="1" Snow="1" Dust="1" />       what the weather does to water (waterweather.js)
 //     <Shield Unit="..." Color="0, 0.62, 1" />                the building whose shield a dome looks like
 //   </Ground_Look>
 //
@@ -25,10 +29,14 @@ import { readCliffs } from './groundcliffs.js';
 import { readDepths } from './grounddepths.js';
 import { readGroundDetail } from './grounddetail.js';
 import { readFootShade } from './groundfoot.js';
+import { readGroundLamps } from './groundlamps.js';
 import { readPlants } from './groundleaves.js';
 import { readSharperPictures } from './groundpictures.js';
 import { readShore } from './groundshore.js';
+import { readHazeLayers } from './hazelayers.js';
+import { readMist } from './hollowmist.js';
 import { readLandSky } from './landsky.js';
+import { readWaterWeather } from './waterweather.js';
 
 export const LOW_FLIGHT_OVER = ['Dust', 'Snow', 'Water'];
 const MOST_AIR = 4; // times the usual thickness
@@ -38,14 +46,20 @@ const PLAIN = {
   sun: 1.3,
   dimmest: 0.56,
   waterSetting: '',
+  manyProps: false, // the solid things of each tile are drawn as one block (groundprops.js)
   lowFlight: {},
   air: null,
+  hazeLayers: [],
+  mist: null,
+  lamps: null,
   lowDust: false,
+  engineWash: false, // by what the engines are
   depths: null,
   cliffs: null,
   plants: null,
   footShade: null,
   shore: null,
+  waterWeather: null,
   detail: null,
   sharper: null,
   sky: null,
@@ -60,14 +74,26 @@ export function readGroundLook(node) {
   look.sun = Math.min(BRIGHTEST, number(node, 'Sun', PLAIN.sun));
   look.dimmest = Math.min(1, number(node, 'Dimmest', PLAIN.dimmest));
   look.waterSetting = file(node, 'Water_Setting');
+  look.manyProps = isYes(node.attrs.Many_Props);
   for (const row of node.all('Low_Flight')) {
     const over = LOW_FLIGHT_OVER.find(kind => kind.toLowerCase() === file(row, 'Over').toLowerCase());
     if (over && file(row, 'Event')) look.lowFlight[over] = { event: file(row, 'Event'), volume: Math.min(1, number(row, 'Volume', 0.75)) };
   }
   const air = node.child('Air');
-  if (air) look.air = { haze: Math.min(MOST_AIR, number(air, 'Haze', 1)), streaks: Math.min(MOST_AIR, number(air, 'Streaks', 1)) };
+  if (air) {
+    look.hazeLayers = readHazeLayers(air);
+    look.mist = readMist(air.child('Mist'));
+    // (one with these has nothing else unless it says so)
+    const usual = look.hazeLayers.length || look.mist ? 0 : 1,
+      haze = Math.min(MOST_AIR, number(air, 'Haze', usual)),
+      streaks = Math.min(MOST_AIR, number(air, 'Streaks', usual));
+    if (haze || streaks) look.air = { haze, streaks };
+  }
   look.sky = readLandSky(node.child('Land_Sky'));
-  look.lowDust = !!node.child('Low_Dust');
+  look.lamps = readGroundLamps(node);
+  const lowDust = node.child('Low_Dust');
+  look.lowDust = !!lowDust;
+  look.engineWash = isYes(lowDust?.attrs.Engines);
   look.depths = readDepths(node.child('Depths'));
   look.detail = readGroundDetail(node.child('Ground_Detail'));
   look.sharper = readSharperPictures(node.child('Sharper_Pictures'));
@@ -75,6 +101,10 @@ export function readGroundLook(node) {
   look.plants = readPlants(node.child('Plants'));
   look.footShade = readFootShade(node.child('Foot_Shade'));
   look.shore = readShore(node.child('Shore'));
+  look.waterWeather = readWaterWeather(node.child('Water_Weather'));
+  const craftLight = node.child('Craft_Light');
+  if (craftLight)
+    look.craftLight = { shade: Math.min(1, number(craftLight, 'Shade', 0.5)), least: Math.min(1, number(craftLight, 'Least', 0.3)) };
   const shield = node.child('Shield');
   if (shield) {
     look.shieldUnit = file(shield, 'Unit');

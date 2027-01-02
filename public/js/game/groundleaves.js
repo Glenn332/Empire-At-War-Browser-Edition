@@ -384,7 +384,7 @@ const FRAGMENT = `
     float top = max(color.r, max(color.g, color.b)), much = (top - min(color.r, min(color.g, color.b))) / max(top, 0.001);
     if (much > 0.44) color = mix(color, mix(vec3(dot(color, vec3(0.3, 0.59, 0.11))), color, (0.44 + (much - 0.44) * 0.4) / much), isLeaf);
     float clear = fogRange.y > 0.0 ? clamp((fogRange.y - away) / max(1.0, fogRange.y - fogRange.x), 0.0, 1.0) : 1.0;
-    gl_FragColor = vec4(mix(hazeAt(vPlace), color, clear), 1.0);
+    gl_FragColor = vec4(inHaze(color, vPlace, clear), 1.0);
   }`;
 
 const LIGHTS = [
@@ -400,6 +400,7 @@ const LIGHTS = [
   'depths',
   'deepHaze',
   'deepShade',
+  'hazeLayers',
   'shadowMap',
   'shadowMatrix',
   'shadowOn'

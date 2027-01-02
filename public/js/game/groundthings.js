@@ -37,6 +37,7 @@ const LINE_NEAR = 34, // a piece of a wall in a city stays where the edge of a s
 const MOST_LOTS = 4;
 const OUTSIDE = 30; // how far from a made map the things round it stand
 
+export const isPlant = name => PLANT.test(name);
 export const isTree = name => TREE.test(name);
 export const grows = name => PLANT.test(name) || ROCK.test(name);
 const isFilled = name => PLANT.test(name) || (ROCK.test(name) && !LARGE_ROCK.test(name));
@@ -51,10 +52,16 @@ export function isScenery(type, isMade = false) {
 // What a city has on its map and along its walls beyond it: types the game does not have are left out.
 const wallTypes = city => [city?.wall, ...(city?.onWalls || [])].map(name => name && db.type(name)).filter(type => type?.has('Land_Model_Name'));
 
+// Extra prop types named in <Country> regions.
+const countryTypes = country =>
+  [...new Set((country?.regions || []).flatMap(region => region.things))]
+    .map(name => db.type(name))
+    .filter(type => type?.has('Land_Model_Name'));
+
 // The model files of all that stands on a map, to load before the ground is made. numbers: those of the ground (groundfiles.js).
-export const sceneryModels = (map, { city = null, isMade = false } = {}) =>
+export const sceneryModels = (map, { city = null, isMade = false, country = null } = {}) =>
   new Set(
-    [...map.objects.map(object => object.type).filter(type => isScenery(type, isMade)), ...wallTypes(city)]
+    [...map.objects.map(object => object.type).filter(type => isScenery(type, isMade)), ...wallTypes(city), ...countryTypes(country)]
       .map(type => landModelName(type, map))
       .filter(Boolean)
   );
@@ -94,7 +101,11 @@ export class GroundThings {
 
   // What stands in the open country round a made map: more of the plants, rocks and houses it has.
   standAround(objects) {
-    const places = [...this.copiesOf(objects, false), ...this.sownOf(objects)].filter(({ x, y }) => this.ground.pastMap(x, y) > OUTSIDE);
+    const { ground } = this,
+      from = ground.numbers.country?.from ?? Infinity,
+      places = [...this.copiesOf(objects, false), ...this.sownOf(objects)].filter(
+        ({ x, y }) => ground.pastMap(x, y) > OUTSIDE || ground.pastBattle(x, y) > from
+      );
     for (const place of this.thinned(places)) this.stand(place);
   }
 
@@ -270,6 +281,7 @@ export class GroundThings {
         y = spot.y + Math.sin(angle) * away,
         there = ground.heightAt(x, y);
       if (this.isKeptClear(x, y) || (ground.water !== null && there < ground.water + 4)) continue;
+      if (ground.isBeyond(x, y) && ground.beyond.regionAt(x, y).spec?.things?.length) continue;
       if (Math.abs(there - height) > away * 0.8 || ground.slopeAt(x, y) > steepestFor(item.name)) continue;
       places.push({ ...item, x, y, z: there + lift, lift, turns: [aboutX, aboutY, aboutZ + angle * 57], isOwn: false, isLoose: true, isFar: this.isFarAt(x, y) });
     }
@@ -304,18 +316,26 @@ export class GroundThings {
     const { ground } = this,
       places = [],
       wild = objects.filter(({ name }) => !/obstacle/i.test(name)),
+      onMap = new Set(wild.map(item => item.type?.name?.toUpperCase())),
+      extra = countryTypes(ground.numbers.country)
+        .filter(type => !onMap.has(type.name.toUpperCase()))
+        .map(type => this.itemOf(type))
+        .filter(Boolean),
       kinds = {
         trees: wild.filter(({ name }) => isTree(name)),
         plants: wild.filter(({ name }) => !isTree(name) && SOFT.test(name)),
-        rocks: wild.filter(({ name }) => !isTree(name) && !SOFT.test(name) && ROCK.test(name) && !LARGE_ROCK.test(name))
+        rocks: wild.filter(({ name }) => !isTree(name) && !SOFT.test(name) && ROCK.test(name) && !LARGE_ROCK.test(name)),
+        all: wild,
+        extra
       };
     const put = (item, x, y, turn, size, isHouse = false) => {
       const height = ground.heightAt(x, y),
-        [aboutX, aboutY] = item.object.rot;
+        [aboutX, aboutY] = item.object?.rot || [0, 0];
       if ((ground.water !== null && height < ground.water + 4) || ground.slopeAt(x, y) > (isHouse ? 0.4 : steepestFor(item.name))) return;
       places.push({ ...item, x, y, z: height - (isHouse ? 3 : 0), lift: 0, turns: [aboutX, aboutY, turn], scale: item.scale * size, isOwn: false, isLoose: true, isFar: this.isFarAt(x, y) });
     };
-    ground.beyond.sow(kinds, NEAR_PAST, TREES_PAST, put);
+    const { until, restUntil } = ground.numbers.country || {};
+    ground.beyond.sow(kinds, restUntil ?? NEAR_PAST, until ?? TREES_PAST, put);
     this.sowHouses(this.lotsOf(wild), put);
     return places;
   }
@@ -344,7 +364,7 @@ export class GroundThings {
     for (let column = -most; column <= most; column++)
       for (let row = -most; row <= most; row++) {
         const region = beyond.regionOf(column, row);
-        if (count >= MOST_LOTS || region.own > 0.55 || !/plain|rocks|dunes|wood/.test(region.kind)) continue;
+        if (count >= MOST_LOTS || region.own > 0.55 || region.spec?.things?.length || !/plain|rocks|dunes|wood/.test(region.kind)) continue;
         if (ground.pastBattle(region.x, region.y) > NEAR_PAST - 500 || !ground.isBeyond(region.x, region.y)) continue;
         const { x, y, houses } = lots[count++ % lots.length];
         for (const house of houses) {
@@ -357,9 +377,15 @@ export class GroundThings {
 
   // No more than a page can draw: of what the map does not have itself, an even share.
   thinned(places) {
-    const isAdded = place => !place.isOwn && !place.isFar && !place.isFixed,
+    // (with a <Country> round a made map, or one that says how thick and far it is sown, all of that counts: the far trees alone
+    // would leave no room for those near its edge)
+    const { mostThings, isMade, country } = this.ground.numbers,
+      countsAll =
+        !!country &&
+        (isMade || [country.from, country.until, country.restUntil, ...country.regions.map(region => region.every)].some(Number.isFinite)),
+      isAdded = place => !place.isOwn && (countsAll || !place.isFar) && !place.isFixed,
       added = places.filter(isAdded).length,
-      room = Math.max(0, this.ground.numbers.mostThings - (places.length - added));
+      room = Math.max(0, mostThings - (places.length - added));
     if (added <= room) return places;
     let count = 0;
     return places.filter(place => {
@@ -586,8 +612,8 @@ export class GroundThings {
     return false;
   }
 
-  // The share of the way at which a line first meets a thing, or -1.
-  hit(x0, y0, z0, x1, y1, z1, outNormal = null, forShots = false) {
+  // The share of the way at which a line first meets a thing, or -1. isLeftOut(thing): things it goes through.
+  hit(x0, y0, z0, x1, y1, z1, outNormal = null, forShots = false, isLeftOut = null) {
     if (!this.solids.size) return -1;
     const dx = x1 - x0,
       dy = y1 - y0,
@@ -608,7 +634,7 @@ export class GroundThings {
         for (const thing of cell.things) {
           if (thing.looked === look || (forShots && thing.unit && !thing.unit.dead)) continue;
           thing.looked = look;
-          if (!passesBy(thing, x0, y0, z0, dx, dy, dz)) continue;
+          if (!passesBy(thing, x0, y0, z0, dx, dy, dz) || isLeftOut?.(thing)) continue;
           const share = hitThing(thing, x0, y0, z0, x1, y1, z1, outNormal && facing);
           if (share < 0 || (first >= 0 && first <= share)) continue;
           first = share;

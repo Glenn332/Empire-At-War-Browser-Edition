@@ -53,7 +53,9 @@ export const F = {
   YAW_RATE: 27,
   // over land: the height below which nothing makes it steer (groundflight.js)
   LEAST_Z: 28,
-  STRIDE: 29
+  // what it gains speed with where its mode says so, 0 for as much as it slows down with (craftpickup.js)
+  PICKUP: 29,
+  STRIDE: 30
 };
 
 // One row per obstacle in the probe grid, with its pose at the start of the move.
@@ -352,7 +354,7 @@ export function flyRow(scene, row, tx, ty, tz, want) {
     roll += clamp(bank - roll, -rollRate * dt, rollRate * dt);
     if (!(roll * bank < 0) || Math.abs(roll) < 0.02) heading = wrapAngle(heading + clamp(err, -turnRate * dt * k, turnRate * dt * k));
   }
-  const a = (fi[row + F.THRUST] || fi[row + F.ACCEL]) * dt * k;
+  const a = ((want > speed && fi[row + F.PICKUP]) || fi[row + F.THRUST] || fi[row + F.ACCEL]) * dt * k;
   speed += clamp(want - speed, -a, a);
   if (loop !== loop && lift > 0) {
     const h = Math.max(Math.hypot(tx - x, ty - y), speed / Math.max(0.1, turnRate)),

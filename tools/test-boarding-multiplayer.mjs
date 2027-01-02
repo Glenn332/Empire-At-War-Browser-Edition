@@ -36,6 +36,7 @@ const world = {
 const pilot = {
   world,
   lastBy: new WeakMap(),
+  records: { watch: (unit, options, strike) => strike() },
   died() {},
   toEuler: SpaceShooter.prototype.toEuler,
   bayFlight: { passage: target => (target === ship ? bay : null) },

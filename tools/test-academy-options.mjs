@@ -143,6 +143,18 @@ assert.deepEqual(
   [loadNote(book, 'Note599'), saveNote(book, 'One more', 1), saveNote(book, 'Note3', 'new'), loadNote('ONE', 'Note3')],
   [599, false, true, undefined]
 );
+// long texts, for statistics
+const long = 'x'.repeat(100000),
+  record = bookOf({ sharedNotes: 'Record' }, 'ONE');
+assert.deepEqual(
+  [saveNote(record, 'All', long), loadNote(record, 'All') === long, saveNote(record, 'All', long + 'x')],
+  [true, true, false]
+);
+assert.equal(loadNote(record, 'All'), long, 'a text that is too long leaves the one before');
+for (const name of ['Second', 'Third']) assert.equal(saveNote(record, name, long), true);
+assert.equal(saveNote(record, 'Fourth', long), false, 'the book is full');
+saveNote('One', 'Text', long);
+assert.equal(loadNote('One', 'Text').length, 200, 'only in a book that is shared');
 store.set('swr-page-notes', 'broken');
 assert.equal(loadNote('One', 'Done'), undefined);
 

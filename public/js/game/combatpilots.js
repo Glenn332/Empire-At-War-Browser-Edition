@@ -144,8 +144,9 @@ export class CombatPilots {
     this.heat = new PilotHeat(this);
     this.sectors = new PilotSectors(this);
     this.skills = this.world.pilotAbilities ? new PilotSkills(this) : null;
+    // isHiding: it is on its way into cover a script sent it to, or there (pilotrefuge.js)
     // low: how near the ground and what stands on it the craft may fly, 0 to stay clear of all of it
-    this.order = { x: 0, y: 0, z: 0, v: 0, k: 1, fire: null, low: 0, isOnWay: false };
+    this.order = { x: 0, y: 0, z: 0, v: 0, k: 1, fire: null, low: 0, isOnWay: false, isHiding: false };
     this.cover = null; // from the first look at a battle over land
     this.ways = null; // the same, where the land has ways
   }
@@ -221,6 +222,8 @@ export class CombatPilots {
     if (craft.fstate.fireDelay !== level.Fire_Delay) craft.fstate.fireDelay = level.Fire_Delay;
     if (craft.fstate.missileReach !== level.Missile_Reach) craft.fstate.missileReach = level.Missile_Reach;
     if ((craft.fstate.foresight || 0) !== level.Foresight) craft.fstate.foresight = level.Foresight;
+    const onCourse = this.world.controlRules?.courses?.guide(this, pilot);
+    if (onCourse) return this.stayOnCourse(pilot, onCourse);
     this.feel(pilot, seconds);
     this.dodge(pilot);
     pilot.lookIn -= seconds;
@@ -229,9 +232,21 @@ export class CombatPilots {
       this.look(pilot);
       this.skills?.consider(pilot);
     }
-    const order = this.asChosen(pilot, this.decide(pilot, seconds));
+    const chosen = this.asChosen(pilot, this.decide(pilot, seconds)),
+      { refuge } = this.world.controlRules || {},
+      order = refuge ? refuge.guide(this, pilot, chosen) : chosen;
     if (order && this.world.ground) this.guideOverLand(pilot, order);
     else if (craft.fstate.seesLate) craft.fstate.seesLate = 0;
+    return order;
+  }
+
+  // What it keeps out of comes before its course. That is free as it is, so over land it is flown as low as it goes.
+  stayOnCourse(pilot, course) {
+    const { craft, level } = pilot,
+      { ground, controlRules } = this.world,
+      order = controlRules.refuge.guide(this, pilot, course);
+    if (ground && !order.isHiding) Object.assign(order, { low: level.Ground_Room, isOnWay: !level.Foresight });
+    if (craft.fstate.seesLate) craft.fstate.seesLate = 0;
     return order;
   }
 
@@ -323,6 +338,7 @@ export class CombatPilots {
       { order } = this;
     order.k = 1;
     order.fire = null;
+    order.isHiding = false;
     evasion.pause -= seconds;
     if (evasion.flying) evasion.review(pilot, seconds);
     if (evasion.flying) {

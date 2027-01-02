@@ -147,14 +147,21 @@ const told = [],
     scripts: {
       wrap: thing => thing,
       player: player => player,
-      game: { spaceShooter: { lastBy: new Map([[victim, gunner]]) } },
+      game: { spaceShooter: { lastBy: new Map([[victim, gunner]]), personIn: unit => (unit === victim ? 3 : undefined) } },
       world: { controlRules: { craft: { membersOf: () => Array(4).fill('Dart') } } }
     },
     tell: (name, ...args) => told.push([name, ...args])
   });
 teller.onEvent('killed', { unit: victim, killer: 'Six' });
 teller.onEvent('hardpointLost', { unit: 'Frigate', by: gunner });
-assert.deepEqual(told, [['On_Craft_Killed', victim, 'Six', 4, gunner], ['On_Hardpoint_Destroyed', 'Frigate', gunner]], 'each craft by itself, with the size the mode gave its squadron');
+assert.deepEqual(
+  told,
+  [
+    ['On_Craft_Killed', victim, 'Six', 4, gunner, 3],
+    ['On_Hardpoint_Destroyed', 'Frigate', gunner]
+  ],
+  'each craft by itself, with the size the mode gave its squadron and the person who flew it'
+);
 
 useMadeTypes([]);
 assert.equal(db.type('Dart_Aces'), undefined, 'the next battle without the mode has none');

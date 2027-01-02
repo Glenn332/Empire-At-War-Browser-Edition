@@ -11,6 +11,7 @@ import { HullMarks } from '../public/js/game/hullmarks.js';
 import { hangOn, nozzlesNow } from '../public/js/game/movingnozzles.js';
 import { addPortals, portalOf, portalRowOf } from '../public/js/game/portalrules.js';
 import { PortalView } from '../public/js/game/portalview.js';
+import { EngineWake, washBy } from '../public/js/game/enginewake.js';
 import { WaterWake } from '../public/js/game/waterwake.js';
 import { WingVapor } from '../public/js/game/wingvapor.js';
 
@@ -106,14 +107,14 @@ const battle = () => {
       { x: 0, y: 6, z: 0 },
       { x: 0, y: -6, z: 0 }
     ]),
-    wake: new WaterWake(scene),
+    wakes: [new WaterWake(scene), new EngineWake(scene)],
     cards: new EffectCards(scene),
     portals: new PortalView(scene),
     blasts: new CraftBlasts(() => effects.Craft_Blasts.usual),
     marks: new HullMarks(effects.Hull_Marks.rows, () => null)
   };
 };
-function play({ flames, vapor, wake, cards, blasts, marks, effects }, units, frames = 30) {
+function play({ flames, vapor, wakes, cards, blasts, marks, effects }, units, frames = 30) {
   const nozzles = Array.from({ length: 12 }, (_, i) => ({ x: -5, y: i - 6, z: 0 }));
   for (let frame = 0; frame < frames; frame++) {
     const seconds = frame % 7 ? 1 / 30 : 0; // (a battle at a stop as well)
@@ -121,31 +122,41 @@ function play({ flames, vapor, wake, cards, blasts, marks, effects }, units, fra
     for (const unit of units) {
       unit.heading += seconds;
       flames.draw(unit, nozzles, effects.Engine_Flames.usual, at(unit), null, false);
-      wake.follow(
-        unit,
-        { x: unit.x + frame * 3, y: unit.y, z: 0 },
-        { heading: unit.heading, speed: unit.speed || 0, high: 10, lean: 0, share: 1, size: unit.visualRadius, isOwn: false }
-      );
+      for (const wake of wakes)
+        wake.follow(
+          unit,
+          { x: unit.x + frame * 3, y: unit.y, z: 0 },
+          {
+            heading: unit.heading,
+            speed: unit.speed || 0,
+            high: 10,
+            lean: 0,
+            share: 1,
+            size: unit.visualRadius,
+            wash: { half: 3, mid: 0, back: 0, ...washBy(1) },
+            isOwn: false
+          }
+        );
       if (frame === 3) blasts.begin(unit, { x: 1, y: 0, z: 0 }, unit);
       if (frame === 4) marks.struck(units, unit.x, unit.y, 0, 'PROTON_TORPEDO');
     }
     flames.end();
     vapor.step(units, seconds, at);
-    wake.step(seconds);
+    for (const wake of wakes) wake.step(seconds);
     blasts.step(seconds, { eye: camera.position, cards });
     marks.step(seconds, camera.position, cards);
     cards.end();
     finite(flames.fields, flames.count, 'flames');
     finite(vapor.fields, vapor.count, 'vapor');
-    finite(wake.fields, wake.count, 'wake');
+    for (const wake of wakes) finite(wake.fields, wake.count, 'wake');
     for (const { fields, geometry } of [cards.smoke, cards.fire]) finite(fields, geometry.instanceCount, 'cards');
   }
 }
 for (const units of [[], [bare], crowd]) {
   const all = battle();
   play(all, units);
-  const counts = [all.flames, all.vapor, all.wake].map(({ count }) => count);
-  if (!units.length) assert.deepEqual(counts, [0, 0, 0], 'nothing is drawn without craft');
+  const counts = [all.flames, all.vapor, ...all.wakes].map(({ count }) => count);
+  if (!units.length) assert.deepEqual(counts, [0, 0, 0, 0], 'nothing is drawn without craft');
   if (units === crowd) assert(counts.every(count => count > 100) && all.blasts.blasts.length <= 40, 'most craft: ' + counts);
 }
 
@@ -154,7 +165,7 @@ for (const units of [[], [bare], crowd]) {
   const scenes = Array.from({ length: 5 }, () => {
     const all = battle();
     play(all, crowd.slice(0, 20), 10);
-    for (const part of [all.flames, all.vapor, all.wake, all.cards, all.portals]) part.dispose();
+    for (const part of [all.flames, all.vapor, ...all.wakes, all.cards, all.portals]) part.dispose();
     return all.scene;
   });
   assert(
