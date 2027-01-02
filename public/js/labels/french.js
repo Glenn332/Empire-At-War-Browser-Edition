@@ -2066,5 +2066,15 @@ export default {
   'In a fighter, the right trigger fires and the left one launches missiles. Hold the right grip and turn that hand to steer, or use the sticks. A: boost. B: target what you look at. X: countermeasures.':
     'Dans un chasseur, la gâchette droite tire et la gauche lance les missiles. Maintenez la prise droite et tournez cette main pour piloter, ou utilisez les sticks. A : accélération. B : cibler ce que vous regardez. X : contre-mesures.',
   'In a fighter, Y is the next enemy and, held, the way back to the table. Press the right stick to centre the view.':
-    "Dans un chasseur, Y choisit l'ennemi suivant et, maintenu, ramène à la table. Appuyez sur le stick droit pour centrer la vue."
+    "Dans un chasseur, Y choisit l'ennemi suivant et, maintenu, ramène à la table. Appuyez sur le stick droit pour centrer la vue.",
+  '{pop} pop': '{pop} pop.',
+  'Pull the trigger to cancel': 'Pressez la gâchette pour annuler',
+  'Pull the trigger here, then point at the table and pull it again':
+    'Pressez la gâchette ici, puis visez la table et pressez-la à nouveau',
+  'Then point at its target and pull the trigger': 'Visez ensuite la cible et pressez la gâchette',
+  'Units {pop} / {popCap}': 'Unités {pop} / {popCap}',
+  'Trigger: call them here. Hold and draw: which way they face. B: cancel.':
+    'Gâchette : les appeler ici. Maintenir et tracer : leur orientation. B : annuler.',
+  'The board over the left VR controller: point at a picture and pull the trigger to build, to cancel, to use an ability or to take a reinforcement, then pull it over the table to call that in. Hold the left trigger to build five. Hold Y to hide the board.':
+    'Le tableau au-dessus du contrôleur VR gauche : visez une image et pressez la gâchette pour construire, annuler, utiliser une capacité ou prendre un renfort, puis pressez-la au-dessus de la table pour l\'appeler. Maintenez la gâchette gauche pour en construire cinq. Maintenez Y pour masquer le tableau.'
 };

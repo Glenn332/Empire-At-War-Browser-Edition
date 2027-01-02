@@ -4,6 +4,8 @@
 // the right grip is held that hand steers like a flight stick.
 import * as THREE from 'three';
 import { BUTTON, BUTTON_COUNT } from '../padlayouts.js';
+import { HeadsetBoard } from './headsetboard.js';
+import { fleetMenu } from './headsetmenus.js';
 import { dragTable, overTable, placeEye, placeOnTable, tiltOf } from './headsetview.js';
 import { hiddenInJump } from './sim.js';
 import { PointerLine, pointedByShape } from './pointershape.js';
@@ -109,6 +111,7 @@ export class HeadsetHands {
     this.both = [this.left, this.right];
     this.pointed = this.hardpoint = this.ground = null;
     this.line = new PointerLine();
+    this.board = new HeadsetBoard();
     this.found = [];
     this.pad = null; // both as a usual controller, or null without any
     this.usual = {
@@ -136,6 +139,7 @@ export class HeadsetHands {
       new THREE.MeshBasicMaterial({ color: COLORS.line, transparent: true, opacity: 0.7, depthWrite: false })
     );
     this.parts = [this.left.model, this.right.model, this.beam];
+    this.board.begin(scene);
     for (const part of this.parts) {
       part.visible = false;
       part.traverse(piece => (piece.frustumCulled = false));
@@ -144,6 +148,7 @@ export class HeadsetHands {
   }
 
   end() {
+    this.board.end();
     for (const part of this.parts) {
       this.scene.remove(part);
       part.traverse(({ geometry, material }) => {
@@ -241,10 +246,13 @@ export class HeadsetHands {
     this.pointed = this.hardpoint = this.ground = null;
     if (!isAtTable || !this.right.aim) {
       this.drawing = null;
+      this.board.place(null);
       return;
     }
+    this.board.place(this.left.grip, head, centre, seat, this.menu());
     this.point();
     this.command();
+    this.board.draw();
     this.drawPointer(head);
   }
 
@@ -254,6 +262,8 @@ export class HeadsetHands {
     const { line, right } = this;
     line.start.copy(right.ray.position);
     line.direction.copy(_ahead.set(0, 0, -1).applyQuaternion(right.ray.quaternion));
+    this.onBoard = this.board.point(line);
+    if (this.onBoard !== null) return; // (the board is in front of the table)
     this.pointed = this.unitOnLine();
     this.hardpoint = this.pointed && this.battle.game.ui.canAttack(this.pointed) ? this.hardpointOnLine(this.pointed) : null;
     const { start, direction } = line,
@@ -278,7 +288,7 @@ export class HeadsetHands {
     let best = null,
       least = 1;
     for (const unit of world.selectablesInto(this.found)) {
-      if (unit.dead || unit.isPad || unit.scriptHidden || hiddenInJump(unit) || !ui.sees(unit)) continue;
+      if (unit.dead || (unit.isPad && !ui.canSelect(unit)) || unit.scriptHidden || hiddenInJump(unit) || !ui.sees(unit)) continue;
       let beside = Infinity;
       if (unit.isSquad)
         for (const craft of unit.fighters) beside = Math.min(beside, craft.dead ? Infinity : this.besideLine(craft, 0, NEAR_LINE));
@@ -324,8 +334,48 @@ export class HeadsetHands {
     const { shooter } = this,
       { game } = this.battle;
     if (game.over || game.paused || game.controlsLocked) return;
+    if (this.boardKeys(game.ui)) return;
+    if (this.onBoard !== null) {
+      if (this.right.isDown(TRIGGER) && this.board.press(this.left.isHeld(TRIGGER))) this.right.shake(0.4, 30);
+      if (!this.drawing && !game.ui.placing?.press) return;
+    }
     if (shooter?.state === 'deploy') return this.chooseCraft(shooter);
-    if (!shooter || shooter.state === 'command') this.commandFleet(game.ui);
+    if (this.isFleet) this.commandFleet(game.ui);
+  }
+
+  // What the buttons do wherever the right hand points, also at the board. Whether that is all for now.
+  boardKeys(ui) {
+    const { left, right, board, isFleet } = this;
+    if (left.isUp(UPPER)) {
+      // (before a flight a long press is the way back out of the craft)
+      const isShort = this.isShort(left, UPPER);
+      if (isFleet && isShort) ui.useAbility();
+      else if (isFleet || isShort) board.isOpen = !board.isOpen;
+    }
+    if (!isFleet || !ui.placing || !right.isDown(UPPER)) return false;
+    ui.cancelPlacing();
+    return true;
+  }
+
+  // Whether the player commands the units on the table.
+  get isFleet() {
+    return !this.shooter || this.shooter.state === 'command';
+  }
+
+  // What the board over the left hand offers now.
+  menu() {
+    const { game } = this.battle;
+    if (game.over || game.controlsLocked) return null;
+    return this.isFleet ? fleetMenu(game) : null;
+  }
+
+  isShort(hand, button) {
+    return performance.now() - hand.pressedAt[button] <= HELD_AFTER;
+  }
+
+  // Whether the hand went far enough over the table from where a button was pressed for it to be a line.
+  isDrawn(from, to) {
+    return Math.hypot(to.x - from.x, to.y - from.y) > DRAWN_FROM * this.battle.table.scale;
   }
 
   // In Battlefront the trigger picks the fighter to fly, or the hangar to start from, and flies it when pulled again.
@@ -346,6 +396,7 @@ export class HeadsetHands {
 
   commandFleet(ui) {
     const { left, right, pointed, hardpoint, ground } = this;
+    if (ui.placing) return this.callIn(ui);
     this.select(ui);
     const order = { hit: pointed, hardpoint, ground: ground && { x: ground.x, y: ground.y } };
     for (const button of [LOWER, UPPER])
@@ -354,9 +405,20 @@ export class HeadsetHands {
         else ui.orderAt(order, { attackMove: button === UPPER, fast: button === LOWER && this.isSecond('order') });
       }
     if (left.isDown(LOWER)) ui.selectAll();
-    if (left.isDown(UPPER)) ui.useAbility();
     if (left.isDown(STICK)) ui.stop();
     this.showOrder(ui);
+  }
+
+  // The units chosen on the board come where the trigger is let go, and face along the line drawn with it held.
+  callIn(ui) {
+    const { right, ground } = this,
+      { placing } = ui;
+    if (right.isDown(TRIGGER) && ground) placing.press = { x: ground.x, y: ground.y };
+    if (right.isDown(LOWER) || (right.isUp(TRIGGER) && placing.press)) {
+      ui.finishPlacing(ui.mouse.x, ui.mouse.y);
+      if (ui.placing) ui.placing.press = null;
+      right.shake(0.5, 40);
+    }
   }
 
   // The trigger selects what is pointed at, all of its kind when pulled twice, and drawn over the table all in a circle.
@@ -376,7 +438,7 @@ export class HeadsetHands {
     if (!drawing) return;
     if (drawing.from && ground) {
       const radius = Math.hypot(ground.x - drawing.from.x, ground.y - drawing.from.y);
-      if (radius > DRAWN_FROM * this.battle.table.scale || drawing.radius) drawing.radius = radius;
+      if (drawing.radius || this.isDrawn(drawing.from, ground)) drawing.radius = radius;
     }
     if (right.isHeld(TRIGGER)) return;
     this.drawing = null;
@@ -420,6 +482,7 @@ export class HeadsetHands {
       { ui } = game;
     let length = LINE_LENGTH * seat.scale;
     if (ground) length = Math.min(length, ground.reach);
+    if (this.onBoard !== null) length = this.onBoard;
     if (pointed) {
       const lead = pointed.isSquad ? (pointed.fighters.find(craft => !craft.dead) ?? pointed) : pointed,
         kind = ui.canAttack(pointed) ? 'foe' : pointed.player === ui.player ? 'own' : 'other';

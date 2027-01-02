@@ -180,7 +180,7 @@ function describe(type) {
     .replace(/\\n/g, ' ');
 }
 
-function typeName(type) {
+export function typeName(type) {
   let id = type.str('Text_ID');
   if (!id || !db.text.has(id.toUpperCase()))
     for (const k of ['Squadron_Units', 'Company_Units']) {
@@ -1087,7 +1087,8 @@ export class UI {
 
   updatePlacing() {
     const pl = this.placing;
-    const g = this.r.pickGround(this.mouse.x, this.mouse.y);
+    const hands = this.r.headset?.hands, // (in a VR headset a hand points at the place)
+      g = hands ? hands.ground : this.r.pickGround(this.mouse.x, this.mouse.y);
     if (!g) {
       pl.ok = false;
       showHand(pl.dragging ? null : pl.list, this.mouse.x, this.mouse.y);
@@ -1111,12 +1112,13 @@ export class UI {
     const pr = pl.press,
       radii = pl.ghosts.map(gh => Math.max(40, gh.radius || 0));
     let L;
-    if (pr && pl.list.length === 1 && Math.hypot(this.mouse.x - pr.sx, this.mouse.y - pr.sy) > 8) {
+    const isDrawn = pr && (hands ? hands.isDrawn(pr, g) : Math.hypot(this.mouse.x - pr.sx, this.mouse.y - pr.sy) > 8);
+    if (isDrawn && pl.list.length === 1) {
       L = { pts: [{ x: pr.x, y: pr.y }], seq: [0] };
       at = L.pts;
       heading = pl.heading = Math.atan2(g.y - pr.y, g.x - pr.x);
       pl.turned = true;
-    } else if (pr && Math.hypot(this.mouse.x - pr.sx, this.mouse.y - pr.sy) > 8) {
+    } else if (isDrawn) {
       L = laidOut(pl.list, radii, pl.perm || 0, r => stretched(r, 30, pr, g));
       at = L.pts;
       if (globalThis.reinforceTurn !== false) heading = L.facing;

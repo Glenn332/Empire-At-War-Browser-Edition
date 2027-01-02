@@ -2066,5 +2066,15 @@ export default {
   'In a fighter, the right trigger fires and the left one launches missiles. Hold the right grip and turn that hand to steer, or use the sticks. A: boost. B: target what you look at. X: countermeasures.':
     'Im Jäger feuert der rechte Abzug und der linke startet Raketen. Haltet die rechte Grifftaste und dreht diese Hand zum Steuern, oder nutzt die Sticks. A: Schub. B: Ziel, das Ihr anseht. X: Gegenmaßnahmen.',
   'In a fighter, Y is the next enemy and, held, the way back to the table. Press the right stick to centre the view.':
-    'Im Jäger wählt Y den nächsten Gegner und führt gehalten zurück zum Tisch. Drückt den rechten Stick, um die Ansicht zu zentrieren.'
+    'Im Jäger wählt Y den nächsten Gegner und führt gehalten zurück zum Tisch. Drückt den rechten Stick, um die Ansicht zu zentrieren.',
+  '{pop} pop': '{pop} Bev.',
+  'Pull the trigger to cancel': 'Abzug drücken zum Abbrechen',
+  'Pull the trigger here, then point at the table and pull it again':
+    'Drückt hier den Abzug, zeigt dann auf den Tisch und drückt ihn erneut',
+  'Then point at its target and pull the trigger': 'Zeigt danach auf das Ziel und drückt den Abzug',
+  'Units {pop} / {popCap}': 'Einheiten {pop} / {popCap}',
+  'Trigger: call them here. Hold and draw: which way they face. B: cancel.':
+    'Abzug: hierher rufen. Halten und ziehen: Blickrichtung. B: abbrechen.',
+  'The board over the left VR controller: point at a picture and pull the trigger to build, to cancel, to use an ability or to take a reinforcement, then pull it over the table to call that in. Hold the left trigger to build five. Hold Y to hide the board.':
+    'Die Tafel über dem linken VR-Controller: Zeigt auf ein Bild und drückt den Abzug, um zu bauen, abzubrechen, eine Fähigkeit einzusetzen oder eine Verstärkung zu nehmen, und drückt ihn dann über dem Tisch, um sie zu rufen. Linken Abzug halten: fünf bauen. Y halten: die Tafel ausblenden.'
 };

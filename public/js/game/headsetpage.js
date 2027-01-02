@@ -58,6 +58,9 @@ export class HeadsetPage {
       ),
       ownText('Left VR controller. Trigger (hold): add to the selection. X: select all. Y: use the ability. Press the stick: stop.'),
       ownText(
+        'The board over the left VR controller: point at a picture and pull the trigger to build, to cancel, to use an ability or to take a reinforcement, then pull it over the table to call that in. Hold the left trigger to build five. Hold Y to hide the board.'
+      ),
+      ownText(
         'In a fighter, the right trigger fires and the left one launches missiles. Hold the right grip and turn that hand to steer, or use the sticks. A: boost. B: target what you look at. X: countermeasures.'
       ),
       ownText('In a fighter, Y is the next enemy and, held, the way back to the table. Press the right stick to centre the view.')

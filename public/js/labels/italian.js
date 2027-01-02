@@ -2055,5 +2055,14 @@ export default {
   'In a fighter, the right trigger fires and the left one launches missiles. Hold the right grip and turn that hand to steer, or use the sticks. A: boost. B: target what you look at. X: countermeasures.':
     'In un caccia, il grilletto destro spara e il sinistro lancia i missili. Tieni premuta la presa destra e ruota quella mano per pilotare, oppure usa le levette. A: spinta. B: aggancia ciò che guardi. X: contromisure.',
   'In a fighter, Y is the next enemy and, held, the way back to the table. Press the right stick to centre the view.':
-    'In un caccia, Y sceglie il nemico successivo e, tenuto premuto, riporta al tavolo. Premi la levetta destra per centrare la vista.'
+    'In un caccia, Y sceglie il nemico successivo e, tenuto premuto, riporta al tavolo. Premi la levetta destra per centrare la vista.',
+  '{pop} pop': '{pop} pop.',
+  'Pull the trigger to cancel': 'Premi il grilletto per annullare',
+  'Pull the trigger here, then point at the table and pull it again': 'Premi il grilletto qui, poi punta il tavolo e premilo di nuovo',
+  'Then point at its target and pull the trigger': 'Poi punta il bersaglio e premi il grilletto',
+  'Units {pop} / {popCap}': 'Unità {pop} / {popCap}',
+  'Trigger: call them here. Hold and draw: which way they face. B: cancel.':
+    'Grilletto: chiamale qui. Tieni premuto e traccia: la direzione. B: annulla.',
+  'The board over the left VR controller: point at a picture and pull the trigger to build, to cancel, to use an ability or to take a reinforcement, then pull it over the table to call that in. Hold the left trigger to build five. Hold Y to hide the board.':
+    'Il pannello sopra il controller VR sinistro: punta un\'immagine e premi il grilletto per costruire, annullare, usare un\'abilità o prendere un rinforzo, poi premilo sul tavolo per chiamarlo. Tieni premuto il grilletto sinistro per costruirne cinque. Tieni premuto Y per nascondere il pannello.'
 };

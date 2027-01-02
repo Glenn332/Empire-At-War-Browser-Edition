@@ -1,6 +1,7 @@
 // What the two controllers in the hands of a player in a VR headset do to the table, and how a hand steers.
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { pageOf } from '../public/js/game/headsetboard.js';
 import { Centre, TABLE, dragTable, overTable, placeEye, placeOnTable, newSeat, tableSeat, tiltOf } from '../public/js/game/headsetview.js';
 
 const near = (actual, expected, what, within = 1e-6) =>
@@ -71,4 +72,9 @@ assert.ok(tiltOf(start, turned([0, 0, 1], -small), centre)[0] > 0.3, 'tilted to 
 assert.ok(tiltOf(start, turned([1, 0, 0], -small), centre)[1] > 0.3, 'its front down');
 near(tiltOf(start, turned([1, 0, 0], -small), centre)[0], 0, 'and not to the side');
 near(tiltOf(start, turned([0, 1, 0], 2), centre)[0], -1, 'never more than all the way');
+// The rows of the board over the left hand: what does not fit goes on with the next page.
+const many = { items: Array.from({ length: 14 }, (_, index) => index), rows: 2 };
+assert.deepEqual(pageOf({ items: [1, 2, 3] }, 4, 3), { shown: [1, 2, 3], page: 0, pages: 1 });
+assert.deepEqual(pageOf(many, 0, 4), { shown: [0, 1, 2, 3, 4, 5, 6], page: 0, pages: 2 });
+assert.deepEqual(pageOf(many, 3, 4), { shown: [7, 8, 9, 10, 11, 12, 13], page: 1, pages: 2 });
 console.log('VR controllers: the table and the flight stick hand passed');
