@@ -115,6 +115,7 @@ Object.assign(globalThis, {
     addEventListener() {},
     createElement: name => Object.assign(new Thing(name.toUpperCase()), { getContext: () => context }),
     getElementsByClassName: () => [],
+    getElementsByTagName: name => (inFront?.tagName === name.toUpperCase() ? [inFront] : []),
     querySelector: () => null,
     querySelectorAll: () => [],
     elementFromPoint: () => inFront || root
