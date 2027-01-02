@@ -7573,6 +7573,7 @@ export class Shooter {
       T.mask = keep.size ? new Set(bones.filter(x => !keep.has(x))) : null;
       // (with a VR headset only the weapon and the hand that holds it: the player's own arms are elsewhere)
       T.handMask = T.mask && new Set([...T.mask, ...bones.filter(bone => /CLAV|BICEP|UPPERARM|FARM|_L$/i.test(bone.name))]);
+      T.hand = bones.find(bone => /HAND_R$/i.test(bone.name));
       T.rigid = [];
       if (T.mask) for (const bn of T.mask) for (const c of bn.children) if (!all.has(c) && c.visible) T.rigid.push(c);
     }
@@ -9782,10 +9783,11 @@ export class Shooter {
       if (T.head.scale.x !== s) T.head.scale.setScalar(s);
     }
     const view = fp && !u.inside && T.mask && T.mask.size > 0;
-    const mask = view ? (this.game.headset?.isOn ? T.handMask : T.mask) : null;
+    const isInHand = !!this.game.headset?.isOn,
+      mask = view ? (isInHand ? T.handMask : T.mask) : null;
     if (mask !== u.inst.skinMask) {
       u.inst.skinMask = mask;
-      u.inst.skinPin = view ? T.bone : null;
+      u.inst.skinPin = view ? (isInHand && T.hand) || T.bone : null; // (what is hidden is folded away there)
       for (const o of T.rigid) o.visible = !view;
     }
     for (const L of T.live)
