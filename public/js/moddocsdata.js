@@ -1071,7 +1071,23 @@ export const TAGS = [
         'Turn="-12 12", Slide="0 0.05"',
         'Where it goes, from the lowest value to the highest: in degrees, or in the units of the model. One number alone starts from 0.'
       ],
-      ['Speed="12"', 'How fast it follows. Higher is quicker.']
+      ['Speed="12"', 'How fast it follows. Higher is quicker.'],
+      [
+        '<Piece Name="STICK" Box="0.35 -0.05 -0.53 0.46 0.05 -0.2">',
+        'Cuts a part out of a model that has no bone for it. `Box` has two opposite corners, in the units of the model from the eye: ahead, left and up. Every shape that lies wholly inside goes on a new bone with this name, for `<Moving_Part>` and `<Control>`.'
+      ],
+      ['Pivot="0.41 0 -0.5"', 'Where the bone of the piece is, which the part turns about. The middle of the box when left out.'],
+      [
+        '<Control Bone="STICK" Use="Stick">',
+        'A part that hands can use in a VR headset. `Use` is `Stick` or `Throttle`, which a closed grip takes hold of, or `Button`, which a finger presses.'
+      ],
+      ['Action="Power_Shields"', 'What a button does: an action of `<Flight_Keys>`. It lasts until the finger leaves the button, and needs no key of its own.'],
+      ['Reach="0.08", Travel="0.1", Depth="0.006"', 'In the units of the model: how near a hand takes hold of it, how far a throttle goes from nothing to full, and how deep a button goes in.'],
+      ['Label="SHIELDS", Label_At="0 0.06 0", Label_Size="0.012"', 'A word on a plate beside it, only seen in a headset: how far from the middle of the part it stands, and its height.'],
+      [
+        '<Every_Cockpit>',
+        'Beside the cockpits: `<Piece>`, `<Moving_Part>` and `<Control>` lines that all of them have. A cockpit that has nothing in the box goes without the part. Its own line for the same name comes before these.'
+      ]
     ]
   },
   {
@@ -2209,6 +2225,7 @@ export const OBJECTS = [
       ['Take(squadron)', 'Seats the pilot in a craft of their own side at once, whatever they flew. False while that is not possible, as in a scene: try again.'],
       ['Recall(person)', 'The pilot leaves the craft for the deploy screen. The craft stays in the battle. With the `person` of `On_Flight_Key` it is a player who joined.'],
       ['Set_Return(position, facing)', 'When the pilot stays outside the battle for longer than `Leave_Area_Time`, the craft is not lost but put back here with its wingmen, facing this way in degrees. Without a position it is lost again.'],
+      ['Repair(hull, seconds, person)', 'The craft mends this share of its hull over so many seconds, 0.25 for a quarter. False when it is whole, or still at it. `person` is as for `Recall`.'],
       ['Rearm(number)', 'Gives missiles back, all of them without a number.'],
       ['Order_Wing(order)', 'Gives the wingmen an order of the rule `Wing_Orders`: "Free", "Attack", "Cover" or "Form_Up".'],
       ['Hold_Wing_Fire(on)', 'The wingmen fly along without shooting. `false` lets them shoot again.'],
@@ -2995,6 +3012,17 @@ export const SNIPPETS = {
 		<Default>Yes</Default>
 	</Cockpit>
 </Cockpits>`
+  },
+  'cockpit-controls': {
+    title: 'Data/XML/Cockpits/My_Cockpits.xml (a part)',
+    code: `<Every_Cockpit>
+	<Piece Name="STICK" Box="0.35 -0.05 -0.53 0.46 0.05 -0.2" Pivot="0.41 0 -0.5" />
+	<Moving_Part Bone="STICK" By="Pitch" Axis="Y" Turn="14 -14" Speed="30" />
+	<Moving_Part Bone="STICK" By="Yaw" Axis="X" Turn="-14 14" Speed="30" />
+	<Control Bone="STICK" Use="Stick" />
+	<Piece Name="BUTTON_1" Box="0.53 0.28 -0.13 0.55 0.3 -0.11" />
+	<Control Bone="BUTTON_1" Use="Button" Action="Power_Shields" Label="SHIELDS" Label_At="0 0.06 0" />
+</Every_Cockpit>`
   },
   'cockpit-light': {
     title: 'Data/Scripts/Cockpits/Lights.lua',

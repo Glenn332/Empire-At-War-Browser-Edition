@@ -6,8 +6,10 @@ import { loadALO } from '../alo.js';
 import { loadTexture } from '../dds.js';
 import { loadEffectsOf, surfaceMaterials } from '../model.js';
 import { cockpitFor, loadCockpits } from './cockpitfiles.js';
+import { CockpitControls } from './cockpitcontrols.js';
 import { CockpitLight } from './cockpitlight.js';
 import { CockpitParts } from './cockpitparts.js';
+import { cutPieces } from './cockpitpieces.js';
 import { CockpitScreens } from './cockpitscreens.js';
 
 const NEAR = 0.5; // the nearest thing drawn while inside
@@ -128,6 +130,7 @@ export class CockpitView {
     this.group = null;
     this.building = null; // the last build that was begun
     this.parts = null; // those that move (cockpitparts.js)
+    this.controls = null; // those a hand can use (cockpitcontrols.js)
     this.grid = null;
     this.craft = null;
     this.sway = { ahead: 0, left: 0, up: 0, roll: 0, speed: 0, thrust: 0 };
@@ -165,9 +168,11 @@ export class CockpitView {
     const pictures = this.screens?.use(cockpit) || new Map(),
       grid = new Uint8Array(GRID.across * GRID.up),
       group = new THREE.Group(),
-      parts = cockpit.parts.length ? new CockpitParts(cockpit.parts, model.bones) : null,
+      { meshes, bones } = cutPieces(model, cockpit.pieces, ({ name }) => pictures.has(name.toUpperCase())),
+      hung = [...cockpit.controls, ...cockpit.pieces.map(({ name, isShared }) => ({ bone: name, isShared }))],
+      parts = cockpit.parts.length || hung.length ? new CockpitParts(cockpit.parts, bones, hung) : null,
       light = new CockpitLight();
-    for (const mesh of model.meshes) {
+    for (const mesh of meshes) {
       const picture = pictures.get(mesh.name.toUpperCase()),
         moving = parts?.of(mesh.bone);
       for (const { geometry, material } of mesh.subs) {
@@ -185,12 +190,14 @@ export class CockpitView {
     }
     if (parts?.groups.length) group.add(...parts.groups);
     this.screens?.useLight(cockpit, light);
+    const controls = parts && cockpit.controls.length ? new CockpitControls(cockpit.controls, parts, group) : null;
     group.scale.setScalar(SCALE);
     // nothing is drawn before its pictures and shaders are there: the pilot would sit among the screens alone
     const { renderer, camera } = this.shooter.r;
     await picturesOf(group);
     await renderer?.compileAsync?.(group, camera)?.catch?.(() => {});
     if (this.building !== building) {
+      controls?.close();
       release(group);
       return;
     }
@@ -198,6 +205,7 @@ export class CockpitView {
     this.grid = grid;
     this.group = group;
     this.parts = parts;
+    this.controls = controls;
     this.shooter.r.scene.add(group);
   }
 
@@ -271,6 +279,12 @@ export class CockpitView {
     sway.ahead += (clamp(sway.thrust * SWAY.thrust + boost * SWAY.boost, -SWAY.ahead, SWAY.back) - sway.ahead) * ease;
     sway.roll += (clamp(shooter.av.r * SWAY.roll, -SWAY.tilt, SWAY.tilt) - sway.roll) * ease;
     const shake = () => (Math.random() - 0.5) * boost * SWAY.rumble * shooter.liking.shake;
+    // (in a VR headset it stays where the hands of the player find it)
+    if (shooter.r.headset) {
+      group.position.copy(this.eye);
+      group.quaternion.copy(shooter.qShow);
+      return;
+    }
     _offset.set(sway.ahead, sway.left + shake(), sway.up + shake()).multiplyScalar(SCALE).applyQuaternion(shooter.qShow);
     group.position.copy(this.eye).add(_offset);
     group.quaternion.copy(shooter.qShow).multiply(_tilt.setFromAxisAngle(X, sway.roll));
@@ -330,11 +344,12 @@ export class CockpitView {
 
   clear() {
     this.screens?.close();
+    this.controls?.close();
     if (this.group) {
       this.shooter.r.scene.remove(this.group);
       release(this.group);
     }
-    this.building = this.group = this.parts = this.grid = this.cockpit = null;
+    this.building = this.group = this.parts = this.controls = this.grid = this.cockpit = null;
   }
 
   dispose() {

@@ -4,6 +4,7 @@
 // the right grip is held that hand steers like a flight stick.
 import * as THREE from 'three';
 import { BUTTON } from '../padlayouts.js';
+import { HeadsetCockpit } from './headsetcockpit.js';
 import { GRIP, HeadsetControllers, LINE_LENGTH, LOWER, STICK, TRIGGER, UPPER } from './headsetcontrollers.js';
 import { captainMenu, craftMenu, fleetMenu, footMenu, gunnerMenu } from './headsetmenus.js';
 import { hiddenInJump } from './sim.js';
@@ -28,6 +29,7 @@ export class HeadsetHands extends HeadsetControllers {
   constructor(battle) {
     super(battle);
     this.found = [];
+    this.cockpit = new HeadsetCockpit(this);
     this.pointed = this.hardpoint = this.ground = null;
   }
 
@@ -35,7 +37,13 @@ export class HeadsetHands extends HeadsetControllers {
     return this.battle.game.spaceShooter;
   }
 
+  begin(scene) {
+    super.begin(scene);
+    this.cockpit.begin(scene);
+  }
+
   end() {
+    this.cockpit.end();
     super.end();
     if (this.shooter) this.shooter.pad.lift = 0;
     this.pointed = this.hardpoint = this.ground = this.drawing = null;
@@ -43,6 +51,7 @@ export class HeadsetHands extends HeadsetControllers {
 
   fillPad(post) {
     const { left, right, usual } = this;
+    this.cockpit.use(post === 'fighter');
     // the button for the next enemy, held down, goes back to the table
     const isLong = !this.isShort(left, UPPER);
     this.hold(BUTTON.MENU, left.isHeld(UPPER) && isLong && ['fly', 'gun', 'foot'].includes(this.shooter?.state));
@@ -61,7 +70,9 @@ export class HeadsetHands extends HeadsetControllers {
       return;
     }
     if (this.hasStickButtons) usual.axes[2] = usual.axes[3] = 0;
-    const tilt = this.tilt();
+    const isBusy = this.cockpit.isHolding(right),
+      tilt = this.cockpit.stick ?? (isBusy ? null : this.tilt());
+    if (isBusy || this.cockpit.stick) this.steering = null;
     if (tilt) {
       usual.axes[2] = tilt[0];
       usual.axes[3] = tilt[1] * (FIGHTER.CFG.invert ? -1 : 1); // (the front of the hand leads, whatever a stick does)
@@ -69,7 +80,7 @@ export class HeadsetHands extends HeadsetControllers {
     this.hold(BUTTON.RT, right.isHeld(TRIGGER), right.pull(TRIGGER));
     this.hold(BUTTON.Y, right.isHeld(UPPER));
     this.hold(BUTTON.LT, left.isHeld(TRIGGER), left.pull(TRIGGER));
-    this.hold(BUTTON.B, left.isHeld(GRIP));
+    this.hold(BUTTON.B, this.isLeftClosed);
     this.hold(BUTTON.X, left.isHeld(LOWER));
     this.hold(BUTTON.L3, left.isHeld(STICK));
     this.hold(BUTTON.RB, left.isUp(UPPER) && !isLong);
@@ -94,10 +105,10 @@ export class HeadsetHands extends HeadsetControllers {
       [right, TRIGGER, 'Right_Trigger'],
       [left, LOWER, 'X'],
       [left, TRIGGER, 'Left_Trigger'],
-      [left, GRIP, 'Left_Grip'],
       [left, STICK, 'Left_Stick']
     ])
       if (hand.isHeld(button)) held.add(name);
+    if (this.isLeftClosed) held.add('Left_Grip');
     if (left.isUp(UPPER) && this.isShort(left, UPPER)) held.add('Y');
     if (this.hasStickButtons) {
       const [side, down] = right.stick;
@@ -109,7 +120,12 @@ export class HeadsetHands extends HeadsetControllers {
 
   // Whether the right stick is four buttons now, and does not steer.
   get hasStickButtons() {
-    return !!this.shooter.layout?.hasHandStick && this.left.isHeld(GRIP);
+    return !!this.shooter.layout?.hasHandStick && this.isLeftClosed;
+  }
+
+  // Whether the left hand is closed round nothing: with a part of the cockpit in it that is no button.
+  get isLeftClosed() {
+    return this.left.isHeld(GRIP) && !this.cockpit.isHolding(this.left);
   }
 
   // A captain steers with the left stick, or with the right hand while it is closed, and picks targets by pointing.
@@ -145,6 +161,7 @@ export class HeadsetHands extends HeadsetControllers {
   place(head, post) {
     const { centre, seat } = this.battle;
     this.putHands();
+    this.cockpit.show(post === 'fighter');
     this.pointed = this.hardpoint = this.ground = null;
     this.beam.renderOrder = 0;
     if (this.battle.screen.page && this.right.aim) return this.useScreen();

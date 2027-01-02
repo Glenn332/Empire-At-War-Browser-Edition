@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import { cockpitFor, loadCockpits, readCockpits } from '../public/js/game/cockpitfiles.js';
 import * as THREE from 'three';
 import { CockpitParts } from '../public/js/game/cockpitparts.js';
+import { CockpitControls } from '../public/js/game/cockpitcontrols.js';
 import { CockpitPen } from '../public/js/game/cockpitpen.js';
+import { cutPieces } from '../public/js/game/cockpitpieces.js';
 import { CockpitScreens } from '../public/js/game/cockpitscreens.js';
 import { readGameModes } from '../public/js/game/gamemodes.js';
 import { loadFengari } from '../public/js/lua.js';
@@ -87,6 +89,56 @@ for (let i = 0; i < 60; i++) parts.move(flown, 0.1);
 flown.me.roll = -Math.PI * 0.99;
 parts.move(flown, 0.005);
 assert.ok(point(4, 0, 0, 1)[2] < -0.99, 'a level ball does not spin round when the craft passes upside down');
+
+// ---- parts cut out of a model, and hands that use them ----
+const [desk, bare] = readCockpits(`<Cockpits>
+  <Every_Cockpit><Piece Name="Stick" Box="1.2 -0.2 0.2 0.8 0.2 -1" Pivot="1 0 -1" /><Piece Name="Knob" Box="0.9 1.9 -0.1 1.1 2.1 0.1" /><Piece Name="Gone" Box="5 5 5 6 6 6" />
+    <Moving_Part Bone="Gone" By="Yaw" Turn="5" /><Control Bone="Stick" Use="stick" /><Control Bone="Knob" Use="Button" Action="power_shields" Depth="0.005" /><Control Bone="Gone" Use="Throttle" /></Every_Cockpit>
+  <Cockpit Name="Desk"><Model>D.alo</Model><Piece Name="Stick" Box="0.9 -0.1 -1 1.1 0.1 0" /></Cockpit>
+  <Cockpit Name="Bare"><Model>E.alo</Model></Cockpit></Cockpits>`).list;
+assert.deepEqual([desk.pieces.length, desk.pieces[0].pivot.map(value => +value.toFixed(3)), bare.pieces[0].pivot], [3, [1, 0, -0.5], [1, 0, -1]], 'its own piece comes first');
+assert.equal(desk.controls[1].action, 'Power_Shields');
+// two flat shapes across the view and a third that is only partly in a box
+const plate = (x, y, z, size) => [x, y - size, z - size, x, y + size, z - size, x, y, z + size],
+  pos = new Float32Array([...plate(1, 0, -0.5, 0.05), ...plate(1, 2, 0, 0.05), ...plate(1, 0, 0, 0.5)]),
+  model = { bones: [{ name: 'Root', parent: -1 }], meshes: [{ name: 'All', bone: 0, subs: [{ material: {}, geometry: { vertices: { pos }, indices: new Uint16Array([0, 1, 2, 3, 4, 5, 6, 7, 8]), nVerts: 9 } }] }] },
+  cutOut = cutPieces(model, bare.pieces);
+assert.deepEqual(cutOut.bones.map(({ name }) => name), ['Root', 'STICK', 'KNOB']);
+assert.deepEqual(cutOut.meshes.map(({ bone, subs }) => [bone, subs[0].geometry.nVerts]), [[0, 3], [1, 3], [2, 3]]);
+assert.equal(model.meshes[0].subs[0].geometry.indices.length, 9, 'the model itself stays whole');
+assert.equal(cutPieces(model, bare.pieces, () => true).meshes[0], model.meshes[0], 'a screen is left alone');
+const quiet = console.warn;
+console.warn = text => assert.fail(text);
+const used = new CockpitParts(bare.parts, cutOut.bones, [...bare.controls, ...bare.pieces.map(({ name, isShared }) => ({ bone: name, isShared }))]);
+console.warn = quiet;
+for (const { bone, subs } of cutOut.meshes.slice(1)) {
+  const shape = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(subs[0].geometry.vertices.pos, 3));
+  used.of(bone).group.add(new THREE.Mesh(shape));
+}
+const controls = new CockpitControls(bare.controls, used, new THREE.Group()),
+  spot = (...of) => new THREE.Vector3(...of),
+  done = [],
+  finger = (x, y = 2) => controls.press([['hand', spot(x, y, 0)]], ({ action }) => done.push('+' + action), ({ action }) => done.push('-' + action));
+assert.deepEqual(controls.list.map(({ bone }) => bone), ['STICK', 'KNOB']);
+assert.equal(controls.grab(spot(0.5, 0, -0.5)), null, 'too far away');
+assert.equal(controls.grab(spot(1, 2, 0)), null, 'a button is not held');
+const held = controls.grab(spot(0.95, 0, -0.5));
+assert.equal(held.control.bone, 'STICK');
+assert.deepEqual(controls.lean(held, spot(0.95, -1, -0.5)), [1, 0], 'to the right');
+assert.ok(controls.lean(held, spot(0.97, 0, -0.5))[1] > 0.1, 'pushed ahead the nose goes down');
+finger(1.01);
+finger(1.03);
+assert.deepEqual(done, [], 'not from behind');
+finger(0.9);
+finger(0.97);
+finger(1.01);
+finger(1.02);
+assert.deepEqual(done, ['+Power_Shields'], 'once for each push');
+assert.equal(used.named('KNOB').pushed, 0.005);
+finger(0.97);
+finger(1.01, 2.2);
+assert.deepEqual(done, ['+Power_Shields', '-Power_Shields']);
+assert.equal(used.named('KNOB').pushed, 0);
 
 // ---- a mode without them reads no file ----
 globalThis.fetch = () => assert.fail('nothing is read');

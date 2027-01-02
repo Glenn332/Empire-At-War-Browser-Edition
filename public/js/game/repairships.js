@@ -1,5 +1,6 @@
 // Ships that repair and rearm the craft of the pilots near them, as a mode's script says (Control.Set_Repairs). The host
-// repairs hulls and shields; every page fills up the missiles of its own pilot.
+// repairs hulls and shields; every page fills up the missiles of its own pilot. Craft can also mend themselves for a while,
+// when a script says so (Pilot.Repair).
 import { unitById } from './battleids.js';
 
 const EVERY = 0.2;
@@ -20,6 +21,16 @@ export class RepairShips {
     this.at = 0;
     // what the pilot of this page gets now, for the HUD
     this.mine = null;
+    this.mending = new Map(); // craft that mend themselves, with the share of the hull a second and for how long still
+  }
+
+  // person: 0 for the pilot of this page, or the number of one who joined. Whether their craft needs it and has begun.
+  mend(person, share, seconds) {
+    const { net, me } = this.shooter,
+      craft = person > 0 ? net?.remote.get(person)?.me : me;
+    if (!craft?.isFighter || craft.dead || craft.hyper || craft.health >= craft.maxHealth || this.mending.has(craft)) return false;
+    this.mending.set(craft, { Hull: share / seconds, Shield: 0, left: seconds });
+    return true;
   }
 
   // Whether the side of this player has a ship that gives missiles back.
@@ -54,7 +65,7 @@ export class RepairShips {
   step() {
     const { shooter } = this,
       { world, net, me, controlRules } = shooter;
-    if (!controlRules.repairs.size) {
+    if (!controlRules.repairs.size && !this.mending.size) {
       this.mine = null;
       return;
     }
@@ -65,6 +76,11 @@ export class RepairShips {
     this.mine = me && shooter.kind === 'fighter' ? this.serving(me) : null;
     if (this.mine) shooter.rearm(this.missilesFrom(this.mine) * time);
     if (net && net.role !== 'host') return;
+    for (const [craft, rules] of this.mending) {
+      if (!craft.dead) heal(craft, rules, Math.min(time, rules.left));
+      rules.left -= time;
+      if (craft.dead || rules.left <= 0) this.mending.delete(craft);
+    }
     if (this.mine) heal(me, this.mine, time);
     for (const { me: craft } of net?.remote.values() || []) {
       const rules = craft?.isFighter && this.serving(craft);

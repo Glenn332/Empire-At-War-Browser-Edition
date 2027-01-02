@@ -408,6 +408,16 @@
           </p>
           <div data-snippet="cockpit-light"></div>
           <p>
+            In a VR headset hands can fly with the stick of your cockpit, set its throttle and press its buttons. Say which part of the
+            model is which with <code>&lt;Control&gt;</code>. Is there no bone for it in the model, then <code>&lt;Piece&gt;</code> cuts the
+            part out by the box it lies in. What all your cockpits have goes in <code>&lt;Every_Cockpit&gt;</code>:
+          </p>
+          <div data-snippet="cockpit-controls"></div>
+          <p>
+            A button does an action of <code>&lt;Flight_Keys&gt;</code>. The <code>Power_</code> actions need the rule <code>Power_Split</code>,
+            which is on unless your script turns it off. For something of your own take <code>Own_1</code> to <code>Own_4</code>.
+          </p>
+          <p>
             These scripts run on the computer of each player and only draw. In multiplayer every player who has the mod gets the cockpits, and
             players without it fly with the view from behind.
           </p>

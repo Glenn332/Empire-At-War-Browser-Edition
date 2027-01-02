@@ -32,19 +32,22 @@ function boneFrame(bones, index) {
 }
 
 export class CockpitParts {
-  constructor(rules, bones) {
+  // bones: those of the model; others: bones that hands use, which may have no movement of their own.
+  constructor(rules, bones, others = []) {
     const byName = new Map(bones.map((bone, index) => [bone.name.toUpperCase(), index])),
       parts = new Map();
-    for (const rule of rules) {
+    for (const rule of [...rules, ...others]) {
       if (!byName.has(rule.bone)) {
-        console.warn(`Cockpit: the model has no bone ${rule.bone}`);
+        // (a line for every cockpit may be for a part this one has not)
+        if (!rule.isShared) console.warn(`Cockpit: the model has no bone ${rule.bone}`);
         continue;
       }
       const index = byName.get(rule.bone);
-      if (!parts.has(index)) parts.set(index, { group: new THREE.Group(), rest: boneFrame(bones, index), moves: [] });
-      parts.get(index).moves.push({ ...rule, now: null });
+      if (!parts.has(index)) parts.set(index, { group: new THREE.Group(), rest: boneFrame(bones, index), moves: [], pushed: 0 });
+      if (rule.by) parts.get(index).moves.push({ ...rule, now: null });
     }
     this.parts = parts;
+    this.byName = byName;
     for (const { group, rest } of parts.values()) {
       group.matrixAutoUpdate = false;
       group.matrix.copy(rest);
@@ -56,13 +59,19 @@ export class CockpitParts {
     return this.parts.get(bone);
   }
 
+  named(bone) {
+    return this.parts.get(this.byName.get(bone));
+  }
+
   get groups() {
     return [...this.parts.values()].map(({ group }) => group);
   }
 
   move(shooter, dt) {
-    for (const { group, rest, moves } of this.parts.values()) {
+    for (const { group, rest, moves, pushed } of this.parts.values()) {
       group.matrix.copy(rest);
+      // (a button goes in, away from the pilot)
+      if (pushed) group.matrix.multiply(_step.makeTranslation(pushed, 0, 0));
       for (const move of moves) {
         const goal = SOURCES[move.by](shooter);
         // (a ball that is upside down comes round the short way)
