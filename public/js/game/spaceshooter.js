@@ -522,6 +522,7 @@ const FLIGHT_COMMANDS = {
   Land: shooter => (shooter.landPad(shooter.me) ? shooter.land() : undefined)
 };
 
+export const FOOT_EYE = 0.92; // how high the eyes are, as a share of the height of someone on foot
 export const FIGHTER = { LOCK, RAPID, ENERGY, CM, ASSIST, COL, CFG, sizeOf, intercept, isMissile, isHoming, isBomb, missilesOf };
 
 export class SpaceShooter extends ShooterBattle {
@@ -2696,12 +2697,15 @@ export class SpaceShooter extends ShooterBattle {
       F.yaw -= pad.rx * real * PADC.look * sensitivity;
       F.pitch = clamp(F.pitch + pad.ry * real * PADC.lift * sensitivity, -0.7, 1);
     }
+    const { headset } = this.r; // (a player who sees the battle in one looks and aims with head and hand)
+    headset?.lookOnFoot(F);
     let fw = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0),
       st = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
     if (pad.active && (pad.lx || pad.ly)) {
       fw = -pad.ly;
       st = pad.lx;
     }
+    if (headset) [fw, st] = headset.walk(fw, st, F.yaw, H.group.quaternion);
     const run = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || (pad.active && pad.held[BTN.L3]),
       len = Math.hypot(fw, st),
       moving = !paused && len > 0.05;
@@ -2775,7 +2779,8 @@ export class SpaceShooter extends ShooterBattle {
   footFire() {
     const F = this.foot,
       H = F.H,
-      cam = this.r.camera,
+      { headset } = this.r,
+      cam = headset?.aimFrom ?? this.r.camera,
       w = this.world;
     this.footCamera();
     _fv.set(0, 0, -1).applyQuaternion(cam.quaternion);
@@ -2804,7 +2809,7 @@ export class SpaceShooter extends ShooterBattle {
       if (m2 < r * r) best = Math.min(best, tc - Math.sqrt(r * r - m2));
     }
     const hit = _fw.copy(o).addScaledVector(_fv, best),
-      from = F.walker.muzzleWorld(_fu),
+      from = headset ? _fu.copy(cam.position) : F.walker.muzzleWorld(_fu),
       crew = crewOf(this.game.human.factionName),
       type = crew && crew.type,
       projName = type ? (type.str('Projectile_Types').split(',')[0] || '').trim() : '',
@@ -2858,7 +2863,7 @@ export class SpaceShooter extends ShooterBattle {
       sp = Math.sin(F.pitch),
       hx = F.x,
       hy = F.y,
-      hz = P * 0.92,
+      hz = P * FOOT_EYE,
       side = F.firstPerson ? 0 : P * FOOT.side,
       bk = P * (H.ship ? 3.8 : FOOT.back) * (1 - (1 - FOOT.aim) * (F.aimK || 0)),
       bx = -cy * cp * bk + sy * side,

@@ -2044,8 +2044,8 @@ export default {
   '‹ Ship access': '‹ Schiffszugang',
   'VR headset': 'VR-Headset',
   'Offer space battles in a VR headset (test)': 'Weltraumschlachten im VR-Headset anbieten (Test)',
-  'Test, for space battles on the website with a PC headset in Chrome. With a headset connected, battles that start after the change have a button to enter VR: look at the battle on a table, and with Battlefront on fly a fighter with a controller. Those battles are drawn with WebGL.':
-    'Test für Weltraumschlachten auf der Website mit einem PC-Headset in Chrome. Ist ein Headset angeschlossen, haben Schlachten, die nach der Änderung beginnen, eine Schaltfläche für VR: Betrachtet die Schlacht auf einem Tisch und fliegt mit Battlefront einen Jäger mit dem Controller. Diese Schlachten werden mit WebGL gezeichnet.',
+  'Test, for space battles and Battlefront land battles on the website with a PC headset in Chrome. With a headset connected, battles that start after the change have a button to enter VR: look at the battle on a table, and with Battlefront on fly, command a ship or fight on foot, with VR controllers or a usual one. Those battles are drawn with WebGL.':
+    'Test für Weltraumschlachten und Battlefront-Bodenschlachten auf der Website mit einem PC-Headset in Chrome. Ist ein Headset angeschlossen, haben Schlachten, die nach der Änderung beginnen, eine Schaltfläche für VR: Betrachtet die Schlacht auf einem Tisch, und mit Battlefront fliegt Ihr, befehligt ein Schiff oder kämpft zu Fuß, mit VR-Controllern oder einem üblichen Controller. Diese Schlachten werden mit WebGL gezeichnet.',
   'The VR headset could not be started: {reason}': 'Das VR-Headset konnte nicht gestartet werden: {reason}',
   'Enter VR': 'VR starten',
   'Leave VR': 'VR verlassen',
@@ -2094,5 +2094,33 @@ export default {
   'As the captain of a ship, point at an enemy or a part of it and pull the right trigger to put the guns on it. Left trigger: volley. Left stick: turn and speed, or hold the right grip and turn that hand. Right stick: turn the view. The board has the abilities, the fleet, the guns and the speed.':
     'Als Kapitän eines Schiffs zeigt Ihr auf einen Gegner oder einen Teil davon und drückt den rechten Abzug, um die Geschütze darauf zu richten. Linker Abzug: Salve. Linker Stick: drehen und Tempo, oder haltet die rechte Grifftaste und dreht diese Hand. Rechter Stick: Ansicht drehen. Auf der Tafel sind Fähigkeiten, Flotte, Geschütze und Tempo.',
   'In a gunner seat the guns fire where the right hand points. Hold Y to go back to the table.':
-    'Im Geschützstand feuern die Geschütze dorthin, wohin die rechte Hand zeigt. Haltet Y, um zum Tisch zurückzukehren.'
+    'Im Geschützstand feuern die Geschütze dorthin, wohin die rechte Hand zeigt. Haltet Y, um zum Tisch zurückzukehren.',
+  'Health {percent}%': 'Zustand {percent} %',
+  'X or A: get in {name}': 'X oder A: in {name} einsteigen',
+  'Walk to any fighter or bomber to fly it': 'Geht zu einem Jäger oder Bomber, um ihn zu fliegen',
+  'Left grip: detonators ({count})': 'Linke Grifftaste: Detonatoren ({count})',
+  Targets: 'Ziele',
+  'Back to the table': 'Zurück zum Tisch',
+  'Pull the trigger again to deploy': 'Zum Einsetzen den Abzug noch einmal drücken',
+  'A: deploy': 'A: einsetzen',
+  'Where to start': 'Startort',
+  'Squad {n}': 'Trupp {n}',
+  'Place {n}': 'Ort {n}',
+  'You can also point at a ring on the table': 'Ihr könnt auch auf einen Ring auf dem Tisch zeigen',
+  'Get out': 'Aussteigen',
+  Reload: 'Nachladen',
+  'On foot in a hangar, the left stick walks and the right stick turns. X or A: get in the craft beside you, or go through a door. Right trigger: fire where that hand points. Left grip: hold and let go to throw a detonator.':
+    'Zu Fuß im Hangar geht Ihr mit dem linken Stick und dreht Euch mit dem rechten. X oder A: in das Schiff neben Euch einsteigen oder durch eine Tür gehen. Rechter Abzug: dorthin schießen, wohin diese Hand zeigt. Linke Grifftaste: halten und loslassen, um einen Detonator zu werfen.',
+  'In the headset you see the battlefield on a table. Left stick: move it. Right stick: turn and zoom.':
+    'Im Headset seht Ihr das Schlachtfeld auf einem Tisch. Linker Stick: verschieben. Rechter Stick: drehen und zoomen.',
+  'The board over the left VR controller has what you can start as. Point at a picture or at a ring on the table and pull the right trigger to choose, and again to deploy. A: deploy. Grips: move, turn and size the table.':
+    'Die Tafel über dem linken VR-Controller zeigt, als was Ihr starten könnt. Zeigt auf ein Bild oder einen Ring auf dem Tisch und drückt den rechten Abzug zum Auswählen, noch einmal zum Einsetzen. A: einsetzen. Grifftasten: Tisch verschieben, drehen und vergrößern.',
+  'On foot, the left stick walks where you look (press it to run) and the right stick turns you. Your weapon is in the right hand: the trigger fires where it points.':
+    'Zu Fuß geht Ihr mit dem linken Stick dorthin, wohin Ihr schaut (drücken zum Rennen), und dreht Euch mit dem rechten. Eure Waffe ist in der rechten Hand: Der Abzug schießt dorthin, wohin sie zeigt.',
+  'Right VR controller. A: jump. B: crouch. Press the stick to centre the view.':
+    'Rechter VR-Controller. A: springen. B: ducken. Stick drücken: Sicht zentrieren.',
+  'Left VR controller. Trigger: steady aim. Grip: hold and let go to throw a detonator. X: get in or out of a vehicle. Y: dodge, and held it hides the board with your health and abilities.':
+    'Linker VR-Controller. Abzug: ruhig zielen. Grifftaste: halten und loslassen, um einen Detonator zu werfen. X: in ein Fahrzeug ein- oder aussteigen. Y: ausweichen; gehalten blendet es die Tafel mit Zustand und Fähigkeiten aus.',
+  'In a vehicle the left stick drives, and its guns fire where the right hand points.':
+    'In einem Fahrzeug fahrt Ihr mit dem linken Stick, und seine Waffen schießen dorthin, wohin die rechte Hand zeigt.'
 };

@@ -97,6 +97,7 @@ import { TacticalStoryHost } from './tacticalstory.js';
 import { stepTacticalSpeech, releaseTacticalSpeech } from './tacticalspeech.js';
 import { fetchText } from '../vfs.js';
 import { gfx, pixelRatio, shadowSize, shadowReach, gammaOn, frameCap, menuFrameCap, FrameGate } from '../gfx.js';
+import { headsetContext, headsetReady } from '../headset.js';
 import { fitShadowToView, shadowBiasFor } from './shadowfit.js';
 import { tickGarrisons, adoptGarrisons, applyMapGarrison } from './landgarrison.js';
 import { PostFX } from './post.js';
@@ -483,6 +484,8 @@ export class LandGame {
     this.modShare?.dispose();
     this.editor?.dispose();
     this.orbitalRTS?.dispose();
+    this.headset?.dispose();
+    this.headset = null;
     this.shooter?.dispose();
     this.shooterNet?.dispose();
     this.fx?.dispose();
@@ -1045,8 +1048,12 @@ export class LandGame {
     if (!t) throw new Error('not a land map: ' + setup.mapFile);
 
     const glOpts = { antialias: gfx.aa !== false, powerPreference: 'high-performance', stencil: true };
-    const onThread = /[?&]worker(&|$)/.test(location.search) && mirrorSupported();
-    const renderer = (this.renderer = globalThis.headlessHost?.renderer() ?? (onThread ? new MirrorRenderer({ ...glOpts, webgpu: wantGPU() }) : new THREE.WebGLRenderer(glOpts)));
+    // A battle of Battlefront that can be seen in a VR headset: not with a space battle overhead yet. (WebGPU cannot be
+    // shown in one.)
+    const forHeadset =
+      headsetReady() && shooterWanted(setup) && !setup.attract && !setup.campaign?.orbital && !orbitalWanted(setup) && !globalThis.headlessHost;
+    const onThread = !forHeadset && /[?&]worker(&|$)/.test(location.search) && mirrorSupported();
+    const renderer = (this.renderer = globalThis.headlessHost?.renderer() ?? (onThread ? new MirrorRenderer({ ...glOpts, webgpu: wantGPU() }) : new THREE.WebGLRenderer(forHeadset ? headsetContext(glOpts) : glOpts)));
     if (renderer.isMirror && renderer.webgpu) renderer.gpuEnv(lighting, programSources);
     renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     renderer.debug.checkShaderErrors = /[?&]shadercheck/.test(location.search);
@@ -1054,7 +1061,7 @@ export class LandGame {
     renderer.setPixelRatio(pixelRatio());
     $('view').appendChild(renderer.domElement);
     gammaOn(renderer.domElement);
-    if (wantGPU() && !renderer.isMirror) await this.startGPU();
+    if (wantGPU() && !renderer.isMirror && !forHeadset) await this.startGPU();
     this.camera = new THREE.PerspectiveCamera(55, 1, 5, 40000);
     this.camera.up.set(0, 0, 1);
     const scene = (this.scene = new THREE.Scene());
@@ -1757,6 +1764,11 @@ export class LandGame {
       return;
     // (past the loading screen: the battle is under way)
     this.begun = true;
+    if (forHeadset && !this.modeSuspended) {
+      const { HeadsetGround } = await import('./headsetground.js');
+      if (this.modeSuspended) return;
+      this.headset = new HeadsetGround(this);
+    }
     this.bench?.restart();
     this.last = performance.now();
     requestAnimationFrame(this.frame);
@@ -4155,8 +4167,9 @@ export class LandGame {
     const gate = (this.frameGate ||= new FrameGate(this.setup.benchmark ? 0 : this.setup.attract ? menuFrameCap : frameCap));
     if (!this.warming) {
       gate.cancel();
-      if (gate.skip(now)) return gate.later(this.frame, now);
-      requestAnimationFrame(this.frame);
+      if (this.headset?.isOn) this.headset.askFrame(this.frame);
+      else if (gate.skip(now)) return gate.later(this.frame, now);
+      else requestAnimationFrame(this.frame);
     }
     const raw = this.last === undefined ? 0 : now - this.last,
       real = Math.max(0, Math.min(0.1, raw / 1000));
@@ -4299,6 +4312,7 @@ export class LandGame {
       this.placeTacticalCamera(cam, z);
       if (this.chase && this.chase.active) this.chase.frame(cam, v.x, v.y, z, (x, y) => heightAt(this.terrain, x, y) + 3);
       if (this.shooter) this.shooter.frame(real, cam);
+      if (this.headset?.isOn) this.headset.place(cam);
     }
     if (photoMode.isOn) photoMode.place(cam);
     this.tacticalCinematics?.update(dt);
@@ -4426,6 +4440,7 @@ export class LandGame {
     const R = this.gpuOn ? this.gpu : this.renderer;
     this.refreshSkyAtlas(R);
     refreshModEffects();
+    const headset = this.headset?.isOn ? this.headset : null;
     const skip = this.orbitalRTS?.inSpace || (R.isMirror && R.behind());
     R.autoClear = false;
     if ('antialias' in R) R.antialias = gfx.aa !== false;
@@ -4483,7 +4498,8 @@ export class LandGame {
       const didCast = this.castShadows();
       if (this.water) this.water.userData.mirror(R, cam, eye => this.mirrorCards(() => draw(eye)), didCast);
       // (up in an Orbital Battlefront's space battle the player sees the space game's frame: nothing drawn here)
-      if (!this.shooter?.link?.spaceShown) {
+      if (headset) headset.drawEyes(draw);
+      else if (!this.shooter?.link?.spaceShown) {
         const own = this.shooter ? this.shooter.postFor(R) : this.extraPost(R),
           fx = photoMode.isOn ? photoMode.effectsFor(own, R, innerWidth, innerHeight) : own;
         if (!fx && 'canvasFlat' in R) R.canvasFlat = false;

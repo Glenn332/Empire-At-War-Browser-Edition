@@ -2033,8 +2033,8 @@ export default {
   '‹ Ship access': '‹ Accesso alla nave',
   'VR headset': 'Visore VR',
   'Offer space battles in a VR headset (test)': 'Offri le battaglie spaziali in un visore VR (prova)',
-  'Test, for space battles on the website with a PC headset in Chrome. With a headset connected, battles that start after the change have a button to enter VR: look at the battle on a table, and with Battlefront on fly a fighter with a controller. Those battles are drawn with WebGL.':
-    'Prova, per le battaglie spaziali sul sito con un visore per PC in Chrome. Con un visore collegato, le battaglie iniziate dopo la modifica hanno un pulsante per entrare in VR: guarda la battaglia su un tavolo e, con Battlefront, pilota un caccia con un controller. Queste battaglie sono disegnate con WebGL.',
+  'Test, for space battles and Battlefront land battles on the website with a PC headset in Chrome. With a headset connected, battles that start after the change have a button to enter VR: look at the battle on a table, and with Battlefront on fly, command a ship or fight on foot, with VR controllers or a usual one. Those battles are drawn with WebGL.':
+    'Prova, per le battaglie spaziali e le battaglie terrestri Battlefront sul sito con un visore per PC in Chrome. Con un visore collegato, le battaglie iniziate dopo la modifica hanno un pulsante per entrare in VR: guarda la battaglia su un tavolo e, con Battlefront, pilota, comanda una nave o combatti a piedi, con i controller VR o uno normale. Queste battaglie sono disegnate con WebGL.',
   'The VR headset could not be started: {reason}': 'Impossibile avviare il visore VR: {reason}',
   'Enter VR': 'Entra in VR',
   'Leave VR': 'Esci dalla VR',
@@ -2082,5 +2082,33 @@ export default {
   'As the captain of a ship, point at an enemy or a part of it and pull the right trigger to put the guns on it. Left trigger: volley. Left stick: turn and speed, or hold the right grip and turn that hand. Right stick: turn the view. The board has the abilities, the fleet, the guns and the speed.':
     'Come capitano di una nave, punta un nemico o una sua parte e premi il grilletto destro per dirigere i cannoni su di esso. Grilletto sinistro: salva. Levetta sinistra: virare e velocità, oppure tieni premuta la presa destra e ruota quella mano. Levetta destra: ruotare la vista. Il pannello contiene abilità, flotta, cannoni e velocità.',
   'In a gunner seat the guns fire where the right hand points. Hold Y to go back to the table.':
-    'In una postazione di tiro i cannoni sparano dove punta la mano destra. Tieni premuto Y per tornare al tavolo.'
+    'In una postazione di tiro i cannoni sparano dove punta la mano destra. Tieni premuto Y per tornare al tavolo.',
+  'Health {percent}%': 'Salute {percent}%',
+  'X or A: get in {name}': 'X o A: sali su {name}',
+  'Walk to any fighter or bomber to fly it': 'Raggiungi un caccia o un bombardiere per pilotarlo',
+  'Left grip: detonators ({count})': 'Presa sinistra: detonatori ({count})',
+  Targets: 'Bersagli',
+  'Back to the table': 'Torna al tavolo',
+  'Pull the trigger again to deploy': 'Premi di nuovo il grilletto per schierarti',
+  'A: deploy': 'A: schierati',
+  'Where to start': 'Dove iniziare',
+  'Squad {n}': 'Squadra {n}',
+  'Place {n}': 'Luogo {n}',
+  'You can also point at a ring on the table': 'Puoi anche puntare un anello sul tavolo',
+  'Get out': 'Esci',
+  Reload: 'Ricarica',
+  'On foot in a hangar, the left stick walks and the right stick turns. X or A: get in the craft beside you, or go through a door. Right trigger: fire where that hand points. Left grip: hold and let go to throw a detonator.':
+    'A piedi in un hangar, la levetta sinistra cammina e la destra gira. X o A: sali sul velivolo accanto a te o attraversa una porta. Grilletto destro: spara dove punta quella mano. Presa sinistra: tieni premuto e rilascia per lanciare un detonatore.',
+  'In the headset you see the battlefield on a table. Left stick: move it. Right stick: turn and zoom.':
+    'Nel visore vedi il campo di battaglia su un tavolo. Levetta sinistra: spostalo. Levetta destra: ruota e zooma.',
+  'The board over the left VR controller has what you can start as. Point at a picture or at a ring on the table and pull the right trigger to choose, and again to deploy. A: deploy. Grips: move, turn and size the table.':
+    'Il pannello sopra il controller VR sinistro mostra con cosa puoi iniziare. Punta un’immagine o un anello sul tavolo e premi il grilletto destro per scegliere, e di nuovo per schierarti. A: schierati. Prese: sposta, ruota e ingrandisci il tavolo.',
+  'On foot, the left stick walks where you look (press it to run) and the right stick turns you. Your weapon is in the right hand: the trigger fires where it points.':
+    'A piedi, la levetta sinistra cammina dove guardi (premila per correre) e la destra ti fa girare. L’arma è nella mano destra: il grilletto spara dove punta.',
+  'Right VR controller. A: jump. B: crouch. Press the stick to centre the view.':
+    'Controller VR destro. A: salta. B: accovacciati. Premi la levetta per centrare la vista.',
+  'Left VR controller. Trigger: steady aim. Grip: hold and let go to throw a detonator. X: get in or out of a vehicle. Y: dodge, and held it hides the board with your health and abilities.':
+    'Controller VR sinistro. Grilletto: mira stabile. Presa: tieni premuto e rilascia per lanciare un detonatore. X: sali o scendi da un veicolo. Y: schiva; tenuto premuto nasconde il pannello con salute e abilità.',
+  'In a vehicle the left stick drives, and its guns fire where the right hand points.':
+    'In un veicolo la levetta sinistra guida e le sue armi sparano dove punta la mano destra.'
 };

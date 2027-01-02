@@ -3,6 +3,7 @@
 // They stand in the battle itself, so both eyes see them at the right distance.
 import * as THREE from 'three';
 import { FIGHTER } from './spaceshooter.js';
+import { heightAt } from './terrain.js';
 
 const COLORS = {
   aim: 0xffffff,
@@ -76,8 +77,10 @@ const _place = new THREE.Vector3(),
   _part = {};
 
 export class HeadsetMarks {
-  constructor(scene, { minX, minY, maxX, maxY }) {
+  // floor: how high the table is in the battle.
+  constructor(scene, { minX, minY, maxX, maxY }, floor = 0) {
     this.scene = scene;
+    this.spots = []; // where a soldier can start
     this.shape = new THREE.PlaneGeometry(1, 1);
     this.marks = {};
     for (const [name, draw] of Object.entries(PICTURES)) {
@@ -98,7 +101,7 @@ export class HeadsetMarks {
       [maxX, minY],
       [maxX, maxY],
       [minX, maxY]
-    ].map(([x, y]) => new THREE.Vector3(x, y, 0));
+    ].map(([x, y]) => new THREE.Vector3(x, y, floor));
     this.edge = new THREE.LineLoop(
       new THREE.BufferGeometry().setFromPoints(corners),
       new THREE.LineBasicMaterial({ color: COLORS.edge, transparent: true, opacity: 0.45, depthWrite: false })
@@ -152,10 +155,14 @@ export class HeadsetMarks {
   hide() {
     this.edge.visible = this.circle.visible = this.order.visible = false;
     for (const mark of Object.values(this.marks)) mark.visible = false;
+    for (const spot of this.spots) spot.visible = false;
   }
 
   show(name, place, head, least = 0) {
-    const mark = this.marks[name];
+    this.put(this.marks[name], name, place, head, least);
+  }
+
+  put(mark, name, place, head, least = 0) {
     mark.visible = true;
     mark.position.copy(place);
     mark.quaternion.copy(head.quaternion);
@@ -196,8 +203,39 @@ export class HeadsetMarks {
       this.show('pick', _place.set(unit.x, unit.y, unit.z || 0), head, FIGHTER.sizeOf(unit) * 2.4);
   }
 
+  // What a soldier or vehicle aims at, red with an enemy there.
+  forSoldier({ aim, aimHit, world, body }, head) {
+    this.hide();
+    if (!aim || !body) return;
+    this.show('aim', _place.copy(aim), head);
+    this.marks.aim.material.color.set(aimHit && !aimHit.dead && world.enemy(body, aimHit) ? COLORS.foe : COLORS.aim);
+  }
+
+  placeOf({ x, y }) {
+    return _place.set(x, y, heightAt(this.terrain, x, y));
+  }
+
+  // The places a soldier can start at, with the chosen one marked.
+  forGround(shooter, head) {
+    this.hide();
+    this.terrain = shooter.world.terrain;
+    this.edge.visible = true;
+    if (shooter.panel.style.display === 'none') return;
+    shooter.spawnSpots().forEach((spot, index) => {
+      if (!this.spots[index]) {
+        const mark = (this.spots[index] = new THREE.Mesh(this.shape, this.marks.own.material));
+        mark.renderOrder = IN_FRONT;
+        mark.frustumCulled = false;
+        this.scene.add(mark);
+      }
+      const name = spot === shooter.from ? 'pick' : 'own';
+      this.spots[index].material = this.marks[name].material;
+      this.put(this.spots[index], name, this.placeOf(spot), head);
+    });
+  }
+
   dispose() {
-    this.scene.remove(this.edge, this.circle, this.order, ...Object.values(this.marks));
+    this.scene.remove(...this.spots, this.edge, this.circle, this.order, ...Object.values(this.marks));
     this.shape.dispose();
     this.roundShape.dispose();
     this.circle.material.dispose();

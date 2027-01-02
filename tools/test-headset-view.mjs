@@ -1,7 +1,19 @@
 // Where the eyes of a player in a VR headset are in the battle: in the seat of a craft and at the table.
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { Centre, TABLE, cockpitSeat, fovOver, newSeat, pilotSeat, placeEye, projectEye, tableSeat } from '../public/js/game/headsetview.js';
+import {
+  Centre,
+  TABLE,
+  cockpitSeat,
+  fovOver,
+  followSeat,
+  newSeat,
+  pilotSeat,
+  placeEye,
+  projectEye,
+  standSeat,
+  tableSeat
+} from '../public/js/game/headsetview.js';
 import { frameNumbers } from '../public/js/game/headsetpage.js';
 
 const near = (actual, expected, what, within = 1e-6) => {
@@ -61,6 +73,23 @@ tableSeat(seat, { x: 500, y: -300, heading: Math.PI, scale: 1000 });
 placeEye(pose(sitting, turnOf([0, 1, 0], 0.7)), centre, seat, eye);
 near(eye.position, [500 + TABLE.ahead * 1000, -300, TABLE.down * 1000], 'the player behind the table', 1e-3);
 near(ahead(eye), [-1, 0, 0], 'looks along the heading');
+
+// On foot the eyes are where the soldier's are, the world is as large as that makes it, and a deck that lies askew is level.
+const standing = newSeat(),
+  deck = turnOf([1, 0, 0], 0.6);
+standSeat(standing, { x: 10, y: 20, z: 30 }, null, Math.PI / 2, 3.3);
+near([standing.scale], [2], 'two units for a metre');
+placeEye(pose(sitting, askew), centre, standing, eye);
+near([ahead(eye).x], [0], 'along the heading');
+standSeat(standing, { x: 0, y: 0, z: 0 }, deck, 0, 1.65);
+const upOnDeck = new THREE.Vector3(0, 1, 0).applyQuaternion(standing.turn),
+  deckUp = new THREE.Vector3(0, 0, 1).applyQuaternion(deck);
+near(upOnDeck, deckUp.toArray(), 'up is up from the deck');
+
+// Seen from outside, the vehicle is ahead of and below the eyes, and as large as asked for.
+followSeat(standing, { x: 100, y: 0, z: 5 }, 0, { size: 14, metres: 7, back: 1, up: 0.5 });
+near([standing.scale], [2], 'the size of a vehicle');
+near(standing.origin, [86, 0, 12], 'behind and over it');
 
 // An eye's picture is not the same to both sides: that stays, while near and far change.
 const headset = new THREE.Matrix4().makePerspective(-0.1, 0.08, 0.09, -0.11, 0.1, 1000),

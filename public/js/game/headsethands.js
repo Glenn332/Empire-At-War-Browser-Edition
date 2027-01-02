@@ -3,282 +3,105 @@
 // the controller of a pilot: they fill in a usual one, which goes the way of every other (see padinput.js), and while
 // the right grip is held that hand steers like a flight stick.
 import * as THREE from 'three';
-import { BUTTON, BUTTON_COUNT } from '../padlayouts.js';
-import { HeadsetBoard } from './headsetboard.js';
-import { captainMenu, craftMenu, fleetMenu, gunnerMenu } from './headsetmenus.js';
-import { dragTable, overTable, placeEye, placeOnTable, tiltOf } from './headsetview.js';
+import { BUTTON } from '../padlayouts.js';
+import { GRIP, HeadsetControllers, LINE_LENGTH, LOWER, STICK, TRIGGER, UPPER } from './headsetcontrollers.js';
+import { captainMenu, craftMenu, fleetMenu, footMenu, gunnerMenu } from './headsetmenus.js';
 import { hiddenInJump } from './sim.js';
-import { PointerLine, pointedByShape } from './pointershape.js';
+import { pointedByShape } from './pointershape.js';
 import { FIGHTER } from './spaceshooter.js';
 
-// the buttons of a VR controller (the xr-standard layout): X and Y are the left hand's A and B
-const TRIGGER = 0,
-  GRIP = 1,
-  STICK = 3,
-  LOWER = 4,
-  UPPER = 5;
-const PULLED = 0.5;
-const TWICE_WITHIN = 350; // milliseconds between two presses that belong together
-const HELD_AFTER = 600; // milliseconds a button is down before it counts as held
-const STICK_OVER = 0.7;
-const STICK_BACK = 0.3;
-const VIEW_STEP = THREE.MathUtils.degToRad(30);
 const DRAWN_FROM = 0.03; // metres on the table a press moves before it draws a circle
 const NEAR_LINE = Math.tan(THREE.MathUtils.degToRad(1.5)); // how far beside what it means a hand may point
 const NEAR_HANGAR = Math.tan(THREE.MathUtils.degToRad(3));
 const NEAR_HARDPOINT = Math.tan(THREE.MathUtils.degToRad(1));
 const SHAPE_FROM = 100; // size on the screen a ship is taken to have, so the line is measured against its shape
-const LINE_WIDTH = 0.0025; // metres
-const LINE_LENGTH = 2.5;
-const COLORS = { hand: 0x66727f, top: 0x9fb4c8, line: 0x7fe0ff, aiming: 0xffd76a };
 
 const _to = new THREE.Vector3(),
-  _end = new THREE.Vector3(),
-  _ahead = new THREE.Vector3();
+  _end = new THREE.Vector3();
 const _spot = {};
 
 const isOwnForce = (unit, player) => unit.player === player && (unit.isSquad || unit.isMobile);
 
-// Both controllers a hand can hold, in metres: a handle, and a head that shows where it points.
-function controllerModel() {
-  const model = new THREE.Group(),
-    handle = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.017, 0.1, 12), new THREE.MeshBasicMaterial({ color: COLORS.hand })),
-    top = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.014, 20), new THREE.MeshBasicMaterial({ color: COLORS.top }));
-  handle.rotation.x = Math.PI / 2;
-  top.position.set(0, 0.012, -0.05);
-  model.add(handle, top);
-  return model;
-}
-
-class Hand {
-  constructor() {
-    this.model = controllerModel();
-    this.ray = new THREE.Object3D(); // where it points from and to, in the battle
-    this.turn = new THREE.Quaternion();
-    this.grip = null; // its pose in the room
-    this.source = null;
-    this.held = [];
-    this.was = [];
-    this.pressedAt = [];
-    this.stick = [0, 0];
-  }
-
-  read(source, frame, room) {
-    this.source = source;
-    this.was = this.held;
-    const buttons = source?.gamepad?.buttons ?? [],
-      axes = source?.gamepad?.axes ?? [];
-    this.held = Array.from(buttons, ({ pressed, value }) => pressed || value > PULLED);
-    this.held.forEach((isHeld, button) => {
-      if (isHeld && !this.was[button]) this.pressedAt[button] = performance.now();
-    });
-    // (the stick comes after the axes of a touchpad; a controller with only a touchpad has that as its stick)
-    this.stick = axes.length >= 4 ? [axes[2], axes[3]] : [axes[0] ?? 0, axes[1] ?? 0];
-    this.aim = source ? frame.getPose(source.targetRaySpace, room)?.transform : null;
-    this.grip = (source?.gripSpace && frame.getPose(source.gripSpace, room)?.transform) || this.aim;
-  }
-
-  isHeld(button) {
-    return !!this.held[button];
-  }
-
-  isDown(button) {
-    return !!this.held[button] && !this.was[button];
-  }
-
-  isUp(button) {
-    return !this.held[button] && !!this.was[button];
-  }
-
-  pull(button) {
-    return this.source?.gamepad?.buttons[button]?.value ?? 0;
-  }
-
-  // strength: from 0 to 1, for so many milliseconds.
-  shake(strength, duration) {
-    const pad = this.source?.gamepad,
-      motor = pad?.hapticActuators?.[0];
-    if (motor?.pulse) motor.pulse(strength, duration)?.catch?.(() => {});
-    else
-      pad?.vibrationActuator
-        ?.playEffect?.('dual-rumble', { duration, strongMagnitude: strength, weakMagnitude: strength })
-        ?.catch?.(() => {});
-  }
-}
-
-export class HeadsetHands {
+export class HeadsetHands extends HeadsetControllers {
   constructor(battle) {
-    this.battle = battle;
-    this.left = new Hand();
-    this.right = new Hand();
-    this.both = [this.left, this.right];
-    this.pointed = this.hardpoint = this.ground = null;
-    this.line = new PointerLine();
-    this.board = new HeadsetBoard();
+    super(battle);
     this.found = [];
-    this.pad = null; // both as a usual controller, or null without any
-    this.usual = {
-      id: 'VR controllers',
-      mapping: 'standard',
-      isInHands: true,
-      axes: [0, 0, 0, 0],
-      buttons: Array.from({ length: BUTTON_COUNT }, () => ({ pressed: false, value: 0 })),
-      vibrationActuator: {
-        playEffect: async (_, { duration = 0, strongMagnitude = 0, weakMagnitude = 0 }) => {
-          for (const hand of this.both) hand.shake(Math.max(strongMagnitude, weakMagnitude), duration);
-        }
-      }
-    };
+    this.pointed = this.hardpoint = this.ground = null;
   }
 
   get shooter() {
     return this.battle.game.spaceShooter;
   }
 
-  begin(scene) {
-    this.scene = scene;
-    this.beam = new THREE.Mesh(
-      new THREE.BoxGeometry(1, 1, 1).translate(0, 0, -0.5),
-      new THREE.MeshBasicMaterial({ color: COLORS.line, transparent: true, opacity: 0.7, depthWrite: false })
-    );
-    this.parts = [this.left.model, this.right.model, this.beam];
-    this.board.begin(scene);
-    for (const part of this.parts) {
-      part.visible = false;
-      part.traverse(piece => (piece.frustumCulled = false));
-      scene.add(part);
-    }
-  }
-
   end() {
-    this.board.end();
-    for (const part of this.parts) {
-      this.scene.remove(part);
-      part.traverse(({ geometry, material }) => {
-        geometry?.dispose();
-        material?.dispose();
-      });
-    }
+    super.end();
     if (this.shooter) this.shooter.pad.lift = 0;
-    this.pad = this.pointed = this.hardpoint = this.ground = null;
-    this.drawing = this.grabbed = this.steering = this.lastPress = null;
-    this.left = new Hand();
-    this.right = new Hand();
-    this.both = [this.left, this.right];
-  }
-
-  // Before a frame of the battle: what the hands do. A controller that is the only one points and shoots.
-  read(frame, room) {
-    const sources = [...this.battle.session.inputSources].filter(
-        ({ gamepad, targetRayMode }) => gamepad && targetRayMode === 'tracked-pointer'
-      ),
-      right = sources.find(({ handedness }) => handedness === 'right') ?? (sources.length === 1 ? sources[0] : undefined);
-    this.right.read(right, frame, room);
-    this.left.read(
-      sources.find(source => source !== right && source.handedness === 'left'),
-      frame,
-      room
-    );
-    this.pad = sources.length ? this.usual : null;
-    if (this.pad) this.fillPad(this.battle.post);
+    this.pointed = this.hardpoint = this.ground = this.drawing = null;
   }
 
   fillPad(post) {
     const { left, right, usual } = this;
-    for (const button of usual.buttons) Object.assign(button, { pressed: false, value: 0 });
-    const press = (button, isPressed, value = isPressed ? 1 : 0) => Object.assign(usual.buttons[button], { pressed: isPressed, value });
-    usual.axes = [...left.stick, ...right.stick];
-    if (right.isDown(STICK)) this.battle.isCentred = false;
     // the button for the next enemy, held down, goes back to the table
-    const isLong = performance.now() - left.pressedAt[UPPER] > HELD_AFTER;
-    press(BUTTON.MENU, left.isHeld(UPPER) && isLong && ['fly', 'gun'].includes(this.shooter?.state));
-    if (post === 'ship') return this.fillCaptain(press, isLong);
-    if (post !== 'gun') press(BUTTON.A, right.isHeld(LOWER));
-    if (post !== 'fighter') {
-      this.steering = null;
-      if (!post) return;
+    const isLong = !this.isShort(left, UPPER);
+    this.hold(BUTTON.MENU, left.isHeld(UPPER) && isLong && ['fly', 'gun', 'foot'].includes(this.shooter?.state));
+    if (post !== 'fighter' && post !== 'ship') this.steering = null;
+    if (post === 'ship') return this.fillCaptain(isLong);
+    if (post === 'foot') return this.fillFoot();
+    if (post !== 'gun') this.hold(BUTTON.A, right.isHeld(LOWER));
+    if (!post) return;
+    if (post === 'gun') {
       usual.axes.fill(0); // (a gunner aims with the hand)
-      press(BUTTON.RT, this.onBoard === null && right.isHeld(TRIGGER), right.pull(TRIGGER));
-      return this.turnView();
+      this.hold(BUTTON.RT, this.onBoard === null && right.isHeld(TRIGGER), right.pull(TRIGGER));
+      this.battle.viewTurn += this.stepTurn();
+      return;
     }
     const tilt = this.tilt();
     if (tilt) {
       usual.axes[2] = tilt[0];
       usual.axes[3] = tilt[1] * (FIGHTER.CFG.invert ? -1 : 1); // (the front of the hand leads, whatever a stick does)
     }
-    press(BUTTON.RT, right.isHeld(TRIGGER), right.pull(TRIGGER));
-    press(BUTTON.Y, right.isHeld(UPPER));
-    press(BUTTON.LT, left.isHeld(TRIGGER), left.pull(TRIGGER));
-    press(BUTTON.B, left.isHeld(GRIP));
-    press(BUTTON.X, left.isHeld(LOWER));
-    press(BUTTON.L3, left.isHeld(STICK));
-    press(BUTTON.RB, left.isUp(UPPER) && !isLong);
+    this.hold(BUTTON.RT, right.isHeld(TRIGGER), right.pull(TRIGGER));
+    this.hold(BUTTON.Y, right.isHeld(UPPER));
+    this.hold(BUTTON.LT, left.isHeld(TRIGGER), left.pull(TRIGGER));
+    this.hold(BUTTON.B, left.isHeld(GRIP));
+    this.hold(BUTTON.X, left.isHeld(LOWER));
+    this.hold(BUTTON.L3, left.isHeld(STICK));
+    this.hold(BUTTON.RB, left.isUp(UPPER) && !isLong);
   }
 
   // A captain steers with the left stick, or with the right hand while it is closed, and picks targets by pointing.
-  fillCaptain(press, isLong) {
+  fillCaptain(isLong) {
     const { left, right, usual } = this,
       tilt = this.tilt();
     usual.axes[2] = usual.axes[3] = 0;
     if (tilt) [usual.axes[0]] = tilt;
     this.shooter.pad.lift = tilt ? -tilt[1] : 0;
-    press(BUTTON.A, right.isHeld(LOWER)); // the guns all on the target
-    press(BUTTON.B, right.isHeld(UPPER)); // the helm turns the guns to it
-    press(BUTTON.LT, left.isHeld(TRIGGER), left.pull(TRIGGER)); // a volley
-    press(BUTTON.X, left.isHeld(LOWER)); // fire at will
-    press(BUTTON.RB, left.isUp(UPPER) && !isLong); // the next enemy
-    press(BUTTON.Y, left.isDown(GRIP)); // the fleet attacks
-    press(BUTTON.L3, left.isHeld(STICK)); // the fleet follows
-    this.turnView();
+    this.hold(BUTTON.A, right.isHeld(LOWER)); // the guns all on the target
+    this.hold(BUTTON.B, right.isHeld(UPPER)); // the helm turns the guns to it
+    this.hold(BUTTON.LT, left.isHeld(TRIGGER), left.pull(TRIGGER)); // a volley
+    this.hold(BUTTON.X, left.isHeld(LOWER)); // fire at will
+    this.hold(BUTTON.RB, left.isUp(UPPER) && !isLong); // the next enemy
+    this.hold(BUTTON.Y, left.isDown(GRIP)); // the fleet attacks
+    this.hold(BUTTON.L3, left.isHeld(STICK)); // the fleet follows
+    this.battle.viewTurn += this.stepTurn();
   }
 
-  // The right stick turns the seat of a captain or gunner a step at a time, which is easier on the stomach.
-  turnView() {
-    const [side] = this.right.stick;
-    if (Math.abs(side) < STICK_BACK) this.isTurned = false;
-    else if (!this.isTurned && Math.abs(side) > STICK_OVER) {
-      this.isTurned = true;
-      this.battle.viewTurn -= Math.sign(side) * VIEW_STEP;
-    }
-  }
-
-  // How the closed right hand is turned, or null with it open.
-  tilt() {
-    const { right, battle } = this;
-    if (!right.isHeld(GRIP) || !right.grip) return (this.steering = null);
-    this.steering ??= new THREE.Quaternion().copy(right.grip.orientation);
-    return tiltOf(this.steering, right.grip.orientation, battle.centre);
-  }
-
-  // Before the table is placed: the hands that hold it take it along.
-  dragTable() {
-    const { table, centre, nearest, farthest, view } = this.battle,
-      holding = this.both.filter(hand => hand.grip && hand.isHeld(GRIP)),
-      places = holding.map(({ grip }) => overTable(grip.position, centre));
-    if (!holding.length) {
-      this.grabbed = null;
-      return;
-    }
-    if (this.grabbed?.hands.length !== holding.length || this.grabbed.hands.some((hand, index) => hand !== holding[index]))
-      this.grabbed = { hands: holding, places: places.map(place => placeOnTable(table, place)) };
-    dragTable(table, places, this.grabbed.places, nearest, farthest);
-    const { minX, minY, maxX, maxY } = view.rig.bounds;
-    table.x = THREE.MathUtils.clamp(table.x, minX, maxX);
-    table.y = THREE.MathUtils.clamp(table.y, minY, maxY);
+  // On foot in a hangar, or aboard a ship to take it.
+  fillFoot() {
+    const { left, right, usual } = this;
+    usual.axes[2] = usual.axes[3] = 0; // (the player turns in steps, and aims with the hand)
+    this.hold(BUTTON.A, left.isHeld(LOWER) || right.isHeld(LOWER));
+    this.hold(BUTTON.RT, this.onBoard === null && right.isHeld(TRIGGER), right.pull(TRIGGER));
+    this.hold(BUTTON.LT, left.isHeld(TRIGGER), left.pull(TRIGGER));
+    this.hold(BUTTON.LB, left.isHeld(GRIP));
+    this.hold(BUTTON.L3, left.isHeld(STICK));
   }
 
   // Once the seat of the player is known: puts the controllers in the battle, and lets them command there.
   // post: where the player is, as the battle has it.
   place(head, post) {
     const { centre, seat } = this.battle;
-    for (const hand of this.both) {
-      hand.model.visible = !!hand.grip;
-      if (!hand.grip) continue;
-      placeEye(hand.grip, centre, seat, hand.model);
-      hand.model.scale.setScalar(seat.scale);
-      if (hand.aim) placeEye(hand.aim, centre, seat, hand.ray);
-    }
-    this.beam.visible = false;
+    this.putHands();
     this.pointed = this.hardpoint = this.ground = null;
     if (post === 'fighter' || !this.right.aim) {
       this.drawing = this.onBoard = null;
@@ -289,6 +112,7 @@ export class HeadsetHands {
     this.point(post);
     if (post === 'ship') this.commandShip();
     else if (post === 'gun') this.aimGuns();
+    else if (post === 'foot') this.pressBoard();
     else this.command();
     this.board.draw();
     this.drawPointer(head);
@@ -297,28 +121,17 @@ export class HeadsetHands {
   // ---- pointing ----
 
   point(post) {
-    const { line, right } = this;
-    line.start.copy(right.ray.position);
-    line.direction.copy(_ahead.set(0, 0, -1).applyQuaternion(right.ray.quaternion));
-    this.onBoard = this.board.point(line);
-    if (this.onBoard !== null) return; // (the board is in front of the table)
+    const { line } = this;
+    this.drawLine();
+    if (this.onBoard !== null || post === 'foot') return; // (the board is in front of the table)
     this.pointed = this.unitOnLine();
     this.hardpoint = this.pointed && this.battle.game.ui.canAttack(this.pointed) ? this.hardpointOnLine(this.pointed) : null;
     const { start, direction } = line,
       reach = direction.z < 0 ? -start.z / direction.z : Infinity,
-      { minX, minY, maxX, maxY } = this.battle.view.rig.bounds,
+      { minX, minY, maxX, maxY } = this.battle.bounds,
       x = start.x + direction.x * reach,
       y = start.y + direction.y * reach;
     this.ground = !post && reach > 0 && x > minX && x < maxX && y > minY && y < maxY ? { x, y, reach } : null;
-  }
-
-  // How far beside the line a place is, as a share of what is allowed there; Infinity behind the hand.
-  besideLine({ x, y, z = 0 }, size, allowed) {
-    const { start, direction } = this.line;
-    _to.set(x, y, z).sub(start);
-    const along = _to.dot(direction);
-    if (along <= 0) return Infinity;
-    return Math.sqrt(Math.max(0, _to.lengthSq() - along * along)) / Math.max(size, along * allowed);
   }
 
   unitOnLine() {
@@ -360,14 +173,6 @@ export class HeadsetHands {
 
   // ---- commands ----
 
-  // Whether the same press came just before.
-  isSecond(what) {
-    const now = performance.now(),
-      isIt = this.lastPress?.what === what && now - this.lastPress.at < TWICE_WITHIN;
-    this.lastPress = isIt ? null : { what, at: now };
-    return isIt;
-  }
-
   command() {
     const { shooter } = this,
       { game } = this.battle;
@@ -379,10 +184,6 @@ export class HeadsetHands {
     }
     if (shooter?.state === 'deploy') return this.chooseCraft(shooter);
     if (this.isFleet) this.commandFleet(game.ui);
-  }
-
-  pressBoard() {
-    if (this.right.isDown(TRIGGER) && this.board.press(this.left.isHeld(TRIGGER))) this.right.shake(0.4, 30);
   }
 
   // The trigger puts the guns of the ship on the enemy, or the part of it, the hand points at.
@@ -429,12 +230,9 @@ export class HeadsetHands {
     if (game.over || game.controlsLocked) return null;
     if (post === 'ship') return captainMenu(shooter);
     if (post === 'gun') return gunnerMenu(shooter);
+    if (post === 'foot') return footMenu(shooter);
     if (shooter?.state === 'deploy') return shooter.deployScreen?.runs ? null : craftMenu(shooter);
     return this.isFleet ? fleetMenu(game) : null;
-  }
-
-  isShort(hand, button) {
-    return performance.now() - hand.pressedAt[button] <= HELD_AFTER;
   }
 
   // Whether the hand went far enough over the table from where a button was pressed for it to be a line.
@@ -539,7 +337,7 @@ export class HeadsetHands {
   // ---- what the player sees of it ----
 
   drawPointer(head) {
-    const { beam, right, pointed, hardpoint, ground, drawing, line } = this,
+    const { pointed, hardpoint, ground, drawing, line } = this,
       { marks, seat, game } = this.battle,
       { ui } = game;
     let length = LINE_LENGTH * seat.scale;
@@ -557,10 +355,6 @@ export class HeadsetHands {
       }
     }
     if (drawing?.radius) marks.drawCircle(drawing.from, drawing.radius);
-    beam.visible = true;
-    beam.position.copy(right.ray.position);
-    beam.quaternion.copy(right.ray.quaternion);
-    beam.scale.set(LINE_WIDTH * seat.scale, LINE_WIDTH * seat.scale, Math.max(length, 1e-3));
-    beam.material.color.set(ui.armed ? COLORS.aiming : COLORS.line);
+    this.showBeam(length, !!ui.armed);
   }
 }

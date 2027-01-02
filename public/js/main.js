@@ -3735,7 +3735,7 @@ async function boot() {
     const box = $('optHeadset');
     box.checked = headsetSetting();
     box.parentElement.title =
-      ownText('Test, for space battles on the website with a PC headset in Chrome. With a headset connected, battles that start after the change have a button to enter VR: look at the battle on a table, and with Battlefront on fly a fighter with a controller. Those battles are drawn with WebGL.');
+      ownText('Test, for space battles and Battlefront land battles on the website with a PC headset in Chrome. With a headset connected, battles that start after the change have a button to enter VR: look at the battle on a table, and with Battlefront on fly, command a ship or fight on foot, with VR controllers or a usual one. Those battles are drawn with WebGL.');
     box.onchange = () => setHeadset(box.checked);
     watchHeadset();
   }

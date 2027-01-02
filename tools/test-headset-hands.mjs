@@ -2,7 +2,19 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { pageOf } from '../public/js/game/headsetboard.js';
-import { Centre, TABLE, captainSeat, dragTable, overTable, placeEye, placeOnTable, newSeat, tableSeat, tiltOf } from '../public/js/game/headsetview.js';
+import { Hand } from '../public/js/game/headsetcontrollers.js';
+import {
+  Centre,
+  TABLE,
+  captainSeat,
+  dragTable,
+  overTable,
+  placeEye,
+  placeOnTable,
+  newSeat,
+  tableSeat,
+  tiltOf
+} from '../public/js/game/headsetview.js';
 
 const near = (actual, expected, what, within = 1e-6) =>
   assert.ok(Math.abs(actual - expected) < within, `${what}: ${actual} is not ${expected}`);
@@ -80,6 +92,22 @@ placeEye({ position: centre.position, orientation: askew }, centre, seat, eye);
 const looks = new THREE.Vector3(0, 0, -1).applyQuaternion(eye.quaternion);
 near(looks.y, 1, 'along the ship');
 near(looks.z, 0, 'level');
+
+// A button held while the player goes somewhere else does nothing there before it was let go.
+const button = { pressed: true, value: 1 },
+  source = { gamepad: { buttons: [button], axes: [] } },
+  hand = new Hand(),
+  readHand = () => hand.read(source, { getPose: () => null }, null);
+readHand();
+assert.ok(hand.isDown(0), 'pressed');
+hand.rest();
+readHand();
+assert.ok(!hand.isHeld(0) && !hand.isUp(0), 'still held from before');
+Object.assign(button, { pressed: false, value: 0 });
+readHand();
+Object.assign(button, { pressed: true, value: 1 });
+readHand();
+assert.ok(hand.isDown(0), 'pressed again');
 
 // The rows of the board over the left hand: what does not fit goes on with the next page.
 const many = { items: Array.from({ length: 14 }, (_, index) => index), rows: 2 };

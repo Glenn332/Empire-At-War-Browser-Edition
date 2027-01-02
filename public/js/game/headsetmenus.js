@@ -210,6 +210,134 @@ export function captainMenu(shooter) {
   };
 }
 
+// On foot in a hangar, or aboard a ship that is being taken.
+export function footMenu(shooter) {
+  const { foot } = shooter,
+    { boarding, H, near } = foot,
+    door = boarding?.prompt(foot),
+    craft = !boarding?.inside && H.slots[near]?.type,
+    isBoarding = !!boarding?.inside;
+  return {
+    title: isBoarding ? boarding.label(boarding.hostile ? 'Boarding_Attack' : 'Boarding_Defend') : ownText('Hangar'),
+    note: isBoarding ? ownText('Health {percent}%', { percent: Math.ceil(boarding.health) }) : '',
+    info: inLine([
+      (isBoarding && boarding.messageTime > 0 && boarding.message) ||
+        door ||
+        (craft && ownText('X or A: get in {name}', { name: typeName(craft) })) ||
+        (!isBoarding && ownText('Walk to any fighter or bomber to fly it')),
+      isBoarding && ownText('Left grip: detonators ({count})', { count: boarding.ammunition })
+    ]),
+    sections: [
+      section('foot', isBoarding ? ownText('Targets') : ownText('Battle'), [
+        ...(isBoarding
+          ? boarding.record.targets.map(({ name, health, strength }, index) => ({
+              key: `target${index}`,
+              label: `${index + 1} ${ownText(name)}`,
+              share: Math.max(0, health / strength),
+              isOff: health <= 0,
+              info: ownText(name)
+            }))
+          : []),
+        { key: 'leave', label: ownText('Back to the table'), info: ownText('Back to the table'), press: () => shooter.leave() }
+      ])
+    ]
+  };
+}
+
+// ---- Battlefront on land ----
+
+// What the player can start as, and where. Both are chosen first and taken with a second pull.
+export function deployMenu(shooter) {
+  const cards = shooter.cards(),
+    { pick, from, screens, wait, go } = shooter,
+    isPick = card => !!pick && card.unit === pick.unit && card.vehicle === pick.vehicle,
+    itemOf = (card, index) => {
+      const label = shooter.cardLabel(card, cards),
+        isHero = !!(card.hero || card.heroSpawn);
+      return {
+        key: `${card.unit.name}:${index}`,
+        icon: iconNameFor(card.unit),
+        label,
+        foot: card.cost && !shooter.tickets ? String(card.cost) : '',
+        isChosen: isPick(card),
+        isOff: isHero && !shooter.heroUnlocked(),
+        info: inLine([label, isPick(card) ? ownText('Pull the trigger again to deploy') : ownText('Pull the trigger to choose it')]),
+        press: () => (isPick(card) ? shooter.deploy() : shooter.chooseCard(card))
+      };
+    },
+    isKind = { SOLDIER: card => !card.vehicle && !card.hero && !card.heroSpawn, VEHICLE: card => !!card.vehicle },
+    spots = shooter.spawnSpots(),
+    info = go?.disabled ? wait?.textContent || '' : ownText('A: deploy');
+  return {
+    title: shooter.sideName(shooter.me),
+    note: shooter.tickets ? screens.label('Amount', { amount: shooter.tickets[shooter.me] }) : '',
+    info,
+    sections: [
+      section('soldier', ownText('Soldiers'), cards.filter(isKind.SOLDIER).map(itemOf), 2),
+      section('vehicle', ownText('Vehicles'), cards.filter(isKind.VEHICLE).map(itemOf)),
+      section('hero', ownText('Heroes'), cards.filter(card => !isKind.SOLDIER(card) && !isKind.VEHICLE(card)).map(itemOf)),
+      section('place', ownText('Where to start'), [
+        { key: 'go', label: ownText('Deploy'), isOff: !!go?.disabled, info, press: () => shooter.deploy() },
+        ...spots.map((spot, index) => ({
+          key: `spot${index}`,
+          label: spot.squad ? ownText('Squad {n}', { n: spot.n }) : ownText('Place {n}', { n: index + 1 }),
+          isChosen: spot === from,
+          info: ownText('You can also point at a ring on the table'),
+          press: () => shooter.chooseSpot(spot)
+        }))
+      ])
+    ].filter(({ items }) => items.length)
+  };
+}
+
+// On foot or in a vehicle on land: how the player is, and the abilities.
+export function soldierMenu(shooter) {
+  const seat = shooter.seatOf(),
+    unit = seat || shooter.body,
+    { hint, wpnS, nades, role, melee } = shooter;
+  return {
+    title: shooter.nameOf(unit.type),
+    note: ownText('Health {percent}%', { percent: percent(unit.health, unit.maxHealth) }),
+    info: inLine([
+      hint?.textContent,
+      !seat && wpnS?.textContent && (melee ? wpnS.textContent : `${ownText('Heat')} ${wpnS.textContent}`),
+      !seat && role === 'trooper' && ownText('Left grip: detonators ({count})', { count: nades })
+    ]),
+    sections: [
+      section(
+        'ability',
+        ownText('Abilities'),
+        shooter.shownAbilities.map(({ def, active, cooldown }, index) => ({
+          key: def.kind,
+          icon: def.icon,
+          label: shooter.abilityName({ def }),
+          foot: cooldown > 0 ? `${Math.ceil(cooldown)}s` : '',
+          isOff: cooldown > 0,
+          isChosen: active,
+          info: shooter.abilityName({ def }),
+          press: () => shooter.ability(index)
+        }))
+      ),
+      section(
+        'self',
+        seat ? ownText('Vehicles') : ownText('Soldier'),
+        [
+          seat
+            ? { key: 'leave', label: ownText('Get out'), info: ownText('Get out'), press: () => shooter.leave() }
+            : {
+                key: 'crouch',
+                label: ownText('Crouch'),
+                isChosen: shooter.crouched,
+                info: ownText('Crouch'),
+                press: () => (shooter.crouched = !shooter.crouched)
+              },
+          !seat && !melee && { key: 'reload', label: ownText('Reload'), info: ownText('Reload'), press: () => shooter.reload() }
+        ].filter(Boolean)
+      )
+    ].filter(({ items }) => items.length)
+  };
+}
+
 export function gunnerMenu(shooter) {
   const { ship, key, aimUnit } = shooter.gun;
   return {

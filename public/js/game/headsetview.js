@@ -17,6 +17,7 @@ const CRAFT_METRES = 8;
 // A captain stands behind and over the ship, which looks as large as CAPTAIN.metres for its size, and stays level.
 const CAPTAIN = { metres: 5, back: 1.15, up: 0.62 };
 const GUNNER_METRES = 12;
+const EYE_METRES = 1.65; // how high the eyes of someone on foot are
 // The table in front of a seated player, in metres from the eyes, and how wide the whole battlefield is on it.
 export const TABLE = { ahead: 1.15, down: 0.55, width: 1.8, nearest: 0.05 };
 const WIDER = 1.12; // how much more than the eyes see is kept for drawing, for eyes apart and turned outward
@@ -83,12 +84,27 @@ export function gunnerSeat(seat, place, heading, size) {
   seat.origin.copy(place);
 }
 
-// table: { x, y } at the middle of the table, the heading the player looks along, and the scale.
-export function tableSeat(seat, { x, y, heading, scale }) {
+// On foot: the eyes at a place, over a floor that may be turned, along which the heading counts. height: of the eyes.
+export function standSeat(seat, place, floor, heading, height) {
+  seat.scale = height / EYE_METRES;
+  seat.turn.setFromAxisAngle(SKY, heading).multiply(TO_CAMERA);
+  if (floor) seat.turn.premultiply(floor);
+  seat.origin.copy(place);
+}
+
+// Behind and over a soldier or vehicle that is seen from outside. size: how far it reaches, metres: what that is to look like.
+export function followSeat(seat, { x, y, z }, heading, { size, metres, back, up }) {
+  seat.scale = size / metres;
+  seat.turn.setFromAxisAngle(SKY, heading).multiply(TO_CAMERA);
+  seat.origin.set(x - Math.cos(heading) * size * back, y - Math.sin(heading) * size * back, z + size * up);
+}
+
+// table: { x, y } at the middle of the table and the height z it is at, the heading the player looks along, and the scale.
+export function tableSeat(seat, { x, y, z = 0, heading, scale }) {
   seat.scale = scale;
   seat.turn.setFromAxisAngle(SKY, heading).multiply(TO_CAMERA);
   _offset.set(0, -TABLE.down, -TABLE.ahead).multiplyScalar(scale).applyQuaternion(seat.turn);
-  seat.origin.set(x, y, 0).sub(_offset);
+  seat.origin.set(x, y, z).sub(_offset);
 }
 
 // A place over the table of a hand in the room: how far ahead and to the left of the middle it is, in metres.
