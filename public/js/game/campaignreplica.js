@@ -2,10 +2,12 @@ import { snapshotGalaxy, applyGalaxy, stampIds } from './galaxy.js';
 import { followRevealCheat } from './reveal.js';
 import { db } from '../gamedata.js';
 import { stepVisibility } from './galacticfog.js';
+import { legFrames } from './fleets.js';
 import { CampaignPublisher, CampaignSubscriber, changes } from './campaignstream.js';
 import { announceAutosave } from './galacticautosave.js';
 import { applyStoryView, storyView, presentCampaignEvent } from './campaignview.js';
 import { snapshot, withMultiplayer } from './savegame.js';
+import { keepAdvisorState, saveAdvisorState } from './advisorhints.js';
 
 const copy = value => JSON.parse(JSON.stringify(value));
 
@@ -66,9 +68,35 @@ function battleState(battle) {
   return copy({ id, p, mode, attacker, defender, humans, tag, linked, setup: { ...setup, campaign } });
 }
 
+// A queued unit has no id of its own. Its time left only runs down, and the queue only grows at its end, so the first
+// queued unit of the same type with at least as much time left is the same one.
+function keepQueued(previous, next) {
+  const waiting = previous.slice();
+  return next.map(item => {
+    const at = waiting.findIndex(queued => queued.type === item.type && queued.left >= item.left);
+    return at < 0 ? item : Object.assign(waiting.splice(at, 1)[0], item);
+  });
+}
+
+const SNAP_FRAMES = 30;
+// Updates arrive a few times a second, so the fleets in hyperspace fly on between them (CampaignReplica.glide). A small
+// difference with the host is taken back gradually instead of in a jump.
+function keepFlying(previousLeg, fleet) {
+  const leg = fleet.leg;
+  if (!leg) return;
+  leg.hostFrames = leg.t ?? 0;
+  if (previousLeg?.a === leg.a && previousLeg.b === leg.b && Math.abs(previousLeg.t - leg.hostFrames) < SNAP_FRAMES) placeOnLeg(fleet, previousLeg.t);
+}
+
+function placeOnLeg(fleet, frames) {
+  const leg = fleet.leg;
+  leg.t = frames;
+  fleet.pos = leg.from.map((start, axis) => start + leg.dir[axis] * leg.speed * frames);
+}
+
 // Keep references held by selections, drag operations and loaded models. A full
 // refresh must never turn a stale selection into an order for a different unit.
-function reconcileGalaxy(game, snapshot) {
+function reconcileGalaxy(game, snapshot, previousSnapshot) {
   const galaxy = game.galaxy;
   const records = new Map();
   const fleets = new Map();
@@ -85,7 +113,11 @@ function reconcileGalaxy(game, snapshot) {
     planet.orbitalStructures.forEach(remember);
   }
   const { log, displayFilters } = galaxy;
+  const queues = galaxy.planets.map(planet => ({ ...planet.production }));
+  const destroyed = galaxy.planets.map(planet => planet.destroyed);
+  const restoreAdvisorState = keepAdvisorState(galaxy.players, snapshot.players, previousSnapshot?.players);
   applyGalaxy(galaxy, structuredClone(snapshot));
+  restoreAdvisorState();
   galaxy.log = log;
   galaxy.displayFilters = displayFilters;
   const reuse = (previous, next) => {
@@ -100,17 +132,24 @@ function reconcileGalaxy(game, snapshot) {
   };
   galaxy.fleets = galaxy.fleets.map(fleet => {
     fleet.units = fleet.units.map(restore);
-    return reuse(fleets.get(fleet.nid), fleet);
+    const previous = fleets.get(fleet.nid);
+    keepFlying(previous?.leg, fleet);
+    return reuse(previous, fleet);
   });
   for (const planet of galaxy.planets) {
     planet.garrison = planet.garrison.map(restore);
     planet.groundStructures = planet.groundStructures.map(restore);
     planet.orbitalStructures = planet.orbitalStructures.map(restore);
+    for (const kind of ['space', 'ground'])
+      planet.production[kind] = keepQueued(queues[planet.index]?.[kind] || [], planet.production[kind]);
   }
   for (const record of records.values()) record.dead = true;
   followRevealCheat(game);
   stepVisibility(galaxy, game.me);
   game.syncFleetViews();
+  for (const planet of galaxy.planets) if (planet.destroyed && !destroyed[planet.index]) game.planetDestroyed?.(planet);
+  game.warnApproaching?.();
+  game.popCapWarning?.();
 }
 
 export class CampaignAuthority {
@@ -214,6 +253,18 @@ export class CampaignReplica {
     }
   }
 
+  // Flies the fleets in hyperspace on by this many game frames, until the next update places them.
+  glide(frames) {
+    for (const fleet of this.game.galaxy.fleets) {
+      const leg = fleet.leg;
+      if (!leg) continue;
+      const end = legFrames(leg);
+      leg.hostFrames = Math.min(end, (leg.hostFrames ?? leg.t ?? 0) + frames);
+      const own = Math.min(end, (leg.t ?? 0) + frames);
+      placeOnLeg(fleet, own + (leg.hostFrames - own) * Math.min(1, frames / 10));
+    }
+  }
+
   requestSave(name) {
     if (this.saving) return this.saving.promise;
     const id = this.saveId = (this.saveId || 0) + 1;
@@ -224,6 +275,7 @@ export class CampaignReplica {
       pending.reader = new CampaignSubscriber(() => {}, save => {
         save.galaxy.view = this.game.viewSnap(this.game.view.x, this.game.view.y);
         save.summary.factions = [this.game.me];
+        saveAdvisorState(this.game.galaxy.players, save.galaxy.players, this.game.me);
         resolve(withMultiplayer(this.game, save));
       });
       this.lock.tx(0, { k: 'campaignSaveRequest', id, name });
@@ -244,7 +296,7 @@ export class CampaignReplica {
     for (const field of ['scriptPauses', 'controlsLocked', 'planetSelectionLocked', 'scrollLocked', 'fleetCombine', 'shipRules']) game[field] = state[field];
     state.players.forEach((player, index) => Object.assign(game.setup.players[index], player));
     game.localFaction = game.me = db.faction(game.setup.players[game.localPid]?.faction)?.name || game.me;
-    if (state.galaxy !== previous?.common.galaxy) reconcileGalaxy(game, state.galaxy);
+    if (state.galaxy !== previous?.common.galaxy) reconcileGalaxy(game, state.galaxy, previous?.common.galaxy);
     if (personal.story !== previous?.personal.story) applyStoryView(game, personal.story, name => db.type(name));
     for (const event of personal.events) {
       if (event.id <= this.lastEvent) continue;

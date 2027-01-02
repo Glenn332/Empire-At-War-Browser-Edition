@@ -156,7 +156,7 @@ const onlyKind = kind => {
   const name = ownText(kind);
   return ownText('Only {kind} on this craft', { kind: name === kind ? name.toLowerCase() : name });
 };
-const STEP_NAMES = ['REVERSE', 'ALL STOP', '1/4', '1/2', '3/4', 'FULL'];
+export const STEP_NAMES = ['REVERSE', 'ALL STOP', '1/4', '1/2', '3/4', 'FULL'];
 const EDGE = 700;
 const CALM = { turn: 0.7, every: 3.2, side: 0.5 };
 // What a ship counts for in the battle reports: the strength of a fleet and its biggest ship.
@@ -535,6 +535,7 @@ const FLIGHT_COMMANDS = {
   Land: shooter => (shooter.landPad(shooter.me) ? shooter.land() : undefined)
 };
 
+export const FOOT_EYE = 0.92; // how high the eyes are, as a share of the height of someone on foot
 export const FIGHTER = { LOCK, RAPID, ENERGY, CM, ASSIST, COL, CFG, sizeOf, intercept, isMissile, isHoming, isBomb, missilesOf };
 
 export class SpaceShooter extends ShooterBattle {
@@ -687,6 +688,8 @@ export class SpaceShooter extends ShooterBattle {
     this.distantBattle = null;
     // the deploy screen of a mode's own (deployscreen.js)
     this.deployScreen = null;
+    // how the mode is seen in a VR headset (headsetoptions.js)
+    this.headsetOptions = null;
     this.news = [];
     // the keys of a mode's own (flightkeys.js), and what its rules can add to flying a craft
     this.flightKeys = null;
@@ -728,7 +731,7 @@ export class SpaceShooter extends ShooterBattle {
     this.sa = 0;
     this.typeCount = new Map();
     this.flightStick = new FlightStick();
-    this.pad = { on: false, active: false, gp: null, held: [], was: [], lx: 0, ly: 0, rx: 0, ry: 0, rt: false, step: false, tapAt: [0, 0, 0, 0], combo: false };
+    this.pad = { on: false, active: false, gp: null, held: [], was: [], lx: 0, ly: 0, rx: 0, ry: 0, lift: 0 /* by a hand in VR */, rt: false, step: false, tapAt: [0, 0, 0, 0], combo: false };
     this.handlers = [];
     this.ov = this.makeOverlord();
     this.buildDom();
@@ -758,6 +761,7 @@ export class SpaceShooter extends ShooterBattle {
     this.loadPilots().catch(error => console.warn(`Computer pilots: ${error.message}`));
     this.loadVoices().catch(error => console.warn(`Voices: ${error.message}`));
     this.loadFlightKeys();
+    this.loadHeadsetOptions();
     this.startIntro();
   }
 
@@ -765,6 +769,15 @@ export class SpaceShooter extends ShooterBattle {
     const [mode] = await this.modesFor('flightKeys');
     this.flightKeys = mode?.flightKeys || null;
     this.views = mode?.pilotViews ? new PilotViews(this, mode.pilotViews) : null;
+  }
+
+  async loadHeadsetOptions() {
+    this.headsetOptions = (await this.modesFor('headset'))[0]?.headset || null;
+  }
+
+  // Whether the player flies with the two controllers of a VR headset.
+  get holdsHands() {
+    return !!this.r.headset?.hands.pad;
   }
 
   async loadCockpits() {
@@ -2119,6 +2132,8 @@ export class SpaceShooter extends ShooterBattle {
 
   // where the seat's camera sits and which way it looks
   gunEye(out) {
+    const { sight } = this.gun; // (in a VR headset: where a hand is and the way it points)
+    if (sight && this.r.headset) return Object.assign(out, sight);
     const G = this.gun,
       u = G.ship,
       R = u.hitRadius || 100,
@@ -2134,6 +2149,19 @@ export class SpaceShooter extends ShooterBattle {
     out.fy = fy;
     out.fz = fz;
     return out;
+  }
+
+  // The seat itself, which a player in a VR headset looks round from.
+  gunSeat() {
+    const { ship, key } = this.gun,
+      size = ship.hitRadius || 100,
+      heading = ship.heading + SEAT_TURN[key],
+      out = size * (GUN.side - GUN.back);
+    return {
+      place: { x: ship.x + Math.cos(heading) * out, y: ship.y + Math.sin(heading) * out, z: (ship.z || 0) + size * GUN.up },
+      heading,
+      size
+    };
   }
 
   gunCamera() {
@@ -2748,12 +2776,15 @@ export class SpaceShooter extends ShooterBattle {
       F.yaw -= pad.rx * real * PADC.look * sensitivity;
       F.pitch = clamp(F.pitch + pad.ry * real * PADC.lift * sensitivity, -0.7, 1);
     }
+    const { headset } = this.r; // (a player who sees the battle in one looks and aims with head and hand)
+    headset?.lookOnFoot(F);
     let fw = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0),
       st = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
     if (pad.active && (pad.lx || pad.ly)) {
       fw = -pad.ly;
       st = pad.lx;
     }
+    if (headset) [fw, st] = headset.walk(fw, st, F.yaw, H.group.quaternion);
     const run = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || (pad.active && pad.held[BTN.L3]),
       len = Math.hypot(fw, st),
       moving = !paused && len > 0.05;
@@ -2827,7 +2858,8 @@ export class SpaceShooter extends ShooterBattle {
   footFire() {
     const F = this.foot,
       H = F.H,
-      cam = this.r.camera,
+      { headset } = this.r,
+      cam = headset?.aimFrom ?? this.r.camera,
       w = this.world;
     this.footCamera();
     _fv.set(0, 0, -1).applyQuaternion(cam.quaternion);
@@ -2856,7 +2888,7 @@ export class SpaceShooter extends ShooterBattle {
       if (m2 < r * r) best = Math.min(best, tc - Math.sqrt(r * r - m2));
     }
     const hit = _fw.copy(o).addScaledVector(_fv, best),
-      from = F.walker.muzzleWorld(_fu),
+      from = headset ? _fu.copy(cam.position) : F.walker.muzzleWorld(_fu),
       crew = crewOf(this.game.human.factionName),
       type = crew && crew.type,
       projName = type ? (type.str('Projectile_Types').split(',')[0] || '').trim() : '',
@@ -2910,7 +2942,7 @@ export class SpaceShooter extends ShooterBattle {
       sp = Math.sin(F.pitch),
       hx = F.x,
       hy = F.y,
-      hz = P * 0.92,
+      hz = P * FOOT_EYE,
       side = F.firstPerson ? 0 : P * FOOT.side,
       bk = P * (H.ship ? 3.8 : FOOT.back) * (1 - (1 - FOOT.aim) * (F.aimK || 0)),
       bx = -cy * cp * bk + sy * side,
@@ -3864,6 +3896,12 @@ export class SpaceShooter extends ShooterBattle {
     const P = this.pad,
       fighter = this.kind === 'fighter',
       view = P.held[BTN.VIEW];
+    if (this.layout?.hasHands && this.holdsHands) {
+      P.rt = P.focus = false;
+      this.layout.hands(this.r.headset.hands.flightButtons(), code => this.hold(code), code => this.keys.delete(code));
+      if (down(BTN.MENU)) this.press('Enter', false);
+      return;
+    }
     if (this.layout?.hasPad) {
       P.rt = P.focus = false;
       this.layout.pad(P.held, P.was, code => this.hold(code), code => this.keys.delete(code));
@@ -4011,7 +4049,7 @@ export class SpaceShooter extends ShooterBattle {
   }
 
   knownRows() {
-    if (this.layout) return this.layout.rows.filter(row => row.action !== 'Hero_Ability' || this.fliesHero).map(row => [row.key, row.action === 'Second_Weapon' ? this.secondWeaponText(row.text) : row.text, row.group]);
+    if (this.layout) return (this.holdsHands && this.layout.hasHands ? this.layout.handRows : this.layout.rows).filter(row => row.action !== 'Hero_Ability' || this.fliesHero).map(row => [row.key, row.action === 'Second_Weapon' ? this.secondWeaponText(row.text) : row.text, row.group]);
     const foot = this.state === 'foot',
       rows = foot ? (this.pad.active ? FOOT_PAD_HELP : FOOT_HELP) : (this.pad.active ? PAD_HELP : HELP)[this.kind || 'fighter'];
     return foot
@@ -4792,7 +4830,7 @@ export class SpaceShooter extends ShooterBattle {
     if (!turnIn && !view && P.active && Math.abs(P.lx) > 0.2) turnIn = P.lx;
     if (!turnIn && this.flightStick.isActive) turnIn = this.flightStick.yaw || this.flightStick.roll;
     const rollIn = shift ? ad : view && Math.abs(P.lx) > 0.2 ? P.lx : 0,
-      pitchIn = (this.keys.has('KeyS') ? 1 : 0) - (this.keys.has('KeyW') ? 1 : 0) || (view ? -P.ly : 0);
+      pitchIn = (this.keys.has('KeyS') ? 1 : 0) - (this.keys.has('KeyW') ? 1 : 0) || (view ? -P.ly : P.lift);
     const T0 = this.target && !this.target.dead ? this.target : null;
     const slow = w.turnSlowdown(u),
       moving = clamp(Math.abs(this.sv) / Math.max(1, top * 0.5), 0, 1),
@@ -5664,7 +5702,8 @@ export class SpaceShooter extends ShooterBattle {
       g.restore();
       return true;
     }
-    this.drawDust(g, W, H);
+    // (flat on the glass of a VR headset the dust would hang far ahead)
+    if (!this.r.headset) this.drawDust(g, W, H);
     const own = part => !this.flightHud?.replaces(part);
     if (own('Marks')) this.drawMarkers(g, W, H);
     else this.followLead(W, H);
@@ -6914,6 +6953,7 @@ export class SpaceShooter extends ShooterBattle {
   }
 
   drawPain(g, W, H) {
+    if (this.r.headset) return; // (it fills the edges of a window, and the glass of a headset has its edges in view)
     const p = this.pain;
     if (p < 0.02) return;
     const R = Math.hypot(W, H) / 2,

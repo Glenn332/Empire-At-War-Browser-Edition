@@ -38,8 +38,8 @@ export function planetFactionChange(game, planet, faction) {
   planet.station = null;
   planet.spaceLevel = 0;
   planet.stationOwner = null;
-  // The outgoing player evacuates. On other worlds only the incoming faction keeps its forces.
-  if (game.me && key(planet.owner) === key(game.me)) {
+  // An outgoing player evacuates. On other worlds only the incoming faction keeps its forces.
+  if (game.isHuman ? game.isHuman(planet.owner) : game.me && key(planet.owner) === key(game.me)) {
     retreatOrbit(game.galaxy, planet.index, planet.owner);
     retreatGround(game, planet, planet.owner, true);
   } else {

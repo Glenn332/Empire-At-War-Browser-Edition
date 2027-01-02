@@ -1,3 +1,4 @@
+import { isFor } from './onlookers.js';
 import * as THREE from '../../vendor/three/build/three.module.js';
 import { madeTypes } from './madetypes.js';
 import { db } from '../gamedata.js';
@@ -16,6 +17,7 @@ import { TURN } from './netgame.js';
 import { answerWorkerFile } from '../vfs.js';
 import { activeLanguage } from '../language.js';
 import { edition } from '../edition.js';
+import { joinFlights } from './singleunits.js';
 import { ownText } from '../ownlabels.js';
 
 const battleWorker = () => new Worker(new URL('./spacebattleworker.js', import.meta.url), { type: 'module' });
@@ -58,6 +60,8 @@ export class SpaceMirror {
     this.byW = new Map();
     this.toW = new WeakMap();
     this.shots = new Map();
+    // the first flight seen of each squadron that parted before this page joined
+    this.firstFlights = new Map();
     this.queue = [];
     // where the movement of the last record shown began, and how far apart records have been coming
     this.from = 0;
@@ -314,7 +318,7 @@ export class SpaceMirror {
     const g = this.game;
     if (!this.ready) return;
     if (g.lock?.tacticalStream && !g.lock.host) {
-      if (this.lastAt) g.present(Math.min(1, (performance.now() - this.lastAt) / (this.poseInterval || 1000 / 15)));
+      this.steady(real, Infinity, false);
       return;
     }
     if (g.lock) this.lockFrame(real);
@@ -415,13 +419,7 @@ export class SpaceMirror {
       const t = performance.now();
       let n = 0;
       while (due()) {
-        const m = Q.shift();
-        this.from = this.startOf(m, TICK);
-        this.spacing += (Math.min(m.time - this.from, 6 * TICK) - this.spacing) * 0.2;
-        g.settle();
-        this.apply(m);
-        g.remember();
-        this.shown = m.time;
+        this.showNext(TICK);
         n++;
       }
       if (single) this.worker.postMessage({ k: 'seen', n });
@@ -430,6 +428,22 @@ export class SpaceMirror {
     }
     this.checkSilence(now, single && !held);
     g.present(this.shown === undefined ? 0 : Math.max(0, Math.min(1, (this.clock - this.from) / Math.max(1e-6, this.shown - this.from))));
+  }
+
+  showNext(tick) {
+    const record = this.queue.shift();
+    this.from = this.startOf(record, tick);
+    this.spacing += (Math.min(record.time - this.from, 6 * tick) - this.spacing) * 0.2;
+    this.game.settle();
+    this.apply(record);
+    this.game.remember();
+    this.shown = record.time;
+  }
+
+  // Shows all that has come at once: nothing was drawn for a while, as in a hidden tab or while the battle loads.
+  catchUp() {
+    while (this.queue.length) this.showNext(this.tick || BASE_TICK);
+    this.clock = this.shown;
   }
 
   // Everything here is shown, the battle runs and nothing holds it, yet no step for too long: the battle thread
@@ -599,7 +613,9 @@ export class SpaceMirror {
     });
     const st = m.state;
     if (st) {
-      if (st[0] !== null) w.lastViewerCombat = st[0];
+      w.sidedFog = !!st[8];
+      const combat = st[8] ? st[8][w.teams.indexOf(w.viewer?.team)] : st[0];
+      if (combat !== null && combat !== undefined) w.lastViewerCombat = combat;
       w.reveals = st[1]
         .map(([ti, x, y, r, until, playerOnly]) => ({ playerOnly: playerOnly ?? undefined, team: w.teams[ti], x, y, r, until: until < 0 ? Infinity : until }))
         .filter(r => r.team);
@@ -636,6 +652,24 @@ export class SpaceMirror {
     }
   }
 
+  // A fighter that left its squadron to take orders alone. A page that joined late may never have seen the squadron: it
+  // makes the fighter, and the first such flight stands for the squadron.
+  partFighter(row, type, owner) {
+    const world = this.world,
+      first = this.byW.get(row.partOf) || this.firstFlights.get(row.partOf),
+      fighter = this.byW.get(row.fighters[0]);
+    let flight;
+    if (fighter?.squad) flight = world.partFighter(fighter.squad, fighter);
+    else {
+      flight = world.spawn(type, owner, row.x, row.y, row.heading, { firstMember: row.member, flightSize: 1 });
+      if (!flight) return;
+      this.match(row.fighters[0], flight.fighters[0]);
+      joinFlights(first, flight);
+    }
+    if (!first) this.firstFlights.set(row.partOf, flight);
+    this.match(row.wid, flight);
+  }
+
   apply(m) {
     const w = this.world,
       st = this.stats;
@@ -649,6 +683,10 @@ export class SpaceMirror {
       const ty = spawnedType(w, s),
         owner = this.playerById(s.player, null);
       if (!ty || !owner || this.byW.has(s.wid)) continue;
+      if (s.partOf) {
+        this.partFighter(s, ty, owner);
+        continue;
+      }
       const en = w.spawn(ty, owner, s.x, s.y, s.heading, s.flight);
       if (!en) continue;
       this.match(s.wid, en);
@@ -659,7 +697,8 @@ export class SpaceMirror {
     }
     const fx = w.fx,
       audio = w.audio;
-    for (const [to, name, args] of m.events) {
+    for (const [to, name, args, audience] of m.events) {
+      if (!isFor(audience, w.viewer)) continue;
       const a = args.map(x => this.back(x)),
         target =
           to === 'fx'
@@ -799,10 +838,11 @@ export class SpaceMirror {
         const beam = beamFromMessage(this.byW, entry);
         return beam ? [beam] : [];
       });
-    for (const [wid, child, a, b] of m.pads || []) {
+    for (const [wid, child, a, b, side] of m.pads || []) {
       const e = this.byW.get(wid);
       if (!e || e.dead) continue;
       if (child === -5) {
+        if (side !== undefined && side !== w.viewer?.bit) continue;
         e.viewSees = a === 1;
         e.viewOwner = b >= 0 ? w.players.find(p => p.id === b) || null : null;
         continue;
@@ -912,6 +952,8 @@ export class SpaceMirror {
       w.squads = w.squads.filter(q => !q.dead);
     }
     for (const f of m.fresh) {
+      // (a network host names a shot until it hears that the page has it)
+      if (this.shots.has(f.id)) continue;
       const def = db.type(f.def);
       if (def)
         this.shots.set(f.id, {
@@ -960,7 +1002,7 @@ export class SpaceMirror {
       p.vy = S[o + 5];
       p.vz = S[o + 6];
       p.age = S[o + 7];
-      p.hidden = S[o + 8] > 0 && !seeAll;
+      p.hidden = (w.sidedFog ? (S[o + 8] & (w.viewer?.bit || 0)) !== 0 : S[o + 8] > 0) && !seeAll;
       now.push(p);
     }
     if (this.shots.size > now.length * 2 + 1024) {

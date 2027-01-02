@@ -1,3 +1,4 @@
+import { showPlayers } from './campaignview.js';
 import { allied } from './galacticvictory.js';
 import { scheduleHeroRespawn, abilityRespawnTime } from './galacticherorespawn.js';
 
@@ -49,7 +50,7 @@ export const canSpy = (game, actor, planet) =>
 export function activateSpy(game, actor, planet, ability, type) {
   const g = game.galaxy;
   if (!canSpy(game, actor, planet) || actor.dead) {
-    if (key(actor?.owner) === key(game.me)) game.audio?.play('GUI_Bad_Sound');
+    if (actor) showPlayers(game, actor.owner, 'sound', 'GUI_Bad_Sound');
     return false;
   }
   const mask = spyMask(ability),
@@ -62,7 +63,7 @@ export function activateSpy(game, actor, planet, ability, type) {
       : [planet];
   for (const p of targets) (p.visibilityModifiers ||= []).push({ owner: actor.owner, source, mask, expires });
   if (key(ability.val('Activation_Style')) === 'GROUND_ACTIVATED') game.story?.abilityLanded?.(planet, actor);
-  game.audio?.play(ability.val('SFXEvent_Activate', ''));
+  showPlayers(game, game.isHuman?.(actor.owner) ? actor.owner : null, 'sound', ability.val('SFXEvent_Activate', ''));
   if (yes(ability.val('Causes_Despawn'))) scheduleHeroRespawn(game, actor.record || actor, planet, actor.owner, null, abilityRespawnTime(ability), true);
   game.galacticBattleChanged?.();
   return true;

@@ -5,6 +5,7 @@ import { loadALO } from '../alo.js';
 import { loadALA } from '../ala.js';
 import { iconCanvasRect, tintedPiece } from '../icons.js';
 import { parseXML } from '../xml.js';
+import { RadarIconList, paintRadarIcons, radarIconThread } from './radaricons.js';
 
 const rgba = (v, def) => {
   const n = String(v || '')
@@ -425,22 +426,9 @@ export class Radar {
     return on;
   }
 
-  iconLayer(W, H) {
-    let layer = this.iconCanvas;
-    if (!layer) {
-      layer = this.iconCanvas = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(W, H) : document.createElement('canvas');
-      this.iconKey = {};
-    }
-    if (layer.width !== W || layer.height !== H) {
-      layer.width = W;
-      layer.height = H;
-      this.iconKey = {};
-    }
-    return layer;
-  }
-
-  drawIcons(g, w, player, X, Y, W, H, dpr, radar, sel, bit) {
-    let fill = null;
+  listIcons(w, player, X, Y, W, H, dpr, radar, sel, bit) {
+    const list = (this.iconList ||= new RadarIconList());
+    list.clear();
     for (let pass = 0; pass < 2; pass++)
       for (const u of w.units) {
         if (u.dead || u.hyper) continue;
@@ -471,13 +459,12 @@ export class Radar {
         const c = selected ? sel : owner ? this.colorOf(owner) : this.tone(NEUTRAL);
         const hit = u.radarHit > 0;
         if (hit) u.radarHit = 0;
-        g.globalAlpha = hit ? 0.5 : 1;
+        const alpha = hit ? 0.5 : 1;
         const x = X(u.x),
           y = Y(u.y);
         if (!t.icon) {
           const b = t.blip * dpr;
-          if (fill !== c.rgb) g.fillStyle = fill = c.rgb;
-          g.fillRect(Math.round(x - b / 2), Math.round(y - b / 2), b, b);
+          list.square(c.rgb, Math.round(x - b / 2), Math.round(y - b / 2), b, alpha);
           continue;
         }
         let img = c.icons.get(t.icon);
@@ -485,12 +472,7 @@ export class Radar {
         if (!img) continue;
         const hw = (t.sx * W) / 2,
           hh = (t.sy * H) / 2;
-        const a = (t.facing ? -(u.heading - Math.PI / 2) : 0) + (t.turn ? Math.PI / 2 : 0);
-        if (a) {
-          g.setTransform(Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a), x, y);
-          g.drawImage(img, -hw, -hh, hw * 2, hh * 2);
-          g.setTransform(1, 0, 0, 1, 0, 0);
-        } else g.drawImage(img, x - hw, y - hh, hw * 2, hh * 2);
+        list.picture(img, x, y, hw, hh, (t.facing ? -(u.heading - Math.PI / 2) : 0) + (t.turn ? Math.PI / 2 : 0), alpha);
       }
     for (let pass = 0; pass < 2; pass++)
       for (const q of w.squads || []) {
@@ -520,34 +502,26 @@ export class Radar {
         if (isEnemy && (!t.enemy || hidden || (!radar && w.fog && !seen))) continue;
         if (!own && w.fog && !this.seeAll && !seen && !t.fogged) continue;
         const c = sel && q.selected ? sel : q.player.id >= 0 ? this.colorOf(q.player) : this.tone(NEUTRAL);
-        g.globalAlpha = 1;
         const x = X(cx / n),
           y = Y(cy / n);
         if (!t.icon) {
           const b = t.blip * dpr;
-          g.fillStyle = c.rgb;
-          g.fillRect(Math.round(x - b / 2), Math.round(y - b / 2), b, b);
+          list.square(c.rgb, Math.round(x - b / 2), Math.round(y - b / 2), b, 1);
           continue;
         }
         let img = c.icons.get(t.icon);
         if (!img && (img = this.icon(t.icon, c.c))) c.icons.set(t.icon, img);
         if (!img) continue;
         const hw = (t.sx * W) / 2,
-          hh = (t.sy * H) / 2,
-          a = (t.facing ? -(lead.heading - Math.PI / 2) : 0) + (t.turn ? Math.PI / 2 : 0);
-        if (a) {
-          g.setTransform(Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a), x, y);
-          g.drawImage(img, -hw, -hh, hw * 2, hh * 2);
-          g.setTransform(1, 0, 0, 1, 0, 0);
-        } else g.drawImage(img, x - hw, y - hh, hw * 2, hh * 2);
+          hh = (t.sy * H) / 2;
+        list.picture(img, x, y, hw, hh, (t.facing ? -(lead.heading - Math.PI / 2) : 0) + (t.turn ? Math.PI / 2 : 0), 1);
       }
-    g.globalAlpha = 1;
+    return list;
   }
 
   draw(cv, ui, dt, preview = null) {
     const w = ui.world,
       player = ui.player,
-      r = ui.r,
       S = this.settings;
     const box = cv.getBoundingClientRect(),
       dpr = window.devicePixelRatio || 1;
@@ -558,18 +532,41 @@ export class Radar {
       cv.width = cw;
       cv.height = ch;
     }
-    const g = cv.getContext('2d'),
-      W = cv.width,
+    const W = cv.width,
       H = cv.height;
     const sx = W / (w.max.x - w.min.x),
       sy = H / (w.max.y - w.min.y);
     const X = x => (x - w.min.x) * sx,
       Y = y => (w.max.y - y) * sy;
+    const bit = player.bit,
+      radar = this.seeAll || this.radarOn(w, player),
+      sel = this.selColor && this.tone(this.selColor);
+    const paint = paintIcons => this.paint(cv.getContext('2d'), ui, { W, H, X, Y, sx, sy, dpr, preview }, paintIcons);
+    if (!S) return paint(null);
+    if (this.isAwaited) return; // (the thread is still at the last map)
+    const list = this.listIcons(w, player, X, Y, W, H, dpr, radar, sel, bit),
+      thread = list.count >= MANY_ICONS ? radarIconThread() : null;
+    if (!thread) return paint(g => paintRadarIcons(g, list));
+    // The whole map is painted when its icons are there, some milliseconds from now.
+    this.isAwaited = true;
+    thread.paint(list, W, H, image => {
+      this.isAwaited = false;
+      if (image && !ui.game?.ended && cv.width === W && cv.height === H) paint(g => g.drawImage(image, 0, 0));
+      image?.close();
+    });
+  }
+
+  // paintIcons: paints the units and squadrons, null before the map's settings are loaded.
+  paint(g, ui, { W, H, X, Y, sx, sy, dpr, preview }, paintIcons) {
+    const w = ui.world,
+      player = ui.player,
+      r = ui.r,
+      S = this.settings;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.globalAlpha = 1;
     g.globalCompositeOperation = 'source-over';
     g.clearRect(0, 0, W, H);
-    if (!S) return;
+    if (!paintIcons) return;
     g.fillStyle = css(S.base);
     g.fillRect(0, 0, W, H);
     if (preview) {
@@ -581,42 +578,7 @@ export class Radar {
     if (w.fog && fog && fog.mesh.visible) g.drawImage(this.fogCanvas(fog, S.fow), 0, 0, W, H);
     if (w.radarFields?.length) g.drawImage(this.fieldLayer(w, W, H, X, Y, sx, sy, S), 0, 0, W, H);
     if (this.backdrop) g.drawImage(this.grid(W, H), 0, 0);
-    const bit = player.bit,
-      radar = this.seeAll || this.radarOn(w, player),
-      sel = this.selColor && this.tone(this.selColor);
-    // Unit and squadron icons only move when a battle step lands, so they are drawn into a layer once per
-    // step (or when the view, the radar or the selection changes) and copied onto every frame in between.
-    const layer = this.iconLayer(W, H),
-      key = this.iconKey;
-    const selection = sel ? ui.selection : null;
-    if (
-      key.time !== w.time ||
-      key.w !== W ||
-      key.h !== H ||
-      key.player !== player ||
-      key.radar !== radar ||
-      key.selection !== selection ||
-      key.selected !== (selection ? selection.length : 0) ||
-      key.fog !== (w.fog && !this.seeAll)
-    ) {
-      Object.assign(key, {
-        time: w.time,
-        w: W,
-        h: H,
-        player,
-        radar,
-        selection,
-        selected: selection ? selection.length : 0,
-        fog: w.fog && !this.seeAll
-      });
-      const lg = layer.getContext('2d');
-      lg.setTransform(1, 0, 0, 1, 0, 0);
-      lg.globalAlpha = 1;
-      lg.clearRect(0, 0, W, H);
-      this.drawIcons(lg, w, player, X, Y, W, H, dpr, radar, sel, bit);
-    }
-    g.drawImage(layer, 0, 0);
-    g.globalAlpha = 1;
+    paintIcons(g);
     if (w.beacons)
       this.drawBeacons(
         g,
@@ -647,4 +609,6 @@ export class Radar {
 }
 
 const NEUTRAL = [127, 149, 171];
+// From here on a helper thread paints the icons; fewer are painted at once.
+const MANY_ICONS = 200;
 const BACKDROP_REPEAT = 25;

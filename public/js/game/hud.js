@@ -26,6 +26,7 @@ import { withKey, keysOf, keyName, onBindingsChange, tacticalKeys } from './keyb
 import { TooltipGate } from './tooltipgate.js';
 import { offerReserve } from './reservechoice.js';
 import { loadBarSkins, textureKey, prepareBar, faceplateMeshes, faceplateTexture } from './barskins.js';
+import { flightsOf, standsForSquadron } from './singleunits.js';
 import { ownLine, ownText } from '../ownlabels.js';
 
 const BAR_H = 330,
@@ -2490,13 +2491,13 @@ export class CommandBar {
     };
     for (const u of w.units) if (!u.squad) add(u, u.heroType || u.type);
     // A named hero squadron (Rogue Squadron) is flagged on the squadron type, not on its fighters' CategoryMask.
-    for (const q of w.squads) if (q.fighters[0]) add(q, q.fighters[0].type, q.type);
+    for (const q of w.squads) if (q.fighters[0] && standsForSquadron(q)) add(q, q.fighters[0].type, q.type);
     this.heroRow('evil', theirs.slice(0, 11));
     this.heroRow('good', mine.concat(allies).slice(0, 11));
   }
 
   heroClick(h, ev) {
-    this.ui.select([h.e], ev.shiftKey);
+    this.ui.select(h.e.isSquad ? flightsOf(h.e) : [h.e], ev.shiftKey);
   }
 
   heroHover(h, on) {

@@ -10,6 +10,7 @@ import {
   logRows,
   logLegend,
   advisorHints,
+  chooseAdvisorHints,
   techTreeDialog,
   updateHistory
 } from './galacticlogdata.js';
@@ -195,7 +196,7 @@ export class GalacticLog {
     const player = this.game.galaxy.players.find(p => p.faction === this.game.me),
       flags = advisorHints(player);
     d.check('IDC_HINTS_CHECK', Object.values(flags).some(Boolean), on => {
-      flags.Galactic = flags.Space = flags.Land = on;
+      chooseAdvisorHints(this.game, on);
     });
     const work = [this.picture(d, 'IDC_DROID_PICTURE_', db.faction(this.game.me)?.str('Helper_Icon_Name'))];
     for (const [i, item] of logLegend().entries()) {

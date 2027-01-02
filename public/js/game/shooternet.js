@@ -9,8 +9,9 @@ import { HotJoin, battlefrontBinding, leaveWithBattle, connectDropIn, closedText
 import { ownText } from '../ownlabels.js';
 
 // snapshots: played `delay` behind the host's clock, more when they come in with less than `spare` seconds of newer
-// play in hand (up to `most`; it eases back by `ease` a second); when they are late all the same, a moving unit goes
-// on along its last two for at most `ahead` seconds (a unit the host left out of them did not change, and stands).
+// play in hand (up to `most`; it eases back by `ease` a second), all three longer at a higher battle speed; when they
+// are late all the same, a moving unit goes on along its last two for at most `ahead` seconds (a unit the host left out
+// of them did not change, and stands).
 // Between snapshots the host's clock is taken to run at the rate it was seen running (measured over at least
 // `window` seconds, kept between `slowest` and `fastest`): a busy host's clock runs slower than real time. A unit
 // carried on that turns out to be elsewhere eases there over about `settle` seconds (one more than `snap` away is
@@ -711,10 +712,12 @@ export class ShooterNet {
   snapshot(m) {
     // a newest snapshot that comes with too little play in hand: the host ran slow or the network was late; play
     // further behind from now on
+    const pace = Math.max(1, this.game.speed || 1);
     if (m.t > this.hostT && this.clock !== null) {
-      const spare = m.t - this.clock;
+      const spare = (m.t - this.clock) / pace;
       if (spare < SNAP.spare) this.snapDelay = Math.min(SNAP.most, this.snapDelay + (SNAP.spare - spare));
     }
+    const before = this.hostT;
     if (m.t > this.hostT) {
       const now = performance.now(),
         R = this.rateMark;
@@ -764,7 +767,8 @@ export class ShooterNet {
       const s = { t: m.t, x: e[1] / Q, y: e[2] / Q, z: e[3] / Q, h: e[4] / 100, hp: e[5], kind: e.length > 6 ? e[6] : T.last ? T.last.kind : '' };
       const prev = T.last;
       if (prev && m.t <= prev.t) continue;
-      if (prev && m.t - prev.t > SNAP.every * 1.5) T.s.push({ ...prev, t: m.t - SNAP.every });
+      // (left out of the snapshots between: it stood until the last of them)
+      if (prev && prev.t < before - 1e-6) T.s.push({ ...prev, t: before });
       T.s.push(s);
       T.last = s;
       if (T.s.length > SNAP.keep) T.s.splice(0, T.s.length - SNAP.keep);
@@ -937,7 +941,7 @@ export class ShooterNet {
     const w = this.world;
     if (this.clock === null) return;
     this.snapDelay = Math.max(SNAP.delay, this.snapDelay - SNAP.ease * dt);
-    const est = this.hostT + ((performance.now() - this.recvAt) / 1000) * this.hostRate - this.snapDelay;
+    const est = this.hostT + ((performance.now() - this.recvAt) / 1000) * this.hostRate - this.snapDelay * Math.max(1, this.game.speed || 1);
     this.clock += (dt / (this.game.speed || 1)) * this.hostRate;
     if (Math.abs(est - this.clock) > SNAP.drift) this.clock = est;
     else this.clock += (est - this.clock) * Math.min(1, dt * 2);

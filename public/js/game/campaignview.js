@@ -1,3 +1,5 @@
+import { playHologram } from './hologram.js';
+
 // Presentation is addressed to a seat, a faction (including co-op), or everyone.
 // The queue also covers events fired during campaign initialization before networking starts.
 const side = value => String(value || '').toUpperCase();
@@ -18,6 +20,35 @@ export class CampaignEvents {
     return this.pending.filter(event => (event.pid == null || event.pid === pid) &&
       (!event.faction || side(event.faction) === side(player.faction)));
   }
+}
+
+const localSide = game => side(game.localFaction ?? game.me);
+
+// Runs `show` as the player at this machine. An order of another player runs with that player's side and no sound
+// (Galactic.asFaction), while what it causes may still be for the player here.
+function asLocalPlayer(game, show) {
+  const { me, audio } = game;
+  if (game.localFaction) game.me = game.localFaction;
+  if (game.localAudio) game.audio = game.localAudio;
+  try {
+    return show();
+  } finally {
+    game.me = me;
+    game.audio = audio;
+  }
+}
+
+// Shows one side's players something, or everyone without a faction. The machine that runs the campaign shows it at
+// once if it is for its own player; the others get it with their next update.
+export function showPlayers(game, faction, kind, ...args) {
+  game.campaignEvents?.add(kind, args, faction ? { faction } : {});
+  if (!faction || side(faction) === localSide(game)) asLocalPlayer(game, () => presentCampaignEvent(game, kind, args));
+}
+
+// The sides with a player who sees this campaign: every human side in multiplayer, otherwise the one at this machine.
+export function watchingSides(game) {
+  const humans = game.campaignEvents && game.galaxy?.humans;
+  return humans?.length ? humans : [game.localFaction ?? game.me];
 }
 
 export function scriptControls(game) {
@@ -60,7 +91,22 @@ export function presentCampaignEvent(game, kind, args) {
     case 'scriptMovie': return game.playScriptMovie?.(...args);
     case 'stopScriptMovie': return game.storyMovie?.stop();
     case 'message': return game.message?.(...args);
-    case 'sound': return game.audio?.play(...args);
+    case 'sound': return args[0] && game.audio?.play(...args);
+    case 'audioEvent': return game.audio?.playAudioEvent?.(...args);
+    case 'notice': return game.notify?.(...args);
+    case 'hologram': return playHologram(game, ...args);
+    case 'stopSpeech': return game.audio?.speech?.stopActive();
+    case 'music': return game.scriptMusic?.(...args);
+    case 'stopMusic': return game.audio?.stopMusic?.();
+    case 'modeMusic': return game.resumeStrategicMusic?.();
+    case 'removeText': return game.removeScreenText?.();
+    case 'radar': return game.radar?.flash(...args);
+    case 'highlight': return game.highlightPlanet?.(...args);
+    case 'capture': return game.planetChangedHands?.(...args);
+    case 'depart': return game.fleetDeparted?.(...args);
+    case 'heroReturned': return game.heroRespawned?.(...args);
+    case 'planetEffect': return game.planetAbilityEffect?.(...args);
+    case 'battleLog': return game.pendingBattle?.logLines(...args);
     case 'locate': return game.galacticLog?.locate(...args);
     case 'log': return game.galacticLog?.message(...args);
     case 'summary': return game.pendingBattle?.netResult(...args);

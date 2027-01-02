@@ -842,6 +842,9 @@ export default {
   'Land on a pad': 'Aterriza en una plataforma',
   'Land skirmish': 'Escaramuza terrestre',
   'Land units move to get a clear shot': 'Las unidades terrestres buscan un tiro despejado',
+  'Order each fighter and soldier on its own': 'Dar órdenes a cada caza y soldado por separado',
+  'Each fighter of your squadrons and each soldier of your squads is selected and ordered alone, in space and land battles. Counts for battles that start after the change. In multiplayer the setting of the host counts for everyone. Not in Battlefront.':
+    'Cada caza de tus escuadrones y cada soldado de tus pelotones se selecciona y recibe órdenes por separado, en batallas espaciales y terrestres. Vale para las batallas que empiezan después del cambio. En multijugador, el ajuste del anfitrión vale para todos. No en Battlefront.',
   'Landed - pick any craft to fly again': 'Has aterrizado - elige una nave para volver a volar',
   Landing: 'Aterrizando',
   'Landing unavailable': 'Aterrizaje no disponible',
@@ -2034,5 +2037,94 @@ export default {
   '{value} min': '{value} min',
   '{v} deg': '{v}°',
   "{was}'s slot needs a player or a computer.": 'El hueco de {was} necesita un jugador o un ordenador.',
-  '‹ Ship access': '‹ Acceso a la nave'
+  '‹ Ship access': '‹ Acceso a la nave',
+  'Left trigger': 'Gatillo izquierdo',
+  'Right trigger': 'Gatillo derecho',
+  'Left grip': 'Agarre izquierdo',
+  'Left grip + {button}': 'Agarre izquierdo + {button}',
+  'Right stick up': 'Stick derecho arriba',
+  'Right stick down': 'Stick derecho abajo',
+  'Right stick left': 'Stick derecho a la izquierda',
+  'Right stick right': 'Stick derecho a la derecha',
+  'VR headset': 'Visor de RV',
+  'Offer space battles in a VR headset (test)': 'Ofrecer batallas espaciales en un visor de RV (prueba)',
+  'Test, for space battles and Battlefront land battles on the website with a PC headset in Chrome. With a headset connected, battles that start after the change have a button to enter VR: look at the battle on a table, and with Battlefront on fly, command a ship or fight on foot, with VR controllers or a usual one. Those battles are drawn with WebGL.':
+    'Prueba, para batallas espaciales y batallas terrestres de Battlefront en la web con un visor de PC en Chrome. Con un visor conectado, las batallas que empiecen después del cambio tienen un botón para entrar en RV: mira la batalla sobre una mesa y, con Battlefront, pilota, comanda una nave o lucha a pie, con mandos de RV o uno normal. Esas batallas se dibujan con WebGL.',
+  'The VR headset could not be started: {reason}': 'No se pudo iniciar el visor de RV: {reason}',
+  'Enter VR': 'Entrar en RV',
+  'Leave VR': 'Salir de RV',
+  'Centre the view': 'Centrar la vista',
+  'Copy the numbers': 'Copiar los datos',
+  'This battle is in your VR headset': 'Esta batalla está en tu visor de RV',
+  'In the headset you see the battle on a table. Left stick: move it. Right stick: turn and zoom.':
+    'En el visor ves la batalla sobre una mesa. Stick izquierdo: moverla. Stick derecho: girar y acercar.',
+  'With Battlefront on, press A to fly the marked craft and Menu to return to the table.':
+    'Con Battlefront, pulsa A para pilotar la nave marcada y Menu para volver a la mesa.',
+  'Hold View to centre the view.': 'Mantén pulsado View para centrar la vista.',
+  '{perSecond} frames a second, {late}% late. Work for a frame: {work} ms, at worst {worst} ms.':
+    '{perSecond} imágenes por segundo, {late}% con retraso. Trabajo por imagen: {work} ms, como máximo {worst} ms.',
+  'With two VR controllers, point with the right one. Trigger: select, or draw a circle round units. A: move or attack. B: attack move. Grips: move, turn and size the table.':
+    'Con dos mandos de RV, apunta con el derecho. Gatillo: seleccionar o dibujar un círculo alrededor de las unidades. A: mover o atacar. B: avanzar atacando. Botones de agarre: mover, girar y cambiar el tamaño de la mesa.',
+  'Left VR controller. Trigger (hold): add to the selection. X: select all. Y: use the ability. Press the stick: stop.':
+    'Mando de RV izquierdo. Gatillo (mantener): añadir a la selección. X: seleccionar todo. Y: usar la habilidad. Pulsar el stick: detener.',
+  'In a fighter, the right trigger fires and the left one launches missiles. Hold the right grip and turn that hand to steer, or use the sticks. A: boost. B: target what you look at. X: countermeasures.':
+    'En un caza, el gatillo derecho dispara y el izquierdo lanza misiles. Mantén el agarre derecho y gira esa mano para pilotar, o usa los sticks. A: impulso. B: fijar lo que miras. X: contramedidas.',
+  'In a fighter, Y is the next enemy and, held, the way back to the table. Press the right stick to centre the view.':
+    'En un caza, Y elige al siguiente enemigo y, mantenido, vuelve a la mesa. Pulsa el stick derecho para centrar la vista.',
+  '{pop} pop': '{pop} pobl.',
+  'Pull the trigger to cancel': 'Aprieta el gatillo para cancelar',
+  'Pull the trigger here, then point at the table and pull it again':
+    'Aprieta el gatillo aquí, luego apunta a la mesa y apriétalo otra vez',
+  'Then point at its target and pull the trigger': 'Después apunta al objetivo y aprieta el gatillo',
+  'Units {pop} / {popCap}': 'Unidades {pop} / {popCap}',
+  'Trigger: call them here. Hold and draw: which way they face. B: cancel.':
+    'Gatillo: llamarlas aquí. Mantener y trazar: hacia dónde miran. B: cancelar.',
+  'The board over the left VR controller: point at a picture and pull the trigger to build, to cancel, to use an ability or to take a reinforcement, then pull it over the table to call that in. Hold the left trigger to build five. Hold Y to hide the board.':
+    'El panel sobre el mando VR izquierdo: apunta a una imagen y aprieta el gatillo para construir, cancelar, usar una habilidad o tomar un refuerzo, y apriétalo luego sobre la mesa para llamarlo. Mantén el gatillo izquierdo para construir cinco. Mantén Y para ocultar el panel.',
+  'Hull {percent}%': 'Casco {percent}%',
+  'Shields {percent}%': 'Escudos {percent}%',
+  'Pull the trigger again to take it': 'Aprieta otra vez el gatillo para tomarlo',
+  'Pull the trigger to choose it': 'Aprieta el gatillo para elegirlo',
+  'Choose what to fly': 'Elige qué pilotar',
+  'Point at an enemy and pull the trigger to put the guns on it':
+    'Apunta a un enemigo y aprieta el gatillo para dirigir los cañones hacia él',
+  'Fleet': 'Flota',
+  'Guns': 'Cañones',
+  'Leave the seat': 'Dejar el puesto',
+  'Attack my target': 'Atacar mi objetivo',
+  'Follow me': 'Seguidme',
+  'Free to act': 'Actuar libremente',
+  'Turn guns to target': 'Girar los cañones al objetivo',
+  'As the captain of a ship, point at an enemy or a part of it and pull the right trigger to put the guns on it. Left trigger: volley. Left stick: turn and speed, or hold the right grip and turn that hand. Right stick: turn the view. The board has the abilities, the fleet, the guns and the speed.':
+    'Como capitán de una nave, apunta a un enemigo o a una parte de él y aprieta el gatillo derecho para dirigir los cañones hacia él. Gatillo izquierdo: andanada. Stick izquierdo: girar y velocidad, o mantén el agarre derecho y gira esa mano. Stick derecho: girar la vista. El panel tiene las habilidades, la flota, los cañones y la velocidad.',
+  'In a gunner seat the guns fire where the right hand points. Hold Y to go back to the table.':
+    'En un puesto de artillero los cañones disparan hacia donde apunta la mano derecha. Mantén Y para volver a la mesa.',
+  'Health {percent}%': 'Salud {percent} %',
+  'X or A: get in {name}': 'X o A: subir a {name}',
+  'Walk to any fighter or bomber to fly it': 'Camina hasta un caza o bombardero para pilotarlo',
+  'Left grip: detonators ({count})': 'Agarre izquierdo: detonadores ({count})',
+  Targets: 'Objetivos',
+  'Back to the table': 'Volver a la mesa',
+  'Pull the trigger again to deploy': 'Aprieta otra vez el gatillo para desplegarte',
+  'A: deploy': 'A: desplegarse',
+  'Where to start': 'Dónde empezar',
+  'Squad {n}': 'Escuadrón {n}',
+  'Place {n}': 'Lugar {n}',
+  'You can also point at a ring on the table': 'También puedes apuntar a un anillo de la mesa',
+  'Get out': 'Salir',
+  Reload: 'Recargar',
+  'On foot in a hangar, the left stick walks and the right stick turns. X or A: get in the craft beside you, or go through a door. Right trigger: fire where that hand points. Left grip: hold and let go to throw a detonator.':
+    'A pie en un hangar, el stick izquierdo camina y el derecho gira. X o A: subir a la nave que tienes al lado o cruzar una puerta. Gatillo derecho: disparar adonde apunta esa mano. Agarre izquierdo: mantener y soltar para lanzar un detonador.',
+  'In the headset you see the battlefield on a table. Left stick: move it. Right stick: turn and zoom.':
+    'En el visor ves el campo de batalla sobre una mesa. Stick izquierdo: moverla. Stick derecho: girar y hacer zoom.',
+  'The board over the left VR controller has what you can start as. Point at a picture or at a ring on the table and pull the right trigger to choose, and again to deploy. A: deploy. Grips: move, turn and size the table.':
+    'El panel sobre el mando de RV izquierdo muestra con qué puedes empezar. Apunta a una imagen o a un anillo de la mesa y aprieta el gatillo derecho para elegir, y otra vez para desplegarte. A: desplegarse. Agarres: mover, girar y ampliar la mesa.',
+  'On foot, the left stick walks where you look (press it to run) and the right stick turns you. Your weapon is in the right hand: the trigger fires where it points.':
+    'A pie, el stick izquierdo camina hacia donde miras (púlsalo para correr) y el derecho te gira. Tu arma está en la mano derecha: el gatillo dispara adonde apunta.',
+  'Right VR controller. A: jump. B: crouch. Press the stick to centre the view.':
+    'Mando de RV derecho. A: saltar. B: agacharse. Pulsa el stick para centrar la vista.',
+  'Left VR controller. Trigger: steady aim. Grip: hold and let go to throw a detonator. X: get in or out of a vehicle. Y: dodge, and held it hides the board with your health and abilities.':
+    'Mando de RV izquierdo. Gatillo: apuntar con firmeza. Agarre: mantener y soltar para lanzar un detonador. X: subir o bajar de un vehículo. Y: esquivar; mantenido, oculta el panel con tu salud y tus habilidades.',
+  'In a vehicle the left stick drives, and its guns fire where the right hand points.':
+    'En un vehículo, el stick izquierdo conduce y sus armas disparan adonde apunta la mano derecha.'
 };

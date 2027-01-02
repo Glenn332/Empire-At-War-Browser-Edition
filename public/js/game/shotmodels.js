@@ -72,12 +72,14 @@ export function gunOf(shot, longest = JUST_FIRED) {
   return Number.isFinite(gun.x) && Number.isFinite(gun.y) && Number.isFinite(gun.z) ? gun : null;
 }
 
-// The shot as it is first drawn: at its gun, with the flash and whatever else its effects give off at the start. At a
-// low frame rate it can have flown several steps by then. One that was out of sight until now is taken where it is.
+// Where a shot is first drawn: at its gun, with the flash and whatever else its effects give off at the start. At a
+// low frame rate it can have flown several steps by then. One that was out of sight until now is taken where it is, and
+// the shot itself is its place then. The place is a plain copy and not an object made from the shot: a shot that
+// serves as a prototype gets a layout of its own, which makes every loop over thousands of shots several times slower.
 const LATEST_FIRST_LOOK = 0.5;
 export function atItsGun(shot) {
   const gun = shot.seenLate ? null : gunOf(shot, LATEST_FIRST_LOOK);
-  return gun ? Object.create(shot, { x: { value: gun.x }, y: { value: gun.y }, z: { value: gun.z } }) : shot;
+  return gun ? { x: gun.x, y: gun.y, z: gun.z } : shot;
 }
 
 // Whether a shot that has not been drawn yet still waits for its flash, so both are seen in the same frame: the flash is
@@ -89,7 +91,8 @@ export function waitsForFlash(shot, particles) {
   return true;
 }
 
-export function shotEffectFrame(frame, shot, proxy, look, scale = shot.def._shotModel.scale) {
+// place: where the shot is drawn, when that is not where it is (see atItsGun).
+export function shotEffectFrame(frame, shot, proxy, look, scale = shot.def._shotModel.scale, place = shot) {
   const inverseSpeed = 1 / (Math.hypot(shot.vx, shot.vy, shot.vz) || 1);
   const rotation = flightRotation(shot.vx * inverseSpeed, shot.vy * inverseSpeed, shot.vz * inverseSpeed);
   const track = proxy.track;
@@ -113,9 +116,9 @@ export function shotEffectFrame(frame, shot, proxy, look, scale = shot.def._shot
     frame.roll = 0;
   }
   attachmentPosition.multiplyScalar(scale).applyMatrix4(rotation);
-  frame.x = shot.x + attachmentPosition.x;
-  frame.y = shot.y + attachmentPosition.y;
-  frame.z = shot.z + attachmentPosition.z;
+  frame.x = place.x + attachmentPosition.x;
+  frame.y = place.y + attachmentPosition.y;
+  frame.z = place.z + attachmentPosition.z;
   frame.scale = 1;
   frame.vx = shot.vx;
   frame.vy = shot.vy;

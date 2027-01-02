@@ -780,6 +780,14 @@ const check = (name, fn) => {
     assert.ok(stats.drawImageFromAtlas <= 4, `expected <= 4 one-time atlas crops, got ${stats.drawImageFromAtlas}`);
     assert.ok(stats.drawImageFromSmall >= 200, `expected cached small-sprite blits, got ${stats.drawImageFromSmall}`);
   });
+  drawSquadronHealth(g, bigAtlas, health, 100, 100, 1.25, 1, 1);
+  const drawn = [];
+  const counting = { drawImage: (picture, ...place) => drawn.push([picture.width, ...place]) };
+  for (let i = 0; i < 200; i++) drawSquadronHealth(counting, bigAtlas, health, 100 + i, 100, 1.25, 1, 1);
+  check('a bar at whole pixels is one picture, and keeps its place', () => {
+    assert.equal(drawn.length, 200);
+    assert.ok(drawn.every(([width, x], i) => width > 0 && x === drawn[0][1] + i));
+  });
 }
 
 // --- 3. controlgroups.js ---

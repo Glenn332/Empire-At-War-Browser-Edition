@@ -29,6 +29,7 @@ import { SPECTATOR_TEAM, listingNote } from './lobby.js';
 import { cleanName, rateGate, CHAT_BURST, CHAT_RATE } from '../net.js';
 import { tellPiloting } from './squadronpiloting.js';
 import { paintCrest } from './spectator.js';
+import { hostBattlefront } from './battlefrontsettings.js';
 import { ownLine, ownText } from '../ownlabels.js';
 
 // chat lines from each joiner, a few at once and then one every two seconds
@@ -1040,6 +1041,7 @@ export async function openInstantBattle({ maps, factions, audio, cancel, start, 
     if (net) {
       setup.seed = crypto.getRandomValues(new Uint32Array(1))[0];
       setup.spaceWorker = !new URLSearchParams(location.search).has('nospaceworker');
+      setup.battlefront = hostBattlefront();
       if (isDynamic(setup.mapFile)) {
         building = true;
         error.textContent = ownText('Building the map...');

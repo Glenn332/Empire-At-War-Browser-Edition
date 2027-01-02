@@ -1,6 +1,7 @@
 import { db } from '../gamedata.js';
 import { iconUrl } from '../icons.js';
 import { ownText } from '../ownlabels.js';
+import { battleAdvisorHints } from './advisorhints.js';
 
 const T = (id, fallback = '') => db.t(id) || ownText(fallback);
 const rgb = (s, def) => {
@@ -30,7 +31,7 @@ export class Advisor {
     try {
       on = localStorage.getItem(KEY) !== '0';
     } catch {}
-    this.enabled = on;
+    this.skirmishHints = on;
     this.interval = db.constants.num('Advisor_Hint_Interval', 300);
   }
 
@@ -41,8 +42,23 @@ export class Advisor {
       .filter(Boolean);
   }
 
+  get enabled() {
+    return battleAdvisorHints(this.game)?.flags.Space ?? this.skirmishHints;
+  }
+
+  // the box is ticked while any of the hints are on, as on the galaxy map
+  get boxTicked() {
+    const campaign = battleAdvisorHints(this.game);
+    return campaign ? Object.values(campaign.flags).some(Boolean) : this.skirmishHints;
+  }
+
   setEnabled(on) {
-    this.enabled = on;
+    const campaign = battleAdvisorHints(this.game);
+    if (campaign) {
+      campaign.choose(on);
+      return;
+    }
+    this.skirmishHints = on;
     try {
       localStorage.setItem(KEY, on ? '1' : '0');
     } catch {}
@@ -86,7 +102,7 @@ export class Advisor {
     dlg.radios(tabs, tabs[0]);
     for (const t of tabs.slice(1)) dlg.enable(t, false);
     dlg.setImage('IDC_DROID_PICTURE_', iconUrl(f.str('Helper_Icon_Name')));
-    dlg.check('IDC_HINTS_CHECK', this.enabled, on => this.setEnabled(on));
+    dlg.check('IDC_HINTS_CHECK', this.boxTicked, on => this.setEnabled(on));
     const list = dlg.ctl('IDC_DROID_LIST');
     if (list && list._rows) {
       list._rows.style.setProperty('--date', rgb(C.str('Droid_Date_Color'), '#f00'));

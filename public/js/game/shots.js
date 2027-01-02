@@ -38,6 +38,10 @@ export class ShotStore {
       if (this[name]) column.set(this[name]);
       this[name] = column;
     }
+    // the sides the fog hides the shot from, in a battle run for other players too (World.hideShot)
+    const hiddenTeams = new Int32Array(capacity);
+    if (this.hiddenTeams) hiddenTeams.set(this.hiddenTeams);
+    this.hiddenTeams = hiddenTeams;
     const ids = new Float64Array(capacity);
     if (this.id) ids.set(this.id);
     this.id = ids;
@@ -152,6 +156,7 @@ export class Shot {
     store.kind[row] = kind;
     store.dead[row] = 0;
     store.hidden[row] = 0;
+    store.hiddenTeams[row] = 0;
     store.team[row] = made.team;
     store.homingFlag[row] = made.homing ? 1 : 0;
     if (made.homing) store.homing++;
@@ -219,5 +224,11 @@ export class Shot {
   }
   set hidden(value) {
     this.store.hidden[this.row] = value ? 1 : 0;
+  }
+  get hiddenTeams() {
+    return this.store.hiddenTeams[this.row];
+  }
+  set hiddenTeams(value) {
+    this.store.hiddenTeams[this.row] = value;
   }
 }

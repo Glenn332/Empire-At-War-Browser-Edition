@@ -129,6 +129,16 @@ function presentation(game, events) {
   game.showStoryDialog = request => tell('game', 'storyGoalOpened')(request, true);
   game.notifyStoryGoal = (request, sound = true) => tell('game', 'storyGoalOpened')(request, false, sound);
   game.storyDialog = { refreshSummary: () => tell('game', 'storyGoalsChanged')(game.tacticalStory?.storyGoals || []) };
+  let textChangeWaiting = false;
+  game.storyGoalTextChanged = () => {
+    if (textChangeWaiting) return;
+    textChangeWaiting = true;
+    // a script writes a log line by line: the page gets it once, when the script is through
+    queueMicrotask(() => {
+      textChangeWaiting = false;
+      game.storyDialog.refreshSummary();
+    });
+  };
   if (!('story' in game)) Object.defineProperty(game, 'story', { get: () => game.tacticalStory, configurable: true });
 }
 

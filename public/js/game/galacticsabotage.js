@@ -1,3 +1,4 @@
+import { showPlayers } from './campaignview.js';
 import { panelSide, offerPanel } from './panelside.js';
 import { simRandom } from './simrandom.js';
 import { db } from '../gamedata.js';
@@ -49,8 +50,8 @@ const heroName = actor => nameOf(actor.record?.carries || actor.record?.type || 
 const placeName = planet => nameOf(planet.type) || planet.name;
 
 function tell(game, planet, actor, ally, enemy) {
-  if (same(actor.owner, game.me)) game.message?.(ally);
-  else if (same(planet.owner, game.me)) game.message?.(enemy);
+  showPlayers(game, actor.owner, 'message', ally);
+  if (planet.owner && !same(planet.owner, actor.owner)) showPlayers(game, planet.owner, 'message', enemy);
 }
 const told = (game, planet, actor, structure) => {
   const fill = text =>
@@ -59,9 +60,8 @@ const told = (game, planet, actor, structure) => {
 };
 
 function effects(game, planet, owner) {
-  game.planetAbilityEffect?.(planet, db.constants.str('Sabotage_Particle_Effect').trim(), '');
-  const sfx = owner && same(owner, game.me) ? db.faction(owner)?.str('SFXEvent_Sabotage_Success').trim() : '';
-  if (sfx) game.audio?.play(sfx);
+  showPlayers(game, null, 'planetEffect', planet.index, db.constants.str('Sabotage_Particle_Effect').trim(), '');
+  if (owner) showPlayers(game, owner, 'sound', db.faction(owner)?.str('SFXEvent_Sabotage_Success').trim());
 }
 
 function drop(game, planet, structure) {
@@ -224,8 +224,8 @@ export function activateSabotage(game, actor, planet, ability) {
         .filter(Boolean)
     ];
   if (planet.type.bool('Planet_Vigilance') && members.some(m => m.bool('Is_Generic_Hero'))) {
-    if (same(actor.owner, game.me)) game.message?.(db.t('TEXT_SABOTAGE_FAILURE_VIGILANCE'));
-    if (same(controllerOf(planet), game.me)) game.message?.(db.t('TEXT_SABOTAGE_PREVENTED_VIGILANCE'));
+    showPlayers(game, actor.owner, 'message', db.t('TEXT_SABOTAGE_FAILURE_VIGILANCE'));
+    showPlayers(game, controllerOf(planet), 'message', db.t('TEXT_SABOTAGE_PREVENTED_VIGILANCE'));
     scheduleHeroRespawn(game, actor.record || actor, planet, actor.owner, null, 0, true);
     return true;
   }

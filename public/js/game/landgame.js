@@ -10,6 +10,7 @@ import { mpBattleParent } from './galacticmpbattle.js';
 
 import * as THREE from 'three';
 import { landImpact } from './landimpact.js';
+import { savedShieldTimes, restoreShieldTimes } from './landshields.js';
 import { db, selectionBoxColors } from '../gamedata.js';
 import { switchTarget } from './switchsides.js';
 import { BattleEditor, editsBattle } from './battleeditor.js';
@@ -31,6 +32,7 @@ import { orbitalWanted, standaloneSpace } from './orbitlink.js';
 import { ForceRules } from './forcerules.js';
 import { ControlScreens } from './controlscreens.js';
 import { ControlRules } from './controlrules.js';
+import { chooseSingleUnits } from './singleunits.js';
 import { addModScripts, withControlRules, withFrontRules } from './gamemodes.js';
 import { useMadeTypes } from './madetypes.js';
 import { Shooter, shooterWanted } from './shooter.js';
@@ -67,6 +69,7 @@ import {
   addHouse,
   addWall,
   putInside,
+  ROUNDING,
   tickCapturables,
   usedOf,
   setupBombard,
@@ -80,6 +83,7 @@ import { loadLandTables } from './landtables.js';
 import { loadClashes } from './landclash.js';
 import { cinematicOpacity } from './tacticalcameradata.js';
 import { fogOpacity } from './fogfade.js';
+import { hidesInFog, knownFromStart } from './fogreveal.js';
 import { LandCinematic } from './landcine.js';
 import { Wildlife, isAmbient } from './landlife.js';
 import { Bolts } from './landbolts.js';
@@ -93,6 +97,7 @@ import { TacticalStoryHost } from './tacticalstory.js';
 import { stepTacticalSpeech, releaseTacticalSpeech } from './tacticalspeech.js';
 import { fetchText } from '../vfs.js';
 import { gfx, pixelRatio, shadowSize, shadowReach, gammaOn, frameCap, menuFrameCap, FrameGate } from '../gfx.js';
+import { headsetContext, headsetReady } from '../headset.js';
 import { fitShadowToView, shadowBiasFor } from './shadowfit.js';
 import { tickGarrisons, adoptGarrisons, applyMapGarrison } from './landgarrison.js';
 import { PostFX } from './post.js';
@@ -479,6 +484,8 @@ export class LandGame {
     this.modShare?.dispose();
     this.editor?.dispose();
     this.orbitalRTS?.dispose();
+    this.headset?.dispose();
+    this.headset = null;
     this.shooter?.dispose();
     this.shooterNet?.dispose();
     this.fx?.dispose();
@@ -644,6 +651,14 @@ export class LandGame {
       color: p.color
     });
   }
+  // What this player hears and sees on the radar of a death.
+  reportDeath(unit) {
+    const { world } = this,
+      ours = world.ally(unit.side, this.me);
+    if (unit.structure && ours) this.audio.play(unit.type.str('SFXEvent_Unit_Lost'));
+    if (!world.fog || ours || unit.seen !== false) this.ui?.radar?.event('Default_Unit_Die', unit.x, unit.y);
+  }
+
   countDeath(unit) {
     this.reportView?.landDeath(unit);
     if (!this.world.companyLost(unit)) return;
@@ -1033,8 +1048,12 @@ export class LandGame {
     if (!t) throw new Error('not a land map: ' + setup.mapFile);
 
     const glOpts = { antialias: gfx.aa !== false, powerPreference: 'high-performance', stencil: true };
-    const onThread = /[?&]worker(&|$)/.test(location.search) && mirrorSupported();
-    const renderer = (this.renderer = globalThis.headlessHost?.renderer() ?? (onThread ? new MirrorRenderer({ ...glOpts, webgpu: wantGPU() }) : new THREE.WebGLRenderer(glOpts)));
+    // A battle of Battlefront that can be seen in a VR headset: not with a space battle overhead yet. (WebGPU cannot be
+    // shown in one.)
+    const forHeadset =
+      headsetReady() && shooterWanted(setup) && !setup.attract && !setup.campaign?.orbital && !orbitalWanted(setup) && !globalThis.headlessHost;
+    const onThread = !forHeadset && /[?&]worker(&|$)/.test(location.search) && mirrorSupported();
+    const renderer = (this.renderer = globalThis.headlessHost?.renderer() ?? (onThread ? new MirrorRenderer({ ...glOpts, webgpu: wantGPU() }) : new THREE.WebGLRenderer(forHeadset ? headsetContext(glOpts) : glOpts)));
     if (renderer.isMirror && renderer.webgpu) renderer.gpuEnv(lighting, programSources);
     renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     renderer.debug.checkShaderErrors = /[?&]shadercheck/.test(location.search);
@@ -1042,7 +1061,7 @@ export class LandGame {
     renderer.setPixelRatio(pixelRatio());
     $('view').appendChild(renderer.domElement);
     gammaOn(renderer.domElement);
-    if (wantGPU() && !renderer.isMirror) await this.startGPU();
+    if (wantGPU() && !renderer.isMirror && !forHeadset) await this.startGPU();
     this.camera = new THREE.PerspectiveCamera(55, 1, 5, 40000);
     this.camera.up.set(0, 0, 1);
     const scene = (this.scene = new THREE.Scene());
@@ -1093,6 +1112,8 @@ export class LandGame {
     followRevealCheat(this);
     useMadeTypes(setup.campaign?.galaxy?.madeTypes);
     await addModScripts(setup, 'land');
+    chooseSingleUnits(setup, shooterWanted(setup) || !!setup.shooter);
+    world.singleUnits = !!setup.singleUnits;
     world.hullFollowsMainGun = !!setup.battleRules?.hullFollowsMainGun;
     if (orbitalWanted(setup)) setup.modes = await withFrontRules(setup);
     if (shooterWanted(setup)) {
@@ -1483,9 +1504,9 @@ export class LandGame {
       }
       this.audio.playFrom(s.from, weaponFireSound(s.from.type, s.w), s.x, s.y);
     };
-    world.onSound = (name, x, y, side, from) => {
-      if (side !== undefined && side !== this.me && this.audio.isVoice(name)) return;
-      this.audio.playFrom(from, name, x, y);
+    world.onBombardReady = side => {
+      const whose = side === this.me ? '' : world.ally(side, this.me) ? 'Ally_' : 'Enemy_';
+      world.onSound(db.faction(world.factions[side])?.str(`SFXEvent_Bombard_${whose}Available`));
     };
     world.onOverrun = side => {
       if (side === this.me) this.audio.play(db.faction(world.factions[side])?.str('SFXEvent_HUD_Tactical_Victory_Near'));
@@ -1501,24 +1522,27 @@ export class LandGame {
     world.onDeath = u => {
       if (this.invasionBook) invasionStructureDeath(world, this.invasionBook, u);
       this.countDeath(u);
-      if (u.structure && world.ally(u.side, this.me)) this.audio.play(u.type.str('SFXEvent_Unit_Lost'));
-      if (!world.fog || world.ally(u.side, this.me) || u.seen !== false) this.ui.radar?.event('Default_Unit_Die', u.x, u.y);
+      this.reportDeath(u);
     };
     world.onDeathModel = (unit, replacement) => this.trackDeathModel(unit, replacement);
-    world.onBounty = (u, n) => {
+    world.onBounty = (u, n, side) => {
+      if (side !== world.viewer) return;
       if (this.floats.length < 64) this.floats.push({ x: u.x, y: u.y, z: u.z + (u.aimZ || 6) * 2, text: '+' + n, at: performance.now() });
     };
     world.onReselect = (from, to) => {
       const ui = this.ui;
-      if (ui && ui.selection.includes(from)) ui.select([...ui.selection.filter(s => s !== from), ...(to ? [to] : [])]);
-      ui?.groups?.replace(from, to);
+      if (!ui?.selection.includes(from)) return;
+      ui.select([...ui.selection.filter(s => s !== from), ...(to ? [to] : [])]);
+      ui.groups?.replace(from, to);
     };
     const transition = (pt, tag, a, b) => {
       if ((a >= 0 && world.ally(a, this.me)) || (b >= 0 && world.ally(b, this.me)))
         this.ui.radar?.event(pt.type.str(tag).trim(), pt.x, pt.y);
     };
     world.onCaptureStart = (pt, taker) => transition(pt, 'Begin_Control_Transition_Radar_Event', pt.side, taker);
-    world.onFx = (name, x, y, z) => {
+    // shownWith: a unit whose effect it is, which the fog hides together with the unit
+    world.onFx = (name, x, y, z, shownWith) => {
+      if (shownWith?.seen === false) return;
       scorch(decals, name, x, y);
       const t = db.type(name),
         file = t ? t.str('Land_Model_Name') || t.str('Space_Model_Name') : name;
@@ -1533,7 +1557,9 @@ export class LandGame {
       } else burst(file, x, y, z);
       if (t && t.num('Particle_Lifetime_Frames', 0) > 0) this.effectModel(t, file, x, y, z);
     };
-    world.onSound = (name, x, y, side, from) => {
+    // whileSeen: only while this player sees who makes the sound
+    world.onSound = (name, x, y, side, from, whileSeen) => {
+      if (whileSeen && from?.seen === false) return;
       if (side !== undefined && side !== this.me && this.audio.isVoice(name)) return;
       this.audio.playFrom(from, name, x, y);
     };
@@ -1599,7 +1625,8 @@ export class LandGame {
     this.noLoose = q.has('noloose');
     this.noMerge = q.has('nomerge');
     this.noDepthTwin = q.has('nodepthtwin');
-    this.world.interp = !setup.net && !q.has('nofixedstep');
+    // (a player who joined draws between the host's updates instead, see landauthority.js)
+    this.world.interp = !this.remoteBattle && !q.has('nofixedstep');
     if (!this.noBatch)
       this.world.prepare = holder => {
         holder.userData.ready = false;
@@ -1737,6 +1764,11 @@ export class LandGame {
       return;
     // (past the loading screen: the battle is under way)
     this.begun = true;
+    if (forHeadset && !this.modeSuspended) {
+      const { HeadsetGround } = await import('./headsetground.js');
+      if (this.modeSuspended) return;
+      this.headset = new HeadsetGround(this);
+    }
     this.bench?.restart();
     this.last = performance.now();
     requestAnimationFrame(this.frame);
@@ -1867,7 +1899,10 @@ export class LandGame {
     const w = this.world,
       s = this.setup,
       r1 = v => Math.round(v * 10) / 10,
-      en = u => (u.energy ? { en: [r1(u.energy.value), +u.energy.tick.toFixed(3), +u.energy.every.toFixed(3)] } : {});
+      en = u => ({
+        ...(u.energy ? { en: [r1(u.energy.value), +u.energy.tick.toFixed(3), +u.energy.every.toFixed(3)] } : {}),
+        ...savedShieldTimes(w, u)
+      });
     const live = w.squads.filter(q => !q.structure && !q.arriving && q.members.length);
     const { scripts, lost } = trySaveBattleScripts(this, this.thingRef(live));
     const players = s.players.map(p => ({ human: !!p.human, team: p.team, color: p.color, difficulty: p.difficulty, ...(p.faction ? { faction: p.faction } : {}) }));
@@ -1888,6 +1923,7 @@ export class LandGame {
         popCap: s.popCap,
         fog: s.fog,
         battleEra: s.battleEra,
+        ...(s.singleUnits ? { singleUnits: true } : {}),
         ...(s.spectate ? { spectate: true } : {}),
         teamFactions: s.teamFactions.slice(),
         players,
@@ -2278,6 +2314,7 @@ export class LandGame {
             u.health = Math.min(u.maxHealth, sv.structure.hp);
             u.shield = Math.min(u.maxShield, sv.structure.sh || 0);
             if (sv.structure.en) energies.push([u, sv.structure.en]);
+            restoreShieldTimes(w, u, sv.structure.st);
             for (const q of sv.structure.queue || []) this.later.push([sv.structure.side, q.type, q.left]);
           }
         }
@@ -2306,6 +2343,7 @@ export class LandGame {
         u.health = Math.min(u.maxHealth, sv.hp);
         u.shield = Math.min(u.maxShield, sv.sh || 0);
         if (sv.en) energies.push([u, sv.en]);
+        restoreShieldTimes(w, u, sv.st);
         for (const q of sv.queue || []) this.later.push([u.side, q.type, q.left]);
       }
     }
@@ -2341,6 +2379,7 @@ export class LandGame {
                 if (q.members[i]?.nof) u.noOpportunity = true;
                 if (q.members[i]?.mine) setMine(w, u, q.members[i].mine);
                 if (q.members[i]?.en) energies.push([u, q.members[i].en]);
+                restoreShieldTimes(w, u, q.members[i]?.st);
                 applyScriptFlags(u, q.members[i]?.fl);
               });
               if (sq && q.fl) {
@@ -4130,8 +4169,9 @@ export class LandGame {
     const gate = (this.frameGate ||= new FrameGate(this.setup.benchmark ? 0 : this.setup.attract ? menuFrameCap : frameCap));
     if (!this.warming) {
       gate.cancel();
-      if (gate.skip(now)) return gate.later(this.frame, now);
-      requestAnimationFrame(this.frame);
+      if (this.headset?.isOn) this.headset.askFrame(this.frame);
+      else if (gate.skip(now)) return gate.later(this.frame, now);
+      else requestAnimationFrame(this.frame);
     }
     const raw = this.last === undefined ? 0 : now - this.last,
       real = Math.max(0, Math.min(0.1, raw / 1000));
@@ -4222,7 +4262,10 @@ export class LandGame {
       if (fogged) {
         if (this.setupPhase) {
           for (const unit of w.units)
-            unit.seen = w.ally(unit.side, this.me) || (!unit.cloaked && setupVisible(this, this.me, unit.x, unit.y));
+            unit.seen =
+              w.ally(unit.side, this.me) ||
+              (!unit.cloaked && (!hidesInFog(unit.type) || setupVisible(this, this.me, unit.x, unit.y))) ||
+              knownFromStart(unit.type);
         } else w.updateSight(this.me);
         for (const u of w.units) u.holder.visible = u.seen && !u.inside && !u.scriptHidden && !u.netHidden;
         for (const p of this.props || []) p.grp.visible = !p.scriptHidden;
@@ -4245,7 +4288,7 @@ export class LandGame {
       }
     }
     if (w.interp) {
-      w.lerpIn((this.acc || 0) / LAND_TICK);
+      w.lerpIn(((this.lock ? this.owed : this.acc) || 0) / LAND_TICK);
       w.poseQueued(dt);
     }
     {
@@ -4271,6 +4314,7 @@ export class LandGame {
       this.placeTacticalCamera(cam, z);
       if (this.chase && this.chase.active) this.chase.frame(cam, v.x, v.y, z, (x, y) => heightAt(this.terrain, x, y) + 3);
       if (this.shooter) this.shooter.frame(real, cam);
+      if (this.headset?.isOn) this.headset.place(cam);
     }
     if (photoMode.isOn) photoMode.place(cam);
     this.tacticalCinematics?.update(dt);
@@ -4398,6 +4442,7 @@ export class LandGame {
     const R = this.gpuOn ? this.gpu : this.renderer;
     this.refreshSkyAtlas(R);
     refreshModEffects();
+    const headset = this.headset?.isOn ? this.headset : null;
     const skip = this.orbitalRTS?.inSpace || (R.isMirror && R.behind());
     R.autoClear = false;
     if ('antialias' in R) R.antialias = gfx.aa !== false;
@@ -4455,7 +4500,8 @@ export class LandGame {
       const didCast = this.castShadows();
       if (this.water) this.water.userData.mirror(R, cam, eye => this.mirrorCards(() => draw(eye)), didCast);
       // (up in an Orbital Battlefront's space battle the player sees the space game's frame: nothing drawn here)
-      if (!this.shooter?.link?.spaceShown) {
+      if (headset) headset.drawEyes(draw);
+      else if (!this.shooter?.link?.spaceShown) {
         const own = this.shooter ? this.shooter.postFor(R) : this.extraPost(R),
           fx = photoMode.isOn ? photoMode.effectsFor(own, R, innerWidth, innerHeight) : own;
         if (!fx && 'canvasFlat' in R) R.canvasFlat = false;
@@ -4795,6 +4841,7 @@ export class LandGame {
       renderer: this.gpuOn ? this.gpu : this.renderer,
       parent: document.getElementById('hud') || document.body,
       net: this.lock ? () => this.lock.netStats(LAND_TICK) : null,
+      ticks: () => (this.paused || this.over ? null : this.world.time / LAND_TICK),
       count: () => ({ units: this.world.units.filter(u => !u.dead && u.side >= 0 && !u.structure).length, shots: this.world.shots.length })
     });
   }
@@ -6090,7 +6137,7 @@ export class LandGame {
     const k = (c ? c.num('Scale', 1) : 0.5) * Math.min(innerHeight / 768, innerWidth / 1024),
       pw = Math.max(1, Math.round(off.naturalWidth * k)),
       ph = Math.max(1, Math.round(off.naturalHeight * k)),
-      used = usedOf(u),
+      used = Math.ceil(usedOf(u) - ROUNDING),
       n = u.slots;
     const onName = c?.val('Icon_Alternate_Texture_Name') || 'i_dialogue_radio_on.tga',
       offName = c?.val('Icon_Texture_Name') || 'i_dialogue_radio_off.tga',

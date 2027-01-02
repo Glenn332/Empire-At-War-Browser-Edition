@@ -1,6 +1,6 @@
 import { landModelName } from './landmodels.js';
 import * as THREE from 'three';
-import { revealApplies } from './fogreveal.js';
+import { revealApplies, hidesInFog, knownFromStart } from './fogreveal.js';
 import { topUpLandCredits, battlePopulationLifted, UNLIMITED_POPULATION } from './cheats.js';
 import { unitTeamColor } from './teamcolor.js';
 import { db } from '../gamedata.js';
@@ -31,6 +31,7 @@ import { BountyBook, bountyValue } from './bounty.js';
 import { losingSideBonus } from './losingbonus.js';
 import { simRandom } from './simrandom.js';
 import { deathBlast } from './deathprojectiles.js';
+import { absorbWithShield, rechargeShield } from './landshields.js';
 import { diminishedHit, normalDamage } from './diminishing.js';
 import { setOf, priorityOf } from './priorities.js';
 import { swapMode } from './weaponswap.js';
@@ -562,6 +563,10 @@ class LandUnit {
     this.health = undefined;
     this.maxShield = undefined;
     this.shield = undefined;
+    this.shielded = undefined;
+    this.shieldRefresh = undefined;
+    this.shieldTick = undefined;
+    this.shieldDownUntil = undefined;
     this.armor = undefined;
     this.aimZ = undefined;
     this.baseRange = undefined;
@@ -586,7 +591,6 @@ class LandUnit {
     this.slots = undefined;
     this.ports = undefined;
     this.holds = undefined;
-    this.accepts = undefined;
     this.relevant = undefined;
     this.footprint = undefined;
     this.looksOf = undefined;
@@ -1142,7 +1146,7 @@ const landReveals = t => {
 const landingModel = (craft, variant) =>
   craft.str('Land_Model_Name') || (variant && variant !== craft ? variant.str('Land_Model_Name') : '');
 
-function companyMembers(type) {
+export function companyMembers(type) {
   return type.has('Company_Units')
     ? type
         .list('Company_Units')
@@ -1206,6 +1210,8 @@ export class LandWorld {
     this.shooter = null;
     // a mod's battle rule: a vehicle turns until its longest-ranged gun reaches (battlerules.js)
     this.hullFollowsMainGun = false;
+    // every soldier of a player takes orders alone (singleunits.js)
+    this.singleUnits = false;
     this.terrain = map.terrain;
     this.scene = scene;
     this.n = this.terrain.size;
@@ -1645,7 +1651,7 @@ export class LandWorld {
   sightOf(side, e) {
     const T = this.team[side];
     if (T === undefined || e.side < 0 || this.team[e.side] === T) return true;
-    if (!(e.type._fogs ??= /\b(HIDE_WHEN_FOGGED|TEAM)\b/i.test(e.type.str('LandBehavior') + ' ' + e.type.str('Behavior')))) return true;
+    if (!hidesInFog(e.type)) return true;
     if (!e.cloaked && this.reveals?.length && this.reveals.some(reveal => reveal.playerOnly === side && this.revealLive(reveal)))
       return true;
     if (this.sightDirty) this.teamSight();
@@ -2628,7 +2634,7 @@ export class LandWorld {
         u.seen = true;
         continue;
       }
-      let seen = all;
+      let seen = all || !hidesInFog(u.type);
       if (!seen && !u.cloaked && u.spotted) {
         const C = this.fowCell,
           cx = Math.floor(u.x / C),
@@ -2658,7 +2664,7 @@ export class LandWorld {
         } else if (e && this.time - e.at < (this.fowRegrow ??= db.constants.num('LandFOWRegrowTime', 6)) && e.cell === cell) seen = true;
       }
       if (seen && u.structure) u.everSeen = true;
-      u.seen = !!((seen && !u.cloaked) || (u.structure && u.everSeen));
+      u.seen = !!((seen && !u.cloaked) || (u.structure && u.everSeen) || knownFromStart(u.type));
     }
     this.viewSide = side;
     this.markViewCells();
@@ -4745,6 +4751,11 @@ export class LandWorld {
     unit.holder.position.set(unit.x, unit.y, unit.z);
   }
 
+  // Whether the soldiers of a side take orders one by one.
+  isSingleSide(side) {
+    return this.singleUnits && !!this.isHumanSide?.(side);
+  }
+
   async spawn(typeName, x, y, heading = 0, side = 0, saved = null, from = null, vehicleMembers = null, unitEra = null) {
     const type = db.type(typeName);
     // Older saves can contain spent projectiles in squad slots. Keep the slot empty without replaying the effect.
@@ -4764,7 +4775,7 @@ export class LandWorld {
     const lone = !saved && kinds.some(k => k !== kinds[0]) ? kinds.map(stand) : kinds.map(() => false);
     const pack = kinds.filter((k, n) => !lone[n]).length,
       alone = kinds.length - pack;
-    const solo = !!this.shooter && !saved && kinds.length > 1;
+    const solo = !saved && kinds.length > 1 && (!!this.shooter || this.isSingleSide(side));
     const max = saved ? 0 : solo ? 1 : type.num('Max_Squad_Size', 0),
       per = max > 0 ? max : Math.max(1, pack),
       sizes = saved || solo ? null : squadSizes(type, pack),
@@ -5034,7 +5045,7 @@ export class LandWorld {
           }
         }
         this.setAnim(u, 'idle');
-        u.mod = { speed: 1, taken: 1, delay: 1, dealt: 1, energy: 1, energyInterval: 1, noDiminish: false };
+        u.mod = { speed: 1, taken: 1, delay: 1, dealt: 1, energy: 1, energyInterval: 1, shieldRegen: 1, shieldInterval: 1, noDiminish: false };
         u.ghost = inst.meshByName.get('STEALTH') || null;
         if (u.ghost) u.ghost.visible = false;
         const walksAsFoot = /infantry/i.test(t.str('MovementClass')) || inCategory(t, 'INFANTRY');
@@ -6304,6 +6315,18 @@ export class LandWorld {
       this.spawn(pick.name, u.x + Math.cos(a) * d, u.y + Math.sin(a) * d, u.heading || 0, side);
     }
   }
+  // An aircraft that went down spinning comes to its end.
+  spinEnds(unit) {
+    const choices = (unit.deathClone || unit.type).list('Death_Explosions');
+    if (choices.length) this.onFx?.(choices[Math.floor(Math.random() * choices.length)], unit.x, unit.y, unit.z);
+  }
+
+  // What was left of a unit is gone.
+  deathEnds(unit, effects) {
+    this.deathExplosion(unit, effects, true);
+    if (unit.endSfx) this.onSound?.(unit.endSfx, unit.x, unit.y);
+  }
+
   deathExplosion(unit, choices, atEnd = false) {
     if (!choices.length || !this.onFx) return;
     const type = unit.deathClone || unit.type;
@@ -6445,7 +6468,7 @@ export class LandWorld {
     )) {
       this.credits[s] = Math.max(0, Math.min(this.creditCap?.[s] ?? Infinity, this.credits[s] + n * this.mods[s].credit));
       this.collected[s] += n;
-      if (s === this.viewer && this.onBounty) this.onBounty(u, n);
+      this.onBounty?.(u, n, s);
     }
   }
 
@@ -6542,9 +6565,8 @@ export class LandWorld {
         (u.shell ? db.constants.num('Base_Shield_Vulnerability_Modifier', 2) : 1);
     }
     if (shot) this.applyProjectileMod(u, shot);
-    const soak = Math.min(u.shield, amount);
+    const soak = absorbWithShield(this, u, amount);
     if (directHit) directHit.shieldAbsorbed = soak > 0 && soak === amount;
-    u.shield -= soak;
     u.health -= amount - soak;
     // Set_Cannot_Be_Killed: the unit still takes damage but keeps a sliver of health, as in space (Bespin's refineries,
     // a gas droid emptying at the shuttle, IG-88 at the server, Tyber at a guard outpost)
@@ -7029,10 +7051,10 @@ export class LandWorld {
       A.vz = rise / dt;
     }
     this.setAnim(u, 'move');
-    if (u.health < u.maxHealth * 0.5 && this.onFx && u.seen !== false && (A.smoke -= dt) <= 0) {
+    if (u.health < u.maxHealth * 0.5 && this.onFx && (A.smoke -= dt) <= 0) {
       A.smoke = 0.35;
       const s = T.str('Damaged_Smoke_Asset_Name');
-      if (s) this.onFx(s, u.x, u.y, u.z);
+      if (s) this.onFx(s, u.x, u.y, u.z, u);
     }
     place();
   }
@@ -10421,10 +10443,7 @@ export class LandWorld {
             continue;
           }
         }
-        if (S && this.onFx) {
-          const ex = (u.deathClone || u.type).list('Death_Explosions');
-          if (ex.length) this.onFx(ex[Math.floor(Math.random() * ex.length)], u.x, u.y, u.z);
-        }
+        if (S) this.spinEnds(u);
         u.gone = true;
         this.scene.remove(u.holder);
         continue;
@@ -10460,8 +10479,7 @@ export class LandWorld {
             u.gone = true;
             this.scene.remove(u.holder);
             if (u.footprint && !u.structure) this.unstamp(u);
-            this.deathExplosion(u, endFx, true);
-            if (u.endSfx && this.onSound) this.onSound(u.endSfx, u.x, u.y);
+            this.deathEnds(u, endFx);
           }
         }
         if (!u.gone) this.units[alive++] = u;
@@ -10473,6 +10491,7 @@ export class LandWorld {
         continue;
       }
       if (u.energy !== null) this.serviceEnergy(u, dt);
+      if (u.maxShield > 0) rechargeShield(this, u, dt);
       if (u.cinematicTransport) continue;
       if (u.structure) {
         if ((u.weapon || u.guns) && u.side >= 0 && !u.unpowered && !(u.stunUntil > this.time)) {

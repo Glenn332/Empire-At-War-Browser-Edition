@@ -19,7 +19,7 @@ export function orbitalSpaceSetup(setup) {
     fog,
     preBuilt,
     spectate,
-    ...(setup.net ? { seed: (setup.seed ^ 0x5bd1e995) >>> 0, cheats: setup.cheats, spectatorNames: setup.spectatorNames } : {})
+    ...(setup.net ? { seed: (setup.seed ^ 0x5bd1e995) >>> 0, cheats: setup.cheats, spectatorNames: setup.spectatorNames, battlefront: setup.battlefront } : {})
   };
   // The transports are part of the live space world, so their orders run on its simulation thread.
   return { ...battle, direct: true, spaceWorker: false, orbitalSpace: true, orbitalRTS: true, spaceShooter: false };

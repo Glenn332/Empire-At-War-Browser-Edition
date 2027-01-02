@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { revealApplies } from './fogreveal.js';
-import { db } from '../gamedata.js';
+import { categoryMask, db } from '../gamedata.js';
 import { loadModel } from '../model.js';
-import { isUpgrade, landUnit, landHealth, landModelName } from './land.js';
+import { companyMembers, isUpgrade, landUnit, landHealth, landModelName, squadSizes } from './land.js';
 import { FORCE, blast } from './landabilities.js';
 import { simRandom } from './simrandom.js';
 import { angleBetween, turnedTowards } from './turning.js';
@@ -214,7 +214,7 @@ function eat(world, u, t, S) {
       v.stunUntil = 1e9;
       v.cast = 0;
       if (!world.cast(v, a.val('Target_Grabbed_Animation').trim().toUpperCase(), 1e6)) world.cast(v, 'IDLE', 1e6, true);
-      if (v.squad.selected && world.onReselect) world.onReselect(v.squad, null);
+      world.onReselect?.(v.squad, null);
       v.squad.selected = false;
       keep = { noAI: v.squad.noAI, selectable: v.squad.selectable };
       v.squad.selectable = false;
@@ -594,7 +594,7 @@ function tickAmbient(world, step) {
     const lo = t.num('SFXEvent_Ambient_Moving_Min_Delay_Seconds', 5),
       hi = Math.max(lo, t.num('SFXEvent_Ambient_Moving_Max_Delay_Seconds', 10));
     u.ambient.left = lo + Math.random() * (hi - lo);
-    if (world.onSound && u.seen !== false) world.onSound(t.str('SFXEvent_Ambient_Moving'), u.x, u.y, u.side, u);
+    if (world.onSound) world.onSound(t.str('SFXEvent_Ambient_Moving'), u.x, u.y, u.side, u, true);
   }
 }
 
@@ -664,7 +664,6 @@ export function equip(u) {
   u.noReinforce = t.num('Reinforcement_Prevention_Radius', 0);
   u.noBomb = t.num('Bombing_Run_Prevention_Radius', 0);
   hostOf(u, t);
-  if (!/CanContainGarrison/i.test(t.str('Property_Flags'))) u.slots = 0;
   u.relevant = t.str('Victory_Relevant') ? t.bool('Victory_Relevant') : true;
 }
 
@@ -762,6 +761,66 @@ export const canBomb = (world, side) =>
   (orbitRunReady(world, side) || !!bombTicket(world, side)) &&
   !world.bombing.some(b => b.side === side && !b.flown);
 
+export function bomberHolder(world, type, heading) {
+  const holder = new THREE.Group();
+  holder.scale.setScalar(type.num('Scale_Factor', 1));
+  holder.rotation.z = heading + Math.PI / 2;
+  world.scene.add(holder);
+  return holder;
+}
+
+// One bomber of a bombing run, flying `height` over the ground.
+export async function bomberUnit(world, type, side, holder, x, y, heading, height) {
+  const inst = await loadModel(landModelName(type, world.map), { teamColor: world.colors[side] || null });
+  holder.add(inst.root);
+  const squad = world.squadOf(type, side, { native: true, bomber: true, busy: true });
+  const unit = landUnit({
+    type,
+    squad,
+    off: { x: 0, y: 0 },
+    holder,
+    inst,
+    x,
+    y,
+    z: world.groundZ(x, y) + height,
+    heading,
+    speed: 0,
+    turn: 0,
+    path: [],
+    anims: {},
+    anim: null,
+    animKind: '',
+    side,
+    dead: false,
+    gone: false,
+    target: null,
+    maxHealth: landHealth(type, 100),
+    health: landHealth(type, 100),
+    maxShield: 0,
+    shield: 0,
+    armor: type.str('Armor_Type'),
+    aimZ: 0,
+    range: 0,
+    weapon: null,
+    turret: null,
+    kind: 'AIR',
+    hitRadius: Math.max(8, type.num('Select_Box_Scale', 40) * 0.3),
+    captures: false,
+    inaccuracy: new Map(),
+    lift: height,
+    hoverZ: 0,
+    flies: true,
+    rooted: true,
+    bomber: true,
+    body: 12,
+    need: 1,
+    mod: { speed: 1, taken: 1, delay: 1, dealt: 1, energy: 1, energyInterval: 1 }
+  });
+  squad.members.push(unit);
+  world.registerUnit(unit);
+  return unit;
+}
+
 export function bombingRun(world, side, x, y) {
   if (world.planetary?.cutOff(side)) return 'Orbit lost. Bombing runs unavailable.';
   const orbit = orbitRunReady(world, side) ? bombRunOf(world, side) : null,
@@ -807,60 +866,11 @@ export function bombingRun(world, side, x, y) {
     bombs: []
   };
   for (const off of [-70, 0, 70]) {
-    const holder = new THREE.Group();
-    holder.scale.setScalar(type.num('Scale_Factor', 1));
-    holder.rotation.z = Math.atan2(uy, ux) + Math.PI / 2;
-    world.scene.add(holder);
-    const craft = { off, holder, unit: null };
+    const holder = bomberHolder(world, type, Math.atan2(uy, ux)),
+      craft = { off, holder, unit: null };
     run.craft.push(craft);
-    loadModel(landModelName(type, world.map), { teamColor: world.colors[side] || null })
-      .then(inst => {
-        holder.add(inst.root);
-        const squad = world.squadOf(type, side, { native: true, bomber: true, busy: true });
-        const u = (craft.unit = landUnit({
-          type,
-          squad,
-          off: { x: 0, y: 0 },
-          holder,
-          inst,
-          x: x - ux * reach,
-          y: y - uy * reach,
-          z: 0,
-          heading: Math.atan2(uy, ux),
-          speed: 0,
-          turn: 0,
-          path: [],
-          anims: {},
-          anim: null,
-          animKind: '',
-          side,
-          dead: false,
-          gone: false,
-          target: null,
-          maxHealth: landHealth(type, 100),
-          health: landHealth(type, 100),
-          maxShield: 0,
-          shield: 0,
-          armor: type.str('Armor_Type'),
-          aimZ: 0,
-          range: 0,
-          weapon: null,
-          turret: null,
-          kind: 'AIR',
-          hitRadius: Math.max(8, type.num('Select_Box_Scale', 40) * 0.3),
-          captures: false,
-          inaccuracy: new Map(),
-          lift: run.height,
-          flies: true,
-          rooted: true,
-          bomber: true,
-          body: 12,
-          need: 1,
-          mod: { speed: 1, taken: 1, delay: 1, dealt: 1, energy: 1, energyInterval: 1 }
-        }));
-        squad.members.push(u);
-        world.registerUnit(u);
-      })
+    bomberUnit(world, type, side, holder, x - ux * reach, y - uy * reach, Math.atan2(uy, ux), run.height)
+      .then(unit => (craft.unit = unit))
       .catch(() => {});
   }
   world.bombing.push(run);
@@ -1233,47 +1243,85 @@ function tickBombard(world) {
       }
     } else if (bombardEnabled(world, side) && !r.told && world.time >= r.readyAt) {
       r.told = true;
-      const v = world.viewer,
-        F = v !== undefined && v >= 0 ? db.faction(world.factions[side]) : null;
-      if (F && world.onSound)
-        world.onSound(
-          F.str(
-            side === v
-              ? 'SFXEvent_Bombard_Available'
-              : world.ally(side, v)
-                ? 'SFXEvent_Bombard_Ally_Available'
-                : 'SFXEvent_Bombard_Enemy_Available'
-          )
-        );
+      world.onBombardReady?.(side);
     }
   }
 }
 
+const hasLandBehavior = (type, pattern) => pattern.test(type.str('LandBehavior') + ' ' + type.str('Behavior'));
+const HOLDS_GARRISON = /\bGARRISON_(STRUCTURE|VEHICLE|HOVER)/i,
+  JOINS_GARRISON = /\bGARRISON_UNIT\b/i,
+  WALKS_IN_TEAM = /\bLAND_TEAM_INFANTRY_LOCOMOTOR\b/i;
+
+// What makes a building or vehicle hold troops is its garrison behavior; the CanContainGarrison property only tells
+// the computer player's scripts where to look.
 export function hostOf(u, t = u.type) {
-  u.slots = t.num('Num_Garrison_Slots', 0);
+  u.slots = hasLandBehavior(t, HOLDS_GARRISON) ? t.num('Num_Garrison_Slots', 0) : 0;
   u.ports = t.num('Num_Garrison_Guns', 0);
   u.holds = [];
-  u.accepts = new Set(t.list('Garrison_Category').map(c => c.toUpperCase()));
 }
-const kindOf = u => u.type.list('Garrison_Category').map(c => c.toUpperCase());
-const sizeOf = u => Math.max(1, u.type.num('Garrison_Value', 1));
-const suits = (host, u) => u !== host && !u.flies && !u.slots && kindOf(u).some(k => host.accepts.has(k));
-const squadSize = (host, q) => Math.max(1, ...q.members.filter(u => suits(host, u)).map(sizeOf));
+
+// Infantry goes in as a team, and the data gives the garrison settings to the team (Rebel_Trooper_Team), often not to
+// the soldiers in it (Rebel_Trooper). A vehicle or a soldier without a team goes by its own type.
+const garrisonTeam = squad => {
+  const team = db.type(squad.type.str('Create_Team_Type'));
+  if (team) return team;
+  return squad.type.has('ContainerArrangement') ? squad.type : null;
+};
+const garrisonMask = type => type.list('Garrison_Category').reduce((mask, name) => mask | categoryMask(name), 0n);
+
+// A side that names no category takes, or goes into, anything.
+function garrisonCategoriesMeet(holderType, boarderType) {
+  const held = garrisonMask(holderType),
+    offered = garrisonMask(boarderType);
+  return held === 0n || offered === 0n || (held & offered) !== 0n;
+}
+
+function suits(host, unit, squad) {
+  if (unit === host) return false;
+  const team = garrisonTeam(squad),
+    boarder = team || unit.type;
+  // A soldier taken out of its team (on foot in Battlefront) has a team walk but no team to carry GARRISON_UNIT.
+  const joins = hasLandBehavior(boarder, JOINS_GARRISON) || (!team && hasLandBehavior(boarder, WALKS_IN_TEAM));
+  return joins && garrisonCategoriesMeet(host.type, boarder);
+}
+
+// How many soldiers the squads of a company usually have.
+function usualSquadSize(type) {
+  const members = companyMembers(type).length,
+    most = type.num('Max_Squad_Size', 0) || members,
+    squads = squadSizes(type, members)?.length || Math.ceil(members / most);
+  return Math.max(1, members / Math.max(1, squads));
+}
+
+// A soldier that takes orders alone (singleunits.js) fills its share of the room its squad would take.
+const shareOfSquad = ({ world, side, type, members }) => (members.length === 1 && world.isSingleSide?.(side) ? 1 / usualSquadSize(type) : 1);
+
+// Room is compared with this much slack, as shares such as a fifth do not add up exactly.
+export const ROUNDING = 1e-6;
+
+const garrisonValue = type => Math.max(1, type.num('Garrison_Value', 1));
+function squadSize(host, squad) {
+  const team = garrisonTeam(squad);
+  if (team) return garrisonValue(team) * shareOfSquad(squad);
+  return Math.max(1, ...squad.members.filter(unit => suits(host, unit, squad)).map(unit => garrisonValue(unit.type)));
+}
 export const usedOf = host => host.holds.reduce((n, q) => n + (q.members.some(u => u.inside === host) ? squadSize(host, q) : 0), 0);
+const hasRoom = (host, squad) => squadSize(host, squad) <= host.slots - usedOf(host) + ROUNDING;
 
 export function canGarrison(world, squad, host) {
   if (!host || host.dead || !host.slots || !world.ally(host.side, squad.side)) return false;
-  const fit = squad.members.filter(u => suits(host, u));
-  return fit.length > 0 && squadSize(host, squad) <= host.slots - usedOf(host);
+  const fit = squad.members.filter(u => suits(host, u, squad));
+  return fit.length > 0 && hasRoom(host, squad);
 }
 
 export function garrison(world, squad, host) {
   if (!host || host.dead || !host.slots) return 'Nothing to go into';
   if (world.noGarrison?.(squad)) return 'Busy';
   if (!world.ally(host.side, squad.side)) return 'Not yours';
-  const fit = squad.members.filter(u => suits(host, u));
+  const fit = squad.members.filter(u => suits(host, u, squad));
   if (!fit.length) return 'They do not fit inside';
-  if (squadSize(host, squad) > host.slots - usedOf(host)) return 'It is full';
+  if (!hasRoom(host, squad)) return 'It is full';
   let first = null;
   for (const u of squad.members) {
     const e = entrySpot(world, host, u);
@@ -1450,11 +1498,11 @@ function tickGarrisons(world) {
 export function putInside(world, q, host) {
   if (!host || host.dead || !host.slots) return false;
   const mult = db.constants.num('Garrisoned_Max_Attack_Distance_Multiplier', 1.5);
-  if (!q.members.some(u => u.inside === host) && squadSize(host, q) > host.slots - usedOf(host)) return false;
+  if (!q.members.some(u => u.inside === host) && !hasRoom(host, q)) return false;
   let any = false;
   let ports = host.ports - host.holds.reduce((a, s) => a + s.members.filter(u => u.gunner && u.inside === host).length, 0);
   for (const u of q.members) {
-    if (u.inside || !suits(host, u)) continue;
+    if (u.inside || !suits(host, u, q)) continue;
     any = true;
     u.inside = host;
     u.path = [];

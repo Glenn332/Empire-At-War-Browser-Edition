@@ -112,10 +112,17 @@ function canSiphon(game, actor, planet) {
   );
 }
 
-function abilitiesOf(record) {
-  const type = record.carries || record.type,
-    members = [type, ...[...type.list('Company_Units'), ...type.list('Squadron_Units')].map(n => db.type(n)).filter(Boolean)];
-  return members.flatMap(t => t.sub('Abilities').flatMap(n => n.children));
+// The galactic abilities of a unit and of the units in its company that are switched on. A story switches an ability
+// on or off by the unit that has it (Count_Dooku), not by the company that unit travels in (Count_Dooku_Team).
+function enabledAbilitiesOf(galaxy, record, owner) {
+  const root = record.carries || record.type,
+    members = [...root.list('Company_Units'), ...root.list('Squadron_Units')].map(name => db.type(name)).filter(Boolean);
+  return [root, ...members].flatMap(type =>
+    type
+      .sub('Abilities')
+      .flatMap(node => node.children)
+      .filter(ability => abilityEnabled(galaxy, owner, type, ability))
+  );
 }
 
 export const isHero = record => {
@@ -133,7 +140,7 @@ export const isHero = record => {
 export function slotFor(game, record, planet, owner = record.owner) {
   if (!record || !planet || planet.abilitiesRestricted) return null;
   const actor = { owner, record, planet };
-  const abilities = abilitiesOf(record).filter(a => abilityEnabled(game.galaxy, owner, record.carries || record.type, a));
+  const abilities = enabledAbilitiesOf(game.galaxy, record, owner);
   for (const slot of SLOTS) {
     if (slot.restrict && planet[slot.restrict]) continue;
     const names = list(slot.names);

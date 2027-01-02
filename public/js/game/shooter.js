@@ -7571,6 +7571,9 @@ export class Shooter {
       T.loose = T.bone ? [...armParts, ...fingers].filter(bone => !chestTree.has(bone) && !armParts.includes(bone.parent) && !fingers.includes(bone.parent)) : [];
       for (const root of [...T.arms, ...armParts, ...fingers, ...(T.gunRoot ? [T.gunRoot] : [])]) root.traverse(o => all.has(o) && keep.add(o));
       T.mask = keep.size ? new Set(bones.filter(x => !keep.has(x))) : null;
+      // (with a VR headset only the weapon and the hand that holds it: the player's own arms are elsewhere)
+      T.handMask = T.mask && new Set([...T.mask, ...bones.filter(bone => /CLAV|BICEP|UPPERARM|FARM|_L$/i.test(bone.name))]);
+      T.hand = bones.find(bone => /HAND_R$/i.test(bone.name));
       T.rigid = [];
       if (T.mask) for (const bn of T.mask) for (const c of bn.children) if (!all.has(c) && c.visible) T.rigid.push(c);
     }
@@ -8858,7 +8861,7 @@ export class Shooter {
   }
 
   lock() {
-    if (this.link?.maps.open) return;
+    if (this.link?.maps.open || this.game.headset?.isOn) return;
     lockMouse(this.canvas());
   }
 
@@ -9066,7 +9069,7 @@ export class Shooter {
   // the game menu opens here, as it would on Escape. Not when we let it go ourselves (settings, death, the end),
   // nor when the Escape reached the page (the game's own handler opens the menu then).
   lostLock() {
-    if (this.link?.maps.open || this.link?.inSpace) return;
+    if (this.link?.maps.open || this.link?.inSpace || this.game.headset?.isOn) return;
     const g = this.game;
     if (this.gone || g.over || g.menus?.open || (this.state !== 'alive' && !this.waves?.inRoom())) return;
     if (this.setEl && this.setEl.style.display !== 'none') return;
@@ -9508,6 +9511,9 @@ export class Shooter {
     this.realDt = real;
     this.groundHud?.makeRoom();
     this.gamepad(real);
+    // (a player who sees the battle in a VR headset looks and aims with head and hand)
+    const headset = g.headset?.isOn ? g.headset : null;
+    headset?.look(this);
     // up in the space battle (see orbitlink.js): the land battle goes on undrawn and its deploy screen waits
     if (this.link?.inSpace) return;
     if (g.over && !this.ended) this.endStats();
@@ -9597,7 +9603,7 @@ export class Shooter {
       sp = Math.sin(this.pitch);
     const d = _v.set(cy * cp, sy * cp, sp);
     if (!this.zoom || seat || this.melee) this.scopeIn = false;
-    const scoped = !seat && this.zoom && (this.role === 'scout' || this.scopeIn),
+    const scoped = !headset && !seat && this.zoom && (this.role === 'scout' || this.scopeIn),
       pk = this.ov ? this.ov.pull * this.ov.pull : 0,
       fp = !seat && (!this.third || scoped) && pk < 0.02 && !this.melee;
     {
@@ -9724,6 +9730,7 @@ export class Shooter {
       if (own && own.fov > 0) this.setFov(cam, Math.round(own.fov * 10) / 10, own.near || 1);
       else this.setFov(cam, Math.round(this.fovNow * 10) / 10, fp || inner ? 0.3 : 1);
     }
+    headset?.takeView(cam, d);
     b.holder.visible = !b.inside;
     this.eyeAt.copy(cam.position);
     this.pose(b, fp && !this.big);
@@ -9742,7 +9749,7 @@ export class Shooter {
     }
     this.lockOn(real, d);
     if (overWant) this.aimHit = null;
-    else this.aimRay(cam.position, d);
+    else this.aimRay(headset?.aimFrom.position ?? cam.position, d);
     this.targetHud();
     P.spot = this.aim;
     P.fire = !seat && this.fire;
@@ -9776,9 +9783,11 @@ export class Shooter {
       if (T.head.scale.x !== s) T.head.scale.setScalar(s);
     }
     const view = fp && !u.inside && T.mask && T.mask.size > 0;
-    if (view !== !!u.inst.skinMask) {
-      u.inst.skinMask = view ? T.mask : null;
-      u.inst.skinPin = view ? T.bone : null;
+    const isInHand = !!this.game.headset?.isOn,
+      mask = view ? (isInHand ? T.handMask : T.mask) : null;
+    if (mask !== u.inst.skinMask) {
+      u.inst.skinMask = mask;
+      u.inst.skinPin = view ? (isInHand && T.hand) || T.bone : null; // (what is hidden is folded away there)
       for (const o of T.rigid) o.visible = !view;
     }
     for (const L of T.live)
@@ -9917,19 +9926,20 @@ export class Shooter {
       g = this.gun,
       w = this.world,
       t = w.time,
-      ready = !!(this.fire || this.zoom || t - g.lastShot < 1.2 || this.nadeHeld);
+      ready = !!(this.fire || this.zoom || t - g.lastShot < 1.2 || this.nadeHeld),
+      headset = this.game.headset?.isOn ? this.game.headset : null;
     R.solve({
       dt: this.realDt || 0,
       yaw: this.yaw,
       pitch: this.pitch,
       heading: u.heading,
       crouch: !!P.crouch,
-      sprint: !!(P.run && P.f > 0 && !this.zoom && !this.fire),
-      ads: !!this.zoom,
+      sprint: !!(P.run && P.f > 0 && !this.zoom && !this.fire && !headset),
+      ads: !!this.zoom && !headset,
       ready,
       air: P.h > 0,
       fp,
-      cam: this.game.camera,
+      cam: headset?.gunFrom(R.reach * (R.sc || 1)) ?? this.game.camera,
       aimPoint: this.aim && !(this.aim.x === 0 && this.aim.y === 0) ? this.aim : null,
       move: this.rigMove(),
       roll: P.dash?.roll ? { k: P.dash.t / P.dash.dur, x: P.dash.x, y: P.dash.y } : null,
@@ -10482,6 +10492,16 @@ export class Shooter {
     this.panel.style.display = 'flex';
     this.link?.maps.resetDeployment();
     this.listKey = '';
+    this.refreshDeploy(true);
+  }
+
+  chooseCard(card) {
+    this.pick = card;
+    this.refreshDeploy(true);
+  }
+
+  chooseSpot(spot) {
+    this.from = spot;
     this.refreshDeploy(true);
   }
 

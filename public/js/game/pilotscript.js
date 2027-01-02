@@ -48,7 +48,7 @@ function sFoilsOf(craft) {
 // What the pilot does now; only Is_Flying and Pauses without a craft.
 export function pilotState(shooter, watch, wrap) {
   const { me, ent, target, wingOrders, alternate, armedLaunchers } = shooter,
-    state = { Is_Flying: shooter.state === 'fly' && !!me && !me.dead, Is_In_Scene: shooter.scenes.isOn, Has_Pad: shooter.pad.active, Pauses: watch.pauses, Shots: shooter.stats.shots, Hits: shooter.stats.hits, On_Target: watch.onTarget };
+    state = { Is_Flying: shooter.state === 'fly' && !!me && !me.dead, Is_In_Scene: shooter.scenes.isOn, Has_Pad: shooter.pad.active, Is_In_Headset: !!shooter.r?.headset, Pauses: watch.pauses, Shots: shooter.stats.shots, Hits: shooter.stats.hits, On_Target: watch.onTarget };
   if (!state.Is_Flying) return state;
   return {
     ...state,

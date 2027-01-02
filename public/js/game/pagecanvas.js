@@ -24,6 +24,7 @@ export class PageCanvas {
     this.areas = [];
     this.pointer = { x: -1, y: -1, area: '' };
     this.drawnAt = -Infinity;
+    this.drawings = 0; // how often it was drawn, for a copy of the picture (headsetscreen.js)
     this.stick = { key: '', next: 0 };
     this.canvas = document.createElement('canvas');
     this.pen = null;
@@ -94,6 +95,7 @@ export class PageCanvas {
     this.surface.Clear();
     this.call(callback, this.surface);
     this.pen.end();
+    this.drawings++;
     this.point();
   }
 
@@ -125,6 +127,14 @@ export class PageCanvas {
       event.preventDefault();
       this.told('On_Wheel', Math.sign(event.deltaY));
     };
+  }
+
+  // The pointer is at this share of the picture, from the left and from the top; below 0 it is not over it.
+  pointAt(across, down) {
+    const isOver = across >= 0 && down >= 0 && this.pen;
+    this.pointer.x = isOver ? across * this.pen.width : -1;
+    this.pointer.y = isOver ? down * this.pen.height : -1;
+    this.point();
   }
 
   // What lies under the pointer.

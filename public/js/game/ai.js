@@ -140,7 +140,7 @@ export class SkirmishAI {
 
   threat(u) {
     return (
-      (buildCost(u.squad ? u.squad.type : u.type) || u.maxHealth * 0.6) * (u.squad ? 1 / Math.max(1, u.squad.size || 1) : 1) * u.healthFrac
+      (buildCost(u.squad ? u.squad.type : u.type) || u.maxHealth * 0.6) * (u.squad ? 1 / Math.max(1, (u.squad.single ? u.squad.members.length : u.squad.size) || 1) : 1) * u.healthFrac
     );
   }
 

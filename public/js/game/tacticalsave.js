@@ -812,4 +812,5 @@ function restoreStory(story, data, restored) {
       else story.timedEvents.delete(e);
     }
   }
+  story.linkStoryGoals();
 }

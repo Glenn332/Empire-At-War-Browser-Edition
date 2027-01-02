@@ -397,6 +397,8 @@ export function nameGalacticUnits(g) {
   for (const p of g.planets) for (const l of [p.garrison, p.groundStructures, p.orbitalStructures]) for (const u of l) name(u);
 }
 
+// `projection` is the map the other players are shown while the game runs. Where a player puts units in the slots of a
+// planet (guiIndex) is that player's own view, so it stays out of it.
 export function snapshotGalaxy(g, { projection = false } = {}) {
   const n = t => (t ? t.name : null),
     list = l =>
@@ -409,7 +411,7 @@ export function snapshotGalaxy(g, { projection = false } = {}) {
           ...(x.nid ? { nid: x.nid } : {}),
           ...(x.unitName ? { unitName: x.unitName } : {}),
           ...(x.detectNext ? { detectNext: { ...x.detectNext } } : {}),
-          ...(Number.isInteger(x.guiIndex) ? { guiIndex: x.guiIndex } : {}),
+          ...(!projection && Number.isInteger(x.guiIndex) ? { guiIndex: x.guiIndex } : {}),
           ...(x.speedScale ? { speedScale: x.speedScale } : {}),
           ...(x.noAI ? { noAI: true } : {}),
           ...(Number.isInteger(x.viewer) ? { viewer: x.viewer } : {})
@@ -584,7 +586,7 @@ export function snapshotGalaxy(g, { projection = false } = {}) {
           ...(u.raiding ? { raiding: true } : {}),
           ...(u.owner ? { owner: u.owner } : {}),
           ...(u.pathfinder ? { pathfinder: true } : {}),
-          ...(Number.isInteger(u.guiIndex) ? { guiIndex: u.guiIndex } : {}),
+          ...(!projection && Number.isInteger(u.guiIndex) ? { guiIndex: u.guiIndex } : {}),
           ...(u.speedScale ? { speedScale: u.speedScale } : {}),
           ...(u.group !== undefined ? { group: u.group } : {}),
           ...(u.pendingAbility !== undefined ? { pendingAbility: u.pendingAbility } : {}),

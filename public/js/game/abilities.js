@@ -538,7 +538,7 @@ function start(world, u, st, target) {
       const obj = db.type(def.node.val('Spawned_Object_Type'));
       const r = obj ? obj.num('Space_FOW_Reveal_Range', 1000) : 1000;
       world.reveals.push({ team: u.player.team, x: target.x, y: target.y, r, until: world.time + 15 });
-      world.fx.flash(target.x, target.y, 0, r * 0.5, 0x66ccff);
+      world.forEveryone().fx.flash(target.x, target.y, 0, r * 0.5, 0x66ccff);
       break;
     }
     case 'WEAKEN_ENEMY': {
@@ -551,7 +551,7 @@ function start(world, u, st, target) {
         if (o.dead || !hostile(u, o) || Math.hypot(o.x - target.x, o.y - target.y) > r + o.hitRadius) continue;
         addStatus(world, o, { kind: 'WEAKEN', source: u.player.team, dur, damageTaken: take, damageDealt: deal });
       }
-      world.fx.flash(target.x, target.y, 0, r, 0xff66cc);
+      world.forEveryone().fx.flash(target.x, target.y, 0, r, 0xff66cc);
       break;
     }
     case 'CONCENTRATE_FIRE':
@@ -602,7 +602,7 @@ function start(world, u, st, target) {
       break;
     }
     case 'SELF_DESTRUCT':
-      world.fx.flash(u.x, u.y, u.z, u.visualRadius, 0xff5533);
+      world.forEveryone().fx.flash(u.x, u.y, u.z, u.visualRadius, 0xff5533);
       break;
     case 'LUCKY_SHOT': {
       if (u.squad && u.squad.fighters[0] !== u) break;
@@ -649,7 +649,7 @@ function start(world, u, st, target) {
       }
       if (secs > 0) world.delayed(secs, x, y, z, go);
       else go();
-      if (bomb) world.fx.flash(x, y, z, 30, 0xffcc66);
+      if (bomb) world.forEveryone().fx.flash(x, y, z, 30, 0xffcc66);
       else if (def.sfxTarget) sound(world, u, def.sfxTarget);
     }
   }
@@ -698,7 +698,7 @@ export function tickAbilities(world, u, dt) {
       if (s.dps) world.damage(u, s.dps * dt, { damageType: s.damageType || 'Damage_Default', attacker: s.owner || null, shields: false, quiet: true });
       if (u.dead) return;
       if (s.sparks && simRandom() < dt * 6)
-        world.fx.hit(u.x + rand(-1, 1) * u.hitRadius * 0.6, u.y + rand(-1, 1) * u.hitRadius * 0.6, u.z + u.height * 0.3, 8);
+        world.forEveryone().fx.hit(u.x + rand(-1, 1) * u.hitRadius * 0.6, u.y + rand(-1, 1) * u.hitRadius * 0.6, u.z + u.height * 0.3, 8);
     }
     if (changed) refreshMods(u);
   }
@@ -751,7 +751,7 @@ export function tickAbilities(world, u, dt) {
         if (!d.fired && d.t >= (def.spec ? def.spec.num('Charge_Up_Seconds', 5) : 5)) {
           d.fired = true;
           refreshMods(u);
-          world.fx.flash(u.x, u.y, u.z, u.visualRadius * 1.5, 0xfff0a0);
+          world.forEveryone().fx.flash(u.x, u.y, u.z, u.visualRadius * 1.5, 0xfff0a0);
           for (const h of u.hardpoints) if (h.isWeapon) h.cooldown = 0;
         }
         break;
@@ -850,7 +850,7 @@ export function tickAbilities(world, u, dt) {
             continue;
           if ((p.flown || 0) <= gone) continue;
           p.dead = true;
-          world.fx.hit(p.x, p.y, p.z, 10);
+          world.forEveryone().fx.hit(p.x, p.y, p.z, 10);
           laserDefenseZap(world, u, def, p);
           break;
         }

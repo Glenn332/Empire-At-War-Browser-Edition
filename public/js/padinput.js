@@ -111,6 +111,9 @@ function physicalPad() {
 
 function activePad() {
   const physical = physicalPad();
+  // the two controllers in the player's hands, until the one on the table is touched
+  const hands = isInHeadset() && window.game.headset.hands.pad;
+  if (hands && !(physical && isPushed(physical))) return hands;
   if (physical && isPushed(physical)) setInputMethod('pad');
   if (inputState.method === 'touch') return inputState.virtual;
   return physical;
@@ -133,8 +136,12 @@ function isFrameShown() {
 
 function isPageInFront() {
   if (document.visibilityState !== 'visible' || !isFrameShown()) return false;
-  return document.elementFromPoint(trap.x, trap.y)?.tagName !== 'IFRAME';
+  // (asking what lies at a point makes the browser lay out the page, so it is only asked when there is a frame)
+  return !document.getElementsByTagName('iframe').length || document.elementFromPoint(trap.x, trap.y)?.tagName !== 'IFRAME';
 }
+
+// The battle is seen in a VR headset (game/headsetbattle.js), which then has the controller read before its frames.
+const isInHeadset = () => !!window.game?.headset?.isOn;
 
 // ---- what the controller does now ----
 
@@ -150,6 +157,7 @@ function dialogOpen(game) {
 // pointer. 'map': the galaxy or a battle from above. 'photo': photo mode. 'screen': a screen that has the controller to
 // itself. 'menu': everything else.
 function modeNow(game) {
+  if (isInHeadset()) return 'own'; // (menus and the pointer are on a screen the player does not see)
   if (padKeyboardOpen()) return 'menu';
   if (photoMode.isOn) return photoMode.isClean ? 'photo-clean' : 'photo';
   if (padScreen.shown?.isInFront) return 'screen';
@@ -513,7 +521,7 @@ function menuButtonStep(game, held, isDown, isUp) {
   if (isDown(BUTTON.MENU)) state.menuAt = performance.now();
   if (held[BUTTON.MENU]) {
     state.taken.add(BUTTON.MENU);
-    if (state.menuAt && performance.now() - state.menuAt > LONG_PRESS_MS) {
+    if (state.menuAt && !isInHeadset() && performance.now() - state.menuAt > LONG_PRESS_MS) {
       state.menuAt = 0;
       game.toggleMenu?.();
     }
@@ -588,7 +596,7 @@ function usePad(pad) {
 function step(now) {
   const real = state.steppedAt < 0 ? 0 : Math.min(0.1, (now - state.steppedAt) / 1000);
   state.steppedAt = now;
-  if (!isPageInFront()) {
+  if (!isInHeadset() && !isPageInFront()) {
     if (state.pad) letGo();
     usePad(null);
     return;
@@ -608,7 +616,7 @@ function step(now) {
     return;
   }
   usePad(pad);
-  changeLayout(layoutNow(game, mode), pad);
+  changeLayout(pad.isInHands ? padLayout(null) : layoutNow(game, mode), pad);
   const axes = readAxes(pad),
     was = state.held.slice(),
     { held } = state;
@@ -629,7 +637,7 @@ function step(now) {
   // both sticks pressed in: into photo mode and out of it
   const leftStick = state.layout.indexOf(BUTTON.L3),
     rightStick = state.layout.indexOf(BUTTON.R3);
-  if (mode !== 'menu' && held[leftStick] && held[rightStick] && (isDown(leftStick) || isDown(rightStick)) && photoMode.toggle()) {
+  if (mode !== 'menu' && !isInHeadset() && held[leftStick] && held[rightStick] && (isDown(leftStick) || isDown(rightStick)) && photoMode.toggle()) {
     state.taken.add(leftStick).add(rightStick);
     return;
   }
@@ -660,16 +668,20 @@ function fillView(pad, axes) {
   }
 }
 
+export function readController(now) {
+  try {
+    step(now);
+  } catch (error) {
+    console.warn('controller:', error);
+  }
+}
+
 export function startPadInput() {
   watchInputMethod();
   startVirtualPad();
   const frame = now => {
     requestAnimationFrame(frame);
-    try {
-      step(now);
-    } catch (error) {
-      console.warn('controller:', error);
-    }
+    if (!isInHeadset()) readController(now);
   };
   requestAnimationFrame(frame);
 }

@@ -74,6 +74,7 @@ import { BenchOverlay } from './benchoverlay.js';
 import { texturesReady, eachTextureReady, loadTexture, textureBytes, dxtSupported, releaseKeptPictures } from './dds.js';
 import { loadParticles } from './particles.js';
 import { Advisor } from './game/advisor.js';
+import { saveAdvisorState } from './game/advisorhints.js';
 import { FrontEnd } from './game/frontend.js';
 import { playStartupMovies } from './game/startupmovies.js';
 import { wreckPieces, wreckScripts } from './game/scriptobjects.js';
@@ -88,6 +89,9 @@ import { nameArrival, noteArrival } from './game/reservechoice.js';
 import { decideGround, layGround } from './game/battlegrounds.js';
 import { startsByOwner } from './game/mapowners.js';
 import { StartAreas } from './game/mapstartareas.js';
+import { headsetReady, headsetSetting, setHeadset, watchHeadset } from './headset.js';
+import { HeadsetBattle } from './game/headsetbattle.js';
+import { SINGLE_UNITS_KEY, chooseSingleUnits } from './game/singleunits.js';
 import { addModScripts, gameModes, modeSetup, modesWith, withChoices, withControlRules } from './game/gamemodes.js';
 import { BattleEditor, editsBattle } from './game/battleeditor.js';
 import { isDynamic, dynamicMaps, warmDynamicMaps, dynamicMapStation } from './game/dynamicmap.js';
@@ -421,6 +425,7 @@ class Game {
     if (spaceShooter) await this.changeSkies(map);
     await this.showLoading(map);
     await addModScripts(this.setup, 'space');
+    chooseSingleUnits(this.setup, !!spaceShooter);
     const forceRules = spaceShooter ? await ForceRules.of(this.setup) : null;
     const networkBattle = !!this.setup.net && !this.setup.orbitalSpace && !spaceShooter;
     const pilotThread = spaceShooter && this.wantsWorker() && (await wantsPilotThread(this.setup));
@@ -518,6 +523,7 @@ class Game {
     await this.loadClips(names);
     await Promise.all([this.loadSuperweaponClips(tacticalWeapons), loadSuperLaserAnimations()]);
 
+    if (headsetReady()) dropSpareRenderer(); // (one for a headset is made for it)
     const previousRenderer = spareRenderer;
     spareRenderer = null;
     this.renderer = globalThis.headlessHost?.spaceRenderer() ?? (await Renderer.create($('view'), previousRenderer, this.setup.attract));
@@ -597,7 +603,8 @@ class Game {
       map,
       battleEra: this.setup.battleEra,
       carrierFighters: this.setup.carrierFighters,
-      battleRules: this.setup.battleRules
+      battleRules: this.setup.battleRules,
+      singleUnits: this.setup.singleUnits
     }));
     world.forceRules = forceRules;
     if (!this.workerMode && !spaceShooter) await addBattlePilots(world);
@@ -968,6 +975,7 @@ class Game {
       } else this.missTicker = keepHosting(this, TICK);
     }
     this.begun = true;
+    this.headset = HeadsetBattle.of(this);
     this.last = performance.now();
     requestAnimationFrame(this.frame);
     window.game = this;
@@ -1024,6 +1032,8 @@ class Game {
     this.modeScreens?.dispose();
     this.modShare?.dispose();
     this.editor?.dispose();
+    this.headset?.dispose();
+    this.headset = null;
     this.spaceShooter?.dispose();
     this.spaceShooter = null;
     this.mapObjects = null;
@@ -1615,6 +1625,7 @@ class Game {
       renderer: this.renderer.renderer,
       parent: $('hud'),
       net: this.lock ? () => this.lock.netStats(TICK) : null,
+      ticks: () => (this.paused || this.over ? null : this.world.time / TICK),
       count: () => ({ units: this.world.units.filter(u => !u.dead && u.player.id >= 0).length, shots: this.world.projectiles.length })
     });
   }
@@ -2131,6 +2142,7 @@ class Game {
       mpBattleParent().mpBattles.returned(result);
       return;
     }
+    saveAdvisorState(cb.galaxy?.players, galaxy?.players, this.human?.factionName);
     stageStart({
       mode: 'galactic',
       players: [],
@@ -2832,8 +2844,9 @@ class Game {
     // a battle draws at most the frame cap (the menu backdrop at most MENU_FPS); the benchmark measures uncapped
     const gate = (this.frameGate ||= new FrameGate(this.setup.benchmark ? 0 : this.setup.attract ? menuFrameCap : frameCap));
     gate.cancel();
-    if (gate.skip(now)) return gate.later(this.frame, now);
-    requestAnimationFrame(this.frame);
+    if (this.headset?.isOn) this.headset.askFrame(this.frame);
+    else if (gate.skip(now)) return gate.later(this.frame, now);
+    else requestAnimationFrame(this.frame);
     diag.begin(now);
     const real = Math.max(0, Math.min(0.1, (now - this.last) / 1000));
     if (this.bench) this.bench.tick(now - this.last, now);
@@ -3700,6 +3713,31 @@ async function boot() {
         localStorage.setItem('swr-clear-shots', box.checked ? '1' : '0');
       } catch {}
     };
+  }
+  {
+    const box = $('optSingleUnits');
+    let on = false;
+    try {
+      on = localStorage.getItem(SINGLE_UNITS_KEY) === '1';
+    } catch {}
+    box.checked = on;
+    window.singleUnits = on;
+    box.parentElement.title =
+      ownText('Each fighter of your squadrons and each soldier of your squads is selected and ordered alone, in space and land battles. Counts for battles that start after the change. In multiplayer the setting of the host counts for everyone. Not in Battlefront.');
+    box.onchange = () => {
+      window.singleUnits = box.checked;
+      try {
+        localStorage.setItem(SINGLE_UNITS_KEY, box.checked ? '1' : '0');
+      } catch {}
+    };
+  }
+  {
+    const box = $('optHeadset');
+    box.checked = headsetSetting();
+    box.parentElement.title =
+      ownText('Test, for space battles and Battlefront land battles on the website with a PC headset in Chrome. With a headset connected, battles that start after the change have a button to enter VR: look at the battle on a table, and with Battlefront on fly, command a ship or fight on foot, with VR controllers or a usual one. Those battles are drawn with WebGL.');
+    box.onchange = () => setHeadset(box.checked);
+    watchHeadset();
   }
   {
     const box = $('optExtraFx');

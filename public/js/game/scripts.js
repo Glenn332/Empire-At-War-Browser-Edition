@@ -1,5 +1,6 @@
 import { applyEraGlobals, unitGlobal } from './battleera.js';
 import { isFighterFlight } from './sim.js';
+import { flightsOf } from './singleunits.js';
 import { hintedObjects, shipPassengers } from './tacticalobjects.js';
 import { loadFengari, LuaVM, LuaRef, Multi, engineLacksMethod } from '../lua.js';
 import { db, typeHasProperty } from '../gamedata.js';
@@ -102,18 +103,20 @@ export class ScriptHost {
     this.vm.traceHost = () => ({ inst: this.current, t: this.world ? this.world.time : NaN, mode: this.land ? 'L' : 'S' });
     this.vm.pairsLua50();
     this.land = !!game.land;
+    // A script that made a squadron commands all its fighters, also where they take orders alone.
+    const whole = us => us.flatMap(e => (e.isSquad && !e.partOf ? flightsOf(e) : [e]));
     this.cmd = game.cmd || {
-      move: (us, x, y, attack, exact, through) => orderMove(us, x, y, !!attack, false, !!exact, through | 0),
+      move: (us, x, y, attack, exact, through) => orderMove(whole(us), x, y, !!attack, false, !!exact, through | 0),
       attack: (us, t, hp, through) => {
         const x = t && t.isPad ? t.padChild : t,
           p = us[0] && us[0].player;
         if (!x || x.dead || !p || x.player.team === p.team) return;
-        orderAttack(us, x, hp || null, through | 0);
+        orderAttack(whole(us), x, hp || null, through | 0);
       },
       // a guarded object is followed; without one the units hold the given spot
       guard: (us, t, through, spot) =>
-        t ? orderGuard(us, t, undefined, undefined, through | 0) : spot ? orderGuard(us, null, spot.x, spot.y, through | 0) : 0,
-      stop: us => orderStop(us),
+        t ? orderGuard(whole(us), t, undefined, undefined, through | 0) : spot ? orderGuard(whole(us), null, spot.x, spot.y, through | 0) : 0,
+      stop: us => orderStop(whole(us)),
       ability: (e, kind, on, target) => useAbility(this.world, e, kind, on, target),
       build: (e, type, check) => !!(this.world.scriptBuild && this.world.scriptBuild(e, type, check)),
       joinTeam: (q, p) => {
@@ -1266,6 +1269,7 @@ export class ScriptHost {
       },
       Play_SFX_Event: name => {
         const owner = lead(e) ? lead(e).player : null;
+        w.forEveryone?.();
         if (w.audio.playAt && owner && !self.localizedSFX) w.audio.playAt(owner, String(name || ''), e.x, e.y, lead(e) || e);
         else w.audio.play(String(name || ''), e.x, e.y);
       },
@@ -1383,6 +1387,7 @@ export class ScriptHost {
       Play_Cinematic_Engine_Flyby: () => {
         const t = lead(e)?.type || e.type,
           sfx = t?.str('SFXEvent_Engine_Cinematic_Focus_Loop') || t?.str('SFXEvent_Fire_Cinematic') || '';
+        w.forEveryone?.();
         if (sfx.trim()) w.audio.play(sfx.trim(), e.x, e.y);
       },
       Enable_Dynamic_LOD: on => {

@@ -2908,3 +2908,60 @@ body.attract #buildTag {
   background-color: #ffda66;
   transform-origin: left;
 }
+
+/* a space battle in a VR headset (js/game/headsetpage.js) */
+.headset-entry {
+  position: fixed;
+  left: 50%;
+  top: 10px;
+  transform: translateX(-50%);
+  z-index: 64;
+}
+.headset-entry button,
+.headset-panel button {
+  padding: 8px 18px;
+  font: 600 13px 'Segoe UI', Tahoma, sans-serif;
+  color: var(--ink);
+  background: var(--glass);
+  border: 1px solid var(--line);
+  cursor: pointer;
+}
+.headset-entry button:hover,
+.headset-panel button:hover {
+  border-color: var(--accent);
+}
+.headset-panel {
+  position: fixed;
+  inset: 0;
+  z-index: 290;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px;
+  font-size: 15px;
+  background: #050b14;
+}
+.headset-panel.hidden {
+  display: none;
+}
+.headset-panel h2,
+.headset-panel p {
+  margin: 0;
+}
+.headset-panel ul {
+  max-width: 640px;
+  margin: 0;
+  padding-left: 20px;
+}
+.headset-numbers {
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+.headset-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}

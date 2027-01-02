@@ -2,6 +2,7 @@ import { db } from '../gamedata.js';
 import { ShooterNet } from './shooternet.js';
 import { TacticalStream } from './tacticalstream.js';
 import { cancelSetupDrag } from './landsetup.js';
+import { bomberHolder, bomberUnit } from './landbase.js';
 
 function production(item) {
   return item && [item.type.name, item.left, item.total, item.side, item.from?.squad?.id];
@@ -14,6 +15,70 @@ function deployment(game) {
 
 function abilityState(ability) {
   return [!!ability.active, !!ability.auto, ability.timer, ability.cooldown];
+}
+
+// What the host's battle plays and shows as it goes on. It is sent as it happens, and every player's own machine
+// decides, as the host's does, whether its player hears or sees it. What a player's machine plays by itself when it
+// is told of a death is left out.
+class LandEffects {
+  constructor(world, poses) {
+    this.world = world;
+    this.poses = poses;
+    this.playedByAll = 0;
+    this.flames = new Map();
+    this.nextFlame = 0;
+    for (const name of ['die', 'spinEnds', 'deathEnds']) this.leaveOut(name);
+    const id = unit => poses.ids.get(unit) || 0,
+      place = value => (value === undefined ? null : Math.round(value * 10) / 10);
+    this.send('onSound', (name, x, y, side, from, whileSeen) =>
+      name && ['sound', name, place(x), place(y), side ?? null, id(from), whileSeen ? 1 : 0]);
+    this.send('onFx', (name, x, y, z, shownWith) => name && ['effect', name, place(x), place(y), place(z || 0), id(shownWith)]);
+    this.send('onAttachFx', (unit, file, seconds) => file && ['attached', id(unit), file, seconds]);
+    this.send('onProxyFx', (unit, name, running) => {
+      if (!name) return null;
+      this.flames.set(++this.nextFlame, running);
+      return ['flame', this.nextFlame, id(unit), name];
+    });
+    this.send('onReady', (side, type) => ['ready', side, type.name]);
+    this.send('onBounty', (unit, credits, side) =>
+      ['bounty', place(unit.x), place(unit.y), place(unit.z), place(unit.aimZ || 0), credits, side]);
+    this.send('onOverrun', side => ['overrun', side]);
+    this.send('onBombardReady', side => ['bombardReady', side]);
+    this.send('onCaptureStart', (point, side) => ['captureStart', world.points.indexOf(point), side]);
+    this.send('onReselect', (from, to) => ['reselect', from.id, to?.id ?? null]);
+  }
+
+  send(hook, describe) {
+    const { world, poses } = this,
+      own = world[hook];
+    world[hook] = (...args) => {
+      const event = !this.playedByAll && describe(...args);
+      if (event) poses.events.push(event);
+      return own?.(...args);
+    };
+  }
+
+  leaveOut(method) {
+    const { world } = this,
+      run = world[method];
+    world[method] = (...args) => {
+      this.playedByAll++;
+      try {
+        return run.apply(world, args);
+      } finally {
+        this.playedByAll--;
+      }
+    };
+  }
+
+  // Flames that went out since the last update.
+  step() {
+    for (const [flame, running] of this.flames) {
+      if (running()) continue;
+      this.flames.delete(flame);
+      this.poses.events.push(['flameOut', flame]);
+    }
+  }
 }
 
 class LandAuthority {
@@ -36,8 +101,10 @@ class LandAuthority {
     world.onDeath = unit => {
       onDeath?.(unit);
       if (poses.ids.has(unit)) poses.events.push(['die', poses.ids.get(unit), unit.lastDamage || '',
-        Math.round(unit.x * 4), Math.round(unit.y * 4), Math.round(unit.heading * 100), unit.hitBy ?? -1]);
+        Math.round(unit.x * 4), Math.round(unit.y * 4), Math.round(unit.heading * 100), unit.hitBy ?? -1,
+        unit.spin ? [unit.air?.vx || 0, unit.air?.vy || 0, unit.air?.vz || 0] : null]);
     };
+    this.effects = new LandEffects(world, poses);
   }
 
   shot(shot) {
@@ -84,12 +151,14 @@ class LandAuthority {
       fronts: game.fronts?.state() ?? null,
       motion: { t: world.time, u: units, p: poses.pointsRec(), o: orientation, h: hidden },
       shots: world.shots.filter(shot => shot.w?.proj).map(shot => this.shot(shot)),
+      bombers: world.units.filter(unit => unit.bomber && live.has(poses.ids.get(unit))).map(unit => [poses.ids.get(unit), unit.lift]),
       squads, members, sites, queues, credits: world.credits.slice(),
       earned: world.earned.slice(), collected: world.collected.slice(), owned: world.owned.map(set => [...set]),
       ready: world.ready.map(types => types.map(type => type.name)), setup: deployment(game),
       beaten: [...world.beaten], winner: game.tacticalWinner ?? null, finished: !!game.over,
       retreat: game.landRetreat?.active ? { ...game.landRetreat.active } : null
     };
+    this.effects.step();
     game.lock.tacticalStream.record(poses.events.splice(0));
     return snapshot;
   }
@@ -116,12 +185,21 @@ export function fillHolders(units) {
   }
 }
 
+// How long shots fly on when the next update is late, in seconds of the battle, and how many updates may wait to be played.
+const FLY_ON = 0.25,
+  MOST_WAITING = 30;
+
+// The units are drawn a moment behind the host, so an uneven connection does not show (see ShooterNet.clientStep). All
+// else an update brings waits until the drawn battle has come to its time: a shot leaves the gun where the gun is seen.
 class LandReplica {
   constructor(game, poses) {
     this.game = game;
     this.poses = poses;
     poses.hookClient();
     this.shots = new Map();
+    this.waiting = [];
+    this.shotsAt = this.playedTo = 0;
+    this.flames = new Set();
     for (const unit of game.world.units) poses.idOf(unit);
     this.squads = new Map(game.world.squads.map(squad => [squad.id, squad]));
   }
@@ -162,14 +240,80 @@ class LandReplica {
     });
   }
 
+  // What the host's battle played or showed (see LandEffects).
+  effect([kind, ...args]) {
+    const { world } = this.game,
+      units = this.poses.byId;
+    if (kind === 'sound') {
+      const [name, x, y, side, from, whileSeen] = args;
+      world.onSound?.(name, x ?? undefined, y ?? undefined, side ?? undefined, units.get(from), !!whileSeen);
+    } else if (kind === 'effect') {
+      const [name, x, y, z, shownWith] = args;
+      world.onFx?.(name, x, y, z, units.get(shownWith));
+    } else if (kind === 'attached') {
+      const unit = units.get(args[0]);
+      if (unit) world.onAttachFx?.(unit, args[1], args[2]);
+    } else if (kind === 'flame') {
+      const [flame, id, name] = args,
+        unit = units.get(id);
+      if (!unit) return;
+      this.flames.add(flame);
+      world.onProxyFx?.(unit, name, () => this.flames.has(flame) && !unit.dead);
+    } else if (kind === 'flameOut') this.flames.delete(args[0]);
+    else if (kind === 'ready') {
+      const type = db.type(args[1]);
+      if (type) world.onReady?.(args[0], type);
+    } else if (kind === 'bounty') {
+      const [x, y, z, aimZ, credits, side] = args;
+      world.onBounty?.({ x, y, z, aimZ }, credits, side);
+    } else if (kind === 'overrun') world.onOverrun?.(args[0]);
+    else if (kind === 'bombardReady') world.onBombardReady?.(args[0]);
+    else if (kind === 'captureStart') {
+      const point = world.points[args[0]];
+      if (point) world.onCaptureStart?.(point, args[1]);
+    } else if (kind === 'reselect') {
+      const from = this.squads.get(args[0]);
+      if (from) world.onReselect?.(from, this.squads.get(args[1]) || null);
+    }
+  }
+
   async apply(state, events) {
-    const { game, poses, squads } = this;
-    const world = game.world;
+    const { game, poses } = this;
     if (state.orbit && this.orbit) {
       this.orbit.apply(state.orbit, events.filter(event => event[0] === 'orbit').map(event => event[1]));
       game.fronts.apply(state.fronts);
       if (state.winner !== null && game.orbitalRTS.inSpace) game.orbitalRTS.goSurface();
     }
+    const { h: hidden, ...motion } = state.motion;
+    poses.snapshot(motion);
+    this.waiting.push({ state, events, hidden });
+    if (!this.isRunning() || state.winner !== null || state.finished || this.waiting.length > MOST_WAITING) await this.playUpTo(Infinity);
+  }
+
+  isRunning() {
+    const { game } = this;
+    return !game.paused && !game.over && !game.setupPhase;
+  }
+
+  // Plays the updates up to this time of the battle: the newest of them whole, and what happened in the others.
+  async playUpTo(time) {
+    if (this.isPlaying) return;
+    const due = this.waiting.filter(update => update.state.motion.t <= time);
+    if (!due.length) return;
+    this.waiting.splice(0, due.length);
+    this.isPlaying = true;
+    try {
+      const { state, hidden } = due.at(-1);
+      await this.play(state, due.flatMap(update => update.events));
+      if (!this.game.lock.closed) this.poses.hidden(hidden);
+    } finally {
+      this.isPlaying = false;
+    }
+  }
+
+  async play(state, events) {
+    const { game, poses, squads } = this;
+    const world = game.world;
     const members = new Map(state.members.map(row => [row[0], row]));
     const motion = new Map(state.motion.u.map(row => [row[0], row]));
     for (const [index, [, structure, , builtFrom]] of state.sites.entries()) {
@@ -184,6 +328,16 @@ class LandReplica {
       unit.squad.id = member[2];
       squads.set(member[2], unit.squad);
       poses.bind(structure, unit);
+    }
+    for (const [id, height] of state.bombers) {
+      if (poses.byId.has(id)) continue;
+      const [, x, y, , heading] = motion.get(id),
+        [, name, , side] = members.get(id),
+        type = db.type(name);
+      if (!type) continue;
+      const unit = await bomberUnit(world, type, side, bomberHolder(world, type, heading / 100), x / 4, y / 4, heading / 100, height);
+      if (game.lock.closed) return;
+      poses.bind(id, unit);
     }
     const active = new Set();
     for (const row of state.squads) {
@@ -217,7 +371,14 @@ class LandReplica {
         const unit = poses.byId.get(event[1]);
         if (unit && !unit.dead) {
           unit.hitBy = event[6];
+          if (event[7]) {
+            const [vx, vy, vz] = event[7];
+            unit.air = Object.assign(unit.air || { roll: 0, pitch: 0 }, { vx, vy, vz });
+            unit.spin = world.spinAway(unit);
+            unit.wreck = unit;
+          }
           game.countDeath(unit);
+          game.reportDeath(unit);
         }
         poses.event(event, state.motion.t);
       }
@@ -233,12 +394,11 @@ class LandReplica {
       } else if (event[0] === 'impact') {
         const shot = this.shot(event[1]);
         if (shot) world.onImpact?.(shot);
-      }
+      } else this.effect(event);
     }
     world.shots = state.shots.map(row => this.shot(row)).filter(Boolean);
     this.shots = new Map(world.shots.map(shot => [shot.id, shot]));
-    this.arrived = performance.now();
-    this.elapsed = 0;
+    this.shotsAt = this.playedTo = state.motion.t;
     for (const [id, unit] of poses.byId) {
       const member = members.get(id);
       if (!member) {
@@ -296,9 +456,7 @@ class LandReplica {
       game.landRetreat.active = state.retreat;
       game.landRetreat.a.show(game.landRetreat.line());
     }
-    // Interpolate on the presentation clock, leaving time and health owned by the host.
-    poses.snapshot(state.motion);
-    world.time = state.motion.t;
+    world.time = Math.max(world.time, state.motion.t);
     world.beaten = new Set(state.beaten);
     if (!game.invasionBook && state.winner === null && world.beaten.has(game.myTeam)) game.knockedOut();
     if (state.winner !== null && game.tacticalWinner === undefined) {
@@ -314,23 +472,36 @@ class LandReplica {
   }
 
   frame(seconds) {
-    if (this.game.paused || this.game.over || this.game.setupPhase) return;
-    const world = this.game.world;
-    const shots = world.shots;
+    const { game, poses } = this,
+      world = game.world,
+      pace = this.isRunning() ? game.speed || 1 : 0;
+    if (pace !== this.pace) poses.paceChanged();
+    this.pace = pace;
+    if (!pace) {
+      this.playUpTo(Infinity).catch(console.error);
+      return;
+    }
+    const { shots, time } = world;
     world.shots = [];
     try {
-      this.poses.clientStep(seconds);
+      poses.clientStep(seconds * pace);
     } finally {
-      world.time = this.poses.hostT;
+      world.time = Math.max(time, poses.clock ?? 0);
       world.shots = shots;
     }
-    const elapsed = Math.min(1 / 15, (performance.now() - this.arrived) / 1000);
-    const previous = this.elapsed || 0;
-    this.elapsed = elapsed;
-    for (const shot of shots) {
-      shot.x += shot.vx * (elapsed - previous);
-      shot.y += shot.vy * (elapsed - previous);
-      shot.z += shot.vz * (elapsed - previous);
+    this.playUpTo(poses.clock ?? -Infinity).catch(console.error);
+    this.flyShots();
+  }
+
+  flyShots() {
+    const until = Math.min(this.poses.clock ?? 0, this.playedTo + FLY_ON),
+      elapsed = until - this.shotsAt;
+    if (elapsed <= 0) return;
+    this.shotsAt = until;
+    for (const shot of this.game.world.shots) {
+      shot.x += shot.vx * elapsed;
+      shot.y += shot.vy * elapsed;
+      shot.z += shot.vz * elapsed;
     }
   }
 }

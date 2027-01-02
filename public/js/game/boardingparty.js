@@ -222,7 +222,7 @@ export class BoardingParty {
 
   throwCharge(foot, pilot) {
     if (!this.inside || !this.ammunition || this.throwCooldown > 0) return;
-    const aim = this.aim(foot, pilot.r.camera);
+    const aim = this.aim(foot, pilot);
     this.throwCooldown = 0.75;
     this.ammunition--;
     if (this.network) this.network.send('throw', { aim: aim.toArray() });
@@ -231,7 +231,7 @@ export class BoardingParty {
 
   preview(foot, pilot, visible) {
     if (visible && this.ammunition) {
-      const charge = launchDetonator(foot, this.aim(foot, pilot.r.camera));
+      const charge = launchDetonator(foot, this.aim(foot, pilot));
       for (let i = 0; i < 16; i++) {
         advanceDetonator(this.plan, charge, 0.084);
         const dot = (this.arc[i] ||= new THREE.Mesh(
@@ -304,20 +304,22 @@ export class BoardingParty {
     this.showCharges(this.charges.map(charge => [charge.x, charge.y, charge.z]));
   }
 
-  aim(foot, camera) {
+  aim(foot, { r: { camera, headset } }) {
     this.camera(foot, camera);
-    return camera.getWorldDirection(this.direction).applyQuaternion(this.deck.inverse);
+    const { quaternion } = headset?.aimFrom ?? camera;
+    return this.direction.set(0, 0, -1).applyQuaternion(quaternion).applyQuaternion(this.deck.inverse);
   }
 
   fire(foot, pilot) {
-    const camera = pilot.r.camera;
+    const { headset } = pilot.r;
     pilot.sound(crewSound(crewOf(pilot.game.human.factionName)));
-    const aim = this.aim(foot, camera);
+    const aim = this.aim(foot, pilot);
     if (foot.spread) scatterShot(aim, aim, foot.spread).normalize();
-    const origin = this.room.worldToLocal(this.position.copy(camera.position));
+    const { position } = headset?.aimFrom ?? pilot.r.camera;
+    const origin = this.room.worldToLocal(this.position.copy(position));
     const { range, victim, terminalIndex } = shotContact(this.plan, foot, origin, aim, this.guards);
     if (this.network) this.network.send('fire', { origin: origin.toArray(), aim: aim.toArray() });
-    const muzzle = this.room.worldToLocal(foot.walker.muzzleWorld(new THREE.Vector3()));
+    const muzzle = this.room.worldToLocal(headset ? position.clone() : foot.walker.muzzleWorld(new THREE.Vector3()));
     this.flash(muzzle, origin.addScaledVector(aim, range), 0x6adfff);
     if (this.network) return false;
     if (!victim) return this.damage(pilot, terminalIndex, 1);

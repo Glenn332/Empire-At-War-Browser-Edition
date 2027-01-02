@@ -568,6 +568,7 @@ export async function restoreStory(host, data) {
       else host.timedEvents.delete(e);
     }
   }
+  host.linkStoryGoals();
   host.objectCache = null;
   host.reasonCache.clear();
   if (restored.dropped.length) {

@@ -33,7 +33,7 @@ import { ChaseView } from './chaseview.js';
 import { TrackCam, TRACK_LOOK } from './trackcam.js';
 import { playerSpecial, specialTargets } from './superweapon.js';
 import { showsHealthBar } from './healthbars.js';
-import { grabBarArt, grabIconSize, grabHealthWidth, drawSquadronHealth, GrabIconStamps } from './grabicon.js';
+import { grabBarArt, grabIconSize, grabHealthWidth, drawSquadronHealth, drawPieceAt, GrabIconStamps } from './grabicon.js';
 import { escapeStoryCutscene } from './cutsceneskip.js';
 import { pilotSquadron } from './squadronpiloting.js';
 import { ownLine, ownText } from '../ownlabels.js';
@@ -180,7 +180,7 @@ function describe(type) {
     .replace(/\\n/g, ' ');
 }
 
-function typeName(type) {
+export function typeName(type) {
   let id = type.str('Text_ID');
   if (!id || !db.text.has(id.toUpperCase()))
     for (const k of ['Squadron_Units', 'Company_Units']) {
@@ -565,7 +565,7 @@ export class UI {
           const p = this.screenOf(s);
           if (!p.behind && p.x >= 0 && p.x <= this.r.width && p.y >= 0 && p.y <= this.r.height) same.push(s);
         }
-        this.select(same, false);
+        this.select(same, d.shift);
       } else if (!hit) this.select([], d.shift);
       else if (this.canSelect(hit)) this.select([hit], d.shift);
       this.lastClick = { t: now, type: hit ? hit.type : null };
@@ -693,7 +693,7 @@ export class UI {
     }
     if (pressed(e, 'SELECT_ALL')) {
       e.preventDefault();
-      this.select(this.world.selectables().filter(s => s.player === this.player && (s.isSquad || s.isMobile) && this.canSelect(s)));
+      this.selectAll();
       return;
     }
     if (pressed(e, 'SELECT_LIKE')) {
@@ -1087,7 +1087,8 @@ export class UI {
 
   updatePlacing() {
     const pl = this.placing;
-    const g = this.r.pickGround(this.mouse.x, this.mouse.y);
+    const hands = this.r.headset?.hands, // (in a VR headset a hand points at the place)
+      g = hands ? hands.ground : this.r.pickGround(this.mouse.x, this.mouse.y);
     if (!g) {
       pl.ok = false;
       showHand(pl.dragging ? null : pl.list, this.mouse.x, this.mouse.y);
@@ -1111,12 +1112,13 @@ export class UI {
     const pr = pl.press,
       radii = pl.ghosts.map(gh => Math.max(40, gh.radius || 0));
     let L;
-    if (pr && pl.list.length === 1 && Math.hypot(this.mouse.x - pr.sx, this.mouse.y - pr.sy) > 8) {
+    const isDrawn = pr && (hands ? hands.isDrawn(pr, g) : Math.hypot(this.mouse.x - pr.sx, this.mouse.y - pr.sy) > 8);
+    if (isDrawn && pl.list.length === 1) {
       L = { pts: [{ x: pr.x, y: pr.y }], seq: [0] };
       at = L.pts;
       heading = pl.heading = Math.atan2(g.y - pr.y, g.x - pr.x);
       pl.turned = true;
-    } else if (pr && Math.hypot(this.mouse.x - pr.sx, this.mouse.y - pr.sy) > 8) {
+    } else if (isDrawn) {
       L = laidOut(pl.list, radii, pl.perm || 0, r => stretched(r, 30, pr, g));
       at = L.pts;
       if (globalThis.reinforceTurn !== false) heading = L.facing;
@@ -1588,19 +1590,23 @@ export class UI {
   }
 
   runAbility(kind, x, y) {
+    return this.abilityOn(kind, this.pick(x, y), () => this.r.pickGround(x, y));
+  }
+
+  // hit: what is pointed at, groundAt(): the place on the ground there.
+  abilityOn(kind, hit, groundAt) {
     const users = this.abilityUsers().filter(s => s.abilityState(kind));
     if (!users.length) return true;
     const def = users[0].abilityState(kind).def;
     let target;
     if (def.target === 'unit') {
-      target = this.pick(x, y);
+      target = hit;
       if (!target || target.player.id < 0 || target.player.team === this.player.team || target.isPad) {
         this.game.message(ownText('Select an enemy target'), 'bad');
         return false;
       }
     } else {
-      const hit = this.pick(x, y);
-      target = hit && !hit.isPad ? { x: hit.x, y: hit.y, z: hit.z } : this.r.pickGround(x, y);
+      target = hit && !hit.isPad ? { x: hit.x, y: hit.y, z: hit.z } : groundAt();
       if (!target) return false;
     }
     const r = this.game.command(
@@ -1625,6 +1631,7 @@ export class UI {
   // enemy they attack) no longer takes the hover for a frame and hands it back, which flipped the pointer between
   // the attack and the select or move pointer many times a second.
   updateHover(m) {
+    if (this.r?.headset) return (this.hover = this.r.headset.hands.pointed); // (pointed at with a hand, not the mouse)
     if (this.waitForPointerMove) return (this.hover = null);
     const prev = this.hover,
       can = m.inside && !this.drag?.box && !this.placing,
@@ -1727,6 +1734,10 @@ export class UI {
     return s.player === me || (s.player.id >= 0 && s.player.team === me.team && s.type.bool('Is_Community_Property'));
   }
 
+  selectAll() {
+    this.select([...this.world.selectables()].filter(s => s.player === this.player && (s.isSquad || s.isMobile) && this.canSelect(s)));
+  }
+
   select(list, add) {
     if (!add) for (const s of this.selection) s.selected = false;
     const next = add ? this.selection.slice() : [];
@@ -1743,18 +1754,24 @@ export class UI {
   }
 
   commandAt(x, y, attackMove, waypoint = false, fast = false) {
+    const hit = this.systemUnder(this.hover, x, y) || this.pick(x, y) || (this.hover && !this.hover.dead ? this.hover : null);
+    const isTarget = this.canAttack(hit);
+    this.orderAt(
+      { hit, hardpoint: isTarget ? this.hardpointAt(hit, x, y) : null, ground: isTarget ? null : this.r.pickGround(x, y) },
+      { attackMove, waypoint, fast }
+    );
+  }
+
+  // Sends the selected units against what is pointed at, or to the place on the ground.
+  orderAt({ hit, hardpoint: hp, ground: g }, { attackMove = false, waypoint = false, fast = false } = {}) {
     const mine = this.mine().filter(s => s.isSquad || s.isMobile || s.hasWeapons);
     if (!mine.length) return;
-    const hit = this.systemUnder(this.hover, x, y) || this.pick(x, y) || (this.hover && !this.hover.dead ? this.hover : null);
-    const voice = this.voiceOf(mine);
     if (this.canAttack(hit)) {
-      const hp = this.hardpointAt(hit, x, y);
       this.game.command({ c: 'attack', u: ids(mine), t: hit.id, hp: hp && hit.hardpoints ? hit.hardpoints.indexOf(hp) : -1 });
       this.pingTarget(hit, hp, '#ff5a4d');
       this.sayAttack(mine, hp);
       return;
     }
-    const g = this.r.pickGround(x, y);
     if (!g) return;
     const w = this.world;
     g.x = Math.max(w.min.x, Math.min(w.max.x, g.x));
@@ -2079,7 +2096,7 @@ export class UI {
         if (showHealth) {
           const fraction = s.healthFrac;
           if (squadronBar) {
-            drawSquadronHealth(g, iconAtlas(), squadronBar, centerX, y, unit, fraction);
+            drawSquadronHealth(g, iconAtlas(), squadronBar, centerX, y, unit, fraction, this.r.overlayRatio);
           } else {
             g.fillStyle = 'rgba(0,0,0,0.6)';
             g.fillRect(x - 1, y - 1, w + 2, 5);
@@ -2106,7 +2123,7 @@ export class UI {
               fw = Math.round(rect.w * k),
               fh = Math.round(rect.h * k);
             const fx = Math.round(p.x + Math.max(size, w) / 2 + 1);
-            g.drawImage(iconAtlas(), rect.x, rect.y, rect.w, rect.h, fx, Math.round(y + 3 - fh), fw, fh);
+            drawPieceAt(g, iconAtlas(), rect, fx, Math.round(y + 3 - fh), fw, fh, this.r.overlayRatio, (this.garrisonFlags ||= {}));
           }
         }
         if (showHealth && !s.isSquad && s.maxShield > 0 && (s.selected || !s.type.bool('GUI_Hide_Health_Bar'))) {

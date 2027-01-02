@@ -107,7 +107,7 @@ export function galacticBenchmark(game, { seconds = 120, credits = 500000, ships
   let changes = 0;
   onControllerChange((planet, old, now, bonus) => {
     changes++;
-    if (!game.over) game.planetChangedHands?.(planet, old, now, bonus);
+    if (!game.over) game.planetChangedHands?.(planet.index, old, now, bonus);
   });
   const since = aiActivity(game),
     commands = commandCount;

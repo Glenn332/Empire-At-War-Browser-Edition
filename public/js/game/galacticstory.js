@@ -1,4 +1,4 @@
-import { scriptControls } from './campaignview.js';
+import { scriptControls, presentCampaignEvent, showPlayers } from './campaignview.js';
 import { GalacticRandom } from './galacticrandom.js';
 import { simRandom } from './simrandom.js';
 import { pool as slicePool } from './galacticslicer.js';
@@ -42,11 +42,9 @@ import { galacticBounty, ownerCorruption } from './galacticbounty.js';
 import { blackMarketItems } from './blackmarket.js';
 import { startRemoval, clearSiphon } from './galacticcorruption.js';
 import { installPersistence, saveStory, restoreStory } from './galacticstorysave.js';
-import { playScriptMusic, startStrategicMusic } from './galacticmusic.js';
 import { galacticStoryReward } from './storyrewards.js';
 import { playForPlayers, stopForPlayers } from './storynetmovies.js';
 import { aidebug as D, who, group, nameOf } from '../aidebug.js';
-import { flashSpawned, tutorialFx } from './tutorialrewards.js';
 import { planetCreditValue, planetMaxStarbase, planetMaxGroundSlots, planetRevealed } from './planetstats.js';
 import { generatedPlotSave, restoreGeneratedPlot } from './randomstory.js';
 import { changeGalacticOwner, shipOwner } from './galacticowner.js';
@@ -311,6 +309,15 @@ export class GalacticStoryHost extends StoryPlots {
     const host = await GalacticStoryHost.createStory(game, options);
     if (host) await GalaxyScripts.create(host, game.galaxy.storyLuaSaved?.mods, options?.modScripts);
     return host;
+  }
+
+  // A conquest made for one player lets that player's story pace every other side. When several people play it, each
+  // brings such a story, and one person's would set another back to a level they have already researched past.
+  holdsBackOtherPlayer(event, player, level) {
+    const { game } = this,
+      owner = event.plot?.owner;
+    if (!game.setup?.net || !game.setup.singlePlayerCampaign || !owner || key(owner) === key(player.faction)) return false;
+    return level < player.tech && game.isHuman(owner) && game.isHuman(player.faction);
   }
 
   static async createStory(game, { warm = true } = {}) {
@@ -811,6 +818,10 @@ export class GalacticStoryHost extends StoryPlots {
     }
   }
 
+  show(kind, ...args) {
+    this.present(() => presentCampaignEvent(this.game, kind, args), kind, args);
+  }
+
   present(show, kind, args) {
     const game = this.game;
     const owner = this.sideContext || this.current?.side || this.firingPlot?.owner || this.current?.plot?.owner;
@@ -1150,10 +1161,10 @@ export class GalacticStoryHost extends StoryPlots {
     });
     vm.global('Create_Position', (x, y, z = 0) => this.position(x, y, z));
     vm.global('Add_Radar_Blip', planet => {
-      if (planet?.__planet) game.radar?.flash(planet.__planet.index, true, -1);
+      if (planet?.__planet) this.show('radar', planet.__planet.index, true, -1);
     });
     vm.global('Remove_Radar_Blip', planet => {
-      if (planet?.__planet) game.radar?.flash(planet.__planet.index, false);
+      if (planet?.__planet) this.show('radar', planet.__planet.index, false);
     });
     vm.global('Lock_Controls', on => {
       game.controlsLocked = on !== false && on !== 0;
@@ -1180,12 +1191,9 @@ export class GalacticStoryHost extends StoryPlots {
       return path ? [a, ...path.map(i => game.galaxy.planets[i])].map(p => this.planet(p)) : [];
     });
     vm.global('Add_Planet_Highlight', (planet, id) => {
-      const p = planet?.__planet,
-        scene = game.scene || game.renderer?.scene;
-      if (p && scene)
-        tutorialFx(game).highlight('planet:' + String(id), true, { scene, position: { x: p.pos[0], y: p.pos[1], z: p.pos[2] || 0 } });
+      if (planet?.__planet) this.show('highlight', planet.__planet.index, true, String(id));
     });
-    vm.global('Remove_Planet_Highlight', id => tutorialFx(game).highlight('planet:' + String(id), false));
+    vm.global('Remove_Planet_Highlight', id => this.show('highlight', null, false, String(id)));
     vm.global('Game_Message', name => {
       const text = db.t(String(name));
       this.present(() => game.message?.(text), 'message', [text]);
@@ -1207,10 +1215,10 @@ export class GalacticStoryHost extends StoryPlots {
       else game.storyMovie?.stop();
     });
     vm.global('Play_Music', name => {
-      playScriptMusic(game, name);
+      this.show('music', String(name));
     });
     vm.global('Stop_All_Music', () => {
-      game.audio?.stopMusic?.();
+      this.show('stopMusic');
     });
     vm.global('Cancel_Fast_Forward', () => {
       game.setFastForward?.(false);
@@ -1220,10 +1228,10 @@ export class GalacticStoryHost extends StoryPlots {
       this.objectives.add(id, flag);
     });
     vm.global('Resume_Mode_Based_Music', () => {
-      startStrategicMusic(game, true);
+      this.show('modeMusic');
     });
-    vm.global('Remove_All_Text', () => game.removeScreenText?.());
-    vm.global('Stop_All_Speech', () => game.audio?.speech?.stopActive());
+    vm.global('Remove_All_Text', () => this.show('removeText'));
+    vm.global('Stop_All_Speech', () => this.show('stopSpeech'));
     vm.global('Suspend_AI', on => {
       game.suspendAI = on !== false && on !== 0;
     });
@@ -1884,10 +1892,9 @@ export class GalacticStoryHost extends StoryPlots {
       made++;
       this.game.victory?.heroSpawned(type, owner);
       this.game.ai?.freeStores?.get(key(owner))?.add(record);
-      if (key(owner) === key(this.game.me)) {
-        flashSpawned(this.game, at, fleets.find(f => f.units.includes(record)) || null);
-        this.game.radar?.flash(at.index, true, 1.5);
-      }
+      const fleet = fleets.find(f => f.units.includes(record));
+      showPlayers(this.game, owner, 'heroReturned', at.index, owner, fleet ? fleet.slot ?? 0 : null);
+      showPlayers(this.game, owner, 'radar', at.index, true, 1.5);
     }
     for (let i = first; i < fleets.length; i++) this.game.fleetView?.(fleets[i])?.catch?.(() => {});
     const moved = replaceFirstFleet(g, at);
@@ -2358,7 +2365,7 @@ export class GalacticStoryHost extends StoryPlots {
       owner = g.players.find(p => key(p.faction) === key(object.owner));
     const human = this.game.isHuman ? this.game.isHuman(object.owner) : key(object.owner) === key(this.game.me || g.active);
     if (!rows.length || (this.game.setup?.net && !rows.some(row => row.valid))) {
-      if (human) this.game.audio?.play('GUI_Bad_Sound');
+      if (human) showPlayers(this.game, object.owner, 'sound', 'GUI_Bad_Sound');
       return false;
     }
     const choose = row => this.neutralizeExecute(object, ability, planet, row);
@@ -2516,20 +2523,19 @@ export class GalacticStoryHost extends StoryPlots {
   }
   neutralizeExecute(object, ability, planet, row) {
     const g = this.game.galaxy,
-      owner = g.players.find(p => key(p.faction) === key(object.owner)),
-      human = key(object.owner) === key(this.game.me);
+      owner = g.players.find(p => key(p.faction) === key(object.owner));
     const gone = row?.siphon
       ? key(planet.creditSiphonOwner) !== key(row.object.owner) || planet.creditSiphonType !== row.type.name
       : row?.object.dead;
     if (!row || !row.valid || !owner || owner.credits < row.cost || gone || object.dead) {
-      if (human) this.game.audio?.play('GUI_Bad_Sound');
+      showPlayers(this.game, object.owner, 'sound', 'GUI_Bad_Sound');
       return false;
     }
     const mine = object.record || object;
     if (planet.type.bool('Planet_Vigilance') && this.heroTypes(object.type).some(t => t.bool('Is_Generic_Hero'))) {
-      if (human) this.game.notify?.(db.t('TEXT_NEUTRALIZE_HERO_FAILURE_VIGILANCE'), object.owner);
-      else if (key(row.object.owner) === key(this.game.me))
-        this.game.notify?.(db.t('TEXT_NEUTRALIZE_HERO_PREVENTED_VIGILANCE'), row.object.owner);
+      showPlayers(this.game, object.owner, 'notice', db.t('TEXT_NEUTRALIZE_HERO_FAILURE_VIGILANCE'), object.owner);
+      if (key(row.object.owner) !== key(object.owner))
+        showPlayers(this.game, row.object.owner, 'notice', db.t('TEXT_NEUTRALIZE_HERO_PREVENTED_VIGILANCE'), row.object.owner);
       this.despawn(object);
       return true;
     }
@@ -2544,7 +2550,7 @@ export class GalacticStoryHost extends StoryPlots {
     (this.neutralized ||= new Map()).set(key(row.type.name), (this.neutralized.get(key(row.type.name)) || 0) + 1);
     this.signal('STORY_GENERIC', 'hero_neutralized');
     this.callback(this.scoring, 'Galactic_Neutralized_Event', this.type(row.type), this.object(object));
-    if (human) this.game.audio?.play(ability.val('SFXEvent_Activate', ''));
+    showPlayers(this.game, object.owner, 'sound', ability.val('SFXEvent_Activate', ''));
     this.neutralizeNotice(object, row, planet);
     this.abilityLanded(planet, object);
     this.despawn(object);
@@ -2555,10 +2561,13 @@ export class GalacticStoryHost extends StoryPlots {
   }
 
   neutralizeNotice(object, row, planet) {
-    const me = key(this.game.me),
-      mine = key(object.owner) === me,
-      theirs = key(row.object.owner) === me;
-    if (!mine && !theirs) return;
+    showPlayers(this.game, object.owner, 'notice', this.neutralizeText(object, row, planet, true), object.owner);
+    if (key(row.object.owner) !== key(object.owner))
+      showPlayers(this.game, row.object.owner, 'notice', this.neutralizeText(object, row, planet, false), object.owner);
+  }
+
+  // The line about a neutralized hero, as its hunter's side (`mine`) or the side that lost it reads it.
+  neutralizeText(object, row, planet, mine) {
     const hunter = this.heroTypes(object.type)[0] || object.type,
       hero = row.type,
       named = t => t.bool('Is_Named_Hero'),
@@ -2577,7 +2586,7 @@ export class GalacticStoryHost extends StoryPlots {
         line = db.t(id);
       text = (line && line !== id ? line : db.t('TEXT_GENERIC_NEUTRALIZE_MESSAGE')) + ' ' + where;
     }
-    this.game.notify?.(text, object.owner);
+    return text;
   }
 
   callback(inst, name, ...params) {
@@ -2789,6 +2798,7 @@ export class GalacticStoryHost extends StoryPlots {
         const player = game.galaxy.players.find(player => key(player.faction) === key(p[0]));
         if (player) {
           const level = Math.trunc(+p[1] || 0);
+          if (this.holdsBackOtherPlayer(e, player, level)) break;
           player.maxTech = Math.max(player.maxTech, level);
           raiseTech(game, player.faction, level);
         }

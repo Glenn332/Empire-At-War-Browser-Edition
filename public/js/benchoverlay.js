@@ -15,10 +15,51 @@ const clock = s => {
     ss = String(s % 60).padStart(2, '0');
   return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
 };
+const rounded = value => (value === null ? null : +value.toFixed(1));
+const tickText = value => (value === null ? '-' : value.toFixed(1));
 const fmt = n => (n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? (n / 1e3).toFixed(0) + 'k' : String(Math.round(n)));
 
+// How many ticks a second the battle really runs at, over the last two seconds: its ticks come in bunches of one or two a
+// frame, and a shorter time would show that and not the battle. While it is paused nothing is counted.
+const TICK_WINDOW = 2000;
+export class TickRate {
+  constructor() {
+    this.samples = [];
+    this.current = null;
+    this.lowest = null;
+    this.ticks = 0;
+    this.ms = 0;
+  }
+
+  // ticks: how many the battle has run so far, or null while it stands still
+  add(ticks, now) {
+    const { samples } = this,
+      last = samples[samples.length - 1];
+    if (ticks === null || (last && ticks < last.ticks)) {
+      samples.length = 0;
+      this.current = null;
+      return;
+    }
+    if (last) {
+      this.ticks += ticks - last.ticks;
+      this.ms += now - last.now;
+    }
+    samples.push({ ticks, now });
+    while (samples.length > 2 && now - samples[1].now >= TICK_WINDOW) samples.shift();
+    const span = now - samples[0].now;
+    if (!(span > 0)) return;
+    this.current = ((ticks - samples[0].ticks) * 1000) / span;
+    if (span >= TICK_WINDOW) this.lowest = Math.min(this.lowest ?? Infinity, this.current);
+  }
+
+  get average() {
+    return this.ms > 0 ? (this.ticks * 1000) / this.ms : null;
+  }
+}
+
 export class BenchOverlay {
-  constructor({ label, result, seconds, renderer, count, parent, net = null, shotsLabel = null, more = null }) {
+  // ticks: gives how many ticks the battle has run, or null while it is paused; without it no tick rate is shown
+  constructor({ label, result, seconds, renderer, count, parent, net = null, shotsLabel = null, more = null, ticks = null }) {
     Object.assign(this, {
       label,
       head: result,
@@ -27,6 +68,8 @@ export class BenchOverlay {
       net,
       shotsLabel,
       more,
+      ticks,
+      tickRate: new TickRate(),
       info: renderer.info,
       frames: [],
       start: performance.now(),
@@ -54,6 +97,7 @@ export class BenchOverlay {
         <dt>ms</dt><dd data-k="ms"></dd><dt>avg</dt><dd data-k="ams"></dd><dt>worst</dt><dd data-k="worst"></dd>
         <dt>&gt;33</dt><dd data-k="o33"></dd><dt>&gt;50</dt><dd data-k="o50"></dd><dt>units</dt><dd data-k="units"></dd>
         <dt>${shotsLabel || 'shots'}</dt><dd data-k="shots"></dd><dt>draws</dt><dd data-k="draws"></dd><dt>tris</dt><dd data-k="tris"></dd>
+        ${ticks ? '<dt>ticks</dt><dd data-k="tps"></dd><dt>avg</dt><dd data-k="atps"></dd><dt>low</dt><dd data-k="ltps"></dd>' : ''}
       </dl>
       ${
         net
@@ -123,6 +167,7 @@ export class BenchOverlay {
     this.shown = 0;
     this.frames.length = 0;
     this.fps.length = 0;
+    this.tickRate = new TickRate();
     this.resetRun();
     this.calls = this.tris = this.callFrames = this.drawSum = this.drawN = this.peakShots = 0;
     this.proc.reset();
@@ -184,6 +229,8 @@ export class BenchOverlay {
     const { units, shots } = this.count();
     if (typeof shots === 'number') this.peakShots = Math.max(this.peakShots, shots);
     this.pushFps(1000 / cur);
+    const { tickRate } = this;
+    if (this.ticks) tickRate.add(this.ticks(), now);
 
     const result = {
       ...this.head,
@@ -197,6 +244,7 @@ export class BenchOverlay {
       over50ms: o50,
       avgDrawCalls: Math.round(this.drawSum / this.drawN),
       ...(this.shotsLabel ? {} : { peakShots: this.peakShots }),
+      ...(this.ticks ? { ticksPerSecond: rounded(tickRate.average), lowestTicksPerSecond: rounded(tickRate.lowest) } : {}),
       ...this.more?.(),
       processes: this.proc.summary()
     };
@@ -216,6 +264,11 @@ export class BenchOverlay {
     e.shots.textContent = typeof shots === 'number' ? fmt(shots) : shots;
     e.draws.textContent = fmt(draws);
     e.tris.textContent = fmt(tris);
+    if (this.ticks) {
+      e.tps.textContent = tickText(tickRate.current);
+      e.atps.textContent = tickText(tickRate.average);
+      e.ltps.textContent = tickText(tickRate.lowest);
+    }
     if (this.net) {
       const n = this.net();
       e.nrole.textContent = n.host ? 'host' : 'player';

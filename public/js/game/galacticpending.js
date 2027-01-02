@@ -1,3 +1,4 @@
+import { showPlayers, watchingSides } from './campaignview.js';
 import { db } from '../gamedata.js';
 import { setComponentText } from './componenttext.js';
 import { snapNativeText } from '../nativefont.js';
@@ -555,6 +556,13 @@ export class PendingBattle {
     return fleetsVisibleAt(g, planet, viewer, fleets);
   }
 
+  // A player who was not in the battle reads about it only if the planet is in view.
+  logLines(planetIndex, fighting, lines) {
+    const game = this.game;
+    if (!fighting && !this.sees(game.galaxy.planets[planetIndex], game.localFaction ?? game.me)) return;
+    for (const line of lines) game.galacticLog?.message(line, { color: [255, 24, 39], planet: planetIndex, kind: 'battle' });
+  }
+
   async netResult(line) {
     const dlg = await openDialog('IDD_MP_AUTO_RESOLVE_RESULT_DIALOG', { modal: false }).catch(() => null);
     if (!dlg) return;
@@ -577,21 +585,25 @@ export class PendingBattle {
       planet = game.galaxy.planets[p];
     const space = mode === 'space',
       planetName = db.t(planet.type.str('Text_ID')) || planet.name;
-    const local = game.localFaction ?? game.me,
-      fighting = [attacker, defender].some(f => key(f) === key(local));
-    if (!fighting && !this.sees(planet, local)) return;
-    const me = fighting ? local : attacker;
-    const { yours, enemy, mine, theirs } = this.losses(outcome, attacker, defender, me);
-    const winnerIndex = outcome.result.winner,
-      won = allied(me, [attacker, defender][winnerIndex]);
-    const log = game.galacticLog,
-      red = [255, 24, 39];
     const token = (text, ...values) => values.reduce((s, v, i) => s.replace('##' + i, v), text);
-    for (const type of [...theirs, ...mine])
-      if (type.bool('Is_Named_Hero') || [...type.categories()].some(c => c.includes('HERO')))
-        log?.message(token(db.t('TEXT_AR_HERO_LOSS'), nameOf(type), planetName), { color: red, planet: p, kind: 'battle' });
-    const line = battleLine(me, won, space, planetName, mine.length, theirs.length);
-    log?.message(line, { color: red, planet: p, kind: 'battle' });
+    // the battle as a side that fought in it reads it, or as its attacker for one that only watched
+    const report = viewer => {
+      const fighting = [attacker, defender].some(f => key(f) === key(viewer)),
+        me = fighting ? viewer : attacker,
+        losses = this.losses(outcome, attacker, defender, me),
+        won = allied(me, [attacker, defender][outcome.result.winner]),
+        line = battleLine(me, won, space, planetName, losses.mine.length, losses.theirs.length);
+      const heroes = [...losses.theirs, ...losses.mine].filter(
+        type => type.bool('Is_Named_Hero') || [...type.categories()].some(c => c.includes('HERO'))
+      );
+      return { ...losses, fighting, won, line, lines: [...heroes.map(type => token(db.t('TEXT_AR_HERO_LOSS'), nameOf(type), planetName)), line] };
+    };
+    for (const viewer of watchingSides(game)) {
+      const { fighting, lines } = report(viewer);
+      showPlayers(game, viewer, 'battleLog', p, fighting, lines);
+    }
+    const local = game.localFaction ?? game.me,
+      { yours, enemy, fighting, won, line } = report(local);
     if (silent || !fighting) return;
     if (game.net) return this.netResult(line);
     const dlg = await openSummary();

@@ -1,3 +1,4 @@
+import { showPlayers } from './campaignview.js';
 import { panelSide, offerPanel } from './panelside.js';
 import { simRandom } from './simrandom.js';
 import { db } from '../gamedata.js';
@@ -132,8 +133,7 @@ export function activateSlicer(game, actor, planet, ability) {
   const types = pool(g, player);
   if (!types.length) {
     if ((player.tech || 0) >= player.maxTech) {
-      const sfx = db.faction(player.faction)?.str('SFXEvent_Slice_Failure').trim();
-      if (sfx && same(player.faction, game.localFaction ?? game.me)) game.audio?.play(sfx);
+      showPlayers(game, player.faction, 'sound', db.faction(player.faction)?.str('SFXEvent_Slice_Failure').trim());
       return false;
     }
     raiseTech(game, player.faction, (player.tech || 0) + 1);
@@ -162,8 +162,9 @@ export function executeSlice(game, actor, planet, row, only, respawn, random = s
     player = g.players.find(p => same(p.faction, actor.owner));
   if (!player || actor.dead || row.cost > player.credits) return false;
   if (vigilant(planet, actor)) {
-    if (same(player.faction, game.me)) game.notify?.(db.t('TEXT_SLICE_FAILURE_VIGILANCE'), player.faction);
-    else if (same(planet.owner, game.me)) game.notify?.(db.t('TEXT_SLICE_PREVENTED_VIGILANCE'), planet.owner);
+    showPlayers(game, player.faction, 'notice', db.t('TEXT_SLICE_FAILURE_VIGILANCE'), player.faction);
+    if (planet.owner && !same(planet.owner, player.faction))
+      showPlayers(game, planet.owner, 'notice', db.t('TEXT_SLICE_PREVENTED_VIGILANCE'), planet.owner);
     scheduleHeroRespawn(game, actor.record || actor, planet, actor.owner, null, 0, true);
     game.story?.despawn?.(actor);
     return false;
@@ -174,22 +175,17 @@ export function executeSlice(game, actor, planet, row, only, respawn, random = s
     adjustCredits(g, player.faction, -row.cost);
     if (!(player.unlockedTypes ||= []).some(n => same(n, row.type.name))) player.unlockedTypes.push(row.type.name);
     if (only) raiseTech(game, player.faction, (player.tech || 0) + 1);
-    const sfx = db.faction(player.faction)?.str('SFXEvent_Slice_Success').trim();
-    if (sfx && same(player.faction, game.me)) game.audio?.play(sfx);
-    if (same(player.faction, game.me))
-      game.notify?.(db.t('TEXT_SLICE_SUCCESS') + ' ' + (db.t(row.type.str('Text_ID')) || row.type.name), player.faction);
+    showPlayers(game, player.faction, 'sound', db.faction(player.faction)?.str('SFXEvent_Slice_Success').trim());
+    const learned = db.t(row.type.str('Text_ID')) || row.type.name;
+    showPlayers(game, player.faction, 'notice', db.t('TEXT_SLICE_SUCCESS') + ' ' + learned, player.faction);
     game.ui?.refresh?.();
   } else {
     const k = 1 + Math.floor(random() * 3);
     if (k === 1) time *= 2;
     else if (k === 3) adjustCredits(g, player.faction, -row.cost);
-    const sfx = db.faction(player.faction)?.str('SFXEvent_Slice_Failure').trim();
-    if (sfx && same(player.faction, game.me)) game.audio?.play(sfx);
-    if (same(player.faction, game.me))
-      game.notify?.(
-        db.t(['TEXT_SLICE_FAILURE_CAPTURED', 'TEXT_SLICE_FAILURE_LOST_EFFORT', 'TEXT_SLICE_FAILURE_CHEATED'][k - 1]),
-        player.faction
-      );
+    showPlayers(game, player.faction, 'sound', db.faction(player.faction)?.str('SFXEvent_Slice_Failure').trim());
+    const outcome = ['TEXT_SLICE_FAILURE_CAPTURED', 'TEXT_SLICE_FAILURE_LOST_EFFORT', 'TEXT_SLICE_FAILURE_CHEATED'][k - 1];
+    showPlayers(game, player.faction, 'notice', db.t(outcome), player.faction);
   }
   scheduleHeroRespawn(game, actor.record || actor, planet, actor.owner, null, time, true);
   game.story?.despawn?.(actor);

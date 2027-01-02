@@ -84,6 +84,7 @@ async function deliver() {
     else hostStream.receive(1, message);
     await guestStream.subscriber.queue;
   }
+  await guestStream.view.playUpTo(Infinity);
   assert.equal(guest.lock.tick, host.lock.tick);
   guest.reportView.update();
 }

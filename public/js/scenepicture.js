@@ -27,6 +27,15 @@ export class ScenePicture {
     else this.copy(renderer);
   }
 
+  // Not every browser lets the picture of a VR headset be read: there the copy stays black, and water is not seen through.
+  copyHeadset(renderer) {
+    if (this.canCopyHeadset === false) return;
+    const gl = renderer.getContext();
+    if (this.canCopyHeadset === undefined) while (gl.getError() !== gl.NO_ERROR);
+    renderer.copyFramebufferToTexture(this.target.texture);
+    this.canCopyHeadset ??= gl.getError() === gl.NO_ERROR;
+  }
+
   copy(renderer) {
     const { target, size } = this,
       drawn = renderer.getRenderTarget();
@@ -34,6 +43,7 @@ export class ScenePicture {
     else renderer.getDrawingBufferSize(size);
     if (target.width !== size.x || target.height !== size.y) target.setSize(size.x, size.y);
     renderer.initRenderTarget(target);
+    if (drawn?.isOfHeadset) return this.copyHeadset(renderer);
     const multisampled = drawn && renderer.properties.get(drawn).__webglMultisampledFramebuffer;
     if (!multisampled) {
       renderer.copyFramebufferToTexture(target.texture);

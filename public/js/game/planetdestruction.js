@@ -1,3 +1,4 @@
+import { showPlayers } from './campaignview.js';
 import { abilityEnabled } from './abilityoverride.js';
 import { galacticAbilityLocked } from './blackmarket.js';
 import { db } from '../gamedata.js';
@@ -129,7 +130,7 @@ export function destroyPlanet(game, p, notify = true) {
 }
 export function activatePlanetDestruction(game, actor, p, ability) {
   if (!planetDestructionAllowed(game, actor, p)) {
-    if (key(actor.owner) === key(game.me)) game.audio?.play('GUI_Bad_Sound');
+    showPlayers(game, actor.owner, 'sound', 'GUI_Bad_Sound');
     return false;
   }
   const leader = db.faction(p.owner)?.str('Faction_Leader').trim();
@@ -140,8 +141,8 @@ export function activatePlanetDestruction(game, actor, p, ability) {
   )
     game.victory.declareCondition(7, actor.owner, 30);
   if (!destroyPlanet(game, p)) return false;
-  game.audio?.play(ability.val('SFXEvent_Target_Affected'));
-  game.planetAbilityEffect?.(p, ability.val('Target_Particle_Effect'), ability.val('Target_Particle_Bone_Name'));
+  showPlayers(game, null, 'sound', ability.val('SFXEvent_Target_Affected'));
+  showPlayers(game, null, 'planetEffect', p.index, ability.val('Target_Particle_Effect'), ability.val('Target_Particle_Bone_Name'));
   return true;
 }
 
@@ -152,7 +153,7 @@ function activatePolitical(game, actor, p, ability) {
     mine = key(owner) === key(actor.owner) || allied(actor.owner, owner);
   if (p.destroyed || p.background || (sabotage ? mine : key(owner) !== key(actor.owner))) return false;
   if (sabotage && p.type.bool('Planet_Vigilance') && (actor.type || (actor.record || actor).type)?.bool?.('Is_Generic_Hero')) {
-    if (key(actor.owner) === key(game.me)) game.notify?.(db.t('TEXT_POLITICAL_CONTROL_FAILURE_VIGILANCE'), actor.owner);
+    showPlayers(game, actor.owner, 'notice', db.t('TEXT_POLITICAL_CONTROL_FAILURE_VIGILANCE'), actor.owner);
     return false;
   }
   if (!addPoliticalEffect(g, p, ability, actor, sabotage ? 14 : 3, sabotage ? -1 : 1)) return false;

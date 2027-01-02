@@ -843,6 +843,9 @@ export default {
   'Land on a pad': 'Posez-vous sur une plateforme',
   'Land skirmish': 'Escarmouche terrestre',
   'Land units move to get a clear shot': 'Les unités au sol cherchent une ligne de tir dégagée',
+  'Order each fighter and soldier on its own': 'Commander chaque chasseur et soldat séparément',
+  'Each fighter of your squadrons and each soldier of your squads is selected and ordered alone, in space and land battles. Counts for battles that start after the change. In multiplayer the setting of the host counts for everyone. Not in Battlefront.':
+    'Chaque chasseur de vos escadrons et chaque soldat de vos escouades se sélectionne et se commande seul, dans les batailles spatiales et terrestres. Vaut pour les batailles qui commencent après le changement. En multijoueur, le réglage de l’hôte vaut pour tous. Pas dans Battlefront.',
   'Landed - pick any craft to fly again': 'Atterri - choisissez un appareil pour repartir',
   Landing: 'Atterrissage',
   'Landing unavailable': 'Atterrissage impossible',
@@ -2039,5 +2042,94 @@ export default {
   '{value} min': '{value} min',
   '{v} deg': '{v}°',
   "{was}'s slot needs a player or a computer.": "La place de {was} a besoin d'un joueur ou de l'ordinateur.",
-  '‹ Ship access': '‹ Accès au vaisseau'
+  '‹ Ship access': '‹ Accès au vaisseau',
+  'Left trigger': 'Gâchette gauche',
+  'Right trigger': 'Gâchette droite',
+  'Left grip': 'Poignée gauche',
+  'Left grip + {button}': 'Poignée gauche + {button}',
+  'Right stick up': 'Stick droit vers le haut',
+  'Right stick down': 'Stick droit vers le bas',
+  'Right stick left': 'Stick droit à gauche',
+  'Right stick right': 'Stick droit à droite',
+  'VR headset': 'Casque VR',
+  'Offer space battles in a VR headset (test)': 'Proposer les batailles spatiales dans un casque VR (test)',
+  'Test, for space battles and Battlefront land battles on the website with a PC headset in Chrome. With a headset connected, battles that start after the change have a button to enter VR: look at the battle on a table, and with Battlefront on fly, command a ship or fight on foot, with VR controllers or a usual one. Those battles are drawn with WebGL.':
+    'Test, pour les batailles spatiales et les batailles terrestres Battlefront sur le site avec un casque PC dans Chrome. Avec un casque branché, les batailles commencées après ce changement ont un bouton pour passer en VR : regardez la bataille sur une table et, avec Battlefront, pilotez, commandez un vaisseau ou combattez à pied, avec des manettes VR ou une manette ordinaire. Ces batailles sont affichées avec WebGL.',
+  'The VR headset could not be started: {reason}': 'Le casque VR n\'a pas pu démarrer : {reason}',
+  'Enter VR': 'Passer en VR',
+  'Leave VR': 'Quitter la VR',
+  'Centre the view': 'Centrer la vue',
+  'Copy the numbers': 'Copier les chiffres',
+  'This battle is in your VR headset': 'Cette bataille est dans votre casque VR',
+  'In the headset you see the battle on a table. Left stick: move it. Right stick: turn and zoom.':
+    'Dans le casque, vous voyez la bataille sur une table. Stick gauche : la déplacer. Stick droit : tourner et zoomer.',
+  'With Battlefront on, press A to fly the marked craft and Menu to return to the table.':
+    'Avec Battlefront, appuyez sur A pour piloter l\'appareil marqué et sur Menu pour revenir à la table.',
+  'Hold View to centre the view.': 'Maintenez View pour centrer la vue.',
+  '{perSecond} frames a second, {late}% late. Work for a frame: {work} ms, at worst {worst} ms.':
+    '{perSecond} images par seconde, {late}% en retard. Travail par image : {work} ms, au pire {worst} ms.',
+  'With two VR controllers, point with the right one. Trigger: select, or draw a circle round units. A: move or attack. B: attack move. Grips: move, turn and size the table.':
+    'Avec deux manettes VR, pointez avec la droite. Gâchette : sélectionner ou tracer un cercle autour des unités. A : déplacer ou attaquer. B : déplacement offensif. Boutons de prise : déplacer, tourner et redimensionner la table.',
+  'Left VR controller. Trigger (hold): add to the selection. X: select all. Y: use the ability. Press the stick: stop.':
+    'Manette VR gauche. Gâchette (maintenir) : ajouter à la sélection. X : tout sélectionner. Y : utiliser la capacité. Appuyer sur le stick : arrêter.',
+  'In a fighter, the right trigger fires and the left one launches missiles. Hold the right grip and turn that hand to steer, or use the sticks. A: boost. B: target what you look at. X: countermeasures.':
+    'Dans un chasseur, la gâchette droite tire et la gauche lance les missiles. Maintenez la prise droite et tournez cette main pour piloter, ou utilisez les sticks. A : accélération. B : cibler ce que vous regardez. X : contre-mesures.',
+  'In a fighter, Y is the next enemy and, held, the way back to the table. Press the right stick to centre the view.':
+    "Dans un chasseur, Y choisit l'ennemi suivant et, maintenu, ramène à la table. Appuyez sur le stick droit pour centrer la vue.",
+  '{pop} pop': '{pop} pop.',
+  'Pull the trigger to cancel': 'Pressez la gâchette pour annuler',
+  'Pull the trigger here, then point at the table and pull it again':
+    'Pressez la gâchette ici, puis visez la table et pressez-la à nouveau',
+  'Then point at its target and pull the trigger': 'Visez ensuite la cible et pressez la gâchette',
+  'Units {pop} / {popCap}': 'Unités {pop} / {popCap}',
+  'Trigger: call them here. Hold and draw: which way they face. B: cancel.':
+    'Gâchette : les appeler ici. Maintenir et tracer : leur orientation. B : annuler.',
+  'The board over the left VR controller: point at a picture and pull the trigger to build, to cancel, to use an ability or to take a reinforcement, then pull it over the table to call that in. Hold the left trigger to build five. Hold Y to hide the board.':
+    'Le tableau au-dessus du contrôleur VR gauche : visez une image et pressez la gâchette pour construire, annuler, utiliser une capacité ou prendre un renfort, puis pressez-la au-dessus de la table pour l\'appeler. Maintenez la gâchette gauche pour en construire cinq. Maintenez Y pour masquer le tableau.',
+  'Hull {percent}%': 'Coque {percent} %',
+  'Shields {percent}%': 'Boucliers {percent} %',
+  'Pull the trigger again to take it': 'Pressez encore la gâchette pour en prendre les commandes',
+  'Pull the trigger to choose it': 'Pressez la gâchette pour le choisir',
+  'Choose what to fly': 'Choisissez votre appareil',
+  'Point at an enemy and pull the trigger to put the guns on it':
+    'Visez un ennemi et pressez la gâchette pour pointer les canons dessus',
+  'Fleet': 'Flotte',
+  'Guns': 'Canons',
+  'Leave the seat': 'Quitter le poste',
+  'Attack my target': 'Attaquer ma cible',
+  'Follow me': 'Me suivre',
+  'Free to act': 'Libre d\'agir',
+  'Turn guns to target': 'Tourner les canons vers la cible',
+  'As the captain of a ship, point at an enemy or a part of it and pull the right trigger to put the guns on it. Left trigger: volley. Left stick: turn and speed, or hold the right grip and turn that hand. Right stick: turn the view. The board has the abilities, the fleet, the guns and the speed.':
+    'Aux commandes d\'un vaisseau, visez un ennemi ou une partie de celui-ci et pressez la gâchette droite pour pointer les canons dessus. Gâchette gauche : salve. Stick gauche : tourner et vitesse, ou maintenez la poignée droite et tournez cette main. Stick droit : tourner la vue. Le tableau contient les capacités, la flotte, les canons et la vitesse.',
+  'In a gunner seat the guns fire where the right hand points. Hold Y to go back to the table.':
+    'Au poste de tir, les canons tirent là où pointe la main droite. Maintenez Y pour revenir à la table.',
+  'Health {percent}%': 'Santé {percent} %',
+  'X or A: get in {name}': 'X ou A : monter dans {name}',
+  'Walk to any fighter or bomber to fly it': 'Marchez jusqu’à un chasseur ou un bombardier pour le piloter',
+  'Left grip: detonators ({count})': 'Poignée gauche : détonateurs ({count})',
+  Targets: 'Cibles',
+  'Back to the table': 'Retour à la table',
+  'Pull the trigger again to deploy': 'Appuyez encore sur la gâchette pour vous déployer',
+  'A: deploy': 'A : se déployer',
+  'Where to start': 'Point de départ',
+  'Squad {n}': 'Escouade {n}',
+  'Place {n}': 'Lieu {n}',
+  'You can also point at a ring on the table': 'Vous pouvez aussi pointer un anneau sur la table',
+  'Get out': 'Sortir',
+  Reload: 'Recharger',
+  'On foot in a hangar, the left stick walks and the right stick turns. X or A: get in the craft beside you, or go through a door. Right trigger: fire where that hand points. Left grip: hold and let go to throw a detonator.':
+    'À pied dans un hangar, le stick gauche fait marcher et le droit fait tourner. X ou A : monter dans l’appareil à côté de vous ou passer une porte. Gâchette droite : tirer là où cette main pointe. Poignée gauche : maintenir puis relâcher pour lancer un détonateur.',
+  'In the headset you see the battlefield on a table. Left stick: move it. Right stick: turn and zoom.':
+    'Dans le casque, vous voyez le champ de bataille sur une table. Stick gauche : la déplacer. Stick droit : tourner et zoomer.',
+  'The board over the left VR controller has what you can start as. Point at a picture or at a ring on the table and pull the right trigger to choose, and again to deploy. A: deploy. Grips: move, turn and size the table.':
+    'Le panneau au-dessus de la manette VR gauche montre ce que vous pouvez incarner. Pointez une image ou un anneau sur la table et appuyez sur la gâchette droite pour choisir, puis encore pour vous déployer. A : se déployer. Poignées : déplacer, tourner et agrandir la table.',
+  'On foot, the left stick walks where you look (press it to run) and the right stick turns you. Your weapon is in the right hand: the trigger fires where it points.':
+    'À pied, le stick gauche avance là où vous regardez (appuyez dessus pour courir) et le droit vous fait tourner. Votre arme est dans la main droite : la gâchette tire là où elle pointe.',
+  'Right VR controller. A: jump. B: crouch. Press the stick to centre the view.':
+    'Manette VR droite. A : sauter. B : s’accroupir. Appuyez sur le stick pour centrer la vue.',
+  'Left VR controller. Trigger: steady aim. Grip: hold and let go to throw a detonator. X: get in or out of a vehicle. Y: dodge, and held it hides the board with your health and abilities.':
+    'Manette VR gauche. Gâchette : viser avec précision. Poignée : maintenir puis relâcher pour lancer un détonateur. X : monter dans un véhicule ou en sortir. Y : esquiver ; maintenu, il masque le panneau avec votre santé et vos capacités.',
+  'In a vehicle the left stick drives, and its guns fire where the right hand points.':
+    'Dans un véhicule, le stick gauche conduit et ses armes tirent là où pointe la main droite.'
 };

@@ -153,14 +153,14 @@ for (const name of textures) {
   const flying = { x: 90, y: 0, z: 0, sx: 50, sy: 0, sz: 0, vx: 2400, vy: 0, vz: 0, age: 1 / 30 },
     placed = shot => {
       const frame = {};
-      shotEffectFrame(frame, shot, { x: 0, y: 0, z: 0 }, null, 1);
+      shotEffectFrame(frame, shot, { x: 0, y: 0, z: 0 }, null, 1, atItsGun(shot));
       return frame.x;
     };
-  assert.equal(placed(atItsGun(flying)), 50);
-  assert.equal(placed(atItsGun({ ...flying, shownFrom: { x: 10, y: 0, z: 0 } })), 10, 'the gun as it is drawn');
-  assert.equal(placed(atItsGun({ ...flying, age: 0.4 })), 50, 'at a low frame rate too');
-  assert.equal(placed(atItsGun({ ...flying, age: 0.6 })), 90, 'one first seen on its way');
-  assert.equal(placed(atItsGun({ ...flying, seenLate: true })), 90, 'one that comes out of the fog');
+  assert.equal(placed(flying), 50);
+  assert.equal(placed({ ...flying, shownFrom: { x: 10, y: 0, z: 0 } }), 10, 'the gun as it is drawn');
+  assert.equal(placed({ ...flying, age: 0.4 }), 50, 'at a low frame rate too');
+  assert.equal(placed({ ...flying, age: 0.6 }), 90, 'one first seen on its way');
+  assert.equal(placed({ ...flying, seenLate: true }), 90, 'one that comes out of the fog');
 }
 // a bolt is first drawn together with its flash, and does not wait for ever for one that does not come
 {

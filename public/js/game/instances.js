@@ -500,7 +500,7 @@ export class Instances {
         }
         u.instCut = true;
       } else if (u.instCut) this.isThrough(u, list);
-      const plannable = Instances.drawPlans && !whole && !castsShadow && !u.shieldMesh && !plane;
+      const plannable = Instances.drawPlans && !whole && !u.shieldMesh?.visible && !plane;
       if (plannable && u.instPlan) {
         drawn += this.drawPlanned(u.instPlan, world.elements, fading, tr, tg, tb, ta);
         obj.visible = false;
@@ -534,7 +534,7 @@ export class Instances {
       }
       let rest = 0,
         uk = -1;
-      const defer0 = !!J && !whole && !castsShadow;
+      const defer0 = !!J && !whole;
       for (let i = 0; i < list.length; i++) {
         const e = list[i],
           m = e.mesh;
@@ -559,7 +559,6 @@ export class Instances {
               at = p.n * 16;
             for (let k = 0; k < 16; k++) a[at + k] = we[k];
           }
-          if (castsShadow && !whole) for (const q of e.parts) q.mesh.matrixWorld.multiplyMatrices(world, q.local);
           const t = p.tint.array,
             tt = p.n * 4;
           t[tt] = tr;
@@ -626,12 +625,6 @@ export class Instances {
         } else if (whole) {
           const a = p.im.instanceMatrix.array,
             me = m.matrixWorld.elements,
-            at = p.n * 16;
-          for (let k = 0; k < 16; k++) a[at + k] = me[k];
-        } else if (castsShadow) {
-          // shadow casters keep their own world matrix current, as other readers of a caster expect
-          const a = p.im.instanceMatrix.array,
-            me = m.matrixWorld.multiplyMatrices(world, e.local).elements,
             at = p.n * 16;
           for (let k = 0; k < 16; k++) a[at + k] = me[k];
         } else mulInto(p.im.instanceMatrix.array, p.n * 16, world.elements, e.local.elements);

@@ -104,6 +104,10 @@ const TWEAK_PAGES = [
           { id: 'IDC_TWEAK_RECORD_BATTLES', input: 'optRecordBattles', label: 'Record space skirmishes for bug reports' },
           { id: 'IDC_TWEAK_DISCORD', input: 'optDiscord', label: 'Show what you are playing on Discord', app: true }
         ]
+      },
+      {
+        title: 'VR headset',
+        settings: [{ id: 'IDC_TWEAK_HEADSET', input: 'optHeadset', label: 'Offer space battles in a VR headset (test)' }]
       }
     ]
   },
@@ -147,7 +151,8 @@ const TWEAK_PAGES = [
         settings: [
           { id: 'IDC_TWEAK_LINE_MOVE', input: 'optLineMove', label: 'Right-drag to move units into a line' },
           { id: 'IDC_TWEAK_DIRECT_CONTROL', input: 'optDirectControl', label: 'Allow direct control of a unit' },
-          { id: 'IDC_TWEAK_CLEAR_SHOTS', input: 'optClearShots', label: 'Land units move to get a clear shot' }
+          { id: 'IDC_TWEAK_CLEAR_SHOTS', input: 'optClearShots', label: 'Land units move to get a clear shot' },
+          { id: 'IDC_TWEAK_SINGLE_UNITS', input: 'optSingleUnits', label: 'Order each fighter and soldier on its own' }
         ]
       }
     ]

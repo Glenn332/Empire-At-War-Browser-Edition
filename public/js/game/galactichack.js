@@ -1,3 +1,4 @@
+import { showPlayers } from './campaignview.js';
 import { panelSide, offerPanel } from './panelside.js';
 import { startRemoval } from './galacticcorruption.js';
 import { db } from '../gamedata.js';
@@ -43,12 +44,12 @@ export function executeHack(game, actor, planet, free = false) {
     player = playerOf(g, actor.owner),
     cost = free ? 0 : hackCost();
   if (!player || actor.dead || !target(game, actor, planet) || player.credits < cost) {
-    if (key(actor.owner) === key(game.me)) game.audio?.play('GUI_Bad_Sound');
+    showPlayers(game, actor.owner, 'sound', 'GUI_Bad_Sound');
     return false;
   }
   if (cost) adjustCredits(g, player.faction, -cost);
   if (startRemoval(game, planet, 5)) game.story?.generic?.('decrease_corruption');
-  if (!free) game.audio?.play(db.faction(player.faction)?.str('SFXEvent_Hack_Success').trim());
+  if (!free) showPlayers(game, player.faction, 'sound', db.faction(player.faction)?.str('SFXEvent_Hack_Success').trim());
   game.story?.abilityLanded?.(planet, actor);
   scheduleHeroRespawn(game, actor.record || actor, planet, actor.owner, null, 0, true);
   game.story?.despawn?.(actor);

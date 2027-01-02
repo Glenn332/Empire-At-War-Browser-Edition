@@ -42,7 +42,7 @@ export function logLegend() {
     colors = db.constants.vec('Planet_Ability_RGBs', []);
   return icons.slice(0, texts.length).map((icon, i) => ({ icon, text: db.t(texts[i]), color: colors.slice(i * 3, i * 3 + 3) }));
 }
-export { advisorHints } from './advisorhints.js';
+export { advisorHints, chooseAdvisorHints } from './advisorhints.js';
 export function techTreeDialog(faction, space = false) {
   const name = db.faction(faction)?.str('Tech_Tree_Dialog_Name') || 'IDD_TECH_TREE_REBEL';
   return name + (space ? '_SPACE' : '');

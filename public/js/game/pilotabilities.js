@@ -192,6 +192,7 @@ export class PilotAbilities {
     const guard = target.abilities?.find(({ def, active }) => active && def.skill?.No_Damage);
     if (!guard) return false;
     const { time, fx } = this.world;
+    this.world.forEveryone?.();
     if (time >= this.pingAt && options.x !== undefined) {
       this.pingAt = time + PING_EVERY;
       fx.hit(options.x, options.y, options.z, 8);
@@ -212,6 +213,7 @@ export class PilotAbilities {
   sound({ sounds }, when, place, from = place) {
     const row = sounds.find(({ at }) => at.includes(when)),
       event = row?.events.find(name => db.sfx.has(name.toUpperCase()));
+    this.world.forEveryone?.();
     if (event) this.world.audio.playAt?.(from.player, event, place.x, place.y, place.type ? place : null, place.z);
   }
 

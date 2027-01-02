@@ -376,7 +376,7 @@ for (const net of [false, true]) {
   const r = { mode: 'space', planet: planet.index, sides: [foe, me], alive: ['0:0'], winner: 'defender' };
   const tally = game.battleTally(r);
   assert.deepEqual([tally.mine, tally.theirs, tally.won], [1, 3, true], 'losses on each side, from your side');
-  game.logBattle(r, tally);
+  game.logBattle(r, [[me, tally]]);
   assert.equal(located.length, 1);
   assert.deepEqual([located[0][0], located[0][2]], [planet.index, 'battle'], 'logged at the planet as a battle');
   const { battleLine } = await import('../public/js/game/galacticpending.js');
@@ -384,7 +384,7 @@ for (const net of [false, true]) {
   const empty = galaxy.planets.find(p => !p.background && !p.garrison.length && !p.groundStructures.length);
   if (empty) {
     const landing = { mode: 'land', planet: empty.index, sides: [me, empty.owner], participants: [], alive: [], winner: 'attacker' };
-    game.logBattle(landing, game.battleTally(landing));
+    game.logBattle(landing, [[me, game.battleTally(landing)]]);
     assert.equal(located.length, 1, 'landing on an undefended planet is no battle');
   }
 }

@@ -49,7 +49,7 @@ import { fontFamily, loadGameFonts } from '../fonts.js';
 import { fontPixels } from '../fontpolicy.js';
 import { gfx, pixelRatio, gammaOn, frameCap, FrameGate } from '../gfx.js';
 import { loadCampaignData, findCampaign, missingCampaignText, MissingCampaignError, startingGalaxy, snapshotGalaxy, applyGalaxy, stampIds, PLANET_RADIUS, isHumanFaction, onOrbit, placeStartingForce, nameGalacticUnits } from './galaxy.js';
-import { CampaignEvents } from './campaignview.js';
+import { CampaignEvents, showPlayers, watchingSides } from './campaignview.js';
 import { GalacticNet, orders, runCommand, galaxyHash, recordRef, fromRecordRef } from './galacticnet.js';
 import { MpBattles } from './galacticmpbattle.js';
 import { seedSim, simSeed, simRandomState, setSimRandomState } from './simrandom.js';
@@ -141,8 +141,8 @@ import { FleetLines } from './fleetlines.js';
 import { stepPolitics, onControllerChange, politicalGroups, surfaceReachable } from './galacticpolitics.js';
 import { stepDetection } from './galacticdetect.js';
 import { stageStart } from './transit.js';
-import { startStrategicMusic } from './galacticmusic.js';
-import { flashSpawned, stepDualFlash, stepPlanetControlFlashes, drawPlanetFlash } from './tutorialrewards.js';
+import { playScriptMusic, startStrategicMusic } from './galacticmusic.js';
+import { flashSpawned, tutorialFx, stepDualFlash, stepPlanetControlFlashes, drawPlanetFlash } from './tutorialrewards.js';
 import { TacticalMovies } from './tacticalmovies.js';
 import { pressed, held, edgePan, mouseBind, scrollRate, galacticZoomStep, fastScrollFactor } from './keybinds.js';
 import { DoubleClick } from './doubleclick.js';
@@ -447,7 +447,7 @@ export class GalacticGame {
     g.storyEntry = (fleet, planet) => !!this.story?.entryAllowed?.(fleet, planet);
     g.onBounce = (fleet, to) => this.story?.fleetBounced?.(fleet, g.planets[to]);
     g.onDepart = f => {
-      if (visibleTransit(g, f, this.me)) this.audio?.play?.('Galactic_Fleet_Hyperspace');
+      showPlayers(this, null, 'depart', f.owner, f.leg.a, f.leg.b);
     };
     this.victory = new GalacticVictory(this);
     this.me = this.setup.net ? this.localFaction : db.faction(g.active)?.name || g.players[0]?.faction;
@@ -627,7 +627,7 @@ export class GalacticGame {
         if (g === this.galaxy) this.story?.unitLanded?.(planet, unit);
       }),
       onControllerChange((planet, old, now, bonus) => {
-        if (!this.over) this.planetChangedHands(planet, old, now, bonus);
+        if (!this.over) showPlayers(this, null, 'capture', planet.index, old, now, bonus);
       })
     );
     g.hostSnapshot = () => ({
@@ -966,8 +966,9 @@ export class GalacticGame {
     this.overview?.refresh();
     this.ui?.refresh();
   }
-  async planetAbilityEffect(p, name, bone) {
-    const type = db.type(name),
+  async planetAbilityEffect(planetIndex, name, bone) {
+    const p = this.galaxy.planets[planetIndex],
+      type = db.type(name),
       file = type?.str('Space_Model_Name') || type?.str('Land_Model_Name') || name;
     if (!file) return;
     const [, definition] = await Promise.all([this.planetViews[p.index]?.destroyedLoad, loadParticles(file)]);
@@ -1746,13 +1747,27 @@ export class GalacticGame {
     g.fleets = keep;
   }
 
+  // A fleet of `owner` has left planet `from` for planet `to`.
+  fleetDeparted(owner, from, to) {
+    const seen = this.galaxy.fleets.some(
+      fleet => fleet.owner === owner && fleet.leg?.a === from && fleet.leg.b === to && visibleTransit(this.galaxy, fleet, this.me)
+    );
+    if (seen) this.audio?.play?.('Galactic_Fleet_Hyperspace');
+  }
+
   warnApproaching() {
     const seen = (this.legsSeen ||= new WeakMap()),
       first = !this.legsPrimed;
     this.legsPrimed = true;
     for (const f of this.galaxy.fleets) {
-      if (!f.leg || seen.get(f) === f.leg) continue;
-      seen.set(f, f.leg);
+      if (!f.leg) {
+        seen.delete(f);
+        continue;
+      }
+      // named by its ends: a player who gets the map from the host gets a new record of the same leg each time
+      const leg = f.leg.a + '>' + f.leg.b;
+      if (seen.get(f) === leg) continue;
+      seen.set(f, leg);
       const p = this.galaxy.planets[f.leg.b];
       if (first || !p || p.owner !== this.me || relation(f.owner, this.me) !== 1 || hidden(f)) continue;
       if (!this.galaxy.fleets.some(x => x.planet === p.index && !x.leg && x.owner === this.me && x.units.length)) continue;
@@ -1770,8 +1785,9 @@ export class GalacticGame {
     }
   }
 
-  planetChangedHands(planet, old, now, bonus) {
-    const mine = now === this.me,
+  planetChangedHands(planetIndex, old, now, bonus) {
+    const planet = this.galaxy.planets[planetIndex],
+      mine = now === this.me,
       name = f => db.t(db.faction(f)?.str('Text_ID')) || f || '';
     const text = String(db.t(mine && bonus ? 'TEXT_PLANET_CHANGED_HANDS_BONUS' : 'TEXT_PLANET_CHANGED_HANDS'));
     const args = [db.t(planet.type.str('Text_ID')) || planet.name, name(old), name(now), bonus];
@@ -1818,8 +1834,26 @@ export class GalacticGame {
     this.hudTimer = 0;
   }
 
-  heroRespawned(planet, fleet) {
-    flashSpawned(this, planet, fleet);
+  // `slot` is the orbital slot the hero came back in, null for one on the ground.
+  heroRespawned(planetIndex, owner, slot) {
+    const fleet =
+      slot === null ? null : this.galaxy.fleets.find(f => f.planet === planetIndex && !f.leg && f.owner === owner && (f.slot ?? 0) === slot);
+    flashSpawned(this, this.galaxy.planets[planetIndex], fleet || null);
+  }
+
+  highlightPlanet(planetIndex, on, id) {
+    const p = this.galaxy.planets[planetIndex],
+      name = 'planet:' + id;
+    if (!on) tutorialFx(this).highlight(name, false);
+    else if (this.scene) tutorialFx(this).highlight(name, true, { scene: this.scene, position: { x: p.pos[0], y: p.pos[1], z: p.pos[2] || 0 } });
+  }
+
+  scriptMusic(name) {
+    playScriptMusic(this, name);
+  }
+
+  resumeStrategicMusic() {
+    startStrategicMusic(this, true);
   }
 
   async fleetView(f) {
@@ -3285,6 +3319,8 @@ export class GalacticGame {
     const me = this.me,
       audio = this.audio;
     if (String(faction).toUpperCase() === String(me).toUpperCase()) return fn();
+    const localAudio = this.localAudio;
+    this.localAudio ||= audio;
     this.me = faction;
     this.audio = SILENT;
     try {
@@ -3292,6 +3328,7 @@ export class GalacticGame {
     } finally {
       this.me = me;
       this.audio = audio;
+      this.localAudio = localAudio;
     }
   }
   syncFleetViews() {
@@ -3373,7 +3410,7 @@ export class GalacticGame {
         this.launchingBattle = null;
       }
     }
-    if (mode === 'land' && attacker === this.me) this.audio?.play(db.faction(this.me)?.str('SFXEvent_Land_Invasion_Commencing'));
+    if (mode === 'land') showPlayers(this, attacker, 'sound', db.faction(attacker)?.str('SFXEvent_Land_Invasion_Commencing'));
     this.battle = {
       p,
       attacker,
@@ -3743,7 +3780,7 @@ export class GalacticGame {
     takeLateFleets(this, r, gids);
     const story = this.story,
       context = story && this.galaxy.planets[r.planet] ? story.battleContext(this.galaxy.planets[r.planet], r.sides) : null,
-      tally = this.battleTally(r, gids);
+      tallies = this.battleTallies(r, gids);
     const told = (planet, dead, winnerIndex, space, ships) => {
       if (r.sides && planet) this.ai?.plans?.conflict?.(planet, r.sides, space, false);
       if (!story) return;
@@ -3788,7 +3825,7 @@ export class GalacticGame {
         story?.planetCaptured(pl, old);
       }
       if (pl) told(pl, dead, r.winner === 'attacker' ? 0 : 1, false);
-      this.logBattle(r, tally);
+      this.logBattle(r, tallies);
       this.lastResult = r;
       return;
     }
@@ -3872,19 +3909,22 @@ export class GalacticGame {
       const object = story?.objectWrappers?.get(u)?.__object;
       if (object) object.dead = true;
     }
-    this.logBattle(r, tally);
+    this.logBattle(r, tallies);
     this.lastResult = r;
   }
 
-  // Losses on each side of a fought battle, counted before the result is applied, from the side of the local
-  // player (or the attacker when they only watched). A landing on a planet nobody defends is no battle.
-  battleTally(r, gids = null) {
+  battleTallies(r, gids) {
+    return watchingSides(this).map(viewer => [viewer, this.battleTally(r, gids, viewer)]);
+  }
+
+  // Losses on each side of a fought battle, counted before the result is applied, from the side of `local`
+  // (or the attacker when they only watched). A landing on a planet nobody defends is no battle.
+  battleTally(r, gids = null, local = this.localFaction ?? this.me) {
     const g = this.galaxy,
       pl = g.planets[r.planet];
     if (!pl || !r.sides || !r.winner) return null;
     const up = s => String(s ?? '').toUpperCase(),
-      local = this.localFaction ?? this.me,
-      side = r.sides.some(s => up(s) === up(local)) ? local : r.sides[0],
+      side = r.sides.find(s => up(s) === up(local)) ?? r.sides[0],
       alive = new Set(r.alive || []),
       tally = { side, mine: 0, theirs: 0, defenders: 0 };
     const count = (owner, gid) => {
@@ -3916,11 +3956,13 @@ export class GalacticGame {
   }
 
   // a fought battle goes into recent events with the same line an auto-resolved one gets
-  logBattle(r, t) {
+  logBattle(r, tallies) {
     const pl = this.galaxy.planets[r.planet];
-    if (!t || !pl || !t.defenders) return;
+    if (!pl) return;
     const name = db.t(pl.type.str('Text_ID')) || pl.name;
-    this.galacticLog?.locate(r.planet, battleLine(t.side, t.won, r.mode !== 'land', name, t.mine, t.theirs), 'battle');
+    for (const [viewer, t] of tallies)
+      if (t?.defenders)
+        showPlayers(this, viewer, 'locate', r.planet, battleLine(t.side, t.won, r.mode !== 'land', name, t.mine, t.theirs), 'battle');
   }
   inBattle(f, r) {
     return r.sides ? r.sides.includes(f.owner) : true;
@@ -4914,8 +4956,7 @@ export class GalacticGame {
         for (const item of completed.interrupted || []) {
           const text = String(db.t('TEXT_TOOLTIP_INTERRUPTED_PRODUCTION')).replace('%s', db.t(item.planet.type.str('Text_ID')) || item.planet.name);
           const options = { urgent: true, color: [0, 193, 91], planet: item.planet.index, kind: 'production' };
-          if (item.owner === this.me) this.galacticLog?.message(text, options);
-          this.campaignEvents?.add('log', [text, options], { faction: item.owner });
+          showPlayers(this, item.owner, 'log', text, options);
         }
         if (completed.length) {
           this.mergeFleets();
@@ -4925,19 +4966,15 @@ export class GalacticGame {
             const sound = done.type.str('SFXEvent_Build_Complete');
             const nameOf = type => db.t(type.str('Text_ID')) || type.name;
             const text = done.refit ? ownText('{name} refitted as {name2}', { name: nameOf(done.from), name2: nameOf(done.type) }) : nameOf(done.type) + ' produced';
-            if (done.owner === (this.localFaction ?? this.me)) {
-              this.audio?.play(sound);
-              this.galacticLog?.locate(done.planet, text, 'production');
-            }
-            this.campaignEvents?.add('sound', [sound], { faction: done.owner });
-            this.campaignEvents?.add('locate', [done.planet, text, 'production'], { faction: done.owner });
+            showPlayers(this, done.owner, 'sound', sound);
+            showPlayers(this, done.owner, 'locate', done.planet, text, 'production');
           }
           for (const done of completed)
             if (done.tech !== undefined) {
               this.story?.signalTech(done.owner, done.tech);
               const p = this.galaxy.players.find(q => q.faction === done.owner);
-              if (done.owner === (this.localFaction ?? this.me) && p?.techUnlocked?.length)
-                this.audio?.play?.(db.faction(done.owner)?.str('SFXEvent_New_Construction_Options_Available'));
+              if (p?.techUnlocked?.length)
+                showPlayers(this, done.owner, 'sound', db.faction(done.owner)?.str('SFXEvent_New_Construction_Options_Available'));
             }
           if (this.story)
             for (const done of completed) {
@@ -4989,7 +5026,8 @@ export class GalacticGame {
         this.battles.update();
         stepVisibility(this.galaxy, this.me, dt * LOGIC_FPS);
         if (this.net) stepOtherVisibility(this.galaxy, dt * LOGIC_FPS);
-        if (this.galaxy.visibility?.revealed) this.audio?.playAudioEvent('SFXEvent_Planet_Revealed');
+        for (const state of [this.galaxy.visibility, ...Object.values(this.galaxy.visibilityByFaction || {})])
+          if (state?.revealed) showPlayers(this, state.viewer, 'audioEvent', 'SFXEvent_Planet_Revealed');
         this.popCapWarning();
         this.victory.update();
       }
@@ -5056,6 +5094,8 @@ export class GalacticGame {
       this.slicePanel?.refresh();
       this.sabotagePanel?.refresh();
     }
+    const replica = this.net?.lock?.campaignStream;
+    if (replica?.glide && !this.paused && !this.busy && !this.held) replica.glide(real * this.rate * LOGIC_FPS);
     for (const f of this.galaxy.fleets) {
       this.placeFleet(f);
       const inst = this.fleetViews.get(f)?.inst;

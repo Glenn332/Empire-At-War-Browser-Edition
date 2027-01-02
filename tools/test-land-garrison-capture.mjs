@@ -13,7 +13,7 @@ globalThis.fetch = async input => {
 const { db, loadGameData } = await import('../public/js/gamedata.js');
 await loadGameData();
 const { LandWorld, LandSquad, landUnit } = await import('../public/js/game/land.js');
-const { putInside } = await import('../public/js/game/landbase.js');
+const { putInside, canGarrison, hostOf, usedOf } = await import('../public/js/game/landbase.js');
 
 const world = Object.assign(Object.create(LandWorld.prototype), {
   team: [0, 1],
@@ -68,8 +68,7 @@ assert.equal(pt.side, 1, 'the new owner garrisoning it holds it the same way');
 
 // A squad usually goes in before its formation reaches the door. The path it had left must go, or the
 // garrison counts as moving and its gunners never pick a target.
-const host = make(trooper, 0, 1000, { structure: true, captures: false, slots: 5, ports: 2, holds: [], accepts: new Set(trooper.list('Garrison_Category').map(c => c.toUpperCase())) });
-assert(host.accepts.size, 'Stormtroopers have a garrison category');
+const host = make(trooper, 0, 1000, { structure: true, captures: false, slots: 5, ports: 2, holds: [] });
 const walker = make(trooper, 0, 1050, { captures: true, baseRange: 100, holder: { visible: true }, guns: [{ baseRange: 200 }] });
 walker.squad.box = { path: [{ x: 1020, y: 0 }, { x: 1010, y: 0 }], speed: 40 };
 assert(putInside(world, walker.squad, host));
@@ -78,4 +77,42 @@ assert(walker.gunner, 'the first unit in takes a gun port');
 const mult = db.constants.num('Garrisoned_Max_Attack_Distance_Multiplier', 1.5);
 assert.equal(walker.guns[0].baseRange, 200 * mult, 'hardpoint guns get the garrison range bonus like the main weapon');
 assert.equal(walker.squad.box.path.length, 0, 'the formation path is cleared once the whole squad is inside');
+
+// The garrison settings of infantry are on its team: no rebel soldier has a Garrison_Category of its own.
+const holder = name => {
+  const type = db.type(name);
+  const unit = make(type, 0, 3000, { structure: true, hitRadius: 30 });
+  hostOf(unit, type);
+  return unit;
+};
+const company = name => {
+  const type = db.type(name),
+    soldier = db.type(type.list('Company_Units')[0]);
+  const squad = new LandSquad(world, type, 0);
+  for (let n = 0; n < 5; n++)
+    squad.members.push(
+      landUnit({ type: soldier, side: 0, squad, x: 3000, y: 0, z: 0, health: 10, maxHealth: 10, dead: false, inside: null, path: [], baseRange: 100, holder: { visible: true }, guns: [] })
+    );
+  return squad;
+};
+const rebelBunker = holder('Garrison_Bunker_Rebel'),
+  transport = holder('Gallofree_HTT_Transport');
+assert.equal(db.type('Rebel_Trooper').str('Garrison_Category'), '');
+for (const name of ['Rebel_Infantry_Squad', 'Rebel_Tank_Buster_Squad', 'Imperial_Stormtrooper_Squad']) {
+  assert(canGarrison(world, company(name), rebelBunker), name + ' fits in a bunker');
+  assert(canGarrison(world, company(name), transport), name + ' fits in a transport');
+}
+const tank = make(db.type('T2B_Tank'), 0, 3000);
+assert(!canGarrison(world, tank.squad, rebelBunker), 'a bunker takes no vehicles');
+assert(canGarrison(world, tank.squad, transport), 'the transport takes light vehicles');
+for (let n = 1; n <= rebelBunker.slots; n++) {
+  const squad = company('Rebel_Infantry_Squad');
+  assert(putInside(world, squad, rebelBunker));
+  assert(squad.members.every(unit => unit.inside === rebelBunker), 'the whole squad goes in');
+  assert.equal(usedOf(rebelBunker), n, 'a squad takes one slot');
+}
+assert(!canGarrison(world, company('Rebel_Infantry_Squad'), rebelBunker), 'a full bunker takes no more');
+assert.equal(holder('Gargantuan_Battle_Platform').slots, 4, 'the garrison behavior makes a holder, not the property');
+const alone = make(db.type('Squad_Rebel_Trooper'), 0, 3000);
+assert(canGarrison(world, alone.squad, transport), 'a soldier on his own can still go in');
 console.log('land garrison capture ok');
