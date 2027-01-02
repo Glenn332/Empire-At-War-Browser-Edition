@@ -136,7 +136,8 @@ function isFrameShown() {
 
 function isPageInFront() {
   if (document.visibilityState !== 'visible' || !isFrameShown()) return false;
-  return document.elementFromPoint(trap.x, trap.y)?.tagName !== 'IFRAME';
+  // (asking what lies at a point makes the browser lay out the page, so it is only asked when there is a frame)
+  return !document.getElementsByTagName('iframe').length || document.elementFromPoint(trap.x, trap.y)?.tagName !== 'IFRAME';
 }
 
 // The battle is seen in a VR headset (game/headsetbattle.js), which then has the controller read before its frames.

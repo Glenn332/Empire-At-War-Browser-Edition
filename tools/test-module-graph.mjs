@@ -144,7 +144,7 @@ const scan = directory => {
 };
 scan(js);
 
-const required = ['spacebattleworker.js', 'jobworker.js', 'pathworker.js', 'collectworker.js', 'renderworker.js', 'particleworker.js'];
+const required = ['spacebattleworker.js', 'jobworker.js', 'pathworker.js', 'collectworker.js', 'renderworker.js', 'particleworker.js', 'radariconworker.js'];
 for (const name of required)
   assert.ok(
     [...workers.keys()].some(f => path.basename(f) === name),

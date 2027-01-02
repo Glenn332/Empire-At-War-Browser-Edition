@@ -33,7 +33,7 @@ import { ChaseView } from './chaseview.js';
 import { TrackCam, TRACK_LOOK } from './trackcam.js';
 import { playerSpecial, specialTargets } from './superweapon.js';
 import { showsHealthBar } from './healthbars.js';
-import { grabBarArt, grabIconSize, grabHealthWidth, drawSquadronHealth, GrabIconStamps } from './grabicon.js';
+import { grabBarArt, grabIconSize, grabHealthWidth, drawSquadronHealth, drawPieceAt, GrabIconStamps } from './grabicon.js';
 import { escapeStoryCutscene } from './cutsceneskip.js';
 import { pilotSquadron } from './squadronpiloting.js';
 import { ownLine, ownText } from '../ownlabels.js';
@@ -2096,7 +2096,7 @@ export class UI {
         if (showHealth) {
           const fraction = s.healthFrac;
           if (squadronBar) {
-            drawSquadronHealth(g, iconAtlas(), squadronBar, centerX, y, unit, fraction);
+            drawSquadronHealth(g, iconAtlas(), squadronBar, centerX, y, unit, fraction, this.r.overlayRatio);
           } else {
             g.fillStyle = 'rgba(0,0,0,0.6)';
             g.fillRect(x - 1, y - 1, w + 2, 5);
@@ -2123,7 +2123,7 @@ export class UI {
               fw = Math.round(rect.w * k),
               fh = Math.round(rect.h * k);
             const fx = Math.round(p.x + Math.max(size, w) / 2 + 1);
-            g.drawImage(iconAtlas(), rect.x, rect.y, rect.w, rect.h, fx, Math.round(y + 3 - fh), fw, fh);
+            drawPieceAt(g, iconAtlas(), rect, fx, Math.round(y + 3 - fh), fw, fh, this.r.overlayRatio, (this.garrisonFlags ||= {}));
           }
         }
         if (showHealth && !s.isSquad && s.maxShield > 0 && (s.selected || !s.type.bool('GUI_Hide_Health_Bar'))) {

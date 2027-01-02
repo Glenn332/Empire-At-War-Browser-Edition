@@ -885,6 +885,7 @@ export class Renderer {
     this.overlay.width = w * pr;
     this.overlay.height = h * pr;
     this.ctx.setTransform(pr, 0, 0, pr, 0, 0);
+    this.overlayRatio = pr;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     if (this.post) this.post.resize(w, h);

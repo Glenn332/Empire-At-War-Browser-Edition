@@ -218,7 +218,8 @@ export class AbilityShapes {
         for (const { mesh } of made.surfaces.slice(from)) made.parts.push([mesh, part]);
       });
     });
-    unit.obj.updateMatrixWorld();
+    // (the parts of a ship that stands in its plain pose are placed in their batches, not in their own matrices)
+    unit.obj.updateMatrixWorld(true);
     for (const bent of shape.bent) bent.follow();
     for (const [mesh, part] of shape.parts) {
       mesh.matrix.copy(part.matrixWorld);

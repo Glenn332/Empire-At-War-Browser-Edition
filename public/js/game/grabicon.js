@@ -53,11 +53,73 @@ function drawHealthLayer(context, atlas, texture, x, y, scale, fraction) {
   else context.drawImage(atlas, texture.x, texture.y, texture.w, texture.h, x - width / 2, y - height / 2, width * fraction, height);
 }
 
-// Smooth_Bar shortens the chosen overlay from the right, keeping its left edge fixed.
-export function drawSquadronHealth(context, atlas, health, centerX, centerY, hudScale, fraction) {
+// A picture for a context of pixelRatio pixels a unit, width by height units in size, painted once.
+function paintOnce(width, height, pixelRatio, paint) {
+  const picture = document.createElement('canvas');
+  picture.width = width * pixelRatio;
+  picture.height = height * pixelRatio;
+  const context = picture.getContext('2d');
+  context.scale(pixelRatio, pixelRatio);
+  paint(context);
+  return picture;
+}
+
+// Whether what is painted for one place looks the same at every other place a whole number of units away.
+const fallsOnPixels = pixelRatio => pixelRatio > 0 && Number.isInteger(pixelRatio) && typeof document !== 'undefined';
+
+// The bar of one level with both its layers in one picture. Every bar on screen falls on the same part of a pixel (the
+// icons stand at whole places), so the picture is the same for all of them and is drawn without any scaling.
+function keptBar(atlas, health, level, scale, offsetX, offsetY, pixelRatio) {
+  const isSame = (a, b) => Math.abs(a - b) < 1e-6;
+  let kept = health.kept;
+  if (!kept || kept.atlas !== atlas || kept.scale !== scale || kept.pixelRatio !== pixelRatio || !isSame(kept.offsetX, offsetX) || !isSame(kept.offsetY, offsetY))
+    kept = health.kept = { atlas, scale, pixelRatio, offsetX, offsetY, bars: [] };
+  return (kept.bars[level] ||= (() => {
+    const layers = [health.backgrounds[level], health.overlays[level]].filter(Boolean),
+      left = Math.max(...layers.map(layer => (layer.w * scale) / 2)),
+      top = Math.max(...layers.map(layer => (layer.h * scale) / 2)),
+      x = Math.ceil(left - offsetX) + 1,
+      y = Math.ceil(top - offsetY) + 1,
+      width = x + Math.ceil(left + offsetX) + 1,
+      height = y + Math.ceil(top + offsetY) + 1;
+    return { x, y, width, height, picture: paintOnce(width, height, pixelRatio, context => drawBarLayers(context, atlas, health, level, scale, x + offsetX, y + offsetY)) };
+  })());
+}
+
+// An atlas piece at a size on screen, for places at whole units.
+export function drawPieceAt(context, atlas, piece, x, y, width, height, pixelRatio, kept) {
+  if (!fallsOnPixels(pixelRatio)) {
+    context.drawImage(atlas, piece.x, piece.y, piece.w, piece.h, x, y, width, height);
+    return;
+  }
+  const key = width * 4096 + height;
+  if (kept.atlas !== atlas || kept.pixelRatio !== pixelRatio) Object.assign(kept, { atlas, pixelRatio, pictures: new Map() });
+  let picture = kept.pictures.get(key);
+  if (!picture) {
+    picture = paintOnce(width, height, pixelRatio, own => own.drawImage(atlas, piece.x, piece.y, piece.w, piece.h, 0, 0, width, height));
+    kept.pictures.set(key, picture);
+  }
+  context.drawImage(picture, x, y, width, height);
+}
+
+// pixelRatio: how many pixels the context has a unit, when that is known.
+export function drawSquadronHealth(context, atlas, health, centerX, centerY, hudScale, fraction, pixelRatio = 0) {
   const level = Math.max(0, Math.min(health.lastLevel, Math.ceil(fraction * health.maximum))),
-    fill = health.smooth && health.lastLevel ? level / health.lastLevel : 1,
     scale = health.scale * hudScale;
+  if (!fallsOnPixels(pixelRatio) || !(health.backgrounds[level] || health.overlays[level])) {
+    drawBarLayers(context, atlas, health, level, scale, centerX, centerY);
+    return;
+  }
+  // (never split at a round part of a pixel, where two bars could fall to different sides)
+  const column = Math.round(centerX - 0.123),
+    row = Math.round(centerY - 0.123),
+    bar = keptBar(atlas, health, level, scale, centerX - column, centerY - row, pixelRatio);
+  context.drawImage(bar.picture, column - bar.x, row - bar.y, bar.width, bar.height);
+}
+
+// Smooth_Bar shortens the chosen overlay from the right, keeping its left edge fixed.
+function drawBarLayers(context, atlas, health, level, scale, centerX, centerY) {
+  const fill = health.smooth && health.lastLevel ? level / health.lastLevel : 1;
   drawHealthLayer(context, atlas, health.backgrounds[level], centerX, centerY, scale, 1);
   drawHealthLayer(context, atlas, health.overlays[level], centerX, centerY, scale, fill);
 }
