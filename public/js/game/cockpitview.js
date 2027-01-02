@@ -9,7 +9,7 @@ import { cockpitFor, loadCockpits } from './cockpitfiles.js';
 import { CockpitControls } from './cockpitcontrols.js';
 import { CockpitLight } from './cockpitlight.js';
 import { CockpitParts } from './cockpitparts.js';
-import { cutPieces } from './cockpitpieces.js';
+import { addPieces, cutPieces } from './cockpitpieces.js';
 import { CockpitScreens } from './cockpitscreens.js';
 
 const NEAR = 0.5; // the nearest thing drawn while inside
@@ -136,6 +136,11 @@ export class CockpitView {
     this.sway = { ahead: 0, left: 0, up: 0, roll: 0, speed: 0, thrust: 0 };
   }
 
+  // How far the pilot can look round, in the cockpit or from behind the craft.
+  get reach() {
+    return this.isInside ? LOOK : null;
+  }
+
   get isInside() {
     return this.inside > 0.9;
   }
@@ -161,14 +166,19 @@ export class CockpitView {
 
   async build(cockpit) {
     const building = (this.building = {}),
-      model = await loadALO(cockpit.model);
+      borrowed = cockpit.pieces.filter(({ from }) => from),
+      names = [...new Set([cockpit.model, ...borrowed.map(({ from }) => from)])],
+      models = new Map(await Promise.all(names.map(async name => [name, await loadALO(name)]))),
+      model = models.get(cockpit.model);
+    for (const name of names) if (name !== cockpit.model && !models.get(name)) console.warn(`Cockpit ${cockpit.name}: ${name} was not found`);
     if (!model) throw new Error(`${cockpit.model} was not found`);
-    if (cockpit.lit) await loadEffectsOf(model);
+    if (cockpit.lit) for (const each of models.values()) if (each) await loadEffectsOf(each);
     if (this.building !== building) return;
     const pictures = this.screens?.use(cockpit) || new Map(),
       grid = new Uint8Array(GRID.across * GRID.up),
       group = new THREE.Group(),
-      { meshes, bones } = cutPieces(model, cockpit.pieces, ({ name }) => pictures.has(name.toUpperCase())),
+      own = cutPieces(model, cockpit.pieces.filter(({ from }) => !from), ({ name }) => pictures.has(name.toUpperCase())),
+      { meshes, bones } = addPieces(own, borrowed, from => models.get(from)),
       hung = [...cockpit.controls, ...cockpit.pieces.map(({ name, isShared }) => ({ bone: name, isShared }))],
       parts = cockpit.parts.length || hung.length ? new CockpitParts(cockpit.parts, bones, hung) : null,
       light = new CockpitLight();

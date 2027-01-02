@@ -1,6 +1,7 @@
 // Parts of a cockpit that its model has no bone for: <Piece> in the file of the cockpits (cockpitfiles.js) names a box, and
 // everything of the model that lies wholly inside it is cut out and hung on a bone of its own. So a stick or a button that
-// is only drawn can move, and hands can use it (cockpitcontrols.js).
+// is only drawn can move, and hands can use it (cockpitcontrols.js). A piece can also come from the model of another
+// cockpit (From), for one that has no such part.
 const STREAM_SIZES = { pos: 3, uv: 2, nrm: 3, tan: 3, bin: 3, col: 4 };
 const CLOSE = 1e4; // points that are the same to a ten-thousandth belong together
 
@@ -66,6 +67,42 @@ function cut(geometry, isIn, pivot) {
   return { ...geometry, vertices: { ...vertices, ...streams }, indices: new indices.constructor(own), nVerts: kept.length };
 }
 
+const boneAt = ({ name, pivot, at = [0, 0, 0] }) => {
+  const [x, y, z] = pivot.map((value, axis) => value + at[axis]);
+  return { name, parent: -1, matrix: [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z] };
+};
+
+// The same meshes and bones with pieces of other models added. modelOf: the model of a piece's From, if it was found.
+export function addPieces({ meshes, bones }, pieces, modelOf) {
+  const all = [...meshes],
+    own = [...bones],
+    boneFor = piece => {
+      const bone = own.findIndex(({ name }) => name === piece.name);
+      return bone < 0 ? own.push(boneAt(piece)) - 1 : bone;
+    };
+  for (const from of new Set(pieces.map(each => each.from))) {
+    const model = modelOf(from);
+    if (!model) continue;
+    // (a part of its own for each line, as each may have its own picture)
+    const taken = pieces.filter(each => each.from === from),
+      // (a further line of a part is measured from the bone that part already has)
+      lines = taken.map((piece, index) => {
+        const known = own.find(({ name, matrix }) => name === piece.name && matrix) || boneAt(taken.find(({ name }) => name === piece.name));
+        return { ...piece, name: String(index), pivot: [3, 7, 11].map((cell, axis) => known.matrix[cell] - piece.at[axis]) };
+      }),
+      there = cutPieces(model, lines);
+    for (const mesh of there.meshes) {
+      if (mesh.bone < model.bones.length) continue;
+      const piece = taken[+there.bones[mesh.bone].name],
+        bone = boneFor(taken.find(({ name }) => name === piece.name));
+      all.push({ ...mesh, name: piece.name, bone, subs: piece.texture ? mesh.subs.map(sub => painted(sub, piece.texture)) : mesh.subs });
+    }
+  }
+  return { meshes: all, bones: own };
+}
+
+const painted = ({ material, ...sub }, BaseTexture) => ({ ...sub, material: { ...material, params: { ...material.params, BaseTexture } } });
+
 // The meshes and bones of a model with the pieces cut out of it. A piece the model has nothing for gets no bone. isWhole:
 // whether a mesh is left alone, as the screens are. The model itself stays as it is, as others have it too.
 export function cutPieces({ meshes, bones }, pieces, isWhole = () => false) {
@@ -73,9 +110,9 @@ export function cutPieces({ meshes, bones }, pieces, isWhole = () => false) {
   const own = [...bones],
     boneOf = new Map(),
     made = [];
-  const boneFor = ({ name, pivot: [x, y, z] }) => {
-    if (!boneOf.has(name)) boneOf.set(name, own.push({ name, parent: -1, matrix: [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z] }) - 1);
-    return boneOf.get(name);
+  const boneFor = piece => {
+    if (!boneOf.has(piece.name)) boneOf.set(piece.name, own.push(boneAt(piece)) - 1);
+    return boneOf.get(piece.name);
   };
   for (const mesh of meshes) {
     if (isWhole(mesh)) {

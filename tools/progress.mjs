@@ -1048,7 +1048,7 @@ const GROUPS = [
       [
         'Cockpits from mods',
         P,
-        'Our own extension. A mode of a mod with Direct_Control can name a file of cockpits: a model for each craft and live screens on it that a script draws. Players switch between the cockpit and the view from behind with B while they fly. Without such a mode nothing of it is loaded, so Battlefront keeps its views. Each player sees it on their own computer, and players without the mod keep the view from behind.'
+        'Our own extension. A mode of a mod with Direct_Control can name a file of cockpits: a model for each craft and live screens on it that a script draws. Players switch between the cockpit and the view from behind with B while they fly. A stick and a throttle move as the craft is steered with the mouse and changes speed, and a cockpit without them can take them from the model of another. Without such a mode nothing of it is loaded, so Battlefront keeps its views. Each player sees it on their own computer, and players without the mod keep the view from behind.'
       ],
       [
         'A flight HUD from mods',
