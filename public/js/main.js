@@ -1625,6 +1625,7 @@ class Game {
       renderer: this.renderer.renderer,
       parent: $('hud'),
       net: this.lock ? () => this.lock.netStats(TICK) : null,
+      ticks: () => (this.paused || this.over ? null : this.world.time / TICK),
       count: () => ({ units: this.world.units.filter(u => !u.dead && u.player.id >= 0).length, shots: this.world.projectiles.length })
     });
   }

@@ -1247,6 +1247,13 @@ export class Unit {
     this.instTurretsOnly = undefined;
     this.instPosed = undefined;
     this.aim = undefined;
+    this.modeProxies = undefined;
+    this.instMerges = undefined;
+    this.instMergeOff = undefined;
+    this.instStatic = undefined;
+    this.instCut = undefined;
+    this.fadeMats = undefined;
+    this.fadeDone = undefined;
     this.setup();
     if (!this.model && world.lateArt && type.str('Space_Model_Name')) world.lateArt(this);
   }

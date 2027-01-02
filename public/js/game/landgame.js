@@ -4823,6 +4823,7 @@ export class LandGame {
       renderer: this.gpuOn ? this.gpu : this.renderer,
       parent: document.getElementById('hud') || document.body,
       net: this.lock ? () => this.lock.netStats(LAND_TICK) : null,
+      ticks: () => (this.paused || this.over ? null : this.world.time / LAND_TICK),
       count: () => ({ units: this.world.units.filter(u => !u.dead && u.side >= 0 && !u.structure).length, shots: this.world.shots.length })
     });
   }

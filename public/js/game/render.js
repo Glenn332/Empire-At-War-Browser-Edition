@@ -1790,7 +1790,7 @@ export class Renderer {
     const handles = [];
     for (const proxy of look.proxies) {
       let handle = null;
-      handle = this.fxParticles.spawn(proxy.name, frame => shotEffectFrame(frame, handle?.stepped ? shot : leaving, proxy, look), { basis: proxy.basis });
+      handle = this.fxParticles.spawn(proxy.name, frame => shotEffectFrame(frame, shot, proxy, look, undefined, handle?.stepped ? shot : leaving), { basis: proxy.basis });
       if (handle) handles.push(handle);
     }
     if (handles.length) this.shotFx.push(shot);
