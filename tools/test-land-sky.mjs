@@ -44,7 +44,13 @@ await Menus.prototype.tweaks.call({
 });
 // every row of a page is inside the dialog, if need be after scrolling
 let rowsOfPage = [];
+const pageButtons = []; // (they scroll on their own)
 for (const control of controls) {
+  if (/^IDC_TWEAK_PAGE_\d+(_TITLE)?$/.test(control.id)) {
+    pageButtons.push(control);
+    continue;
+  }
+  if (control.id === 'IDC_TWEAK_SCROLL_LIST') rowsOfPage = pageButtons;
   if (!control.id.startsWith('IDC_TWEAK_SCROLL_')) {
     rowsOfPage.push(control);
     continue;

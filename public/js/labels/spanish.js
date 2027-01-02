@@ -2046,10 +2046,63 @@ export default {
   'Right stick left': 'Stick derecho a la izquierda',
   'Right stick right': 'Stick derecho a la derecha',
   'VR headset': 'Visor de RV',
-  'Offer space battles in a VR headset (test)': 'Ofrecer batallas espaciales en un visor de RV (prueba)',
+  'Offer battles in a VR headset (test)': 'Ofrecer batallas en un visor de RV (prueba)',
   'Test, for space battles and Battlefront land battles on the website with a PC headset in Chrome. With a headset connected, battles that start after the change have a button to enter VR: look at the battle on a table, and with Battlefront on fly, command a ship or fight on foot, with VR controllers or a usual one. Those battles are drawn with WebGL.':
     'Prueba, para batallas espaciales y batallas terrestres de Battlefront en la web con un visor de PC en Chrome. Con un visor conectado, las batallas que empiecen después del cambio tienen un botón para entrar en RV: mira la batalla sobre una mesa y, con Battlefront, pilota, comanda una nave o lucha a pie, con mandos de RV o uno normal. Esas batallas se dibujan con WebGL.',
   'The VR headset could not be started: {reason}': 'No se pudo iniciar el visor de RV: {reason}',
+  'VR settings': 'Ajustes de RV',
+  'With the left hand as your main hand, left and right change places in all of this.':
+    'Si la mano izquierda es tu mano principal, izquierda y derecha se intercambian en todo esto.',
+  'Headset': 'Visor',
+  'Against motion sickness': 'Contra el mareo',
+  'Narrow the view in motion': 'Estrechar la vista al moverse',
+  'Darkens the edges of the view while you walk, drive or turn, which helps most against motion sickness. Higher values leave less of the view.':
+    'Oscurece los bordes de la vista mientras caminas, conduces o giras, lo que más ayuda contra el mareo. Un valor más alto deja menos vista.',
+  'Keep the horizon level in fighters': 'Mantener el horizonte nivelado en los cazas',
+  'You stay upright while the fighter and its cockpit roll around you.':
+    'Sigues derecho mientras el caza y su cabina giran a tu alrededor.',
+  'Turn the view with the ship or vehicle you steer': 'Girar la vista con la nave o vehículo que diriges',
+  'Off, the view keeps its direction while a ship you command or a vehicle you drive turns. The right stick still turns it.':
+    'Desactivado, la vista mantiene su dirección mientras gira una nave que mandas o un vehículo que conduces. El stick derecho la sigue girando.',
+  'Darken the view for a moment when it jumps': 'Oscurecer la vista un momento cuando salta',
+  'When you turn in steps, centre the view or change places, as into a fighter.':
+    'Cuando giras por pasos, centras la vista o cambias de sitio, como al entrar en un caza.',
+  'Turning and walking': 'Girar y caminar',
+  'Turn with the stick': 'Girar con el stick',
+  'On foot, in vehicles and on ships. Steps are easier on the stomach.':
+    'A pie, en vehículos y en naves. Los pasos son más suaves para el estómago.',
+  'In steps': 'Por pasos',
+  'Smoothly': 'Con suavidad',
+  'Size of a step': 'Tamaño del paso',
+  'Smooth turning speed': 'Velocidad de giro suave',
+  'Walk towards': 'Caminar hacia',
+  'Which way is ahead when you push the stick on foot. The other hand is the one without the weapon.':
+    'Hacia dónde es adelante al empujar el stick a pie. La otra mano es la que no lleva el arma.',
+  'Where you look': 'Donde miras',
+  'Where the other hand points': 'Donde apunta la otra mano',
+  'Hands': 'Manos',
+  'Main hand': 'Mano principal',
+  'The hand that points, steers and holds the weapon. The two controllers change places with all their buttons and sticks.':
+    'La mano que apunta, pilota y sujeta el arma. Los dos mandos se intercambian con todos sus botones y sticks.',
+  'Right': 'Derecha',
+  'Left': 'Izquierda',
+  'Steering sensitivity': 'Sensibilidad al pilotar',
+  'How little you have to turn your closed hand, or move the stick of a cockpit, to steer all the way.':
+    'Lo poco que hay que girar la mano cerrada, o mover la palanca de una cabina, para girar al máximo.',
+  'Press the grip once to steer, and again to let go': 'Pulsar el agarre una vez para pilotar y otra para soltar',
+  'In fighters and as the captain of a ship, so you need not hold the grip of the main hand.':
+    'En cazas y como capitán de una nave, para no tener que mantener el agarre de la mano principal.',
+  'Controller vibration': 'Vibración de los mandos',
+  'View': 'Vista',
+  'Seat height': 'Altura del asiento',
+  'Seats you higher or lower over the table, in the cockpit and on foot.':
+    'Te sienta más alto o más bajo sobre la mesa, en la cabina y a pie.',
+  'Size of boards and screens': 'Tamaño de los paneles',
+  'Of the board over your other hand, and of the deploy screens and scoreboards of mods.':
+    'Del panel sobre tu otra mano y de las pantallas de despliegue y marcadores de los mods.',
+  'Picture sharpness': 'Nitidez de la imagen',
+  'How many pixels are drawn for each eye, of what the headset asks for. Lower it if the picture stutters. Counts from the next time you enter VR.':
+    'Cuántos píxeles se dibujan para cada ojo, respecto a lo que pide el visor. Bájala si la imagen va a tirones. Cuenta desde la próxima vez que entres en RV.',
   'Enter VR': 'Entrar en RV',
   'Leave VR': 'Salir de RV',
   'Centre the view': 'Centrar la vista',

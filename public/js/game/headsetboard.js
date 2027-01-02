@@ -3,6 +3,7 @@
 // items { key, icon, label, corner, foot, share, isOff, isChosen, info, press }.
 import * as THREE from 'three';
 import { drawIcon, iconAtlas, iconCanvasRect } from '../icons.js';
+import { headsetOption } from '../headsetsettings.js';
 import { placeEye } from './headsetview.js';
 
 const WIDTH = 720, // pixels
@@ -108,7 +109,7 @@ export class HeadsetBoard {
     _eye.position.set(x, y + OVER_HAND, z);
     placeEye(_eye, centre, seat, this.mesh);
     this.mesh.quaternion.copy(head.quaternion);
-    this.mesh.scale.setScalar(ACROSS * seat.scale);
+    this.mesh.scale.setScalar(ACROSS * seat.scale * (headsetOption('panels') / 100));
     this.mesh.updateMatrixWorld();
   }
 

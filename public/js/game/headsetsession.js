@@ -2,10 +2,12 @@
 // player is and does there is up to the kind of battle: headsetbattle.js in space, headsetground.js on land.
 import * as THREE from 'three';
 import { gfx } from '../gfx.js';
+import { headsetOption } from '../headsetsettings.js';
 import { ownText } from '../ownlabels.js';
 import { gamePad } from '../padview.js';
 import { readController } from '../padinput.js';
 import { BUTTON } from '../padlayouts.js';
+import { HeadsetComfort } from './headsetcomfort.js';
 import { HeadsetPage } from './headsetpage.js';
 import { Centre, fovOver, newSeat, placeEye, projectEye, standSeat } from './headsetview.js';
 
@@ -36,6 +38,7 @@ export class HeadsetSession {
     this.viewButtonAt = 0;
     this.movedAt = 0;
     this.viewTurn = 0; // how far the player has turned a seat that is carried along, in radians
+    this.heldHeading = null; // of a ship or vehicle as the player came to it, for a view that does not turn with it
     this.heading = 0; // the way a player on foot faces when sitting straight, on the floor they stand on
     this.stoodOn = null;
     this.nearest = 1; // units of the battle on a metre of the table, at the least and the most
@@ -60,7 +63,8 @@ export class HeadsetSession {
         depth: true,
         stencil: true,
         alpha: false,
-        ignoreDepthValues: true
+        ignoreDepthValues: true,
+        framebufferScaleFactor: headsetOption('sharpness') / 100
       });
       session.updateRenderState({ baseLayer: layer });
       const room = await session.requestReferenceSpace('local');
@@ -81,6 +85,7 @@ export class HeadsetSession {
     this.target = new THREE.WebGLRenderTarget(layer.framebufferWidth, layer.framebufferHeight, { stencilBuffer: true });
     this.target.isOfHeadset = true;
     this.marks = this.makeMarks();
+    this.comfort = new HeadsetComfort();
     this.hands.begin(this.scene);
     this.isCentred = false;
     this.seated = this.stoodOn = null;
@@ -104,6 +109,7 @@ export class HeadsetSession {
     this.eyes = [];
     this.target.dispose();
     this.marks.dispose();
+    this.comfort.dispose();
     this.hands.end();
     this.stopped();
     this.page.end();
@@ -158,9 +164,10 @@ export class HeadsetSession {
     return this.hands.aim ?? this.head;
   }
 
-  // The stick walks the way the player looks; the battle counts a step from the way they aim.
+  // The stick walks the way the player looks, or the other hand points; the battle counts a step from the way they aim.
   walk(forward, side, yaw, floor) {
-    const turn = this.wayOf(this.head, floor).yaw - yaw,
+    const { left } = this.hands,
+      turn = this.wayOf(headsetOption('walks') === 'hand' && left.aim ? left.ray : this.head, floor).yaw - yaw,
       cos = Math.cos(turn),
       sin = Math.sin(turn);
     return [forward * cos + side * sin, side * cos - forward * sin];
@@ -181,16 +188,36 @@ export class HeadsetSession {
   // Centres the view where it has to be, and says whether the player has just come to another post.
   comeTo(post, pose) {
     const isNew = this.seated !== post;
+    if (!this.isCentred || isNew) this.comfort.blink();
     if (!this.isCentred || (post && isNew)) this.centre.set(pose.transform);
-    if (isNew) this.viewTurn = 0;
+    this.centre.raise(headsetOption('height') / 100);
+    if (isNew) {
+      this.viewTurn = 0;
+      this.heldHeading = null;
+    }
     this.isCentred = true;
     this.seated = post;
     return isNew;
   }
 
+  // The way the view faces over a ship or vehicle that heads there.
+  headingOver(heading) {
+    if (headsetOption('turnsAlong')) this.heldHeading = null;
+    else heading = this.heldHeading ??= heading;
+    return heading + this.viewTurn;
+  }
+
+  // How far the stick is pushed that moves the player; a pilot only feels the turns.
+  get pushed() {
+    const { post } = this,
+      [side = 0, back = 0] = gamePad()?.axes ?? [];
+    return post && post !== 'fighter' && post !== 'gun' ? Math.hypot(beyondDeadZone(side), beyondDeadZone(back)) : 0;
+  }
+
   // The cameras of the eyes, and the camera of the battle in the middle of the head. It sees all that both eyes see, for
   // what is worked out once for a picture.
   openEyes(camera, pose, near) {
+    this.comfort.step(this.seat, !!this.post, this.pushed);
     this.eyes = pose.views.map((view, index) => this.placeView(view, index, near, camera.far));
     this.lend(camera, near, pose.views);
   }
@@ -266,6 +293,7 @@ export class HeadsetSession {
       renderer.setRenderTarget(target);
       eye.updateMatrixWorld();
       paint(eye);
+      this.comfort.draw(renderer, eye);
     }
     renderer.setRenderTarget(null);
   }

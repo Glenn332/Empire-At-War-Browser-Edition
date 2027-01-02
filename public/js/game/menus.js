@@ -23,6 +23,7 @@ import { readReplayFile, startReplay, REPLAY_EXT } from './replay.js';
 import { enterFullscreen, exitFullscreen, fullscreen, fullscreenCapture, setFullscreenCapture } from '../pointertrap.js';
 import { rawMouseInput, setRawMouseInput } from '../rawmouse.js';
 import { padSetting, setPadSetting } from '../padsettings.js';
+import { headsetOption, setHeadsetOption } from '../headsetsettings.js';
 import { BUTTON_COUNT, PAD_LAYOUTS, assignPadButton, buttonName, listenForPadButton, padKey, padLayout, padText, resetPadLayout } from '../padlayouts.js';
 import { FLIGHT_AXES, assignControl, controlName, flightDeviceNames, flightLayout, invertAxis, listenForControl, resetFlightLayout } from '../flightstick.js';
 import { FLIGHT_ACTIONS } from './flightkeys.js';
@@ -77,6 +78,16 @@ function setInput(id, value) {
 const percent = value => `${value}%`;
 const battleSettings = (setup, modes) => setup.modes?.find(entry => modes.includes(entry.id))?.settings;
 
+// A setting for the VR headset that is one of a few.
+const headsetChoice = (id, name, label, tip, choices) => ({
+  id,
+  label,
+  tip,
+  listChoices: () => choices.map(([value, text]) => ({ value, label: ownText(text) })),
+  chosen: () => headsetOption(name),
+  choose: async value => setHeadsetOption(name, value)
+});
+
 const TWEAK_PAGES = [
   {
     name: 'Interface',
@@ -104,10 +115,6 @@ const TWEAK_PAGES = [
           { id: 'IDC_TWEAK_RECORD_BATTLES', input: 'optRecordBattles', label: 'Record space skirmishes for bug reports' },
           { id: 'IDC_TWEAK_DISCORD', input: 'optDiscord', label: 'Show what you are playing on Discord', app: true }
         ]
-      },
-      {
-        title: 'VR headset',
-        settings: [{ id: 'IDC_TWEAK_HEADSET', input: 'optHeadset', label: 'Offer space battles in a VR headset (test)' }]
       }
     ]
   },
@@ -133,6 +140,132 @@ const TWEAK_PAGES = [
       {
         title: 'Flight stick (space Battlefront)',
         settings: [{ id: 'IDC_TWEAK_FLIGHT_STICK', label: 'Set up stick and throttle', opens: 'flightStick' }]
+      }
+    ]
+  },
+  {
+    name: 'VR headset',
+    groups: [
+      {
+        title: 'Headset',
+        settings: [{ id: 'IDC_TWEAK_HEADSET', input: 'optHeadset', label: 'Offer battles in a VR headset (test)' }]
+      },
+      {
+        title: 'Against motion sickness',
+        settings: [
+          {
+            id: 'IDC_TWEAK_VR_NARROWING',
+            headset: 'narrowing',
+            label: 'Narrow the view in motion',
+            tip: 'Darkens the edges of the view while you walk, drive or turn, which helps most against motion sickness. Higher values leave less of the view.',
+            min: 0,
+            max: 100,
+            step: 10,
+            show: value => (value > 0 ? percent(value) : ownText('Off'))
+          },
+          {
+            id: 'IDC_TWEAK_VR_LEVEL',
+            headset: 'isLevel',
+            label: 'Keep the horizon level in fighters',
+            tip: 'You stay upright while the fighter and its cockpit roll around you.'
+          },
+          {
+            id: 'IDC_TWEAK_VR_STILL',
+            headset: 'turnsAlong',
+            label: 'Turn the view with the ship or vehicle you steer',
+            tip: 'Off, the view keeps its direction while a ship you command or a vehicle you drive turns. The right stick still turns it.'
+          },
+          {
+            id: 'IDC_TWEAK_VR_BLINK',
+            headset: 'blinks',
+            label: 'Darken the view for a moment when it jumps',
+            tip: 'When you turn in steps, centre the view or change places, as into a fighter.'
+          }
+        ]
+      },
+      {
+        title: 'Turning and walking',
+        settings: [
+          headsetChoice('IDC_TWEAK_VR_TURNING', 'turning', 'Turn with the stick', 'On foot, in vehicles and on ships. Steps are easier on the stomach.', [
+            ['steps', 'In steps'],
+            ['smooth', 'Smoothly']
+          ]),
+          { id: 'IDC_TWEAK_VR_STEP', headset: 'turnStep', label: 'Size of a step', min: 15, max: 90, step: 15, show: value => `${value}°` },
+          { id: 'IDC_TWEAK_VR_SPEED', headset: 'turnSpeed', label: 'Smooth turning speed', min: 30, max: 240, step: 10, show: value => `${value}°/s` },
+          headsetChoice('IDC_TWEAK_VR_WALK', 'walks', 'Walk towards', 'Which way is ahead when you push the stick on foot. The other hand is the one without the weapon.', [
+            ['head', 'Where you look'],
+            ['hand', 'Where the other hand points']
+          ])
+        ]
+      },
+      {
+        title: 'Hands',
+        settings: [
+          headsetChoice('IDC_TWEAK_VR_HAND', 'mainHand', 'Main hand', 'The hand that points, steers and holds the weapon. The two controllers change places with all their buttons and sticks.', [
+            ['right', 'Right'],
+            ['left', 'Left']
+          ]),
+          {
+            id: 'IDC_TWEAK_VR_STEERING',
+            headset: 'steering',
+            label: 'Steering sensitivity',
+            tip: 'How little you have to turn your closed hand, or move the stick of a cockpit, to steer all the way.',
+            min: 50,
+            max: 200,
+            step: 10,
+            show: percent
+          },
+          {
+            id: 'IDC_TWEAK_VR_GRIP',
+            headset: 'gripStays',
+            label: 'Press the grip once to steer, and again to let go',
+            tip: 'In fighters and as the captain of a ship, so you need not hold the grip of the main hand.'
+          },
+          {
+            id: 'IDC_TWEAK_VR_VIBRATION',
+            headset: 'vibration',
+            label: 'Controller vibration',
+            min: 0,
+            max: 100,
+            step: 10,
+            show: value => (value > 0 ? percent(value) : ownText('Off'))
+          }
+        ]
+      },
+      {
+        title: 'View',
+        settings: [
+          {
+            id: 'IDC_TWEAK_VR_HEIGHT',
+            headset: 'height',
+            label: 'Seat height',
+            tip: 'Seats you higher or lower over the table, in the cockpit and on foot.',
+            min: -40,
+            max: 40,
+            step: 5,
+            show: value => `${value > 0 ? '+' : ''}${value} cm`
+          },
+          {
+            id: 'IDC_TWEAK_VR_PANELS',
+            headset: 'panels',
+            label: 'Size of boards and screens',
+            tip: 'Of the board over your other hand, and of the deploy screens and scoreboards of mods.',
+            min: 70,
+            max: 150,
+            step: 10,
+            show: percent
+          },
+          {
+            id: 'IDC_TWEAK_VR_SHARPNESS',
+            headset: 'sharpness',
+            label: 'Picture sharpness',
+            tip: 'How many pixels are drawn for each eye, of what the headset asks for. Lower it if the picture stutters. Counts from the next time you enter VR.',
+            min: 50,
+            max: 150,
+            step: 10,
+            show: percent
+          }
+        ]
       }
     ]
   },
@@ -264,23 +397,30 @@ function bindChoice(dialog, { id, label, tip, choices, chosen, choose }) {
   );
 }
 
-// A setting of the controller keeps its own value; everything else about its row is that of any other.
-function bindPadTweak(dialog, { id, label, pad, min, max, step, show }) {
+// Where the settings of the controller and of the VR headset keep their values; everything else about such a row is that of
+// any other.
+const KEPT = { pad: [padSetting, setPadSetting], headset: [headsetOption, setHeadsetOption] };
+
+function bindKeptTweak(dialog, kind, setting) {
+  const { id, label, tip, min, max, step, show } = setting,
+    name = setting[kind],
+    [read, store] = KEPT[kind];
+  setTip(dialog, show ? [id, id + '_LABEL'] : [id], tip);
   if (!show) {
     dialog.setText(id, () => ownText(label), '#fff5db');
-    dialog.check(id, padSetting(pad), checked => setPadSetting(pad, checked));
+    dialog.check(id, read(name), checked => store(name, checked));
     return;
   }
   const steps = (max - min) / step,
     display = value => dialog.setText(id + '_VALUE', () => show(value));
   dialog.setText(id + '_LABEL', () => ownText(label));
-  display(padSetting(pad));
+  display(read(name));
   dialog.slider(
     id,
-    (padSetting(pad) - min) / (max - min),
+    (read(name) - min) / (max - min),
     fraction => {
       const value = min + Math.round(fraction * steps) * step;
-      setPadSetting(pad, value);
+      store(name, value);
       display(value);
     },
     steps + 1
@@ -298,7 +438,8 @@ function setTip(dialog, ids, tip) {
 }
 
 function bindTweak(dialog, setting, texts) {
-  if (setting.pad) return bindPadTweak(dialog, setting);
+  const kept = Object.keys(KEPT).find(kind => setting[kind]);
+  if (kept) return bindKeptTweak(dialog, kept, setting);
   if (setting.info) return showInfo(dialog, setting, texts);
   if (setting.choices) return bindChoice(dialog, setting);
   const { id, label, min, max, step, show } = setting;
@@ -388,6 +529,8 @@ function tweakPage(page, index) {
 
 const scrollBar = (id, x, y, h) => ({ kind: 'CONTROL', text: '', id, cls: 'msctls_trackbar32', style: 'TBS_VERT', x, y, w: 14, h });
 const TWEAK_ROW = 31;
+// (the height of a list that drops down has the open list in it)
+const heightOf = ({ kind, h }) => (kind === 'COMBOBOX' ? 27 : h);
 const tweakList = { left: 26, right: 244, top: 53, bottom: 394 };
 const tweakPanel = { left: 246, right: 739, top: 58, bottom: 388 };
 
@@ -404,11 +547,11 @@ function scrollRows(dialog, bar, rows, area, active = () => true) {
       if (!control) continue;
       const y = row.y - moved;
       control.style.transform = `translateY(${-moved * scale}px)`;
-      control.style.visibility = y < area.top || y + row.h > area.bottom ? 'hidden' : '';
+      control.style.visibility = y < area.top || y + heightOf(row) > area.bottom ? 'hidden' : '';
     }
   });
   if (most <= 0) return false;
-  for (const row of rows) if (row.y + row.h > area.bottom) dialog.ctl(row.id).style.visibility = 'hidden';
+  for (const row of rows) if (row.y + heightOf(row) > area.bottom) dialog.ctl(row.id).style.visibility = 'hidden';
   dialog.el.addEventListener(
     'wheel',
     event => {

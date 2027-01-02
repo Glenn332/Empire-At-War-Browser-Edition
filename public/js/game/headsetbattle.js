@@ -7,6 +7,8 @@
 // player's hands (headsethands.js).
 import * as THREE from 'three';
 import { headsetReady } from '../headset.js';
+import { headsetOption } from '../headsetsettings.js';
+import { LevelTurn } from './headsetcomfort.js';
 import { HeadsetGlass } from './headsetglass.js';
 import { HeadsetHands } from './headsethands.js';
 import { HeadsetMarks } from './headsetmarks.js';
@@ -44,6 +46,8 @@ export class HeadsetBattle extends HeadsetSession {
     this.page = new HeadsetPage(this);
     this.glass = new HeadsetGlass(this.view);
     this.screen = new HeadsetScreen(this);
+    this.level = new LevelTurn();
+    this.leveledAt = 0;
     this.viewBefore = null; // whether the player had the cockpit on the screen
   }
 
@@ -107,7 +111,7 @@ export class HeadsetBattle extends HeadsetSession {
     const { pose, post } = this,
       { spaceShooter: shooter } = this.game;
     if (!pose) return;
-    this.comeTo(post, pose);
+    if (this.comeTo(post, pose)) this.level.reset();
     if (post !== 'foot') this.stoodOn = null;
     if (shooter) this.takeView(shooter);
     // (the sticks are for a page of a mod while one is up)
@@ -137,7 +141,7 @@ export class HeadsetBattle extends HeadsetSession {
     else if (post === 'ship') {
       const { me, qShow } = shooter;
       _ahead.set(1, 0, 0).applyQuaternion(qShow);
-      captainSeat(this.seat, me, Math.atan2(_ahead.y, _ahead.x) + this.viewTurn, FIGHTER.sizeOf(me));
+      captainSeat(this.seat, me, this.headingOver(Math.atan2(_ahead.y, _ahead.x)), FIGHTER.sizeOf(me));
     } else {
       const { place, heading, size } = shooter.gunSeat();
       gunnerSeat(this.seat, place, heading + this.viewTurn, size);
@@ -158,12 +162,23 @@ export class HeadsetBattle extends HeadsetSession {
   sitInFighter(shooter) {
     const { me, qShow, cockpit } = shooter;
     shooter.aimScreen = null; // what is aimed at by looking is in the middle of the view
-    if (cockpit?.isInside && cockpit.group) return cockpitSeat(this.seat, cockpit.eye, qShow, cockpit.group.scale.x);
+    const turn = this.seatTurn(qShow);
+    if (cockpit?.isInside && cockpit.group) return cockpitSeat(this.seat, cockpit.eye, turn, cockpit.group.scale.x);
     if (me.obj) {
       me.obj.quaternion.copy(qShow).multiply(MODEL_TURN);
       me.obj.updateMatrix();
     }
-    pilotSeat(this.seat, me, qShow, FIGHTER.sizeOf(me));
+    pilotSeat(this.seat, me, turn, FIGHTER.sizeOf(me));
+  }
+
+  // The pilot rolls with the craft, or stays upright while it rolls round them.
+  seatTurn(turn) {
+    const now = performance.now(),
+      seconds = Math.min(0.1, (now - this.leveledAt) / 1000);
+    this.leveledAt = now;
+    if (headsetOption('isLevel')) return this.level.of(turn, seconds);
+    this.level.reset();
+    return turn;
   }
 
   // What the sky needs to know of the picture it is seen in: one eye, in the middle of the head.

@@ -33,12 +33,19 @@ export class Centre {
   constructor() {
     this.position = new THREE.Vector3();
     this.back = new THREE.Quaternion();
+    this.height = 0; // of the head, before the player is raised
   }
 
   set({ position, orientation }) {
     this.position.copy(position);
+    this.height = position.y;
     _ahead.set(0, 0, -1).applyQuaternion(_turn.copy(orientation));
     this.back.setFromAxisAngle(UP, -Math.atan2(-_ahead.x, -_ahead.z));
+  }
+
+  // Seats the player so many metres higher than the seat is.
+  raise(metres) {
+    this.position.y = this.height - metres;
   }
 }
 
@@ -148,17 +155,18 @@ export function dragTable(table, hands, held, nearest, widest) {
 }
 
 // A hand that is turned like a flight stick: [side, down] from -1 to 1. Turning or tilting it to the right steers to the
-// right, and its front down steers down. from: how it was held when it took the stick.
+// right, and its front down steers down. from: how it was held when it took the stick, gain: how much sooner than usual it is
+// over all the way.
 const FULL_TILT = THREE.MathUtils.degToRad(28);
 const _tilt = new THREE.Quaternion(),
   _now = new THREE.Quaternion(),
   _facing = new THREE.Quaternion();
-export function tiltOf(from, now, centre) {
+export function tiltOf(from, now, centre, gain = 1) {
   _facing.copy(centre.back);
   _tilt.copy(from).invert().premultiply(_now.copy(now)).premultiply(_facing).multiply(_facing.invert());
   if (_tilt.w < 0) _tilt.set(-_tilt.x, -_tilt.y, -_tilt.z, -_tilt.w);
   const half = Math.hypot(_tilt.x, _tilt.y, _tilt.z),
-    share = half > 1e-6 ? (2 * Math.atan2(half, _tilt.w)) / half / FULL_TILT : 0,
+    share = half > 1e-6 ? ((2 * Math.atan2(half, _tilt.w)) / half / FULL_TILT) * gain : 0,
     within = value => THREE.MathUtils.clamp(value * share, -1, 1);
   return [within(-_tilt.y - _tilt.z), within(-_tilt.x)];
 }

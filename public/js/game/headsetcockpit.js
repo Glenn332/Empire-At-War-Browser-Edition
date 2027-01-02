@@ -1,6 +1,7 @@
 // The hands of a player in a VR headset in the cockpit of a mod: a grip closed at its stick or throttle takes hold of it,
 // and a finger presses its buttons (cockpitcontrols.js). Away from them the hands do what they do in any craft.
 import * as THREE from 'three';
+import { headsetOption } from '../headsetsettings.js';
 import { FLIGHT_ACTIONS } from './flightkeys.js';
 import { GRIP } from './headsetcontrollers.js';
 import { placeEye, tiltOf } from './headsetview.js';
@@ -122,8 +123,9 @@ export class HeadsetCockpit {
     if (!held) return;
     if (held.control.use === 'Throttle') return this.setThrottle(hand, held, palm);
     // a hand can push the stick over or turn with it: what goes further counts
-    const [side, down] = controls.lean(held, palm),
-      [sideTurn, downTurn] = tiltOf(held.orientation, hand.grip.orientation, this.hands.battle.centre);
+    const gain = headsetOption('steering') / 100,
+      [side, down] = controls.lean(held, palm).map(share => THREE.MathUtils.clamp(share * gain, -1, 1)),
+      [sideTurn, downTurn] = tiltOf(held.orientation, hand.grip.orientation, this.hands.battle.centre, gain);
     this.stick = [further(side, sideTurn), further(down, downTurn)];
   }
 

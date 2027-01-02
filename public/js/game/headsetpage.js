@@ -44,6 +44,7 @@ const spaceControls = () => [
   ownText('In the headset you see the battle on a table. Left stick: move it. Right stick: turn and zoom.'),
   ownText('With Battlefront on, press A to fly the marked craft and Menu to return to the table.'),
   ownText('Hold View to centre the view.'),
+  ownText('With the left hand as your main hand, left and right change places in all of this.'),
   ownText(
     'With two VR controllers, point with the right one. Trigger: select, or draw a circle round units. A: move or attack. B: attack move. Grips: move, turn and size the table.'
   ),
@@ -76,7 +77,8 @@ const groundControls = () => [
   ownText(
     'Left VR controller. Trigger: steady aim. Grip: hold and let go to throw a detonator. X: get in or out of a vehicle. Y: dodge, and held it hides the board with your health and abilities.'
   ),
-  ownText('In a vehicle the left stick drives, and its guns fire where the right hand points.')
+  ownText('In a vehicle the left stick drives, and its guns fire where the right hand points.'),
+  ownText('With the left hand as your main hand, left and right change places in all of this.')
 ];
 
 export class HeadsetPage {
@@ -93,6 +95,7 @@ export class HeadsetPage {
     buttons.append(
       button(ownText('Leave VR'), () => battle.leave()),
       button(ownText('Centre the view'), () => (battle.isCentred = false)),
+      button(ownText('VR settings'), () => battle.game.menus?.tweaks('VR headset')),
       button(ownText('Copy the numbers'), () => navigator.clipboard?.writeText(this.report()).catch(() => {}))
     );
     this.panel.append(element('h2', '', ownText('This battle is in your VR headset')), controls, this.numbers, buttons);
@@ -106,17 +109,16 @@ export class HeadsetPage {
     // (the loading screen with its Begin button is a dialog too)
     const isInTheWay = battle.isOn || document.pointerLockElement || battle.game.menus?.open || document.querySelector('.dlg-veil.modal');
     this.entry.classList.toggle('hidden', !!isInTheWay);
+    this.panel.classList.toggle('hidden', !battle.isOn || !!battle.game.menus?.open);
     if (battle.isOn) this.numbers.textContent = this.line();
   }
 
   begin() {
     this.frames.length = 0;
-    this.panel.classList.remove('hidden');
     this.look();
   }
 
   end() {
-    this.panel.classList.add('hidden');
     this.look();
   }
 
