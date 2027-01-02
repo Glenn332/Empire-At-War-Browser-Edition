@@ -311,6 +311,15 @@ export class GalacticStoryHost extends StoryPlots {
     return host;
   }
 
+  // A conquest made for one player lets that player's story pace every other side. When several people play it, each
+  // brings such a story, and one person's would set another back to a level they have already researched past.
+  holdsBackOtherPlayer(event, player, level) {
+    const { game } = this,
+      owner = event.plot?.owner;
+    if (!game.setup?.net || !game.setup.singlePlayerCampaign || !owner || key(owner) === key(player.faction)) return false;
+    return level < player.tech && game.isHuman(owner) && game.isHuman(player.faction);
+  }
+
   static async createStory(game, { warm = true } = {}) {
     const restoring = !!game.setup?.restore;
     const files = [
@@ -2789,6 +2798,7 @@ export class GalacticStoryHost extends StoryPlots {
         const player = game.galaxy.players.find(player => key(player.faction) === key(p[0]));
         if (player) {
           const level = Math.trunc(+p[1] || 0);
+          if (this.holdsBackOtherPlayer(e, player, level)) break;
           player.maxTech = Math.max(player.maxTech, level);
           raiseTech(game, player.faction, level);
         }
