@@ -2041,5 +2041,22 @@ export default {
   '{value} min': '{value} min',
   '{v} deg': '{v}°',
   "{was}'s slot needs a player or a computer.": "La place de {was} a besoin d'un joueur ou de l'ordinateur.",
-  '‹ Ship access': '‹ Accès au vaisseau'
+  '‹ Ship access': '‹ Accès au vaisseau',
+  'VR headset': 'Casque VR',
+  'Offer space battles in a VR headset (test)': 'Proposer les batailles spatiales dans un casque VR (test)',
+  'Test, for space battles on the website with a PC headset in Chrome. With a headset connected, battles that start after the change have a button to enter VR: look at the battle on a table, and with Battlefront on fly a fighter with a controller. Those battles are drawn with WebGL.':
+    'Test, pour les batailles spatiales sur le site avec un casque PC dans Chrome. Avec un casque branché, les batailles commencées après ce changement ont un bouton pour passer en VR : regardez la bataille sur une table et, avec Battlefront, pilotez un chasseur à la manette. Ces batailles sont affichées avec WebGL.',
+  'The VR headset could not be started: {reason}': 'Le casque VR n\'a pas pu démarrer : {reason}',
+  'Enter VR': 'Passer en VR',
+  'Leave VR': 'Quitter la VR',
+  'Centre the view': 'Centrer la vue',
+  'Copy the numbers': 'Copier les chiffres',
+  'This battle is in your VR headset': 'Cette bataille est dans votre casque VR',
+  'In the headset you see the battle on a table. Left stick: move it. Right stick: turn and zoom.':
+    'Dans le casque, vous voyez la bataille sur une table. Stick gauche : la déplacer. Stick droit : tourner et zoomer.',
+  'With Battlefront on, press A to fly the marked craft and Menu to return to the table.':
+    'Avec Battlefront, appuyez sur A pour piloter l\'appareil marqué et sur Menu pour revenir à la table.',
+  'Hold View to centre the view.': 'Maintenez View pour centrer la vue.',
+  '{perSecond} frames a second, {late}% late. Work for a frame: {work} ms, at worst {worst} ms.':
+    '{perSecond} images par seconde, {late}% en retard. Travail par image : {work} ms, au pire {worst} ms.'
 };

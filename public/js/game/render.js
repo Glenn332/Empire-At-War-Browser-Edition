@@ -3,6 +3,7 @@ import { revealApplies } from './fogreveal.js';
 import { CLOUD_GLSL, setPlanetEnvironment, lighting, getModelData, buildModel, loadModel, updateBillboards, planetClock, programSources, gameEffectMaterial, passMaterials } from '../model.js';
 import { refreshModEffects, loadModEffect, modEffectNow } from '../d3d9/material.js';
 import { env as gpuEnv, wantGPU } from '../gpu/env.js';
+import { headsetContext, headsetReady } from '../headset.js';
 import { inApp } from '../platform.js';
 import { diag } from '../diag.js';
 import { ParticleManager, particleReach } from '../particles.js';
@@ -754,6 +755,8 @@ export class Renderer {
 
   static async selectBackend(spare, spaceMenu) {
     if (spare?.isWebGLRenderer) return { gl: spare };
+    // (a battle for a VR headset: WebGPU cannot be shown in one yet)
+    if (headsetReady() && !spaceMenu) return {};
     // The Windows app can lose the device during the second overview draw on
     // GCN 5. Keep the menu on WebGL without changing the next battle's choice.
     const checkMenu = spaceMenu && inApp() && /Windows NT/.test(navigator.userAgent);
@@ -778,7 +781,7 @@ export class Renderer {
     lighting.fogRange.value.set(0, 0);
     lighting.fowSide.value = 0;
     this.gpu = gpu;
-    this.renderer = gpu || gl || new THREE.WebGLRenderer(glOptions());
+    this.renderer = gpu || gl || new THREE.WebGLRenderer(headsetReady() && !menuOnly ? headsetContext(glOptions()) : glOptions());
     this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     this.renderer.setPixelRatio(pixelRatio());
     this.dom = this.renderer.domElement;
@@ -805,6 +808,8 @@ export class Renderer {
     this.distantBattle = null;
     // the ground of a battle over land (groundview.js); null in every other battle
     this.groundView = null;
+    // the VR headset the battle is seen in (headsetbattle.js); null on the screen
+    this.headset = null;
     // the ship a scene looks at: its engines glow as soon as it is out of hyperspace, before it has come to rest
     this.sceneShip = null;
     this.shotStamp = 0;
@@ -2219,6 +2224,7 @@ export class Renderer {
     this.planetaryFlight?.pose(true);
     this.groundView?.keepCamera(this.camera.position, dt);
     if (photoMode.isOn) photoMode.place(this.camera);
+    this.headset?.place(this.camera);
     this.camera.updateMatrixWorld();
     const cam = this.camera;
 
@@ -2585,6 +2591,11 @@ export class Renderer {
     for (const sky of this.skydomes) sky.root.position.copy(cam.position);
     this.draw(world, this.renderer, dt);
     if (photoMode.isOn) photoMode.restore();
+    if (this.headset) {
+      this.headset.giveBack(this.camera);
+      this.texts.length = 0;
+      return;
+    }
 
     const g = this.ctx;
     g.clearRect(0, 0, this.width, this.height);
@@ -2618,6 +2629,7 @@ export class Renderer {
     if (world) this.groundView?.drawMirrors(r);
     if (world) this.fieldClouds?.frame(r, cam);
     if (world) this.fieldRocks?.frame(world.time);
+    if (this.headset) return this.drawForHeadset(world, r);
     this.spaceSky?.frame(r, cam, this.height * this.renderer.getPixelRatio());
     const post = this.post;
     post.r = r;
@@ -2648,22 +2660,9 @@ export class Renderer {
     if (drop) r.discardDepth = true;
     try {
       if (world && !NO_INSTANCING) {
-        for (const o of this.scene.children) if (!o.userData.ship && !o.userData.still?.isKept()) o.updateMatrixWorld();
-        this.instances ||= new Instances(this.scene);
-        this.instances.gpu = r === this.gpu ? r : null;
-        this.instances.renderer = r;
-        this.instances.camera = cam;
-        this.instances.collect(
-          world.units,
-          cam,
-          unit => this.castsShadowInView(unit),
-          unit => this.portalPlane(unit)
-        );
-        this.instances.hidden = this.instances.put.length;
-        this.scene.matrixWorldAutoUpdate = false;
+        this.gatherInstances(world, r, cam);
         r.render(this.scene, cam);
-        this.scene.matrixWorldAutoUpdate = true;
-        this.instances.restore();
+        this.releaseInstances();
       } else r.render(this.scene, cam);
     } finally {
       if (drop) r.discardDepth = dropped;
@@ -2675,6 +2674,40 @@ export class Renderer {
     if (photoMode.isOn) photoMode.finish();
     if (r.endFrame) r.endFrame();
     diag.lap('post');
+  }
+
+  // Puts the units that look the same together for the draws that follow.
+  gatherInstances(world, r, cam) {
+    for (const o of this.scene.children) if (!o.userData.ship && !o.userData.still?.isKept()) o.updateMatrixWorld();
+    this.instances ||= new Instances(this.scene);
+    this.instances.gpu = r === this.gpu ? r : null;
+    this.instances.renderer = r;
+    this.instances.camera = cam;
+    this.instances.collect(
+      world.units,
+      cam,
+      unit => this.castsShadowInView(unit),
+      unit => this.portalPlane(unit)
+    );
+    this.instances.hidden = this.instances.put.length;
+    this.scene.matrixWorldAutoUpdate = false;
+  }
+
+  releaseInstances() {
+    this.scene.matrixWorldAutoUpdate = true;
+    this.instances.restore();
+  }
+
+  // The same picture for both eyes of a VR headset, without what is laid over a whole picture (post.js).
+  drawForHeadset(world, r) {
+    const { headset } = this;
+    if (!headset.eyes.length) return; // (it has lost sight of the player's head)
+    this.spaceSky?.frame(r, headset.skyEye, headset.eyeHeight);
+    const isGathered = world && !NO_INSTANCING;
+    if (isGathered) this.gatherInstances(world, r, this.camera);
+    headset.draw(this);
+    if (isGathered) this.releaseInstances();
+    diag.lap('draw');
   }
 
   async skinCompare(world) {

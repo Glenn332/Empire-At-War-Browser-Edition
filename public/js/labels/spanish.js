@@ -2036,5 +2036,22 @@ export default {
   '{value} min': '{value} min',
   '{v} deg': '{v}°',
   "{was}'s slot needs a player or a computer.": 'El hueco de {was} necesita un jugador o un ordenador.',
-  '‹ Ship access': '‹ Acceso a la nave'
+  '‹ Ship access': '‹ Acceso a la nave',
+  'VR headset': 'Visor de RV',
+  'Offer space battles in a VR headset (test)': 'Ofrecer batallas espaciales en un visor de RV (prueba)',
+  'Test, for space battles on the website with a PC headset in Chrome. With a headset connected, battles that start after the change have a button to enter VR: look at the battle on a table, and with Battlefront on fly a fighter with a controller. Those battles are drawn with WebGL.':
+    'Prueba, para batallas espaciales en la web con un visor de PC en Chrome. Con un visor conectado, las batallas que empiecen después del cambio tienen un botón para entrar en RV: mira la batalla sobre una mesa y, con Battlefront, pilota un caza con un mando. Esas batallas se dibujan con WebGL.',
+  'The VR headset could not be started: {reason}': 'No se pudo iniciar el visor de RV: {reason}',
+  'Enter VR': 'Entrar en RV',
+  'Leave VR': 'Salir de RV',
+  'Centre the view': 'Centrar la vista',
+  'Copy the numbers': 'Copiar los datos',
+  'This battle is in your VR headset': 'Esta batalla está en tu visor de RV',
+  'In the headset you see the battle on a table. Left stick: move it. Right stick: turn and zoom.':
+    'En el visor ves la batalla sobre una mesa. Stick izquierdo: moverla. Stick derecho: girar y acercar.',
+  'With Battlefront on, press A to fly the marked craft and Menu to return to the table.':
+    'Con Battlefront, pulsa A para pilotar la nave marcada y Menu para volver a la mesa.',
+  'Hold View to centre the view.': 'Mantén pulsado View para centrar la vista.',
+  '{perSecond} frames a second, {late}% late. Work for a frame: {work} ms, at worst {worst} ms.':
+    '{perSecond} imágenes por segundo, {late}% con retraso. Trabajo por imagen: {work} ms, como máximo {worst} ms.'
 };

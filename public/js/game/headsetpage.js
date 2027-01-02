@@ -1,0 +1,125 @@
+// What the page on the screen shows of a battle in a VR headset: the button into it, and while it is on a panel over the
+// battle with the controls and how fast it runs, which a tester can copy.
+import { ownText } from '../ownlabels.js';
+
+const LOOK_EVERY = 300; // milliseconds between looks at whether the button is in the way
+const COUNTED = 600; // frames the numbers are taken from
+const LATE = 1.5; // a frame that took this many times the usual one is a late one
+
+const middleOf = sorted => sorted[sorted.length >> 1] || 0;
+const graphicsName = gl => gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER);
+const inOrder = values => [...values].sort((a, b) => a - b);
+
+// frames: [when it began, how long the page worked on it], in milliseconds
+export function frameNumbers(frames) {
+  const gaps = frames.slice(1).map(([from], index) => from - frames[index][0]),
+    work = inOrder(frames.map(([, took]) => took)),
+    usual = middleOf(inOrder(gaps)),
+    whole = gaps.reduce((sum, gap) => sum + gap, 0);
+  return {
+    perSecond: whole > 0 ? Math.round((gaps.length / whole) * 1000) : 0,
+    work: +middleOf(work).toFixed(1),
+    worst: +(work[Math.floor(work.length * 0.99)] || 0).toFixed(1),
+    late: gaps.length ? Math.round((gaps.filter(gap => gap > usual * LATE).length / gaps.length) * 100) : 0
+  };
+}
+
+function element(kind, className, text = '') {
+  const made = document.createElement(kind);
+  made.className = className;
+  made.textContent = text;
+  return made;
+}
+
+function button(text, press) {
+  const made = element('button', '', text);
+  made.type = 'button';
+  // (a battle takes the mouse of the whole window)
+  for (const event of ['mousedown', 'mouseup']) made.addEventListener(event, e => e.stopPropagation());
+  made.onclick = press;
+  return made;
+}
+
+export class HeadsetPage {
+  constructor(battle) {
+    this.battle = battle;
+    this.frames = [];
+    this.entry = element('div', 'headset-entry');
+    this.entry.append(button(ownText('Enter VR'), () => battle.enter()));
+    this.panel = element('div', 'headset-panel hidden');
+    this.numbers = element('p', 'headset-numbers');
+    const controls = element('ul', '');
+    for (const line of [
+      ownText('In the headset you see the battle on a table. Left stick: move it. Right stick: turn and zoom.'),
+      ownText('With Battlefront on, press A to fly the marked craft and Menu to return to the table.'),
+      ownText('Hold View to centre the view.')
+    ])
+      controls.append(element('li', '', line));
+    const buttons = element('div', 'headset-buttons');
+    buttons.append(
+      button(ownText('Leave VR'), () => battle.leave()),
+      button(ownText('Centre the view'), () => (battle.isCentred = false)),
+      button(ownText('Copy the numbers'), () => navigator.clipboard?.writeText(this.report()).catch(() => {}))
+    );
+    this.panel.append(element('h2', '', ownText('This battle is in your VR headset')), controls, this.numbers, buttons);
+    document.body.append(this.entry, this.panel);
+    this.timer = setInterval(() => this.look(), LOOK_EVERY);
+    this.look();
+  }
+
+  look() {
+    const { battle } = this;
+    // (the loading screen with its Begin button is a dialog too)
+    const isInTheWay = battle.isOn || document.pointerLockElement || battle.game.menus?.open || document.querySelector('.dlg-veil.modal');
+    this.entry.classList.toggle('hidden', !!isInTheWay);
+    if (battle.isOn) this.numbers.textContent = this.line();
+  }
+
+  begin() {
+    this.frames.length = 0;
+    this.panel.classList.remove('hidden');
+    this.look();
+  }
+
+  end() {
+    this.panel.classList.add('hidden');
+    this.look();
+  }
+
+  count(from, took) {
+    this.frames.push([from, took]);
+    if (this.frames.length > COUNTED) this.frames.shift();
+  }
+
+  line() {
+    const { perSecond, work, worst, late } = frameNumbers(this.frames);
+    return ownText('{perSecond} frames a second, {late}% late. Work for a frame: {work} ms, at worst {worst} ms.', {
+      perSecond,
+      late,
+      work,
+      worst
+    });
+  }
+
+  // For the one who reads it, so always in English.
+  report() {
+    const { battle } = this,
+      { game, layer, session } = battle,
+      { perSecond, work, worst, late } = frameNumbers(this.frames);
+    return [
+      `VR test, ${battle.isSeated ? 'flying' : 'table'}`,
+      `frames a second: ${perSecond} (headset asks for ${session?.frameRate || 'unknown'}), late: ${late}%`,
+      `page work a frame: ${work} ms, worst 1%: ${worst} ms`,
+      `picture for both eyes: ${layer?.framebufferWidth} x ${layer?.framebufferHeight}`,
+      `units: ${game.world.units.length}, shots: ${game.world.projectiles.length}`,
+      `graphics: ${graphicsName(game.renderer.renderer.getContext())}`,
+      `browser: ${navigator.userAgent}`
+    ].join('\n');
+  }
+
+  dispose() {
+    clearInterval(this.timer);
+    this.entry.remove();
+    this.panel.remove();
+  }
+}

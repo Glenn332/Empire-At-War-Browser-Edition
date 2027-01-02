@@ -2030,5 +2030,22 @@ export default {
   '{value} min': '{value} min',
   '{v} deg': '{v}°',
   "{was}'s slot needs a player or a computer.": 'Il posto di {was} ha bisogno di un giocatore o del computer.',
-  '‹ Ship access': '‹ Accesso alla nave'
+  '‹ Ship access': '‹ Accesso alla nave',
+  'VR headset': 'Visore VR',
+  'Offer space battles in a VR headset (test)': 'Offri le battaglie spaziali in un visore VR (prova)',
+  'Test, for space battles on the website with a PC headset in Chrome. With a headset connected, battles that start after the change have a button to enter VR: look at the battle on a table, and with Battlefront on fly a fighter with a controller. Those battles are drawn with WebGL.':
+    'Prova, per le battaglie spaziali sul sito con un visore per PC in Chrome. Con un visore collegato, le battaglie iniziate dopo la modifica hanno un pulsante per entrare in VR: guarda la battaglia su un tavolo e, con Battlefront, pilota un caccia con un controller. Queste battaglie sono disegnate con WebGL.',
+  'The VR headset could not be started: {reason}': 'Impossibile avviare il visore VR: {reason}',
+  'Enter VR': 'Entra in VR',
+  'Leave VR': 'Esci dalla VR',
+  'Centre the view': 'Centra la vista',
+  'Copy the numbers': 'Copia i dati',
+  'This battle is in your VR headset': 'Questa battaglia è nel tuo visore VR',
+  'In the headset you see the battle on a table. Left stick: move it. Right stick: turn and zoom.':
+    'Nel visore vedi la battaglia su un tavolo. Levetta sinistra: spostarla. Levetta destra: ruotare e ingrandire.',
+  'With Battlefront on, press A to fly the marked craft and Menu to return to the table.':
+    'Con Battlefront, premi A per pilotare il velivolo segnato e Menu per tornare al tavolo.',
+  'Hold View to centre the view.': 'Tieni premuto View per centrare la vista.',
+  '{perSecond} frames a second, {late}% late. Work for a frame: {work} ms, at worst {worst} ms.':
+    '{perSecond} fotogrammi al secondo, {late}% in ritardo. Lavoro per fotogramma: {work} ms, al massimo {worst} ms.'
 };

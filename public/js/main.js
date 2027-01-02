@@ -89,6 +89,8 @@ import { nameArrival, noteArrival } from './game/reservechoice.js';
 import { decideGround, layGround } from './game/battlegrounds.js';
 import { startsByOwner } from './game/mapowners.js';
 import { StartAreas } from './game/mapstartareas.js';
+import { headsetReady, headsetSetting, setHeadset, watchHeadset } from './headset.js';
+import { HeadsetBattle } from './game/headsetbattle.js';
 import { SINGLE_UNITS_KEY, chooseSingleUnits } from './game/singleunits.js';
 import { addModScripts, gameModes, modeSetup, modesWith, withChoices, withControlRules } from './game/gamemodes.js';
 import { BattleEditor, editsBattle } from './game/battleeditor.js';
@@ -521,6 +523,7 @@ class Game {
     await this.loadClips(names);
     await Promise.all([this.loadSuperweaponClips(tacticalWeapons), loadSuperLaserAnimations()]);
 
+    if (headsetReady()) dropSpareRenderer(); // (one for a headset is made for it)
     const previousRenderer = spareRenderer;
     spareRenderer = null;
     this.renderer = globalThis.headlessHost?.spaceRenderer() ?? (await Renderer.create($('view'), previousRenderer, this.setup.attract));
@@ -972,6 +975,7 @@ class Game {
       } else this.missTicker = keepHosting(this, TICK);
     }
     this.begun = true;
+    this.headset = HeadsetBattle.of(this);
     this.last = performance.now();
     requestAnimationFrame(this.frame);
     window.game = this;
@@ -1028,6 +1032,8 @@ class Game {
     this.modeScreens?.dispose();
     this.modShare?.dispose();
     this.editor?.dispose();
+    this.headset?.dispose();
+    this.headset = null;
     this.spaceShooter?.dispose();
     this.spaceShooter = null;
     this.mapObjects = null;
@@ -2837,8 +2843,9 @@ class Game {
     // a battle draws at most the frame cap (the menu backdrop at most MENU_FPS); the benchmark measures uncapped
     const gate = (this.frameGate ||= new FrameGate(this.setup.benchmark ? 0 : this.setup.attract ? menuFrameCap : frameCap));
     gate.cancel();
-    if (gate.skip(now)) return gate.later(this.frame, now);
-    requestAnimationFrame(this.frame);
+    if (this.headset?.isOn) this.headset.askFrame(this.frame);
+    else if (gate.skip(now)) return gate.later(this.frame, now);
+    else requestAnimationFrame(this.frame);
     diag.begin(now);
     const real = Math.max(0, Math.min(0.1, (now - this.last) / 1000));
     if (this.bench) this.bench.tick(now - this.last, now);
@@ -3722,6 +3729,14 @@ async function boot() {
         localStorage.setItem(SINGLE_UNITS_KEY, box.checked ? '1' : '0');
       } catch {}
     };
+  }
+  {
+    const box = $('optHeadset');
+    box.checked = headsetSetting();
+    box.parentElement.title =
+      ownText('Test, for space battles on the website with a PC headset in Chrome. With a headset connected, battles that start after the change have a button to enter VR: look at the battle on a table, and with Battlefront on fly a fighter with a controller. Those battles are drawn with WebGL.');
+    box.onchange = () => setHeadset(box.checked);
+    watchHeadset();
   }
   {
     const box = $('optExtraFx');

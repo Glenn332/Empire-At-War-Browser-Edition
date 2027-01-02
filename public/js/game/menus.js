@@ -104,6 +104,10 @@ const TWEAK_PAGES = [
           { id: 'IDC_TWEAK_RECORD_BATTLES', input: 'optRecordBattles', label: 'Record space skirmishes for bug reports' },
           { id: 'IDC_TWEAK_DISCORD', input: 'optDiscord', label: 'Show what you are playing on Discord', app: true }
         ]
+      },
+      {
+        title: 'VR headset',
+        settings: [{ id: 'IDC_TWEAK_HEADSET', input: 'optHeadset', label: 'Offer space battles in a VR headset (test)' }]
       }
     ]
   },

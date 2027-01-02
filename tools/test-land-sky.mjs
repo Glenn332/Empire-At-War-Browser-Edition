@@ -12,9 +12,13 @@ const off = {};
 const inputs = new Map();
 const sliders = new Map();
 const labels = new Map();
+const scrolledRows = new Map(); // the rows each scroll bar of the dialog can move its page by
+const ROW = 31, LOWEST = 393;
+let controls = [];
 const dialog = {
+  el: { addEventListener() {} },
   ctl: () => ({ style: {}, setAttribute() {}, addEventListener() {} }),
-  show() {}, on() {}, check() {}, combo() {}, scroll() {}, onLanguageRefresh() {},
+  show() {}, on() {}, check() {}, combo() {}, scroll: (id, rows) => scrolledRows.set(id, rows), onLanguageRefresh() {},
   slider: (id, current, change) => sliders.set(id, change),
   setText: (id, text) => labels.set(id, typeof text === 'function' ? text() : text)
 };
@@ -34,10 +38,21 @@ for (const setting of skySettings) {
 }
 await Menus.prototype.tweaks.call({
   push(name, { extra }) {
-    for (const control of extra) assert.ok(control.y + control.h <= 393, control.id);
+    controls = extra;
     return dialog;
   }
 });
+// every row of a page is inside the dialog, if need be after scrolling
+let rowsOfPage = [];
+for (const control of controls) {
+  if (!control.id.startsWith('IDC_TWEAK_SCROLL_')) {
+    rowsOfPage.push(control);
+    continue;
+  }
+  const scrolled = Math.max(0, scrolledRows.get(control.id) ?? 0) * ROW;
+  for (const row of rowsOfPage) assert.ok(row.y + row.h - scrolled <= LOWEST, row.id);
+  rowsOfPage = [];
+}
 for (const setting of skySettings) {
   const id = [...labels].find(([key, text]) => key.endsWith('_LABEL') && text === setting.label)[0].replace(/_LABEL$/, '');
   const change = sliders.get(id);

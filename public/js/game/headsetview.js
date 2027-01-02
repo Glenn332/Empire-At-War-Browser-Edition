@@ -1,0 +1,92 @@
+// Where the eyes of a player in a VR headset are in the battle. A headset tells its place in the room in metres, with x
+// to the right, y up and z to the back. A seat is a place of the battle that stands for the middle of the player's head
+// when the view was last centred: { origin, turn, scale }, with the scale in units of the battle for a metre.
+import * as THREE from 'three';
+
+const UP = new THREE.Vector3(0, 1, 0),
+  SKY = new THREE.Vector3(0, 0, 1);
+// A camera looks along its own -z with y up; a craft along x with z up.
+const TO_CAMERA = new THREE.Quaternion().setFromRotationMatrix(
+  new THREE.Matrix4().makeBasis(new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(-1, 0, 0))
+);
+
+// The pilot's eyes, as shares of the craft's size: just over the hull, which stays in view below as something
+// steady to sit on. CRAFT_METRES is what that size is taken to be.
+const PILOT = { ahead: -0.16, up: 0.42 };
+const CRAFT_METRES = 8;
+// The table in front of a seated player, in metres from the eyes, and how wide the whole battlefield is on it.
+export const TABLE = { ahead: 1.15, down: 0.55, width: 1.8, nearest: 0.05 };
+const WIDER = 1.12; // how much more than the eyes see is kept for drawing, for eyes apart and turned outward
+
+const _turn = new THREE.Quaternion(),
+  _ahead = new THREE.Vector3(),
+  _offset = new THREE.Vector3();
+
+export const newSeat = () => ({ origin: new THREE.Vector3(), turn: new THREE.Quaternion(), scale: 1 });
+
+// The middle of the head when the view is centred, and the way it faces. Only the way round counts: up stays up.
+export class Centre {
+  constructor() {
+    this.position = new THREE.Vector3();
+    this.back = new THREE.Quaternion();
+  }
+
+  set({ position, orientation }) {
+    this.position.copy(position);
+    _ahead.set(0, 0, -1).applyQuaternion(_turn.copy(orientation));
+    this.back.setFromAxisAngle(UP, -Math.atan2(-_ahead.x, -_ahead.z));
+  }
+}
+
+// A pose of the headset or of one eye (an XRRigidTransform) as a place and a turn in the battle.
+export function placeEye({ position, orientation }, centre, { origin, turn, scale }, eye) {
+  _turn.copy(turn).multiply(centre.back);
+  eye.position.copy(position).sub(centre.position).multiplyScalar(scale).applyQuaternion(_turn).add(origin);
+  eye.quaternion.copy(orientation).premultiply(_turn);
+}
+
+// turn: of the craft, along x with z up.
+export function pilotSeat(seat, craft, turn, size) {
+  seat.scale = size / CRAFT_METRES;
+  seat.origin
+    .set(PILOT.ahead * size, 0, PILOT.up * size)
+    .applyQuaternion(turn)
+    .add(craft);
+  seat.turn.copy(turn).multiply(TO_CAMERA);
+}
+
+// In the model of a cockpit, which is built round the eye in metres.
+export function cockpitSeat(seat, eye, turn, scale) {
+  seat.scale = scale;
+  seat.origin.copy(eye);
+  seat.turn.copy(turn).multiply(TO_CAMERA);
+}
+
+// table: { x, y } at the middle of the table, the heading the player looks along, and the scale.
+export function tableSeat(seat, { x, y, heading, scale }) {
+  seat.scale = scale;
+  seat.turn.setFromAxisAngle(SKY, heading).multiply(TO_CAMERA);
+  _offset.set(0, -TABLE.down, -TABLE.ahead).multiplyScalar(scale).applyQuaternion(seat.turn);
+  seat.origin.set(x, y, 0).sub(_offset);
+}
+
+// The projection of an eye as the headset gives it, between other distances.
+export function projectEye(matrix, near, far, camera) {
+  const { elements } = camera.projectionMatrix.fromArray(matrix);
+  elements[10] = -(far + near) / (far - near);
+  elements[14] = (-2 * far * near) / (far - near);
+  camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+  camera.near = near;
+  camera.far = far;
+}
+
+// The opening, in degrees from top to bottom, of one picture from the middle of the head that has all both eyes see.
+export function fovOver(matrices, aspect) {
+  let most = 0;
+  for (const m of matrices) {
+    const across = Math.max(Math.abs(1 + m[8]), Math.abs(1 - m[8])) / m[0],
+      up = Math.max(Math.abs(1 + m[9]), Math.abs(1 - m[9])) / m[5];
+    most = Math.max(most, up, across / aspect);
+  }
+  return Math.min(170, 2 * THREE.MathUtils.radToDeg(Math.atan(most * WIDER)));
+}

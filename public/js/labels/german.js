@@ -2041,5 +2041,22 @@ export default {
   '{value} min': '{value} Min.',
   '{v} deg': '{v}°',
   "{was}'s slot needs a player or a computer.": 'Der Platz von {was} braucht einen Spieler oder einen Computer.',
-  '‹ Ship access': '‹ Schiffszugang'
+  '‹ Ship access': '‹ Schiffszugang',
+  'VR headset': 'VR-Headset',
+  'Offer space battles in a VR headset (test)': 'Weltraumschlachten im VR-Headset anbieten (Test)',
+  'Test, for space battles on the website with a PC headset in Chrome. With a headset connected, battles that start after the change have a button to enter VR: look at the battle on a table, and with Battlefront on fly a fighter with a controller. Those battles are drawn with WebGL.':
+    'Test für Weltraumschlachten auf der Website mit einem PC-Headset in Chrome. Ist ein Headset angeschlossen, haben Schlachten, die nach der Änderung beginnen, eine Schaltfläche für VR: Betrachtet die Schlacht auf einem Tisch und fliegt mit Battlefront einen Jäger mit dem Controller. Diese Schlachten werden mit WebGL gezeichnet.',
+  'The VR headset could not be started: {reason}': 'Das VR-Headset konnte nicht gestartet werden: {reason}',
+  'Enter VR': 'VR starten',
+  'Leave VR': 'VR verlassen',
+  'Centre the view': 'Ansicht zentrieren',
+  'Copy the numbers': 'Werte kopieren',
+  'This battle is in your VR headset': 'Diese Schlacht läuft in Eurem VR-Headset',
+  'In the headset you see the battle on a table. Left stick: move it. Right stick: turn and zoom.':
+    'Im Headset seht Ihr die Schlacht auf einem Tisch. Linker Stick: verschieben. Rechter Stick: drehen und zoomen.',
+  'With Battlefront on, press A to fly the marked craft and Menu to return to the table.':
+    'Mit Battlefront: A fliegt das markierte Schiff, Menu führt zurück zum Tisch.',
+  'Hold View to centre the view.': 'Haltet View gedrückt, um die Ansicht zu zentrieren.',
+  '{perSecond} frames a second, {late}% late. Work for a frame: {work} ms, at worst {worst} ms.':
+    '{perSecond} Bilder pro Sekunde, {late}% verspätet. Arbeit pro Bild: {work} ms, höchstens {worst} ms.'
 };
