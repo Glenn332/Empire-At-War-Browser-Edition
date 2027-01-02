@@ -205,7 +205,7 @@ async function rule(desk, game, kind) {
 // The options of the server's owner hold in the battle, and the pages of its players are told those they need.
 function checkOptions(game, { setup }) {
   if (!setup.shooter && !setup.spaceShooter) return;
-  assert.deepEqual(setup.battlefront, { fighterSpeed: 1.5, pilotSkill: 1, spaceOverlord: true, landOverlord: true });
+  assert.deepEqual(setup.battlefront, { fighterSpeed: 1.5, pilotSkill: 1, spaceOverlord: true, landOverlord: true, singleUnits: false });
   const { shooter } = game,
     space = game.spaceShooter ? game : shooter?.link?.space,
     // (some are lost in the first seconds)
