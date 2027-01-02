@@ -76,7 +76,14 @@ export class SpaceState {
   }
 }
 
+// How far apart the host's updates are meant to come, in the battle's time, and how many may wait to be drawn.
+const UPDATE_SPACING = 1 / 15,
+  MOST_WAITING = 30;
+
+// The updates wait in the mirror's queue and are drawn on its steady clock, a moment behind the host: drawn as they
+// come, every bit of unevenness of the connection would show as ships that halt and jump.
 function receiveSpace(game, mirror) {
+  mirror.tick = UPDATE_SPACING;
   const page = new Map();
   for (const entity of [...game.world.units, ...game.world.squads]) {
     page.set(entity.id, entity);
@@ -87,16 +94,11 @@ function receiveSpace(game, mirror) {
       for (const [id, local] of state.ids) if (page.has(local)) mirror.match(id, page.get(local));
       page.clear();
     }
-    game.settle();
     const units = state.units.map(value => value === null ? NaN : value);
     const fresh = state.fresh.filter(shot => !mirror.shots.has(shot.id));
-    mirror.apply({ ...state, units, fresh, events: events.filter(allowed) });
-    game.remember();
-    const now = performance.now();
-    // Follow the actual update interval on slow links, ignoring long stalls.
-    const interval = Math.min(200, Math.max(1000 / 15, now - mirror.lastAt));
-    mirror.poseInterval = mirror.lastAt ? 0.65 * mirror.poseInterval + 0.35 * interval : 1000 / 15;
-    mirror.lastAt = now;
+    mirror.queue.push({ ...state, units, fresh, events: events.filter(allowed) });
+    mirror.arrivedAt = performance.now();
+    if (mirror.queue.length > MOST_WAITING) mirror.catchUp();
   };
 }
 

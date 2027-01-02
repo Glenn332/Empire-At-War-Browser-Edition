@@ -1614,7 +1614,8 @@ export class LandGame {
     this.noLoose = q.has('noloose');
     this.noMerge = q.has('nomerge');
     this.noDepthTwin = q.has('nodepthtwin');
-    this.world.interp = !setup.net && !q.has('nofixedstep');
+    // (a player who joined draws between the host's updates instead, see landauthority.js)
+    this.world.interp = !this.remoteBattle && !q.has('nofixedstep');
     if (!this.noBatch)
       this.world.prepare = holder => {
         holder.userData.ready = false;
@@ -4267,7 +4268,7 @@ export class LandGame {
       }
     }
     if (w.interp) {
-      w.lerpIn((this.acc || 0) / LAND_TICK);
+      w.lerpIn(((this.lock ? this.owed : this.acc) || 0) / LAND_TICK);
       w.poseQueued(dt);
     }
     {

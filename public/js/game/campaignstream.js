@@ -58,7 +58,7 @@ export class CampaignPublisher {
   }
 
   connect(peer) {
-    this.connections.set(peer, { sequence: 0, acknowledged: 0, refreshed: -Infinity, lastAck: 0, baseline: null });
+    this.connections.set(peer, { sequence: 0, acknowledged: 0, refreshed: -Infinity, lastAck: 0, baseline: null, sentAt: new Map(), roundTrip: 0 });
   }
 
   receive(peer, message, now) {
@@ -68,6 +68,10 @@ export class CampaignPublisher {
     if (message.k !== 'campaignAck' || !Number.isSafeInteger(message.sequence)) return;
     if (message.sequence <= connection.acknowledged || message.sequence > connection.sequence) return;
     connection.acknowledged = message.sequence;
+    // The shortest way there and back is the connection's own: a longer one waited behind earlier updates.
+    const roundTrip = now - connection.sentAt.get(message.sequence);
+    if (roundTrip >= 0) connection.roundTrip = Math.min(connection.roundTrip || Infinity, Math.max(1, roundTrip));
+    for (const sequence of connection.sentAt.keys()) if (sequence <= message.sequence) connection.sentAt.delete(sequence);
     if (Number.isSafeInteger(message.through) && message.through <= connection.through)
       connection.delivered = Math.max(connection.delivered || 0, message.through);
     connection.lastAck = now;
@@ -95,6 +99,7 @@ export class CampaignPublisher {
       const count = Math.ceil(text.length / PART);
       if (count > MAX_PARTS) throw new Error('Campaign update exceeds transfer limit');
       connection.sequence = sequence;
+      connection.sentAt.set(sequence, now);
       connection.through = state.through;
       if (full) connection.refreshed = connection.lastAck = now;
       for (let index = 0; index < count; index++)

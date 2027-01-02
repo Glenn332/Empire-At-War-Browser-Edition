@@ -315,7 +315,7 @@ export class SpaceMirror {
     const g = this.game;
     if (!this.ready) return;
     if (g.lock?.tacticalStream && !g.lock.host) {
-      if (this.lastAt) g.present(Math.min(1, (performance.now() - this.lastAt) / (this.poseInterval || 1000 / 15)));
+      this.steady(real, Infinity, false);
       return;
     }
     if (g.lock) this.lockFrame(real);
@@ -416,13 +416,7 @@ export class SpaceMirror {
       const t = performance.now();
       let n = 0;
       while (due()) {
-        const m = Q.shift();
-        this.from = this.startOf(m, TICK);
-        this.spacing += (Math.min(m.time - this.from, 6 * TICK) - this.spacing) * 0.2;
-        g.settle();
-        this.apply(m);
-        g.remember();
-        this.shown = m.time;
+        this.showNext(TICK);
         n++;
       }
       if (single) this.worker.postMessage({ k: 'seen', n });
@@ -431,6 +425,22 @@ export class SpaceMirror {
     }
     this.checkSilence(now, single && !held);
     g.present(this.shown === undefined ? 0 : Math.max(0, Math.min(1, (this.clock - this.from) / Math.max(1e-6, this.shown - this.from))));
+  }
+
+  showNext(tick) {
+    const record = this.queue.shift();
+    this.from = this.startOf(record, tick);
+    this.spacing += (Math.min(record.time - this.from, 6 * tick) - this.spacing) * 0.2;
+    this.game.settle();
+    this.apply(record);
+    this.game.remember();
+    this.shown = record.time;
+  }
+
+  // Shows all that has come at once: nothing was drawn for a while, as in a hidden tab or while the battle loads.
+  catchUp() {
+    while (this.queue.length) this.showNext(this.tick || BASE_TICK);
+    this.clock = this.shown;
   }
 
   // Everything here is shown, the battle runs and nothing holds it, yet no step for too long: the battle thread
@@ -917,6 +927,8 @@ export class SpaceMirror {
       w.squads = w.squads.filter(q => !q.dead);
     }
     for (const f of m.fresh) {
+      // (a network host names a shot until it hears that the page has it)
+      if (this.shots.has(f.id)) continue;
       const def = db.type(f.def);
       if (def)
         this.shots.set(f.id, {

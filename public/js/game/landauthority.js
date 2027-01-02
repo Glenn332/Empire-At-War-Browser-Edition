@@ -185,12 +185,20 @@ export function fillHolders(units) {
   }
 }
 
+// How long shots fly on when the next update is late, in seconds of the battle, and how many updates may wait to be played.
+const FLY_ON = 0.25,
+  MOST_WAITING = 30;
+
+// The units are drawn a moment behind the host, so an uneven connection does not show (see ShooterNet.clientStep). All
+// else an update brings waits until the drawn battle has come to its time: a shot leaves the gun where the gun is seen.
 class LandReplica {
   constructor(game, poses) {
     this.game = game;
     this.poses = poses;
     poses.hookClient();
     this.shots = new Map();
+    this.waiting = [];
+    this.shotsAt = this.playedTo = 0;
     this.flames = new Set();
     for (const unit of game.world.units) poses.idOf(unit);
     this.squads = new Map(game.world.squads.map(squad => [squad.id, squad]));
@@ -270,13 +278,42 @@ class LandReplica {
   }
 
   async apply(state, events) {
-    const { game, poses, squads } = this;
-    const world = game.world;
+    const { game, poses } = this;
     if (state.orbit && this.orbit) {
       this.orbit.apply(state.orbit, events.filter(event => event[0] === 'orbit').map(event => event[1]));
       game.fronts.apply(state.fronts);
       if (state.winner !== null && game.orbitalRTS.inSpace) game.orbitalRTS.goSurface();
     }
+    const { h: hidden, ...motion } = state.motion;
+    poses.snapshot(motion);
+    this.waiting.push({ state, events, hidden });
+    if (!this.isRunning() || state.winner !== null || state.finished || this.waiting.length > MOST_WAITING) await this.playUpTo(Infinity);
+  }
+
+  isRunning() {
+    const { game } = this;
+    return !game.paused && !game.over && !game.setupPhase;
+  }
+
+  // Plays the updates up to this time of the battle: the newest of them whole, and what happened in the others.
+  async playUpTo(time) {
+    if (this.isPlaying) return;
+    const due = this.waiting.filter(update => update.state.motion.t <= time);
+    if (!due.length) return;
+    this.waiting.splice(0, due.length);
+    this.isPlaying = true;
+    try {
+      const { state, hidden } = due.at(-1);
+      await this.play(state, due.flatMap(update => update.events));
+      if (!this.game.lock.closed) this.poses.hidden(hidden);
+    } finally {
+      this.isPlaying = false;
+    }
+  }
+
+  async play(state, events) {
+    const { game, poses, squads } = this;
+    const world = game.world;
     const members = new Map(state.members.map(row => [row[0], row]));
     const motion = new Map(state.motion.u.map(row => [row[0], row]));
     for (const [index, [, structure, , builtFrom]] of state.sites.entries()) {
@@ -361,8 +398,7 @@ class LandReplica {
     }
     world.shots = state.shots.map(row => this.shot(row)).filter(Boolean);
     this.shots = new Map(world.shots.map(shot => [shot.id, shot]));
-    this.arrived = performance.now();
-    this.elapsed = 0;
+    this.shotsAt = this.playedTo = state.motion.t;
     for (const [id, unit] of poses.byId) {
       const member = members.get(id);
       if (!member) {
@@ -420,9 +456,7 @@ class LandReplica {
       game.landRetreat.active = state.retreat;
       game.landRetreat.a.show(game.landRetreat.line());
     }
-    // Interpolate on the presentation clock, leaving time and health owned by the host.
-    poses.snapshot(state.motion);
-    world.time = state.motion.t;
+    world.time = Math.max(world.time, state.motion.t);
     world.beaten = new Set(state.beaten);
     if (!game.invasionBook && state.winner === null && world.beaten.has(game.myTeam)) game.knockedOut();
     if (state.winner !== null && game.tacticalWinner === undefined) {
@@ -438,23 +472,36 @@ class LandReplica {
   }
 
   frame(seconds) {
-    if (this.game.paused || this.game.over || this.game.setupPhase) return;
-    const world = this.game.world;
-    const shots = world.shots;
+    const { game, poses } = this,
+      world = game.world,
+      pace = this.isRunning() ? game.speed || 1 : 0;
+    if (pace !== this.pace) poses.paceChanged();
+    this.pace = pace;
+    if (!pace) {
+      this.playUpTo(Infinity).catch(console.error);
+      return;
+    }
+    const { shots, time } = world;
     world.shots = [];
     try {
-      this.poses.clientStep(seconds);
+      poses.clientStep(seconds * pace);
     } finally {
-      world.time = this.poses.hostT;
+      world.time = Math.max(time, poses.clock ?? 0);
       world.shots = shots;
     }
-    const elapsed = Math.min(1 / 15, (performance.now() - this.arrived) / 1000);
-    const previous = this.elapsed || 0;
-    this.elapsed = elapsed;
-    for (const shot of shots) {
-      shot.x += shot.vx * (elapsed - previous);
-      shot.y += shot.vy * (elapsed - previous);
-      shot.z += shot.vz * (elapsed - previous);
+    this.playUpTo(poses.clock ?? -Infinity).catch(console.error);
+    this.flyShots();
+  }
+
+  flyShots() {
+    const until = Math.min(this.poses.clock ?? 0, this.playedTo + FLY_ON),
+      elapsed = until - this.shotsAt;
+    if (elapsed <= 0) return;
+    this.shotsAt = until;
+    for (const shot of this.game.world.shots) {
+      shot.x += shot.vx * elapsed;
+      shot.y += shot.vy * elapsed;
+      shot.z += shot.vz * elapsed;
     }
   }
 }

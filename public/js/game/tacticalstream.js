@@ -11,6 +11,11 @@ const incoming = Object.fromEntries(Object.entries(outgoing).map(([name, wire]) 
 const INTERVAL = 1000 / 15,
   EARLY = 12;
 
+// How many updates may be on their way to a player: those the connection takes that long to answer, and one more, so a
+// player far away gets as many a second as one nearby. Never more than that, or movement would queue up behind a slow link.
+const MOST_UNDERWAY = 5;
+const underway = connection => Math.min(MOST_UNDERWAY, Math.max(2, Math.ceil((connection.roundTrip + EARLY) / INTERVAL) + 1));
+
 export class TacticalStream {
   constructor(lock, view) {
     this.lock = lock;
@@ -119,10 +124,9 @@ export class TacticalStream {
       const connection = publisher.connections.get(peer);
       if (stopped && connection && connection.sequence > connection.acknowledged && now - connection.lastAck > 2000)
         connection.refresh = true;
-      // Keep one frame in transit and one awaiting acknowledgement. Capture
-      // the newest pose when a slot opens instead of queuing stale movement.
+      // Capture the newest pose when a slot opens instead of queuing stale movement.
       if (!connection || !publisher.ready(peer, now)) return false;
-      if (connection.sequence - connection.acknowledged < 2) return true;
+      if (connection.sequence - connection.acknowledged < underway(connection)) return true;
       if (now - connection.lastAck >= 5000) connection.refresh = true;
       return connection.refresh;
     });

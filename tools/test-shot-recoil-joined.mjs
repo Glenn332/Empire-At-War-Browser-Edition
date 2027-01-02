@@ -69,6 +69,7 @@ async function deliver() {
     else hostStream.receive(1, message);
     await guestStream.subscriber.queue;
   }
+  await guestStream.view.playUpTo(Infinity);
 }
 const tankOf = ({ world }) => world.units.find(unit => unit.type.name === 'T4B_Tank');
 try {

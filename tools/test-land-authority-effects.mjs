@@ -41,6 +41,7 @@ const pass = async now => {
   await settle();
   for (const message of host.sent.splice(0)) guest.stream.receive(0, message);
   await settle();
+  await guest.stream.view.playUpTo(Infinity);
   for (const message of guest.sent.splice(0)) host.stream.receive(1, message);
 };
 await pass(1000);
