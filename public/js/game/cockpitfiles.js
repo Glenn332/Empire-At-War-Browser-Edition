@@ -2,6 +2,7 @@
 // cockpits, their models and screens, and the craft each belongs to. No mode shipped with the game has one.
 import { fetchText } from '../vfs.js';
 import { parseXML } from '../xml.js';
+import { FLIGHT_ACTIONS } from './flightkeys.js';
 
 const words = text => (text || '').toUpperCase().split(/[\s,|]+/).filter(Boolean);
 const within = (value, least, most, fallback) => (Number.isFinite(value) ? Math.min(most, Math.max(least, value)) : fallback);
@@ -60,9 +61,65 @@ const readPart = node => ({
   speed: number(node, 'Speed', 0.5, 60, 12)
 });
 
+// Numbers in a row, as "0.1 0 -0.2"; null when there are not as many.
+function row(text, count) {
+  const numbers = (text || '').trim().split(/[\s,]+/).map(parseFloat);
+  return numbers.length === count && numbers.every(Number.isFinite) ? numbers : null;
+}
+
+// A part cut out of the model by the box it lies in (cockpitpieces.js). Box: two opposite corners.
+function readPiece(node) {
+  const corners = row(node.attrs.Box, 6),
+    name = (node.attrs.Name || '').toUpperCase();
+  if (!corners || !name) return null;
+  const [from, to] = [corners.slice(0, 3), corners.slice(3)],
+    box = { least: from.map((value, axis) => Math.min(value, to[axis])), most: from.map((value, axis) => Math.max(value, to[axis])) };
+  return { name, box, pivot: row(node.attrs.Pivot, 3) || box.least.map((value, axis) => (value + box.most[axis]) / 2) };
+}
+
+// What the hands of a player in a VR headset can use (cockpitcontrols.js).
+const USES = ['Stick', 'Throttle', 'Button'];
+const same = (names, name) => names.find(each => each.toUpperCase() === (name || '').trim().toUpperCase());
+function readControl(node) {
+  const use = same(USES, node.attrs.Use),
+    action = same(Object.keys(FLIGHT_ACTIONS), node.attrs.Action),
+    bone = (node.attrs.Bone || '').toUpperCase();
+  if (!bone || !use || (use === 'Button' && !action)) {
+    console.warn(`Cockpits: a Control needs a Bone, a Use (${USES.join(', ')}) and, as a Button, an Action of Flight_Keys`);
+    return null;
+  }
+  return {
+    bone,
+    use,
+    action: use === 'Button' ? action : null,
+    // metres: how near a hand takes hold of it, how far a throttle goes, how deep a button
+    reach: number(node, 'Reach', 0.02, 0.5, 0.08),
+    travel: number(node, 'Travel', 0.02, 0.6, 0.1),
+    depth: number(node, 'Depth', 0.001, 0.05, 0.006),
+    label: (node.attrs.Label || '').trim().slice(0, 24),
+    labelAt: row(node.attrs.Label_At, 3) || [0, 0, 0.02],
+    labelSize: number(node, 'Label_Size', 0.004, 0.1, 0.012)
+  };
+}
+
+// The lines of a cockpit, and of <Every_Cockpit> those it has none of its own for.
+function withShared(own, shared, key) {
+  const names = new Set(own.map(each => each[key]));
+  return [...own, ...shared.filter(each => !names.has(each[key])).map(each => ({ ...each, isShared: true }))];
+}
+
+const readMoving = node => ({
+  pieces: node.all('Piece').map(readPiece).filter(Boolean),
+  parts: node
+    .all('Moving_Part')
+    .map(readPart)
+    .filter(part => part.bone && part.by && (part.turn || part.slide)),
+  controls: node.all('Control').map(readControl).filter(Boolean)
+});
+
 const readLight = node => ({ script: scriptName(node?.attrs.Script), rate: number(node, 'Rate', 1, 60, 30) });
 
-const readCockpit = node => ({
+const readCockpit = (node, shared) => ({
   name: node.attrs.Name,
   model: node.val('Model'),
   lit: yes(node.val('Lit')),
@@ -75,20 +132,24 @@ const readCockpit = node => ({
     .all('Screen')
     .map(readScreen)
     .filter(screen => screen.mesh && screen.script),
-  parts: node
-    .all('Moving_Part')
-    .map(readPart)
-    .filter(part => part.bone && part.by && (part.turn || part.slide))
+  ...movingOf(readMoving(node), shared)
+});
+const movingOf = ({ pieces, parts, controls }, shared) => ({
+  pieces: withShared(pieces, shared.pieces, 'name'),
+  parts: withShared(parts, shared.parts, 'bone'),
+  controls: withShared(controls, shared.controls, 'bone')
 });
 
 export function readCockpits(text) {
   const root = parseXML(text).child('Cockpits');
   if (!root) return null;
-  const eye = root.child('Eye');
+  const eye = root.child('Eye'),
+    every = root.child('Every_Cockpit'),
+    shared = every ? readMoving(every) : { pieces: [], parts: [], controls: [] };
   return {
     // where the pilot's eye is, in sizes of the craft from its middle
     eye: { ahead: number(eye, 'Ahead', -2, 2, 0.28), up: number(eye, 'Up', -2, 2, 0.12) },
-    list: root.all('Cockpit').filter(node => node.attrs.Name && node.val('Model')).map(readCockpit)
+    list: root.all('Cockpit').filter(node => node.attrs.Name && node.val('Model')).map(node => readCockpit(node, shared))
   };
 }
 

@@ -134,6 +134,9 @@ export function pilotObject(scripts) {
       flown().returnPlace = place && { x: place.x, y: place.y, z: place.z || 0, heading: asNumber(facing) / DEGREES };
     },
     Rearm: amount => flown().rearm(Math.max(0, asNumber(amount, 99))),
+    // the craft mends this share of its hull over so many seconds; false when it is whole or already at it
+    // person: as for Recall
+    Repair: (hull, seconds, person) => flown().repairShips.mend(asNumber(person, 0), Math.min(1, Math.max(0, asNumber(hull, 0))), Math.min(120, Math.max(0.2, asNumber(seconds, 1)))),
     // an order of the rule Wing_Orders, without a word on the screen
     Order_Wing: order => {
       const name = Object.keys(ORDERS).find(known => known.toLowerCase() === String(order).toLowerCase());
