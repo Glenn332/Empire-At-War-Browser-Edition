@@ -2106,6 +2106,17 @@ export default {
   'Size of boards and screens': 'Größe der Tafeln',
   'Of the board over your other hand, and of the deploy screens and scoreboards of mods.':
     'Der Tafel über Eurer anderen Hand sowie der Startbildschirme und Punktetafeln von Mods.',
+  'Gamepad and flight stick': 'Gamepad und Flightstick',
+  'Play with': 'Spielen mit',
+  'A gamepad, and in fighters a flight stick with a throttle, work in VR beside the two VR controllers. Choose the second to leave the VR controllers out, so you can put them down.': 'Ein Gamepad, und in Jägern ein Flightstick mit Schubregler, funktioniert in VR neben den beiden VR-Controllern. Wählt das Zweite, um die VR-Controller wegzulassen, dann könnt Ihr sie weglegen.',
+  'VR controllers and all others': 'VR-Controller und alles andere',
+  'Only a gamepad or flight stick': 'Nur Gamepad oder Flightstick',
+  'Point and aim': 'Zeigen und zielen',
+  'With a gamepad or flight stick: on the table, on boards, on foot and in gunner seats. The VR controller needs to be in your main hand. Without one you always aim where you look.': 'Mit Gamepad oder Flightstick: auf dem Tisch, auf Tafeln, zu Fuß und an Geschützen. Der VR-Controller muss dafür in Eurer Haupthand sein. Ohne ihn zielt Ihr immer dorthin, wohin Ihr schaut.',
+  'With the VR controller': 'Mit dem VR-Controller',
+  'With a gamepad, the dot in the middle of your view points. At the table, A: select. B: move or attack. X: attack move. Y: ability. RB: select all. LB (hold): add to the selection. RT chooses a craft to start from and presses the pictures of the board. In fighters, ships and on foot its buttons are the usual ones.': 'Mit einem Gamepad zeigt der Punkt in der Mitte Eures Blicks. Am Tisch: A: auswählen. B: bewegen oder angreifen. X: Angriffsbewegung. Y: Fähigkeit. RB: alle auswählen. LB (halten): zur Auswahl hinzufügen. RT wählt ein Schiff zum Starten und drückt die Bilder der Tafel. In Jägern, Schiffen und zu Fuß sind es die üblichen Tasten.',
+  'A flight stick with a throttle flies the fighters. At the table and on the board its trigger chooses what you look at.': 'Ein Flightstick mit Schubregler fliegt die Jäger. Am Tisch und auf der Tafel wählt sein Abzug, was Ihr anschaut.',
+  'With a gamepad, the dot in the middle of your view points: RT chooses and presses, and its other buttons are the usual ones. Menu: show or hide the board.': 'Mit einem Gamepad zeigt der Punkt in der Mitte Eures Blicks: RT wählt und drückt, die anderen Tasten sind die üblichen. Menu: Tafel zeigen oder ausblenden.',
   'Picture sharpness': 'Bildschärfe',
   'How many pixels are drawn for each eye, of what the headset asks for. Lower it if the picture stutters. Counts from the next time you enter VR.':
     'Wie viele Pixel je Auge gezeichnet werden, gemessen an dem, was das Headset verlangt. Senkt den Wert, wenn das Bild ruckelt. Gilt ab dem nächsten Start von VR.',

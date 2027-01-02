@@ -13,10 +13,16 @@ export class HeadsetSoldier extends HeadsetControllers {
     return this.battle.shooter;
   }
 
+  // (the settings Menu opens are on the screen, which the player does not see)
+  takenButtons(post) {
+    return [...super.takenButtons(post), BUTTON.MENU];
+  }
+
   fillPad(post) {
     const { left, right, usual } = this;
     this.hold(BUTTON.A, right.isHeld(LOWER));
     if (left.isUp(UPPER) && !this.isShort(left, UPPER)) this.board.isOpen = !this.board.isOpen;
+    if (this.others.held[BUTTON.MENU] && !this.others.heldBefore[BUTTON.MENU]) this.board.isOpen = !this.board.isOpen;
     if (!post) return;
     usual.axes[2] = usual.axes[3] = 0; // (the player turns in steps, and aims with the hand)
     this.hold(BUTTON.B, right.isHeld(UPPER));
@@ -34,7 +40,7 @@ export class HeadsetSoldier extends HeadsetControllers {
       { left, right, shooter } = this;
     this.putHands();
     this.onBoard = null;
-    this.board.place(right.aim ? left.grip : null, head, centre, seat, this.menu(post));
+    this.board.place(right.aim ? left.grip : null, head, centre, seat, this.menu(post), this.others.boardSize);
     if (!right.aim) return;
     if (post === 'foot' && shooter.rigLive) right.model.visible = false; // (the weapon is in that hand)
     this.drawLine();

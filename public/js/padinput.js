@@ -110,13 +110,31 @@ function physicalPad() {
 }
 
 function activePad() {
+  // (with a headset on, the hands and the gamepad are one: see game/headsetcontrollers.js)
+  const inHeadset = isInHeadset() && window.game.headset.hands.pad;
+  if (inHeadset) return inHeadset;
   const physical = physicalPad();
-  // the two controllers in the player's hands, until the one on the table is touched
-  const hands = isInHeadset() && window.game.headset.hands.pad;
-  if (hands && !(physical && isPushed(physical))) return hands;
   if (physical && isPushed(physical)) setInputMethod('pad');
   if (inputState.method === 'touch') return inputState.virtual;
   return physical;
+}
+
+// The gamepad of a player in a VR headset, with their own layout and dead zone; null without one.
+export function gamepadInHeadset() {
+  const pad = physicalPad();
+  if (!pad) return null;
+  const isInUse = isPushed(pad),
+    { game } = window,
+    shooter = game.shooter || game.spaceShooter,
+    layout = layoutNow(game, shooter?.padMode?.() === 'own' ? 'own' : 'menu');
+  if (isInUse) setInputMethod('pad');
+  return {
+    isInUse,
+    axes: readAxes(pad),
+    held: layout.map(button => isPressed(pad, button)),
+    pulls: layout.map(button => pad.buttons[button]?.value || 0),
+    motor: padSetting('vibration') ? pad.vibrationActuator : null
+  };
 }
 
 function isFrameShown() {
@@ -654,7 +672,7 @@ function step(now) {
 
 function fillView(pad, axes) {
   view.id = pad.id;
-  view.vibrationActuator = padSetting('vibration') ? pad.vibrationActuator || null : null;
+  view.vibrationActuator = padSetting('vibration') || pad.isInHands ? pad.vibrationActuator || null : null;
   for (let index = 0; index < 4; index++) view.axes[index] = axes[index];
   const isPointing = state.mode === 'deploy',
     isElsewhere = state.mode === 'menu' || state.mode === 'screen' || isPhoto(state.mode);

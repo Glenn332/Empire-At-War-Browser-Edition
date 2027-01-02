@@ -84,9 +84,7 @@ const sources = [source('left'), source('right')],
   battle = { post: 'fighter', session: { inputSources: sources }, comfort: { blink() {} }, isCentred: true },
   frame = { getPose: () => ({ transform: { position: new THREE.Vector3(), orientation: new THREE.Quaternion() } }) };
 {
-  const hands = Object.assign(Object.create(HeadsetControllers.prototype), { battle, left: new Hand(), right: new Hand(), fillPad() {} });
-  hands.both = [hands.left, hands.right];
-  hands.usual = { axes: [], buttons: [] };
+  const hands = Object.assign(new HeadsetControllers(battle), { fillPad() {} });
   const read = () => hands.read(frame, null);
   read();
   assert.equal(hands.right.source.handedness, 'right');

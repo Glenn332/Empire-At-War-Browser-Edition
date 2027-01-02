@@ -2101,6 +2101,17 @@ export default {
   'Size of boards and screens': 'Tamaño de los paneles',
   'Of the board over your other hand, and of the deploy screens and scoreboards of mods.':
     'Del panel sobre tu otra mano y de las pantallas de despliegue y marcadores de los mods.',
+  'Gamepad and flight stick': 'Gamepad y palanca de vuelo',
+  'Play with': 'Jugar con',
+  'A gamepad, and in fighters a flight stick with a throttle, work in VR beside the two VR controllers. Choose the second to leave the VR controllers out, so you can put them down.': 'Un gamepad y, en los cazas, una palanca de vuelo con acelerador funcionan en RV junto a los dos mandos de RV. Elige la segunda opción para no usar los mandos de RV y poder soltarlos.',
+  'VR controllers and all others': 'Mandos de RV y todos los demás',
+  'Only a gamepad or flight stick': 'Solo gamepad o palanca de vuelo',
+  'Point and aim': 'Señalar y apuntar',
+  'With a gamepad or flight stick: on the table, on boards, on foot and in gunner seats. The VR controller needs to be in your main hand. Without one you always aim where you look.': 'Con gamepad o palanca de vuelo: en la mesa, en los paneles, a pie y en los puestos de artillero. El mando de RV debe estar en tu mano principal. Sin él siempre apuntas a donde miras.',
+  'With the VR controller': 'Con el mando de RV',
+  'With a gamepad, the dot in the middle of your view points. At the table, A: select. B: move or attack. X: attack move. Y: ability. RB: select all. LB (hold): add to the selection. RT chooses a craft to start from and presses the pictures of the board. In fighters, ships and on foot its buttons are the usual ones.': 'Con un gamepad, el punto del centro de tu vista sirve para señalar. En la mesa, A: seleccionar. B: mover o atacar. X: avanzar atacando. Y: habilidad. RB: seleccionar todo. LB (mantener): añadir a la selección. RT elige una nave para salir y pulsa las imágenes del panel. En cazas, naves y a pie sus botones son los habituales.',
+  'A flight stick with a throttle flies the fighters. At the table and on the board its trigger chooses what you look at.': 'Una palanca de vuelo con acelerador pilota los cazas. En la mesa y en el panel su gatillo elige lo que miras.',
+  'With a gamepad, the dot in the middle of your view points: RT chooses and presses, and its other buttons are the usual ones. Menu: show or hide the board.': 'Con un gamepad, el punto del centro de tu vista sirve para señalar: RT elige y pulsa, y los demás botones son los habituales. Menu: mostrar u ocultar el panel.',
   'Picture sharpness': 'Nitidez de la imagen',
   'How many pixels are drawn for each eye, of what the headset asks for. Lower it if the picture stutters. Counts from the next time you enter VR.':
     'Cuántos píxeles se dibujan para cada ojo, respecto a lo que pide el visor. Bájala si la imagen va a tirones. Cuenta desde la próxima vez que entres en RV.',

@@ -101,7 +101,8 @@ export class HeadsetBoard {
   }
 
   // Puts the board over a hand, turned to the eyes of the player. head: the middle of the head, in the battle.
-  place(grip, head, centre, seat, menu) {
+  // size: how much larger it is, for one that stands further away than a hand.
+  place(grip, head, centre, seat, menu, size = 1) {
     this.menu = menu;
     this.mesh.visible = this.isOpen && !!grip && !!menu?.sections.length;
     if (!this.mesh.visible) return;
@@ -109,7 +110,7 @@ export class HeadsetBoard {
     _eye.position.set(x, y + OVER_HAND, z);
     placeEye(_eye, centre, seat, this.mesh);
     this.mesh.quaternion.copy(head.quaternion);
-    this.mesh.scale.setScalar(ACROSS * seat.scale * (headsetOption('panels') / 100));
+    this.mesh.scale.setScalar(ACROSS * size * seat.scale * (headsetOption('panels') / 100));
     this.mesh.updateMatrixWorld();
   }
 

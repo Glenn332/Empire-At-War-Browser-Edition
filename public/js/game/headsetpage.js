@@ -62,7 +62,11 @@ const spaceControls = () => [
     'On foot in a hangar, the left stick walks and the right stick turns. X or A: get in the craft beside you, or go through a door. Right trigger: fire where that hand points. Left grip: hold and let go to throw a detonator.'
   ),
   ownText('In a gunner seat the guns fire where the right hand points. Hold Y to go back to the table.'),
-  ownText('In a fighter, Y is the next enemy and, held, the way back to the table. Press the right stick to centre the view.')
+  ownText('In a fighter, Y is the next enemy and, held, the way back to the table. Press the right stick to centre the view.'),
+  ownText(
+    'With a gamepad, the dot in the middle of your view points. At the table, A: select. B: move or attack. X: attack move. Y: ability. RB: select all. LB (hold): add to the selection. RT chooses a craft to start from and presses the pictures of the board. In fighters, ships and on foot its buttons are the usual ones.'
+  ),
+  ownText('A flight stick with a throttle flies the fighters. At the table and on the board its trigger chooses what you look at.')
 ];
 
 const groundControls = () => [
@@ -78,6 +82,7 @@ const groundControls = () => [
     'Left VR controller. Trigger: steady aim. Grip: hold and let go to throw a detonator. X: get in or out of a vehicle. Y: dodge, and held it hides the board with your health and abilities.'
   ),
   ownText('In a vehicle the left stick drives, and its guns fire where the right hand points.'),
+  ownText('With a gamepad, the dot in the middle of your view points: RT chooses and presses, and its other buttons are the usual ones. Menu: show or hide the board.'),
   ownText('With the left hand as your main hand, left and right change places in all of this.')
 ];
 

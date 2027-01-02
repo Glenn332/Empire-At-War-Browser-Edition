@@ -11,6 +11,8 @@ const DEFAULTS = {
   turnSpeed: 90, // degrees a second
   walks: 'head', // or 'hand': the way a player on foot walks
   mainHand: 'right',
+  plays: 'all', // or 'others': the VR controllers are left alone, for a gamepad or flight stick
+  points: 'head', // or 'hand': what points while a gamepad or flight stick is used and VR controllers are there too
   steering: 100, // how soon a turned hand steers all the way, in percent
   gripStays: false, // a closed hand that steers stays closed until the grip is pressed again
   vibration: 100, // percent

@@ -108,6 +108,7 @@ const WSLOT = [
   [-8, 0, 4.5],
   [-3, 11, 3]
 ];
+const LEVER_MOVED = 0.03; // how far the lever of a flight stick goes before the throttle follows it again
 const PADC = { dead: 0.14, trigger: 0.35, slow: 0.55, cone: 5 * DEG, reach: 1600, look: 2.6, lift: 1.7, assist: 1.7, tap: 350, step: 0.6, rearm: 0.3 };
 const FIRE_TEXT = 'Fire guns',
   SWITCH_TEXT = 'Switch guns / launcher';
@@ -775,9 +776,10 @@ export class SpaceShooter extends ShooterBattle {
     this.headsetOptions = (await this.modesFor('headset'))[0]?.headset || null;
   }
 
-  // Whether the player flies with the two controllers of a VR headset.
+  // Whether the player flies with the two controllers of a VR headset, and not with a gamepad or flight stick now.
   get holdsHands() {
-    return !!this.r.headset?.hands.pad;
+    const { hands } = this.r.headset || {};
+    return !!hands?.hasHands && !hands.others.isLatest;
   }
 
   async loadCockpits() {
@@ -3804,10 +3806,23 @@ export class SpaceShooter extends ShooterBattle {
     const isPaused = !!this.game.paused || !!this.game.menus?.open;
     for (const action of flightStick.released) this.keys.delete(FLIGHT_ACTIONS[action][0]);
     if (isPaused || this.isChatting) return;
-    if (this.state === 'deploy' && !this.deployScreen?.runs && flightStick.pressed.includes('Fire')) return this.launch();
+    if (this.state === 'deploy' && !this.deployScreen?.runs && !this.r.headset && flightStick.pressed.includes('Fire')) return this.launch();
     if (this.state !== 'fly' || this.scenes.isOn) return;
     if (flightStick.isActive) this.resume.classList.add('hidden');
     for (const action of flightStick.pressed) this.hold(FLIGHT_ACTIONS[action][0]);
+  }
+
+  // The throttle goes another way than the lever of the flight stick lies, until that is moved again.
+  leaveLever() {
+    this.leverLeftAt = this.flightStick.throttle;
+  }
+
+  followLever() {
+    const { throttle } = this.flightStick;
+    if (throttle === null) return;
+    if (Number.isFinite(this.leverLeftAt) && Math.abs(throttle - this.leverLeftAt) < LEVER_MOVED) return;
+    this.leverLeftAt = null;
+    this.throttle = throttle;
   }
 
   padStep(real) {
@@ -3898,9 +3913,13 @@ export class SpaceShooter extends ShooterBattle {
     const P = this.pad,
       fighter = this.kind === 'fighter',
       view = P.held[BTN.VIEW];
-    if (this.layout?.hasHands && this.holdsHands) {
+    const { hands } = this.r.headset || {};
+    if (this.layout?.hasHands && hands && (hands.hasHands || this.layout.hasPad)) {
       P.rt = P.focus = false;
-      this.layout.hands(this.r.headset.hands.flightButtons(), code => this.hold(code), code => this.keys.delete(code));
+      const press = code => this.hold(code),
+        release = code => this.keys.delete(code);
+      this.layout.hands(hands.flightButtons(), press, release);
+      if (this.layout.hasPad) this.layout.pad(hands.others.held, hands.others.heldBefore, press, release);
       if (down(BTN.MENU)) this.press('Enter', false);
       return;
     }
@@ -5122,8 +5141,12 @@ export class SpaceShooter extends ShooterBattle {
       }
       const flightStick = this.flightStick.isActive ? this.flightStick : null;
       if (flightStick) {
-        this.stick.x = CFG.mouseRoll ? flightStick.roll : flightStick.yaw;
-        this.stick.y = -flightStick.pitch;
+        // (with another controller in use as well, the one pushed further steers)
+        const x = CFG.mouseRoll ? flightStick.roll : flightStick.yaw,
+          y = -flightStick.pitch,
+          isShared = P.active && !free;
+        if (!isShared || Math.abs(x) > Math.abs(this.stick.x)) this.stick.x = x;
+        if (!isShared || Math.abs(y) > Math.abs(this.stick.y)) this.stick.y = y;
       }
       const dz = v => (Math.abs(v) < STICK.dead ? 0 : (v - Math.sign(v) * STICK.dead) / (1 - STICK.dead));
       const shape = v => Math.sign(v) * Math.pow(Math.abs(v), 1.25);
@@ -5153,7 +5176,8 @@ export class SpaceShooter extends ShooterBattle {
       if (!paused) {
         if (this.keys.has('KeyW')) this.throttle = Math.min(1, this.throttle + real * 0.7);
         if (this.keys.has('KeyS')) this.throttle = Math.max(0, this.throttle - real * 0.7);
-        if (flightStick && flightStick.throttle !== null) this.throttle = flightStick.throttle;
+        if (flightStick && (this.keys.has('KeyW') || this.keys.has('KeyS') || (P.active && P.ly))) this.leaveLever();
+        if (flightStick) this.followLever();
         if (P.active && P.ly) this.throttle = clamp(this.throttle - P.ly * real * 0.9, 0, 1);
       }
       // (noBoost: boosting held off from outside, e.g. the Orbital Battlefront's cloud on the way down)

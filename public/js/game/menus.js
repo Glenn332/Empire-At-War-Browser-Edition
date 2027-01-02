@@ -233,6 +233,21 @@ const TWEAK_PAGES = [
         ]
       },
       {
+        title: 'Gamepad and flight stick',
+        settings: [
+          headsetChoice('IDC_TWEAK_VR_PLAY', 'plays', 'Play with', 'A gamepad, and in fighters a flight stick with a throttle, work in VR beside the two VR controllers. Choose the second to leave the VR controllers out, so you can put them down.', [
+            ['all', 'VR controllers and all others'],
+            ['others', 'Only a gamepad or flight stick']
+          ]),
+          headsetChoice('IDC_TWEAK_VR_POINT', 'points', 'Point and aim', 'With a gamepad or flight stick: on the table, on boards, on foot and in gunner seats. The VR controller needs to be in your main hand. Without one you always aim where you look.', [
+            ['head', 'Where you look'],
+            ['hand', 'With the VR controller']
+          ]),
+          { id: 'IDC_TWEAK_VR_PAD_BUTTONS', label: 'Change the buttons', opens: 'padButtons' },
+          { id: 'IDC_TWEAK_VR_FLIGHT_STICK', label: 'Set up stick and throttle', opens: 'flightStick' }
+        ]
+      },
+      {
         title: 'View',
         settings: [
           {

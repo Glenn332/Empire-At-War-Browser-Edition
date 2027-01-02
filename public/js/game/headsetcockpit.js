@@ -3,7 +3,8 @@
 import * as THREE from 'three';
 import { headsetOption } from '../headsetsettings.js';
 import { FLIGHT_ACTIONS } from './flightkeys.js';
-import { GRIP } from './headsetcontrollers.js';
+import { GRIP } from './handbuttons.js';
+import { further } from './headsetothers.js';
 import { placeEye, tiltOf } from './headsetview.js';
 
 const FINGER = { length: 0.09, width: 0.0035, color: 0xcfe9f7 }; // metres ahead of the middle of the hand
@@ -14,7 +15,6 @@ const _place = new THREE.Object3D(),
   _model = new THREE.Matrix4(),
   _inverse = new THREE.Matrix4(),
   _tip = new THREE.Vector3();
-const further = (a, b) => (Math.abs(a) > Math.abs(b) ? a : b);
 
 export class HeadsetCockpit {
   constructor(hands) {
@@ -133,6 +133,7 @@ export class HeadsetCockpit {
     const { shooter } = this;
     if (shooter.pilotWatch?.locked.has('KeyW')) return;
     const notch = Math.round(shooter.throttle * NOTCHES);
+    shooter.leaveLever();
     shooter.throttle = THREE.MathUtils.clamp(throttle + (palm.x - from.x) / control.travel, 0, 1);
     if (Math.round(shooter.throttle * NOTCHES) !== notch) hand.shake(0.25, 15);
   }

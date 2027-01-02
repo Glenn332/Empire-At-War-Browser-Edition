@@ -49,6 +49,11 @@ export class HeadsetHands extends HeadsetControllers {
     this.pointed = this.hardpoint = this.ground = this.drawing = null;
   }
 
+  get table() {
+    if (this.battle.screen.page || !this.isFleet) return 'start';
+    return this.battle.game.ui.placing ? 'placing' : 'units';
+  }
+
   fillPad(post) {
     const { left, right, usual } = this;
     this.cockpit.use(post === 'fighter');
@@ -170,7 +175,7 @@ export class HeadsetHands extends HeadsetControllers {
       this.board.place(null);
       return;
     }
-    this.board.place(this.left.grip, head, centre, seat, this.menu(post));
+    this.board.place(this.left.grip, head, centre, seat, this.menu(post), this.others.boardSize);
     this.point(post);
     if (post === 'ship') this.commandShip();
     else if (post === 'gun') this.aimGuns();
@@ -325,6 +330,8 @@ export class HeadsetHands extends HeadsetControllers {
       isMeant = craft =>
         craft.isHangar ? isHome || (pointed && craft.H.ship === pointed) || this.besideLine(craft, 0, NEAR_HANGAR) <= 1 : craft === pointed,
       craft = shooter.cands.find(isMeant);
+    // (the trigger of a flight stick, pulled at nothing, starts the craft that is marked)
+    if (!craft && shooter.flightStick.down.has('Fire')) return shooter.launch();
     if (!craft) return;
     this.right.shake(0.4, 30);
     if (craft === shooter.pick) shooter.launch();

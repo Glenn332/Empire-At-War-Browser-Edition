@@ -1463,7 +1463,7 @@ export const OBJECTS = [
         ['Can_Boost', 'Whether enough of the boost is left to begin one.'],
         ['Cruise, Cruise_Speed', 'How far it is into a cruise, from 0 to 1, and the fastest it can cruise, 0 when it cannot.'],
         ['Is_Drifting, Is_Inside, Is_Ionized', 'Whether it slides with its engines cut, whether the pilot looks from the cockpit, and whether ion shots hold it.'],
-        ['Is_In_Headset, Holds_VR_Controllers', 'Whether the pilot wears a VR headset, and whether they hold its two controllers.'],
+        ['Is_In_Headset, Holds_VR_Controllers', 'Whether the pilot wears a VR headset, and whether they fly with its two controllers now, and not with a gamepad or flight stick.'],
         ['Gaze', 'Where the head of a pilot in a VR headset looks, as seen from the craft: `Right`, `Up` and `Ahead`, each from -1 to 1. Nil without a headset.'],
         ['Camera', 'The `Name` of the view of `<Pilot_Views>` the pilot looks from, or nil in the usual ones.'],
         ['Countermeasures, Protected', 'Seconds until countermeasures are ready again, and until the protection of a craft that just arrived ends. 0 when there is nothing to wait for. `Countermeasures` is nil when the rule turns them off.'],
@@ -1545,7 +1545,7 @@ export const OBJECTS = [
       ['Get_Abilities()', 'Up to four abilities of the craft: `Name`, `Kind`, `Key`, `Is_Active` and `Wait` in seconds. Those of `<Pilot_Abilities>` also have `Status` (`On`, `Waiting`, `Blocked` or `Ready`), `Left` in seconds, and `Block`: what is in the way, such as `Lock a target`.'],
       ['Get_Threat()', 'What an ability of an enemy does to the craft now, by its `<Warning>`: `Name`, `Text`, `Way_Out`, `Color`, `Screen`, the `Seconds` left, `Distance` for a charge near it, and `From`, the place of who used it. `nil` when there is none.'],
       ['Get_Controls()', 'The list of controls: `Is_Open` and `Rows`, each with `Key`, `Text` and, with `<Flight_Keys>`, `Group`.'],
-      ['Get_Key(action)', 'The key a player has for an action, or nil: one of the key settings, such as `"DIRECT_VIEW"`, or one of `<Flight_Keys>`, such as `"Next_Hardpoint"`. A player with VR controllers gets the button of those, when the action has one.'],
+      ['Get_Key(action)', 'The key a player has for an action, or nil: one of the key settings, such as `"DIRECT_VIEW"`, or one of `<Flight_Keys>`, such as `"Next_Hardpoint"`. A player with VR controllers gets the button of those, when the action has one, and that of the gamepad or keyboard while they fly with something else.'],
       ['Has_Instruments(x, y)', 'Whether the instruments of the cockpit are at this point of the screen.']
     ],
     fields: {

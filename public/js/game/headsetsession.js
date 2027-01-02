@@ -5,7 +5,7 @@ import { gfx } from '../gfx.js';
 import { headsetOption } from '../headsetsettings.js';
 import { ownText } from '../ownlabels.js';
 import { gamePad } from '../padview.js';
-import { readController } from '../padinput.js';
+import { gamepadInHeadset, readController } from '../padinput.js';
 import { BUTTON } from '../padlayouts.js';
 import { HeadsetComfort } from './headsetcomfort.js';
 import { HeadsetPage } from './headsetpage.js';
@@ -129,7 +129,7 @@ export class HeadsetSession {
       const from = performance.now();
       try {
         this.pose = frame.getViewerPose(this.room);
-        this.hands.read(frame, this.room);
+        this.hands.read(frame, this.room, gamepadInHeadset());
         readController(now);
         draw(now);
       } finally {

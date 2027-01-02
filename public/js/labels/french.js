@@ -2106,6 +2106,17 @@ export default {
   'Size of boards and screens': 'Taille des panneaux',
   'Of the board over your other hand, and of the deploy screens and scoreboards of mods.':
     'Du panneau au-dessus de votre autre main, et des écrans de déploiement et de score des mods.',
+  'Gamepad and flight stick': 'Manette de jeu et joystick de vol',
+  'Play with': 'Jouer avec',
+  'A gamepad, and in fighters a flight stick with a throttle, work in VR beside the two VR controllers. Choose the second to leave the VR controllers out, so you can put them down.': 'Une manette de jeu et, dans les chasseurs, un joystick de vol avec manette des gaz fonctionnent en VR à côté des deux manettes VR. Choisissez la seconde option pour ne pas utiliser les manettes VR et pouvoir les poser.',
+  'VR controllers and all others': 'Manettes VR et tous les autres',
+  'Only a gamepad or flight stick': 'Seulement manette de jeu ou joystick de vol',
+  'Point and aim': 'Pointer et viser',
+  'With a gamepad or flight stick: on the table, on boards, on foot and in gunner seats. The VR controller needs to be in your main hand. Without one you always aim where you look.': 'Avec une manette de jeu ou un joystick de vol : sur la table, sur les panneaux, à pied et aux postes de tir. La manette VR doit être dans votre main principale. Sans elle, vous visez toujours où vous regardez.',
+  'With the VR controller': 'Avec la manette VR',
+  'With a gamepad, the dot in the middle of your view points. At the table, A: select. B: move or attack. X: attack move. Y: ability. RB: select all. LB (hold): add to the selection. RT chooses a craft to start from and presses the pictures of the board. In fighters, ships and on foot its buttons are the usual ones.': 'Avec une manette de jeu, le point au milieu de votre vue sert à pointer. À la table, A : sélectionner. B : déplacer ou attaquer. X : déplacement offensif. Y : capacité. RB : tout sélectionner. LB (maintenir) : ajouter à la sélection. RT choisit un appareil pour partir et appuie sur les images du panneau. Dans les chasseurs, les vaisseaux et à pied, ses boutons sont les boutons habituels.',
+  'A flight stick with a throttle flies the fighters. At the table and on the board its trigger chooses what you look at.': 'Un joystick de vol avec manette des gaz pilote les chasseurs. À la table et sur le panneau, sa gâchette choisit ce que vous regardez.',
+  'With a gamepad, the dot in the middle of your view points: RT chooses and presses, and its other buttons are the usual ones. Menu: show or hide the board.': 'Avec une manette de jeu, le point au milieu de votre vue sert à pointer : RT choisit et appuie, les autres boutons sont les boutons habituels. Menu : afficher ou masquer le panneau.',
   'Picture sharpness': 'Netteté de l\'image',
   'How many pixels are drawn for each eye, of what the headset asks for. Lower it if the picture stutters. Counts from the next time you enter VR.':
     'Combien de pixels sont dessinés pour chaque œil, par rapport à ce que demande le casque. Baissez-la si l\'image saccade. Compte dès la prochaine entrée en VR.',

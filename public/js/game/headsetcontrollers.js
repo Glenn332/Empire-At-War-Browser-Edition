@@ -4,18 +4,14 @@
 // player is: headsethands.js in a space battle, headsetsoldier.js in one on land.
 import * as THREE from 'three';
 import { headsetOption } from '../headsetsettings.js';
-import { BUTTON_COUNT } from '../padlayouts.js';
-import { gamePad } from '../padview.js';
+import { BUTTON, BUTTON_COUNT } from '../padlayouts.js';
+import { GRIP, STICK, TRIGGER } from './handbuttons.js';
 import { HeadsetBoard } from './headsetboard.js';
+import { further, HeadsetOthers } from './headsetothers.js';
 import { dragTable, overTable, placeEye, placeOnTable, tiltOf } from './headsetview.js';
 import { PointerLine } from './pointershape.js';
 
-// the buttons of a VR controller (the xr-standard layout): X and Y are the left hand's A and B
-export const TRIGGER = 0,
-  GRIP = 1,
-  STICK = 3,
-  LOWER = 4,
-  UPPER = 5;
+export * from './handbuttons.js';
 const PULLED = 0.5;
 const TWICE_WITHIN = 350; // milliseconds between two presses that belong together
 const HELD_AFTER = 600; // milliseconds a button is down before it counts as held
@@ -24,6 +20,8 @@ const STICK_OVER = 0.7;
 const STICK_BACK = 0.3;
 const LINE_WIDTH = 0.0025; // metres
 export const LINE_LENGTH = 2.5;
+const OVER_BOARD = 72;
+const DOT = { size: 0.004 }; // of how far away it is
 const COLORS = { hand: 0x66727f, top: 0x9fb4c8, line: 0x7fe0ff, aiming: 0xffd76a };
 
 const _to = new THREE.Vector3(),
@@ -55,14 +53,16 @@ export class Hand {
     this.isClosed = false; // by a press of a button that stays down until the next one
   }
 
-  read(source, frame, room) {
+  // added: buttons of a gamepad or flight stick that stand for those of this hand.
+  read(source, frame, room, added = []) {
     this.source = source;
     this.was = this.held;
     const buttons = source?.gamepad?.buttons ?? [],
       axes = source?.gamepad?.axes ?? [];
     const held = Array.from(buttons, ({ pressed, value }) => pressed || value > PULLED);
+    added.forEach((isHeld, button) => (held[button] ||= isHeld));
     this.resting = this.resting.map((isResting, button) => isResting && !!held[button]);
-    this.held = held.map((isHeld, button) => isHeld && !this.resting[button]);
+    this.held = Array.from(held, (isHeld, button) => !!isHeld && !this.resting[button]);
     this.held.forEach((isHeld, button) => {
       if (isHeld && !this.was[button]) this.pressedAt[button] = performance.now();
     });
@@ -101,7 +101,7 @@ export class Hand {
   }
 
   pull(button) {
-    return this.source?.gamepad?.buttons[button]?.value ?? 0;
+    return this.source?.gamepad?.buttons[button]?.value || (this.held[button] ? 1 : 0);
   }
 
   // strength: from 0 to 1, for so many milliseconds.
@@ -124,6 +124,8 @@ export class HeadsetControllers {
     this.left = new Hand();
     this.right = new Hand();
     this.both = [this.left, this.right];
+    this.inHands = this.both; // the controllers themselves; `both` are others while the head points
+    this.others = new HeadsetOthers();
     this.line = new PointerLine();
     this.board = new HeadsetBoard();
     this.onBoard = null; // how far along the line the board is, with the right hand pointing at it
@@ -136,7 +138,8 @@ export class HeadsetControllers {
       buttons: Array.from({ length: BUTTON_COUNT }, () => ({ pressed: false, value: 0 })),
       vibrationActuator: {
         playEffect: async (_, { duration = 0, strongMagnitude = 0, weakMagnitude = 0 }) => {
-          for (const hand of this.both) hand.shake(Math.max(strongMagnitude, weakMagnitude), duration);
+          if (this.others.isLatest) this.others.shake(duration, strongMagnitude, weakMagnitude);
+          else for (const hand of this.both) hand.shake(Math.max(strongMagnitude, weakMagnitude), duration);
         }
       }
     };
@@ -148,7 +151,12 @@ export class HeadsetControllers {
       new THREE.BoxGeometry(1, 1, 1).translate(0, 0, -0.5),
       new THREE.MeshBasicMaterial({ color: COLORS.line, transparent: true, opacity: 0.7, depthWrite: false })
     );
-    this.parts = [this.left.model, this.right.model, this.beam];
+    this.dot = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 12, 8),
+      new THREE.MeshBasicMaterial({ color: COLORS.line, transparent: true, opacity: 0.9, depthTest: false, depthWrite: false })
+    );
+    this.dot.renderOrder = OVER_BOARD;
+    this.parts = [this.left.model, this.right.model, this.beam, this.dot];
     this.board.begin(scene);
     for (const part of this.parts) {
       part.visible = false;
@@ -169,33 +177,64 @@ export class HeadsetControllers {
     this.pad = this.onBoard = this.grabbed = this.steering = this.lastPress = null;
     this.left = new Hand();
     this.right = new Hand();
-    this.both = [this.left, this.right];
+    this.both = this.inHands = [this.left, this.right];
+    this.byHead = null;
+    this.others = new HeadsetOthers();
   }
 
   // Before a frame of the battle: what the hands do. A controller that is the only one points and shoots. For a left-handed
   // player the two change places, and `right` is the left hand.
-  read(frame, room) {
-    const sources = [...this.battle.session.inputSources].filter(
-        ({ gamepad, targetRayMode }) => gamepad && targetRayMode === 'tracked-pointer'
-      ),
+  // gamepad: as padinput.js reads it, or null.
+  read(frame, room, gamepad) {
+    const { others, battle } = this,
+      { post } = battle,
+      sources =
+        headsetOption('plays') === 'others'
+          ? []
+          : [...battle.session.inputSources].filter(({ gamepad, targetRayMode }) => gamepad && targetRayMode === 'tracked-pointer'),
       [main, other] = headsetOption('mainHand') === 'left' ? ['left', 'right'] : ['right', 'left'],
       right = sources.find(({ handedness }) => handedness === main) ?? (sources.length === 1 ? sources[0] : undefined);
-    this.right.read(right, frame, room);
-    this.left.read(
+    others.read(gamepad, this.shooter, sources, post);
+    this.hasHands = sources.length > 0;
+    const byHead = (this.byHead ??= [new Hand(), new Hand()]),
+      added = others.handButtons(post, this.table),
+      none = [];
+    // (all of them are read, so that a button which has the player change from one to the other counts as pressed)
+    const [leftHand, rightHand] = this.inHands;
+    rightHand.read(right, frame, room, others.points ? none : added.right);
+    leftHand.read(
       sources.find(source => source !== right && source.handedness === other),
       frame,
-      room
+      room,
+      others.points ? none : added.left
     );
-    this.pad = sources.length ? this.usual : null;
+    byHead[1].read(null, frame, room, others.points ? added.right : none);
+    byHead[0].read(null, frame, room, others.points ? added.left : none);
+    others.pose(byHead[1], byHead[0], battle);
+    const both = others.points ? byHead : this.inHands;
+    if (both !== this.both) for (const { model } of this.both) model.visible = false;
+    this.both = both;
+    [this.left, this.right] = both;
+    this.pad = this.hasHands || others.isThere ? this.usual : null;
     if (!this.pad) return;
     for (const button of this.usual.buttons) Object.assign(button, { pressed: false, value: 0 });
     this.usual.axes = [...this.left.stick, ...this.right.stick];
     if (this.right.isDown(STICK)) this.battle.isCentred = false;
-    const { post } = this.battle;
     this.right.latch(GRIP, headsetOption('gripStays') && (post === 'fighter' || post === 'ship'));
-    if (post !== this.postBefore) for (const hand of this.both) hand.rest();
+    if (post !== this.postBefore) for (const hand of [...this.inHands, ...byHead]) hand.rest();
     this.postBefore = post;
     this.fillPad(post);
+    others.addTo(this.usual, post, this.takenButtons(post));
+  }
+
+  // What the player does at the table (see headsetothers.js).
+  get table() {
+    return 'start';
+  }
+
+  // The buttons of a gamepad that are only those of the hand that points.
+  takenButtons(post) {
+    return post && post !== 'fighter' ? [BUTTON.RT] : [];
   }
 
   // Holds down a button of the usual controller for this frame.
@@ -205,7 +244,7 @@ export class HeadsetControllers {
 
   // How far the right stick turns the player now: a step at a time, which is easier on the stomach, or smoothly.
   stepTurn() {
-    const [side] = this.right.source ? this.right.stick : [gamePad()?.axes[2] ?? 0];
+    const side = further(this.right.stick[0], this.others.turning);
     const now = performance.now(),
       seconds = Math.min(0.1, (now - (this.turnedAt ?? now)) / 1000);
     this.turnedAt = now;
@@ -249,18 +288,18 @@ export class HeadsetControllers {
   putHands() {
     const { centre, seat } = this.battle;
     for (const hand of this.both) {
-      hand.model.visible = !!hand.grip;
+      hand.model.visible = !!hand.grip && !this.others.points;
       if (!hand.grip) continue;
       placeEye(hand.grip, centre, seat, hand.model);
       hand.model.scale.setScalar(seat.scale);
       if (hand.aim) placeEye(hand.aim, centre, seat, hand.ray);
     }
-    this.beam.visible = false;
+    this.beam.visible = this.dot.visible = false;
   }
 
-  // Where the right hand is and points, as an object in the battle; null without one.
+  // Where the right hand is and points, as an object in the battle; null without one, and while the head points.
   get aim() {
-    return this.right.aim ? this.right.ray : null;
+    return this.right.aim && !this.others.points ? this.right.ray : null;
   }
 
   // Before the seat of this frame is known, from the one of the last.
@@ -304,8 +343,16 @@ export class HeadsetControllers {
   }
 
   showBeam(length, isAiming = false) {
-    const { beam, right } = this,
+    const { beam, right, dot } = this,
       { scale } = this.battle.seat;
+    if (this.others.points) {
+      // (a line from the head cannot be seen: its end is)
+      dot.visible = true;
+      dot.position.copy(this.line.direction).multiplyScalar(length).add(this.line.start);
+      dot.scale.setScalar(Math.max(length, 1e-3) * DOT.size);
+      dot.material.color.set(isAiming ? COLORS.aiming : COLORS.line);
+      return;
+    }
     beam.visible = true;
     beam.position.copy(right.ray.position);
     beam.quaternion.copy(right.ray.quaternion);
