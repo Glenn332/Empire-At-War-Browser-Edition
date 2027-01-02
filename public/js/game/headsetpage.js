@@ -52,7 +52,15 @@ export class HeadsetPage {
     for (const line of [
       ownText('In the headset you see the battle on a table. Left stick: move it. Right stick: turn and zoom.'),
       ownText('With Battlefront on, press A to fly the marked craft and Menu to return to the table.'),
-      ownText('Hold View to centre the view.')
+      ownText('Hold View to centre the view.'),
+      ownText(
+        'With two VR controllers, point with the right one. Trigger: select, or draw a circle round units. A: move or attack. B: attack move. Grips: move, turn and size the table.'
+      ),
+      ownText('Left VR controller. Trigger (hold): add to the selection. X: select all. Y: use the ability. Press the stick: stop.'),
+      ownText(
+        'In a fighter, the right trigger fires and the left one launches missiles. Hold the right grip and turn that hand to steer, or use the sticks. A: boost. B: target what you look at. X: countermeasures.'
+      ),
+      ownText('In a fighter, Y is the next enemy and, held, the way back to the table. Press the right stick to centre the view.')
     ])
       controls.append(element('li', '', line));
     const buttons = element('div', 'headset-buttons');

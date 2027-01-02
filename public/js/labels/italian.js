@@ -2047,5 +2047,13 @@ export default {
     'Con Battlefront, premi A per pilotare il velivolo segnato e Menu per tornare al tavolo.',
   'Hold View to centre the view.': 'Tieni premuto View per centrare la vista.',
   '{perSecond} frames a second, {late}% late. Work for a frame: {work} ms, at worst {worst} ms.':
-    '{perSecond} fotogrammi al secondo, {late}% in ritardo. Lavoro per fotogramma: {work} ms, al massimo {worst} ms.'
+    '{perSecond} fotogrammi al secondo, {late}% in ritardo. Lavoro per fotogramma: {work} ms, al massimo {worst} ms.',
+  'With two VR controllers, point with the right one. Trigger: select, or draw a circle round units. A: move or attack. B: attack move. Grips: move, turn and size the table.':
+    'Con due controller VR, punta con il destro. Grilletto: seleziona o traccia un cerchio attorno alle unità. A: muovi o attacca. B: avanza attaccando. Tasti di presa: sposta, ruota e ridimensiona il tavolo.',
+  'Left VR controller. Trigger (hold): add to the selection. X: select all. Y: use the ability. Press the stick: stop.':
+    "Controller VR sinistro. Grilletto (tieni premuto): aggiungi alla selezione. X: seleziona tutto. Y: usa l'abilità. Premi la levetta: ferma.",
+  'In a fighter, the right trigger fires and the left one launches missiles. Hold the right grip and turn that hand to steer, or use the sticks. A: boost. B: target what you look at. X: countermeasures.':
+    'In un caccia, il grilletto destro spara e il sinistro lancia i missili. Tieni premuta la presa destra e ruota quella mano per pilotare, oppure usa le levette. A: spinta. B: aggancia ciò che guardi. X: contromisure.',
+  'In a fighter, Y is the next enemy and, held, the way back to the table. Press the right stick to centre the view.':
+    'In un caccia, Y sceglie il nemico successivo e, tenuto premuto, riporta al tavolo. Premi la levetta destra per centrare la vista.'
 };

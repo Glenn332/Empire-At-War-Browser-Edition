@@ -111,6 +111,9 @@ function physicalPad() {
 
 function activePad() {
   const physical = physicalPad();
+  // the two controllers in the player's hands, until the one on the table is touched
+  const hands = isInHeadset() && window.game.headset.hands.pad;
+  if (hands && !(physical && isPushed(physical))) return hands;
   if (physical && isPushed(physical)) setInputMethod('pad');
   if (inputState.method === 'touch') return inputState.virtual;
   return physical;
@@ -599,7 +602,7 @@ function step(now) {
     return;
   }
   usePad(pad);
-  changeLayout(layoutNow(game, mode), pad);
+  changeLayout(pad.isInHands ? padLayout(null) : layoutNow(game, mode), pad);
   const axes = readAxes(pad),
     was = state.held.slice(),
     { held } = state;

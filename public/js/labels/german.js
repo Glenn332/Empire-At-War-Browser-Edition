@@ -2058,5 +2058,13 @@ export default {
     'Mit Battlefront: A fliegt das markierte Schiff, Menu führt zurück zum Tisch.',
   'Hold View to centre the view.': 'Haltet View gedrückt, um die Ansicht zu zentrieren.',
   '{perSecond} frames a second, {late}% late. Work for a frame: {work} ms, at worst {worst} ms.':
-    '{perSecond} Bilder pro Sekunde, {late}% verspätet. Arbeit pro Bild: {work} ms, höchstens {worst} ms.'
+    '{perSecond} Bilder pro Sekunde, {late}% verspätet. Arbeit pro Bild: {work} ms, höchstens {worst} ms.',
+  'With two VR controllers, point with the right one. Trigger: select, or draw a circle round units. A: move or attack. B: attack move. Grips: move, turn and size the table.':
+    'Mit zwei VR-Controllern zeigt Ihr mit dem rechten. Abzug: auswählen oder einen Kreis um Einheiten ziehen. A: bewegen oder angreifen. B: Angriffsbewegung. Grifftasten: den Tisch bewegen, drehen und vergrößern.',
+  'Left VR controller. Trigger (hold): add to the selection. X: select all. Y: use the ability. Press the stick: stop.':
+    'Linker VR-Controller. Abzug (halten): zur Auswahl hinzufügen. X: alle auswählen. Y: Fähigkeit einsetzen. Stick drücken: anhalten.',
+  'In a fighter, the right trigger fires and the left one launches missiles. Hold the right grip and turn that hand to steer, or use the sticks. A: boost. B: target what you look at. X: countermeasures.':
+    'Im Jäger feuert der rechte Abzug und der linke startet Raketen. Haltet die rechte Grifftaste und dreht diese Hand zum Steuern, oder nutzt die Sticks. A: Schub. B: Ziel, das Ihr anseht. X: Gegenmaßnahmen.',
+  'In a fighter, Y is the next enemy and, held, the way back to the table. Press the right stick to centre the view.':
+    'Im Jäger wählt Y den nächsten Gegner und führt gehalten zurück zum Tisch. Drückt den rechten Stick, um die Ansicht zu zentrieren.'
 };

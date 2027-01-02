@@ -2058,5 +2058,13 @@ export default {
     'Avec Battlefront, appuyez sur A pour piloter l\'appareil marqué et sur Menu pour revenir à la table.',
   'Hold View to centre the view.': 'Maintenez View pour centrer la vue.',
   '{perSecond} frames a second, {late}% late. Work for a frame: {work} ms, at worst {worst} ms.':
-    '{perSecond} images par seconde, {late}% en retard. Travail par image : {work} ms, au pire {worst} ms.'
+    '{perSecond} images par seconde, {late}% en retard. Travail par image : {work} ms, au pire {worst} ms.',
+  'With two VR controllers, point with the right one. Trigger: select, or draw a circle round units. A: move or attack. B: attack move. Grips: move, turn and size the table.':
+    'Avec deux manettes VR, pointez avec la droite. Gâchette : sélectionner ou tracer un cercle autour des unités. A : déplacer ou attaquer. B : déplacement offensif. Boutons de prise : déplacer, tourner et redimensionner la table.',
+  'Left VR controller. Trigger (hold): add to the selection. X: select all. Y: use the ability. Press the stick: stop.':
+    'Manette VR gauche. Gâchette (maintenir) : ajouter à la sélection. X : tout sélectionner. Y : utiliser la capacité. Appuyer sur le stick : arrêter.',
+  'In a fighter, the right trigger fires and the left one launches missiles. Hold the right grip and turn that hand to steer, or use the sticks. A: boost. B: target what you look at. X: countermeasures.':
+    'Dans un chasseur, la gâchette droite tire et la gauche lance les missiles. Maintenez la prise droite et tournez cette main pour piloter, ou utilisez les sticks. A : accélération. B : cibler ce que vous regardez. X : contre-mesures.',
+  'In a fighter, Y is the next enemy and, held, the way back to the table. Press the right stick to centre the view.':
+    "Dans un chasseur, Y choisit l'ennemi suivant et, maintenu, ramène à la table. Appuyez sur le stick droit pour centrer la vue."
 };

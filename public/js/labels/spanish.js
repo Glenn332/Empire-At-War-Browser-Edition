@@ -2053,5 +2053,13 @@ export default {
     'Con Battlefront, pulsa A para pilotar la nave marcada y Menu para volver a la mesa.',
   'Hold View to centre the view.': 'Mantén pulsado View para centrar la vista.',
   '{perSecond} frames a second, {late}% late. Work for a frame: {work} ms, at worst {worst} ms.':
-    '{perSecond} imágenes por segundo, {late}% con retraso. Trabajo por imagen: {work} ms, como máximo {worst} ms.'
+    '{perSecond} imágenes por segundo, {late}% con retraso. Trabajo por imagen: {work} ms, como máximo {worst} ms.',
+  'With two VR controllers, point with the right one. Trigger: select, or draw a circle round units. A: move or attack. B: attack move. Grips: move, turn and size the table.':
+    'Con dos mandos de RV, apunta con el derecho. Gatillo: seleccionar o dibujar un círculo alrededor de las unidades. A: mover o atacar. B: avanzar atacando. Botones de agarre: mover, girar y cambiar el tamaño de la mesa.',
+  'Left VR controller. Trigger (hold): add to the selection. X: select all. Y: use the ability. Press the stick: stop.':
+    'Mando de RV izquierdo. Gatillo (mantener): añadir a la selección. X: seleccionar todo. Y: usar la habilidad. Pulsar el stick: detener.',
+  'In a fighter, the right trigger fires and the left one launches missiles. Hold the right grip and turn that hand to steer, or use the sticks. A: boost. B: target what you look at. X: countermeasures.':
+    'En un caza, el gatillo derecho dispara y el izquierdo lanza misiles. Mantén el agarre derecho y gira esa mano para pilotar, o usa los sticks. A: impulso. B: fijar lo que miras. X: contramedidas.',
+  'In a fighter, Y is the next enemy and, held, the way back to the table. Press the right stick to centre the view.':
+    'En un caza, Y elige al siguiente enemigo y, mantenido, vuelve a la mesa. Pulsa el stick derecho para centrar la vista.'
 };

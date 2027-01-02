@@ -2,6 +2,7 @@
 // flies with a controller, and otherwise as a model on a table. It only looks at the battle: the game runs as on the
 // screen, its frames asked for by the headset and its picture drawn once for each eye. The glow, heat haze and lens
 // flare over the whole picture, the HUD and the menus are not in it; headsetmarks.js draws the few marks a pilot needs.
+// It is played with a controller on the desk, or with the two in the player's hands (headsethands.js).
 import * as THREE from 'three';
 import { headsetReady } from '../headset.js';
 import { gfx } from '../gfx.js';
@@ -9,6 +10,7 @@ import { ownText } from '../ownlabels.js';
 import { gamePad } from '../padview.js';
 import { readController } from '../padinput.js';
 import { BUTTON } from '../padlayouts.js';
+import { HeadsetHands } from './headsethands.js';
 import { HeadsetMarks } from './headsetmarks.js';
 import { HeadsetPage } from './headsetpage.js';
 import { Centre, TABLE, cockpitSeat, fovOver, newSeat, pilotSeat, placeEye, projectEye, tableSeat } from './headsetview.js';
@@ -49,6 +51,7 @@ export class HeadsetBattle {
       { minX, minY, maxX, maxY } = rig.bounds;
     this.widest = Math.max(maxX - minX, maxY - minY) / TABLE.width;
     this.table = { x: (minX + maxX) / 2, y: (minY + maxY) / 2, heading: rig.yaw + Math.PI, scale: this.widest };
+    this.hands = new HeadsetHands(this);
     this.page = new HeadsetPage(this);
   }
 
@@ -90,6 +93,7 @@ export class HeadsetBattle {
     Object.assign(this, { session, layer, room });
     this.target = new THREE.WebGLRenderTarget(layer.framebufferWidth, layer.framebufferHeight, { stencilBuffer: true });
     this.marks = new HeadsetMarks(this.view.scene, this.view.rig.bounds);
+    this.hands.begin(this.view.scene);
     this.isCentred = this.isSeated = false;
     this.movedAt = performance.now();
     this.view.headset = this;
@@ -107,6 +111,7 @@ export class HeadsetBattle {
     this.eyes = [];
     this.target.dispose();
     this.marks.dispose();
+    this.hands.end();
     this.view.headset = null;
     this.page.end();
     if (!this.isAsked) return;
@@ -124,6 +129,7 @@ export class HeadsetBattle {
       this.frame = frame;
       const from = performance.now();
       try {
+        this.hands.read(frame, this.room);
         readController(now);
         this.skipWalk();
         draw(now);
@@ -160,11 +166,13 @@ export class HeadsetBattle {
     this.isCentred = true;
     this.isSeated = !!pilot;
     this.readPad(!pilot);
+    if (!pilot) this.hands.dragTable();
     if (pilot) this.sitDown(pilot);
     else tableSeat(this.seat, this.table);
     placeEye(pose.transform, this.centre, this.seat, this.head);
     if (pilot) this.marks.forPilot(pilot, this.head);
     else this.marks.forTable(this.game.spaceShooter?.state === 'deploy' ? this.game.spaceShooter.pick : null, this.head);
+    this.hands.place(this.head, !pilot);
     const near = pilot ? camera.near : TABLE.nearest * this.seat.scale;
     this.eyes = pose.views.map((view, index) => this.placeView(view, index, near, camera.far));
     this.lend(camera, near, pose.views);
@@ -214,7 +222,16 @@ export class HeadsetBattle {
     table.x = THREE.MathUtils.clamp(table.x + (sin * side - cos * back) * slide, minX, maxX);
     table.y = THREE.MathUtils.clamp(table.y + (-cos * side - sin * back) * slide, minY, maxY);
     table.heading -= turn * TABLE_MOVES.turn * seconds;
-    table.scale = THREE.MathUtils.clamp(table.scale * 2 ** (zoom * TABLE_MOVES.zoom * seconds), TABLE_MOVES.nearest, this.widest * 1.5);
+    table.scale = THREE.MathUtils.clamp(table.scale * 2 ** (zoom * TABLE_MOVES.zoom * seconds), TABLE_MOVES.nearest, this.farthest);
+  }
+
+  // how much of the battlefield is on a metre of the table, at the most
+  get farthest() {
+    return this.widest * 1.5;
+  }
+
+  get nearest() {
+    return TABLE_MOVES.nearest;
   }
 
   lend(camera, near, views) {

@@ -4,9 +4,19 @@
 import * as THREE from 'three';
 import { FIGHTER } from './spaceshooter.js';
 
-const COLORS = { aim: 0xffffff, target: 0xff6a50, lead: 0xffc860, pick: 0x7fe0ff, edge: 0x7fb0d0 };
+const COLORS = {
+  aim: 0xffffff,
+  target: 0xff6a50,
+  lead: 0xffc860,
+  pick: 0x7fe0ff,
+  own: 0x6be675,
+  foe: 0xff6a50,
+  other: 0xb9c4cf,
+  hardpoint: 0xffc860,
+  edge: 0x7fb0d0
+};
 // how large each looks, as a share of its distance
-const SIZES = { aim: 0.045, target: 0.06, lead: 0.022, pick: 0.05 };
+const SIZES = { aim: 0.045, target: 0.06, lead: 0.022, pick: 0.05, own: 0.035, foe: 0.035, other: 0.035, hardpoint: 0.02 };
 const IN_FRONT = 60; // drawn after everything of the battle
 
 function picture(draw) {
@@ -52,8 +62,14 @@ const PICTURES = {
     context.stroke();
   },
   lead: ring,
-  pick: ring
+  pick: ring,
+  own: ring,
+  foe: ring,
+  other: ring,
+  hardpoint: ring
 };
+const CIRCLE_CORNERS = 64;
+const ORDER_SHOWN = 700; // milliseconds
 
 const _place = new THREE.Vector3(),
   _ahead = new THREE.Vector3();
@@ -87,12 +103,53 @@ export class HeadsetMarks {
       new THREE.LineBasicMaterial({ color: COLORS.edge, transparent: true, opacity: 0.45, depthWrite: false })
     );
     this.edge.frustumCulled = false;
+    const round = Array.from({ length: CIRCLE_CORNERS }, (_, corner) => {
+      const angle = (corner / CIRCLE_CORNERS) * Math.PI * 2;
+      return new THREE.Vector3(Math.cos(angle), Math.sin(angle), 0);
+    });
+    this.roundShape = new THREE.BufferGeometry().setFromPoints(round);
+    // on the table: what a hand draws round units to select them, and where the last order went
+    this.circle = this.makeCircle(COLORS.own);
+    this.order = this.makeCircle(COLORS.own);
+    this.orderedAt = -Infinity;
     this.hide();
-    scene.add(this.edge, ...Object.values(this.marks));
+    scene.add(this.edge, this.circle, this.order, ...Object.values(this.marks));
+  }
+
+  makeCircle(color) {
+    const circle = new THREE.LineLoop(
+      this.roundShape,
+      new THREE.LineBasicMaterial({ color, transparent: true, depthTest: false, depthWrite: false })
+    );
+    circle.frustumCulled = false;
+    circle.renderOrder = IN_FRONT;
+    return circle;
+  }
+
+  drawCircle({ x, y }, radius) {
+    this.circle.visible = radius > 0;
+    this.circle.position.set(x, y, 0);
+    this.circle.scale.setScalar(radius);
+  }
+
+  // { x, y, z, color }: where an order just went.
+  ordered({ x, y, z = 0, color }, size) {
+    this.orderedAt = performance.now();
+    this.orderSize = size;
+    this.order.position.set(x, y, z);
+    this.order.material.color.set(color);
+  }
+
+  fadeOrder() {
+    const left = 1 - (performance.now() - this.orderedAt) / ORDER_SHOWN;
+    this.order.visible = left > 0;
+    if (left <= 0) return;
+    this.order.material.opacity = left;
+    this.order.scale.setScalar(this.orderSize * (0.4 + left * 0.6));
   }
 
   hide() {
-    this.edge.visible = false;
+    this.edge.visible = this.circle.visible = this.order.visible = false;
     for (const mark of Object.values(this.marks)) mark.visible = false;
   }
 
@@ -121,14 +178,18 @@ export class HeadsetMarks {
   forTable(pick, head) {
     this.hide();
     this.edge.visible = true;
+    this.fadeOrder();
     const unit = pick?.isSquad ? pick.fighters[0] : pick;
     if (unit && !unit.dead && Number.isFinite(unit.x))
       this.show('pick', _place.set(unit.x, unit.y, unit.z || 0), head, FIGHTER.sizeOf(unit) * 2.4);
   }
 
   dispose() {
-    this.scene.remove(this.edge, ...Object.values(this.marks));
+    this.scene.remove(this.edge, this.circle, this.order, ...Object.values(this.marks));
     this.shape.dispose();
+    this.roundShape.dispose();
+    this.circle.material.dispose();
+    this.order.material.dispose();
     this.edge.geometry.dispose();
     this.edge.material.dispose();
     for (const { material } of Object.values(this.marks)) {

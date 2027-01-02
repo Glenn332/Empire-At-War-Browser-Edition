@@ -70,6 +70,62 @@ export function tableSeat(seat, { x, y, heading, scale }) {
   seat.origin.set(x, y, 0).sub(_offset);
 }
 
+// A place over the table of a hand in the room: how far ahead and to the left of the middle it is, in metres.
+const _hand = new THREE.Vector3(),
+  _room = new THREE.Quaternion();
+export function overTable({ x, y, z }, centre) {
+  _hand.set(x, y, z).sub(centre.position).applyQuaternion(_room.copy(centre.back));
+  return { ahead: -_hand.z - TABLE.ahead, left: -_hand.x };
+}
+
+// The place of the battlefield there.
+export function placeOnTable(table, { ahead, left }) {
+  const cos = Math.cos(table.heading),
+    sin = Math.sin(table.heading);
+  return {
+    x: table.x + (cos * ahead - sin * left) * table.scale,
+    y: table.y + (sin * ahead + cos * left) * table.scale
+  };
+}
+
+// Moves the table so the places the hands took hold of stay under them: with one hand it slides, with two it turns and
+// sizes as well. hands: as overTable() gives them, held: those places of the battlefield.
+export function dragTable(table, hands, held, nearest, widest) {
+  const [hand, other] = hands;
+  let middle = hand,
+    place = held[0];
+  if (other) {
+    const ahead = other.ahead - hand.ahead,
+      left = other.left - hand.left,
+      x = held[1].x - held[0].x,
+      y = held[1].y - held[0].y;
+    table.scale = THREE.MathUtils.clamp(Math.hypot(x, y) / Math.max(0.02, Math.hypot(ahead, left)), nearest, widest);
+    table.heading = Math.atan2(y, x) - Math.atan2(left, ahead);
+    middle = { ahead: (hand.ahead + other.ahead) / 2, left: (hand.left + other.left) / 2 };
+    place = { x: (held[0].x + held[1].x) / 2, y: (held[0].y + held[1].y) / 2 };
+  }
+  table.x = table.y = 0;
+  const { x, y } = placeOnTable(table, middle);
+  table.x = place.x - x;
+  table.y = place.y - y;
+}
+
+// A hand that is turned like a flight stick: [side, down] from -1 to 1. Turning or tilting it to the right steers to the
+// right, and its front down steers down. from: how it was held when it took the stick.
+const FULL_TILT = THREE.MathUtils.degToRad(28);
+const _tilt = new THREE.Quaternion(),
+  _now = new THREE.Quaternion(),
+  _facing = new THREE.Quaternion();
+export function tiltOf(from, now, centre) {
+  _facing.copy(centre.back);
+  _tilt.copy(from).invert().premultiply(_now.copy(now)).premultiply(_facing).multiply(_facing.invert());
+  if (_tilt.w < 0) _tilt.set(-_tilt.x, -_tilt.y, -_tilt.z, -_tilt.w);
+  const half = Math.hypot(_tilt.x, _tilt.y, _tilt.z),
+    share = half > 1e-6 ? (2 * Math.atan2(half, _tilt.w)) / half / FULL_TILT : 0,
+    within = value => THREE.MathUtils.clamp(value * share, -1, 1);
+  return [within(-_tilt.y - _tilt.z), within(-_tilt.x)];
+}
+
 // The projection of an eye as the headset gives it, between other distances.
 export function projectEye(matrix, near, far, camera) {
   const { elements } = camera.projectionMatrix.fromArray(matrix);
